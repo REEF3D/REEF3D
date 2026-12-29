@@ -246,10 +246,9 @@ public:
 
     // the cells around the patches that a patch of the same level fills hold its end-of-step state when the
     // outputs read them (step_end, sub_level: fill_level before the wet-dry update; the face velocities at the
-    // end of step_end), so the outputs on the finest grid may interpolate across them (reefamr::finest_point),
-    // as NHFLOW (fill_out).  Not on multi-block grids, and not with the semi-implicit free surface (A 210 12/13:
-    // si_step fills the cells around the patches at the start of the step)
-    bool fills_current() const override { return nblk==0 && si==0; }
+    // end of step_end; semi-implicit free surface: the end of si_step), so the outputs on the finest grid may interpolate
+    // across them (reefamr::finest_point), as NHFLOW (fill_out).  Not on multi-block grids
+    bool fills_current() const override { return nblk==0; }
 
     // SFLOW on a device (N 60, sflow_f_device_mb.cpp): the blocks 1.. of a multi-block grid (lev[0]) with their lexer,
     // fields and in- and outflow (open: open faces or zones of B 522); the cells around the blocks and the ring of the
@@ -664,6 +663,14 @@ private:
     void sub_level(lexer*, ghostcell*, int, int, double, double);
     void sub_sync(lexer*, ghostcell*, int, int, double);
     void sub_reflux(int);
+    double sub_face(lexer*, const reefamr_match&, int&, int&);
+    // the faces next to finer patches per grid ([id+1]), in the order of the cells next to them (mass_hook)
+    struct sflow_amr_subin { int q, side, dir, face; double f; };
+    vector<vector<sflow_amr_subin>> subin;
+    // the water of the cells next to finer patches for the steps of the patches, NaN elsewhere ([id+1]), and their indices
+    vector<vector<double>> sbud;
+    vector<vector<int>> sbudq;
+    void sub_budget(int);
     long sub_steps[8] = {0,0,0,0,0,0,0,0};
     // steps of level l per step of level l-1 (msub[l], l >= 1).  2 on every level, or, where that costs less, as many
     // as the CFL number of the level needs with level 0 at its own step (sflow_amr::timestep, sub_choose)

@@ -1,0 +1,16 @@
+{
+ "description": "discharge inflow (B 60) in front of a weir, the level of the start lower than that over the weir, F 81 1 with the cut cells of the solids (D 1 2): the water level of the inflow follows the channel behind it (PICFSF patch 0056)",
+ "np": 1,
+ "steps": 160,
+ "tags": [
+  "quick",
+  "2d",
+  "inflow",
+  "pic"
+ ],
+ "covers": [
+  "pic_f_inflow: inflow_level",
+  "pic_f_inflow: inflow_seed, rows above a fallen level"
+ ],
+ "architect": "Hans Bihs"
+}

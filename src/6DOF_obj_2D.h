@@ -90,6 +90,8 @@ public:
     sflow_hull_box hull_box(lexer*);
     sflow_hull_box hull_axes() const;       // ... centre of gravity and heading alone
     void set_boxes(const std::vector<sflow_hull_box> &b) {boxes = b;}
+    // ship waves on a device: the place and the velocity from before the last motion (on), then the new ones (off)
+    void hold(bool);
     bool own_cell(double, double) const;    // several ships: the cell belongs to this hull
     // X 402 2: the plane of the rigid hull (sixdof_sflow::rigid_plane)
     bool rig = false;
@@ -126,7 +128,7 @@ protected:
     void reini_2D(lexer*,ghostcell*,slice&);
     void ray_cast_2D_curv(lexer*, ghostcell*);   // curvilinear grid (G 50): waterline segments, exact distance
     double curv_dsm = 0.0;
-    void disc_2D(lexer*,ghostcell*,slice&);
+    void reini_stage(lexer*,slice &f,slice &g,slice &r,double a,double b,double c);
     void time_preproc_2D(lexer*);
     
     slice4 press,lrk1,lrk2,K,dts,fs,Ls,Bs,Rxmin,Rxmax,Rymin,Rymax,draft;
@@ -171,15 +173,34 @@ protected:
     bool wcopy = false;         // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
     int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
     int wh[8] = {0,0,0,0,0,0,0,0};      // window_hull: now, the step before
+    // hold: what the stages of a step read of the ship, kept before each motion
+    struct place
+    {
+    Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
+    Eigen::Vector3d c = Eigen::Vector3d::Zero();
+    Eigen::Matrix<double,6,1> u = Eigen::Matrix<double,6,1>::Zero();
+    int wh[8] = {0,0,0,0,0,0,0,0};
+    };
+    place other;
+public:
+    void keep_place() {std::copy(wh,wh+8,other.wh); other.R = R_; other.c = c_; other.u = u_fb;}
+protected:
     bool still = false;                 // the pose of the last update_trimesh_2D
     Eigen::Matrix3d Rs;
     Eigen::Vector3d cs;
     double wds = 0.0;
     std::vector<sflow_hull_box> boxes;
+    sflow_hull_box box;         // hull_box of the position box_R, box_c; pose_n: the transformations of the triangles
+    int box_n = 0, pose_n = 0;
+    Eigen::Matrix3d box_R;
+    Eigen::Vector3d box_c;
+    double box_wd = 0.0;
     std::ofstream printsquat;
     bool squat_ini = false;
     bool wgfull = true;         // wgcsl: all boundary cells
     int wg0 = 0, wg1 = 0, wg2 = 0, wg3 = 0;     // ... else the ones in these cells
+    std::vector<int> wgl;                       // ... their numbers, wgn: of so many (-1: not set)
+    int wgn = -1;
 };
 
 // the cells of the window in the order of SLICELOOP4 (the whole grid without the window)

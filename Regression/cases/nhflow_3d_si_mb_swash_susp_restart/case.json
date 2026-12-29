@@ -1,0 +1,32 @@
+{
+ "base": "nhflow_3d_si_mb_swash_susp_ckpt",
+ "same_as": "nhflow_3d_si_mb_swash_susp_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_3d_si_mb_swash_susp_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_AMR",
+    "REEF3D_NHFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "40"
+ },
+ "description": "the restart of nhflow_3d_si_mb_swash_susp_ckpt from step 40 (I 45 40): regression.py ranks: the final state bitwise that of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "sediment",
+  "suspended",
+  "checkpoint",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_amr::ckpt_read with S 12"
+ ]
+}

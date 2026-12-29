@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_3d_amr_rank_cut",
+ "np": 2,
+ "same_as": "fnpf_3d_amr_rank_cut",
+ "same_as_rtol": 1e-06,
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "fnpf_3d_amr_rank_cut on 2 ranks, the patch in two pieces: the gauges of one rank to the tolerance of the Laplace solver, also at the cut (before: 0.0159 against 0.0162 m).",
+ "tags": [
+  "3d",
+  "fnpf",
+  "amr",
+  "waves",
+  "mpi"
+ ],
+ "covers": [
+  "fnpf_amr::fill_out, fills_current: the outputs next to a cut between patches"
+ ],
+ "architect": "Hans Bihs"
+}

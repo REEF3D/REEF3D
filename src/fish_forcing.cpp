@@ -39,7 +39,7 @@ fish_forcing::fish_forcing(lexer *p, ghostcell *pgc) : current(-1)
         if(p->mpirank==0)
         cout<<"X 340: fish_forces.dat not found"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 

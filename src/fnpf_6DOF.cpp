@@ -35,9 +35,11 @@ Architect: Hans Bihs
 #include"fnpf_bed_update.h"
 #include"fnpf_fsf_update.h"
 #include"fnpf_amr.h"
+#include"coral/reef3d/coral_fluid_sampler.h"
 #include"fnpf_prof.h"
 #include"reefamr.h"
 #include"solver_print.h"
+#include"host_threads.h"
 #include<functional>
 #include<mpi.h>
 
@@ -781,11 +783,13 @@ void fnpf_6DOF::momentum_zones(lexer *p, ghostcell *pgc)
         }
     }
     
+    // (the smallest over the ranks, all bodies in one reduction)
+    for(double &v : h)
+    v = -v;
+    pgc->globalmax(h.data(),nbody);
+    
     for(int nb=0; nb<nbody; ++nb)
-    {
-    const double hb = pgc->globalmin(h[nb]);
-    fb_obj[nb]->momentum_zone(p,hb<1.0e19 ? hb : p->DXM);
-    }
+    fb_obj[nb]->momentum_zone(p,-h[nb]<1.0e19 ? -h[nb] : p->DXM);
 }
 
 void fnpf_6DOF::load_columns(lexer *p, ghostcell *pgc, vector<unsigned char> &col)
@@ -794,9 +798,12 @@ void fnpf_6DOF::load_columns(lexer *p, ghostcell *pgc, vector<unsigned char> &co
     // a cell more than momentum_sum visits, the body moves until the loads are taken
     momentum_zones(p,pgc);
     
+    int box[4];
+    
     for(int nb=0; nb<nbody; ++nb)
-    ILOOP
-    JLOOP
+    if(fb_obj[nb]->momentum_box(p,1,box))
+    for(i=box[0]; i<=box[1]; ++i)
+    for(j=box[2]; j<=box[3]; ++j)
     for(int a=-1; a<=1; ++a)
     for(int b=-1; b<=1; ++b)
     if(fb_obj[nb]->momentum_weight(p->XP[i+a+marge],p->YP[j+(p->j_dir==1 ? b : 0)+marge],p->j_dir==0)>0.0)
@@ -853,9 +860,14 @@ void fnpf_6DOF::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"6DOF FNPF: several bodies (X 20 > 1) with mesh refinement need G 7 0 (no subcycling) for now"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
+
+    // the water along the dynamic mooring lines (X 310 3), with mesh refinement from the finest grid there
+    if(p->X310==3)
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->lines_in_water(std::make_shared<coral_sampler_fnpf>(p,c,pgc,amr));
 
     for(int nb=0; nb<nbody; ++nb)
     fb_obj[nb]->initialize_fnpf(p,c,pgc);
@@ -971,7 +983,7 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
     // the device's band (zero_face): the body nodes of the current geometry are in the columns of mask 0
     zero_face(g0,1);
     for(int nb=0; nb<nbody; ++nb)
-    fb_obj[nb]->face_data_fnpf(p,c,pgc,-2,c->FBF,c->FBu,c->FBv,c->FBw,band(g0)!=nullptr ? 1 : -1);
+    fb_obj[nb]->face_data_fnpf(p,c,pgc,-2,c->FBF,c->FBu,c->FBv,c->FBw,band(g0)!=nullptr ? 1 : -1,g0.box(nb));
     exchange_face(g0,pgc);
     
     solve_psi(p,c,pgc,psolv,plap,pf,psi0,psiD,psi_slot(-1,iter,false));
@@ -989,6 +1001,37 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
     for(auto &A : Across)
     A.setZero();
 
+    // without the added mass, on a device (one rank): the integrals over the hulls in the threads of the host, a body each
+    // (host_par takes 32 parts or more), the reductions and the loads one after the other: the same numbers
+    const bool par = devpsi && !refresh && nbody>1 && p->mpi_size==1 && p->geo_curv==0 && host_threads()>1;
+    
+    if(par)
+    {
+        double *none[6] = {nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
+        std::vector<sixdof_obj_fnpf::fnpf_force_sum> S(nbody);
+        
+        for(int nb=0; nb<nbody; ++nb)
+        fb_obj[nb]->hull_threads(true);
+        
+        host_par(MAX(nbody,32),[&](int a, int b)
+        {
+            for(int nb=a; nb<MIN(b,nbody); ++nb)
+            fb_obj[nb]->forces_fnpf_part(p,c,psi0,none,false,S[nb]);
+        });
+        
+        for(int nb=0; nb<nbody; ++nb)
+        {
+            const bool again = fb_obj[nb]->hull_again();
+            fb_obj[nb]->hull_threads(false);
+            
+            if(again)
+            fb_obj[nb]->forces_fnpf_part(p,c,psi0,none,false,S[nb]);
+            
+            fb_obj[nb]->forces_fnpf_set(p,pgc,S[nb],false);
+        }
+    }
+
+    else
     for(int nb=0; nb<nbody; ++nb)
     {
         const bool computeA = refresh && !fb_obj[nb]->fnpf_fixed(p);
@@ -1006,7 +1049,7 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
             mode_shift(g0,nb,m,pm,fb_obj[nb]->fnpf_cog()-c_last[nb]);
             
             zero_face(g0,1);
-            fb_obj[nb]->face_data_fnpf(p,c,pgc,m,c->FBF,c->FBu,c->FBv,c->FBw,band(g0)!=nullptr ? 1 : -1);
+            fb_obj[nb]->face_data_fnpf(p,c,pgc,m,c->FBF,c->FBu,c->FBv,c->FBw,band(g0)!=nullptr ? 1 : -1,g0.box(nb));
             exchange_face(g0,pgc);
             
             solve_psi(p,c,pgc,psolv,plap,pf,pm[m],zeroslice,psi_slot(m,iter,false,nb));
@@ -1517,6 +1560,15 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
         vector<char> &hc = G.hullmark;
         hc.assign(size_t(nx)*ny,0);
         
+        vector<int> &bb = G.bodybox;
+        bool known = true;
+        bb.resize(4*size_t(nbody));
+        for(int nb=0; nb<nbody; ++nb)
+        {
+        bb[4*nb] = bb[4*nb+2] = 1<<30;
+        bb[4*nb+1] = bb[4*nb+3] = -1;
+        }
+        
         for(int a=0; a<nx; ++a)
         for(int b=0; b<ny; ++b)
         {
@@ -1525,9 +1577,32 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
             if(F[kk]!=0.0)
             {
                 hc[size_t(a)*ny+b] = 1;
+                
+                if(a<2 || a>=p->knox+2 || b<oy || b>=p->knoy+oy)
+                break;
+                
+                // the bodies in the column (interior columns): their node boxes
+                for(int m=kk; m<=p->knoz; ++m)
+                if(F[m]!=0.0)
+                {
+                    const int nb = int(fabs(F[m])+0.5)-1;
+                    
+                    if(nb<0 || nb>=nbody)
+                    {
+                    known = false;
+                    continue;
+                    }
+                    
+                    int *const x = &bb[4*size_t(nb)];
+                    x[0] = MIN(x[0],a-2); x[1] = MAX(x[1],a-2);
+                    x[2] = MIN(x[2],b-oy); x[3] = MAX(x[3],b-oy);
+                }
                 break;
             }
         }
+        
+        if(!known)
+        bb.clear();
         
         SLICELOOP4
         {
@@ -1555,7 +1630,7 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     // the new ones within band_geo)
     zero_face(G,geo_full ? -1 : 0);
     for(int nb=0; nb<nbody; ++nb)
-    fb_obj[nb]->face_data_fnpf(p,c,pgc,-1,c->FBF,c->FBu,c->FBv,c->FBw,geo_full ? -1 : band_geo);
+    fb_obj[nb]->face_data_fnpf(p,c,pgc,-1,c->FBF,c->FBu,c->FBv,c->FBw,geo_full ? -1 : band_geo,G.box(nb));
     exchange_face(G,pgc);
 }
 
@@ -2608,7 +2683,7 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         zero_face(g0);
         for(int nb=0; nb<nbody; ++nb)
         if(sel<0 || nb==sel)
-        fb_obj[nb]->face_data_fnpf(p,c,pgc,mode,c->FBF,c->FBu,c->FBv,c->FBw);
+        fb_obj[nb]->face_data_fnpf(p,c,pgc,mode,c->FBF,c->FBu,c->FBv,c->FBw,-1,g0.box(nb));
         exchange_face(g0,pgc);
         
         reefamr_comms_off guard(pgc);
@@ -2617,7 +2692,7 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             zero_face(G);
             for(int nb=0; nb<nbody; ++nb)
             if(sel<0 || nb==sel)
-            fb_obj[nb]->face_data_fnpf(G.p,G.c,pgc,mode,G.c->FBF,G.c->FBu,G.c->FBv,G.c->FBw);
+            fb_obj[nb]->face_data_fnpf(G.p,G.c,pgc,mode,G.c->FBF,G.c->FBu,G.c->FBv,G.c->FBw,-1,G.box(nb));
         }
     };
     
@@ -2769,7 +2844,7 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
                 if(inwin(nb,G))
                 {
                     zero_face(G);
-                    fb_obj[nb]->face_data_fnpf(G.p,G.c,pgc,m,G.c->FBF,G.c->FBu,G.c->FBv,G.c->FBw);
+                    fb_obj[nb]->face_data_fnpf(G.p,G.c,pgc,m,G.c->FBF,G.c->FBu,G.c->FBv,G.c->FBw,-1,G.box(nb));
                 }
             }
             else

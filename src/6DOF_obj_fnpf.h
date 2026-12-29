@@ -54,7 +54,7 @@ public:
     // Fs: the part of rho/2 |u|^2 in the loads from the pressure on the hull, Fm: the same from the momentum of the water
     // around the body (6DOF_obj_fnpf_momentum.cpp), area: the free surface with the weight of that, as visited
     struct fnpf_force_sum { double F[3], Mo[3], Am[36], Atot, Fs[6], Fm[6], F1[6], area, phi; bool own = true;
-        double Fc[6], Q[6]; std::vector<double> tri; };   // momentum_rate
+        double Fc[6], Q[6], Rw[2], Mw[2]; std::vector<double> tri; };   // momentum_rate
     void solve_eqmotion_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, bool);
     // several bodies (X 20 > 1): the stage in two parts around the coupled added-mass solve
     // of fnpf_6DOF::motion: loads and the body's block, then the accelerations and the RK stage
@@ -76,7 +76,9 @@ public:
     int ray_cast_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, slice&, int lim=-1, bool ghosts=true);
     // the part of the cell faces that the hull closes (6DOF_obj_fnpf_faces.cpp)
     void face_cuts_fnpf(lexer*, fdm_fnpf*, double*, const std::vector<int>&, bool);
-    void face_data_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, double*, double*, double*, double*, int lim=-1);
+    void face_data_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, double*, double*, double*, double*, int lim=-1, const int *box=nullptr);
+    // box = {i0,i1,j0,j1}: the columns of the rank whose centres lie in x0 .. x1, y0 .. y1, and one more on every side
+    void columns_box(lexer*, double x0, double x1, double y0, double y1, int *box) const;
     void forces_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, double**, bool);
     // body-following time derivative chi = phi_t + V.grad(phi) (V = u_c + w x r): free-surface
     // Dirichlet data of the psi_0 solve, chi = phi_t + V.grad(phi) outside the footprint
@@ -109,9 +111,24 @@ public:
         }
     };
     void hull_point_set(lexer*, fdm_fnpf*, const Eigen::Vector3d &x, const Eigen::Vector3d &n, hull_point&);
+    
+    // the loads of several bodies at the same time (fnpf_6DOF::forces, host_par): the integrals of a body write its own
+    // data only. They look up the grid with these, posf_i, posf_j, posc_sig and ccslipol4 of the grid without their shared
+    // indices; where those would leave the regular search (a point outside of the grid), hull_odd is set and the
+    // body is integrated again on its own, with the functions of the grid
+    int hull_i(lexer*, double);
+    int hull_j(lexer*, double);
+    int hull_k(lexer*, int, int, double, double, double);
+    double hull_slice(lexer*, slice&, double, double);
+    void hull_threads(bool on) {hull_par = on; hull_odd = false;}
+    bool hull_again() const {return hull_odd;}
+    // forces_fnpf in two parts: the integrals of this rank, the reductions and the loads
+    void forces_fnpf_part(lexer*, fdm_fnpf*, double *psi0, double **psi, bool computeA, fnpf_force_sum&);
     // the water around the body whose momentum gives the mean loads: h the cell size at the body
     void momentum_zone(lexer*, double h);
-    double momentum_weight(double x, double y, bool plane) const;    // plane: 2D
+    bool momentum_box(lexer*, int cells, int *box) const;    // the columns it can reach and cells more, false: none
+    double momentum_weight(double x, double y, bool plane) const {const double z[6]={mz_x0,mz_y0,mz_c,mz_s,mz_a,mz_b}; return momentum_weight(z,x,y,plane);}
+    double momentum_weight(const double *z, double x, double y, bool plane) const;    // plane: 2D
     void momentum_sum(lexer*, fdm_fnpf*, const std::function<bool(double,double)>*, fnpf_force_sum&);
     // the hull's own velocity in it from the potential along the waterline (psi_0 as chi, 6DOF_obj_fnpf_momentum.cpp)
     bool momentum_line_on(lexer*) const;
@@ -120,7 +137,7 @@ public:
     // is that of the start of a step; Fa, the loads from the accelerations of the step, once these are known
     void momentum_first(bool on) {mr_first = on;}
     void momentum_hold(const Eigen::Matrix<double,6,1> &Fa);
-    void momentum_rate(lexer*, ghostcell*, fnpf_force_sum&);
+    void momentum_rate(lexer*, ghostcell*, fnpf_force_sum&, double beta);
     double momentum_blend(lexer*, const fnpf_force_sum&) const;
     void forces_fnpf_zero(lexer*, fnpf_force_sum&);
     void forces_fnpf_sum(lexer*, fdm_fnpf*, double*, double**, bool, const std::function<bool(double,double)>*, fnpf_force_sum&);
@@ -182,8 +199,11 @@ private:
     // momentum_rate: potential and wetted (1) at the centroids of the hull triangles at the last start of a step, its
     // time and loads from phi_t; the two stages of the running mean of the difference
     std::vector<double> mr_phi;
-    double mr_t=0.0, mr_Fc[6]={0.0,0.0,0.0,0.0,0.0,0.0}, mr_E1[6]={0.0,0.0,0.0,0.0,0.0,0.0}, mr_E2[6]={0.0,0.0,0.0,0.0,0.0,0.0};
+    double mr_t=0.0, mr_age=0.0, mr_w=0.0, mr_Fc[6]={0.0,0.0,0.0,0.0,0.0,0.0}, mr_E1[6]={0.0,0.0,0.0,0.0,0.0,0.0}, mr_E2[6]={0.0,0.0,0.0,0.0,0.0,0.0};
     bool mr_first=false;
+    // the whole horizontal load at that time, the same from the water around the body: the flux Rw, its momentum Mw; the
+    // part of the strip that was there, the zone (mz_)
+    double mr_F[2]={0.0,0.0}, mr_Rw[2]={0.0,0.0}, mr_Mw[2]={0.0,0.0}, mr_b=0.0, mr_z[6]={0.0,0.0,1.0,0.0,0.0,0.0};
     
     std::vector<double> strip_q_;      // the strips' part of rho/2 |u|^2
     
@@ -195,6 +215,8 @@ private:
     // when a crest floods it
     bool freeboard(lexer*, double, double, double) const;
     double c0z=0.0;   // z of the centre of gravity at the start
+    
+    bool hull_par=false, hull_odd=false;   // hull_threads
     
     void externalForces_fnpf(lexer*, ghostcell*, int, bool);
     
@@ -214,7 +236,7 @@ private:
     std::vector<double> cut_z;
     std::vector<char> cut_in;
     std::vector<float> cut_t[3];
-    std::vector<std::vector<double>> cut_hits;
+    std::vector<std::vector<double>> cut_hits, col_hits;
     
     std::vector<chim_level> chim_lev_;   // X 18 on the patches, by refinement level
 };

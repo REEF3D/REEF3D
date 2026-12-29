@@ -178,6 +178,10 @@ public:
     const double *pwl = nullptr;
     std::vector<int> pwlq;
     double pwlf = 1.0;
+    // G 7 1: the cells next to finer patches (indices) and the part of their water level that came through the faces next to the
+    // patches in the step so far (sflow_amr::mass_hook): the refluxing at its end replaces it with the flux of the patches
+    std::vector<int> subq;
+    std::vector<double> subi;
 
     // semi-implicit step: the still water depth of that coarse cell (its bed the mean of its children), NaN elsewhere
     std::vector<double> pdep;
@@ -185,6 +189,11 @@ public:
     // subgrid bathymetry (A 237 1, sflow_subgrid.h) and hydraulic structures (A 238 1, sflow_structures.h), nullptr otherwise
     sflow_subgrid *sg = nullptr;
     sflow_structures *struc = nullptr;
+
+    // the discharge of the last step over the outflow side (gcslout) out of the domain, this rank [m3/s], from the
+    // continuity (sflow_eta::update, sflow_momentum_SI::eta_update), for the log (ioflow_f::Qout2D); qoset: it is set
+    double qoface = 0.0;
+    bool qoset = false;
 
     // vegetation (A 239 1, sflow_vegetation.h) and the transport of substances (A 245 1, sflow_transport.h), nullptr otherwise
     sflow_vegetation *veg = nullptr;

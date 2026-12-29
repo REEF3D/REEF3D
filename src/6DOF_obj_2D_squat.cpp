@@ -148,6 +148,10 @@ sflow_hull_box sixdof_obj_2D::hull_axes() const
 // the rectangle around the triangles below the still water level, in the axes of the body
 sflow_hull_box sixdof_obj_2D::hull_box(lexer *p)
 {
+    // (once per position: the step asks for it several times)
+    if(box_n==pose_n && pose_n>0 && box_wd==p->wd && box_R==R_ && box_c==c_)
+    return box;
+
     sflow_hull_box b = hull_axes();
     b.x0 = b.y0 = 1.0e20;
     b.x1 = b.y1 = -1.0e20;
@@ -163,6 +167,12 @@ sflow_hull_box sixdof_obj_2D::hull_box(lexer *p)
         b.y0 = MIN(b.y0,e);
         b.y1 = MAX(b.y1,e);
     }
+
+    box = b;
+    box_n = pose_n;
+    box_wd = p->wd;
+    box_R = R_;
+    box_c = c_;
 
     return b;
 }

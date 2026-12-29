@@ -857,7 +857,7 @@ void nhflow_amr::pr_stencils()
 
             const int i0 = EXT+2*bi, j0 = EY+ychild(bj);
 
-            bool hi = (bi>0 && bi<c->nx/2-1 && bj>0 && bj<nby-1) && rcubic(pp,i0,j0) && sub==0;
+            bool hi = sy==1 && c->rin[k]!=0 && rcubic(pp,i0,j0) && sub==0;
 
             int na = 4;
             double wa[4] = {0.25,0.25,0.25,0.25};
@@ -880,6 +880,8 @@ void nhflow_amr::pr_stencils()
             }
 
             prblock &B = pr_rbk[id][k];
+            // (inner: within this patch, for the restriction of the residuals, which do not take the columns of the others)
+            B.inner = (bi>0 && bi<c->nx/2-1 && bj>0 && bj<nby-1);
             B.mode = hi ? 1 : (na==4 ? 2 : 3);
             B.src = fidx(pp,i0,j0,0);
             for(int m=0; m<4; ++m)
@@ -957,13 +959,16 @@ void nhflow_amr::pr_stencils()
 
 // restrict_col with the blocks of pr_stencils
 template<class SEL>
-void nhflow_amr::pr_restrict(SEL sel)
+void nhflow_amr::pr_restrict(SEL sel, bool sib)
 {
     using namespace nhflow_amr_detail;
 
     for(int l=wtop(); l>=wlo+1; --l)
     {
         const int Kc = klev(l-1);
+        if(sib)
+        sib_col(l,7420+l,sel);
+
         block_up(l,Kc+1,7500+l,
                  [&](reefamr_patch *c, int id, int k, double *v)
                  {
@@ -976,9 +981,9 @@ void nhflow_amr::pr_restrict(SEL sel)
                      for(int K=0; K<=Kc; ++K)
                      {
                          const int n0 = B.src + fz*K;
-                         if(B.mode==1)
+                         if(B.mode==1 && (sib || B.inner))
                          v[K] = rc4([&](int a, int b) { return src[n0+a*sI+b*sJ]; });
-                         else if(B.mode==2)
+                         else if(B.mode<=2)
                          v[K] = 0.25*(src[n0] + src[n0+sI] + src[n0+sJ] + src[n0+sI+sJ]);
                          else
                          v[K] = B.wa[0]*src[n0] + B.wa[2]*src[n0+sI] + B.wa[1]*src[n0+sJ] + B.wa[3]*src[n0+sI+sJ];
@@ -1103,7 +1108,7 @@ void nhflow_amr::pr_sync(int k, bool d1)
 
     pr_dir = (k>=0);
 
-    pr_restrict(sel);
+    pr_restrict(sel,true);
 
     if(nblk>0)
     pr_fill0(sel);
@@ -1113,6 +1118,7 @@ void nhflow_amr::pr_sync(int k, bool d1)
         double *x0 = pvec(-1,k);
         pgc0->gcparax7(p0,x0,7);
         pgc0->gcparax7co(p0,x0,7);
+        rim_cols({},{},{x0},7462);
     }
 
     for(int l=MAX(wlo,1); l<=wtop(); ++l)
@@ -1160,6 +1166,7 @@ void nhflow_amr::pr_fill0(SEL sel)
         double *x0 = sel(-1);
         pgc0->gcparax7(p0,x0,7);
         pgc0->gcparax7co(p0,x0,7);
+        rim_cols({},{},{x0},7462);
     }
 }
 
@@ -1304,6 +1311,7 @@ void nhflow_amr::pr_prec(int kr, int kz)
         {
             pgc0->gcparax7(p0,z,7);
             pgc0->gcparax7co(p0,z,7);
+            rim_cols({},{},{z},7462);
         }
     }
 
@@ -1450,6 +1458,7 @@ void nhflow_amr::pr_prec(int kr, int kz)
         {
             pgc0->gcparax7(p0,z,7);
             pgc0->gcparax7co(p0,z,7);
+            rim_cols({},{},{z},7462);
         }
 
         for(int l=1; l<=wl; ++l)

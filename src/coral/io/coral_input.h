@@ -165,7 +165,7 @@ Architect: Hans Bihs
 //   resistance <name> panel <mesh.gdf | mesh.dat | mesh.stl | wigley <L> <B> <T> <nx> <nz> [a2 <a>] [freeboard <h> <n>] | box ...> [scale <s>] [rotz <deg>]
 //          [at <x y z>] (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both|nonlinear|all>] [lambda_max <l>]
 //          [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
-//          [nl_iterations <40>] [nl_tolerance <0.002>] [nl_relax <1>] [fs_raise <0.8>] [mass <m>] [cog <x y z>]
+//          [nl_iterations <40>] [nl_tolerance <0.002>] [nl_relax <1>] [fs_raise <a>] [depth <h>] [tank_width <W>] [mass <m>] [cog <x y z>]
 //          [running_trim [iterations <n>] [tolerance <t>]] [free_surface <prefix>] [save <file>] [vtk <file>]
 //        the steady wave resistance in calm water of a hull advancing along +x (bow at the largest x), deep water, fixed
 //        sinkage and trim, computed while the input is read and written to save (<name>_resistance.dat): Michell's
@@ -179,7 +179,10 @@ Architect: Hans Bihs
 //        0.3 U^2/(2 g) above the still water, dry behind (the counter ahead of it needs panels narrow enough across to give the waterline
 //        there); running_trim: she sinks and trims with the iteration; nl_iterations, nl_tolerance:
 //        the residual of the kinematic condition over U; nl_relax: share of each change of the surface (halved by itself, twice at most, if it
-//        diverges); fs_raise: height of the source panels above the water, in their length. In save after the columns of the others;
+//        diverges); fs_raise: height of the source panels above the water, in their length (0.8; 0.45 if more than 8 waves
+//        lie along the grid behind the bow). depth: a flat bed h below the still water, tank_width: vertical walls at y = +-W/2, she in their middle
+//        (fs_width is then W/2; without it, over a bed, walls at fs_width, by default 2.5; nonlinear only; squat with running_trim;
+//        a slow ship, Fr below about 0.13: fs_per_wave 3 or 4, too coarse for her small waves, which then stay out, the squat does not need them). In save after the columns of the others;
 //        free_surface then writes <prefix>_nl_<i>.dat and the wave along the side, <prefix>_side_<i>.dat.
 //        Nothing else needed in the file ('time dt 1 end 0' skips the time integration).
 //   seakeeping <name> panel <mesh | wigley ... | box ...> [scale] [rotz] [at] (froude <Fr> ... | speeds <U> ...) [length <L>]
@@ -563,9 +566,10 @@ Architect: Hans Bihs
 //        cross-flow velocity and acceleration are taken (default five local shedding periods; MoorDyn: 500 dtM);
 //        in-line VIV is left out (as MoorDyn), the static start and settling have none;
 //        viv coupled: the vibration across and along the flow instead (recommended for cables and risers; with its own
-//        coefficients Cl 1.15, cF 0.19, dF 0.07, Cl_il 0.6 for Cdn 1.2, from forced-vibration tests of rigid cylinders;
+//        coefficients Cl 1.15, cF 0.171, dF 0.063, Cl_il 0.6 for Cdn 1.2, from forced-vibration tests of rigid cylinders;
 //        coral_mooring_viv.cpp): the lift grows with the amplitude, a force along the flow at twice the shedding, the
-//        Strouhal number from the local Reynolds number, the drag of the vibrating line; about ten segments per half
+//        Strouhal number from the local Reynolds number, the drag and the added mass of the vibrating line; cF 0.19 dF 0.07:
+//        a line that can hardly move along the flow; about ten segments per half
 //        wave of the highest mode across the flow (twice as high along it);
 //        channels <name>_Fa_x .. _Fb_z (forces on the bodies), _Tmax, _Ta, _Tb (end segment tensions, negative
 //        for a segment that pushes with BA_slack); the quasi-static line has a seabed portion
@@ -787,6 +791,15 @@ Architect: Hans Bihs
 //        wind, filtered over filter (2) wake diameters, the deficit with the growth rate k_m (default k) about the
 //        moving centre; channels wake_<rotor>_U _dU _Ct _TI [_y _z]; a wind_probe sees all wakes;
 //        coral/aero/coral_wake.h)
+//   sheet_wind <name> shell <s> [z <z_ref>] [Cf <Cf>] [Cp <n> <d Cp> ...] [Cp_lee <n> <d Cp> ...]
+//        [edge <CdD_windward> <CdD_lee>]
+//        (the wind on a shell that floats flat on the water, a membrane with solar modules in a ring; all coefficients refer
+//        to the wind at the height z_ref (10 m) above the still water, less the velocity of the point; Cf: friction along the
+//        wind per area; Cp: the pressure coefficient over the distance d [m] from the edge the wind comes over, n rows
+//        (negative: suction, the shell is pulled up), times cos^2 of the angle between the wind and the normal of that
+//        edge; Cp_lee: the same over the distance to the edge the wind leaves by, added; edge: drag coefficient times
+//        height [m] of what stands above the water along the edge (a collar, a railing) on the side the wind comes from
+//        and on the lee side; channels <name>_Fx _Fy _Fz _friction _edge _U; coral/aero/coral_sheet_wind.h)
 //   wind_probe <name> <x y z> [body <b>]          (output channels <name>_u _v _w _U of the inflow at the point)
 //   lift_section <name> (polar <file> [flip] | polars <camber> <file> [<camber> <file> ...] [flip] | rotor <file>) [whole]
 //   lift_section <name> frictionless      (thin sections without friction, for sails with 'shape')

@@ -145,6 +145,12 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_SRED,                        // ... the time step: per part of a row the maxima and limits (nhk_sred)
                 NA_SBF, NA_SBN, NA_SBQ,         // ... the boundary faces: their geometry, the numbers of the step, its layers
                 NA_SGF, NA_SGW,                 // ... the eta system on the GPU alone (si_gsolve): the face factors, the wet pattern
+                NA_TLAU, NA_TLAV, NA_TLAW,      // ... the second-order time levels of one grid (tl2): the acceleration of the step ...
+                NA_TLFX, NA_TLFY,               // ... the sources of the predictor ...
+                NA_TLOM,                        // ... omega of the step before (omegaF layout) ...
+                NA_TLMX, NA_TLMY, NA_TLHX, NA_TLHY,     // ... the face depths of the mass flux, of the step before (slices) ...
+                NA_TLHC, NA_TLHE, NA_TLDT,      // ... the cells of the fourth-order stencils, eta of the estimate, deta/dt ...
+                NA_TLWD,                        // ... the wall sides of the cells (4 per column) ...
                 NA_HDX, NA_HDR, NA_HDP, NA_HDA, // ... the implicit horizontal diffusion of one grid (A 512 2, si_hdiff): the
                 NA_HDF, NA_HDD, NA_HDS, NA_HDPS,    // vectors of the CG, the face coefficients, the diagonal, the scalars, the sums
                 // the tracers and the density of the semi-implicit step (A 600, A 620; nhflow_device_tr.cpp): ...
@@ -356,6 +362,7 @@ public:
     //  REEF3D_NHFLOW_DEVICE_PROFILE=1 (Metal): the GPU time per kernel; with REEFMG_DEVICE_PROFILE=1 that of the solve
     std::string profile_report(double steps) const;
     double wait_time() const {return twait;}
+    double lateral_time() const {return tlat;}
     long launches() const {return nlaunch;}
     //  the multi-block grid: the launches of this grid held back by rec (on) as lane lane
     nhf_rec *rec=nullptr;
@@ -420,6 +427,7 @@ public:
     static std::string si_unsupported(lexer*,fdm_nhf*,bool mb=false);
     bool si_attach(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_SI*,std::string &err);
     void si_push(lexer*);
+    void si_pull(lexer*);        // ... and back to it (the checkpoints)
     void si_check(lexer*,fdm_nhf*,std::vector<std::pair<std::string,double>>&);
     bool si_on() const {return si!=nullptr;}
     //  after reduce(): the maxima of nhflow_timestep_SI (|U|, |V|, |W| of the wet cells, the water depth) and its smallest
@@ -471,6 +479,17 @@ private:
     double ttol=1.0e-6;           // the relative residual of the solves of the turbulence model (REEF3D_NHFLOW_DEVICE_TTOL)
     int sgh=1;                    // the half width of the filter of sigma_update (nhflow_filter)
     ghostcell *hpgc=nullptr;      // the projection: the solve on the host (set_solver)
+
+    // the open sides of a coast (iowave_nhflow_lateral.cpp): the host relaxes their columns (lci, lcj; lz: zone, else
+    // only read, the strips next to the zones) and sets the ghost cells of their edges
+    std::vector<int> lci, lcj;
+    std::vector<unsigned char> lz;
+    double tlat=0.0;              // time of the host in them
+    void lateral_start(lexer*);
+    void lateral_level(lexer*, int Eo);
+    void lateral_vel(lexer*, int UHo, int VHo, int WHo);
+    template<class R> void lateral_columns(lexer*, int a, double *v, bool in, bool zone);
+    void lateral_sync(lexer*);
     solver *hsolv=nullptr;
     std::vector<double> hpc;      // ... its correction
     std::vector<double> hrows;    // REEF3D_NHFLOW_DEVICE_CHECK: the rows of the last solve
@@ -564,6 +583,12 @@ private:
     bool si_allwet(long ub) const;
     //  A 512 2 on one grid: the implicit horizontal diffusion of the predictor (nhflow_momentum_SI::hdiffusion_implicit)
     bool hdon=false;
+    bool stl=false;              // the second-order time levels of one Cartesian grid (tl2 of the CPU object) ...
+    bool tlini=false;            // ... omega of the step before exists ...
+    bool houx=false, houy=false; // ... uniform spacing in x, y: the fourth-order operators
+    void si_omega(const nhf_host_par &H, int det);
+    void si_tlbegin(lexer *p);
+    void si_tlwalls(lexer *p);
     int hdnc=0, hdns=0, hdnblk=0, hdbatch=2;
     bool hdzero=false;
     long hdcalls=0, hdits=0, hdsyncs=0;

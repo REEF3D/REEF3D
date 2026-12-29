@@ -435,7 +435,10 @@ void nhflow_momentum_RK2::phase_P1(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_
     pnhfdf->forcing(p, d, pgc, p6dof, s, alpha, UHo, VHo, WHo, WL, fin);
     
     if(p->X15==11 && p->X10>0)
+    {
+    nhflow_bodyflux::rc_carry(p,d,pgc,alpha);
     nhflow_bodyflux::rc_gravity(p,d,pgc,alpha*p->dt);
+    }
 }
 
 // stage s: velocities, reforcing (after the pressure projection)

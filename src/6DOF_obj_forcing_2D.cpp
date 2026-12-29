@@ -68,7 +68,14 @@ void sixdof_obj_2D::updateForcing_stl(lexer *p, ghostcell *pgc, slice &press, sl
     double dfdx,dfdy,dnorm,nx,xc,yc;
     const bool volume = volume_draft(p);
 
-	WSLICELOOP4
+    // SFLOW on a device: the cells the pressure can reach (window_hull), zero in the others
+    int i0 = 0, i1 = p->knox, j0 = 0, j1 = p->knoy;
+    if(wwin && p->geo_curv!=1)
+    window_hull(i0,i1,j0,j1);
+
+    for(i=i0; i<i1; ++i)
+    for(j=j0; j<j1; ++j)
+    PSLICECHECK4
     {
         H = Hsolidface_2D(p,0,0);
         

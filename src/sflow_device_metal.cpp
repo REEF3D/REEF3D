@@ -1941,9 +1941,9 @@ kernel void k_stu_row(constant sfl_par &P [[buffer(0)]],
                   const device float *cg [[buffer(19)]], const device float *cn [[buffer(20)]],
                   const device float *rw [[buffer(21)]], device float *co [[buffer(22)]],
                   device float *dg [[buffer(23)]], device float *rh [[buffer(24)]],
-                  uint2 g [[thread_position_in_grid]])
+                  uint2 gid [[thread_position_in_grid]])
 {
-    stu_row(P,int(g.x),int(g.y),f,g,fn,U,V,nut,rk,PK,US,CF,eta,el,dep,wet,fl,rdx,rdy,met,cg,cn,rw,co,dg,rh);
+    stu_row(P,int(gid.x),int(gid.y),f,g,fn,U,V,nut,rk,PK,US,CF,eta,el,dep,wet,fl,rdx,rdy,met,cg,cn,rw,co,dg,rh);
 }
 
 kernel void k_stu_rb(constant sfl_par &P [[buffer(0)]],

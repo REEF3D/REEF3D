@@ -126,7 +126,7 @@ void sixdof_sflow::ext_connect(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"6DOF SFLOW: external dynamics (fluid_body): "<<why<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 

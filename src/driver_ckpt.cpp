@@ -59,6 +59,7 @@ Author: Hans Bihs
 #include"nhflow_turbulence.h"
 #include"nhflow_momentum.h"
 #include"nhflow_longrun.h"
+#include"nhflow_timestep.h"
 #include"ks_map.h"
 #include"ioflow.h"
 #include"cfd_ckpt.h"
@@ -133,6 +134,10 @@ reefrun_ckpt& driver::ckpt()
         }
         if(p->A10==5)
         {
+            // a device holds the state (N 60): all fields and the state of the step on the host first
+            if(pnhfstep->pdev!=nullptr)
+            pnhfstep->pdev->state_host(p,d,pgc);
+
             nhflow_ckpt_fields(p,d,wd,wi);
             pnhfturb->ckpt_fields(wd,wi);
             pnhfmom->ckpt_fields(wd,wi);

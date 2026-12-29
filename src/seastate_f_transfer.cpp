@@ -102,10 +102,10 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
 
     auto use = [&](int a, int b) {return e->wet(a-m,b-mj)==1 && e->N->spec(a-m,b-mj)!=nullptr;};
 
-    bool ok = ptrans->open("seastate-transfer.r3k",err);
+    bool ok = ptrans->open(tname,err);
 
     // Phase 49: further water levels
-    for(int n=2; ok && std::ifstream("seastate-transfer-"+std::to_string(n)+".r3k").good(); ++n)
+    for(int n=2; ok && p->A718==3 && std::ifstream("seastate-transfer-"+std::to_string(n)+".r3k").good(); ++n)
     {
         if(tlev.empty())
         {
@@ -186,12 +186,12 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     nref = pgc->globalsum(nref);
 
     if(ok && !(nref>0.0))
-    err = "no reference point of seastate-transfer.r3k lies in a wet cell of the domain";
+    err = "no reference point of "+tname+" lies in a wet cell of the domain";
 
     if(!ok || !(nref>0.0))
     {
         if(p->mpirank==0)
-        cout<<endl<<"SEASTATE input error  --  A 718 3: "<<(err.empty() ? std::string("seastate-transfer.r3k cannot be read on all ranks") : err)<<endl<<endl;
+        cout<<endl<<"SEASTATE input error  --  A 718 "<<p->A718<<": "<<(err.empty() ? tname+" cannot be read on all ranks" : err)<<endl<<endl;
 
         pgc->final(true);
     }
@@ -212,6 +212,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     }
     nin = pgc->globalsum(nin);
 
+    if(HsN==nullptr)
     HsN = new slice4(p);
     p0A740 = (p->A740==1);
     p0A741 = p->A741_gamma;
@@ -267,7 +268,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     {
     const double pi = 3.14159265358979323846;
     const streamsize pr = cout.precision();
-    cout<<setprecision(4)<<"SEASTATE diffraction from an FNPF transfer function (A 718 3): seastate-transfer.r3k, "<<ptrans->nx<<" x "<<ptrans->ny
+    cout<<setprecision(4)<<"SEASTATE diffraction from "<<(p->A718==4 ? "its own" : "an FNPF")<<" transfer function (A 718 "<<p->A718<<"): "<<tname<<", "<<ptrans->nx<<" x "<<ptrans->ny
         <<" points of "<<ptrans->dx<<" x "<<ptrans->dy<<" m, "<<ptrans->nf<<" bands "<<ptrans->f0-0.5*ptrans->df<<" to "
         <<ptrans->f0+(double(ptrans->nf)-0.5)*ptrans->df<<" Hz, "<<ptrans->nd<<" directions "<<ptrans->th0*180.0/pi<<" to "
         <<(ptrans->th0+double(ptrans->nd-1)*ptrans->dth)*180.0/pi<<" deg; "<<setprecision(8)<<nin<<" wet cells in the box, "<<nref<<" of "
@@ -277,9 +278,9 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     else
     cout<<"no limit by breaking (A 740 0)"<<endl;
     if(carry)
-    cout<<"SEASTATE diffraction (A 718 3): the corrected waves of "<<long(nheld+0.5)<<" cells carried on through the "<<long(nout+0.5)<<" wet cells around them"<<endl;
+    cout<<"SEASTATE diffraction (A 718 "<<p->A718<<"): the corrected waves of "<<long(nheld+0.5)<<" cells carried on through the "<<long(nout+0.5)<<" wet cells around them"<<endl;
     else if(nout>0.0)
-    cout<<"SEASTATE diffraction (A 718 3): the "<<long(nout+0.5)<<" wet cells around the box are not corrected"
+    cout<<"SEASTATE diffraction (A 718 "<<p->A718<<"): the "<<long(nout+0.5)<<" wet cells around the box are not corrected"
         <<(p->A776>0 ? " (the GSE closure A 776)" : " (no cell of the box with the full weight)")<<endl;
     cout.precision(pr);
     }
@@ -352,12 +353,12 @@ void seastate_f::transfer_level(lexer *p, ghostcell *pgc, bool ini)
 
     tzdm = q[0]>0.0 ? q[1]/q[0] : 0.0;
 
-    if(p->mpirank!=0 || !(q[0]>0.0))
+    if(p->mpirank!=0 || !(q[0]>0.0) || p->A718==4)
     return;
 
     const double dm = q[1]/q[0], dc = q[2]/q[0], dr = std::sqrt(q[3]/q[0]), dz = z-ptrans->zlev;
     const streamsize pr = cout.precision();
-    cout<<setprecision(4)<<"SEASTATE diffraction (A 718 3): water level at the reference points "<<z<<" m, of the FNPF run"<<(tlev.empty() ? " " : "s ");
+    cout<<setprecision(4)<<"SEASTATE diffraction (A 718 "<<p->A718<<"): water level at the reference points "<<z<<" m, of the FNPF run"<<(tlev.empty() ? " " : "s ");
     if(tlev.empty())
     cout<<ptrans->zlev;
     else
@@ -675,7 +676,7 @@ void seastate_f::transfer_report(lexer *p)
 
     const double share = ptrans->mk/ptrans->mt;
     const streamsize pr = cout.precision();
-    cout<<setprecision(4)<<"SEASTATE diffraction (A 718 3): Hs "<<4.0*std::sqrt(ptrans->mt)<<" m at the reference points, "<<100.0*share
+    cout<<setprecision(4)<<"SEASTATE diffraction (A 718 "<<p->A718<<"): Hs "<<4.0*std::sqrt(ptrans->mt)<<" m at the reference points, "<<100.0*share
         <<" % of the energy in the band and the directions of the transfer function (the rest is without it); the companion solution in the box: "
         <<tit<<" iterations in the last step";
     if(tW!=nullptr)

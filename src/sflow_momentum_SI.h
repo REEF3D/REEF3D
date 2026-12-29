@@ -202,6 +202,7 @@ private:
         int cs;         // side: 1 x-, 2 y+, 3 y-, 4 x+
         int type;       // bc_type
         bool section;   // inflow of a river section (ioflow, B 60)
+        bool out;       // face of the outflow side (gcslout)
         int fi,fj;      // face index (x-face for cs 1/4, y-face for cs 2/3)
         int gi,gj;      // first ghost cell
         double s;       // inward normal in the face direction (+1 / -1)
@@ -481,7 +482,8 @@ private:
     void hull_cross(lexer*, fdm2D*, ghostcell*);
     void hull_cross_grid(lexer*, fdm2D*, ghostcell*, sixdof_sflow*);
     void cell_faces(lexer*, fdm2D*, ghostcell*);
-    slice4 sps;
+    // spn: ... at t^n, with the water level of t^n in the source term of the predictor (src_lev)
+    slice4 sps, spn;
     void ship_level(lexer*, fdm2D*, ghostcell*);
 
     // the coupled system on the grids of the mesh refinement (sflow_momentum_SI_nh_amr.cpp; sflow_amr::si_nh_solve

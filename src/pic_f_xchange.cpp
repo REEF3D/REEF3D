@@ -65,7 +65,7 @@ void pic_f::periodic_ini(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         std::cout<<std::endl<<"!!! PIC (F 81) needs "<<why<<" !!!"<<std::endl<<std::endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 }
@@ -109,6 +109,10 @@ void pic_f::xchange(lexer *p, ghostcell *pgc)
         if(c>=per_e[d])
         across(q,d,-L);
     }
+
+    // one rank: all are here
+    if(p->M10==1)
+    return;
 
     for(int pass=0; pass<8; ++pass)
     {
@@ -226,6 +230,10 @@ void pic_f::halo(lexer *p, ghostcell *pgc, std::vector<double> &H, bool vel)
         const int nblo = dir==0 ? p->nb1 : (dir==1 ? p->nb3 : p->nb5);
         const int nbhi = dir==0 ? p->nb4 : (dir==1 ? p->nb2 : p->nb6);
 
+        // no neighbour, nothing to give
+        if(nblo==-2 && nbhi==-2 && !per[dir])
+        continue;
+
         std::vector<double> lo, hi, recv;
 
         // across a periodic side: the coordinates on the other side
@@ -235,18 +243,20 @@ void pic_f::halo(lexer *p, ghostcell *pgc, std::vector<double> &H, bool vel)
         const double slo = pd && N[marge]<=per_s[dir] ? L : 0.0;
         const double shi = pd && N[nc+marge]>=per_e[dir] ? -L : 0.0;
 
+        const double cb = N[band+marge], ce = N[nc-band+marge];
+
         auto pick = [&](const double *r)
         {
             const double c = r[dir==0 ? 0 : (dir==1 ? 1 : 2)];
-            const int ci = cell(N,nc,c);
 
-            if(ci<band && (nblo!=-2 || self))
+            // cell(c) < band, cell(c) >= nc-band
+            if(c<cb && (nblo!=-2 || self))
             {
             lo.insert(lo.end(),r,r+st);
             lo[lo.size()-st+dir] += slo;
             }
 
-            if(ci>=nc-band && (nbhi!=-2 || self))
+            if(c>=ce && (nbhi!=-2 || self))
             {
             hi.insert(hi.end(),r,r+st);
             hi[hi.size()-st+dir] += shi;

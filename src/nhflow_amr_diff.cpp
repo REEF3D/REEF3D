@@ -489,6 +489,7 @@ void nhflow_amr::df_sync(int k)
     {
         double *x0 = dvec(-1,k);
         pgc0->gcparaxijk_single(p0,x0,dg[0].var);
+        rim_cols({},{x0},{},7463,true);
     }
     pgc0->gc_periodic_ijk(p0,dvec(-1,k));
 
@@ -561,7 +562,9 @@ void nhflow_amr::df_sync(int k)
                      lexer *pp = q->pp;
                      double *dst = dvec(id,k);
                      double wl = 1.0;
-                     if(f.kind==1)
+                     // (velocities of the coarser grid, also from another rank (kind 2) where no patch of the level holds the
+                     // cell: without the water level the increment was wrong by its factor next to a rank boundary)
+                     if(f.kind==1 || (f.kind==2 && !covered(l,f.di-EXT+q->I0,f.dj-EY+q->J0)))
                      {
                          stg S = stage_in(id,df_stage);
                          wl = (*S.WL)(f.di,f.dj);

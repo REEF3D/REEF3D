@@ -34,6 +34,9 @@ namespace
     // the share of the incident energy below which the loss of a cell is that of its surroundings
     const double loss_eps = 0.05;
 
+    // a cell with its centre on the edge of the box is inside whatever the rounding [spacing of the points]
+    const double edge_eps = 1.0e-6;
+
     // 1-|j|^2 up to which a component of version 2 is one wave: the mean over a cell of a curved wave stays a little below 1
     const double one_wave = 0.06;
 
@@ -267,7 +270,7 @@ bool seastate_transfer::map(const std::vector<double> &xf, const std::vector<dou
         u = (ca*X+sa*Y)/dx;
         v = (-sa*X+ca*Y)/dy;
         const double u1 = std::min(std::max(u,0.0),double(nx-1)), v1 = std::min(std::max(v,0.0),double(ny-1));
-        const bool in = (u1==u && v1==v);
+        const bool in = (std::fabs(u1-u)<=edge_eps && std::fabs(v1-v)<=edge_eps);
         u = u1;
         v = v1;
         return in;
@@ -515,7 +518,7 @@ bool seastate_transfer::inside(double X, double Y) const
 {
     const double ca = std::cos(alpha), sa = std::sin(alpha);
     const double u = (ca*(X-x0)+sa*(Y-y0))/dx, v = (-sa*(X-x0)+ca*(Y-y0))/dy;
-    return u>=0.0 && v>=0.0 && u<=double(nx-1) && v<=double(ny-1);
+    return u>=-edge_eps && v>=-edge_eps && u<=double(nx-1)+edge_eps && v<=double(ny-1)+edge_eps;
 }
 
 bool seastate_transfer::near(double X, double Y, double d) const

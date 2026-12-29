@@ -142,6 +142,8 @@ WL, U, V (global fields, root to root, seastate_remote) and receives the
 wave force, div(M), M, Hs, Tp, the orbital velocity at the bed, the
 velocity of the breaker turbulence and the wet cells of the wave grid:
   waves -> host   bilinear between the wet wave cell centres
+                  (A 751 2: div(M) in flux form from M on the faces of the host,
+                  the volume of the host does not change)
   host -> waves   the area mean over the host cells inside the wave cell (eta,
                   U, V over the wet ones, WL over all), bilinear where the
                   host grid is the coarser one

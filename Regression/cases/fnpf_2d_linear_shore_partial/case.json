@@ -1,0 +1,21 @@
+{
+ "description": "FNPF 2D, linear run (A 314 1, RK4) as fnpf_2d_linear_shore, with A 418 0.5 8: the shore reflects a part of the waves by its slope (Battjes, 0.1 xi^2 = 0.56 on this slope 1:6).",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 600,
+ "tags": [
+  "quick",
+  "2d",
+  "fnpf",
+  "waves",
+  "wetdry",
+  "coastline"
+ ],
+ "covers": [
+  "fnpf_fsfbc_wd::coast_absorb_ini"
+ ],
+ "files": [
+  "geo.dat"
+ ],
+ "architect": "Hans Bihs"
+}

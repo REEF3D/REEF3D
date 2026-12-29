@@ -1,0 +1,15 @@
+{
+ "base": "seastate_2d_phase54_diffraction_own",
+ "np": 2,
+ "description": "seastate_2d_phase54_diffraction_own on 2 ranks: the frequencies spread over the ranks, the same result as on one rank.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "mpi"
+ ],
+ "covers": [
+  "seastate_f_mildslope across the ranks"
+ ],
+ "same_as": "seastate_2d_phase54_diffraction_own"
+}

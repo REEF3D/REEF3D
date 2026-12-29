@@ -1,0 +1,27 @@
+{
+ "base": "nhflow_3d_amr_rough_shore",
+ "np": 4,
+ "steps": 100,
+ "ctrl_set": {
+  "P 48": "50",
+  "P 49": "0"
+ },
+ "ctrl_add": [
+  "G 40 1"
+ ],
+ "description": "nhflow_3d_amr_rough_shore on 4 ranks with placed patches (G 40 1), a checkpoint every 50 steps, all kept: the uninterrupted run of nhflow_3d_amr_rough_shore_place4_restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "wetdry",
+  "amr",
+  "adaptive",
+  "mpi",
+  "place",
+  "checkpoint"
+ ],
+ "covers": [
+  "nhflow_amr_ckpt with patches on the shoreline"
+ ],
+ "architect": "Hans Bihs"
+}

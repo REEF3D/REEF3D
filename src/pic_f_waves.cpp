@@ -178,7 +178,7 @@ long long pic_f::wave_rows_side(lexer *p, fdm *a, int side)
                 q.id = ROWID - (number(cj,ck,qj,qk)*2.0 + double(side))*double(4*nl*npd) - double(m);
                 velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
                 if(apic)
-                affine(p,q);
+                affine(p,q,locate(p,q.x,q.y,q.z));
                 P.push_back(q);
             }
         }

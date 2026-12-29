@@ -130,6 +130,21 @@ void fnpf_amr::tc_build(int g)
 
     for(const reefamr_fill &f : gserve[lc+1])
     add(f);
+
+    // level 0: the cells other ranks take around their boxes (corners0)
+    if(g<0)
+    {
+        const vector<int> c = corner_send0(2,true);
+        for(size_t m=0; m<c.size(); m+=2)
+        {
+            char &mk = mark[lij(q,c[m],c[m+1])];
+            if(mk)
+            continue;
+            mk = 1;
+            T.ci.push_back(c[m]);
+            T.cj.push_back(c[m+1]);
+        }
+    }
 }
 
 void fnpf_amr::tc_pack(int g, int n, double *v)
@@ -701,7 +716,7 @@ void fnpf_amr::lap_prec_win(int kr, int kz)
             z[fidx(p0,ii,jj,kk)] = L.act[lq] ? L.u[lq] : 0.0;
         }
 
-        if(p0->mpi_size>1)
+        if(p0->mpi_size>1 || p0->periodic1==2 || p0->periodic2==2)
         {
             pgc0->gcparax7(p0,z,7);
             pgc0->gcparax7co(p0,z,7);

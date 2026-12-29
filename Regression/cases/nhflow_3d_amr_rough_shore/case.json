@@ -1,0 +1,21 @@
+{
+ "description": "nhflow_3d_rough_shore with one level of small patches (tiles of 4 cells) on the moving shoreline (G 22 1), regrid every step. The reference of the runs on several ranks.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 140,
+ "tags": [
+  "3d",
+  "nhflow",
+  "wetdry",
+  "amr",
+  "adaptive"
+ ],
+ "covers": [
+  "nhflow_amr::sync_wet, deep_rule",
+  "nhflow_amr::regrid_state: the state of the old patches"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "geo.dat"
+ ]
+}

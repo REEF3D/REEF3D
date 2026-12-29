@@ -74,8 +74,6 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
     std::vector<double> H;
     halo(p,pgc,H,true);
 
-    const int size = p->imax*p->jmax*p->kmax;
-
     for(int c=0; c<3; ++c)
     {
         if(c==1 && p->j_dir==0)
@@ -85,8 +83,11 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
 
         p2g(p,a,c,H);
 
-        for(int n=0; n<size; ++n)
+        rows(p,[&](int s, int e)
+        {
+        for(int n=s; n<e; ++n)
         conv[c][n] = f.V[n] - conv[c][n];
+        });
 
         if(c==0)
         pgc->start1(p,f,10);
@@ -120,23 +121,97 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
 
     wall_velocity(p,a,pgc);
 
-    for(int n=0; n<size; ++n)
+    rows(p,[&](int s, int e)
     {
-        uo->V[n] = uw->V[n];
-        vo->V[n] = vw->V[n];
-        wo->V[n] = ww->V[n];
+        std::copy(uw->V+s,uw->V+e,uo->V+s);
+        std::copy(vw->V+s,vw->V+e,vo->V+s);
+        std::copy(ww->V+s,ww->V+e,wo->V+s);
+    });
+}
+
+// the sums of the particles at the faces of the three components: the weights and the momentum, single phase with APIC
+// also the lowest and highest velocity of the particles around a face
+void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
+{
+    const bool limit = single && apic, d3 = p->j_dir==1;
+    const int sx = p->jmax*p->kmax, sy = p->kmax, ny = d3 ? 2 : 1;
+
+    for(int c=0; c<3; ++c)
+    if(c!=1 || d3)
+    {
+        clear(p,gsw[c],0.0);
+        clear(p,gsv[c],0.0);
+
+        if(limit)
+        {
+        clear(p,glo[c],1.0e20);
+        clear(p,ghi[c],-1.0e20);
+        }
     }
+
+    // APIC (F 77 1): the velocity of the particle plus its gradient times the distance to the face
+    // weighted with the volume of the particle
+    auto scatter = [&](double x, double y, double z, double vol, const double *vel, const double *grad)
+    {
+        const places q = locate(p,x,y,z);
+
+        for(int c=0; c<3; ++c)
+        {
+        if(c==1 && !d3)
+        continue;
+
+        const int i0 = c==0 ? q.in : q.ic, j0 = c==1 ? q.jn : q.jc, k0 = c==2 ? q.kn : q.kc;
+        const double tx = c==0 ? q.tx : q.sx, ty = c==1 ? q.ty : q.sy, tz = c==2 ? q.tz : q.sz;
+        const double wx[2] = {1.0-tx, tx}, wy[2] = {1.0-ty, ty}, wz[2] = {1.0-tz, tz};
+        const double *X = c==0 ? p->XN+i0+1+marge : p->XP+i0+marge;
+        const double *Y = c==1 ? p->YN+j0+1+marge : p->YP+j0+marge;
+        const double *Z = c==2 ? p->ZN+k0+1+marge : p->ZP+k0+marge;
+        const double *b = grad+3*c;
+        const double val = vel[c];
+        const int g0 = cell_index(p,i0,j0,k0);
+        double *SW = gsw[c].data(), *SV = gsv[c].data(), *LO = glo[c].data(), *HI = ghi[c].data();
+
+            for(int ia=0; ia<2; ++ia)
+            for(int ib=0; ib<ny; ++ib)
+            for(int ic=0; ic<2; ++ic)
+            {
+                const int g = g0 + ia*sx + ib*sy + ic;
+                const double w = wx[ia]*wy[ib]*wz[ic];
+                double v = val;
+
+                if(apic)
+                v += b[0]*(X[ia]-x) + b[1]*(Y[ib]-y) + b[2]*(Z[ic]-z);
+
+                SW[g] += vol*w;
+                SV[g] += vol*w*v;
+
+                if(limit && w>0.0)
+                {
+                LO[g] = std::min(LO[g],val);
+                HI[g] = std::max(HI[g],val);
+                }
+            }
+        }
+    };
+
+    for(const auto &q : P)
+    scatter(q.x,q.y,q.z,q.vol,&q.u,q.b);
+
+    for(size_t m=0; m+NH+12<=H.size(); m+=NH+12)
+    scatter(H[m],H[m+1],H[m+2],H[m+3],&H[m+NH],&H[m+NH+3]);
 }
 
 // component c of the velocity of the faces from the particles (conv: the velocity before)
 void pic_f::p2g(lexer *p, fdm *a, int c, const std::vector<double> &H)
 {
     const int size = p->imax*p->jmax*p->kmax;
-    std::vector<double> sw(size,0.0), sv(size,0.0);
 
-    // single phase with APIC: the lowest and highest velocity of the particles around a face
+    // the sums of the three components in one go
+    if(c==0)
+    p2g_sums(p,H);
+
+    const std::vector<double> &sw = gsw[c], &sv = gsv[c], &vlo = glo[c], &vhi = ghi[c];
     const bool limit = single && apic;
-    std::vector<double> vlo(limit ? size : 0,1.0e20), vhi(limit ? size : 0,-1.0e20);
 
     field &f = c==0 ? static_cast<field&>(a->u) : (c==1 ? static_cast<field&>(a->v) : static_cast<field&>(a->w));
     const int *flag = c==0 ? p->flag1 : (c==1 ? p->flag2 : p->flag3);
@@ -144,51 +219,16 @@ void pic_f::p2g(lexer *p, fdm *a, int c, const std::vector<double> &H)
 
     excess[c].clear();
 
-    conv[c].assign(f.V,f.V+size);
-    clip[c].assign(limit ? size : 0,0.0);
+    copy(p,f.V,conv[c]);
+
+    if(limit)
+    clear(p,clip[c],0.0);
 
     if(single)
-    carried[c].assign(size,0);
-
-    // APIC (F 77 1): the velocity of the particle plus its gradient times the distance to the face
-    // weighted with the volume of the particle
-    auto scatter = [&](double x, double y, double z, double vol, double val, const double *b)
-    {
-        int ii[8], jj[8], kk[8];
-        double ww[8];
-        const int n = stencil(p,c+1,x,y,z,ii,jj,kk,ww);
-
-        for(int m=0; m<n; ++m)
-        {
-            const int g = cell_index(p,ii[m],jj[m],kk[m]);
-            double v = val;
-
-            if(apic)
-            {
-            double X[3];
-            node(p,c+1,ii[m],jj[m],kk[m],X);
-            v += b[0]*(X[0]-x) + b[1]*(X[1]-y) + b[2]*(X[2]-z);
-            }
-
-            sw[g] += vol*ww[m];
-            sv[g] += vol*ww[m]*v;
-
-            if(limit && ww[m]>0.0)
-            {
-            vlo[g] = std::min(vlo[g],val);
-            vhi[g] = std::max(vhi[g],val);
-            }
-        }
-    };
-
-    for(const auto &q : P)
-    scatter(q.x,q.y,q.z,q.vol, c==0 ? q.u : (c==1 ? q.v : q.w), q.b+3*c);
-
-    for(size_t m=0; m+NH+12<=H.size(); m+=NH+12)
-    scatter(H[m],H[m+1],H[m+2],H[m+3],H[m+NH+c],&H[m+NH+3+3*c]);
+    clear(p,carried[c],char(0));
 
     if(single)
-    fmass[c] = sw;
+    copy(p,sw.data(),fmass[c]);
 
     // (a patch of the mesh refinement: with the faces at its low edge, which lie in the margin)
     for(int i=(patch ? -di : 0); i<p->knox; ++i)
@@ -247,7 +287,7 @@ void pic_f::excess_begin(lexer *p, fdm *a, int c)
     field &f = c==0 ? static_cast<field&>(a->u) : (c==1 ? static_cast<field&>(a->v) : static_cast<field&>(a->w));
     field &e = ext(c);
 
-    excess[c].assign(p->imax*p->jmax*p->kmax,0.0);
+    clear(p,excess[c],0.0);
 
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
@@ -516,12 +556,16 @@ void pic_f::g2p(lexer *p, fdm *a)
     // the time over which the velocities went (N 40 5: momentum_rk::step_ssp)
     const double dtv = dtvelocity>0.0 ? dtvelocity : p->dt;
 
+    const double far = -2.0*p->DXM;
+
     for(auto &q : P)
     {
+        const places at = locate(p,q.x,q.y,q.z);
+
         // single phase (F 81 1): a particle more than 2 cells away from the water (spray, a drop) is
         // beyond the velocities extended into the air (3 layers, 0 beyond, pic_f::air_velocity): it
         // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
-        if(ballistic(p,a,q))
+        if(single ? value(p,a->phi,4,at)<far : ballistic(p,a,q))
         {
         q.u += dtv*p->W20;
         q.v = p->j_dir==1 ? q.v + dtv*p->W21 : 0.0;
@@ -535,21 +579,24 @@ void pic_f::g2p(lexer *p, fdm *a)
         }
 
         double un,vn,wn;
+        if(single)
+        value3(p,*uw,*vw,*ww,at,un,vn,wn);
+        else
         velocity(p,a,q.x,q.y,q.z,un,vn,wn);
 
         // F 77 1: APIC, the velocity of the water at the particle and its gradients
         const double c = p->F77==1 ? 0.0 : p->F82;
 
-        const double du = c>0.0 ? un - ipol(p,*uo,1,q.x,q.y,q.z) : 0.0;
-        const double dv = (c>0.0 && p->j_dir==1) ? vn - ipol(p,*vo,2,q.x,q.y,q.z) : 0.0;
-        const double dw = c>0.0 ? wn - ipol(p,*wo,3,q.x,q.y,q.z) : 0.0;
+        const double du = c>0.0 ? un - value(p,*uo,1,at) : 0.0;
+        const double dv = (c>0.0 && p->j_dir==1) ? vn - value(p,*vo,2,at) : 0.0;
+        const double dw = c>0.0 ? wn - value(p,*wo,3,at) : 0.0;
 
         q.u = c*(q.u + du) + (1.0-c)*un;
         q.v = p->j_dir==1 ? c*(q.v + dv) + (1.0-c)*vn : 0.0;
         q.w = c*(q.w + dw) + (1.0-c)*wn;
 
         if(apic)
-        affine(p,q);
+        affine(p,q,at);
 
         // a thin film on a wall, without a cell in the water over it: no pressure holds it there, and
         // its velocity into the wall grew with gravity from step to step (2.5 m/s at the dry beach
@@ -657,21 +704,20 @@ bool pic_f::ballistic(lexer *p, fdm *a, const pic_data &q) const
 }
 
 // APIC: the gradients of the water velocity (extended into the air) at the particle
-void pic_f::affine(lexer *p, pic_data &q)
+void pic_f::affine(lexer *p, pic_data &q, const places &at)
 {
     field &fu = *uw;
     field &fv = *vw;
     field &fw = *ww;
 
-    double val;
-    ipol_grad(p,fu,1,q.x,q.y,q.z,val,q.b);
+    gradient(p,fu,1,at,q.b);
 
     if(p->j_dir==1)
-    ipol_grad(p,fv,2,q.x,q.y,q.z,val,q.b+3);
+    gradient(p,fv,2,at,q.b+3);
     else
     q.b[3] = q.b[4] = q.b[5] = 0.0;
 
-    ipol_grad(p,fw,3,q.x,q.y,q.z,val,q.b+6);
+    gradient(p,fw,3,at,q.b+6);
 
     // F 81 2: next to a face with the velocity of the air no gradient (pic_f::ipol_water)
     if(!single)

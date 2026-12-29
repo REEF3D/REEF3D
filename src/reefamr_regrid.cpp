@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"reefamr.h"
 #include"lexer.h"
 #include"ghostcell.h"
+#include"reef3d_mpmd.h"
 #include<mpi.h>
 #include<cmath>
 #include<iomanip>
@@ -311,10 +312,315 @@ void reefamr::cluster_tiles(vector<vector<unsigned char>> &M, const std::functio
     }
 }
 
+// body_whole: every hull whole in one patch of every level.  What a patch computes for a hull (its footprint, the
+// cells that it cuts, the fill of its interior) is local to the patch and the cells around the patch hold no hull, so
+// a patch edge through a hull leaves its two sides with different closed faces.  The union of the old and the new
+// zone of a body that moves or turns is not a rectangle, and its rectangles (tile_rects) cut the hull.
+//
+// The box of a body on level l holds the tiles of its zone and of the footprint of its box on level l+1.  The box of
+// the current layout stays while it holds that one, else it is the box around both, each with at most par.lazy times
+// the tiles.  Boxes that overlap or touch become one, where the box around them has at most par.lazy times their tiles
+// (touching ones: exactly their tiles); else overlapping boxes are cut between the hulls, and a box around both only
+// where no such cut exists.  Next to cells that no patch may cover (relaxation zones, in- and outflow, dry band) the
+// box is trimmed, down to the hull and a few cells; where the hull itself reaches them, the body is not refined on
+// this level.
+
+// the tiles of level l-1 that proper nesting needs below the tiles r of level l
+std::array<int,4> reefamr::nest_tiles(int l, const std::array<int,4> &r) const
+{
+    const int T = tile;
+    const int a0 = MAX((r[0]*T)/2-nest,0), a1 = MIN(((r[1]+1)*T-1)/2+nest,(GNXV<<(l-1))-1);
+    const int d0 = MAX(((r[2]*T)>>sy)-nest,0), d1 = MIN((((r[3]+1)*T-1)>>sy)+nest,(GNYV<<ysh(l-1))-1);
+    return {a0/T,a1/T,d0/T,d1/T};
+}
+
+// a tile that level l may refine: not forbidden, on level 2 and above with the tiles below it
+bool reefamr::body_tile(int l, int ti, int tj, const std::function<bool(int,int,int)> &forbidden)
+{
+    unsigned char &b = body_ok[l][(size_t)ti*gtny[l]+tj];
+    if(b==2)
+    {
+        bool good = !forbidden(l,ti,tj);
+        if(good && l>1)
+        {
+            const std::array<int,4> n = nest_tiles(l,{ti,ti,tj,tj});
+            for(int a=n[0]; a<=n[1] && good; ++a)
+            for(int d=n[2]; d<=n[3] && good; ++d)
+            good = body_tile(l-1,a,d,forbidden);
+        }
+        b = good ? 1 : 0;
+    }
+    return b==1;
+}
+
+// the tiles of the zone (body_zone) and of the hull with three cells of the level around it (body_hull) of every body
+void reefamr::body_boxes_ini()
+{
+    lexer *p = p0;
+    const int nb = (int)zones.size(), nl = maxlev+1, T = tile, BIG = 1<<28;
+
+    body_ok.assign(nl,vector<unsigned char>());
+    for(int l=1; l<=maxlev; ++l)
+    body_ok[l].assign((size_t)gtnx[l]*gtny[l],2);
+    body_zone.assign(nl,vector<std::array<int,4>>(nb,{0,-1,0,-1}));
+    body_hull = body_zone;
+    if(nb==0)
+    return;
+
+    // in the level-0 cells: the zone (as zone_test), then the hull per level; minima, and maxima with the sign changed
+    vector<int> v((size_t)nb*nl*4,BIG);
+    for(int m=0; m<nb; ++m)
+    if(zones[m].smin<zones[m].smax)
+    for(int l=0; l<nl; ++l)
+    {
+        const reefamr_zone &z = zones[m];
+        int *q = &v[(size_t)(m*nl+l)*4];
+        for(int ii=0; ii<NX0; ++ii)
+        {
+            const double x = p->XP[ii+marge], a = p->XN[ii+marge], b = p->XN[ii+marge+1], pad = 3.0*(b-a)/double(1<<l);
+            if(l==0 ? (x>=z.cx+z.sback && x<=z.cx+z.sfront) : (b>=z.bx0-pad && a<=z.bx1+pad))
+            {
+            q[0] = MIN(q[0],ii+O0i);
+            q[1] = MIN(q[1],-(ii+O0i));
+            }
+        }
+        for(int jj=0; jj<NY0; ++jj)
+        {
+            const double y = p->YP[jj+marge], a = p->YN[jj+marge], b = p->YN[jj+marge+1], pad = 3.0*(b-a)/double(1<<ysh(l));
+            if(l==0 ? (y>=z.cy+z.nlo && y<=z.cy+z.nhi) : (sy==0 || (b>=z.by0-pad && a<=z.by1+pad)))
+            {
+            q[2] = MIN(q[2],jj+O0j);
+            q[3] = MIN(q[3],-(jj+O0j));
+            }
+        }
+    }
+    MPI_Allreduce(MPI_IN_PLACE,&v[0],(int)v.size(),MPI_INT,MPI_MIN,reef3d_comm());
+
+    auto tiles = [&](int l, const int *q) -> std::array<int,4>
+    {
+        if(q[0]==BIG || q[2]==BIG)
+        return {0,-1,0,-1};
+        return {(q[0]<<l)/T,(((1-q[1])<<l)-1)/T,(q[2]<<ysh(l))/T,(((1-q[3])<<ysh(l))-1)/T};
+    };
+    for(int m=0; m<nb; ++m)
+    for(int l=1; l<nl; ++l)
+    {
+        body_zone[l][m] = tiles(l,&v[(size_t)(m*nl)*4]);
+        body_hull[l][m] = tiles(l,&v[(size_t)(m*nl+l)*4]);
+    }
+}
+
+// level l (the finest first, M with the flags and the footprint of level l+1): the boxes body_new[l], filled in M
+void reefamr::body_boxes(int l, vector<unsigned char> &M, const std::function<bool(int,int,int)> &forbidden)
+{
+    typedef std::array<int,4> box;
+    const int gy = gtny[l];
+    auto cnt = [](const box &b) {return (b[1]<b[0] || b[3]<b[2]) ? 0.0 : double(b[1]-b[0]+1)*double(b[3]-b[2]+1);};
+    auto cup = [](const box &a, const box &b) {return box{MIN(a[0],b[0]),MAX(a[1],b[1]),MIN(a[2],b[2]),MAX(a[3],b[3])};};
+    auto holds = [](const box &a, const box &b) {return a[0]<=b[0] && a[1]>=b[1] && a[2]<=b[2] && a[3]>=b[3];};
+    auto meet = [](const box &a, const box &b) {return a[0]<=b[1] && b[0]<=a[1] && a[2]<=b[3] && b[2]<=a[3];};
+    auto fits = [&](const box &b)
+    {
+        for(int a=b[0]; a<=b[1]; ++a)
+        for(int d=b[2]; d<=b[3]; ++d)
+        if(!body_tile(l,a,d,forbidden))
+        return false;
+        return true;
+    };
+
+    struct need { box z, core, hull; }; // the box wanted, what it has to hold at least, the hull
+    vector<need> N;
+    vector<box> none;                   // bodies without this level
+
+    for(size_t m=0; m<body_zone[l].size(); ++m)
+    {
+        need q = {body_zone[l][m],body_hull[l][m],body_hull[l][m]};
+        if(cnt(q.z)==0.0)
+        continue;
+        if(cnt(q.core)==0.0)
+        q.core = q.hull = q.z;
+        q.z = cup(q.z,q.core);
+        
+        // the footprint of the level above (its tiles may be refined here: body_tile)
+        if(l<maxlev)
+        for(const box &f : body_new[l+1])
+        if(holds(f,body_hull[l+1][m]))
+        {
+            const box n = nest_tiles(l+1,f);
+            q.core = n;
+            q.z = cup(q.z,n);
+        }
+
+        if(!fits(q.core))
+        {
+            none.push_back(q.z);
+            continue;
+        }
+
+        // trimmed: grown from the core on all sides in turn, as far as the level may refine
+        if(!fits(q.z))
+        {
+            box b = q.core;
+            for(bool more=true; more; )
+            {
+                more = false;
+                for(int s=0; s<4; ++s)
+                {
+                    if(b[s]==q.z[s])
+                    continue;
+                    box e = b;
+                    e[s] += (s%2==0) ? -1 : 1;
+                    box strip = e;
+                    strip[s-s%2] = strip[s-s%2+1] = e[s];
+                    if(fits(strip))
+                    {
+                    b = e;
+                    more = true;
+                    }
+                }
+            }
+            q.z = b;
+        }
+
+        // the box of the current layout
+        for(const box &o : body_now[l])
+        if(meet(o,q.z))
+        {
+            const box u = cup(o,q.z);
+            if(cnt(u)<=par.lazy*cnt(q.z) && fits(u))
+            {
+            q.z = u;
+            break;
+            }
+        }
+        N.push_back(q);
+    }
+
+    // boxes that overlap or touch
+    auto join = [&](size_t a, size_t b)
+    {
+        N[a].z = cup(N[a].z,N[b].z);
+        N[a].hull = cup(N[a].hull,N[b].hull);
+        N.erase(N.begin()+b);
+    };
+    for(bool again=true; again; )
+    {
+        again = false;
+        for(size_t a=0; a<N.size() && !again; ++a)
+        for(size_t b=a+1; b<N.size() && !again; ++b)
+        {
+            box &A = N[a].z, &B = N[b].z;
+            const box u = cup(A,B);
+            const box o = {MAX(A[0],B[0]),MIN(A[1],B[1]),MAX(A[2],B[2]),MIN(A[3],B[3])};
+            const double both = cnt(A) + cnt(B) - cnt(o);
+            
+            // apart, or side by side
+            if(!meet(A,B))
+            {
+                if(cnt(u)==both)
+                {
+                join(a,b);
+                again = true;
+                }
+                continue;
+            }
+
+            const bool may = fits(u);
+            if(may && cnt(u)<=par.lazy*both)
+            {
+            join(a,b);
+            again = true;
+            continue;
+            }
+            
+            // cut in the overlap between the hulls, along x or y; the tiles that fall out of both boxes stay marked
+            for(int s=0; s<4 && !again; s+=2)
+            {
+                const box &ha = N[a].hull, &hb = N[b].hull;
+                const bool first = ha[s+1]<hb[s];
+                if(!first && !(hb[s+1]<ha[s]))
+                continue;
+                box &lo = first ? A : B, &hi = first ? B : A;
+                const int e0 = MAX(first ? ha[s+1] : hb[s+1],o[s]-1), e1 = MIN((first ? hb[s] : ha[s])-1,o[s+1]);
+                if(e0>e1)
+                continue;
+                const int e = (e0+e1)/2;        // the last tile of the lower box
+                for(const box *q : {&A,&B})
+                for(int i=(*q)[0]; i<=(*q)[1]; ++i)
+                for(int d=(*q)[2]; d<=(*q)[3]; ++d)
+                M[(size_t)i*gy+d] = 1;
+                lo[s+1] = MIN(lo[s+1],e);
+                hi[s] = MAX(hi[s],e+1);
+                again = true;
+            }
+            
+            if(!again && may)
+            {
+            join(a,b);
+            again = true;
+            }
+        }
+    }
+
+    for(const box &b : none)
+    for(int a=b[0]; a<=b[1]; ++a)
+    for(int d=b[2]; d<=b[3]; ++d)
+    M[(size_t)a*gy+d] = 0;
+
+    body_new[l].clear();
+    for(const need &q : N)
+    {
+        for(int a=q.z[0]; a<=q.z[1]; ++a)
+        for(int d=q.z[2]; d<=q.z[3]; ++d)
+        M[(size_t)a*gy+d] = 1;
+        body_new[l].push_back(q.z);
+    }
+
+    if(!none.empty() && !body_told && p0->mpirank==0)
+    {
+    cout<<par.name<<": a body reaches the cells that may not be refined (relaxation zone, in- or outflow, dry band): "
+        <<"not refined on level "<<l<<" there"<<endl;
+    body_told = true;
+    }
+}
+
+// the rectangles of every level: the boxes of the bodies whole, the other marked tiles around them (the order of
+// tile_rects)
+void reefamr::body_rects(const vector<vector<unsigned char>> &M)
+{
+    crect.assign(maxlev+1,vector<std::array<int,4>>());
+    for(int l=1; l<=maxlev; ++l)
+    {
+        const int gx = gtnx[l], gy = gtny[l];
+        vector<unsigned char> R = M[l];
+        vector<std::array<int,4>> all;
+        for(const std::array<int,4> &b : body_new[l])
+        {
+            // two boxes that overlap (body_boxes could not join them): the second one in rectangles
+            bool whole = true;
+            for(int a=b[0]; a<=b[1] && whole; ++a)
+            for(int d=b[2]; d<=b[3] && whole; ++d)
+            whole = R[(size_t)a*gy+d]!=0;
+            if(!whole)
+            continue;
+            all.push_back(b);
+            for(int a=b[0]; a<=b[1]; ++a)
+            for(int d=b[2]; d<=b[3]; ++d)
+            R[(size_t)a*gy+d] = 0;
+        }
+        vector<std::array<int,4>> rest;
+        tile_rects(R,gy,0,gx-1,0,gy-1,par.rects,rest);
+        all.insert(all.end(),rest.begin(),rest.end());
+        std::stable_sort(all.begin(),all.end(),[](const std::array<int,4> &a, const std::array<int,4> &b)
+                         {return a[3]!=b[3] ? a[3]<b[3] : a[0]<b[0];});
+        crect[l] = all;
+    }
+}
+
 // the rectangles of level l in the tile range [t0i,t1i] x [t0j,t1j]
 void reefamr::level_rects(int l, const vector<unsigned char> &Ml, int t0i, int t1i, int t0j, int t1j, vector<std::array<int,4>> &done)
 {
-    if(par.rects!=2 || l>=(int)crect.size())
+    if((par.rects!=2 && !body_on) || l>=(int)crect.size())
     {
         tile_rects(Ml,gtny[l],t0i,t1i,t0j,t1j,par.rects,done);
         return;
@@ -358,6 +664,16 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
 
     if(par.zones)
     zone_setup(p);
+    
+    // every hull whole in one patch per level
+    body_keep = false;
+    body_on = par.body_whole && par.zones && par.zalign && nblk==0 && p->geo_curv!=1;
+    if(body_on)
+    {
+    body_boxes_ini();
+    body_new.assign(maxlev+1,vector<std::array<int,4>>());
+    body_now.resize(maxlev+1);
+    }
 
     // cells that no patch may cover now (dry or shallow cells of the module), grown by dryband
     const bool dyn = par.dryband>0;
@@ -484,6 +800,19 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
 
         global_or(M[l]);
 
+        // the current layout without the boxes of the bodies (body_boxes keeps or moves them): the tiles that the
+        // hysteresis and the lazy layout may keep
+        vector<unsigned char> own;
+        if(body_on && gtile[l].size()==M[l].size())
+        {
+            own = gtile[l];
+            for(const auto &b : body_now[l])
+            for(int a=b[0]; a<=b[1]; ++a)
+            for(int d=b[2]; d<=b[3]; ++d)
+            own[(size_t)a*gtny[l]+d] = 0;
+        }
+        const vector<unsigned char> &cur = body_on ? own : gtile[l];
+
         // hysteresis: a refined tile is kept until it has not been flagged for keep
         // regrids, so that a flag which drops below the threshold for a moment does not remove
         // and rebuild the patch
@@ -493,7 +822,7 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
             if(A.size()!=M[l].size())
             A.assign(M[l].size(),255);
 
-            const bool old = gtile[l].size()==M[l].size();
+            const bool old = cur.size()==M[l].size();
             for(size_t t=0; t<M[l].size(); ++t)
             {
                 if(M[l][t])
@@ -501,7 +830,7 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
                 else if(A[t]<255)
                 ++A[t];
 
-                if(!initial && old && !M[l][t] && gtile[l][t] && A[t]<=keep)
+                if(!initial && old && !M[l][t] && cur[t] && A[t]<=keep)
                 M[l][t] = 1;
             }
         }
@@ -530,24 +859,27 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
 
         blocks_propagate(l,M[l],true);
 
+        if(body_on)
+        body_boxes(l,M[l],tile_forbidden);
+
         // lazy layout: the refined tiles of the current layout stay as long as the union with the
         // flagged tiles is at most par.lazy times the flagged tiles.  A patch is kept only with
         // exactly its old box, so every tile that comes or goes rebuilds the patches of the rank
         // (lexer, fdm, kernels, multigrid, body grids); with the union a zone that oscillates
         // with the body settles after one period.  The map is global, all ranks decide alike
-        if(par.lazy>0.0 && !initial && gtile[l].size()==M[l].size())
+        if(par.lazy>0.0 && !initial && cur.size()==M[l].size())
         {
             long nflag=0, nunion=0;
             for(size_t t=0; t<M[l].size(); ++t)
             {
                 nflag += M[l][t] ? 1 : 0;
-                nunion += (M[l][t] || gtile[l][t]) ? 1 : 0;
+                nunion += (M[l][t] || cur[t]) ? 1 : 0;
             }
 
             // (a tile of the layout that is forbidden now, e.g. fallen dry, is not kept)
             if(nflag>0 && double(nunion)<=par.lazy*double(nflag))
             for(size_t t=0; t<M[l].size(); ++t)
-            if(gtile[l][t] && !(dyn && tile_forbidden(l,(int)(t/gtny[l]),(int)(t%gtny[l]))))
+            if(cur[t] && !(dyn && tile_forbidden(l,(int)(t/gtny[l]),(int)(t%gtny[l]))))
             M[l][t] = 1;
         }
     }
@@ -580,6 +912,31 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
         if(layoutM[l].size()==M[l].size())
         M[l] = layoutM[l];
         layoutM.clear();
+
+        // the boxes of the bodies: the tiles 2 + their number (ckpt_write_layout)
+        if(body_on)
+        body_keep = true;
+        if(body_on)
+        for(int l=1; l<=maxlev; ++l)
+        {
+            vector<std::array<int,4>> B;
+            for(int ti=0; ti<gtnx[l]; ++ti)
+            for(int tj=0; tj<gtny[l]; ++tj)
+            {
+                const int m = int(M[l][(size_t)ti*gtny[l]+tj])-2;
+                if(m<0)
+                continue;
+                if(m>=(int)B.size())
+                B.resize(m+1,{gtnx[l],-1,gtny[l],-1});
+                B[m] = {MIN(B[m][0],ti),MAX(B[m][1],ti),MIN(B[m][2],tj),MAX(B[m][3],tj)};
+            }
+            body_new[l] = B;
+            if(!B.empty())
+            body_keep = false;
+        }
+        for(int l=1; l<=maxlev; ++l)
+        for(unsigned char &m : M[l])
+        m = m ? 1 : 0;
     }
 
     // ---- lazy layout: the tile maps did not change, the hierarchy stays as it is
@@ -587,7 +944,7 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
     {
         bool same = true;
         for(int l=1; l<=maxlev && same; ++l)
-        if(gtile[l]!=M[l])
+        if(gtile[l]!=M[l] || (body_on && body_now[l]!=body_new[l]))
         same = false;
 
         if(same)
@@ -599,6 +956,13 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
     }
 
     // ---- rects 2: the rectangles of every level merged where that saves cells, the tile maps grown by them
+    if(body_on)
+    {
+    body_rects(M);
+    // (a restart from a layout without the boxes: all its rectangles, so that the next regrid does not keep them)
+    body_now = body_keep ? crect : body_new;
+    }
+    else
     if(par.rects==2)
     cluster_tiles(M,tile_forbidden);
 
@@ -704,6 +1068,7 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
     // ---- fill, restriction and flux matching plans of the new hierarchy
     rt0 = MPI_Wtime();
     build_plans(pgc);
+    build_sibs(pgc);
     rgt[3] += MPI_Wtime()-rt0;
 
     // ---- state of the new patches, coarse to fine
@@ -1275,6 +1640,27 @@ void reefamr::build_plans(ghostcell *pgc)
         }
     }
 
+    // corners0: does a patch take values from a cell of level 0 next to a corner of a rank box
+    if(np>1 && maxlev>=1)
+    {
+        int need = 0;
+        auto src0 = [&](const reefamr_fill &f) { if(f.kind==1 && f.g==-1 && at_corner0(f.si,f.sj)) need = 1; };
+        for(const reefamr_fill &f : gserve[1])
+        src0(f);
+        for(const reefamr_block &b : bsrv[1])
+        if(b.g==-1 && at_corner0(b.ic,b.jc))
+        need = 1;
+        for(int id : lev[1])
+        {
+            for(const reefamr_fill &f : P[id]->fill)
+            src0(f);
+            for(size_t k=0; k<P[id]->rgrid.size(); ++k)
+            if(P[id]->rgrid[k]==-1 && at_corner0(P[id]->ric[k],P[id]->rjc[k]))
+            need = 1;
+        }
+        need_c0 = pgc->globalimax(need)>0;
+    }
+
     violations = pgc->globalisum(violations);
     if(violations>0 && p0->mpirank==0)
     cout<<par.name<<": "<<violations<<" cells without a coarser grid (nesting)"<<endl;
@@ -1650,6 +2036,16 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
     {
         if(!par.place_whole_zones)
         return false;
+        // the boxes of the bodies (body_boxes); at a restart the bodies are not at their positions yet, and a layout
+        // without the boxes stays whole
+        if(body_on)
+        {
+            if(body_keep)
+            return true;
+            for(const auto &b : body_now[c.lev])
+            if(c.I0<=b[1] && c.I1>=b[0] && c.J0<=b[3] && c.J1>=b[2])
+            return true;
+        }
         int I0,I1,J0,J1;
         box(c,I0,I1,J0,J1);
         for(const reefamr_zone &z : zones)
@@ -2103,4 +2499,49 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
 
     if(me==0 && regrids>0 && fresh && anyold)
     cout<<par.name<<": patches placed anew, predicted load max/mean "<<setprecision(3)<<mold/wmeanp<<" -> "<<mnew/wmeanp<<endl;
+}
+
+// the blocks and cells of a restriction with a 4x4 stencil (sib_fill)
+void reefamr::build_sibs(ghostcell *pgc)
+{
+    sib_any.assign(maxlev+1,0);
+    if(!par.sibs)
+    return;
+
+    vector<int> any(maxlev+1,0);
+
+    for(reefamr_patch *c : P)
+    {
+        const int l = c->lev;
+        c->fillsib.clear();
+        c->rin.clear();
+        if(l<1)
+        continue;
+
+        for(size_t e=0; e<c->fill.size(); ++e)
+        {
+            const reefamr_fill &f = c->fill[e];
+            if(f.di>=EXT-1 && f.di<=EXT+c->nx && f.dj>=EY-sy && f.dj<=EY+c->ny-1+sy && f.kind<=2
+            && covered(l,f.di-EXT+c->I0,f.dj-EY+c->J0))
+            c->fillsib.push_back((int)e);
+        }
+        if(!c->fillsib.empty())
+        any[l] = 1;
+
+        const int nby = c->ny>>sy;
+        c->rin.assign((size_t)(c->nx/2)*nby,1);
+        for(int bi=0; bi<c->nx/2; ++bi)
+        for(int bj=0; bj<nby; ++bj)
+        if(!(bi>0 && bi<c->nx/2-1 && (sy==0 || (bj>0 && bj<nby-1))))
+        {
+            bool in = true;
+            for(int a=-1; a<=2 && in; ++a)
+            for(int b=-sy; b<=2*sy && in; ++b)
+            in = covered(l,c->I0+2*bi+a,c->J0+ychild(bj)+b);
+            c->rin[bi*nby+bj] = in ? 1 : 0;
+        }
+    }
+
+    for(int l=1; l<=maxlev; ++l)
+    sib_any[l] = pgc->globalimax(any[l])>0 ? 1 : 0;
 }

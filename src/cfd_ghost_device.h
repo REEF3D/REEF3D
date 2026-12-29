@@ -72,4 +72,10 @@ private:
     std::vector<int> types;
 };
 
+// ghostcell::start4 for a field of the host next to a device (N 60 on one rank, host_threads.h): the faces of a
+// cfd_ghost_map in the threads of the machine. Only for a grid whose solids do not move; else, and wherever the
+// map does not cover the boundary conditions, start4 itself.
+class field;
+void cfd_host_start4(lexer *p, ghostcell *pgc, field &f, int gcv);
+
 #endif

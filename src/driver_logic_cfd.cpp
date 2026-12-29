@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"driver.h"
@@ -702,8 +702,11 @@ void driver::logic_cfd()
     // Not with the mesh refinement (G 1): with G 7 1 the heave of a box differed from the run with one
     // time step for all levels (9 mm after 0.6 s); with G 7 0, G 12 and G 40 1 on 12 ranks a lock with
     // a ship, four gate leaves and two valves stopped at 7.1 s, in the step of a regrid, with 14 m/s
-    // near the downstream gates, where the open projection had run to 62 s.  Neither is understood
-    // yet.  Not with several bodies (X 20 > 1) until then: X 49 1 in the control file switches it on
+    // near the downstream gates, where the open projection had run to 62 s.  The first is the
+    // subcycling itself, the open projection has a smaller error of the same kind.  For the second three causes are out
+    // (cfd_amr: pr_shares, a hull across two patches; pr_compatible, a closed tank; pjm_corr: body_press_extend, the cells a
+    // hull leaves), the lock has not been run again.  The drift of a box in waves is no reason for either: at 5 mm it lies
+    // between the open and the closed projection at 10 mm (validation CFD AMR speed/50).  Not with several bodies (X 20 > 1) until then: X 49 1 in the control file switches it on
     // X 14 11: the forcing of X 14 1 with the added mass of the hull on the grid in the coupling (one Poisson solve
     // per free degree of freedom with the matrix of the closed projection, 6DOF_obj_cfd_addedmass.cpp) instead of
     // the artificial one of X 197. One body, the one-step scheme, the loads on the triangles, the closed
@@ -748,6 +751,14 @@ void driver::logic_cfd()
     // so with the free surface from the particles (F 81 1, 2) and SSP-RK3 (N 40 3, control_parse): a box of density
     // 500 in heave ran away at a small time step (N 47 0.025) without it
     if((p->F81==1 || p->F81==2) && p->N40==3 && p->X10>0 && p->X197<=0.0 && p->X198==0)
+    p->X197 = 1.0;
+
+    // so with the mesh refinement (G 1) and the schemes with several stages (N 40 3, N 40 6). Half the displaced water, the
+    // default there before, was too little for a body that is light or meets the water: the load changed its sign from step to
+    // step and grew until the body was thrown out (a box of density 500 dropped from 5 cm, one of density 100 in heave, a wide
+    // box of density 550 in shallow water; one and two phases). N 40 5 stays without: its loads carry the reaction to the last
+    // two steps (cfd_amr), and it is the more accurate one at an impact of a light body (validation CFD AMR speed/48)
+    if(p->G1>0 && p->X10>0 && p->N40!=5 && p->X197<=0.0 && (p->X198==0 || p->G7==0))
     p->X197 = 1.0;
 
     // X 10 2 (prescribed body), 3 (ship pressure) and 4 (wavemaker) are options of NHFLOW, SFLOW and FNPF; the CFD

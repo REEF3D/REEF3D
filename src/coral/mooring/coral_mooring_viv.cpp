@@ -93,6 +93,21 @@ static double viv_amplitude(double v2, double a2, double wd, double d)
     return a <= 1.2 ? a : std::max(0.0, 2.4 - a);
 }
 
+// the added mass coefficient that a cylinder has beyond 1 while it vibrates at x = f d / |v|, less the part of the lift in phase
+// with the acceleration, which the force law has already: VIVANA's curve (Gopalkrishnan's tests of a rigid cylinder that moves
+// across the flow only, Re 1e4, 0.5 d: -0.6 below 0.15, 2 above 0.17, falling to 1 at 0.4) less that of the force law with
+// Cl 1.15, cF 0.19, dF 0.07; 0 where the shedding does not follow the vibration
+static double viv_added_mass(double x)
+{
+    static constexpr int n = 13;
+    static constexpr double X[n] = {0.14, 0.15, 0.16, 0.165, 0.17, 0.175, 0.18, 0.19, 0.20, 0.21, 0.24, 0.27, 0.33};
+    static constexpr double C[n] = {0.00, -0.44, -0.46, 0.41, 1.29, 1.33, 1.39, 1.33, 1.29, 1.00, 0.47, 0.15, 0.00};
+    for(int k=0; k<n-1; ++k)
+        if(x >= X[k] && x < X[k+1])
+            return C[k] + (x - X[k])/(X[k+1] - X[k])*(C[k+1] - C[k]);
+    return 0.0;
+}
+
 // the coupled model at inner node i of line L. The force of the vortices per length is that of the time-domain models of
 // Thorsen, Ulveseter, Kim and co-workers (NTNU; VIVANA-TD):
 //   1/2 rho d |v| [Cl f(ay) cos(phi) (q x v) + Cl_il f(ax) cos(phi_x) v]
@@ -108,9 +123,15 @@ static double viv_amplitude(double v2, double a2, double wd, double d)
 // 2.4 d): there something else moves the cable in a weak flow across it (viv_amplitude). The forces grow with them,
 //   f = c0 + (1 - c0) min(1, a/a1), across c0 0.2, a1 0.4, along the flow c0 0.1, a1 0.07
 // (a fixed cylinder sheds in short cells, a vibrating one along its length); the drag of the vibration limits them.
-// Cl, cF, dF, c0, a1 are fitted to the cross-flow excitation coefficients of VIVANA (from Gopalkrishnan's tests, rigid
-// cylinder, Re 1e4) with Cdn 1.2, the in-line ones to VIVANA's in-line tables (preliminary there; a compromise between
-// pure in-line vibration and that with a cross-flow one). None is fitted to a riser test.
+// Cl, c0, a1, cF 0.19 and dF 0.07 are fitted to the cross-flow excitation coefficients of VIVANA (from Gopalkrishnan's tests,
+// rigid cylinder, Re 1e4) with Cdn 1.2, the in-line ones to VIVANA's in-line tables (preliminary there; a compromise between
+// pure in-line vibration and that with a cross-flow one). The added mass across the
+// flow changes with the frequency of the vibration (its rms acceleration over its rms velocity) and grows with the amplitude
+// like the lift: viv_added_mass.
+// A line also moves along the flow and then sheds more slowly than those cylinders (Strouhal number 0.14 to 0.16 instead of
+// 0.2: Potts, Marcollo and Jayasinghe, J. Offshore Mech. Arct. Eng. 144, 2022; Chaplin et al., J. Fluids Struct. 21, 2005):
+// cF and dF are 0.9 times those of the fit, and viv_added_mass is stretched with cF (cF 0.19 dF 0.07: the rigid cylinder). This
+// 0.9 is chosen among 0.85, 0.9 and 1 with three tests (CORAL/validation 134), the rest is fitted to no riser or cable test
 // The mean drag of a vibrating cylinder is 1 + 1.043 (2 Yrms/d)^0.65 times that of a fixed one (Vandiver 1983); what
 // the relative velocity in the drag and the inclined lift do not give already acts along vs, without damping the vibration
 Vec3 mooring_system::viv_coupled(const line_t &L, int i, const Vec3 &vx, const Vec3 &q, const Vec3 &vrn, double sl,
@@ -120,7 +141,7 @@ Vec3 mooring_system::viv_coupled(const line_t &L, int i, const Vec3 &vx, const V
     const mooring_props &p = L.p;
     viv_t &V = *vc_;
     const double vp = vrn.norm(), tp = 2.0*M_PI;
-    V.pd[i] = V.pdx[i] = 0.0;
+    V.pd[i] = V.pdx[i] = V.mc[i] = 0.0;
     const double S = strouhal_ratio(vp*p.d/nu);
     const double tau = p.viv_tau > 0.0 ? p.viv_tau : (S > 0.0 ? 5.0*p.d/(p.cF*S*vp) : 1.0e300);
     const double w = std::min(1.0, vh_/tau);
@@ -167,7 +188,11 @@ Vec3 mooring_system::viv_coupled(const line_t &L, int i, const Vec3 &vx, const V
         V.ay[i] = ay;
         V.ax[i] = ax;
     }
-    const double cy = p.Cl*(c0y + (1.0 - c0y)*std::min(1.0, ay/a1y));
+    const double gy = std::min(1.0, ay/a1y);
+    if(y2 > 0.0)
+        V.mc[i] = 0.25*M_PI*p.rho*p.d*p.d*sl*gy*viv_added_mass(std::sqrt(a2/y2)*p.d/(tp*vsn*S)*(0.19/p.cF));
+    V.me[i] = ey;
+    const double cy = p.Cl*(c0y + (1.0 - c0y)*gy);
     const double cx = p.Cl_il*(c0x + (1.0 - c0x)*std::min(1.0, ax/a1x));
     // the mean drag: less the parts of the drag's relative velocity and of the lift, inclined with the velocity
     const double sy = std::sqrt(0.5*y2)/vsn;
@@ -249,6 +274,8 @@ void mooring_system::viv_resize(viv_t &V) const
     V.vm.resize(n, Vec3::Zero());
     for(std::vector<double> *q : {&V.phx, &V.x2, &V.b2, &V.ay, &V.ax})
         q->resize(n, 0.0);
+    V.mc.assign(n, 0.0);
+    V.me.assign(n, Vec3::Zero());
     V.psx.assign(n, 0.0);
     V.pdx.assign(n, 0.0);
     for(int k=0; k<3; ++k)

@@ -1,0 +1,19 @@
+{
+ "description": "Oblique regular waves (Stokes 2nd order, H 0.08 m, T 1.2 s) on a plane beach that is periodic along the shore (DIVEMesh C 22 1), one rank in y: the rank is its own neighbour in the halo exchange. Wetting and drying A 343 2, breaking A 350 1; 200 steps. The width of 3.2 m does not fit the direction given, the waves are turned to one that does. Before: a wall at the two sides with one rank.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 200,
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "periodic",
+  "wetdry",
+  "breaking"
+ ],
+ "covers": [
+  "read_grid: periodic_self in y with FNPF"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -69,6 +69,7 @@ pic_f::pic_f(lexer *p, pic_f *b, reini *ppreini, ioflow *ppflow)
     }
 
     fmarg = p->margin;
+    grid_ini(p);
     npd = b->npd;
     npc = b->npc;
 

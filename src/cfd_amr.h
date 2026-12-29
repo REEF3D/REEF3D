@@ -336,8 +336,11 @@ public:
     void pr_prec(int kr, int kz);
     void pr_patch_solve(int id, int kt, int kz, int kc);
     void pr_residual(int kr, int kz, int kt, int lmin);
+    void pr_air_zero(int k, int lmin);          // F 41 1, 2, F 81 1: 0 in the covered cells in the air
     double pr_dot(int ka, int kb);
     void pr_start();
+    void pr_restart();
+    bool pr_reject(lexer *p, const char *what, int it, double bn, double &rn);
     void pr_p(double beta, double om);
     void pr_s(double alp);
     void pr_x(double alp, double om);
@@ -574,11 +577,20 @@ private:
     void lvc_correct(lexer*, ghostcell*);
     void lvc_level_begin(int l);        // F 69 with G 7 1, per step of level l: its patches together
     void lvc_level(int l, int s);
-    vector<double> lvc_restl;           // [l] the water the last correction of level l left
+    vector<double> lvc_restl;           // [l] the water the last correction of level l left; [0]: of lvc_step_end
     unsigned long long lvc_ckid = 0;    // (in the checkpoints)
     void lvc_cover(int l);              // the cells of level l covered by level l+1 (momentum_rk::lvc_cov)
     void lvc_flux(int l, double dt, bool fine);    // the fluxes at the edges of the patches of level l+1 (coarse side) or l (fine)
     void lvc_edge(int l);               // their difference into the balance of level l-1
+    void lvc_step_begin();              // F 69 with G 7 1 in a closed domain: the water of all levels at the start of the step
+    void lvc_step_end();                // of level 0, and its loss put back at the end over the leaf cells of all levels
+    double lvc_v0 = 0.0;
+    void lvc_fill();                    // the level set around the patches from the coarser levels
+    void lvc_leaf(vector<vector<char>> &leaf);  // the leaf cells of the fluid
+    double lvc_vol(const vector<vector<char>> &leaf);   // the water in them
+    // dV put back over the leaf cells (not those of ex) of all grids where the surface is curved; lam, V0: for the diagnostic;
+    // part: with |lambda| > 0.5 as much as 0.5 gives
+    bool lvc_put(double dV, const vector<vector<char>> &leaf, const vector<vector<char>> &ex, double &lam, double &V0, bool part);
     vector<double> lvc_q;               // [l] fine less coarse, water into the cells of level l-1 next to the patches of level l
     vector<vector<double>> lvc_hn;      // [g+1] H(phi) at the start of the step (the interior and one cell around)
     double lvc_time = 0.0;              // the time of F 69 (REEF3D_AMR_LVC=1: written per step)
@@ -780,6 +792,10 @@ private:
     std::map<std::pair<int,int>,std::pair<double,double>> kc_row;     // D 32: per coarse row (grid, row) at a patch edge the sum of kc of its fine faces and the size of the couplings it folded
     std::map<int,vector<char>> pr_cmask;            // D 32: per patch the cells with a closed face (pr_prec: no coarse correction into them)
     bool d32_inside(int g, const int *q);  // D 32: the centre of a cell of grid g in a solid or the bed
+    bool pr_singular(int l, std::vector<char> &closed, std::vector<std::vector<char>> &con);     // the components whose pressure is free up to a constant
+    void pr_mean(int k, int l, const std::vector<char> &closed, const std::vector<std::vector<char>> &con);    // vector k without its mean over the coupled cells
+    void pr_shares(int l=-1);           // X 49: the closed shares of the faces between patches next to each other
+    void pr_compatible();               // X 49: the right-hand side of all grids without a net source, where the pressure is free
     void pr_rows_closed();              // D 32: the coarse rows at a patch edge left without a coupling: p x = 0
     std::map<std::tuple<int,int,int,int,int,int>,int> kidx;    // (shadow, coarse cell, d, dir) -> its key
     void sh_plans();

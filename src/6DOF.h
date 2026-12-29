@@ -117,13 +117,19 @@ public:
     // the pressure of the step (the stored sign: minus the pressure on the water) into ps, all cells of the array;
     // false: none
     virtual bool sflow_press_step(lexer*, slice&) { return false; }
+    // ... the pressure of the start of the step, that of the water level at t^n
+    virtual bool sflow_press_start(lexer*, slice&) { return false; }
     // SFLOW on a device (N 60) with the ship pressure (X 10 3): the bodies compute their level set, draft and pressure
     // only in windows of cells around the hulls (false: not available); the number of windows (ships), 0: the whole grid
     virtual bool sflow_window(lexer*, bool) { return false; }
     virtual int sflow_windows() const { return 0; }
     // ... the pressure of the step (as sflow_press_step) around ship nb, the cells i0 <= i < i1, j0 <= j < j1 into v, row by
-    // row: the window and the one of the step before; false: none
-    virtual bool sflow_press_window(lexer*, int, int&, int&, int&, int&, std::vector<double>&) { return false; }
+    // row: the window and the one of the step before; vn: the pressure of the start of the step; false: none
+    virtual bool sflow_press_window(lexer*, int, int&, int&, int&, int&, std::vector<double> &v, std::vector<double> &vn) { return false; }
+    // ... explicit step with X 402 2/3: the ships may move while the device runs the first stage (sflow_ahead). The stages of
+    // the step still take them where they were: on: the place, the velocity and the pressure of before, off: the new ones
+    virtual bool sflow_ahead(lexer*) const { return false; }
+    virtual void sflow_hold(bool) {}
     // ... the cells the pressure of ship nb can reach
     virtual void sflow_window_cells(int, int&, int&, int&, int&) const {}
     // SFLOW ship waves (X 10 3): the loads on the hull and its squat from the water surface at the end of the step

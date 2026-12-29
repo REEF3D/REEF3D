@@ -1,0 +1,112 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+
+#ifndef SEASTATE_MILDSLOPE_H_
+#define SEASTATE_MILDSLOPE_H_
+
+#include<complex>
+#include<vector>
+
+/*--------------------------------------------------------------------
+REEF3D::SEASTATE - the waves around structures, islands and shoals for the
+transfer function of the diffraction (A 718 4)
+
+Linear waves of one frequency over a sloping bed, the mild-slope equation
+(Berkhoff 1972) for the complex amplitude phi of the surface elevation,
+
+  div(c cg grad phi) + k^2 c cg phi = 0 ,
+
+with refraction, diffraction, shoaling and reflection together. Exact for
+linear waves in front of and behind vertical walls in constant depth.
+nx x ny square cells of the side dx, a five-point scheme, k^2 taken so
+that the scheme carries a wave with its own length (mean over the
+directions). One factorisation per frequency holds for all directions.
+
+depth       still water depth [m] of the cells (i nx slowest), 0 or
+            less: land
+walls       closed faces between wet cells, e.g. the obstacle lines of the
+            spectral model: bx[(nx+1)*ny] between i-1 and i, by[nx*(ny+1)]
+            between j-1 and j; the reflection coefficient, -1: open
+shore       the reflection of the land faces, Kr = min(1, 0.1 xi^2) with
+            xi = tan(beta)/sqrt(Hs/L0), L0 = 2 pi g/omega^2 (Battjes 1974),
+            of every frequency; tan(beta) the mean slope from the land
+            face to the first cell with 1.5 Hs of water. Hs = 0: Kr = 1
+h0          the depth outside of the box, in which the incident plane waves
+            of unit amplitude run. Eight cells around the box lead over to
+            it, then an absorbing layer (PML) takes the scattered waves
+solve       frequency f [Hz], directions th [rad] (propagation, ccw from
+            the first axis): per direction and cell |phi|^2 and the energy
+            flux over that of a wave with this energy (jx,jy); 0 on land
+            Shallow water is not taken below the depth in which the grid
+            holds four cells per wave length.
+
+The matrix is complex symmetric; nested dissection, multifrontal LDL^T
+without pivoting, one step of iterative refinement. residual: the largest
+relative residual of the last solve.
+No lexer or MPI dependency (unit test Regression/unit/seastate_mildslope_test.cpp).
+--------------------------------------------------------------------*/
+
+class seastate_mildslope
+{
+public:
+    typedef std::complex<double> cplx;
+
+    seastate_mildslope(int nx, int ny, double dx, const std::vector<double> &depth, double h0);
+
+    void walls(const std::vector<float> &bx, const std::vector<float> &by);
+    void shore(double Hs) {hshore = Hs;}
+
+    // K2, jx, jy: [direction][cell of the box]
+    void solve(double f, const std::vector<double> &th, std::vector<std::vector<float>> &K2,
+               std::vector<std::vector<float>> &jx, std::vector<std::vector<float>> &jy);
+
+    double residual = 0.0;
+    double seconds = 0.0;
+    long unknowns = 0;
+
+private:
+    struct front
+    {
+        int c0 = -1, c1 = -1;
+        std::vector<int> S, B;      // eliminated here, its neighbours above
+        std::vector<cplx> L;        // (|S|+|B|) x |S|, unit lower part, the inverse diagonal on the diagonal
+    };
+
+    int dissect(int i0, int i1, int j0, int j1);
+    void factor(int n, std::vector<cplx> &U);
+    void substitute(std::vector<cplx> &b, int nrhs) const;
+    void apply(const std::vector<cplx> &x, std::vector<cplx> &y, int nrhs) const;
+
+    int nx, ny, m, ramp, pml, Nx, Ny;
+    double dx, h0, hshore = 0.0;
+    std::vector<double> H;          // with the layer around the box
+    std::vector<float> wx, wy;      // closed faces, with the layer
+    std::vector<char> wet;
+
+    // the matrix: diagonal, coupling to i+1 and to j+1
+    std::vector<cplx> D, Ax, Ay;
+    std::vector<front> tree;
+    int root = -1;
+};
+
+#endif

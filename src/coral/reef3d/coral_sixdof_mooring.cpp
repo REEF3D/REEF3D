@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"6DOF_output_dir.h"
 #include"ghostcell.h"
 #include"lagoon_nets.h"
+#include"coral_fluid_sampler.h"
 #include"lexer.h"
 #include"output_folder.h"
 #include"reefckpt.h"
@@ -176,7 +177,21 @@ void coral_sixdof_mooring::solve(lexer *p, double dt)
     Ta_ = std::hypot(HA, VA);
 }
 
-void coral_sixdof_mooring::start(lexer *p, ghostcell*)
+// the water along the dynamic line at time t: the velocities of the solver at the start of the step, for its end (a lag of
+// one step instead of an extrapolation)
+void coral_sixdof_mooring::sample(ghostcell *pgc, coral_fluid_sampler &w, double t)
+{
+    const Eigen::Vector3d o(0.0, 0.0, zs_);
+    std::vector<Eigen::Vector3d> x;
+    rope_->fluid().collect(rope_->mbs(), x, t);
+    for(Eigen::Vector3d &q : x) q += o;
+    coral_fluid_sample f;
+    coral_sample_fluid(w, pgc, x, f);
+    for(double &e : f.eta) e -= zs_;
+    rope_->fluid().add_sample(t, f.u, f.eta, f.in);
+}
+
+void coral_sixdof_mooring::start(lexer *p, ghostcell *pgc, coral_fluid_sampler *water)
 {
     if(p->count != count_)
     {
@@ -184,7 +199,11 @@ void coral_sixdof_mooring::start(lexer *p, ghostcell*)
         if(count_ >= 0)
             log(p);
         if(rope_)
+        {
             rope_->accept();
+            if(water != nullptr && p->count > 0)
+                sample(pgc, *water, rope_->time() + p->dt);
+        }
         count_ = p->count;
     }
     xf_ = Eigen::Vector3d(p->X311_xe[line], p->X311_ye[line], p->X311_ze[line]);

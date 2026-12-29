@@ -75,6 +75,20 @@ struct fnpf_body_bc
         return 0.5*(V[q] + V[r]);
     }
     
+    // the part of the cross-derivatives (sigma lines not level: d2f/dxdsig, d2f/dydsig) that a cut cell keeps: they are
+    // differences across the faces of the cell in both directions, taken explicitly. Where the hull closes the faces on
+    // both sides, they read values that hardly belong to the water of the cell, and the potential of an almost closed cell
+    // grew from stage to stage through its own values in the hull and in the cells above and below (yacht heeled in a
+    // gale, cells along the side open to 30 % on one side only: -6, 16, -13, -16, then 24, -19, -61 m2/s up the column).
+    // The sum of the open parts of the two faces, at most 1: a cell with one side open keeps them in full
+    inline double cross(int q, int sH, const double *FBh) const
+    {
+        const double oh = 2.0 - closed(q-sH,FBh[q-sH]) - closed(q+sH,FBh[q]);
+        const double oz = 2.0 - closed(q-1,FBz[q-1]) - closed(q+1,FBz[q]);
+        
+        return (oh<1.0 ? oh : 1.0)*(oz<1.0 ? oz : 1.0);
+    }
+    
     // dxs/dxn/dye/dyw: node distances to the i-1/i+1/j-1/j+1 neighbours,
     // dzt/dzb: sigma distances to k+1/k-1, sz: sigz of the column
     // f: the solution (free-surface nodes), fm, sbm_row: the part of rv that a constant fm in f takes away (A 430)

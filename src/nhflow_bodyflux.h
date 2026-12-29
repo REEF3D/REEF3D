@@ -56,6 +56,14 @@ Architect: Hans Bihs
 // of the stage before, half of the level part was left over the whole depth, and the surface beside a hull grew in a
 // checkerboard from N 47 0.62 on (0.001 to 0.3 m/s within 70 steps at 0.75).
 //
+// The face velocities have a history of their own (rc_carry). Without it every stage started from the mean of the two cell
+// velocities, and these feel the pressure gradient over two cells: in a flow that accelerates over many time steps the water
+// at a face followed the mean gradient of the faces around it and not its own, the one of the matrix. The pressure beside
+// a hull that accelerates was then that of a stencil of twice the width: box of 28 x 6.5 m in sway (T 7 s, water 60 m, dx
+// 3 m), added mass 0.41 to 0.63 of the exact one, depending on where in its cell the wall lies, 0.64 with dx 1.5 m; a vessel
+// of 132 m (dx 3 m) had 0.68 of her added yaw inertia and yawed 10 % too much in waves. Fixed hulls and the damping were
+// right. Now (with the loads taken at the hull, sixdof_obj_nhflow::force_calc_stl) 0.84 to 0.92 in sway, 0.99 to 1.03 in heave.
+//
 // The velocities U, V, W of a cut cell are those of its water, the open fractions belong to the fluxes. Hence
 //   - the pressure gradient acts on W of a cut cell in full (mobility_w): with W corrected by b times the gradient and
 //     its flux b W the projection got b^2 of the flux it asked for, every step anew, and took energy from the waves
@@ -166,6 +174,17 @@ namespace nhflow_bodyflux
         {
         p->Darray(d->MRGX,p->imax*p->jmax*(p->kmax+2));
         p->Darray(d->MRGY,p->imax*p->jmax*(p->kmax+2));
+        p->Darray(d->RBX,p->imax*p->jmax*(p->kmax+2));
+        p->Darray(d->RBY,p->imax*p->jmax*(p->kmax+2));
+        }
+        
+        // the open fractions of this stage, which the corrections of its projection have as well (open_share)
+        const int nc = p->imax*p->jmax*(p->kmax+2);
+        
+        for(int q=0; q<nc; ++q)
+        {
+        d->RBX[q] = d->MBX[q];
+        d->RBY[q] = d->MBY[q];
         }
         
         LOOP
@@ -212,9 +231,18 @@ namespace nhflow_bodyflux
         return b>bopen ? MAX(b,bshare) : 1.0;
     }
     
+    // The corrections of the faces hold the open fraction b, as those of the matrix and of the cells. The water in the open part of
+    // a face feels the whole pressure gradient, its flux has the b: with the correction b dU the flux got b^2 (as W of a cut
+    // cell, mobility_w). Heave added mass of the box of 28 m, its bottom in a cell (dx 3 m): 1.05 of the exact one, now 1.02
+    inline double open_share(const double *b, int q)
+    {
+        return (b!=nullptr && b[q]>bopen) ? 1.0/b[q] : 1.0;
+    }
+    
     // Rhie-Chow correction of the velocity at the x face (i+1/2,j,k) / y face (i,j+1/2,k): the correction of the face
     // by the pressure of the last projection (d->MRCX, MRCY, nhflow_membrane_rc_store) minus the mean of the corrections
-    // of its two cells (each the mean of its two faces, as the pressure gradient of the cell)
+    // of its two cells (each the mean of its two faces, as the pressure gradient of the cell), and the difference that the
+    // stages before have left (d->RKX, RKY, rc_carry)
     inline double rcx(lexer *p, const fdm_nhf *d, int i, int j, int k)
     {
         const int marge = increment::marge;
@@ -227,10 +255,12 @@ namespace nhflow_bodyflux
         return 0.0;
         
         const double dxs = p->DXP[IM1], dxc = p->DXP[IP], dxn = p->DXP[IP1];
+        const double bf = open_share(d->RBX,IJK);
         auto rc = [&](const double *C)
-        {return C[IJK] - 0.5*((dxc*C[IJK] + dxs*C[Im1JK])/(dxc+dxs) + (dxn*C[Ip1JK] + dxc*C[IJK])/(dxn+dxc));};
+        {return bf*C[IJK] - 0.5*((dxc*C[IJK] + dxs*C[Im1JK])/(dxc+dxs) + (dxn*C[Ip1JK] + dxc*C[IJK])/(dxn+dxc));};
         
-        return MIN(level_share(p,d,i,j),level_share(p,d,i+1,j))*(rc(d->MRCX) + (d->MRGX!=nullptr ? rc(d->MRGX) : 0.0));
+        return MIN(level_share(p,d,i,j),level_share(p,d,i+1,j))*(rc(d->MRCX) + (d->MRGX!=nullptr ? rc(d->MRGX) : 0.0))
+             + (d->RKX!=nullptr ? d->RKX[IJK] : 0.0);
     }
     
     inline double rcy(lexer *p, const fdm_nhf *d, int i, int j, int k)
@@ -244,10 +274,90 @@ namespace nhflow_bodyflux
         return 0.0;
         
         const double dys = p->DYP[JM1], dyc = p->DYP[JP], dyn = p->DYP[JP1];
+        const double bf = open_share(d->RBY,IJK);
         auto rc = [&](const double *C)
-        {return C[IJK] - 0.5*((dyc*C[IJK] + dys*C[IJm1K])/(dyc+dys) + (dyn*C[IJp1K] + dyc*C[IJK])/(dyn+dyc));};
+        {return bf*C[IJK] - 0.5*((dyc*C[IJK] + dys*C[IJm1K])/(dyc+dys) + (dyn*C[IJp1K] + dyc*C[IJK])/(dyn+dyc));};
         
-        return MIN(level_share(p,d,i,j),level_share(p,d,i,j+1))*(rc(d->MRCY) + (d->MRGY!=nullptr ? rc(d->MRGY) : 0.0));
+        return MIN(level_share(p,d,i,j),level_share(p,d,i,j+1))*(rc(d->MRCY) + (d->MRGY!=nullptr ? rc(d->MRGY) : 0.0))
+             + (d->RKY!=nullptr ? d->RKY[IJK] : 0.0);
+    }
+    
+    // The difference D between the velocity of a face and the mean of its two cells goes from stage to stage as the cell
+    // velocities do, U = (1 - alpha) U^n + alpha U(stage before) + ..., for the stage with alpha; once per stage, after the
+    // forcing and before rc_gravity (the corrections of the last projection are still in place).
+    //   - A closed face has the velocity of the body, D = 0.
+    //   - The forcing sets the velocity of the cells of the body, not that of the water at an open face next to them: its part
+    //     in the mean is taken out.
+    //   - The flow carries the difference away, once per cell that it crosses (rate |U|/dx): in a steady current D would
+    //     otherwise add up the difference between the advection of the faces and that of the cells.
+    //   - At the columns that the hull covers in part it decays slowly, 0.1 sqrt(g/dx) (1 - level_share). Their level is set to that
+    //     of the water around them (nhflow_fsf_body), which gave a little energy to the water in the slits beside a hull: a barge
+    //     in a deep lock chamber, one layer over her draught, an oscillation of the slits of 3 s doubled within 150 s. A fifth
+    //     of this rate keeps it constant, now it falls to a third within 70 s.
+    inline void rc_carry(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha)
+    {
+        if(!active(p,d) || d->thinbody!=nullptr || d->MRCX==nullptr)
+        return;
+        
+        int i,j,k;
+        const int marge = increment::marge;
+        
+        if(d->RKX==nullptr)
+        {
+        const int nc = p->imax*p->jmax*(p->kmax+2);
+        
+        p->Darray(d->RKX,nc);
+        p->Darray(d->RKY,nc);
+        p->Darray(d->RNX,nc);
+        p->Darray(d->RNY,nc);
+        }
+        
+        pgc->start4V(p,d->FBDU,1);
+        
+        if(p->j_dir==1)
+        pgc->start4V(p,d->FBDV,1);
+        
+        const bool first = alpha>0.999;     // first stage: from the start of the time step
+        
+        LOOP
+        {
+            double r = 1.0;
+            
+            if(first)
+            {
+            const double dx = p->j_dir==1 ? MIN(p->DXN[IP],p->DYN[JP]) : p->DXN[IP];
+            const double sh = MIN(level_share(p,d,i,j),MIN(level_share(p,d,i+1,j),level_share(p,d,i,j+1)));
+            const double cu = fabs(d->U[IJK])/p->DXN[IP] + (p->j_dir==1 ? fabs(d->V[IJK])/p->DYN[JP] : 0.0);
+            
+            r = 1.0/(1.0 + p->dt*(cu + 0.1*(1.0 - sh)*sqrt(fabs(p->W22)/dx)));
+            }
+            
+            const double Dx = d->MBX[IJK]>bopen ? r*rcx(p,d,i,j,k) : 0.0;
+            
+            if(first)
+            d->RNX[IJK] = Dx;
+            
+            d->RKX[IJK] = (1.0-alpha)*d->RNX[IJK] + alpha*Dx - 0.5*(d->FBDU[IJK] + d->FBDU[Ip1JK]);
+            
+            if(p->j_dir==1)
+            {
+            const double Dy = d->MBY[IJK]>bopen ? r*rcy(p,d,i,j,k) : 0.0;
+            
+            if(first)
+            d->RNY[IJK] = Dy;
+            
+            d->RKY[IJK] = (1.0-alpha)*d->RNY[IJK] + alpha*Dy - 0.5*(d->FBDV[IJK] + d->FBDV[IJp1K]);
+            }
+        }
+        
+        pgc->start4V(p,d->RKX,1);
+        nhflow_facecorr_wall(p,d->RKX,1);
+        
+        if(p->j_dir==1)
+        {
+        pgc->start4V(p,d->RKY,1);
+        nhflow_facecorr_wall(p,d->RKY,2);
+        }
     }
     
     // Right-hand side of the Poisson equation (-div/(a dt), a dt = adt) for the cell velocities U, V, W: the change of
@@ -319,6 +429,15 @@ namespace nhflow_bodyflux
         // face velocities of the projection leave the waves beside the hull undamped, and in the narrow slits between a
         // ship and the walls of a lock chamber they kept growing (oscillating side forces of the size of the filling
         // forces). Faces at columns whose top cell is in the hull keep the flux of the projection alone.
+        // Its speeds are those of long waves, sqrt(g h). In deep water the short waves that it is there for are much slower: it is
+        // taken with the speed of waves of the length 2 pi dx, sqrt(tanh(h/dx)/(h/dx)) of it (box in sway as above: 10 % of the
+        // added mass at dx 3 m)
+        auto deepw = [&](double D, double dx)
+        {
+            const double kh = MAX(D,1.0e-6)/dx;
+            return sqrt(tanh(kh)/kh);
+        };
+        
         auto open = [&](int ii, int jj)
         {return d->MBETA[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + p->knoz-1-p->kmin]>=1.0;};
         
@@ -329,7 +448,7 @@ namespace nhflow_bodyflux
             const double SR = d->Sn[IJK];
             
             if(SL<0.0 && SR>0.0)
-            d->FEx[IJK] += SR*SL/(SR-SL)*(d->Dn(i,j) - d->Ds(i,j));
+            d->FEx[IJK] += deepw(0.5*(d->Ds(i,j) + d->Dn(i,j)),p->DXP[IP])*SR*SL/(SR-SL)*(d->Dn(i,j) - d->Ds(i,j));
         }
         
         if(p->j_dir==1)
@@ -340,7 +459,7 @@ namespace nhflow_bodyflux
             const double SR = d->Sw[IJK];
             
             if(SL<0.0 && SR>0.0)
-            d->FEy[IJK] += SR*SL/(SR-SL)*(d->Dw(i,j) - d->De(i,j));
+            d->FEy[IJK] += deepw(0.5*(d->De(i,j) + d->Dw(i,j)),p->DYP[JP])*SR*SL/(SR-SL)*(d->Dw(i,j) - d->De(i,j));
         }
     }
 }

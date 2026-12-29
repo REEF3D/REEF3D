@@ -80,7 +80,8 @@ public:
     // suspended solve, E - D = wsx (cbe - c_0), wsx = ws/rbe (hindered with S 127 1)
     // rbf, rbz: the bottom cell seen from the cell above, a node at the height rbz = max(cell centre, a) that
     // carries rbf times the cell mean (the Rouse profile at rbz over its mean), for the flux between the two cells
-    slice4 rbe,wsx,rbf,rbz;
+    // rbu: mean of velocity times concentration over the bottom cell, relative to the product of the two cell means
+    slice4 rbe,wsx,rbf,rbz,rbu;
     slice4 ub,vb;   // curvilinear grid (G 50): near-bed velocity of the cells (Cartesian components, sediment_curv)
     slice4 dryd;    // NHFLOW: suspended sediment volume per area of columns that fell dry, deposited at the next bed update
     
@@ -88,6 +89,7 @@ public:
     slice4 frx,fry;     // Froude number of the depth-averaged flow, vector (U,V)/sqrt(g h) (SFLOW, NHFLOW; CFD 0)
     slice4 guard;
     slice4 MOB,tau_i;
+    slice4 kbr,wvs;   // NHFLOW, waves resolved by the flow: stress of the breaking turbulence at the bed [Pa], share of the waves in the near-bed velocity squared (nhflow_suspended_IM1)
     slice4 tau_x,tau_y;   // signed components of tau_eff (output only, NHFLOW)
     
     double ws;
@@ -108,6 +110,11 @@ public:
     // SFLOW: mean exchange rate E - D of the depth-averaged suspended load since the last bed update
     // (S 120 > 0, sediment_susp2D), nullptr otherwise
     slice4 *edrate = nullptr;
+    // NHFLOW: the flow time of the suspended solves since the last bed update (nhflow_suspended_IM1::bed_rate), 0 none:
+    // the time the bed takes their exchange over (S 15 4, the morphological factor of the dry deposit). The differences
+    // of simtime were those of the previous step: with a variable time step the bed took dt(n-1)/dt(n) of the exchange
+    // (S 15 4) and of the sediment of columns that fell dry, and one step only at the first update (S 44 > 1)
+    double edtime = 0.0;
 
 };
 

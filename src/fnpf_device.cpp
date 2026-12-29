@@ -148,6 +148,7 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A312==3,"the fourth-order second derivatives of eta (A 312 3)");
     no(p->A314!=2,"the linear free-surface conditions (A 314 1)");
     no(p->A318==2,"TENO weights (A 318 2)");
+    no(p->A318==3,"Fx, Fy as the mean of both WENO5 sides (A 318 3)");
     no(p->A320==2,"the fourth-order Laplace operator (A 320 2)");
     no(p->A324>0,"Picard passes of the Laplace equation (A 324)");
     no(p->A328==1,"implicit sigma cross-derivatives (A 328 1)");

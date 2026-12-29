@@ -47,8 +47,18 @@ Architect: Hans Bihs
 // breadth is found with the wave. The first steps are then smaller, and the wave along the side is the mean of two steps: the waterline
 // moves far along a flat counter. A transom deep in the water at low speed is not dry in reality; the method does not see that.
 //
+// Shallow water and tanks (depth, tank_width): each source has its image below the bed z = -h, and those in the walls y = +-W/2 (their row:
+// the near ones as panels, the next as points, the rest as a line). The double-body flow of the start lies between the bed and the still water: rows
+// of images 2 h apart, away from the source the mean over the depth, whose sum over the walls is a hyperbolic cotangent. Behind the grid comes
+// a beach, where the condition of the surface goes over into a rigid lid, and behind that a sheet of sources across the water, of the strength
+// that no net flow of the disturbance goes through a section ahead of the ship. Without it the jump of the potential that a ship leaves in a canal
+// drives a flow round the open ends of the grid: a wrong level ahead and waves from there, 15 % less sinkage. Without tank_width the walls stand at
+// fs_width, to be put far away. No steady flow exists near the depth Froude number 1 (in a canal from its limiting speed on, which is lower):
+// waves then run ahead of the ship, and what the iteration gives close to it is no longer what a tank shows (a warning from 0.95 of
+// that speed on).
+//
 // A steep bow wave that would break has no steady solution: the iteration then stops at the limit of its steps and says so. If it
-// diverges it starts again with half of relax, twice at most.
+// diverges it starts again: with the source panels closer to the surface if it does so in the first steps, else with half of relax, twice at most.
 
 #ifndef CORAL_PANEL_NONLINEAR_H_
 #define CORAL_PANEL_NONLINEAR_H_
@@ -71,8 +81,8 @@ namespace coral
 
     private:
         struct edge {Vec3 a, b;};
-        // the iteration with the share relax of each change of the surface
-        void iterate(double U, double relax, resistance_result &r);
+        // the iteration with the share relax of each change of the surface, the source panels raise dx above it
+        void iterate(double U, double relax, double raise, resistance_result &r);
         // the lowest point of the hull (raised, turned) over (x, y), 1e300 beside it
         double bottom(double s, double th, double x, double y) const;
         // height of the transom's edge at y (raised, turned)

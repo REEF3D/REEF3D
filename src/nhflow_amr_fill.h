@@ -103,6 +103,9 @@ inline void nhflow_amr::fill_col(int l, int tag, SEL sel)
     const int knf = klev(l);
     const int nv = knf+1;
 
+    if(l==1)
+    rim_cols({},{},{sel(-1)},7467);
+
     fill_run(l,nv,tag,
              [&](const reefamr_fill &f, double *v)
              {
@@ -128,6 +131,29 @@ inline void nhflow_amr::fill_col(int l, int tag, SEL sel)
              });
 }
 
+// before the restriction: the columns next to the patches from the other patches of the level (G 7 1: the average, none)
+template<class SEL>
+inline void nhflow_amr::sib_col(int l, int tag, SEL sel)
+{
+    if(sub!=0)
+    return;
+
+    const int nk = klev(l)+1;
+    sib_fill(l,nk,tag,
+             [&](int g, int a, int b, double *v)
+             {
+                 const double *src = sel(g) + fidx(glex(g),a,b,0);
+                 for(int kk=0; kk<nk; ++kk)
+                 v[kk] = src[kk];
+             },
+             [&](int g, int a, int b, const double *v)
+             {
+                 double *dst = sel(g) + fidx(glex(g),a,b,0);
+                 for(int kk=0; kk<nk; ++kk)
+                 dst[kk] = v[kk];
+             });
+}
+
 // covered columns: restricted from the 2x2 children (cubic where possible), finest first; with
 // G 6 coarse node K is fine node 2K
 template<class SEL>
@@ -136,6 +162,8 @@ inline void nhflow_amr::restrict_col(SEL sel)
     for(int l=wtop(); l>=wlo+1; --l)
     {
         const int Kc = klev(l-1);
+        sib_col(l,7420+l,sel);
+
         block_up(l,Kc+1,7400+l,
                  [&](reefamr_patch *c, int id, int k, double *v)
                  {
@@ -161,13 +189,12 @@ inline void nhflow_amr::rcol_block(reefamr_patch *c, int k, const double *src, i
     const int bi = k/nby, bj = k%nby;
     const int i0 = EXT+2*bi, j0 = EY+ychild(bj);
 
-    // cubic only on interior blocks: on the edge blocks the 4x4 stencil would read the
-    // EXT cells of the patch, which are not unknowns of the composite solve (as fnpf_amr).
-    // G 7 1: the average everywhere - the edge blocks depend on how a level is cut into patches,
-    // and with subcycling the covered pressure enters the level-0 step and the parent pressure
-    // of the fills (placed patches, G 40 2, against one rank: 2.4e-7 m with the cubic blocks,
-    // 2e-13 m without; the flume the same to 4 digits)
-    bool hi = (bi>0 && bi<c->nx/2-1 && (sy==0 || (bj>0 && bj<nby-1))) && rcubic(pp,i0,j0) && sub==0;
+    // cubic inside the refined area only: at its edge the 4x4 stencil would read cells around the patch
+    // which are not unknowns of the composite solve (as fnpf_amr).  Next to another patch of the level it
+    // takes its columns (sib_col): with the average there the covered pressure depended on how a level is cut
+    // into patches, and with that on the ranks (nhflow_3d_amr_adaptive: 1e-7 m of 0.025 m between 1 and 2 ranks).
+    // G 7 1: the average everywhere (the flume the same to 4 digits)
+    bool hi = c->rin[k]!=0 && rcubic(pp,i0,j0) && sub==0;
     const int sI = pp->jmax*pp->kmaxF, sJ = pp->kmaxF;
     const int fz = pp->knoz/Kc;
 

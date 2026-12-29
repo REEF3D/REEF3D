@@ -364,7 +364,7 @@ SFL_INL sfr sis_slope(sfr fm, sfr f0, sfr fp, sfr dm, sfr dp, int om, int op)
 
 //  gravity term of t^n in a cell, direction x (st = nj) or y (st = 1): -g d eta/dx over the wet neighbours, a wall
 //  (wm, wp: the edge of the grid without an open edge) as a zero gradient (src_cell); with the ship pressure (X 10 3)
-//  the level eta + sps (src_lev)
+//  the level eta + sps (src_lev; here sps is that of t^n, SIA_SPN)
 SFL_INL sfr sis_src(const sfl_par P, int q, int st, const device sfr *eta, const device sfr *el,
                     const device sfl_u8 *bca, sfr dm, sfr dp, int wm, int wp, const device sfr *sps)
 {

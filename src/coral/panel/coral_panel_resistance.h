@@ -19,7 +19,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
-// REEF3D::CORAL panel solver: the steady wave resistance of a ship in calm water (deep water; sinkage and trim fixed, or
+// REEF3D::CORAL panel solver: the steady wave resistance of a ship in calm water (deep water, a bed and walls with the nonlinear method only; sinkage and trim fixed, or
 // those of the running position: running_trim).
 //
 // The ship advances at U along +x (bow at the largest x); in the ship's frame the flow is -U e_x. The hull mesh is the
@@ -115,7 +115,9 @@ namespace coral
         int nl_iter = 40;                  //   the most iterations
         double nl_tol = 2.0e-3;            //   kinematic residual over U; the dynamic one, over the stagnation pressure, twice that
         double nl_relax = 1.0;             //   share of the change of the surface per iteration
-        double fs_raise = 0.8;             //   height of the source panels above the surface [dx]
+        double fs_raise = 0.0;             //   height of the source panels above the surface [dx] (0: 0.8, 0.45 at low speed)
+        double depth = 0.0;                //   water depth [m] (0: deep) and width of a tank or canal with vertical walls (0: open; over a
+        double tank = 0.0;                 //   bed the walls are then at fs_width), the hull in its middle; the nonlinear method only
         bool verbose = true;
     };
 

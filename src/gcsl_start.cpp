@@ -241,15 +241,22 @@ void ghostcell::gcsl_start4(lexer *p, slice &f, int gcv)
 
 }
 
-void ghostcell::gcsl_start4_box(lexer *p, slice &f, int gcv, int i0, int i1, int j0, int j1)
+void ghostcell::gcsl_start4_box(lexer *p, slice &f, int gcv, int i0, int i1, int j0, int j1, const std::vector<int> *list)
 {
     const int m0 = margin;
     starttime=timer();
     gcsl_labels L;
     const bool ysk = gcsl_yskip(p) && (p->A10!=5 || p->count>0);
-    // (the boundary cells outside the box: their values and the ones next to them unchanged since their last set)
-    QQGCSL4LOOP
+    // (the boundary cells outside the box: their values and the ones next to them unchanged since their last set; list: the
+    // ones inside it)
+    const int num = list!=nullptr ? int(list->size()) : p->gcbsl4_count;
+    for(int m=0; m<num; ++m)
     {
+    qq = list!=nullptr ? (*list)[m] : m;
+
+    if(p->gcbsl4[qq][3]<=0)
+    continue;
+
     const int ii = p->gcbsl4[qq][0], jj = p->gcbsl4[qq][1], bc = p->gcbsl4[qq][4], cs = p->gcbsl4[qq][3];
     if(ii<i0 || ii>=i1 || jj<j0 || jj>=j1)
     continue;

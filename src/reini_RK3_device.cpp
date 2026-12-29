@@ -47,6 +47,8 @@ Architect: Hans Bihs
 //  nodes.
 
 #include"reini_RK3.h"
+#include"cfd_ghost_device.h"
+#include"host_threads.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -406,18 +408,23 @@ bool reini_RK3::device_start(lexer *p, fdm *a, ghostcell *pgc, field &f, const u
     const int nz=p->knoz;
 
     // ---- this rank's block of phi into the device, a column at a time (k contiguous on both sides)
-    for(i=0;i<p->knox;++i)
-    for(j=0;j<p->knoy;++j)
+    //  (N 60 on one rank: in the threads of host_threads.h)
+    host_par_if(p->knox,long(p->knox)*p->knoy*p->knoz,[&](int i0,int i1)
     {
-        k=0;
-        const double *src=f.V+(IJK);
-        float *dst=F+lay.q(ox+i,oy+j,oz);
-        for(int n=0;n<nz;++n)
-        dst[n]=(float)src[n];
+        const int k=0;
 
-        if(bandmask!=nullptr)
-        std::memcpy(MK+lay.q(ox+i,oy+j,oz),bandmask+(IJK),(size_t)nz);
-    }
+        for(int i=i0;i<i1;++i)
+        for(int j=0;j<p->knoy;++j)
+        {
+            const double *src=f.V+(IJK);
+            float *dst=F+lay.q(ox+i,oy+j,oz);
+            for(int n=0;n<nz;++n)
+            dst[n]=(float)src[n];
+
+            if(bandmask!=nullptr)
+            std::memcpy(MK+lay.q(ox+i,oy+j,oz),bandmask+(IJK),(size_t)nz);
+        }
+    });
 
     //  the ghost values kept at the inflow and the outflow: those of f, and of the stage fields
     for(int s=0;s<2;++s)
@@ -479,17 +486,21 @@ bool reini_RK3::device_start(lexer *p, fdm *a, ghostcell *pgc, field &f, const u
     }
 
     // ---- the increment of the device into the field in double
-    for(i=0;i<p->knox;++i)
-    for(j=0;j<p->knoy;++j)
+    host_par_if(p->knox,long(p->knox)*p->knoy*p->knoz,[&](int i0,int i1)
     {
-        k=0;
-        double *dst=f.V+(IJK);
-        const float *src=F+lay.q(ox+i,oy+j,oz);
-        for(int n=0;n<nz;++n)
-        dst[n]+=(double)src[n]-(double)(float)dst[n];
-    }
+        const int k=0;
 
-    pgc->start4(p,f,gcval);
+        for(int i=i0;i<i1;++i)
+        for(int j=0;j<p->knoy;++j)
+        {
+            double *dst=f.V+(IJK);
+            const float *src=F+lay.q(ox+i,oy+j,oz);
+            for(int n=0;n<nz;++n)
+            dst[n]+=(double)src[n]-(double)(float)dst[n];
+        }
+    });
+
+    cfd_host_start4(p,pgc,f,gcval);
 
     return true;
 }

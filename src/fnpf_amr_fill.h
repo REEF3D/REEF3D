@@ -39,10 +39,49 @@ inline int fnpf_amr::fidx(lexer *q, int ii, int jj, int kk) const
 }
 
 // --------------------------------------------------------------------- fill, restriction
+// the ghost cells of level 0 behind the corners of the rank box, two deep (reefamr::corners0): ns slices with the wet
+// flags, a field of columns
+template<class SEL>
+inline void fnpf_amr::corners_sl(int ns, SEL sel)
+{
+    corners0(2,ns+1,7462,
+             [&](int ii, int jj, double *v)
+             {
+                 for(int m=0; m<ns; ++m)
+                 v[m] = sel(-1,m)(ii,jj);
+                 v[ns] = p0->wet[(ii-p0->imin)*p0->jmax + (jj-p0->jmin)];
+             },
+             [&](int ii, int jj, const double *v)
+             {
+                 for(int m=0; m<ns; ++m)
+                 sel(-1,m)(ii,jj) = v[m];
+                 p0->wet[(ii-p0->imin)*p0->jmax + (jj-p0->jmin)] = (int)v[ns];
+             });
+}
+
+inline void fnpf_amr::corners_col(double *f)
+{
+    const int K = p0->knoz;
+    corners0(2,K+1,7464,
+             [&](int ii, int jj, double *v)
+             {
+                 for(int kk=0; kk<=K; ++kk)
+                 v[kk] = f[fidx(p0,ii,jj,kk)];
+             },
+             [&](int ii, int jj, const double *v)
+             {
+                 for(int kk=0; kk<=K; ++kk)
+                 f[fidx(p0,ii,jj,kk)] = v[kk];
+             });
+}
+
 // cells around the level-l patches; sel(g,m) gives the slice m of grid g
 template<class SEL>
 inline void fnpf_amr::fill_sl(int l, int ns, int tag, SEL sel)
 {
+    if(l==1)
+    corners_sl(ns,sel);
+
     fill_run(l,ns,tag,
              [&](const reefamr_fill &f, double *v)
              {
@@ -74,6 +113,9 @@ inline void fnpf_amr::fill_col(int l, int tag, SEL sel, bool d1)
     // G 7 1, the lowest level of a window above level 0: its parent columns are fixed (the parent
     // at the time of the stage output in the unknowns, 0 in the Krylov vectors)
     const bool edge = (lap_edge && l==wlo);
+
+    if(l==1 && !edge)
+    corners_col(sel(-1));
 
     auto ev = [&](const reefamr_fill &f, double *v)
              {
@@ -121,7 +163,7 @@ inline void fnpf_amr::fill_col(int l, int tag, SEL sel, bool d1)
 
 // restriction of point values to the coarse cell centre between the 2x2 children (i0..i0+1,
 // j0..j0+1): cubic in x and y on the 4x4 fine cells around them (4th order), the plain
-// average next to solids and in the outermost blocks of the patch (bi, bj): there the 4x4
+// average next to solids and in the outermost blocks of the refined area (rcub): there the 4x4
 // stencil would reach into the cells around the patch, which are filled after the restriction
 // from the coarse values it gives, and the composite Laplace operator would be no fixed linear
 // map of the leaf unknowns
@@ -166,14 +208,30 @@ inline double fnpf_amr::rc4(F f)
 template<class SEL>
 inline void fnpf_amr::restrict_sl(int ns, SEL sel)
 {
+    rcub_blocks();
     for(int l=wtop(); l>=wlo+1; --l)
+    {
+    if(rsib[l])
+    fill_run(l,ns+1,7555+l,
+             [&](const reefamr_fill &f, double *v)
+             {
+                 v[ns] = (f.kind==0) ? 1.0 : 0.0;
+                 for(int m=0; m<ns; ++m)
+                 v[m] = (f.kind==0) ? sel(f.g,m)(f.si,f.sj) : 0.0;
+             },
+             [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w)
+             {
+                 if(w[ns]>0.5)
+                 for(int m=0; m<ns; ++m)
+                 sel(id,m)(f.di,f.dj) = w[m];
+             });
     block_up(l,ns,7550+l,
              [&](reefamr_patch *c, int id, int k, double *v)
              {
                  const int nby = c->ny>>sy;
                  const int bi = k/nby, bj = k%nby;
                  const int i0 = EXT+2*bi, j0 = EY+ychild(bj);
-                 const bool hi = (bi>0 && bi<c->nx/2-1 && (sy==0 || (bj>0 && bj<nby-1))) && rcubic(c->pp,i0,j0);
+                 const bool hi = rcub[id][k] && rcubic(c->pp,i0,j0);
                  // wfill: the wet children only; none wet: the coarse value stays (NaN)
                  lexer *pp = c->pp;
                  double wc[4] = {1.0,1.0,1.0,1.0};
@@ -207,6 +265,7 @@ inline void fnpf_amr::restrict_sl(int ns, SEL sel)
                  if(!std::isnan(v[m]))
                  sel(B.g,m)(B.ic,B.jc) = v[m];
              });
+    }
 }
 
 template<class SEL>
@@ -215,6 +274,31 @@ inline void fnpf_amr::restrict_col(SEL sel)
     for(int l=wtop(); l>=wlo+1; --l)
     {
         const int knc = klev(l-1);
+        if(rsib[l])
+        {
+        const int knf = klev(l);
+        fill_run(l,knf+1,7565+l,
+                 [&](const reefamr_fill &f, double *v)
+                 {
+                     if(f.kind!=0)
+                     {
+                         for(int kk=0; kk<=knf; ++kk)
+                         v[kk] = std::numeric_limits<double>::quiet_NaN();
+                         return;
+                     }
+                     const double *src = sel(f.g) + fidx(glex(f.g),f.si,f.sj,0);
+                     for(int kk=0; kk<=knf; ++kk)
+                     v[kk] = src[kk];
+                 },
+                 [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w)
+                 {
+                     if(std::isnan(w[0]))
+                     return;
+                     double *dst = sel(id) + fidx(c->pp,f.di,f.dj,0);
+                     for(int kk=0; kk<=knf; ++kk)
+                     dst[kk] = w[kk];
+                 });
+        }
         block_up(l,knc+1,7560+l,
                  [&](reefamr_patch *c, int id, int k, double *v)
                  {
@@ -224,7 +308,7 @@ inline void fnpf_amr::restrict_col(SEL sel)
                      const int bi = k/nby, bj = k%nby;
                      const int fz = pp->knoz/knc;
                      const int i0 = EXT+2*bi, j0 = EY+ychild(bj);
-                     const bool hi = (bi>0 && bi<c->nx/2-1 && (sy==0 || (bj>0 && bj<nby-1))) && rcubic(pp,i0,j0);
+                     const bool hi = rcub[id][k] && rcubic(pp,i0,j0);
                      const int sI = pp->jmax*pp->kmaxF, sJ = pp->kmaxF;
                      // wfill: the wet children only; none wet: the coarse column stays (NaN)
                      double wc[4] = {1.0,1.0,1.0,1.0};
@@ -273,6 +357,8 @@ inline void fnpf_amr::prolong_interior_sl(int l, ND need, int ns, SEL sel)
 {
     // (the children of a block: 2x2, on a 2D grid 2x1 with no offset in y)
     const int ncy = 1<<sy;
+    if(l==1)
+    corners_sl(ns,sel);
     block_down_if(l,2*ncy*ns,7570+l,need,
                   [&](const reefamr_block &B, int key, double *v)
                   {
@@ -301,6 +387,8 @@ inline void fnpf_amr::prolong_interior_col(int l, ND need, SRC src, DST dst)
     const int nc = knf+1;
 
     const int ncy = 1<<sy;
+    if(l==1)
+    corners_col(src(-1));
     block_down_if(l,2*ncy*nc,7580+l,need,
                   [&](const reefamr_block &B, int key, double *v)
                   {

@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 
 #include"godunov_device.h"
+#include"host_threads.h"
 #include"godunov.h"
 #include"cfd_device.h"
 #include"cfd_device_kernels.h"
@@ -331,7 +332,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     const int *flag = (ipol==1) ? p->flag1 : ((ipol==2) ? p->flag2 : ((ipol==3) ? p->flag3 : p->flag4));
     std::vector<int> &sf = sfl[ipol-1];
 
-    if(long(sf.size())!=ncell || memcmp(sf.data(),flag,size_t(ncell)*sizeof(int))!=0)
+    if(long(sf.size())!=ncell || !host_same(sf.data(),flag,size_t(ncell)*sizeof(int)))
     {
     sf.assign(flag,flag+ncell);
     unsigned char *fb = dev->bytes() + bF[ipol-1];

@@ -86,7 +86,9 @@ using namespace std;
 //  flags (tag): surface jump G 20, second difference G 21, the shoreline G 22 (with G 30 1) and the
 //  breaking cells G 23 (with A 350 1).  The zone is aligned with x and y, and the layout is kept
 //  while it covers the flagged tiles (lazy layout, reefamr_param::lazy), so that a moored body does
-//  not rebuild its patches every few steps.
+//  not rebuild its patches every few steps.  The hull of a body lies in one patch per level (body_whole,
+//  reefamr::body_boxes): where a relaxation zone, an in- or outflow or the dry band comes too close to the hull
+//  for that, the body is not refined on this level.
 //
 //  Coastline (A 343 1-3): the patches are fully wet; no patch within 4 level-0 cells (A 343 2, 3:
 //  8) of a dry or thin-film cell or of the coastline damping band (cell_unfit), checked at every
@@ -167,6 +169,8 @@ public:
         }
         return L;
     }
+    // the cells around a patch that a patch of the same level fills hold its state of the end of the step (fill_out)
+    bool fills_current() const override { return true; }
 
     fnpf_amr(lexer*, fdm_fnpf*, ghostcell*);
     virtual ~fnpf_amr();
@@ -323,8 +327,17 @@ private:
 
     // fill and restriction of slices and Fi-layout arrays
     template<class SEL> void fill_sl(int, int, int, SEL);
+    void fill_out();                // eta, Fifsf, Fi, U, V, W around the patches from the patches of the level: the end of the step
+    template<class SEL> void corners_sl(int, SEL);
+    void corners_col(double*);
     template<class SEL> void fill_col(int, int, SEL, bool d1=false);
     template<class SEL> void restrict_sl(int, SEL);
+    // the blocks restricted with the cubic: rcub[id][k] where patches of the level hold the 4x4 cells around the block;
+    // rsib[l]: such a stencil of level l reaches into another patch (the cells around the patches copied before)
+    void rcub_blocks();
+    vector<vector<char>> rcub;
+    vector<char> rsib;
+    long rcub_gen = -1;
     bool rcubic(lexer*, int, int);
     template<class F> double rc4(F);
     int rorder = 4;                 // restriction: 2 average of the children, 4 cubic

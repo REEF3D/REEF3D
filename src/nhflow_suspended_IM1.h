@@ -35,9 +35,13 @@ public:
 	nhflow_suspended_IM1(lexer *);
 	virtual ~nhflow_suspended_IM1();
 	void start(lexer*, fdm_nhf*, ghostcell*, nhflow_scalar_convection*, nhflow_diffusion*, solver*, ioflow*, sediment_fdm*) override final;
+    void start_part(lexer*, fdm_nhf*, ghostcell*, nhflow_scalar_convection*, nhflow_diffusion*, solver*, ioflow*, sediment_fdm*, int) override final;
+    void balance_sum(lexer*, fdm_nhf*, sediment_fdm*, const std::function<bool(int,int)>&, double*) override final;
+    void balance_print(lexer*, ghostcell*, const double*) override final;
 	void ctimesave(lexer*, fdm_nhf*) override final;
     double* ckpt_wln() override final {return WLN;}
     int* ckpt_wlini() override final {return &wl_ini;}
+    double* ckpt_acc() override final {return acc;}
     
     void suspsource(lexer*,fdm_nhf*,double*,sediment_fdm*);
     void bcsusp_start(lexer*,fdm_nhf*,ghostcell*,sediment_fdm*,double*);
@@ -62,6 +66,7 @@ private:
 
     // phase-averaged waves (S 110): the fluxes of the suspended load, Eulerian current and asymmetry velocity
     bool wave_flux(lexer*, fdm_nhf*, sediment_fdm*);
+    void bed_flux(lexer*, fdm_nhf*, ghostcell*, sediment_fdm*, bool);
     double *FXS=nullptr,*FYS=nullptr;
     slice4 DIVMS;
     double *WLN;    // water depth belonging to the stored concentration (end of the last solve)
@@ -86,6 +91,11 @@ private:
     double esed(lexer*, fdm_nhf*, int, int, int, double);
     slice4 WEM,WEV,WUM,WUV,WVM,WVV,EWB,EWX,EWD;
     int wm_ini;
+
+    // pick-up under waves that the flow resolves, with the breaking energy in k (A 543): running means of each column
+    void breaking_stir(lexer*, fdm_nhf*, sediment_fdm*);
+    slice4 BSM,BUM,BUV,BVM,BVV;
+    int bs_ini;
     
     int count;
 };

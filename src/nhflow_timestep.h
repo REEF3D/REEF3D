@@ -51,6 +51,8 @@ class nhflow_timestep_device
 {
 public:
     virtual void dt_device(lexer*,fdm_nhf*,ghostcell*)=0;
+    // the state of the device to the host at the end of a step, for a checkpoint (P 48, driver_ckpt.cpp)
+    virtual void state_host(lexer*,fdm_nhf*,ghostcell*)=0;
 };
 
 class nhflow_timestep : public increment

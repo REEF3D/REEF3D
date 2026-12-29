@@ -478,6 +478,10 @@ void control::ctrlrecv()
     dd++;
     A417 = dctrl[dd];
     dd++;
+    A418_Hs = dctrl[dd];
+    dd++;
+    A418_Tp = dctrl[dd];
+    dd++;
 
     A450 = ictrl[ii];
     ii++;
@@ -2727,6 +2731,8 @@ void control::ctrlrecv()
     Q93 = ictrl[ii];
     ii++;
     Q94 = ictrl[ii];
+    ii++;
+    Q95 = ictrl[ii];
     ii++;
     Q91 = dctrl[dd];
     dd++;

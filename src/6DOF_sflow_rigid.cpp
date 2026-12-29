@@ -142,13 +142,14 @@ void sixdof_sflow::sflow_hull_rigid(lexer *p, fdm2D *b, ghostcell *pgc)
     if(number6DOF>1)
     hull_boxes(p);
 
-    slice &pr = rigid_press ? rigid_press() : press;
+    slice &ps = held ? press_n : press;
+    slice &pr = rigid_press ? rigid_press() : ps;
 
     rigid_c.resize(3*number6DOF);
     for(int nb=0; nb<number6DOF; ++nb)
     rigid_plane(p,b,pgc,pr,nb,&rigid_c[3*nb]);
 
-    rigid_head(p,b,press);
+    rigid_head(p,b,ps);
 
     if(win)
     for(int nb=0; nb<number6DOF; ++nb)

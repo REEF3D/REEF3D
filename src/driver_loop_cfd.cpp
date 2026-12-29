@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
  #include"driver.h"
@@ -55,11 +55,10 @@ Author: Hans Bihs
 #include"6DOF_prof.h"
 #include"cfd_device.h"
 #include"cfd_ice.h"
+#include"cfd_press_time.h"
 
 
-namespace
-{
-// a 6DOF body (X 10 1) with a free degree of freedom (X 11, X 111: 1 free, 2 prescribed, 0 fixed)
+// a 6DOF body (X 10 1) with a free degree of freedom (X 11, X 111: 1 free, 2 prescribed, 0 fixed); also the default of N 40 (control_parse)
 bool cfd_free_body(lexer *p)
 {
     if(p->X10!=1)
@@ -88,7 +87,6 @@ bool cfd_free_body(lexer *p)
     }
 
     return false;
-}
 }
 
 void driver::loop_cfd(fdm* a)
@@ -224,6 +222,7 @@ void driver::loop_cfd(fdm* a)
         pcoral->step(p,pgc);
 
         //timestep control
+        cfd_press_taken(p->dt);
         p->simtime+=p->dt;
 
         // PIC particles (F 81): moved over the step with the new velocity, exchanged, output

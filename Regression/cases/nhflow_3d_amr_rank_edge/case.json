@@ -1,0 +1,18 @@
+{
+ "description": "NHFLOW AMR: dam break into a patch with its edge at x = 2 m and its middle at y = 1.5 m, the rank boundaries of _mpi4; subcycled (G 7 1), sediment transport.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 40,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "amr",
+  "sediment",
+  "subcycling"
+ ],
+ "covers": [
+  "nhflow_amr fill_stage, flux_hook, tc_build: the reference of nhflow_3d_amr_rank_edge_mpi4"
+ ],
+ "architect": "Hans Bihs"
+}

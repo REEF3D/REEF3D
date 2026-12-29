@@ -37,7 +37,10 @@ namespace
     using Vec2 = Eigen::Vector2d;
     const double f4 = -1.0/(4.0*M_PI);
 
-    // the velocity at x of a unit source on q and on its image about y = 0 (zimage: and about z = 0)
+    // the water around the hull: its depth and the width of the tank (0: deep, open)
+    struct basin {double h = 0.0, W = 0.0;};
+
+    // the velocity at x of a unit source on q and on its image about y = 0 (zimage: and about z = 0) in deep, open water
     Vec3 velocity(const panel &q, const Vec3 &x, bool self, bool zimage=false)
     {
         double s;
@@ -53,6 +56,107 @@ namespace
             rankine_panel(q, Vec3(x(0), -x(1), -x(2)), false, s, g);
             t += Vec3(g(0), -g(1), -g(2));
         }
+        return f4*t;
+    }
+
+    // grad of area/r summed over a row of sources with the distance p along one axis: numbers 0, +-1 as panels, up to +-nr as points at the
+    // centre, those beyond as a line of sources from the middle between the last and the next one on. d = x - centre of the panel
+    Vec3 row(const panel &q, const Vec3 &x, bool self, int axis, double p)
+    {
+        const int nr = 4;
+        double s;
+        Vec3 t, g;
+        rankine_panel(q, x, self, s, t);
+        for(int m : {-1, 1})
+        {
+            Vec3 y = x;
+            y(axis) += m*p;
+            rankine_panel(q, y, false, s, g);
+            t += g;
+        }
+        const Vec3 d = x - q.c;
+        double r2 = 0.0;
+        for(int k=0; k<3; ++k) if(k != axis) r2 += d(k)*d(k);
+        for(int m=2; m<=nr; ++m)
+            for(int sg : {-1, 1})
+            {
+                const double a = d(axis) + sg*m*p, r = std::sqrt(r2 + a*a), c = q.area/(r*r*r);
+                for(int k=0; k<3; ++k) t(k) -= c*(k == axis ? a : d(k));
+            }
+        const double e = (nr + 0.5)*p, up = e + d(axis), lo = e - d(axis), ru = std::sqrt(r2 + up*up), rl = std::sqrt(r2 + lo*lo);
+        // int ds/(r2 + s^2)^(3/2) from up on = 1/(ru (ru + up)), likewise on the other side
+        const double c = q.area/p*(1.0/(ru*(ru + up)) + 1.0/(rl*(rl + lo)));
+        for(int k=0; k<3; ++k) t(k) -= k == axis ? q.area/p*(1.0/ru - 1.0/rl) : c*d(k);
+        return t;
+    }
+
+    // the same over the images of the double body between the bed and the still water, 2 h apart, and between the walls of the tank: the flow
+    // of sources over the whole depth (the mean over z), and near a source the difference of the row of panels to it, which falls off
+    // as exp(-pi rho/h)
+    Vec3 lattice(const panel &q, const Vec3 &x, bool self, const basin &w)
+    {
+        const Vec3 d = x - q.c;
+        const double near = std::max(3.0*w.h, 6.0*q.size);
+        Vec3 t = Vec3::Zero();
+        auto close = [&](double dy, const Vec3 &y, bool me)
+        {
+            const double rho2 = d(0)*d(0) + dy*dy;
+            if(rho2 > near*near) return false;
+            t += row(q, y, me, 2, 2.0*w.h);
+            return true;
+        };
+        auto mean = [&](double dy) {const double c = -q.area/(w.h*(d(0)*d(0) + dy*dy)); return Vec3(c*d(0), c*dy, 0.0);};
+        if(!(w.W > 0.0))
+        {
+            if(!close(d(1), x, self)) t = mean(d(1));
+            return t;
+        }
+        // sum of 1/(zeta + i m W) = pi/W coth(pi zeta/W); the wall images close by leave the sum
+        const int m0 = -(int)std::lround(d(1)/w.W), mm = (int)std::ceil(near/w.W);
+        std::vector<int> out;
+        for(int m=m0-mm; m<=m0+mm; ++m)
+            if(close(d(1) + m*w.W, Vec3(x(0), x(1) + m*w.W, x(2)), self && m==0)) out.push_back(m);
+        const double a = 2.0*M_PI/w.W, X = a*d(0), Y = a*d(1);
+        // coth(z/2) = (sinh X - i sin Y)/(cosh X - cos Y)
+        if(out.empty())
+        {
+            const double c = -0.5*a*q.area/w.h;
+            if(std::fabs(X) > 40.0) t += Vec3(X > 0.0 ? c : -c, 0.0, 0.0);
+            else
+            {
+                const double n = std::cosh(X) - std::cos(Y);
+                t += Vec3(c*std::sinh(X)/n, c*std::sin(Y)/n, 0.0);
+            }
+            return t;
+        }
+        // with sources taken out: the others one by one, the far ones as a line
+        const int nr = 40;
+        for(int m=m0-nr; m<=m0+nr; ++m)
+            if(std::find(out.begin(), out.end(), m) == out.end()) t += mean(d(1) + m*w.W);
+        const double e = (nr + 0.5)*w.W, y0 = d(1) + m0*w.W, c = -q.area/(w.h*w.W), dx = d(0);
+        if(dx != 0.0) t(0) += c*(M_PI*(dx > 0.0 ? 1.0 : -1.0) - std::atan((e + y0)/dx) - std::atan((e - y0)/dx));
+        t(1) += 0.5*c*std::log((dx*dx + (e - y0)*(e - y0))/(dx*dx + (e + y0)*(e + y0)));
+        return t;
+    }
+
+    // the velocity of a unit source with its images about y = 0, the bed z = -h and the walls y = +-W/2; lid: and about z = 0
+    Vec3 velocity(const panel &q, const Vec3 &x, bool self, bool lid, const basin &w)
+    {
+        if(!(w.h > 0.0) && !(w.W > 0.0)) return velocity(q, x, self, lid);
+        double s;
+        Vec3 g, t = Vec3::Zero();
+        for(int iy=0; iy<2; ++iy)
+            for(int iz=0; iz<2; ++iz)
+            {
+                if(iz==1 && !lid && !(w.h > 0.0)) break;
+                const double sy = iy==0 ? 1.0 : -1.0, sz = iz==0 ? 1.0 : -1.0;
+                const Vec3 y(x(0), sy*x(1), iz==0 ? x(2) : lid ? -x(2) : -2.0*w.h - x(2));
+                const bool me = self && iy==0 && iz==0;
+                if(lid && w.h > 0.0) g = lattice(q, y, me, w);
+                else if(w.W > 0.0) g = row(q, y, me, 1, w.W);
+                else rankine_panel(q, y, me, s, g);
+                t += Vec3(g(0), sy*g(1), sz*g(2));
+            }
         return f4*t;
     }
 
@@ -238,26 +342,33 @@ void nonlinear_waves::cut(double s, double th, const std::function<double(double
 
 void nonlinear_waves::solve(double U, resistance_result &r)
 {
-    // a step that diverges is taken again from the start with half of the change of the surface
-    double relax = o_.nl_relax;
-    for(int k=0; ; ++k)
+    // Over a long grid, with many waves behind the bow, source panels 0.8 dx above the surface let the waves grow aft; closer to it they do
+    // not, but the waves on a coarse grid are then less accurate. So 0.8, and 0.45 for more than 8 waves.
+    // An iteration that diverges starts again: with the panels closer to the surface if it does so at once, else with half of the change of
+    // the surface per step
+    const double low = 0.45, waves = (1.0 + o_.fs_down)*L_*o_.g/(2.0*M_PI*U*U);
+    double relax = o_.nl_relax, raise = o_.fs_raise > 0.0 ? o_.fs_raise : waves > 8.0 ? low : 0.8;
+    int halved = 0;
+    for(;;)
     {
         try
         {
-            iterate(U, relax, r);
+            iterate(U, relax, raise, r);
             return;
         }
         catch(const diverged &e)
         {
-            if(k==2) throw std::runtime_error(std::string(e.what()) + ", also with smaller steps");
-            relax *= 0.5;
-            if(o_.verbose) std::printf("%s: again with nl_relax %.3g\n", e.what(), relax);
+            if(r.nl_iterations < 3 && raise > low) raise = low;
+            else if(++halved <= 2) relax *= 0.5;
+            else throw std::runtime_error(std::string(e.what()) + ", also with smaller steps");
+            if(o_.verbose) std::printf("%s: again with nl_relax %.3g, fs_raise %.3g\n", e.what(), relax, raise);
         }
     }
 }
 
-void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
+void nonlinear_waves::iterate(double U, double relax, double raise, resistance_result &r)
 {
+    r.nl_iterations = 0;
     const auto t0 = std::chrono::steady_clock::now();
     const double g = o_.g, rho = o_.rho;
     std::vector<panel> hull;
@@ -280,6 +391,17 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
         return w;
     };
     std::vector<std::pair<double, double>> wl = line(we);
+    const basin water{o_.depth, o_.tank > 0.0 ? o_.tank : o_.depth > 0.0 ? 2.0*o_.fs_width*L_ : 0.0};     // open shallow water: walls far away
+    // the hull at a place over the bed and between the walls
+    auto keel = [&]()
+    {
+        double z = 0.0;
+        for(const panel &h : hull) for(int k=0; k<h.nv; ++k) z = std::min(z, h.v[k](2));
+        return z;
+    };
+    if(water.h > 0.0 && !(keel() > -water.h)) throw std::runtime_error("resistance (nonlinear): the hull at rest reaches the bed");
+    if(water.W > 0.0)
+        for(const auto &p : wl) if(!(p.second < 0.45*water.W)) throw std::runtime_error("resistance (nonlinear): the hull does not fit between the walls (tank_width)");
     // the double-body flow of the hull at rest: its drag (the error of the panels) and the start of the iteration
     const int nr = (int)hull.size();
     VecX sdb;
@@ -291,7 +413,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
         for(int i=0; i<nr; ++i)
             for(int j=0; j<nr; ++j)
             {
-                const Vec3 v = velocity(hull[j], hull[i].c, i==j, true);
+                const Vec3 v = velocity(hull[j], hull[i].c, i==j, true, water);
                 X(i, j) = v(0); Y(i, j) = v(1); Z(i, j) = v(2);
                 A(i, j) = hull[i].n.dot(v);
             }
@@ -305,6 +427,25 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
     // and that of the still water's pressure, zero if the mesh is closed
     for(const panel &h : hull) Rdb -= 2.0*rho*g*h.c(2)*h.n(0)*h.area;
     const std::vector<panel> rest = hull;
+    if(water.h > 0.0)
+    {
+        // the limiting speed of the canal (Schijf 1949): 1 - m = 3/2 F^(2/3) - F^2/2, m the largest section of the ship over that of the water
+        std::vector<std::pair<double, double>> a;
+        for(const panel &h : rest) a.push_back({-h.c(0), 2.0*h.n(0)*h.area});
+        std::sort(a.begin(), a.end());
+        double sum = 0.0, big = 0.0;
+        for(const auto &p : a) {sum += p.second; big = std::max(big, sum);}
+        const double m = std::min(big/(water.W*water.h), 1.0), F = U/std::sqrt(g*water.h);
+        double lo = 0.0, hi = 1.0;
+        for(int k=0; k<60; ++k)
+        {
+            const double x = 0.5*(lo + hi);
+            (1.5*std::cbrt(x*x) - 0.5*x*x < 1.0 - m ? lo : hi) = x;
+        }
+        if(o_.verbose || F > 0.95*lo)
+            std::printf("resistance (nonlinear): depth Froude number %.3f, from %.3f on no steady flow in this canal (section %.3g of the water's)%s\n", F, lo, m,
+                        F > 0.95*lo ? ": WARNING, close to it or beyond, take the result with care, the trim above all" : "");
+    }
     // the water leaves the edge of the transom if that is not far above the still water: up to 0.3 of the stagnation height
     const double lam0 = 2.0*M_PI*U*U/g, hs = 0.5*U*U/g;
     dry_ = !back_.empty() && edge_.front().second < 0.3*hs;
@@ -334,7 +475,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
     const double xb0 = wl.back().first, xs0 = dry_ ? xt_ : wl.front().first;
     double dx = std::min(lam0/o_.fs_per_wave, o_.fs_dx_max*L_);
     double x0 = xb0 + o_.fs_up*L_, x1 = xs0 - o_.fs_down*L_;
-    const int nx = std::max(8, (int)std::ceil((x0 - x1)/dx));
+    int nx = std::max(8, (int)std::ceil((x0 - x1)/dx));
     dx = (x0 - x1)/nx;
     // behind a transom nt rows more between the centre plane and the main rows, from the column it on, which begins at the transom
     int it0 = nx, nt = 0;
@@ -347,8 +488,20 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
         for(int k=0; k<=100; ++k) if(edge_height(0.0, 0.0, 0.01*k*edge_.back().first) > 0.2*hs) {b = 0.01*k*edge_.back().first; break;}
         nt = std::clamp((int)std::ceil(b/dx), 1, 16);
     }
+    // over a bed: a beach behind the grid, columns that grow aft; there the condition of the surface goes over into that of a rigid lid
+    std::vector<double> xn(nx + 1), lid;         // the columns' ends; the share of the lid at each column
+    for(int i=0; i<=nx; ++i) xn[i] = x0 - i*dx;
+    lid.assign(nx, 0.0);
+    if(water.h > 0.0)
+    {
+        const double wave = std::min(lam0, 0.5*L_), len = wave + 4.0*water.h, end = xn.back();
+        for(double d=1.15*dx; end - xn.back() < len; d=std::min(1.15*d, 1.5*water.h)) xn.push_back(xn.back() - d);
+        for(size_t i=nx; i+1<xn.size(); ++i) lid.push_back(std::min(1.0, (end - 0.5*(xn[i] + xn[i+1]))/wave));
+        if(it0 == nx) it0 = (int)lid.size();
+        nx = (int)lid.size();
+    }
     const int ns = nx - it0;                     // columns of these rows
-    const double Wd = o_.fs_width*L_, q = std::max(o_.fs_growth, 1.0);
+    const double Wd = water.W > 0.0 ? 0.5*water.W : o_.fs_width*L_, q = std::max(o_.fs_growth, 1.0);
     const int ny = std::max(3, q > 1.0 + 1e-12 ? (int)std::ceil(std::log(1.0 + (q - 1.0)*Wd/dx)/std::log(q)) : (int)std::ceil(Wd/dx));
     std::vector<double> eta(ny + 1);
     for(int j=0; j<=ny; ++j) eta[j] = q > 1.0 + 1e-12 ? (std::pow(q, j) - 1.0)/(std::pow(q, ny) - 1.0) : (double)j/ny;
@@ -383,7 +536,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
         for(int j=0; j<=ny; ++j)
             for(int i=0; i<=nx; ++i)
             {
-                const double x = x0 - i*dx, y = side(x);
+                const double x = xn[i], y = side(x);
                 double z = 0.0;
                 int n = 0;
                 for(int a=std::max(0, i-1); a<=std::min(nx-1, i); ++a)
@@ -391,7 +544,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
                     for(int b=std::max(0, j-1); b<=std::min(ny-1, j); ++b) {z += H[id(a,b)]; ++n;}
                     if(nt > 0 && j==0 && i > it0 && a >= it0) {z += H[it_(a,nt-1)]; ++n;}
                 }
-                nd[j*(nx+1) + i] = Vec3(x, y + (Wd - y)*eta[j], z/n + o_.fs_raise*dx);
+                nd[j*(nx+1) + i] = Vec3(x, y + (Wd - y)*eta[j], z/n + raise*dx);
             }
         panel_mesh pm;
         for(int j=0; j<ny; ++j)
@@ -399,7 +552,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
             {
                 const Vec3 &a = nd[j*(nx+1)+i], &b = nd[j*(nx+1)+i+1], &c = nd[(j+1)*(nx+1)+i+1], &d = nd[(j+1)*(nx+1)+i];
                 const size_t n0 = pm.p.size();
-                const Vec3 sh(-0.25*dx, 0.0, 0.0);
+                const Vec3 sh(lid[i] > 0.0 ? 0.25*(xn[i+1] - xn[i]) : -0.25*dx, 0.0, 0.0);
                 pm.add({a + sh, b + sh, c + sh, d + sh}, 0);
                 if(pm.p.size() != n0 + 1) throw std::runtime_error("resistance (nonlinear): degenerate free-surface panel");
                 C[id(i,j)] = 0.25*(a + b + c + d);
@@ -407,7 +560,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
             }
         if(nt > 0)
         {
-            const double B = wl.front().second, hr = o_.fs_raise*std::min(dx, 1.5*B/nt);     // narrow rows: sources closer to the surface
+            const double B = wl.front().second, hr = raise*std::min(dx, 1.5*B/nt);     // narrow rows: sources closer to the surface
             std::vector<Vec3> nb((ns + 1)*(nt + 1));
             for(int j=0; j<=nt; ++j)
                 for(int i=0; i<=ns; ++i)
@@ -420,14 +573,14 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
                     else
                         for(int a=std::max(0, i-1); a<=std::min(ns-1, i); ++a)
                             for(int b=std::max(0, j-1); b<=std::min(nt-1, j); ++b) {z += H[it_(it0+a,b)]; ++n;}
-                    nb[j*(ns+1) + i] = Vec3(xt_ - i*dx, y, z/n + hr);
+                    nb[j*(ns+1) + i] = Vec3(lid[it0 + std::max(i-1, 0)] > 0.0 ? xn[it0 + i] : xt_ - i*dx, y, z/n + hr);
                 }
             for(int j=0; j<nt; ++j)
                 for(int i=0; i<ns; ++i)
                 {
                     const Vec3 &a = nb[j*(ns+1)+i], &b = nb[j*(ns+1)+i+1], &c = nb[(j+1)*(ns+1)+i+1], &d = nb[(j+1)*(ns+1)+i];
                     const size_t n0 = pm.p.size();
-                    const Vec3 sh(-0.25*dx, 0.0, 0.0);
+                    const Vec3 sh(lid[it0+i] > 0.0 ? 0.25*(xn[it0+i+1] - xn[it0+i]) : -0.25*dx, 0.0, 0.0);
                     pm.add({a + sh, b + sh, c + sh, d + sh}, 0);
                     if(pm.p.size() != n0 + 1) throw diverged("resistance (nonlinear): degenerate free-surface panel behind the transom");
                     const int k = it_(it0+i, j);
@@ -439,23 +592,46 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
     };
     if(dry_)
     {
-        for(int i=nx-1; i>=0; --i) wave0.push_back({x0 - (i + 0.5)*dx, start(x0 - (i + 0.5)*dx)});
+        for(int i=nx-1; i>=0; --i) wave0.push_back({0.5*(xn[i] + xn[i+1]), start(0.5*(xn[i] + xn[i+1]))});
         for(int j=0; j<ny; ++j)
-            for(int i=0; i<nx; ++i) H[id(i,j)] = start(x0 - (i + 0.5)*dx)*std::exp(-std::pow(Wd*eta[j]/(0.2*lam0), 2));
+            for(int i=0; i<nx; ++i) H[id(i,j)] = start(0.5*(xn[i] + xn[i+1]))*std::exp(-std::pow(Wd*eta[j]/(0.2*lam0), 2));
         for(int j=0; j<nt; ++j)
             for(int i=it0; i<nx; ++i)
             {
                 const double z = edge_height(0.0, 0.0, wl.front().second*(j + 0.5)/nt);
-                H[it_(i,j)] = z*std::exp(-std::pow((i + 0.5 - it0)*dx/(0.2*lam0), 2));
+                H[it_(i,j)] = z*std::exp(-std::pow((xn[it0] - 0.5*(xn[i] + xn[i+1]))/(0.2*lam0), 2));
             }
     }
     grid();
+    // over a bed the ship leaves a jump of the potential between the water ahead and behind, and beyond the grid the water has no surface:
+    // round its ends a flow would run back through the canal, change the level ahead and let waves start there. A sheet of sources across the
+    // water behind the grid, of one strength, stops it: no net flow of the disturbance through a section near the front of the grid
+    std::vector<panel> gate;
+    std::vector<Vec3> sec;                       // points of that section, their shares of its area
+    std::vector<double> secw;
+    if(water.h > 0.0)
+    {
+        const int nz = std::clamp((int)std::ceil(water.h/(1.5*dx)), 4, 12);
+        panel_mesh pm;
+        for(int j=0; j<ny; ++j)
+            for(int k=0; k<nz; ++k)
+            {
+                const double ya = Wd*eta[j], yb = Wd*eta[j+1], za = -water.h*(1.0 - (double)k/nz), zb = -water.h*(1.0 - (k + 1.0)/nz), xg = xn[nx] - water.h;
+                pm.add({Vec3(xg, ya, za), Vec3(xg, ya, zb), Vec3(xg, yb, zb), Vec3(xg, yb, za)}, 0);
+                sec.push_back(Vec3(x0 - 2.0*dx, 0.5*(ya + yb), 0.5*(za + zb)));
+                secw.push_back((yb - ya)*(zb - za)/(Wd*water.h));
+            }
+        gate = pm.p;
+    }
+    const int nG = gate.empty() ? 0 : 1;
+    std::vector<double> fs(nF);                  // share of the surface's condition at its points
+    for(int k=0; k<nF; ++k) fs[k] = 1.0 - (k < nM ? lid[k%nx] : lid[it0 + (k - nM)%ns]);
 #pragma omp parallel for schedule(static)
     for(int k=0; k<nF; ++k)
     {
         V0[k] = Vec3(-U, 0.0, 0.0);
         if(!dry_ || (k < nM && k%nx < it0))         // uniform behind a transom: the double body's flow would stop there
-            for(int j=0; j<nr; ++j) V0[k] += sdb(j)*velocity(rest[j], C[k], false, true);
+            for(int j=0; j<nr; ++j) V0[k] += sdb(j)*velocity(rest[j], C[k], false, true, water);
         V0[k](2) = 0.0;
     }
     double s = 0.0, th = 0.0;                    // rise and bow-down rotation
@@ -464,18 +640,34 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
     r.nl_converged = false;
     for(int it=1; it<=std::max(o_.nl_iter, 1); ++it)
     {
-        const int nH = (int)hull.size(), N = nH + nF;
+        const int nH = (int)hull.size(), nS = nH + nF, N = nS + nG;
         // the velocity of the unit sources at the hull and at the surface
         MatX GX(N, N), GY(N, N), GZ(N, N);
 #pragma omp parallel for schedule(dynamic, 8)
-        for(int i=0; i<N; ++i)
+        for(int i=0; i<nS; ++i)
         {
             const Vec3 &x = i < nH ? hull[i].c : C[i-nH];
-            for(int j=0; j<N; ++j)
+            for(int j=0; j<nS; ++j)
             {
-                const Vec3 v = j < nH ? velocity(hull[j], x, i==j) : velocity(src[j-nH], x, false);
+                const Vec3 v = j < nH ? velocity(hull[j], x, i==j, false, water) : velocity(src[j-nH], x, false, false, water);
                 GX(i, j) = v(0); GY(i, j) = v(1); GZ(i, j) = v(2);
             }
+            if(nG > 0)
+            {
+                Vec3 v = Vec3::Zero();
+                for(const panel &q : gate) v += velocity(q, x, false, false, water);
+                GX(i, nS) = v(0); GY(i, nS) = v(1); GZ(i, nS) = v(2);
+            }
+        }
+        if(nG > 0)
+        {
+            // the mean flow along x through the section
+            GX.row(nS).setZero(); GY.row(nS).setZero(); GZ.row(nS).setZero();
+#pragma omp parallel for schedule(dynamic, 8)
+            for(int j=0; j<N; ++j)
+                for(size_t m=0; m<sec.size(); ++m)
+                    if(j < nS) GX(nS, j) += secw[m]*velocity(j < nH ? hull[j] : src[j-nH], sec[m], false, false, water)(0);
+                    else for(const panel &q : gate) GX(nS, j) += secw[m]*velocity(q, sec[m], false, false, water)(0);
         }
         MatX A(N, N);
         VecX b(N);
@@ -486,6 +678,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
             A.row(i) = n(0)*GX.row(i) + n(1)*GY.row(i) + n(2)*GZ.row(i);
             b(i) = U*n(0);
         }
+        for(int i=nS; i<N; ++i) {A.row(i) = GX.row(i); b(i) = 0.0;}
         // the derivatives along the surface: V0 . grad F = sum of cd F, grad F = sum of cx F, cy F over the points kd
         struct stencil {int n = 0; int k[8]; double d[8], x[8], y[8]; double z = 0.0, dz = 0.0, xz = 0.0;};    // z: height of the transom's edge
         std::vector<stencil> st(nF);
@@ -560,6 +753,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
 #pragma omp parallel for schedule(static)
         for(int k=0; k<nF; ++k)
         {
+            if(!(fs[k] > 0.0)) {A.row(nH+k) = -GZ.row(nH+k); b(nH+k) = 0.0; continue;}
             A.row(nH+k) = dH[k](0)*GX.row(nH+k) + dH[k](1)*GY.row(nH+k) - GZ.row(nH+k);
             double c = (U + V0[k](0))*dH[k](0) + V0[k](1)*dH[k](1) - st[k].dz*st[k].z;
             for(int m=0; m<st[k].n; ++m)
@@ -569,6 +763,11 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
                 c -= st[k].d[m]*(U*U + V0[p].squaredNorm() + 2.0*U*V0[p](0))/(2.0*g);
             }
             b(nH+k) = c;
+            if(fs[k] < 1.0)
+            {
+                A.row(nH+k) = fs[k]*A.row(nH+k) - (1.0 - fs[k])*GZ.row(nH+k);
+                b(nH+k) *= fs[k];
+            }
         }
         // the first solution by the LU of the matrix, the next ones by GMRES with that LU as long as it is a good one
         VecX sg;
@@ -598,6 +797,7 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
         {
             const Vec3 v(vx(nH+k), vy(nH+k), vz(nH+k));
             Hn[k] = (U*U - v.squaredNorm())/(2.0*g);
+            if(fs[k] < 1.0) {Hn[k] *= fs[k]; V0[k] = v; continue;}
             ek = std::max(ek, std::fabs(v(0)*dH[k](0) + v(1)*dH[k](1) - v(2))/U);
             ed = std::max(ed, std::fabs(Hn[k] - H[k])*2.0*g/(U*U));
             dz = std::max(dz, std::fabs(Hn[k]));
@@ -656,6 +856,9 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
         wet(s, th, [&](double x) {return interpolate(wave, x);});
         hs_ = s; ht_ = th;
         if(we.empty() || hull.empty()) throw diverged("resistance (nonlinear): the hull has left the water (step " + std::to_string(it) + ")");
+        if(water.h > 0.0 && !(keel() > -water.h))
+            throw diverged("resistance (nonlinear): U " + std::to_string(U) + " m/s: the hull touches the bed (step " + std::to_string(it) + ", sinkage " + std::to_string(s) + " m, trim "
+                                     + std::to_string(-th*180.0/M_PI) + " deg)");
         wl = line(we);
         grid();
     }
@@ -671,7 +874,8 @@ void nonlinear_waves::iterate(double U, double relax, resistance_result &r)
     }
     profile.clear();
     for(const auto &p : wave) if(p.first >= wl.front().first && p.first <= wl.back().first) profile.push_back(p);
-    surface = C;
+    surface.clear();
+    for(int k=0; k<nF; ++k) if(!(fs[k] < 1.0)) surface.push_back(C[k]);
     if(o_.verbose)
         std::printf("resistance (nonlinear): U %.4g m/s, Fr %.3f, %d hull + %d free-surface panels (half; %d x %d, dx %.3g m), %d iterations, %.1f s%s\n",
                     U, r.Fr, r.nl_hull, nF, nx, ny, dx, r.nl_iterations, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),

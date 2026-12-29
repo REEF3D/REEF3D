@@ -1,0 +1,18 @@
+{
+ "description": "NHFLOW (hydrostatic): a column of water collapses in the bowl of sflow_2d_amr_rough_shore, random bumps of 3 cm on the bed: many small wet and dry patches of ground along the shoreline. The reference of the run on 5 ranks.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 140,
+ "tags": [
+  "3d",
+  "nhflow",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_fsf_f::wetdry_fluxes: the face depths of the wet-dry faces at the low side of a rank"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "geo.dat"
+ ]
+}

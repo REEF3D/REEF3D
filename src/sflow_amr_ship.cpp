@@ -104,6 +104,18 @@ bool sflow_amr_ship::sflow_press_step(lexer *p, slice &ps)
     return true;
 }
 
+bool sflow_amr_ship::sflow_press_start(lexer *p, slice &ps)
+{
+    if(p->X10!=3)
+    return false;
+
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    ps(ii,jj) = mid ? press_n(ii,jj) : press(ii,jj);
+
+    return true;
+}
+
 void sflow_amr_ship::sflow_hull_friction(lexer *p, fdm2D *b, int comp)
 {
     if(p->X10!=3 || p->A218!=1 || (p->X400!=2 && p->X400!=10) || ship6==nullptr)

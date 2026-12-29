@@ -33,7 +33,7 @@ void force::print_force(lexer* p, fdm *a, ghostcell *pgc)
     // write to surf file
 
     fout<<p->count<<"\t";
-    fout<<setprecision(9)<<p->simtime<<"\t";
+    fout<<setprecision(9)<<tpress<<"\t";
     fout<<Fx<<" \t ";
     fout<<Fy<<" \t ";
 	fout<<Fz;

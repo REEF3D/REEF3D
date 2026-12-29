@@ -113,3 +113,15 @@ bool sixdof_sflow::sflow_press_step(lexer *p, slice &ps)
 
     return true;
 }
+
+bool sixdof_sflow::sflow_press_start(lexer *p, slice &ps)
+{
+    if(p->X10!=3)
+    return false;
+
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    ps(ii,jj) = mid ? press_n(ii,jj) : press(ii,jj);
+
+    return true;
+}

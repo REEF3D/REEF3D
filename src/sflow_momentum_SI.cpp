@@ -94,7 +94,7 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
                                       qyo(p),qya(p),qyd(p),nyR(p),nyL(p),nyB(p),ny0(p),kyEL(p),kyER(p),kyPL(p),kyPR(p),
                                       ky1(p),ky2(p),phiN(p),WHp(p),Lc0(p),Unm1(p),Vnm1(p),WLh(p),WLo(p),AWo(p),WLq(p),
                                       nPW(p),nEb(p),nEo(p),nPo(p),nU(p),nV(p),nUs(p),nVs(p),nA(p),nsx(p),nsy(p),nE(p),
-                                      nP(p),nL(p),nZ(p),nAE(p),nAP(p),nBE(p),nBP(p),nGx(p),nGy(p),sps(p),nF1x(p),
+                                      nP(p),nL(p),nZ(p),nAE(p),nAP(p),nBE(p),nBP(p),nGx(p),nGy(p),sps(p),spn(p),nF1x(p),
                                       nF2x(p),nF1y(p),nF2y(p),nH3(p),nW2(p),nCs(p),nRm(p),nRc(p),nZE(p),nZP(p),rUH(p),
                                       rVH(p),rlc(p),rlx(p),rly(p),etaP(p,p->A233==1),owe(p,sflow_subgrid::on(p)),
                                       hkr(p,p->X10==3),hzd(p,p->X10==3),hdr(p,p->X10==3),he0(p,p->X10==3),
@@ -1871,6 +1871,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         // boundary type
         f.type = 0;
         f.section = false;
+        f.out = (bc==2 || bc==7 || bc==8);
 
         if(open_side[f.cs]==1 && method[f.cs]>0)
         {
@@ -2619,7 +2620,10 @@ bool sflow_momentum_SI::src_ok(int a, int c)
 
 double sflow_momentum_SI::src_lev(int a, int c)
 {
-    return eta0(a,c) + (ship ? sps(a,c) : 0.0) + (hull ? he0(a,c) : 0.0);
+    // X 10 3: eta^n has the hollow of the ship at t^n, so its pressure of t^n belongs to it. With the pressure of the step
+    // (n+theta, sps) the two did not balance at the bow and the stern of a moving ship: 0.05 m over a cell where it moves a
+    // cell in a step, an acceleration above g in the velocities of the predictor, a jet of one row of cells below the hull
+    return eta0(a,c) + (ship ? spn(a,c) : 0.0) + (hull ? he0(a,c) : 0.0);
 }
 
 double sflow_momentum_SI::fall(lexer *p, int a, int c, int an, int cn, int ao, int co)
@@ -3490,6 +3494,8 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // discharge over the open boundaries (theta weighted, inward positive)
     Qin = Qout = 0.0;
+    b->qoface = 0.0;
+    b->qoset = true;
 
     for(const bc_face &f : bcf)
     {
@@ -3501,6 +3507,9 @@ void sflow_momentum_SI::eta_update(lexer *p, fdm2D *b, ghostcell *pgc)
 
         else
         Qout += q;
+
+        if(f.out)
+        b->qoface -= q;
 
         // REEF3D::HYDRO coupled (R 100 2): the outflow volume of the boundary cell, returned to the catchment model
         if(q<0.0 && b->hydro!=nullptr && b->hydro->cpl)
@@ -4469,6 +4478,7 @@ void sflow_momentum_SI::ship_level(lexer *p, fdm2D *b, ghostcell *pgc)
     // X 10 3: the ship pressure of the step (sixdof_sflow::sflow_press_step, of the time n+theta) as the
     // surface level it holds, -p/(rho g); the stored pressure is minus the pressure on the water
     ship = p6dof->sflow_press_step(p,sps);
+    p6dof->sflow_press_start(p,spn);
 
     // X 402 2/3: the rigid hull presses back with e = k (eta + zd), theta e^{n+1} + (1-theta) e^n as the water level
     // (6DOF_sflow_rigid.cpp). The eta system takes phi = eta^{n+1} + e^{n+1} in place of eta^{n+1}: only its storage changes,
@@ -4479,7 +4489,10 @@ void sflow_momentum_SI::ship_level(lexer *p, fdm2D *b, ghostcell *pgc)
     if(ship)
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    {
     sps(ii,jj) = -sps(ii,jj)/(p->W1*g);
+    spn(ii,jj) = -spn(ii,jj)/(p->W1*g);
+    }
 
     // ice floes (A 380): the floes to the end of the step, the level of their pressure p/(rho g)
     if(b->ice!=nullptr)
@@ -4490,7 +4503,11 @@ void sflow_momentum_SI::ship_level(lexer *p, fdm2D *b, ghostcell *pgc)
 
     b->ice->step_SI(p,b,pgc,sps);
     ship = true;
+
+    for(int n=0; n<p->imax*p->jmax; ++n)
+    spn.V[n] = sps.V[n];
     }
 
     exchange4(p,pgc,sps);
+    exchange4(p,pgc,spn);
 }

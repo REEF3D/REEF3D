@@ -23,6 +23,8 @@ Author: Hans Bihs
 #include"reefckpt.h"
 #include"seastate_nhflow.h"
 #include"nhflow_amr.h"
+#include"nhflow_drywall.h"
+#include"nhflow_memory.h"
 #include"nhflow_momentum_SI.h"
 #include"nhflow_amr_fill.h"
 #include"ks_map.h"
@@ -101,6 +103,11 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
 
     reefamr_param q;
     q.name = "NHFLOW AMR";
+    // the coarse faces next to a finer patch also on the grids that hold the covered cell or compute them around their box
+    // (flux_hook): the breaking and the wetting and drying of a stage read the new surface there, which otherwise depended
+    // on the partition
+    q.ring = true;
+    q.sibs = true;
     q.maxlev = p->G1;
     q.regrid = 0;
     q.nbuf = MAX(p->G3,0);
@@ -360,9 +367,10 @@ int nhflow_amr::keys_ok(lexer *p)
     if(p->A550!=0 && (p->A510!=2 && p->A510!=3)) ok=0;
     if(p->A550!=0 && p->A550!=1 && !(p->A550==3 && p->geo_mb>0 && maxlev==0)) ok=0;
     if(p->B200!=0 || p->X330!=0 || p->A599!=0) ok=0;
-    // sediment transport (S 10 1): bed load, Exner (S 31 1/2, S 32 1/2), sand slide; no suspended load, no
-    // sediment fractions (nhflow_amr_sed.cpp)
-    if(p->S10!=0 && (p->S10!=1 || p->S12!=0 || p->S51>0 || p->S31==3 || p->S32>=3)) ok=0;
+    // sediment transport (S 10 1): bed load, Exner (S 31 1/2, S 32 1/2), sand slide; no sediment fractions
+    // (nhflow_amr_sed.cpp). Suspended load (S 12 1, S 62 1) on multi-block grids without refinement (nhflow_amr_susp.cpp)
+    if(p->S10!=0 && p->S12!=0 && !(p->S12==1 && p->S62==1 && p->geo_mb>0 && maxlev==0)) ok=0;
+    if(p->S10!=0 && (p->S10!=1 || p->S51>0 || p->S31==3 || p->S32>=3)) ok=0;
     if(p->X10!=0 && (b6==nullptr || p->X60!=1 || p->X16!=0 || p->X320!=0 || p->A516==2 || p->A516==4)) ok=0;
     // fixed solids (A 581-590): every grid forces its own (solid_patch); not with subcycling, not with the
     // forcing of the water level at the solids (A 516 2/4: the slice lists of level 0)
@@ -397,7 +405,7 @@ void nhflow_amr::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(ok==0 && p->geo_mb>0)
     {
         if(p->mpirank==0)
-        cout<<"!!! NHFLOW multi-block grid: only for A 510 2/3 or 11/12/13, A 511 1/2, A 520 0/1/2, A 512 0/1/2, A 560 0/1/2/21/22 (A 561 0, A 563 0), A 519 0/1, A 550 0/1/3 (3 without refinement), B 200 0, S 10 0/1 (S 12 0, S 51 0, S 31 1/2, S 32 1/2), no solids, membranes, nets, DEM, particles, rods or FEM structures !!!"<<endl;
+        cout<<"!!! NHFLOW multi-block grid: only for A 510 2/3 or 11/12/13, A 511 1/2, A 520 0/1/2, A 512 0/1/2, A 560 0/1/2/21/22 (A 561 0, A 563 0), A 519 0/1, A 550 0/1/3 (3 without refinement), B 200 0, S 10 0/1 (S 12 0/1, 1 with S 62 1 and without refinement, S 51 0, S 31 1/2, S 32 1/2), no solids, membranes, nets, DEM, particles, rods or FEM structures !!!"<<endl;
         exit(1);
     }
 
@@ -1293,16 +1301,51 @@ bool nhflow_amr::cell_unfit_patch(reefamr_patch *c, int ii, int jj)
 
 // --------------------------------------------------------------------- wetting and drying
 // coarse cell (a,b) of lexer q usable in a stencil: mode 0 fluid, 1 wet, 2 wet and deep
-bool nhflow_amr::wet_at(lexer *q, int a, int b, int mode) const
+// (level 0: the flags of the grid reach one cell over a partition boundary, the 4 x 4 stencil two: flag00)
+bool nhflow_amr::wet_at(lexer *q, int a, int b, int mode)
 {
     const int n = lij(q,a,b);
-    if(q->flagslice4[n]<=0)
+    if((q==p0 ? flag00(a,b) : q->flagslice4[n])<=0)
     return false;
     if(mode>=1 && q->wet[n]!=1)
     return false;
     if(mode>=2 && q->deep[n]!=1)
     return false;
     return true;
+}
+
+// slices, cell and node columns of level 0 behind the corners of the rank box, two deep, for the interpolation to the
+// cells around the patches (reefamr::corners0); sides: beside the box as well
+void nhflow_amr::rim_cols(const vector<slice*> &s, const vector<double*> &c, const vector<double*> &f, int tag, bool sides)
+{
+    const int K = p0->knoz;
+    const int nv = (int)s.size() + (int)c.size()*K + (int)f.size()*(K+1);
+
+    corners0(2,nv,tag,
+             [&](int ii, int jj, double *v)
+             {
+                 int m = 0;
+                 for(slice *a : s)
+                 v[m++] = (*a)(ii,jj);
+                 for(const double *a : c)
+                 for(int k=0; k<K; ++k)
+                 v[m++] = a[cidx(p0,ii,jj,k)];
+                 for(const double *a : f)
+                 for(int k=0; k<=K; ++k)
+                 v[m++] = a[fidx(p0,ii,jj,k)];
+             },
+             [&](int ii, int jj, const double *v)
+             {
+                 int m = 0;
+                 for(slice *a : s)
+                 (*a)(ii,jj) = v[m++];
+                 for(double *a : c)
+                 for(int k=0; k<K; ++k)
+                 a[cidx(p0,ii,jj,k)] = v[m++];
+                 for(double *a : f)
+                 for(int k=0; k<=K; ++k)
+                 a[fidx(p0,ii,jj,k)] = v[m++];
+             },sides);
 }
 
 // a dry cell as nhflow_fsf_f::wetdry leaves it: water level A 544, the surface on the bed, no
@@ -1335,9 +1378,10 @@ void nhflow_amr::patch_flags(nhflow_amr_patch &c)
     }
 }
 
-// deep as at the end of nhflow_fsf_f::wetdry (no dry cell within 2 cells in x, 3 in y, the
-// diagonal neighbours, and a water level above A 545 A 544), over the computed cells of q
-void nhflow_amr::deep_rule(lexer *q, slice &WL)
+// deep as at the end of nhflow_fsf_f::wetdry (no dry cell within 2 cells in x and y, the
+// diagonal neighbours, and a water level above A 545 A 544; dry land next to deep water, A 541), over the
+// computed cells of q
+void nhflow_amr::deep_rule(lexer *q, fdm_nhf *d, slice &WL)
 {
     auto w = [&](int a, int b) { return q->wet[lij(q,a,b)]; };
 
@@ -1353,14 +1397,75 @@ void nhflow_amr::deep_rule(lexer *q, slice &WL)
         dp = 0;
         if(q->j_dir==1)
         {
-            if(w(ii,jj+1)==0 || w(ii,jj+2)==0 || w(ii,jj+3)==0 || w(ii,jj-1)==0 || w(ii,jj-2)==0 || w(ii,jj-3)==0)
+            if(w(ii,jj+1)==0 || w(ii,jj+2)==0 || w(ii,jj-1)==0 || w(ii,jj-2)==0)
             dp = 0;
             if(w(ii+1,jj+1)==0 || w(ii+1,jj-1)==0 || w(ii-1,jj+1)==0 || w(ii-1,jj-1)==0)
             dp = 0;
         }
+        if(nhflow_drywall::cliff(q,d,ii,jj,WL(ii,jj)))
+        dp = q->wet[n];
         if(WL(ii,jj)<=q->A545*q->A544)
         dp = 0;
         q->deep[n] = dp;
+    }
+}
+
+// The wet flags of stage s after the continuity equation, for the momentum: the cells of the other patches of level l
+// around a patch take the flag, eta and the water level of the patch that holds them, then deep and the faces between
+// wet and dry cells again.  They kept the flags of the stage input: a cell that fell dry or wet behind the edge between two
+// patches did so in the momentum of one of them only, and the result depended on where the patches are cut (also at the
+// edges between ranks)
+void nhflow_amr::sync_wet(ghostcell *pgc, int l, int s)
+{
+    if(!shore)
+    return;
+
+    fill_run(l,4,7470+l,
+             [&](const reefamr_fill &f, double *v)
+             {
+                 v[0] = v[1] = v[2] = 0.0;
+                 v[3] = (f.kind==0) ? 1.0 : 0.0;
+                 if(f.kind!=0)
+                 return;
+                 v[0] = glex(f.g)->wet[lij(glex(f.g),f.si,f.sj)];
+                 v[1] = gfd(f.g)->eta(f.si,f.sj);
+                 v[2] = (*stage_out(f.g,s).WL)(f.si,f.sj);
+             },
+             [&](reefamr_patch *q, int id, const reefamr_fill &f, const double *w)
+             {
+                 if(w[3]<0.5)
+                 return;
+                 lexer *pp = q->pp;
+                 fdm_nhf *d = NP(q)->d;
+                 const int n = lij(pp,f.di,f.dj);
+                 if(w[0]==0.0 && pp->wet[n]!=0)
+                 {
+                     stg S = stage_in(id,s);
+                     for(int k=0; k<pp->knoz; ++k)
+                     {
+                         const int m = cidx(pp,f.di,f.dj,k);
+                         d->U[m] = d->V[m] = d->W[m] = 0.0;
+                         S.UH[m] = S.VH[m] = S.WH[m] = 0.0;
+                     }
+                 }
+                 pp->wet[n] = (int)w[0];
+                 d->eta(f.di,f.dj) = w[1];
+                 (*stage_out(id,s).WL)(f.di,f.dj) = w[2];
+             });
+
+    comms_off guard(pgc);
+    for(int id : lev[l])
+    {
+        nhflow_amr_patch *c = NP(id);
+        lexer *pp = c->pp;
+        fdm_nhf *d = c->d;
+        pscope ps(pgc,d,d0);
+        stg I = stage_in(id,s);
+        slice &WL = *stage_out(id,s).WL;
+        deep_rule(pp,d,WL);
+        pgc->gcsl_start4Vint(pp,pp->deep,50);
+        if(nhflow_hll_faces(pp))
+        c->S.pfsf->wetdry_fluxes(pp,d,pgc,WL,d->U,d->V,d->W,I.UH,I.VH,I.WH);
     }
 }
 
@@ -1406,7 +1511,7 @@ void nhflow_amr::restrict_flags(ghostcell *pgc, int s)
         lexer *pp = c->pp;
         slice &WL = (s<0) ? c->d->WL : *stage_out(id,s).WL;
         pgc->gcsl_start4Vint(pp,pp->wet,50);
-        deep_rule(pp,WL);
+        deep_rule(pp,c->d,WL);
         pgc->gcsl_start4Vint(pp,pp->deep,50);
     }
     }
@@ -1416,7 +1521,7 @@ void nhflow_amr::restrict_flags(ghostcell *pgc, int s)
 
     slice &WL0 = (s<0) ? d0->WL : *stage_out(-1,s).WL;
     pgc->gcsl_start4Vint(p0,p0->wet,50);
-    deep_rule(p0,WL0);
+    deep_rule(p0,d0,WL0);
     pgc->gcsl_start4Vint(p0,p0->deep,50);
 }
 
@@ -1687,6 +1792,51 @@ void nhflow_amr::fill_out(ghostcell *pgc)
     }
 }
 
+// the ghost cells of level 0 behind the corners of the rank box, two deep, for the fills and the new patches of level 1
+// (reefamr::corners0): without them the result depended on the ranks where such a corner is near the edge of a patch
+void nhflow_amr::fill_corners0(int s)
+{
+    const int K = klev(0);
+    const bool brk = (p0->A550==1);
+    const int nv = 5 + 3*K + K+1 + (brk ? 1 : 0);
+    slice &WLs = *stage_in(-1,s).WL;
+    double *u[3] = {d0->U,d0->V,d0->W};
+
+    corners0(2,nv,7460,
+             [&](int ii, int jj, double *v)
+             {
+                 const int n = lij(p0,ii,jj);
+                 v[0] = d0->eta(ii,jj);
+                 v[1] = d0->detadt(ii,jj);
+                 v[2] = WLs(ii,jj);
+                 v[3] = p0->wet[n];
+                 v[4] = p0->deep[n];
+                 for(int m=0; m<3; ++m)
+                 for(int k=0; k<K; ++k)
+                 v[5+m*K+k] = u[m][cidx(p0,ii,jj,k)];
+                 for(int k=0; k<=K; ++k)
+                 v[5+3*K+k] = d0->P[fidx(p0,ii,jj,k)];
+                 if(brk)
+                 v[nv-1] = d0->vb(ii,jj);
+             },
+             [&](int ii, int jj, const double *v)
+             {
+                 const int n = lij(p0,ii,jj);
+                 d0->eta(ii,jj) = v[0];
+                 d0->detadt(ii,jj) = v[1];
+                 WLs(ii,jj) = v[2];
+                 p0->wet[n] = (int)v[3];
+                 p0->deep[n] = (int)v[4];
+                 for(int m=0; m<3; ++m)
+                 for(int k=0; k<K; ++k)
+                 u[m][cidx(p0,ii,jj,k)] = v[5+m*K+k];
+                 for(int k=0; k<=K; ++k)
+                 d0->P[fidx(p0,ii,jj,k)] = v[5+3*K+k];
+                 if(brk)
+                 d0->vb(ii,jj) = v[nv-1];
+             });
+}
+
 void nhflow_amr::fill_stage(ghostcell *pgc, int l, int s)
 {
     const int K = klev(l);
@@ -1698,9 +1848,23 @@ void nhflow_amr::fill_stage(ghostcell *pgc, int l, int s)
     // keeps WL and eta of the cells as they are): a copy takes the stage input WL of the source cell, a
     // coarser source WL - depth of the new bed (the stage after the bed update, s <= 0)
     const bool sedw = (p0->S10>0);
-    const int nwl = nb + (brk ? 1 : 0);          // position of the water level and its kind
-    const int nv = nwl + (sedw ? 2 : 0);
+    const int nwl = nb + (brk ? 1 : 0);          // position of the water level and its kind (0 a copy, 1 interpolated)
+    // a copy of a cell of the same level takes water level and momentum as they are: from eta + depth and WL U they
+    // differed in the last digit from those of the source, and with them the patches cut at other places on other ranks
+    const int nm = nwl + 2;
+    const int nv = nm + 3*K;
     vector<double> uc(3*Kc);
+
+    // the sides of the rank box as well where a zone changes the velocities and the pressure after the last exchange of the
+    // stage (B 98, B 99: the interpolation took old values there), and the water level and the depth after a bed update
+    if(l==1)
+    {
+        fill_corners0(s);
+        if(p0->B98>0 || p0->B99>0)
+        rim_cols({},{d0->U,d0->V,d0->W},{d0->P},7466,true);
+        if(sedw)
+        rim_cols({&d0->WL,&d0->depth},{},{},7467,true);
+    }
 
     fill_run(l,nv,7100+l,
              [&](const reefamr_fill &f, double *v)
@@ -1749,25 +1913,36 @@ void nhflow_amr::fill_stage(ghostcell *pgc, int l, int s)
                      // A 550: the breaking viscosity of the source cell
                      if(brk)
                      v[nb] = d->vb(f.si,f.sj);
-                     if(sedw)
+                     // the kind, and of a copy the water level and the momentum
+                     for(int m=nwl; m<nv; ++m)
+                     v[m] = 0.0;
+                     if(f.kind==0)
                      {
-                         if(f.kind==0)
+                         stg S = stage_in(f.g,s);
+                         v[nwl] = (*S.WL)(f.si,f.sj);
+                         for(int k=0; k<K; ++k)
                          {
-                         v[nwl] = (*stage_in(f.g,s).WL)(f.si,f.sj);
-                         v[nwl+1] = 0.0;
+                             const int n = cidx(q,f.si,f.sj,k);
+                             v[nm+k] = S.UH[n];
+                             v[nm+K+k] = S.VH[n];
+                             v[nm+2*K+k] = S.WH[n];
                          }
-                         else
+                     }
+                     else
+                     {
+                         v[nwl+1] = 1.0;
+                         if(sedw)
                          {
                          double w1[25];
                          pweights(q,f.si,f.sj,f.ox,f.oy,w1,1);
                          v[nwl] = (s<=0) ? pqw(d->WL,q,f.si,f.sj,w1) - pqw(d->depth,q,f.si,f.sj,w1) : v[0];
-                         v[nwl+1] = 1.0;
                          }
                      }
                      return;
                  }
                  for(int m=0; m<nv; ++m)
                  v[m] = 0.0;
+                 v[nwl+1] = 1.0;
              },
              [&](reefamr_patch *q, int id, const reefamr_fill &f, const double *w)
              {
@@ -1778,9 +1953,13 @@ void nhflow_amr::fill_stage(ghostcell *pgc, int l, int s)
                  const int ii=f.di, jj=f.dj;
 
                  d->eta(ii,jj) = w[0];
+                 const bool copy = w[nwl+1]<0.5;
                  double wl = MAX(w[0] + d->depth(ii,jj), pp->A544);
+                 if(copy)
+                 wl = MAX(w[nwl], pp->A544);
+                 else
                  if(sedw)
-                 wl = MAX((w[nwl+1]>0.5) ? w[nwl] + d->depth(ii,jj) : w[nwl], pp->A544);
+                 wl = MAX(w[nwl] + d->depth(ii,jj), pp->A544);
                  (*S.WL)(ii,jj) = wl;
                  if(s<=0)
                  d->WL(ii,jj) = wl;
@@ -1793,9 +1972,9 @@ void nhflow_amr::fill_stage(ghostcell *pgc, int l, int s)
                      d->U[n] = w[3+k];
                      d->V[n] = w[3+K+k];
                      d->W[n] = w[3+2*K+k];
-                     S.UH[n] = wl*w[3+k];
-                     S.VH[n] = wl*w[3+K+k];
-                     S.WH[n] = wl*w[3+2*K+k];
+                     S.UH[n] = copy ? w[nm+k] : wl*w[3+k];
+                     S.VH[n] = copy ? w[nm+K+k] : wl*w[3+K+k];
+                     S.WH[n] = copy ? w[nm+2*K+k] : wl*w[3+2*K+k];
                  }
                  for(int k=0; k<=K; ++k)
                  d->P[fidx(pp,ii,jj,k)] = w[3+3*K+k];
@@ -1804,10 +1983,12 @@ void nhflow_amr::fill_stage(ghostcell *pgc, int l, int s)
                  c->vbfill[lij(pp,ii,jj)] = w[nb];
 
                  // G 30: the flag of the source cell is kept through the patch's wetdry; a dry
-                 // source cell gives a dry cell on the bed of the patch
+                 // source cell gives a dry cell on the bed of the patch.  A cell of the same level (-2)
+                 // takes part in the wetting and drying as in the patch that holds it (sync_wet), and is a copy of it
+                 // also where it is dry
                  if(shore)
-                 c->wfix[lij(pp,ii,jj)] = (int)w[1];
-                 if(shore && w[1]==0.0)
+                 c->wfix[lij(pp,ii,jj)] = (copy && p0->A534!=1) ? -2 : (int)w[1];
+                 if(shore && w[1]==0.0 && !copy)
                  {
                      dry_cell(pp,d,*S.WL,S.UH,S.VH,S.WH,ii,jj);
                      if(s<=0)
@@ -2265,6 +2446,64 @@ void nhflow_amr::restrict_momentum(int s, bool withP)
     restrict_col([&](int g) -> double* { return gfd(g)->P; });
 }
 
+// As halo0 for the levels 1 .. below the finest: the cells around a patch that another patch of its level holds under a finer
+// one, with the restricted values.  The divergence and the gradients next to them otherwise took the predictor of the
+// coarser level, and with two levels the pressure depended on where the patches of level 1 are cut
+void nhflow_amr::sib_covered(int s)
+{
+    for(int l=1; l<maxlev; ++l)
+    {
+        const int Kl = klev(l);
+        const int nv = 3 + 6*Kl;
+
+        fill_run(l,nv,7350+l,
+                 [&](const reefamr_fill &f, double *v)
+                 {
+                     for(int m=0; m<nv; ++m)
+                     v[m] = 0.0;
+                     if(f.kind!=0)
+                     return;
+                     const reefamr_patch *c = P[f.g];
+                     if(!covered(l+1,2*(f.si-EXT+c->I0),ychild(f.sj-EY+c->J0)))
+                     return;
+                     fdm_nhf *d = gfd(f.g);
+                     stg S = stage_out(f.g,s);
+                     v[0] = 1.0;
+                     v[1] = d->eta(f.si,f.sj);
+                     v[2] = (*S.WL)(f.si,f.sj);
+                     for(int k=0; k<Kl; ++k)
+                     {
+                         const int n = cidx(glex(f.g),f.si,f.sj,k);
+                         v[3+6*k] = d->U[n];
+                         v[4+6*k] = d->V[n];
+                         v[5+6*k] = d->W[n];
+                         v[6+6*k] = S.UH[n];
+                         v[7+6*k] = S.VH[n];
+                         v[8+6*k] = S.WH[n];
+                     }
+                 },
+                 [&](reefamr_patch *q, int id, const reefamr_fill &f, const double *w)
+                 {
+                     if(w[0]<0.5)
+                     return;
+                     fdm_nhf *d = NP(q)->d;
+                     stg S = stage_out(id,s);
+                     d->eta(f.di,f.dj) = w[1];
+                     (*S.WL)(f.di,f.dj) = w[2];
+                     for(int k=0; k<Kl; ++k)
+                     {
+                         const int n = cidx(q->pp,f.di,f.dj,k);
+                         d->U[n] = w[3+6*k];
+                         d->V[n] = w[4+6*k];
+                         d->W[n] = w[5+6*k];
+                         S.UH[n] = w[6+6*k];
+                         S.VH[n] = w[7+6*k];
+                         S.WH[n] = w[8+6*k];
+                     }
+                 });
+    }
+}
+
 // level-0 ghost cells and partition halo after the restriction
 void nhflow_amr::halo0(ghostcell *pgc, int s)
 {
@@ -2360,6 +2599,8 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
             pgc->gcsl_start4(pp,d->depth,50);
         }
 
+        if(l==1)
+        fill_corners0(-1);
         prolong_patch(pgc,l);
 
         // G 30: the flags from the prolonged water level
@@ -2370,6 +2611,37 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
 
         // where an old patch of the same level was (on any rank), its state is taken over (G 30:
         // with its flags, which carry the history of the wetting and drying)
+        // keepv: these cells once more after the initialisation of the fresh patches below (patch, ii, jj; the values).  It
+        // runs the wetting and drying and the velocities again, which a patch that stays does not see: the result
+        // depended on which patches are rebuilt, and that on the ranks
+        vector<int> keepc;
+        vector<double> keepv;
+        const bool keep = (p0->count>0);
+        const int nkeep = 5 + 6*klev(l);
+        auto put_state = [&](int id, int ii, int jj, const double *v)
+        {
+            lexer *pp = P[id]->pp;
+            fdm_nhf *d = NP(id)->d;
+            const int K = klev(l);
+            if(shore)
+            {
+                pp->wet[lij(pp,ii,jj)] = (int)v[0];
+                pp->deep[lij(pp,ii,jj)] = (int)v[1];
+            }
+            d->eta(ii,jj) = v[2];
+            d->WL(ii,jj) = v[3];
+            d->detadt(ii,jj) = v[4];
+            for(int kk=0; kk<K; ++kk)
+            {
+                const int n = cidx(pp,ii,jj,kk);
+                d->U[n] = v[5+6*kk];
+                d->V[n] = v[6+6*kk];
+                d->W[n] = v[7+6*kk];
+                d->UH[n] = v[8+6*kk];
+                d->VH[n] = v[9+6*kk];
+                d->WH[n] = v[10+6*kk];
+            }
+        };
         {
             const int K = klev(l);
             // S 10: and the bed (the last value)
@@ -2414,23 +2686,11 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
                     {
                         fdm_nhf *d = NP(c)->d;
                         lexer *pp = c->pp;
-                        if(shore)
+                        put_state(id,ii,jj,v);
+                        if(keep)
                         {
-                            pp->wet[lij(pp,ii,jj)] = (int)v[0];
-                            pp->deep[lij(pp,ii,jj)] = (int)v[1];
-                        }
-                        d->eta(ii,jj) = v[2];
-                        d->WL(ii,jj) = v[3];
-                        d->detadt(ii,jj) = v[4];
-                        for(int kk=0; kk<K; ++kk)
-                        {
-                            const int n = cidx(pp,ii,jj,kk);
-                            d->U[n] = v[5+6*kk];
-                            d->V[n] = v[6+6*kk];
-                            d->W[n] = v[7+6*kk];
-                            d->UH[n] = v[8+6*kk];
-                            d->VH[n] = v[9+6*kk];
-                            d->WH[n] = v[10+6*kk];
+                            keepc.push_back(id); keepc.push_back(ii); keepc.push_back(jj);
+                            keepv.insert(keepv.end(),v,v+nkeep);
                         }
                         for(int kk=0; kk<=K; ++kk)
                         d->P[fidx(pp,ii,jj,kk)] = v[5+6*K+kk];
@@ -2475,9 +2735,18 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
                 pp->WL[lij(pp,ii,jj)] = d->WL(ii,jj);
             }
 
-            // sigma grid and derived fields as driver_ini_nhflow
+            // sigma grid and derived fields as driver_ini_nhflow, with the flags the cells have
+            vector<int> wf;
+            if(keep && shore)
+            {
+                wf = c->wfix;
+                for(size_t n=0; n<c->wfix.size(); ++n)
+                c->wfix[n] = pp->wet[n];
+            }
             c->pmom->sigma_ini(pp,d,pgc,d->eta);
             c->pmom->inidisc(pp,d,pgc,c->pfsf);
+            if(keep && shore)
+            std::copy(wf.begin(),wf.end(),c->wfix.begin());
             c->pfsf->kinematic_fsf(pp,d,d->U,d->V,d->W,d->eta);
 
             // floating bodies: the hull on the new sigma grid
@@ -2486,6 +2755,9 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
             // fixed solids: the solids on the new sigma grid
             solid_patch(pgc,*c);
         }
+
+        for(size_t m=0; m<keepc.size(); m+=3)
+        put_state(keepc[m],keepc[m+1],keepc[m+2],&keepv[m/3*nkeep]);
 
         // S 10: the sediment of the fresh patches starts from their bed
         for(int id : lev[l])
@@ -2643,6 +2915,31 @@ void nhflow_amr::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *Fx, d
             for(int k=0; k<K; ++k)
             cr[k] += wdt*((m.dir==0) ? Fx[cidx(p,m.fi,m.fj,k)] : Fy[cidx(p,m.fi,m.fj,k)]);
         }
+
+        // the same faces where this grid holds the covered cell, or computes them around its box (reefamr_param::ring): the
+        // fine face depth, no register.  With the face depth of the coarser bed the covered cell differed from that of an
+        // undivided grid, and after the next stage the cells around it
+        if(ipol==4 && id<(int)xmatch.size())
+        {
+            for(const reefamr_match &m : xmatch[id])
+            {
+                nhflow_amr_patch &c = *NP(m.child);
+                const double df = 0.5*(c.rec[0][m.side][m.r]+c.rec[0][m.side][m.r+fr1(m.side)]);
+                if(m.dir==0)
+                d->dfx(m.fi,m.fj) = df;
+                else
+                d->dfy(m.fi,m.fj) = df;
+            }
+            if(id<(int)xrval.size())
+            for(size_t n=0; n<xrmatch[id].size(); ++n)
+            {
+                const reefamr_match &m = xrmatch[id][n];
+                if(m.dir==0)
+                d->dfx(m.fi,m.fj) = xrval[id][n*NF+4*K];
+                else
+                d->dfy(m.fi,m.fj) = xrval[id][n*NF+4*K];
+            }
+        }
         return;
     }
 
@@ -2652,7 +2949,7 @@ void nhflow_amr::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *Fx, d
     // coarse faces next to the patches of this rank: mean of the two fine faces, layer by layer
     // (G 6: of the two fine faces in both fine layers of the coarse layer; the fluxes are per
     // unit sigma and the halves have the same thickness)
-    for(auto &m : match[id])
+    auto near = [&](const reefamr_match &m)
     {
         nhflow_amr_patch &c = *NP(m.child);
         const vector<double> &R = c.rec[ipol][m.side];
@@ -2683,14 +2980,13 @@ void nhflow_amr::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *Fx, d
             else
             d->dfy(m.fi,m.fj) = df;
         }
-    }
+    };
+    for(const reefamr_match &m : match[id])
+    near(m);
 
     // coarse faces next to patches of other ranks
-    if(id<(int)rval.size())
-    for(size_t n=0; n<rmatch[id].size(); ++n)
+    auto far = [&](const reefamr_match &m, const double *v)
     {
-        const reefamr_match &m = rmatch[id][n];
-        const double *v = &rval[id][n*NF];
 
         for(int k=0; k<K; ++k)
         {
@@ -2708,7 +3004,18 @@ void nhflow_amr::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *Fx, d
             else
             d->dfy(m.fi,m.fj) = v[4*K];
         }
-    }
+    };
+    if(id<(int)rval.size())
+    for(size_t n=0; n<rmatch[id].size(); ++n)
+    far(rmatch[id][n],&rval[id][n*NF]);
+
+    // the same faces where this grid holds the covered cell, or computes them around its box (reefamr_param::ring)
+    if(id<(int)xmatch.size())
+    for(const reefamr_match &m : xmatch[id])
+    near(m);
+    if(id<(int)xrval.size())
+    for(size_t n=0; n<xrmatch[id].size(); ++n)
+    far(xrmatch[id][n],&xrval[id][n*NF]);
 }
 
 // fine face values of the level-l patches on the partition edges, to the rank of the coarse cell
@@ -2736,35 +3043,43 @@ void nhflow_amr::exchange_fluxes(int l)
         c->rec[0][side].resize(ns,0.0);
     }
 
-    face_run(l,NF,7200+l,
-             [&](reefamr_patch *q, int side, int r, double *sb)
-             {
-                 nhflow_amr_patch *c = NP(q);
-                 for(int ip=1; ip<=4; ++ip)
-                 {
-                     const vector<double> &R = c->rec[ip][side];
-                     for(int k=0; k<K; ++k)
-                     {
-                         if(Kf==K)
-                         sb[(ip-1)*K+k] = 0.5*(R[r*K+k]+R[(r+fr1(side))*K+k]);
-                         else
-                         sb[(ip-1)*K+k] = 0.25*(R[r*Kf+2*k]+R[r*Kf+2*k+1]+R[(r+fr1(side))*Kf+2*k]+R[(r+fr1(side))*Kf+2*k+1]);
-                     }
-                 }
-                 sb[4*K] = 0.5*(c->rec[0][side][r]+c->rec[0][side][r+fr1(side)]);
-                 for(int q=4*K+1; q<NF; ++q)
-                 sb[q] = 0.0;
-             },
-             [&](reefamr_match &m, const double *v)
-             {
-                 for(size_t g=0; g<rmatch.size(); ++g)
-                 if(!rmatch[g].empty() && &m>=&rmatch[g][0] && &m<=&rmatch[g].back())
-                 {
-                     const size_t n = &m-&rmatch[g][0];
-                     for(int q=0; q<NF; ++q)
-                     rval[g][n*NF+q] = v[q];
-                 }
-             });
+    auto pack = [&](reefamr_patch *q, int side, int r, double *sb)
+    {
+        nhflow_amr_patch *c = NP(q);
+        for(int ip=1; ip<=4; ++ip)
+        {
+            const vector<double> &R = c->rec[ip][side];
+            for(int k=0; k<K; ++k)
+            {
+                if(Kf==K)
+                sb[(ip-1)*K+k] = 0.5*(R[r*K+k]+R[(r+fr1(side))*K+k]);
+                else
+                sb[(ip-1)*K+k] = 0.25*(R[r*Kf+2*k]+R[r*Kf+2*k+1]+R[(r+fr1(side))*Kf+2*k]+R[(r+fr1(side))*Kf+2*k+1]);
+            }
+        }
+        sb[4*K] = 0.5*(c->rec[0][side][r]+c->rec[0][side][r+fr1(side)]);
+        for(int q=4*K+1; q<NF; ++q)
+        sb[q] = 0.0;
+    };
+    auto keep = [&](vector<vector<reefamr_match>> &M, vector<vector<double>> &R, reefamr_match &m, const double *v)
+    {
+        for(size_t g=0; g<M.size(); ++g)
+        if(!M[g].empty() && &m>=&M[g][0] && &m<=&M[g].back())
+        {
+            const size_t n = &m-&M[g][0];
+            for(int q=0; q<NF; ++q)
+            R[g][n*NF+q] = v[q];
+        }
+    };
+
+    face_run(l,NF,7200+l,pack,[&](reefamr_match &m, const double *v) { keep(rmatch,rval,m,v); });
+
+    // and to the other grids that compute these faces (reefamr_param::ring)
+    xrval.resize(xrmatch.size());
+    for(size_t g=0; g<xrmatch.size(); ++g)
+    xrval[g].resize(xrmatch[g].size()*NF);
+
+    face_run_ring(l,NF,7330+l,pack,[&](reefamr_match &m, const double *v) { keep(xrmatch,xrval,m,v); });
 }
 
 // --------------------------------------------------------------------- time stepping
@@ -2854,6 +3169,15 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
                 nhflow_amr_patch *c = NP(n);
                 pscope ps(pgc,c->d,d0);
                 c->pmom->phase_F(c->pp,c->d,pgc,c->S,s);
+            }
+            }
+            sync_wet(pgc,l,s);
+            {
+            comms_off guard(pgc);
+            for(int n : lev[l])
+            {
+                nhflow_amr_patch *c = NP(n);
+                pscope ps(pgc,c->d,d0);
                 c->pmom->phase_M(c->pp,c->d,pgc,c->S,s);
             }
             }
@@ -2899,6 +3223,7 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
                 c->pmom->phase_F(c->pp,c->d,pgc,c->S,s);
             }
             }
+            sync_wet(pgc,l,s);
             tm[1] += MPI_Wtime()-t0;
 
             t0 = MPI_Wtime();
@@ -2965,6 +3290,7 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         }
         restrict_flags(pgc,s);
         halo0(pgc,s);
+        sib_covered(s);
         tm[3] += MPI_Wtime()-t0;
 
         // pressure projection on all grids; level 0 first: it advances the floating bodies,
@@ -3114,7 +3440,7 @@ void nhflow_amr::hull_cover(lexer *p, ghostcell *pgc)
     if(p->mpirank==0)
     cout<<"!!! NHFLOW AMR with the sharp hull (X 15 8): the hull left the finest level (near x = "<<xm<<", y = "<<ym
         <<"): let the zone follow the body (G 2 > 0) or widen G 12 / the G 10 box !!!"<<endl;
-    pgc->final();
+    pgc->final(true);
     exit(1);
 }
 

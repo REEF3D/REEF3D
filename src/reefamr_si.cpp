@@ -2030,6 +2030,10 @@ void reefamr::rsm_begin(int nv)
     rsm_val.resize(rmatch.size());
     for(size_t t=0; t<rmatch.size(); ++t)
     rsm_val[t].assign(rmatch[t].size()*nv,0.0);
+
+    rsm_xval.resize(xrmatch.size());
+    for(size_t t=0; t<xrmatch.size(); ++t)
+    rsm_xval[t].assign(xrmatch[t].size()*nv,0.0);
 }
 
 double* reefamr::rsm_slot(int id, int side, int r)
@@ -2052,25 +2056,36 @@ void reefamr::rsm_send(int l, int tag)
 {
     const int nv = rsm_nv;
 
-    face_run_at(l,nv,tag+l,
-                [&](reefamr_patch *q, int side, int r, double *sb)
-                {
-                    int id = -1;
-                    for(int n : lev[l])
-                    if(P[n]==q)
-                    {
-                        id = n;
-                        break;
-                    }
-                    const double *a = rsm_slot(id,side,r);
-                    const double *b = rsm_slot(id,side,r+fr1(side));
-                    for(int v=0; v<nv; ++v)
-                    sb[v] = 0.5*(a[v]+b[v]);
-                },
+    auto pack = [&](reefamr_patch *q, int side, int r, double *sb)
+    {
+        int id = -1;
+        for(int n : lev[l])
+        if(P[n]==q)
+        {
+            id = n;
+            break;
+        }
+        const double *a = rsm_slot(id,side,r);
+        const double *b = rsm_slot(id,side,r+fr1(side));
+        for(int v=0; v<nv; ++v)
+        sb[v] = 0.5*(a[v]+b[v]);
+    };
+
+    face_run_at(l,nv,tag+l,pack,
                 [&](int tgt, int idx, const double *w)
                 {
                     for(int v=0; v<nv; ++v)
                     rsm_val[tgt][(size_t)idx*nv+v] = w[v];
+                });
+
+    // the other grids that compute these faces (reefamr_param::ring)
+    face_run_ring(l,nv,tag+l,pack,
+                [&](reefamr_match &m, const double *w)
+                {
+                    for(size_t t=0; t<xrmatch.size(); ++t)
+                    if(!xrmatch[t].empty() && &m>=&xrmatch[t].front() && &m<=&xrmatch[t].back())
+                    for(int v=0; v<nv; ++v)
+                    rsm_xval[t][(size_t)(&m-&xrmatch[t].front())*nv+v] = w[v];
                 });
 }
 
@@ -2083,18 +2098,35 @@ void reefamr::rsm_take(int g, const std::function<void(int, int, int, const doub
     const int nv = rsm_nv;
     vector<double> m(nv);
 
-    for(auto &e : match[t])
+    auto near = [&](const reefamr_match &e)
     {
         const double *a = rsm_slot(e.child,e.side,e.r);
         const double *b = rsm_slot(e.child,e.side,e.r+fr1(e.side));
         for(int v=0; v<nv; ++v)
         m[v] = 0.5*(a[v]+b[v]);
         f(e.dir+1,e.fi,e.fj,m.data(),e.sgn);
-    }
+    };
+
+    for(const reefamr_match &e : match[t])
+    near(e);
 
     for(size_t k=0; k<rmatch[t].size(); ++k)
     {
         reefamr_match &e = rmatch[t][k];
         f(e.dir+1,e.fi,e.fj,&rsm_val[t][k*nv],e.sgn);
+    }
+
+    // the same faces where the grid holds the covered cell or computes them around its box (reefamr_param::ring): the
+    // coarse cell under the edge of a patch otherwise had the flux of its own grid when the cell outside is on another rank,
+    // and the faces and the interpolation that read it depended on the partition
+    if(t<(int)xmatch.size())
+    for(const reefamr_match &e : xmatch[t])
+    near(e);
+
+    if(t<(int)xrmatch.size() && t<(int)rsm_xval.size())
+    for(size_t k=0; k<xrmatch[t].size(); ++k)
+    {
+        const reefamr_match &e = xrmatch[t][k];
+        f(e.dir+1,e.fi,e.fj,&rsm_xval[t][k*nv],e.sgn);
     }
 }

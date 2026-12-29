@@ -25,7 +25,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include<iomanip>
 
-void probe_rows(lexer *p, ghostcell *pgc, ofstream *pout, double *val, int num, int ncomp)
+void probe_rows(lexer *p, ghostcell *pgc, ofstream *pout, double *val, int num, int ncomp, const double *time)
 {
     if(num*ncomp>0)
     pgc->globalmax(val,num*ncomp);
@@ -33,7 +33,7 @@ void probe_rows(lexer *p, ghostcell *pgc, ofstream *pout, double *val, int num, 
     if(p->mpirank==0)
     for(int n=0;n<num;++n)
     {
-    pout[n]<<setprecision(9)<<p->simtime;
+    pout[n]<<setprecision(9)<<(time!=nullptr ? time[n] : p->simtime);
 
     for(int c=0;c<ncomp;++c)
     pout[n]<<" \t "<<val[n*ncomp+c];

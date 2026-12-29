@@ -1,0 +1,28 @@
+{
+ "base": "seastate_sflow_setup_wide_si",
+ "steps": 100,
+ "files": [
+  "subgrid-topo.asc"
+ ],
+ "ctrl_add": [
+  "A 237 1"
+ ],
+ "ctrl_set": {
+  "A 751": "1"
+ },
+ "description": "seastate_sflow_setup_wide_si with subgrid bathymetry: the waves in the same model (A 750 1), radiation stress; set-up on the plane beach, raster of 2.5 m in cells of 10 m.",
+ "tags": [
+  "quick",
+  "seastate",
+  "wetdry",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "seastate_sflow::sub_source with the waves of the same grid"
+ ],
+ "np": 1,
+ "architect": "Hans Bihs"
+}

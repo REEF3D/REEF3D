@@ -97,6 +97,7 @@ nhf_host_par nhflow_device::tr_par(lexer *p, const nhf_host_par &H, int phase)
     t[6] = int(tgcell.size());
     t[7] = int(sbw);
     t[8] = bits==32 ? 1 : 0;
+    t[9] = stl ? int(offF[NA_TLWD]) : -1;     // the wall sides of the cells (baroclinic, nhk_tbcc)
 
     double *r = K.r;
     r[0] = p->A621_rho0; r[1] = p->A621_alpha; r[2] = p->A621_beta; r[3] = p->A621_t0; r[4] = p->A621_s0;

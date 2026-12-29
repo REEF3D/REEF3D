@@ -99,6 +99,8 @@ public:
     virtual void water_balance_state(std::vector<double>&,bool) {}
     // the zones relax towards low-passed states (B 98 6, B 99 6): their targets depend on the state and carry filters
     virtual bool relax_lowpass() const {return false;}
+    // the side y- (3) or y+ (4) is the open side of a coast (iowave_nhflow_lateral.cpp)
+    virtual bool open_coast(int) const {return false;}
     virtual void fifsf_relax(lexer*, ghostcell*, slice&)=0;
     virtual void eta_relax(lexer*,ghostcell*,slice&)=0;
     // SFLOW: um/vm/wm_relax(U,UH,WL) at the cell centres
@@ -191,6 +193,15 @@ public:
     // every step: the background of the zones and of the open edges at simtime (nhflow_device_waves.h: zbe, zbu, ebg,
     // ebf, eqr), after nhflow_bg_update
     virtual void nhflow_device_bg(lexer*,fdm_nhf*,nhflow_device_waves*) {}
+
+    // the open sides of a coast (iowave_nhflow_lateral.cpp) on the device: the host relaxes their columns and sets the
+    // ghost cells of their edges. The columns (zc: zone, with those the host only reads: ci, cj), the start of the step
+    // (waves, mean flow of the strips, ghost cells of U .. WH; eh: h of the ghost cells per edge cell (nhflow_device_waves.h:
+    // ei, ej, es), 0: not such an edge), the level and the velocities of a stage
+    virtual int nhflow_device_lateral(lexer*,std::vector<int>&,std::vector<int>&,std::vector<unsigned char>&) {return 0;}
+    virtual void nhflow_device_lateral_start(lexer*,fdm_nhf*,ghostcell*,const nhflow_device_waves&,std::vector<double>&) {}
+    virtual void nhflow_device_lateral_level(lexer*,fdm_nhf*) {}
+    virtual void nhflow_device_lateral_vel(lexer*,fdm_nhf*) {}
 
 
     virtual void ini2D(lexer*,fdm2D*,ghostcell*)=0;

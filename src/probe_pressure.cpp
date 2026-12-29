@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include<sys/stat.h>
 #include<sys/types.h>
 #include"reefckpt.h"
+#include"cfd_press_time.h"
 
 #include"output_folder.h"
 probe_pressure::probe_pressure(lexer *p, fdm* a, ghostcell *pgc) : probenum(p->P64)
@@ -83,6 +84,9 @@ void probe_pressure::start(lexer *p, fdm *a, ghostcell *pgc, turbulence *pturb)
 {
 	double xp,yp,zp;
 
+    if(cfd_press_skip(p))
+    return;
+
     // the probes of this rank: on its level-0 grid; with the placement of the CFD patches (G 40)
     // the rank of the finest grid there
     std::vector<char> mine;
@@ -110,7 +114,12 @@ void probe_pressure::start(lexer *p, fdm *a, ghostcell *pgc, turbulence *pturb)
 	val[n*1+0]=pval;
 	}
 
-    probe_rows(p,pgc,pout,val,probenum,1);		
+    // the times of the pressure (cfd_press_time.h), on the finest grid at the probe
+    std::vector<double> time(probenum);
+	for(n=0;n<probenum;++n)
+    time[n] = cfd_press_time(p,amr!=nullptr ? amr->leaf_level(p->P64_x[n],p->P64_y[n],p->P64_z[n]) : 0);
+
+    probe_rows(p,pgc,pout,val,probenum,1,time.data());
 }
 
 void probe_pressure::ini_location(lexer *p, fdm *a, ghostcell *pgc)

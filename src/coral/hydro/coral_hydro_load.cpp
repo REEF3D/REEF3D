@@ -374,7 +374,13 @@ VecX hydro_load::hydrostatic_force(const model &m) const
     for(int i=0; i<N; ++i)
         F.segment<6>(6*i) = turn(F.segment<6>(6*i), psi[i], 1);
     if(set_.hydrostatics)
+    {
         F -= db_->C*xg;
+        // the yaw column of C in roll and pitch is the buoyancy's moment turned by a small psi: already there, exactly, above
+        for(int i=0; i<N; ++i)
+            if(set_.buoyancy && db_->body[i].volume >= 0.0 && db_->body[i].has_cob)
+                F.segment<2>(6*i+3) += db_->C.block<2,1>(6*i+3, 6*i+5)*psi[i];
+    }
     return F;
 }
 

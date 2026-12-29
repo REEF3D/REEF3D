@@ -108,6 +108,14 @@ public:
     double *FBUY = nullptr;     //   velocity of the body at the x and y faces (i+1/2,j,k), (i,j+1/2,k),
     double *FBWZ = nullptr;     //   its vertical velocity at the cell centres,
     int *FBNEAR = nullptr;      //   columns near the body; else unallocated
+    double *FBDU = nullptr;     //   change of the cell velocities by the forcing of the stage, x and y,
+    double *FBDV = nullptr;
+    double *RKX = nullptr;      //   velocity of a face less the mean of its two cells, as the stages before left it, x and y
+    double *RKY = nullptr;      //   faces (rc_carry),
+    double *RNX = nullptr;      //   the same at the start of the time step
+    double *RNY = nullptr;
+    double *RBX = nullptr;      //   open fractions of the x and y faces that the corrections MRCX to MRGY hold
+    double *RBY = nullptr;
     nhflow_moving_wall *wall = nullptr;    // thin walls coupled with the projection (cages and skirts of coral.txt)
     nhflow_thinbody *thinbody = nullptr;   // sharp thin bodies (membrane.dat 'mobility sharp'): wall fluxes, projection
                                            // right-hand side and hydrostatic head below closed floors, nhflow_thinbody.h

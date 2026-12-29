@@ -1,0 +1,19 @@
+{
+ "base": "fnpf_3d_basin_break_a318_3",
+ "np": 2,
+ "same_as": "fnpf_3d_basin_break_a318_3",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_basin_break_a318_3 on two ranks; same_as the run on one rank within 1e-8 (the stencil of the front limit, i-3 to i+3 of eta and of the water depth, across the ranks).",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking",
+  "mpi"
+ ],
+ "covers": [
+  "FNPF A 318 3 across ranks"
+ ],
+ "architect": "Hans Bihs"
+}

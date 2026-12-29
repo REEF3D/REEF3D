@@ -1254,6 +1254,19 @@ static void test_restoring_heading()
         e = std::max(e, (Rz.transpose()*moment(C, Vec3(0.3, 0.0, -0.4), Rz*Q) - M0).norm()/M0.norm());
     }
     check(e < 1e-12, fmt("a ship with heel and trim: the same moment in her axes at every heading (off by %.1e)", e));
+    // her database as it comes from a solver: C holds in its yaw column the moment of the buoyancy for a small yaw, which turns already
+    const Vec3 cob(0.3, -0.1, -0.4);
+    const double B = rho*grav*10.0;
+    const Vec3 M1 = moment(C, cob, Q);
+    MatX Cy = C;
+    Cy(3,5) = -B*cob(0); Cy(4,5) = -B*cob(1);
+    e = 0.0;
+    for(double psi : {-120.0, -1.0, 5.0, 45.0, 170.0})
+    {
+        const Mat3 Rz = exp_so3(Vec3(0.0, 0.0, psi*deg));
+        e = std::max(e, (Rz.transpose()*moment(Cy, cob, Rz*Q) - M1).norm()/M1.norm());
+    }
+    check(e < 1e-12, fmt("the same with the yaw column of the hydrostatic matrix: the buoyancy's moment once (off by %.1e)", e));
 }
 
 static void test_buoyancy_cob()

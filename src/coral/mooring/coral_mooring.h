@@ -139,11 +139,12 @@ namespace coral
         double Cl = 0.0, cF = 0.18, dF = 0.08, viv_tau = -1.0;
         // coupled cross-flow and in-line vibration (viv_coupled, coral_mooring_viv.cpp) instead: the lift Cl grows
         // with the amplitude of the vibration, a force Cl_il along the flow at twice the shedding of the cross-flow
-        // force, the Strouhal number from the local Reynolds number, the drag amplified by the vibration
+        // force, the Strouhal number from the local Reynolds number, the drag and the added mass of a vibrating line
         bool viv_coupled = false;
         double Cl_il = 0.6;
-        // the coefficients of the coupled model, calibrated on forced-vibration tests of rigid cylinders
-        void set_viv_coupled() {viv_coupled = true; Cl = 1.15; cF = 0.19; dF = 0.07; Cl_il = 0.6;}
+        // the coefficients of the coupled model: those of forced-vibration tests of rigid cylinders across the flow (cF 0.19,
+        // dF 0.07) with all frequencies times 0.9, as a line that also moves along the flow sheds more slowly
+        void set_viv_coupled() {viv_coupled = true; Cl = 1.15; cF = 0.171; dF = 0.063; Cl_il = 0.6;}
         // a cable near the bed (> 0; near_bed): the mean lift 1/2 rho d Cl_bed |v|^2 off the bed on a cable that touches it, falling
         // linearly to nothing at a gap of 0.3 d (the flow under it takes it away), and no vortex shedding with a gap below
         // 0.2 d, all of it from 0.4 d (Bearman and Zdravkovich, J. Fluid Mech. 89, 1978: none below about 0.3 d)
@@ -457,7 +458,9 @@ namespace coral
                       // coupled model: the slow velocity of the node (vibration filtered out), the phase of the in-line
                       // force, the mean squares of the in-line velocity and acceleration, the amplitudes over the
                       // diameter; work as above
-                      std::vector<Vec3> vm; std::vector<double> phx, x2, b2, ay, ax, psx, pdx, dx[3];};
+                      std::vector<Vec3> vm; std::vector<double> phx, x2, b2, ay, ax, psx, pdx, dx[3];
+                      // the added mass of the vibration beyond Can and its direction (across the flow), of the running stage
+                      std::vector<double> mc; std::vector<Vec3> me;};
         // stick and slip of the armour: per node the tangent (zero: not started), the curvatures at which the three
         // sliders rest, the friction moment at the end of the last sub-step (outside state for the same reason)
         struct armour_t {std::vector<Vec3> t, cp[3], m;};

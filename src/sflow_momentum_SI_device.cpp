@@ -129,6 +129,7 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
 
     // ghost cells of the open edges (si_begin: inflow), the boundary faces (bc_setup)
     pflow->device_background(p);
+    b->qoset = false;     // the face discharges of the step stay on the device
     pflow->discharge2D(p,b,pgc);
     pflow->inflow2D(p,b,pgc,b->U,b->V,b->bed,b->eta);
 

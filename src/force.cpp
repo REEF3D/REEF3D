@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"force.h"
+#include"cfd_ghost_device.h"
 #include"gradient.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -129,7 +130,7 @@ bool force::amr_own(double x, double y, double z) const
     return L==amr_lev && x>=amr_box[0] && x<amr_box[1] && y>=amr_box[2] && y<amr_box[3] && z>=amr_box[4] && z<amr_box[5];
 }
 
-// a patch: its pieces, added to F (Fx, Fy, Fz, area, Ax, Ay, Px), rank-local
+// a patch: its pieces, added to F (as force_sum), rank-local
 void force::patch_sum(lexer *p, fdm *a, double *F)
 {
     force_sum(p,a,F);
@@ -180,7 +181,7 @@ void force::rod_force(lexer *p)
 
 void force::start(lexer *p, fdm *a, ghostcell *pgc)
 {
-    pgc->start4(p,a->press,gcval_press);
+    cfd_host_start4(p,pgc,a->press,gcval_press);
 
 	// forcecalc
     force_calc(p,a,pgc);

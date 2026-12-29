@@ -182,6 +182,15 @@ int nhflow_momentum_SI::fb_wcell(lexer *p)
     return (k>0 && p->DF[IJKm1]==-2) ? 2 : 1;
 }
 
+// the cell (i,j,k) is water on top of a cell of a body (a submerged body, a wave over it): the vertical velocity of its lower
+// interface is that of the hull. The recursion of the box scheme over the column, w_{k+1/2} = 2 w_k - w_{k-1/2} from the bed
+// up, went on through the body and gave it w_b +- (w - w_b) of the interface below the keel, the sign with the number of
+// body cells: the water over the body answered to the pressure below it (nh_residual, nh_assemble_col)
+bool nhflow_momentum_SI::fb_wtop(lexer *p)
+{
+    return k>0 && p->DF[IJK]>=0 && p->DF[IJKm1]==-2;
+}
+
 // the discharge of the body motion of the layer face (dir 1: x, 2: y) of the cell (i,j,k) and its neighbour, where one of
 // the two cells is in a solid or a body: a solid closes the face, a face of the moving wall carries its discharge
 // (fb_walls_set), any other face with a body cell H_f u_b.n

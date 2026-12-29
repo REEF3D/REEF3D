@@ -948,6 +948,7 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
     F[n] = &rbuf[2+n*Nw];
     const double *W = &rbuf[2+nwf*Nw];
     slice4 *T[nwf] = {&w->Fw, &w->Gw, &w->divM, &w->Hsw, &w->Tpw, &w->Urw, &w->Mx, &w->My, &w->Vbr};
+    std::vector<unsigned char> act(size_t(p->imax)*size_t(p->jmax),0);      // cells with waves
 
     IMALOOP
     JMALOOP
@@ -993,8 +994,48 @@ void seastate_coupling::fields_at(lexer *p, seastate_coupling *w, bool phys)
         ws += ww;
         }
 
+    act[IJ] = ws>0.0 ? 1 : 0;
+
         for(int n=0; n<nwf; ++n)
         (*T[n])(i,j) = ws>0.0 ? v[n]/ws : 0.0;
+    }
+
+    // vortex force (A 751 2): div(M) of the host. div(M) of the wave grid, interpolated to other cells, does not sum up to
+    // zero: a host with cells of 40 m in the waves of 10 m gained 6 % of its water in 15 min. Here in flux form from M on
+    // the faces of the host, as in forces: none through walls, the edges of the wave domain and the shoreline
+    if(p->A751!=2)
+    return;
+
+    // the transport through the face to the cell (a,c), sx, sy: the length of the face times its normal
+    auto flux = [&](int a, int c, double sx, double sy)
+    {
+        const int q = (a-p->imin)*p->jmax + (c-p->jmin);
+
+        if(act[q]==0 || p->flagslice4[q]<=0 || p->wet[q]!=1)
+        return 0.0;
+
+        return 0.5*(w->Mx(i,j) + w->Mx(a,c))*sx + 0.5*(w->My(i,j) + w->My(a,c))*sy;
+    };
+
+    SLICELOOP4
+    {
+    w->divM(i,j) = 0.0;
+
+        if(act[IJ]==0 || p->wet[IJ]!=1)
+        continue;
+
+        if(p->geo_curv==1)
+        {
+        const int q = IJ, qw = q - p->jmax, qs = q - 1;
+        w->divM(i,j) = (flux(i+1,j,p->SX1[q],p->SY1[q]) - flux(i-1,j,p->SX1[qw],p->SY1[qw])
+                      + flux(i,j+1,p->SX2[q],p->SY2[q]) - flux(i,j-1,p->SX2[qs],p->SY2[qs]))/p->AREA2D[q];
+        }
+        else
+        {
+        const double fe = flux(i+1,j,1.0,0.0), fw = flux(i-1,j,1.0,0.0);
+        const double fn = p->j_dir==1 ? flux(i,j+1,0.0,1.0) : 0.0, fs = p->j_dir==1 ? flux(i,j-1,0.0,1.0) : 0.0;
+        w->divM(i,j) = (fe-fw)/p->DXN[IP] + (fn-fs)/p->DYN[JP];
+        }
     }
 }
 

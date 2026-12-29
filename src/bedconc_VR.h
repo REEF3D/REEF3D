@@ -45,6 +45,7 @@ private:
     double adist,zdist,deltab;
     
     double rouse_mean(double a, double zt, double h, double P);
+    double rouse_flux(double a, double zt, double h, double P, double z0);
 
 };
 #endif

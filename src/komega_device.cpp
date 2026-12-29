@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 
 #include"komega_device.h"
+#include"host_threads.h"
 #include"komega_IM1.h"
 #include"cfd_device_kernels.h"
 #include"cfd_ghost_device.h"
@@ -344,7 +345,7 @@ bool komega_device::lists(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
     const size_t nbi = size_t(ncell)*sizeof(int);
 
     if(long(kflag.size())==ncell && kcount[0]==p->gcb4_count && kcount[1]==p->gcdf4_count && kcount[2]==p->gcin_count
-       && memcmp(kflag.data(),p->flag4,nbi)==0 && memcmp(ksolid.data(),p->flagsf4,nbi)==0)
+       && host_same(kflag.data(),p->flag4,nbi) && host_same(ksolid.data(),p->flagsf4,nbi))
     return true;
 
     if(p->gcb4_count+64>capg || p->gcin_count+64>capg || p->gcb4_count+p->gcdf4_count+64>capw || 2*long(p->gcdf4_count)+64>capc)

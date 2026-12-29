@@ -83,6 +83,8 @@ private:
 
     //  CFD pressure Poisson equation, start(...,5): pjm, pjm_corr
     void start_solver5(lexer*, ghostcell*, field&, vec&, matrix_diag&);
+    void solve_report(lexer*, reefmg_core&, int, double);
+    int nreported=0;
     void fill_matrix5(lexer*, field&, vec&, matrix_diag&);
     void fillbackvec5(lexer*, field&);
 

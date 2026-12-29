@@ -114,6 +114,7 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
     volume_support(p,a);
 
     r.assign(vnorm.size(),0.0);
+    const bool d3 = p->j_dir==1;
 
     auto deposit = [&](double x, double y, double z, double vol)
     {
@@ -121,13 +122,22 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
         if(x<xglo_s || x>=xglo_e)
         return;
 
-        int ii[8], jj[8], kk[8];
-        double w[8];
-        const int n = stencil(p,4,x,y,z,ii,jj,kk,w);
+        int i0, j0=0, k0, in;
+        double tx, ty=0.0, tz, tn;
+        place(p,0,x,i0,tx,in,tn);
+        if(d3)
+        place(p,1,y,j0,ty,in,tn);
+        place(p,2,z,k0,tz,in,tn);
 
-        for(int m=0; m<n; ++m)
-        if(ii[m]>=0 && ii[m]<p->knox && jj[m]>=0 && jj[m]<p->knoy && kk[m]>=0 && kk[m]<p->knoz)
-        r[lid(p,ii[m],jj[m],kk[m])] += vol*w[m];
+        const double wx[2] = {1.0-tx, tx}, wy[2] = {1.0-ty, ty}, wz[2] = {1.0-tz, tz};
+
+        for(int ia=0; ia<2; ++ia)
+        if(i0+ia>=0 && i0+ia<p->knox)
+        for(int ib=0; ib<(d3 ? 2 : 1); ++ib)
+        if(j0+ib>=0 && j0+ib<p->knoy)
+        for(int ic=0; ic<2; ++ic)
+        if(k0+ic>=0 && k0+ic<p->knoz)
+        r[lid(p,i0+ia,j0+ib,k0+ic)] += vol*(wx[ia]*wy[ib]*wz[ic]);
     };
 
     for(const auto &q : P)
@@ -192,10 +202,12 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
 
     // the displacement at the faces, extended into the air as the velocity (uo, vo, wo: free after g2p,
     // they hold the velocity of the start of the step; none through the inflow and the outflow)
-    const int size = p->imax*p->jmax*p->kmax;
-    std::fill(uo->V,uo->V+size,0.0);
-    std::fill(vo->V,vo->V+size,0.0);
-    std::fill(wo->V,wo->V+size,0.0);
+    rows(p,[&](int s, int e)
+    {
+        std::fill(uo->V+s,uo->V+e,0.0);
+        std::fill(vo->V+s,vo->V+e,0.0);
+        std::fill(wo->V+s,wo->V+e,0.0);
+    });
 
     ULOOP
     (*uo)(i,j,k) = solid_face_closed(p,a,i,j,k,1,0,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,1,0,0,p->DXP[IP])/p->W1*facedarcy(p,a,0,i,j,k);
@@ -208,7 +220,8 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     (*wo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,0,1) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,0,1,p->DZP[KP])/p->W1*facedarcy(p,a,2,i,j,k);
 
     for(int c=0; c<3; ++c)
-    std::fill(carried[c].begin(),carried[c].end(),0);
+    if(!carried[c].empty())
+    clear(p,carried[c],char(0));
 
     extend(p,a,pgc,*uo,*uo,0,3,true);
     extend(p,a,pgc,*vo,*vo,1,3,true);
@@ -272,9 +285,12 @@ void pic_f::volume_move(lexer *p, fdm *a)
 
         const double x0=t.x, y0=t.y, z0=t.z;
         const double por = pore(p,a,x0,y0,z0);
-        const double dx = ipol(p,*uo,1,x0,y0,z0)/por;
-        const double dy = p->j_dir==1 ? ipol(p,*vo,2,x0,y0,z0)/por : 0.0;
-        const double dz = ipol(p,*wo,3,x0,y0,z0)/por;
+        const places at = locate(p,x0,y0,z0);
+        double dx,dy,dz;
+        value3(p,*uo,*vo,*wo,at,dx,dy,dz);
+        dx /= por;
+        dy /= por;
+        dz /= por;
         const double d = std::sqrt(dx*dx + dy*dy + dz*dz);
 
         if(d<=0.0)
@@ -284,16 +300,25 @@ void pic_f::volume_move(lexer *p, fdm *a)
         const double f = std::min(1.0, 0.5*p->DXM/d);
         double x = x0+f*dx, y = y0+f*dy, z = z0+f*dz;
 
-        if(x>=xglo_e || x<xglo_s || !domain(p,x,y,z) || blocked(p,a,x,y,z))
+        if(x>=xglo_e || x<xglo_s || !domain(p,x,y,z))
+        continue;
+
+        const places to = locate(p,x,y,z);
+
+        if(blocked(p,a,x,y,z,to))
         continue;
 
         t.x = x;
         t.y = y;
         t.z = z;
 
-        t.u += ipol(p,*uw,1,x,y,z) - ipol(p,*uw,1,x0,y0,z0);
+        double u0,v0,w0,u1,v1,w1;
+        value3(p,*uw,*vw,*ww,at,u0,v0,w0);
+        value3(p,*uw,*vw,*ww,to,u1,v1,w1);
+
+        t.u += u1-u0;
         if(p->j_dir==1)
-        t.v += ipol(p,*vw,2,x,y,z) - ipol(p,*vw,2,x0,y0,z0);
-        t.w += ipol(p,*ww,3,x,y,z) - ipol(p,*ww,3,x0,y0,z0);
+        t.v += v1-v0;
+        t.w += w1-w0;
     }
 }

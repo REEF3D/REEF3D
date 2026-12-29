@@ -1,0 +1,34 @@
+{
+ "base": "nhflow_3d_si_blockform_tide_points_n60_3_ckpt",
+ "same_as": "nhflow_3d_si_blockform_tide_points_n60_3_ckpt",
+ "same_as_rtol": 0.0,
+ "chain": [
+  {
+   "case": "nhflow_3d_si_blockform_tide_points_n60_3_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_WSF",
+    "REEF3D_NHFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "30"
+ },
+ "description": "the restart of nhflow_3d_si_blockform_tide_points_n60_3_ckpt from step 30 (I 45 30) on the device: the final state is that of the uninterrupted run. The semi-implicit step in the form of the blocks.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "tide",
+  "device",
+  "checkpoint"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the restart from a checkpoint (nhflow_device::si_push)"
+ ],
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "architect": "Hans Bihs"
+}

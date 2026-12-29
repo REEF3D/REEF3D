@@ -289,6 +289,7 @@ public:
     struct level
     {
         int nx=0, ny=0;
+        int rx=2, ry=2;         // coarsening ratio to the next level
         std::vector<T> A;       // 5 blocks per column (CS entries, the storage of level 0)
         std::vector<T> Di;      // the inverse of the diagonal block
         std::vector<T> x, b, r;     // with the halo of one column
@@ -312,16 +313,9 @@ public:
         for(int q=0; q<5; ++q) offs[q] = o->offs[q];
         for(int q=0; q<4; ++q) nb[q] = n[q];
 
-        int nl = 1, ax = nx, ay = ny;
-        while((ax>2 || ay>2) && nl<30)
-        {
-        ax = (ax+1)/2;
-        ay = (ay+1)/2;
-        ++nl;
-        }
-
-        int gnl = nl;
-        MPI_Allreduce(&nl,&gnl,1,MPI_INT,MPI_MIN,comm);
+        // the levels and their coarsening ratios of nhflow_si_nhmg::setup
+        const int gnl = (int)o->rat.size() + 1;
+        int ax = nx, ay = ny;
 
         L.assign(gnl,level());
         ax = nx; ay = ny;
@@ -338,10 +332,16 @@ public:
         v.r = v.x;
 
         // the K-cycle vectors only on the levels it corrects (1 .. nl-2)
-        if(l>0 && l<gnl-1)
+        if(o->kcycle && l>0 && l<gnl-1)
         v.kb = v.v1 = v.w1 = v.v2 = v.w2 = v.x;
-        ax = (ax+1)/2;
-        ay = (ay+1)/2;
+
+            if(l<gnl-1)
+            {
+            v.rx = o->rat[l].first;
+            v.ry = o->rat[l].second;
+            ax = (ax+v.rx-1)/v.rx;
+            ay = (ay+v.ry-1)/v.ry;
+            }
         }
 
         tmp.assign(B,T(0));
@@ -357,6 +357,9 @@ public:
         std::vector<int> pv(B);
         const double *fine = A0.data();
         L[0].pat = pat0;
+
+        // the widths of the columns of the level in fine columns, with those of the neighbouring ranks
+        std::vector<double> wx(L[0].nx+2,1.0), wy(L[0].ny+2,1.0);
 
         for(int l=0; l<(int)L.size(); ++l)
         {
@@ -386,7 +389,7 @@ public:
             for(int ix=0; ix<f.nx; ++ix)
             for(int iy=0; iy<f.ny; ++iy)
             {
-                const int Ix = ix/2, Iy = iy/2;
+                const int Ix = ix/f.rx, Iy = iy/f.ry;
 
                 for(int d=0; d<5; ++d)
                 {
@@ -399,7 +402,7 @@ public:
 
                     else
                     {
-                    const int Jx = jx/2, Jy = jy/2;
+                    const int Jx = jx/f.rx, Jy = jy/f.ry;
                     dc = 0;
                     if(Jx==Ix+1) dc = 1;
                     if(Jx==Ix-1) dc = 2;
@@ -419,6 +422,43 @@ public:
                 }
             }
 
+            // the couplings of the coarse columns: the sum of the fine ones is that of the fine distance dx, too stiff by the
+            // factor of coarsening; scaled to the distance of the coarse columns, the rest of the coupling to the diagonal
+            // block (the row sums stay)
+            std::vector<double> cwx, cwy;
+            widths(f.nx,f.rx,wx,cwx,0);
+            widths(f.ny,f.ry,wy,cwy,1);
+
+            for(int Ix=0; Ix<c.nx; ++Ix)
+            for(int Iy=0; Iy<c.ny; ++Iy)
+            {
+                double *a = &coarse[(size_t)(Ix*c.ny + Iy)*CS];
+
+                for(int d=1; d<5; ++d)
+                {
+                    const bool xd = d<3;
+                    const std::vector<double> &w = xd ? wx : wy, &cw = xd ? cwx : cwy;
+                    const int I = xd ? Ix : Iy, rr = xd ? f.rx : f.ry, nf = xd ? f.nx : f.ny;
+
+                    if(rr==1)
+                    continue;
+
+                    // the fine columns on both sides of the face, with the halo at place 0 and n+1 (widths)
+                    const int q = (d==1 || d==3) ? std::min(rr*(I+1),nf) : rr*I;
+                    const double fc = (w[q] + w[q+1])/((d==1 || d==3) ? cw[I+1] + cw[I+2] : cw[I] + cw[I+1]);
+
+                    double *t = a + offs[d];
+                    for(const auto &e : o->sl[d])
+                    {
+                    a[e.first] += (1.0-fc)*t[e.second];
+                    t[e.second] *= fc;
+                    }
+                }
+            }
+
+            wx.swap(cwx);
+            wy.swap(cwy);
+
             c.pat = f.pat;
             for(int r=0; r<B; ++r)
             {
@@ -435,6 +475,28 @@ public:
 
             fd.swap(cdv);
             fine = fd.data();
+        }
+    }
+
+    // cw: the widths of the coarse columns of one direction (dir 0 x, 1 y) from those of the fine ones, w: place 0 and
+    // n+1 the columns of the neighbouring ranks (at the end of the domain: as the last one)
+    void widths(int n, int r, const std::vector<double> &w, std::vector<double> &cw, int dir)
+    {
+        const int nc = (n+r-1)/r;
+        cw.assign(nc+2,0.0);
+
+        for(int q=0; q<n; ++q)
+        cw[q/r+1] += w[q+1];
+
+        cw[0] = cw[1];
+        cw[nc+1] = cw[nc];
+
+        if(!alone)
+        {
+        const int lo = nb[2*dir], up = nb[2*dir+1];
+        double a = cw[1], b = cw[nc];
+        MPI_Sendrecv(&a,1,MPI_DOUBLE,lo,7620+dir,&cw[nc+1],1,MPI_DOUBLE,up,7620+dir,comm,MPI_STATUS_IGNORE);
+        MPI_Sendrecv(&b,1,MPI_DOUBLE,up,7622+dir,&cw[0],1,MPI_DOUBLE,lo,7622+dir,comm,MPI_STATUS_IGNORE);
         }
     }
 
@@ -542,7 +604,7 @@ public:
         for(int ix=0; ix<v.nx; ++ix)
         for(int iy=0; iy<v.ny; ++iy)
         {
-            T *cb = &c.b[(size_t)hix(c.ny,ix/2,iy/2)*B];
+            T *cb = &c.b[(size_t)hix(c.ny,ix/v.rx,iy/v.ry)*B];
             const T *rr = &v.r[(size_t)hix(v.ny,ix,iy)*B];
             for(int r=0; r<B; ++r)
             cb[r] += rr[r];
@@ -558,7 +620,7 @@ public:
         for(int iy=0; iy<v.ny; ++iy)
         {
             T *xx = &v.x[(size_t)hix(v.ny,ix,iy)*B];
-            const T *cx = &c.x[(size_t)hix(c.ny,ix/2,iy/2)*B];
+            const T *cx = &c.x[(size_t)hix(c.ny,ix/v.rx,iy/v.ry)*B];
             for(int r=0; r<B; ++r)
             xx[r] += w*cx[r];
         }
@@ -695,7 +757,7 @@ template class nhflow_si_nhmg_core<float>;
 template class nhflow_si_nhmg_core<double>;
 
 // ---- level 0 and the interface
-void nhflow_si_nhmg::setup(MPI_Comm cm, int b, int nx, int ny, const int n[4], const std::vector<char> *mask)
+void nhflow_si_nhmg::setup(MPI_Comm cm, int b, int nx, int ny, const int n[4], const std::vector<char> *mask, double hx, double hy)
 {
     comm = cm;
     B = b;
@@ -744,16 +806,31 @@ void nhflow_si_nhmg::setup(MPI_Comm cm, int b, int nx, int ny, const int n[4], c
     cf.reset();
     cd.reset();
 
-    // the number of levels (the cores repeat it with their setup at the first finalize)
-    int nl = 1, ax = nx, ay = ny;
-    while((ax>2 || ay>2) && nl<30)
+    // the levels: the direction of the closer columns alone where the other one is 1.5 times as far or more, otherwise
+    // both; the same on all ranks
+    rat.clear();
+    int ax = nx, ay = ny;
+    double ex = hx, ey = hy;
+
+    while(rat.size()<29)
     {
-    ax = (ax+1)/2;
-    ay = (ay+1)/2;
-    ++nl;
+    int m[2] = {ax, ay}, big[2];
+    MPI_Allreduce(m,big,2,MPI_INT,MPI_MAX,comm);
+    int more = (ax>2 || ay>2) ? 1 : 0, all = 0;
+    MPI_Allreduce(&more,&all,1,MPI_INT,MPI_MIN,comm);
+
+        if(!all)
+        break;
+
+    const bool cx = big[0]>1 && (big[1]==1 || ex<1.5*ey), cy = big[1]>1 && (big[0]==1 || ey<1.5*ex);
+    rat.push_back({cx ? 2 : 1, cy ? 2 : 1});
+    ax = cx ? (ax+1)/2 : ax;
+    ay = cy ? (ay+1)/2 : ay;
+    ex *= cx ? 2.0 : 1.0;
+    ey *= cy ? 2.0 : 1.0;
     }
 
-    MPI_Allreduce(&nl,&nlev,1,MPI_INT,MPI_MIN,comm);
+    nlev = (int)rat.size() + 1;
 }
 
 int nhflow_si_nhmg::levels() const

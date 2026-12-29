@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_amr_rank_edge",
+ "np": 4,
+ "same_as": "nhflow_3d_si_amr_rank_edge",
+ "same_as_rtol": 1e-07,
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "nhflow_3d_si_amr_rank_edge on 2 x 2 ranks: the result of one rank to the tolerance of the eta system (before: the water level 9e-5 m apart).",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "amr",
+  "semi-implicit",
+  "mpi"
+ ],
+ "covers": [
+  "reefamr_si rsm_send, rsm_take: the coarse faces next to a patch on the rank of the covered cell"
+ ],
+ "architect": "Hans Bihs"
+}

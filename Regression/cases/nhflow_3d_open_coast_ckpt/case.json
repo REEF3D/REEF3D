@@ -16,7 +16,7 @@
   "checkpoint"
  ],
  "covers": [
-  "iowave::ckpt_state version 5"
+  "iowave::ckpt_state version 6"
  ],
  "architect": "Hans Bihs"
 }

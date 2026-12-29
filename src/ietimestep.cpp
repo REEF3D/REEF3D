@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"kepsilon_void.h"
 #include"rans_io.h"
 #include<iomanip>
+#include<vector>
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -189,9 +190,18 @@ void ietimestep::start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb)
     // among the cells of the grid (1e30: the rank has none)
     double dxs=1.0e30, dys=1.0e30, dzs=1.0e30, dms=1.0e30;
     
-    R4.columns([&](int ic, int jc, long q)
+    // the smallest cell sizes in y and z of each slice in i (1e30: it has no cell)
+    std::vector<double> sy(size_t(R4.ni),1.0e30), sz(size_t(R4.ni),1.0e30);
+    
+    host_par_if(R4.ni,long(R4.ni)*R4.nj*R4.nk,[&](int i0, int i1)
     {
-        const int *fl = R4.flag + q;
+        for(int ic=i0; ic<i1; ++ic)
+        {
+        double ys=1.0e30, zs=1.0e30;
+        
+        for(int jc=0; jc<R4.nj; ++jc)
+        {
+        const int *fl = R4.flag + R4.q0 + ic*R4.si + jc*R4.sj;
         const double *dzn = p->DZN + marge;
         double r[8];
         
@@ -218,11 +228,23 @@ void ietimestep::start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb)
         
         if(dzc<1.0e30)
         {
-        dxs = MIN(dxs,p->DXN[ic+marge]);
-        dys = MIN(dys,p->DYN[jc+marge]);
-        dzs = MIN(dzs,dzc);
+        ys = MIN(ys,p->DYN[jc+marge]);
+        zs = MIN(zs,dzc);
+        }
+        }
+        
+        sy[size_t(ic)] = ys;
+        sz[size_t(ic)] = zs;
         }
     });
+    
+    for(int ic=0; ic<R4.ni; ++ic)
+    if(sz[size_t(ic)]<1.0e30)
+    {
+    dxs = MIN(dxs,p->DXN[ic+marge]);
+    dys = MIN(dys,sy[size_t(ic)]);
+    dzs = MIN(dzs,sz[size_t(ic)]);
+    }
     
     dms = MIN3(dxs,dys,dzs);
     

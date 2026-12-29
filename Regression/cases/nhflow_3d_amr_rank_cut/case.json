@@ -1,0 +1,26 @@
+{
+ "base": "nhflow_3d_amr_rank_edge",
+ "ctrl_set": {
+  "S 10": "0",
+  "G 7": "0",
+  "G 10": "1.0 3.0 0.75 2.25",
+  "A 520": "1",
+  "N 44": "1.0e-12"
+ },
+ "ctrl_add": [
+  "A 550 1"
+ ],
+ "description": "nhflow_3d_amr_rank_edge non-hydrostatic with breaking (A 520 1, A 550 1), without sediment, the patch from x = 1 to 3 m.",
+ "steps": 30,
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "amr",
+  "breaking"
+ ],
+ "covers": [
+  "nhflow_amr pr_restrict, restrict_col, diff_solve: the reference of nhflow_3d_amr_rank_cut_mpi4"
+ ],
+ "architect": "Hans Bihs"
+}

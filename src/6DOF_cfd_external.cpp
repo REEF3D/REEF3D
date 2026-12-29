@@ -123,7 +123,7 @@ void sixdof_cfd::ext_connect(lexer *p, ghostcell *pgc)
         cout<<"6DOF CFD: external dynamics (fluid_body, fluid_member) with the subcycling of the mesh refinement (G 7 1) is not supported yet"<<endl;
         }
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 

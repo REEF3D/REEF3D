@@ -35,16 +35,20 @@ Author: Hans Bihs
 // The system has a block 5-point structure over the columns of a rank (blocks B x B: the cell and its neighbours in
 // +x, -x, +y, -y). Level 0 is the assembled operator (double: the products of FGMRES); the preconditioner (single
 // precision by default, nhflow_si_nhmg_core) has its own copy of level 0 and the coarse levels, which aggregate 2 x 2
-// columns (2 x 1 with one cell in y) of a rank and take the Galerkin operator R A P with the piecewise constant
-// prolongation P and R = P^T (summed in double), which keeps the block 5-point structure.
+// columns of a rank, 2 x 1 or 1 x 2 where the columns are 1.5 times closer or more in that direction (setup: hx, hy).
+// The coarse operator: R A P with the piecewise constant prolongation P and R = P^T (summed in double), the couplings
+// between the aggregates scaled from the distance of the fine columns to that of the coarse ones, the rest added to the
+// diagonal block (the row sums stay); it keeps the block 5-point structure. Without the scaling the coarse couplings are
+// too stiff by the ratio of coarsening.
 // Storage: the blocks of the neighbours by the pattern the caller gives (setup: mask; the rows of the coupled system:
 // the mass row couples every unknown of the neighbour, a constraint row only eta, phi_k and phi_k+1), the diagonal block
 // in full; without a mask, or when an entry outside it is set, every block in full (make_dense).
 // Smoother: block Gauss-Seidel in red-black order (the inverses of the diagonal blocks, LU with pivoting in double).
-// Cycle: the K-cycle of Notay (AGMG): below the finest level each coarse correction is two GCR steps preconditioned
-// with the cycle of the level; with the piecewise constant aggregation the plain V-cycle needed 14 / 32 / 66 FGMRES
-// iterations for 32 / 128 / 512 columns, the K-cycle 13 / 18 / 18. MPI: the halo of one column per level from the
-// neighbouring ranks of the Cartesian partition (p->nb1..nb4); all ranks have the same number of levels; the coarsest
+// Cycle: V(1,1). FGMRES iterations per step against the K-cycle of Notay without the scaling (option kcycle, two GCR steps
+// per coarse correction), which visits the coarse levels many times: basin 128^2 x 4 4.7 / 6.0, deep water 128^2 x 10
+// 4.5 / 6.4, waves on a beach 400 x 128 x 8 4.0 / 5.0, the same with dy = 8 dx 7 / 12; the V-cycle without the scaling 10.8,
+// 16.5, 6, 13.5.
+// MPI: the halo of one column per level from the neighbouring ranks of the Cartesian partition (p->nb1..nb4); all ranks have the same number of levels; the coarsest
 // level by sweeps.
 template<class T> class nhflow_si_nhmg_core;
 
@@ -55,8 +59,10 @@ class nhflow_si_nhmg
 {
 public:
     // the level-0 box of the rank: nx x ny columns, B unknowns per column; nb: the ranks in -x, +x, -y, +y (< 0 none)
+    // hx, hy: the distances of the columns (their ratio: the direction of the coarsening), the same on all ranks
     // mask (5 B^2, optional): the entries (d, r, c) that can be nonzero; the diagonal block (d = 0) is always stored in full
-    void setup(MPI_Comm comm, int B, int nx, int ny, const int nb[4], const std::vector<char> *mask=nullptr);
+    void setup(MPI_Comm comm, int B, int nx, int ny, const int nb[4], const std::vector<char> *mask=nullptr,
+               double hx=1.0, double hy=1.0);
 
     // block d (0 the cell, 1 +x, 2 -x, 3 +y, 4 -y) of the row of column (ix,iy) on level 0; set(): an entry (row r, column
     // c) and its place in the pattern of the products; get(): entry e = r B + c (0 where not stored); scale_rows(): the
@@ -103,15 +109,16 @@ public:
     int levels() const;
 
     // options (read by finalize and vcycle); 2D standing wave 256^2 x 4, T/40, 5.1 iterations per step either way:
-    // single precision about 10 % less time for the step than double, the fused residual about 5 %. Tried and not taken
-    // (128^2 x 4): the V-cycle 13.6 iterations instead of 5.3, 13.9 s instead of 11.2 (omega_c 1.5: 14.0 iterations);
-    // ktol 0.25: 5.7 iterations, no faster; two sweeps: 4.6 iterations, 7 % slower
+    // single precision about 10 % less time for the step than double, the fused residual about 5 % (measured with
+    // the K-cycle)
     bool single = true;         // the preconditioner in single precision (vectors, blocks, the halo messages)
-    bool kcycle = true;         // Krylov-accelerated coarse corrections (K-cycle); false: V-cycle
+    bool kcycle = false;        // Krylov-accelerated coarse corrections (K-cycle); false: V-cycle (set before setup)
     bool fused = true;          // the residual after the pre-smoothing only on the colour relaxed first (zero on the one relaxed last)
     double omega_c = 1.0;       // over-correction of the coarse correction (V-cycle)
     double ktol = 0.0625;       // K-cycle: the second GCR step when |r|^2 after the first > ktol |b|^2
     int npre = 1, npost = 1, ncoarse = 20;
+
+    std::vector<std::pair<int,int>> rat;    // the coarsening ratios in x and y of the levels 0 .. levels()-2
 
 private:
     MPI_Comm comm;

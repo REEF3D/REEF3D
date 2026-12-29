@@ -75,8 +75,7 @@ Architect: Hans Bihs
 // checked against probing F with three or five colours with the environment variable NHCHECK). One cell in y on one rank: band LU of the interleaved unknowns (bandwidth
 // 2 (K+1)). Otherwise (2D, MPI): FGMRES(30) preconditioned with the multigrid of nhflow_si_nhmg, whose relaxation
 // solves the K+1 unknowns of a column at once, as in Popinet 2020; the coarse levels by aggregation,
-// K-cycle (grid-independent iteration counts: 10 - 13 for 16^2 .. 64^2 columns at |r| <= 1e-6 |b|; one pre- and
-// post-sweep, the initial guess extrapolated in time, |r| <= A 506 |b| with A 506 = 1e-5 by default: 6 - 7).
+// V(1,1) cycle, the initial guess extrapolated in time: 4 - 5 iterations per step at A 506 1e-4.
 // ---------------------------------------------------------------------------
 
 #include"nhflow_momentum_SI.h"
@@ -707,6 +706,9 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
 
         // [w]_k, Keller box, with w^{n+1}; 6DOF: in a cell of a body the body velocity (fb_wcell)
         const int fbc = fbon ? fb_wcell(p) : 0;
+        // the water on top of a body starts from the velocity of the hull (fb_wtop)
+        if(fbon && fb_wtop(p))
+        wlo = fbW[IJKm1];
         // A 505 1: the phi term of w damped in a relaxation zone; A 630: divided by the weight of the column (nh_region)
         const double fw = (rzimp ? 1.0/(1.0 + rzSW[PIJK]) : 1.0)*nhvw(IJ);
         const double dtw = vr ? dt*vr_sw(p) : dt;    // VRANS: the inertia factor and the drag of w
@@ -1053,6 +1055,10 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
             const int fbc = fbon ? fb_wcell(p) : 0;
 
             std::fill(wc.begin(),wc.end(),0.0);
+
+            // water on top of a body: w of its lower interface is that of the hull (fb_wtop)
+            if(fbon && fb_wtop(p))
+            std::fill(wl.begin(),wl.end(),0.0);
 
             if(fbc==0)
             {
@@ -1540,6 +1546,24 @@ void nhflow_momentum_SI::nh_cell(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 }
 
+void nhflow_momentum_SI::nh_spacing(lexer *p, MPI_Comm comm, double &hx, double &hy)
+{
+    // the mean distances of the columns in x and y, for the direction of the coarsening (nhflow_si_nhmg::setup)
+    double s[3] = {0.0, 0.0, 0.0};
+
+    SLICELOOP4
+    {
+    s[0] += p->geo_curv==1 ? sflow_curv::dnorm(p,1,i,j) : p->DXN[IP];
+    s[1] += p->j_dir==0 ? 1.0 : (p->geo_curv==1 ? sflow_curv::dnorm(p,2,i,j) : p->DYN[JP]);
+    s[2] += 1.0;
+    }
+
+    MPI_Allreduce(MPI_IN_PLACE,s,3,MPI_DOUBLE,MPI_SUM,comm);
+    const bool ok = std::isfinite(s[0]) && std::isfinite(s[1]) && s[0]>0.0 && s[1]>0.0;
+    hx = ok ? s[0]/s[2] : 1.0;
+    hy = ok ? s[1]/s[2] : 1.0;
+}
+
 std::vector<char> nhflow_momentum_SI::nh_mask(int B, bool yd)
 {
     // the entries of the blocks of the coupled system that nh_assemble can set (the multigrid stores only these): the
@@ -1564,7 +1588,7 @@ std::vector<char> nhflow_momentum_SI::nh_mask(int B, bool yd)
 void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const std::vector<double> &F0, std::vector<double> &xr)
 {
     // the coupled system A x = -F(0): A assembled from the face derivatives (block 5-point over the columns),
-    // FGMRES(30) right-preconditioned with one K-cycle of nhflow_si_nhmg (single precision), stopping test below (A 506);
+    // FGMRES(30) right-preconditioned with one V-cycle of nhflow_si_nhmg (single precision), stopping test below (A 506);
     // A 507 1: eta, then phi (two smaller systems, the same solver)
     const int K = p->knoz, B = K+1;
     const int nx = p->knox, ny = p->knoy;
@@ -1581,7 +1605,9 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     {
     nhmg = std::make_shared<nhflow_si_nhmg>();
     const std::vector<char> mk = nh_mask(B,yd);
-    nhmg->setup(pgc->mpi_comm,B,nx,ny,nbr,&mk);
+    double hx, hy;
+    nh_spacing(p,pgc->mpi_comm,hx,hy);
+    nhmg->setup(pgc->mpi_comm,B,nx,ny,nbr,&mk,hx,hy);
 
         if(p->mpirank==0)
         cout<<"NHFLOW semi-implicit non-hydrostatic: multigrid of the coupled system with "<<nhmg->levels()<<" levels, "<<B<<" unknowns per column"<<endl;
@@ -2002,7 +2028,9 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     if(!nhme)
     {
     nhme = std::make_shared<nhflow_si_nhmg>();
-    nhme->setup(pgc->mpi_comm,1,nx,ny,nbr);
+    double hx, hy;
+    nh_spacing(p,pgc->mpi_comm,hx,hy);
+    nhme->setup(pgc->mpi_comm,1,nx,ny,nbr,nullptr,hx,hy);
     nhmp = std::make_shared<nhflow_si_nhmg>();
     // the phi system: the constraint rows and phi of the mask of the coupled one
     const std::vector<char> mk = nh_mask(B,yd);
@@ -2011,7 +2039,7 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     for(int r=1; r<B; ++r)
     for(int c=1; c<B; ++c)
     mkp[(size_t)dd*K*K + (r-1)*K + c-1] = mk[(size_t)dd*B*B + r*B + c];
-    nhmp->setup(pgc->mpi_comm,K,nx,ny,nbr,&mkp);
+    nhmp->setup(pgc->mpi_comm,K,nx,ny,nbr,&mkp,hx,hy);
     }
 
     nhflow_si_nhmg &Me = *nhme, &Mp = *nhmp;
@@ -2241,7 +2269,9 @@ void nhflow_momentum_SI::nh_mb_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc, MP
     if(!nhmg)
     {
     nhmg = std::make_shared<nhflow_si_nhmg>();
-    nhmg->setup(comm,B,nx,ny,nbr,&mk);
+    double hx, hy;
+    nh_spacing(p,comm,hx,hy);
+    nhmg->setup(comm,B,nx,ny,nbr,&mk,hx,hy);
     }
 
     // the preconditioner of a block on the rectangle of its own and overlap columns, not on its box: the cells around
@@ -2251,7 +2281,9 @@ void nhflow_momentum_SI::nh_mb_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc, MP
     {
     const int nb0[4] = {-2,-2,-2,-2};
     nhmgs = std::make_shared<nhflow_si_nhmg>();
-    nhmgs->setup(MPI_COMM_SELF,B,sub[2],sub[3],nb0,&mk);
+    double hx, hy;
+    nh_spacing(p,MPI_COMM_SELF,hx,hy);
+    nhmgs->setup(MPI_COMM_SELF,B,sub[2],sub[3],nb0,&mk,hx,hy);
     for(int q=0; q<4; ++q)
     nhmgs_box[q] = sub[q];
     }
@@ -2319,14 +2351,18 @@ void nhflow_momentum_SI::nh_mb_assemble_h(lexer *p, fdm_nhf *d, ghostcell *pgc, 
     if(!nhmh)
     {
     nhmh = std::make_shared<nhflow_si_nhmg>();
-    nhmh->setup(comm,1,nx,ny,nbr);
+    double hx, hy;
+    nh_spacing(p,comm,hx,hy);
+    nhmh->setup(comm,1,nx,ny,nbr,nullptr,hx,hy);
     }
 
     if(sub!=nullptr && (!nhmhs || nhmhs_box[0]!=sub[0] || nhmhs_box[1]!=sub[1] || nhmhs_box[2]!=sub[2] || nhmhs_box[3]!=sub[3]))
     {
     const int nb0[4] = {-2,-2,-2,-2};
     nhmhs = std::make_shared<nhflow_si_nhmg>();
-    nhmhs->setup(MPI_COMM_SELF,1,sub[2],sub[3],nb0);
+    double hx, hy;
+    nh_spacing(p,MPI_COMM_SELF,hx,hy);
+    nhmhs->setup(MPI_COMM_SELF,1,sub[2],sub[3],nb0,nullptr,hx,hy);
     for(int q=0; q<4; ++q)
     nhmhs_box[q] = sub[q];
     }

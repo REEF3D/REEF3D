@@ -165,7 +165,8 @@ struct nhf_par
     sfr pad5;
     int si;                      // the semi-implicit step (nhflow_device_kernels_si.h): 1 qini (the face discharges of the step
                                  // before exist), 2 the vertical and horizontal diffusion (visc), 4 the non-orthogonal part of
-                                 // the face gradients (A 539 1), 8 the bed friction (A 519 1)
+                                 // the face gradients (A 539 1), 8 the bed friction (A 519 1), 16 the second-order time
+                                 // levels of one Cartesian grid (tl2), 32, 64 the fourth-order operators in x, y
     int a548;                    // A 548: the still water depth of a face between two wet cells
     sfr th;                      // A 535 theta
     sfr a538;                    // A 538: the mass flux dissipation
@@ -1745,7 +1746,7 @@ NHF_INL void nhk_omega(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 }
 
 //  the vertical fluxes of the three momenta at the top face of cell k (WLOOP): i, j all, k 0..knoz-wlast-1
-//  a: U, V, W, omegaF, DZN, DZP, FZU, FZV, FZW; b: flag3, flag4, wet, the cells without a slope (the CPU's start3V on
+//  a: U, V, W, omegaF, DZN, DZP, FZU, FZV, FZW, [13] WL; b: flag3, flag4, wet, the cells without a slope (the CPU's start3V on
 //  the slopes, DFDX, sets those of the top cells to 0: with the relaxation zones the ghost cells above the top cell are
 //  no longer copies of it)
 NHF_INL sfr nhf_dz(const nhf_par P, const device sfr *f, const device sfr *dzp, const device nhf_u8 *f4,
@@ -1759,13 +1760,36 @@ NHF_INL sfr nhf_dz(const nhf_par P, const device sfr *f, const device sfr *dzp, 
     return nhf_limz(vp,vm);
 }
 
+//  the value between the two layers (nhflow_face::zflux): linear between the cell centres, blended to the upwind value of
+//  the limited slopes: bc the weight of the vertical Courant number (1 up to 1/4, 0 from 1/2), and 0 where the velocity has an
+//  extremum upwind of the face
 NHF_INL sfr nhf_zface(const nhf_par P, const device sfr *f, const device sfr *dzn, const device sfr *dzp, const device nhf_u8 *f4,
-                      const device nhf_u8 *z0, int wet, int n, int k, sfr om)
+                      const device nhf_u8 *z0, int wet, int n, int k, sfr om, sfr bc)
 {
-    if(om>=0.0f)
-    return om*(f[n] + 0.5f*dzn[k+P.mg]*nhf_dz(P,f,dzp,f4,z0,wet,n,k));
+    const sfr d0 = dzn[k+P.mg];
+    const sfr d1 = dzn[k+1+P.mg];
+    const sfr up = om>=0.0f ? f[n] + 0.5f*d0*nhf_dz(P,f,dzp,f4,z0,wet,n,k)
+                            : f[n+1] - 0.5f*d1*nhf_dz(P,f,dzp,f4,z0,wet,n+1,k+1);
 
-    return om*(f[n+1] - 0.5f*dzn[k+1+P.mg]*nhf_dz(P,f,dzp,f4,z0,wet,n+1,k+1));
+    if(bc<=0.0f)
+    return om*up;
+
+    const sfr g = (f[n+1] - f[n])/dzp[k+P.mg];
+    sfr gu = g;
+
+    if(om>=0.0f && k>0)
+    gu = (f[n] - f[n-1])/dzp[k-1+P.mg];
+
+    if(om<0.0f && k<P.knoz-2)
+    gu = (f[n+2] - f[n+1])/dzp[k+1+P.mg];
+
+    if(gu*g<=0.0f)
+    return om*up;
+
+    const sfr r = 10.0f*gu/g;
+    const sfr b = bc*(r<1.0f ? r : 1.0f);
+
+    return om*(b*(d1*f[n] + d0*f[n+1])/(d0+d1) + (1.0f-b)*up);
 }
 
 NHF_INL void nhk_fz(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
@@ -1786,9 +1810,22 @@ NHF_INL void nhk_fz(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, dev
     const device nhf_u8 *z0 = B + P.a[12];
     const int wet = B[P.a[11]+q];
 
-    F[P.a[6]+n] = nhf_zface(P,F+P.a[0],dzn,dzp,f4,z0,wet,n,k,om);
-    F[P.a[7]+n] = nhf_zface(P,F+P.a[1],dzn,dzp,f4,z0,wet,n,k,om);
-    F[P.a[8]+n] = nhf_zface(P,F+P.a[2],dzn,dzp,f4,z0,wet,n,k,om);
+    sfr b = 0.0f;
+
+    if(k<P.knoz-1 && wet==1)
+    {
+    const sfr d0 = dzn[k+P.mg];
+    const sfr d1 = dzn[k+1+P.mg];
+    const sfr wl = F[P.a[13]+q]>P.a544 ? F[P.a[13]+q] : P.a544;
+    const sfr c = P.dt*(om<0.0f ? -om : om)/((d0<d1 ? d0 : d1)*wl);
+
+    b = 2.0f - 4.0f*c;
+    b = b<0.0f ? 0.0f : (b>1.0f ? 1.0f : b);
+    }
+
+    F[P.a[6]+n] = nhf_zface(P,F+P.a[0],dzn,dzp,f4,z0,wet,n,k,om,b);
+    F[P.a[7]+n] = nhf_zface(P,F+P.a[1],dzn,dzp,f4,z0,wet,n,k,om,b);
+    F[P.a[8]+n] = nhf_zface(P,F+P.a[2],dzn,dzp,f4,z0,wet,n,k,om,b);
 }
 
 //  the log law of a wall (nhflow_bcmom): 1 / u+^2 of a cell centre dn/2 off the wall with roughness ks
@@ -3218,6 +3255,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1) X(mbfill,1) X(rivout,1) X(lvfill,1) X(lvmatch,1) X(lvrest,1) \
     X(krows,1) X(kupd,1) X(kbcl,1) X(kbz,1) X(kwd,1) X(kseed,1) X(kreach,1) X(kcnt,1) X(ksum,1) \
     X(hdface,1) X(hdini,1) X(hdapl,1) X(hdr0,1) X(hdpart,1) X(hdsum,1) X(hdfin,1) X(hdupd,1) X(hdpupd,1) X(hdend,1) \
+    X(tlf,2) X(tlo,1) X(tlc,2) X(tld,2) X(tla,3) X(tlw,1) \
     X(brslope,2) X(brrow,1) X(brflt,2) X(brken,2) X(brband,2) X(brdet,2) X(brflag,2) X(brvb,2) X(brlim,2)
 
 enum nhf_kernel {
@@ -3270,7 +3308,7 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_kbcl || kernel==NHK_kbz || kernel==NHK_kwd || kernel==NHK_kseed
        || kernel==NHK_kreach || kernel==NHK_kcnt || kernel==NHK_ksum || kernel==NHK_hdface || kernel==NHK_hdini
        || kernel==NHK_hdapl || kernel==NHK_hdr0 || kernel==NHK_hdpart || kernel==NHK_hdsum || kernel==NHK_hdfin || kernel==NHK_hdupd
-       || kernel==NHK_hdpupd || kernel==NHK_hdend || kernel==NHK_brrow)
+       || kernel==NHK_hdpupd || kernel==NHK_hdend || kernel==NHK_brrow || kernel==NHK_tlo || kernel==NHK_tlw)
     return H.n;
     if(kernel==NHK_reduce || kernel==NHK_sred || kernel==NHK_tred || kernel==NHK_tst)
     return long(H.knox)*NHF_RED;
@@ -3280,7 +3318,8 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_srhsw || kernel==NHK_sfup || kernel==NHK_seta || kernel==NHK_scell || kernel==NHK_swet
        || kernel==NHK_tw1 || kernel==NHK_tom || kernel==NHK_tfl || kernel==NHK_tsub || kernel==NHK_tbcf || kernel==NHK_tbcc
        || kernel==NHK_tsold || kernel==NHK_brslope || kernel==NHK_brflt || kernel==NHK_brken || kernel==NHK_brband
-       || kernel==NHK_brdet || kernel==NHK_brflag || kernel==NHK_brvb || kernel==NHK_brlim)
+       || kernel==NHK_brdet || kernel==NHK_brflag || kernel==NHK_brvb || kernel==NHK_brlim
+       || kernel==NHK_tlf || kernel==NHK_tlc || kernel==NHK_tld)
     return long(H.ni)*H.nj;
     return long(H.ni)*H.nj*H.nk;
 }
@@ -3348,6 +3387,12 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_sqini: for(long g=g0;g<g1;++g) nhk_sqini(P,int(g),F,B,I); break; \
     case NHK_sfric: for(long g=g0;g<g1;++g) nhk_sfric(P,int(g),F,B,I); break; \
     case NHK_smlf: for(long g=g0;g<g1;++g) nhk_smlf(P,int(g),F,B,I); break; \
+    case NHK_tlf: for(long g=g0;g<g1;++g) nhk_tlf(P,int(g),F,B,I); break; \
+    case NHK_tlo: for(long g=g0;g<g1;++g) nhk_tlo(P,int(g),F,B,I); break; \
+    case NHK_tlc: for(long g=g0;g<g1;++g) nhk_tlc(P,int(g),F,B,I); break; \
+    case NHK_tld: for(long g=g0;g<g1;++g) nhk_tld(P,int(g),F,B,I); break; \
+    case NHK_tla: for(long g=g0;g<g1;++g) nhk_tla(P,int(g),F,B,I); break; \
+    case NHK_tlw: for(long g=g0;g<g1;++g) nhk_tlw(P,int(g),F,B,I); break; \
     case NHK_sbc: for(long g=g0;g<g1;++g) nhk_sbc(P,int(g),F,B,I); break; \
     case NHK_scopy: for(long g=g0;g<g1;++g) nhk_scopy(P,int(g),F,B,I); break; \
     case NHK_svel: for(long g=g0;g<g1;++g) nhk_svel(P,int(g),F,B,I); break; \

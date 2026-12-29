@@ -77,6 +77,13 @@ with the velocity of its lowest cell), with the horizontal velocity U of the fri
 neighbours the mean of the two cells, to rigid cells and walls no flux, to open cells outflow only. The weight
 of this velocity rises from 0 at theta_d to 1 at theta_d - 0.1 theta_0 (cv); the rest keeps the vertical velocity
 of 4. (the jam). A bed at rest has no divergence and keeps w = 0.
+
+Q 95 1 (with Q 88): transfer of the grains to the grid with their velocity gradient (validation 89). The mean of the
+grains of a cell and the interpolation back to them smooth the velocity a little at every sub-step, which acts as a
+viscosity that grows with the number of sub-steps. A layer on a 40 degree slope (5 mm cells, 5 cm thick) should
+accelerate at 1.57 m/s2 after the friction law; it did so at 0.78 m/s2, with a fifth of the sub-step at 0.21 m/s2, and
+came to a constant velocity. With the gradient it is 1.3 m/s2 for both sub-steps: a linear velocity
+profile passes through the transfer unchanged.
 --------------------------------------------------------------------*/
 
 void CPM::shear_alloc(lexer *p)
@@ -204,6 +211,82 @@ void CPM::shear_implicit(lexer *p, fdm *a, ghostcell *pgc, double dt)
 
         return Cl(ii,jj,kk);
     };
+
+    // 2b. Q 95: the velocity of a grain taken to the centre x_c of its cell with the velocity gradient C at the
+    //     grain, u + C (x_c - x_p) (the affine transfer of Jiang et al. 2015), so that the mean of the cell is that of
+    //     the centre. C: of the interpolation of 4., from the cell means at the start of the sub-step; none where a
+    //     cell of the stencil is not active. The horizontal velocity only: the vertical one has no momentum balance
+    //     on the grid, and with its gradient the packed bed heaved
+    if(p->Q95==1)
+    {
+        const int d3 = p->j_dir==1 ? 1 : 0;
+        
+        pgc->start4a(p,Uo,1);
+        
+        if(d3==1)
+        pgc->start4a(p,Vo,1);
+        
+        for(n=0;n<P.index;++n)
+        if(P.Flag[n]==ACTIVE && n<int(sh_hj.size()) && sh_hj[n]>=0.0 && sh_hj[n]<=1.5)
+        {
+            i = pci(p,n,P.X[n]);
+            j = pcj(p,n,P.Y[n]);
+            k = pck(p,n,P.Z[n]);
+            
+            if(Ts(i,j,k)<theta_bed || Cl(i,j,k)<0.5)
+            continue;
+            
+            const int ii = pfi(p,n,P.X[n]), jj = d3==1 ? pfj(p,n,P.Y[n]) : 0, kk = pfk(p,n,P.Z[n]);
+            const double hx = p->DXP[ii+marge], hy = d3==1 ? p->DYP[jj+marge] : 1.0, hz = p->DZP[kk+marge];
+            const double wa = (p->XP[ii+1+marge]-P.X[n])/hx;
+            const double wb = d3==1 ? (p->YP[jj+1+marge]-P.Y[n])/hy : 1.0;
+            const double wc = (p->ZP[kk+1+marge]-P.Z[n])/hz;
+            const double dx = p->XP[i+marge]-P.X[n], dy = d3==1 ? p->YP[j+marge]-P.Y[n] : 0.0, dz = p->ZP[k+marge]-P.Z[n];
+            
+            double du=0.0, dv=0.0;
+            bool full = true;
+            
+            for(int a1=0;a1<2 && full;++a1)
+            for(int b1=0;b1<1+d3 && full;++b1)
+            for(int c1=0;c1<2;++c1)
+            {
+                const int i1=ii+a1, j1=jj+b1, k1=kk+c1;
+                
+                if(cls(i1,j1,k1)<0.5)
+                {
+                    full = false;
+                    break;
+                }
+                
+                const double fx = a1==0 ? wa : 1.0-wa, fy = b1==0 ? wb : 1.0-wb, fz = c1==0 ? wc : 1.0-wc;
+                
+                // C (x_c - x_p): the gradient of the weight of the cell along x_c - x_p
+                double g = (a1==0 ? -dx : dx)/hx*fy*fz + fx*fy*(c1==0 ? -dz : dz)/hz;
+                
+                if(d3==1)
+                g += fx*(b1==0 ? -dy : dy)/hy*fz;
+                
+                du += g*Uo(i1,j1,k1);
+                
+                if(d3==1)
+                dv += g*Vo(i1,j1,k1);
+            }
+            
+            if(!full)
+            continue;
+            
+            const double w = P.ParcelFactor*Vp*P.Wt[n]/(Wf(i,j,k) + Wj(i,j,k));
+            
+            Ug(i,j,k) += w*du;
+            Vg(i,j,k) += w*dv;
+        }
+        
+        if(zsplit==1)
+        {
+        pgc->start4a(p,Ug,1);
+        pgc->start4a(p,Vg,1);
+        }
+    }
 
     // 3a. the viscosity from the shear rate of the velocity at the start of the sub-step (lagged: with the shear
     //     rate of U* the acceleration of one sub-step alone would set the viscosity, and a slope below yield would

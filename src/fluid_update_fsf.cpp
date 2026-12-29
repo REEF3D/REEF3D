@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"heaviside.h"
 #include"cfd_device.h"
+#include"cfd_ghost_device.h"
 #include<cmath>
 #include<vector>
 
@@ -57,11 +58,17 @@ void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &
     // the cells of BASELOOP, by columns; the width of the interface only in the cells near it
     const cfd_rows R(p,3);
     double vol1=0.0, vol2=0.0;
+
+    // the columns i0 .. i1-1 in i, their volumes added to v1, v2
+    auto part = [&](int i0, int i1, double &v1, double &v2)
+    {
     std::vector<double> step(size_t(R.nk)), band(size_t(R.nk));
     std::vector<int> nearby(size_t(R.nk));
 
-    R.columns([&](int ic, int jc, long q)
+    for(int ic=i0; ic<i1; ++ic)
+    for(int jc=0; jc<R.nj; ++jc)
     {
+        const long q = R.q0 + ic*R.si + jc*R.sj;
         const int *fl = p->flag4 + q;
         const int *sf = p->flagsf4 + q;
         const double *por = a->porosity.V + q;
@@ -121,11 +128,32 @@ void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &
 
         // a part that is 0 adds nothing
         if(H>0.0)
-        vol1 += dxn*dyn*dzn[kc]*H*por[kc];
+        v1 += dxn*dyn*dzn[kc]*H*por[kc];
         if(H<1.0)
-        vol2 += dxn*dyn*dzn[kc]*(1.0-H)*por[kc];
+        v2 += dxn*dyn*dzn[kc]*(1.0-H)*por[kc];
         }
-    });
+    }
+    };
+
+    // in threads (N 60 on one rank): the volumes by slices in i, so that they do not depend on the threads
+    if(host_par_on() && long(R.ni)*R.nj*R.nk>=131072)
+    {
+        std::vector<double> v1(size_t(R.ni),0.0), v2(size_t(R.ni),0.0);
+
+        host_par(R.ni,[&](int i0, int i1)
+        {
+            for(int ic=i0; ic<i1; ++ic)
+            part(ic,ic+1,v1[size_t(ic)],v2[size_t(ic)]);
+        });
+
+        for(int ic=0; ic<R.ni; ++ic)
+        {
+        vol1 += v1[size_t(ic)];
+        vol2 += v2[size_t(ic)];
+        }
+    }
+    else
+    part(0,R.ni,vol1,vol2);
 
     p->volume1 = vol1;
     p->volume2 = vol2;
@@ -145,8 +173,8 @@ void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &
     
     const double t2 = tm ? cfd_device_clock::now() : 0.0;
     
-    pgc->start4(p,a->ro,gcval_ro);
-	pgc->start4(p,a->visc,gcval_visc);
+    cfd_host_start4(p,pgc,a->ro,gcval_ro);
+    cfd_host_start4(p,pgc,a->visc,gcval_visc);
 
     if(tm)
     {

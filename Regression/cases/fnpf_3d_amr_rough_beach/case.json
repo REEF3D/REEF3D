@@ -1,0 +1,19 @@
+{
+ "description": "FNPF: regular waves on a beach with random bumps of 3 cm, a static patch over part of the width, no breaking model. The reference of the run on 4 ranks.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 240,
+ "tags": [
+  "3d",
+  "fnpf",
+  "amr",
+  "wetdry"
+ ],
+ "covers": [
+  "fnpf_amr::rcub_blocks: the restriction at a cut between patches"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "geo.dat"
+ ]
+}

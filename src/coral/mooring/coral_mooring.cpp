@@ -335,7 +335,11 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
             if(p.Cl_bed > 0.0)
                 F += near_bed(L, o + node, x, q, vrn, fs*ll, shed);
             if(viv && side == 0.0)
+            {
                 F += shed*(p.viv_coupled ? viv_coupled(L, o + node, vx, q, vrn, fs*ll, upd) : viv_lift(L, o + node, vx, q, vrn, fs*ll, upd));
+                if(p.viv_coupled)
+                    vc_->mc[o+node] *= shed;
+            }
         }
         // seabed: penalty and damping normal to it, friction (seabed_friction); a surface or the fluid's bed:
         // along its normal n, the penetration (zb - z) n_z, the friction in its tangent plane
@@ -431,6 +435,8 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
         Vec3 q = R(i+1) - R(i-1);
         const double qn = q.norm();
         q = qn > 0.0 ? Vec3(q/qn) : Vec3::UnitZ();
+        if(viv && p.viv_coupled)
+            vc_->mc[o+i] = 0.0;
         Vec3 F = T_[i] - T_[i-1] + external(i, R(i), V(i), q, l_, 0.0, an, at) - extra*mi*V(i);
         if(bend)
             F += L.B[i];
@@ -444,6 +450,12 @@ void mooring_system::line_accel(const line_t &L, const state &s, double t, std::
         const double be = at - an;
         const double fq = F.dot(q);
         a[o+i] = (F - (be/(al + be))*fq*q)/al;
+        // the added mass of the vibration, across the flow and the line (me normal to q)
+        if(viv && p.viv_coupled && vc_->mc[o+i] != 0.0)
+        {
+            const Vec3 &e = vc_->me[o+i];
+            a[o+i] -= (vc_->mc[o+i]/(al + vc_->mc[o+i])*a[o+i].dot(e))*e;
+        }
         if(viv && upd)
             vc_->acc[o+i] = a[o+i];
     }

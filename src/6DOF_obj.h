@@ -58,6 +58,7 @@ class fdm_fnpf;
 class ghostcell;
 class reinidisc;
 class coral_sixdof_mooring;
+class coral_fluid_sampler;
 class net_interface;
 class coral_membranes;
 class sixdof_motionext;
@@ -196,10 +197,12 @@ public:
     double amr_ramp_draft(lexer *p) {return ramp_draft(p);}
 
     // ship waves with the STL hull (X 411 2, 6DOF_obj_ray2D.cpp): the draft as the volume of the hull on the cells, on
-    // the grid of the lexer (level 0 and the patches of sflow_amr)
+    // the grid of the lexer (level 0 and the patches of sflow_amr); threads: 0 one after the other, else on so many threads
+    // (the windows of SFLOW on a device)
     static bool volume_draft(lexer*);
-    void hull_volume(lexer*, double wl, int a0, int a1, int b0, int b1, int num, const int *list, slice &d);
+    void hull_volume(lexer*, double wl, int a0, int a1, int b0, int b1, int num, const int *list, slice &d, int threads=0);
     double volume_sign = 0.0;
+    std::vector<double> vbuf;
 
     // the hull triangles (X 185) are sized for the horizontal spacing times amr_hfac: the finest
     // level of a refinement zone around the body (set before the initialisation)
@@ -214,6 +217,9 @@ protected:
     void maxvel(lexer*, ghostcell*);
     
     void ini_mooring(lexer*, ghostcell*);
+public:
+    void lines_in_water(std::shared_ptr<coral_fluid_sampler> w) {pwater = std::move(w);}
+protected:
     void mooringForces(lexer*,  ghostcell*, double);
     void update_forces(lexer*);
     
@@ -385,6 +391,7 @@ protected:
     // Mooring
 	vector<double> X311_xen, X311_yen, X311_zen;
 	vector<coral_sixdof_mooring*> pmooring;
+    std::shared_ptr<coral_fluid_sampler> pwater;   // the water at points, for the dynamic mooring lines (X 310 3)
 	vector<double> Xme, Yme, Zme, Kme, Mme, Nme;    
     
     // Net Forces

@@ -604,14 +604,22 @@ void sflow_device::gen_waves(double t,double ramp)
 }
 
 //  X 10 3: the level of the ship pressure of the step in a window of cells (sflow_f::device_ship)
-void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vector<double> &v)
+void sflow_device::set_ship(lexer *p,int i0,int i1,int j0,int j1,const std::vector<double> &v,const std::vector<double> &vn)
 {
     const double rg=p->W1*fabs(p->W22);
     long k=0;
 
     for(int i=i0;i<i1;++i)
     for(int j=j0;j<j1;++j)
-    set(SIA_SPS,(long)(i+3)*nj + j+3,-v[k++]/rg);
+    {
+        const long q=(long)(i+3)*nj + j+3;
+        set(SIA_SPS,q,-v[k]/rg);
+
+        if(shn_on)
+        set(SIA_SPN,q,-vn[k]/rg);
+
+        ++k;
+    }
 }
 
 void sflow_device::set_ship_end()
@@ -667,6 +675,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.xps=(!si && p->X10==3 && p->X402>=1) ? 1 : 0;
     P.rig=(!si && p->X10==3 && p->X402>=2) ? 1 : 0;
     hull=(p->X10==3 && p->X402>=2 && !nh) ? 1 : 0;
+    shn_on=(p->X10==3 && si);
     xdf=!si && p->A212!=0;
     P.xfd=xdf ? 1 : 0;
     idiff=si && p->A212!=0;
@@ -924,6 +933,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SIA_LID) n=w;
             if(a==SIA_HK || a==SIA_HS) n=hull!=0 ? N*w : w;
+            if(a==SIA_SPN) n=shn_on ? N*w : w;
             if(a==SIA_SEX) n=28L*ny*w;
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;
@@ -1531,6 +1541,13 @@ void sflow_device::stage(int in,int out,double a)
     //  X 402 2/3: the cross flow below the hulls, then their position on the water for the next stage (on the host)
     if(hull_stage)
     {
+        if(xmid && hstg==0)
+        {
+            be->flush();
+            xmid();
+            xmid=nullptr;
+        }
+
         wait();
         hull_stage(hstg,out,a,hstg==rk-1);
     }
@@ -1567,8 +1584,9 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
 {
     step_begin(p);
 
-    //  (X 402 2/3, friction: the ships move once all stages have had their pressure and velocity)
-    if(!hull_stage)
+    //  (X 402 2/3, friction: the ships move once all stages have had their pressure and velocity, or in the first stage, and the
+    //  stages take them where they were: hull_ahead)
+    if(!hull_stage || hull_ahead)
     xmid=mid;
 
     for(int s=0;s<rk;++s)
@@ -1576,7 +1594,7 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
 
     step_finish();
 
-    if(hull_stage)
+    if(hull_stage && !hull_ahead)
     xmid=mid;
 
     if(xmid)

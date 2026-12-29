@@ -641,6 +641,7 @@ void dem_f::ini(lexer *p, ghostcell *pgc)
     {
         B.cpl.vprev = B.v;
         B.cpl.wprev = B.w;
+        B.cpl.xpor = B.x;
     }
 
     // NHFLOW, all particles resolved (E 11 2): the forcing band is 1.5 cells wide on both sides of the surface, and
@@ -740,8 +741,8 @@ void dem_f::ini_nhflow(lexer *p, ghostcell *pgc)
         <<", fluid-side drag "<<(fimplicit ? "point-implicit" : "explicit")
         <<", porosity "<<(pormode==0 ? "off" : pormode==1 ? "moving particles" : "moving and fixed particles")
         <<", fixed particles "<<(fixeddrag ? "with" : "without")<<" drag"<<endl;
-    if(p->mpirank==0 && pormode>0 && p->B265==0)
-    cout<<"DEM: note, E 28 with B 265 0: the NHFLOW VRANS inertia factor makes long waves in the particle layer too fast (see docs/DEM.md)"<<endl;
+    if(p->mpirank==0 && pormode>0 && p->B200==1 && p->B265==0)
+    cout<<"DEM: note, E 28 with B 265 0: the NHFLOW VRANS inertia factor makes long waves in the particle layer too fast"<<endl;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1963,6 +1964,7 @@ void dem_f::run_step(lexer *p, ghostcell *pgc, const dem_core::wallfunc &wf)
     }
 
     sync(p,pgc);
+    porosity_place(p);
     deactivate(p);
 
     // new owners and ghosts for the fluid coupling of the next momentum step
@@ -1995,6 +1997,7 @@ void dem_f::ckpt_pack_full(vector<double> &v, const dem_body &B, const vector<in
     for(int k : dest)
     w.d(k);
     w.d(B.loaded?1:0);
+    w.v(B.cpl.xpor);
 }
 
 void dem_f::ckpt_unpack_full(dem_reader &r, dem_body &B, vector<int> &dest)
@@ -2008,6 +2011,7 @@ void dem_f::ckpt_unpack_full(dem_reader &r, dem_body &B, vector<int> &dest)
     k = r.i();
     if(ckpt_version>=2)
     B.loaded = r.i()==1;
+    B.cpl.xpor = ckpt_version>=4 ? r.v() : B.x;
 }
 
 void dem_f::ckpt_state(lexer *p, vector<double> &g, vector<double> &rk)
@@ -2019,7 +2023,7 @@ void dem_f::ckpt_state(lexer *p, vector<double> &g, vector<double> &rk)
         return;
     }
 
-    g.push_back(hulls.empty() ? 2.0 : 3.0);   // version (ckpt_version)
+    g.push_back(4.0);   // version (ckpt_version)
     for(double x : {printtime,double(printcount),dt_old,double(porinit),rkwarn?1.0:0.0,double(nsub),double(maxiter_used)})
     g.push_back(x);
     // floating bodies: velocities and contact loads of the last step
@@ -2046,7 +2050,7 @@ bool dem_f::ckpt_restore(lexer *p, const vector<double> &g, const vector<vector<
     // a checkpoint before the first step: the run starts from dem.txt
     if(g[0]==0.0)
     return true;
-    if((g[0]!=1.0 && g[0]!=2.0 && g[0]!=3.0) || g.size()<8 || ranks.empty())
+    if((g[0]!=1.0 && g[0]!=2.0 && g[0]!=3.0 && g[0]!=4.0) || g.size()<8 || ranks.empty())
     return false;
 
     ckpt_version = int(g[0]);
