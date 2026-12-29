@@ -33,6 +33,7 @@ class sixdof_fluid_fnpf : public sixdof_fluid
 public:
     sixdof_fluid_fnpf(lexer *pp, fdm_fnpf *cc, ghostcell *gc) : p(pp), c(cc), pgc(gc) {}
     void velocity(int, const double*, double*) override;
+    bool depth(int, const double*, double*, int*) override;
 private:
     lexer *p;
     fdm_fnpf *c;

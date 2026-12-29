@@ -32,6 +32,8 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
+#include"reef3d_mpmd.h"
+#include<mpi.h>
 #include<sys/stat.h>
 #include"ckpt_pack.h"
 
@@ -151,6 +153,23 @@ void sixdof_fluid_fnpf::velocity(int n, const double *xyz, double *uvw)
     
     for(int q=0; q<3*n; ++q)
     uvw[q] = pgc->globalsum(uvw[q]);
+}
+
+bool sixdof_fluid_fnpf::depth(int n, const double *xy, double *h, int *in)
+{
+    // as velocity: the rank that owns the point interpolates, the others contribute 0
+    for(int q=0; q<n; ++q)
+    {
+        const double x = xy[2*q], y = xy[2*q+1];
+        
+        in[q] = (x>=p->originx && x<p->endx) && (p->j_dir==0 || (y>=p->originy && y<p->endy));
+        h[q] = in[q]!=0 ? p->ccslipol4(c->depth,x,y) : 0.0;
+    }
+    
+    MPI_Allreduce(MPI_IN_PLACE,h,n,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+    MPI_Allreduce(MPI_IN_PLACE,in,n,MPI_INT,MPI_SUM,reef3d_comm());
+    
+    return true;
 }
 
 void sixdof_obj_fnpf::solve_eqmotion_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter, bool finalize)

@@ -1,0 +1,17 @@
+{
+ "base": "fnpf_3d_ship_box_hybrid",
+ "files": [
+  "ship.dat"
+ ],
+ "control_set": {
+  "S 61": [
+   "1.0 2.0 0.0 3.0 0.0 0.5",
+   "2.0 4.6 0.0 3.0 0.5 0.0"
+  ]
+ },
+ "description": "fnpf_3d_ship_box_hybrid over a shoal (h/T 7 to 5 under the ship) with the MMG derivatives and added masses over the water depth: in mmg_fluid 2 the Munk moment taken out of N'v follows the depth with the added masses.",
+ "covers": [
+  "sixdof_fluid_fnpf::depth",
+  "ship::depth_set with mmg_fluid 2"
+ ]
+}

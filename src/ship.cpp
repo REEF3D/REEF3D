@@ -31,6 +31,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"increment.h"
 #include"output_folder.h"
+#include<algorithm>
 #include<iostream>
 #include<sstream>
 #include<cstdio>
@@ -67,7 +68,8 @@ ship::ship(lexer *p, int number) : id(number), initialized(false),
                                    alphaR(0.0), UR(0.0), FN(0.0), XR(0.0), YR(0.0), NR(0.0), KR(0.0),
                                    mmg(false), mmg_am(false), pwake_mmg(false), mmg_draft_in(false), mmg_fluid(1),
                                    mmg_mx(0.0), mmg_my(0.0), mmg_Jz(0.0), mmg_d(0.0), xm(0.0), Umin(0.0), rho_am(1000.0), hyb_dm(-1.0), hyb_surge(0),
-                                   wC1(0.0), wC2p(1.0), wC2n(1.0), wxP(0.0), XH(0.0), YH(0.0), NH(0.0), NM(0.0), appr(false), appr_done(false), appr_U(0.0), appr_tr(0.0), appr_tf(0.0), Xc(0.0), Yc(0.0), Nc(0.0),
+                                   wC1(0.0), wC2p(1.0), wC2n(1.0), wxP(0.0),
+                                   hTm(0.0), hTmin(0.0), depth_uniform(false), depth_warned(false), XH(0.0), YH(0.0), NH(0.0), NM(0.0), appr(false), appr_done(false), appr_U(0.0), appr_tr(0.0), appr_tf(0.0), Xc(0.0), Yc(0.0), Nc(0.0),
                                    ub(0.0), vb(0.0), wb(0.0), pb(0.0), qb(0.0), rb_(0.0),
                                    Re(0.0), CF(0.0), XF(0.0), Ycf(0.0), Ncf(0.0), Kroll(0.0)
 {
@@ -96,6 +98,7 @@ ship::ship(lexer *p, int number) : id(number), initialized(false),
     friction = 0;
     
     read(p);
+    depth_table(p);
     
     // NHFLOW X 38 1: the hull loads already contain a local skin friction
     if(friction==1 && p->X38==1)
@@ -323,6 +326,18 @@ void ship::read(lexer *p)
             mmg_am = true;
         }
         
+        else if(key=="mmg_hull_depth" || key=="mmg_added_mass_depth")
+        {
+            // {h/T, values}; a line that is too short is caught in depth_table
+            vector<double> row;
+            double val;
+            
+            while(ls>>val)
+            row.push_back(val);
+            
+            (key=="mmg_hull_depth" ? hull_rows : am_rows).push_back(row);
+        }
+        
         else if(key=="mmg_fluid")
         ls>>mmg_fluid;
         
@@ -349,7 +364,148 @@ void ship::read(lexer *p)
     }
 }
 
-void ship::ini(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &g)
+// MMG coefficients over the water depth: checks and sorts the rows, mmg_hull and mmg_added_mass become
+// the row of deep water
+void ship::depth_table(lexer *p)
+{
+    for(int t=0; t<2; ++t)
+    {
+        vector<vector<double> > &rows = t==0 ? hull_rows : am_rows;
+        vector<double> &hT = t==0 ? hull_hT : am_hT;
+        const char *key = t==0 ? "mmg_hull_depth" : "mmg_added_mass_depth";
+        const size_t nv = t==0 ? 17 : 3;
+        
+        if(rows.empty())
+        continue;
+        
+        if(t==0 ? mmg : mmg_am)
+        {
+            vector<double> deep(1,ship_models::deep_row);
+            
+            if(t==0)
+            deep.insert(deep.end(),mmgc,mmgc+17);
+            else
+            deep.insert(deep.end(),{mmg_mx,mmg_my,mmg_Jz});
+            
+            rows.push_back(deep);
+        }
+        
+        std::sort(rows.begin(),rows.end());
+        
+        bool ok = true;
+        
+        for(size_t q=0; q<rows.size(); ++q)
+        ok = ok && rows[q].size()==nv+1 && rows[q][0]>1.0 && (q==0 || rows[q][0]>rows[q-1][0]);
+        
+        if(!ok)
+        {
+            if(p->mpirank==0)
+            cout<<endl<<"ship.dat: "<<key<<" needs h/T and "<<nv<<" values on each line, h/T > 1, each depth once"<<endl<<endl;
+            
+            exit(1);
+        }
+        
+        for(size_t q=0; q<rows.size(); ++q)
+        hT.push_back(rows[q][0]);
+        
+        (t==0 ? mmg : mmg_am) = true;
+    }
+}
+
+// MMG coefficients of the water depth under the ship: the mean over points along the hull, each with the
+// coefficients of its own depth. All ranks call it (from add_load).
+void ship::depth_set(lexer *p, const sixdof_rigidbody &b, sixdof_fluid *fluid)
+{
+    const int n = 21;
+    double xy[2*n], h[n];
+    int in[n];
+    
+    for(int q=0; q<n; ++q)
+    {
+        const Eigen::Vector3d x = b.c + b.R*Eigen::Vector3d(xa + (xf - xa)*(double(q) + 0.5)/double(n),0.0,zw);
+        
+        xy[2*q] = x(0);
+        xy[2*q+1] = x(1);
+    }
+    
+    if(depth_uniform || fluid==nullptr || !fluid->depth(n,xy,h,in))
+    {
+        depth_uniform = true;
+        
+        for(int q=0; q<n; ++q)
+        {
+            h[q] = p->F60 - p->global_zmin;
+            in[q] = 1;
+        }
+    }
+    
+    double hs[17], as[3], hTs=0.0, hTl=ship_models::deep_row;
+    int m=0;
+    
+    for(double &v : hs) v = 0.0;
+    for(double &v : as) v = 0.0;
+    
+    for(int q=0; q<n; ++q)
+    if(in[q]!=0)
+    {
+        const double r = h[q]/mmg_d;
+        size_t k;
+        double s;
+        
+        hTs += r;
+        hTl = MIN(hTl,r);
+        ++m;
+        
+        if(!hull_rows.empty())
+        {
+            ship_models::depth_row(hull_hT,r,k,s);
+            const vector<double> &c0 = hull_rows[k], &c1 = hull_rows[s>0.0 ? k+1 : k];
+            
+            for(int c=0; c<17; ++c)
+            hs[c] += c0[c+1] + s*(c1[c+1] - c0[c+1]);
+        }
+        
+        if(!am_rows.empty())
+        {
+            ship_models::depth_row(am_hT,r,k,s);
+            const vector<double> &c0 = am_rows[k], &c1 = am_rows[s>0.0 ? k+1 : k];
+            
+            for(int c=0; c<3; ++c)
+            as[c] += c0[c+1] + s*(c1[c+1] - c0[c+1]);
+        }
+    }
+    
+    // the whole hull outside the domain: the last coefficients stay
+    if(m==0)
+    return;
+    
+    hTm = hTs/double(m);
+    hTmin = hTl;
+    
+    if(!hull_rows.empty())
+    for(int c=0; c<17; ++c)
+    mmgc[c] = hs[c]/double(m);
+    
+    if(!am_rows.empty())
+    {
+        mmg_mx = as[0]/double(m);
+        mmg_my = as[1]/double(m);
+        mmg_Jz = as[2]/double(m);
+    }
+    
+    const double low = MAX(hull_hT.empty() ? 0.0 : hull_hT.front(), am_hT.empty() ? 0.0 : am_hT.front());
+    
+    if(hTmin<low && !depth_warned)
+    {
+        depth_warned = true;
+        
+        if(p->mpirank==0)
+        cout<<"ship "<<id<<": h/T = "<<hTmin<<" under the hull is below the shallowest row of the depth table (h/T = "<<low
+            <<"), the coefficients of that row are used"<<endl;
+    }
+}
+
+void ship::ini(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &g, sixdof_fluid *fluid)
 {
     // still water level in the body frame of the initial position (level hull; a restart from a
     // checkpoint keeps that of the run's start)
@@ -388,6 +544,11 @@ void ship::ini(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &g)
     
     rho_am = p->W1;
     
+    const bool over_depth = !hull_rows.empty() || !am_rows.empty();
+    
+    if(over_depth)
+    depth_set(p,b,fluid);
+    
     // velocity limit in the denominators of the MMG polynomials
     Umin = 0.01*sqrt(9.81*(lpp>0.0 ? lpp : 1.0));
     
@@ -421,6 +582,14 @@ void ship::ini(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &g)
         cout<<"ship "<<id<<": MMG hull "<<mmg<<", added mass "<<mmg_am<<", L = "<<lpp<<" m, d = "<<mmg_d
             <<" m, midship at x = "<<xm<<" m from the CoG, fluid loads in surge/sway/yaw "
             <<(mmg_fluid==1 ? "on" : (mmg_fluid==2 ? "on, hybrid (ideal-fluid loads from the solver, Munk moment out of N'v)" : "off"))<<endl;
+        
+        if(over_depth)
+        cout<<"ship "<<id<<": MMG coefficients over the water depth: "<<hull_rows.size()<<" rows of the hull, "<<am_rows.size()
+            <<" of the added mass; h/T = "<<hTm<<" at the start"
+            <<(depth_uniform ? ", one depth for the whole run (still water level above the bottom of the grid)" : "")<<endl;
+        
+        if(over_depth && mmg_fluid==2 && hyb_dm>=0.0)
+        cout<<"ship "<<id<<": hybrid_munk is one value for the whole run, it does not follow the water depth"<<endl;
         
         if(mmg_fluid==2 && mmg && !mmg_am)
         cout<<"ship "<<id<<": mmg_fluid 2 without mmg_added_mass: the Munk moment stays in N'v and is counted twice"<<endl;
@@ -583,7 +752,11 @@ double ship::propeller_inflow(const sixdof_rigidbody &b, sixdof_fluid *fluid, co
 void ship::add_load(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &g, sixdof_fluid *fluid, double *F)
 {
     if(!initialized)
-    ini(p,b,g);
+    ini(p,b,g,fluid);
+    
+    // MMG coefficients of the water depth under the ship at this stage (added_mass uses them as well)
+    if(!hull_rows.empty() || !am_rows.empty())
+    depth_set(p,b,fluid);
     
     // velocity of the CoG and angular velocity in the ship frame
     Eigen::Matrix<double,6,1> u6;
@@ -826,6 +999,9 @@ void ship::print(lexer *p)
         if(mmg && mmg_fluid==2)
         out<<" \t N_Munk [Nm] (taken out)";
         
+        if(!hull_rows.empty() || !am_rows.empty())
+        out<<" \t h/T (mean) \t h/T (min) \t Y'v \t N'v \t N'r \t m'x \t m'y \t J'z";
+        
         out<<endl;
         }
     }
@@ -839,6 +1015,9 @@ void ship::print(lexer *p)
     
     if(mmg && mmg_fluid==2)
     out<<" \t "<<NM;
+    
+    if(!hull_rows.empty() || !am_rows.empty())
+    out<<" \t "<<hTm<<" \t "<<hTmin<<" \t "<<mmgc[5]<<" \t "<<mmgc[11]<<" \t "<<mmgc[12]<<" \t "<<mmg_mx<<" \t "<<mmg_my<<" \t "<<mmg_Jz;
     
     out<<endl;
 }

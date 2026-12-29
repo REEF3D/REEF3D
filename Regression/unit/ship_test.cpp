@@ -289,6 +289,38 @@ int main()
         check(std::isfinite(X) && std::isfinite(Y) && std::isfinite(N), "finite at U = 0");
     }
     
+    std::cout<<"MMG coefficients over the water depth"<<std::endl;
+    {
+        // rows at h/T 1.2, 1.5, 3 and deep water; y = a + b T/(h-T) is reproduced between the rows
+        const std::vector<double> hT = {1.2,1.5,3.0,ship_models::deep_row};
+        const double a=0.2, b=0.07;
+        std::vector<double> y;
+        for(double r : hT) y.push_back(a + b/(r-1.0));
+        auto value = [&](double r)
+        {
+            std::size_t q; double w;
+            ship_models::depth_row(hT,r,q,w);
+            return w>0.0 ? y[q] + w*(y[q+1]-y[q]) : y[q];
+        };
+        double e=0.0;
+        for(double r=1.2; r<40.0; r*=1.03) e = std::max(e,fabs(value(r) - (a + b/(r-1.0))));
+        snprintf(s,300,"linear in T/(h-T) between the rows: largest error %.1e",e);
+        check(e<1e-14, s);
+        check(value(1.2)==y[0] && value(1.5)==y[1] && value(3.0)==y[2], "at the depth of a row: the row");
+        check(value(1.05)==y[0] && value(0.4)==y[0] && value(-2.0)==y[0], "shallower than the first row, aground, dry land: the first row");
+        check(fabs(value(1.0e6)-a)<1e-6 && value(2.0e30)==y[3], "very deep: the row of deep water");
+        std::size_t q; double w;
+        ship_models::depth_row({1.2,1.5},4.0,q,w);
+        check(q==1 && w==0.0, "deeper than the last row: the last row");
+        ship_models::depth_row({1.3},2.0,q,w);
+        check(q==0 && w==0.0, "one row: that row at every depth");
+        // the measured drift derivatives of the KVLCC2 (INSEAN, SIMMAN 2008) at h/T 1.5 from their neighbours 1.2 and 3.0
+        ship_models::depth_row({1.2,3.0},1.5,q,w);
+        const double Yv = 0.0423 + w*(0.0111-0.0423), Nv = 0.0160 + w*(0.0066-0.0160);
+        snprintf(s,300,"KVLCC2 h/T 1.5 from 1.2 and 3.0: Y'v %.4f (test 0.0237), N'v %.4f (test 0.0108), within 10 %%",Yv,Nv);
+        check(fabs(Yv/0.0237-1.0)<0.10 && fabs(Nv/0.0108-1.0)<0.10, s);
+    }
+    
     std::cout<<"MMG wake"<<std::endl;
     {
         check(fabs(ship_models::mmg_wake(0.40,2.0,1.6,1.1,0.0)-0.40)<1e-15, "beta_P = 0: wP = wP0");

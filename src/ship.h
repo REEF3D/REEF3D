@@ -93,6 +93,19 @@ using namespace std;
 //   mmg_hull       R0 Xvv Xvr Xrr Xvvvv Yv Yr Yvvv Yvvr Yvrr Yrrr Nv Nr Nvvv Nvvr Nvrr Nrrr
 //                               hull hydrodynamic derivatives about midship
 //   mmg_added_mass mx my Jz     added masses (about midship); solved implicitly by the coupling
+//   mmg_hull_depth hT R0 ... Nrrr           the 17 derivatives of mmg_hull at the water depth h/T = hT, one
+//   mmg_added_mass_depth hT mx my Jz        line per depth in any order: the coefficients follow the depth
+//                               under the ship. h is the still water depth of the solver (still water
+//                               level minus bed; NHFLOW, FNPF) at 21 points along the hull, T the
+//                               mmg_draft; each point has its coefficients, linear in T/(h-T) between
+//                               the rows, those of the ship are their mean. mmg_hull and
+//                               mmg_added_mass, when also given, are the values in deep water.
+//                               Outside the rows: the nearest row. CFD: one depth, the still water
+//                               level above the bottom of the grid. The two tables may have different
+//                               depths. Not over the depth: the wake, thrust deduction and rudder
+//                               factors, and hybrid_munk. Not in the depth: tide and surge. The force
+//                               of the change of the added mass itself (1/2 dmx/dx u^2 in surge) is
+//                               left out, as in the coefficients of tests over a flat bed
 //   mmg_fluid      0|1|2        0: the hydrodynamic loads of the solver in surge, sway and yaw
 //                               (inertial X, Y, N) are replaced by the MMG model; 1: both are
 //                               added (default); 2: hybrid with a potential-flow solver (FNPF):
@@ -132,10 +145,12 @@ public:
 private:
     
     void read(lexer*);
-    void ini(lexer*, const sixdof_rigidbody&, const sixdof_geometry&);
+    void ini(lexer*, const sixdof_rigidbody&, const sixdof_geometry&, sixdof_fluid*);
     double cell_size_at(lexer*, const Eigen::Vector3d&) const;
     void steering(lexer*, double, double);
     double propeller_inflow(const sixdof_rigidbody&, sixdof_fluid*, const Eigen::Vector3d&, const Eigen::Vector3d&);
+    void depth_table(lexer*);
+    void depth_set(lexer*, const sixdof_rigidbody&, sixdof_fluid*);
     
     const int id;
     bool initialized;
@@ -174,6 +189,12 @@ private:
     double hyb_dm;   // hybrid_munk: A22 - A11 of the Munk moment taken out (< 0: my - mx)
     int hyb_surge;   // hybrid_surge: the MMG surge velocity term added in mmg_fluid 2
     double wC1, wC2p, wC2n, wxP;
+    
+    // MMG coefficients over the water depth: rows {h/T, values}, ascending in h/T
+    vector<vector<double> > hull_rows, am_rows;
+    vector<double> hull_hT, am_hT;
+    double hTm, hTmin;      // h/T under the ship: mean and smallest value
+    bool depth_uniform, depth_warned;
     double XH, YH, NH, NM;
     bool appr, appr_done;
     double appr_U, appr_tr, appr_tf, Xc, Yc, Nc;

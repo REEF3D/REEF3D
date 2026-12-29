@@ -24,6 +24,8 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"reef3d_mpmd.h"
+#include<mpi.h>
 
 void sixdof_fluid_nhflow::velocity(int n, const double *xyz, double *uvw)
 {
@@ -49,6 +51,25 @@ void sixdof_fluid_nhflow::velocity(int n, const double *xyz, double *uvw)
     
     for(int q=0; q<3*n; ++q)
     uvw[q] = pgc->globalsum(uvw[q]);
+}
+
+bool sixdof_fluid_nhflow::depth(int n, const double *xy, double *h, int *in)
+{
+    // as velocity: the rank that owns the point interpolates, the others contribute 0
+    for(int q=0; q<n; ++q)
+    {
+        const double x = xy[2*q], y = xy[2*q+1];
+        int ci,cj;
+        
+        in[q] = (p->geo_curv==1) ? p->geo_cell(x,y,ci,cj)
+              : (x>=p->originx && x<p->endx) && (p->j_dir==0 || (y>=p->originy && y<p->endy));
+        h[q] = in[q]!=0 ? p->ccslipol4(d->depth,x,y) : 0.0;
+    }
+    
+    MPI_Allreduce(MPI_IN_PLACE,h,n,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+    MPI_Allreduce(MPI_IN_PLACE,in,n,MPI_INT,MPI_SUM,reef3d_comm());
+    
+    return true;
 }
 
 void sixdof_obj_nhflow::actuator_source(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, int comp, double *F, bool patch)

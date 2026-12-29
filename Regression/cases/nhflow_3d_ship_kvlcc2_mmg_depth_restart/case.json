@@ -1,0 +1,30 @@
+{
+ "base": "nhflow_3d_ship_kvlcc2_mmg_depth",
+ "steps": 120,
+ "same_as": "nhflow_3d_ship_kvlcc2_mmg_depth",
+ "chain": [
+  {
+   "case": "nhflow_3d_ship_kvlcc2_mmg_depth",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "60"
+ },
+ "description": "the restart of nhflow_3d_ship_kvlcc2_mmg_depth from its checkpoint at step 60 (I 45 60), the ship over the slope: the coefficients are those of the depth at the restart (nothing of them is in the checkpoint); the final state bitwise that of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "ship",
+  "mmg",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "ship::depth_set after ship::ckpt_restore"
+ ]
+}

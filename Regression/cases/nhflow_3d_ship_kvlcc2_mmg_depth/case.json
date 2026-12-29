@@ -1,0 +1,30 @@
+{
+ "base": "nhflow_3d_ship_kvlcc2_mmg",
+ "files": [
+  "ship.dat"
+ ],
+ "steps": 120,
+ "control_set": {
+  "S 61": "11.0 21.0 0.0 20.0 0.0 0.42",
+  "S 10": "21.0 30.0 0.0 20.0 0.0 0.42"
+ },
+ "ctrl_set": {
+  "P 48": "60",
+  "P 49": "0"
+ },
+ "description": "nhflow_3d_ship_kvlcc2_mmg over a bed that rises from h/T 2.2 to 1.3, with the MMG coefficients over the water depth (mmg_hull_depth at four depths, mmg_added_mass_depth at seven): the coefficients follow the still water depth at 21 points along the hull, the added mass solved by the coupling with them. Checkpoint at step 60 for the restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "ship",
+  "mmg",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "ship::depth_table, depth_set",
+  "ship_models::depth_row",
+  "sixdof_fluid_nhflow::depth"
+ ]
+}

@@ -26,6 +26,7 @@ Architect: Hans Bihs
 static const double PI_SHIP = 3.14159265358979323846;
 
 const double ship_models::Re_min = 1.0e5;
+const double ship_models::deep_row = 1.0e30;
 
 double ship_models::cf_ittc57(double Re)
 {
@@ -137,6 +138,29 @@ void ship_models::mmg_hull(double rho, double L, double d, const double *c, doub
     X = 0.5*rho*L*d*fX;
     Y = 0.5*rho*L*d*fY;
     N = 0.5*rho*L*L*d*fN;
+}
+
+void ship_models::depth_row(const std::vector<double> &hT, double hTs, std::size_t &q, double &s)
+{
+    q = 0;
+    s = 0.0;
+    
+    if(hT.size()<2 || hTs<=hT.front())
+    return;
+    
+    if(hTs>=hT.back())
+    {
+        q = hT.size()-1;
+        return;
+    }
+    
+    while(hTs>=hT[q+1])
+    ++q;
+    
+    // T/(h-T) = 1/(h/T - 1)
+    const double x0 = 1.0/(hT[q] - 1.0), x1 = 1.0/(hT[q+1] - 1.0);
+    
+    s = (1.0/(hTs - 1.0) - x0)/(x1 - x0);
 }
 
 double ship_models::mmg_wake(double wP0, double C1, double C2p, double C2n, double betaP)

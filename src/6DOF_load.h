@@ -33,12 +33,16 @@ class sixdof_geometry;
 //  Fluid access of a load model, provided by the solver coupling (nullptr if the coupling has none):
 //   velocity: fluid velocity at n points xyz[3n] (inertial frame); all ranks call it with the
 //             same points and get the same result (points outside the domain: 0)
+//   depth:    still water depth h (still water level minus bed, negative on dry land) at n points
+//             xy[2n]; all ranks call it with the same points and get the same result; in: 1 inside
+//             the domain, 0 outside (h = 0). false if the coupling has no depth field
 class sixdof_fluid
 {
 public:
     virtual ~sixdof_fluid() {}
     
     virtual void velocity(int n, const double *xyz, double *uvw)=0;
+    virtual bool depth(int, const double*, double*, int*) {return false;}
 };
 
 //  Actuator disk (body-force propeller) as a momentum source of the fluid, inertial frame.

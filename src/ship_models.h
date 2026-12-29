@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #ifndef SHIP_MODELS_H_
 #define SHIP_MODELS_H_
 
+#include<cstddef>
 #include<vector>
 
 //  Semi-empirical ship load models (solver independent, no lexer). Ship frame: x forward,
@@ -38,6 +39,7 @@ Architect: Hans Bihs
 //  rudder:     MMG standard method (Yasukawa & Yoshimura 2015)
 //  mmg_hull:   MMG hull forces from hydrodynamic derivatives (Yasukawa & Yoshimura 2015), about
 //              midship, with the lateral velocity vm at midship
+//  depth_row:  place of a water depth in a table of coefficients over h/T (mmg_hull_depth)
 //  mmg_wake:   MMG propeller wake fraction in manoeuvring, 1 - wP = (1 - wP0)(1 + (1 - exp(-C1 |bP|))(C2 - 1))
 
 class ship_models
@@ -97,6 +99,14 @@ public:
     // U is limited to Umin in the denominators of the higher-order terms (start from rest).
     static void mmg_hull(double rho, double L, double d, const double *c, double u, double vm, double r, double Umin,
                          double &X, double &Y, double &N);
+    
+    // Table over the water depth: rows at the depths hT[] = h/T, ascending, all > 1. The value at the
+    // depth hTs is row[q] + s (row[q+1] - row[q]), linear in T/(h-T), draft over keel clearance: 0 in
+    // deep water, where a row hT = deep_row belongs. The added masses of a tanker (panel method, h/T 1.2
+    // to deep) and her measured drift derivatives (INSEAN, h/T 1.2 to 8.3) left out one by one come back
+    // within 10 % in this variable, within 35 % in T/h. Outside the rows: the nearest row (s = 0).
+    static void depth_row(const std::vector<double> &hT, double hTs, std::size_t &q, double &s);
+    static const double deep_row;
     
     // MMG wake fraction in manoeuvring; betaP = beta - x'P r' in the MMG frame, which is
     // atan2(vm,u) + x'P r L/U in the ship frame (y to port); C2 for betaP > 0 and betaP < 0
