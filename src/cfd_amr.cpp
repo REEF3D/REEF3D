@@ -456,8 +456,8 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     // the loads of the bodies on the finest grid at each hull triangle.  G 7 1: the finest level
     // advances the bodies with them.  G 7 0: level 0 advances them, with the loads of the patches
     // (those of its restricted pressure: the drag of a towed box 13 % below that of the uniform grid
-    // of the finest cells).  The coupling is stabilised with an artificial added mass of half the
-    // displaced fluid (sixdof_obj::cfd_added_mass): with the loads of the patches alone the
+    // of the finest cells).  The coupling is stabilised with an artificial added mass
+    // (sixdof_obj::cfd_added_mass; X 197 1 by itself, driver_logic_cfd): with the loads of the patches alone the
     // stage-to-stage oscillation of the loads of a light body grew, with G 7 0 in heave (decay,
     // density 500, validation 51), with G 7 1 in pitch (a box 0.25 x 0.12 of density 500 heeled
     // 10 degrees: stopped after 0.11 s; two boxes 4 cm apart in heave: the vertical force changed
@@ -469,7 +469,7 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     if(bodies && p0->X198>0 && sub==0)
     {
         if(p0->mpirank==0)
-        cout<<"!!! X 198 (fluid-momentum coupling) with the mesh refinement needs the subcycling (G 7 1): X 197 / the added mass of half the displaced fluid instead"<<endl;
+        cout<<"!!! X 198 (fluid-momentum coupling) with the mesh refinement needs the subcycling (G 7 1): the added mass X 197 instead"<<endl;
         
         p0->X198 = 0;
     }
@@ -479,10 +479,9 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     {
         b6->object(nb)->amr_loads = this;
         // the one-step scheme (N 40 5): the loads of p(n) carry the reaction to the last two steps of
-        // the body, the added mass of half the displaced fluid with the acceleration of the last step
-        // alone makes the coupling grow (a ship in shallow water); none as on a uniform grid, X 197 as given
-        const double am_default = (p0->N40==5) ? 0.0 : 0.5;
-        b6->object(nb)->set_cfd_added_mass(p0->X198>0 ? 0.0 : (p0->X197>0.0 ? p0->X197 : am_default));
+        // the body, an added mass with the acceleration of the last step alone makes the coupling grow (a
+        // ship in shallow water, half the displaced fluid); none as on a uniform grid, X 197 as given
+        b6->object(nb)->set_cfd_added_mass(p0->X198>0 ? 0.0 : MAX(p0->X197,0.0));
     }
     th_end.assign(maxlev+1,0.0);
     if(mom0->amr_stages()==3)

@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"driver.h"
@@ -748,6 +748,14 @@ void driver::logic_cfd()
     // so with the free surface from the particles (F 81 1, 2) and SSP-RK3 (N 40 3, control_parse): a box of density
     // 500 in heave ran away at a small time step (N 47 0.025) without it
     if((p->F81==1 || p->F81==2) && p->N40==3 && p->X10>0 && p->X197<=0.0 && p->X198==0)
+    p->X197 = 1.0;
+
+    // so with the mesh refinement (G 1) and the schemes with several stages (N 40 3, N 40 6). Half the displaced water, the
+    // default there before, was too little for a body that is light or meets the water: the load changed its sign from step to
+    // step and grew until the body was thrown out (a box of density 500 dropped from 5 cm, one of density 100 in heave, a wide
+    // box of density 550 in shallow water; one and two phases). N 40 5 stays without: its loads carry the reaction to the last
+    // two steps (cfd_amr), and it is the more accurate one at an impact of a light body (validation CFD AMR speed/48)
+    if(p->G1>0 && p->X10>0 && p->N40!=5 && p->X197<=0.0 && (p->X198==0 || p->G7==0))
     p->X197 = 1.0;
 
     // X 10 2 (prescribed body), 3 (ship pressure) and 4 (wavemaker) are options of NHFLOW, SFLOW and FNPF; the CFD
