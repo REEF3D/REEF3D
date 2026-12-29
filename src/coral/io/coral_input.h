@@ -791,6 +791,15 @@ Architect: Hans Bihs
 //        wind, filtered over filter (2) wake diameters, the deficit with the growth rate k_m (default k) about the
 //        moving centre; channels wake_<rotor>_U _dU _Ct _TI [_y _z]; a wind_probe sees all wakes;
 //        coral/aero/coral_wake.h)
+//   sheet_wind <name> shell <s> [z <z_ref>] [Cf <Cf>] [Cp <n> <d Cp> ...] [Cp_lee <n> <d Cp> ...]
+//        [edge <CdD_windward> <CdD_lee>]
+//        (the wind on a shell that floats flat on the water, a membrane with solar modules in a ring; all coefficients refer
+//        to the wind at the height z_ref (10 m) above the still water, less the velocity of the point; Cf: friction along the
+//        wind per area; Cp: the pressure coefficient over the distance d [m] from the edge the wind comes over, n rows
+//        (negative: suction, the shell is pulled up), times cos^2 of the angle between the wind and the normal of that
+//        edge; Cp_lee: the same over the distance to the edge the wind leaves by, added; edge: drag coefficient times
+//        height [m] of what stands above the water along the edge (a collar, a railing) on the side the wind comes from
+//        and on the lee side; channels <name>_Fx _Fy _Fz _friction _edge _U; coral/aero/coral_sheet_wind.h)
 //   wind_probe <name> <x y z> [body <b>]          (output channels <name>_u _v _w _U of the inflow at the point)
 //   lift_section <name> (polar <file> [flip] | polars <camber> <file> [<camber> <file> ...] [flip] | rotor <file>) [whole]
 //   lift_section <name> frictionless      (thin sections without friction, for sails with 'shape')

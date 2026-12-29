@@ -85,6 +85,7 @@ Architect: Hans Bihs
 #include"coral/wind/coral_wind_probe.h"
 #include"coral/aero/coral_wake.h"
 #include"coral/aero/coral_wind_drag.h"
+#include"coral/aero/coral_sheet_wind.h"
 #include"coral/aqua/coral_net.h"
 #include"coral/aero/coral_lifting.h"
 #include"coral/sail/coral_sail_rig.h"
@@ -202,7 +203,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "flywheel", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "skirt_loss", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "line_contact", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam", "hull_strips",
-        "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag", "modal_damping"};
+        "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag", "sheet_wind", "modal_damping"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
@@ -3712,6 +3713,38 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             }
             if(nmem == 0) it.fail("'member' is required");
             m.add_load(std::make_unique<member_wind_drag>(std::move(el), wind, rho_air, it.word(1)));
+        }
+        else if(k=="sheet_wind")
+        {
+            // the wind on a shell that floats flat on the water: friction, pressure behind the edge, what stands on the edge
+            if(!wind) it.fail("sheet_wind needs a wind inflow (wind ...)");
+            only_known(it, {"shell", "z", "Cf"}, {"Cp", "Cp_lee", "edge"});
+            const std::string sn = it.word("shell");
+            if(!shells.count(sn)) it.fail("unknown shell '" + sn + "'");
+            sheet_wind::settings s;
+            s.rho = rho_air;
+            s.z_ref = it.get("z", s.z_ref);
+            s.Cf = it.get("Cf", 0.0);
+            for(const auto &[key, tab] : {std::make_pair("Cp", &s.Cp), std::make_pair("Cp_lee", &s.Cp_lee)})
+            {
+                const int i = it.find(key);
+                if(i < 0) continue;
+                const int n = (int)it.num(i+1);
+                if(n < 1) it.fail(std::string(key) + " <n> <distance Cp> ...: at least one row");
+                for(int r=0; r<n; ++r)
+                    tab->emplace_back(it.num(i + 2 + 2*r), it.num(i + 3 + 2*r));
+            }
+            if(const int i = it.find("edge"); i >= 0)
+            {
+                s.CdD_wind = it.num(i+1);
+                s.CdD_lee = it.num(i+2);
+            }
+            if(!(s.z_ref > 0.0) || s.Cf < 0.0 || s.CdD_wind < 0.0 || s.CdD_lee < 0.0) it.fail("z > 0, Cf and edge not negative");
+            try
+            {
+                m.add_load(std::make_unique<sheet_wind>(m, *shells[sn], wind, s, it.word(1)));
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
         }
         else if(k=="slam")
         {
