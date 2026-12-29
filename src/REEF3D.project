@@ -1412,6 +1412,7 @@
           <File Name="nhflow_thinbody.h"/>
         </VirtualDirectory>
         <File Name="6DOF_output_dir.h"/>
+        <File Name="6DOF_output.h"/>
         <File Name="fnpf_6DOF.h"/>
         <VirtualDirectory Name="Net Interface">
           <File Name="net_interface.h"/>
@@ -3593,6 +3594,7 @@
           <VirtualDirectory Name="Print">
             <File Name="6DOF_obj_print_parameters.cpp"/>
             <File Name="6DOF_obj_print_vtp.cpp"/>
+            <File Name="6DOF_output.cpp"/>
             <File Name="6DOF_obj_print_stl.cpp"/>
             <File Name="6DOF_obj_print_normals_vtp.cpp"/>
             <File Name="6DOF_obj_print_ini.cpp"/>
