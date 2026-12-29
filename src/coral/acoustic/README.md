@@ -5,7 +5,7 @@ domain, and its levels and spectra. Nothing here knows where the pressures come 
 every time step.
 
 **State:** the kernel and the spectra are complete and tested. In the CORAL input they are used for propellers (`prop/`) through
-`io/coral_sound` (`acoustics`, `acoustic_observer`), and for permeable surfaces around them (`acoustic_permeable`). Broadband sound comes from
+`io/coral_sound` (`acoustics`, `acoustic_observer`, `acoustic_arc`), and for permeable surfaces around them (`acoustic_permeable`). Broadband sound comes from
 models beside them (`acoustic_broadband`): the leading edges in turbulence, the trailing edges and, empirical, sheet cavitation.
 
 ## Content
@@ -43,6 +43,8 @@ models beside them (`acoustic_broadband`): the leading edges in turbulence, the 
 * **The turbulence is the user's.** Nothing in CORAL computes it: the panel method has none. The power goes with w^2: twice the intensity is 6 dB.
 * **Steps:** 10 source steps per period of the highest tone of interest (table below); 120 per revolution for the third blade
   frequency of a four-bladed propeller.
+* **Another step at the observers** than at the source is free: the kernel interpolates. From 8 values per period of a tone on it changes the tone by 0.003 dB, with 4 a weak one by up to
+  1.8 dB (`acoustics ... sampling` stops below 8).
 * **p' is without the hydrostatic pressure**, and from the full Bernoulli equation.
 * **Do not add** the sound of a permeable surface to that of what is inside it, nor of nested surfaces, nor a cavity as transpiration to the
   same cavity as volumes.
@@ -85,6 +87,8 @@ in motion, 40 steps per period of the highest frequency unless stated.
 | sphere in surge: its surface + the stress up to a permeable surface around it, against that surface | 3.4e-7 (stress: 0.06 to 3 % of the sound) |
 
 **The compact formula rho V''/(4 pi r) is for a volume at rest:** 3 m from a volume in a circle of 0.5 m at Mach 0.02 it is 6 % wrong.
+
+**Directivity:** a monopole and a dipole on a circle of 36 observers, 20 steps per period, follow the exact pattern to 0.005 dB, at k r 0.5 and 20 (fnpf-coral, `acoustics/checks/14_directivity.cpp`).
 
 18 deliberate errors in the kernel (a term left out, a wrong sign, the wrong boundary condition) were each found by the test, and 18 more in the
 quadrupoles.

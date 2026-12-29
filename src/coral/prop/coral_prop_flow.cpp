@@ -131,8 +131,8 @@ double propeller::wake_pitch(int j) const
     return 2.0*M_PI*(va_strip_[j] + x/n)/(omega_ - w/n)/geo_.D;
 }
 
-// the velocities of the wake from the present solution
-void propeller::align()
+// the velocities of the wake from the present solution, and how much the largest of them differs from the one that the wake has [nD]
+double propeller::align(MatX &ux, MatX &wt) const
 {
     const int na = (int)age_.size(), ns = set_.ns;
     const prop_wake w = wake(60);
@@ -146,13 +146,19 @@ void propeller::align()
         v(k, j) = g.dot(tangent(P))/std::hypot(P(1), P(2));
     });
     // to the edges of the strips
+    ux.resize(na, ns + 1);
+    wt.resize(na, ns + 1);
+    double most = 0.0;
     for(int k = 0; k < na; ++k)
         for(int j = 0; j <= ns; ++j)
         {
             const int a = std::max(0, j - 1), b = std::min(ns - 1, j);
-            ux_(k, j) = 0.3*ux_(k, j) + 0.7*0.5*(u(k, a) + u(k, b));
-            wt_(k, j) = 0.3*wt_(k, j) + 0.7*0.5*(v(k, a) + v(k, b));
+            ux(k, j) = u(k, a) + u(k, b);
+            wt(k, j) = v(k, a) + v(k, b);
+            most = std::max(most, std::fabs(0.5*ux(k, j) - ux_(k, j)));
         }
+    // twice the velocities: the halves are taken with the step
+    return most/(n_*geo_.D);
 }
 
 void propeller::solve_steady(const std::vector<Vec3> &Vin, const MatX &flux)
@@ -167,15 +173,39 @@ void propeller::solve_steady(const std::vector<Vec3> &Vin, const MatX &flux)
         const double r = std::hypot(p(1), p(2)), c = geo_.section(r).chord, W = Vin[(size_t)le*set_.ns + j].norm(), Re = std::max(1.0e4, W*c/set_.nu);
         cf_[j] = (1.0 + 2.0*geo_.thickness(r)/c)*(0.044*std::pow(Re, -1.0/6.0) - 5.0*std::pow(Re, -2.0/3.0));
     }
-    double last = 1.0e300;
+    // the wake moves by a part of the difference between its velocities and those of the solution. At a high load that step is too large: the innermost
+    // strips leap until the wake cuts a blade. No part of a wake changes by 2 nD, so then: back to the first wake, and half the step
+    double last = 1.0e300, keep = 0.3;
+    int most = set_.align;
+    const MatX x0 = ux_, t0 = wt_;
+    MatX x1, t1, x, t;                                          // twice the velocities at the first wake, at the present one
     for(nalign_ = 0; ; ++nalign_)
     {
         bem_.set_wake(wake(60), false);
         bem_.steady(Vin, set_.kutta, flux);
         const double k = KT();
-        if(nalign_ >= set_.align || std::fabs(k - last) < set_.tol) break;
+        if(std::fabs(k - last) < set_.tol*(1.0 - keep)/0.7 || most == 0 || keep == 1.0) break;          // a smaller step changes less
+        const bool leap = align(x, t) > 2.0 && nalign_ > 0;
+        if(!leap && nalign_ >= most) break;
+        if(nalign_ == 0) {x1 = x; t1 = t;}
         last = k;
-        align();
+        if(leap)
+        {
+            ux_ = x0;
+            wt_ = t0;
+            x = x1;
+            t = t1;
+            last = 1.0e300;
+            most = 4*set_.align;
+            keep = nalign_ < most ? 0.5*(1.0 + keep) : 1.0;     // 1: it stays there
+        }
+        const double step = 1.0 - keep;
+        for(index j = 0; j < ux_.cols(); ++j)
+            for(index i = 0; i < ux_.rows(); ++i)
+            {
+                ux_(i, j) = keep*ux_(i, j) + step*0.5*x(i, j);
+                wt_(i, j) = keep*wt_(i, j) + step*0.5*t(i, j);
+            }
     }
 }
 
@@ -335,7 +365,9 @@ void propeller::step()
     relative(inflow_);
     if(vapour_)
     {
+        // the start is a blow, from the mean inflow to that of every blade: it dies out without cavities, over a twentieth of a revolution
         set_vapour();
+        vapour_->none = std::lround(t_/dt()) <= std::max(3, set_.steps/20);
         bem_.step(vin_, flux_, *vapour_);
         cavity_forces();
         return;

@@ -39,6 +39,26 @@ void sound_output::add_observer(const std::string &name, const Vec3 &x, const Ve
     obs_.push_back({name, x, v});
 }
 
+void sound_output::add_arc(const std::string &name, const Vec3 &x, double radius, const Vec3 &a, const Vec3 &b, int n, const Vec3 &v)
+{
+    for(const arc &c : arc_) if(c.name == name) throw std::runtime_error("the arc '" + name + "' is there already");
+    if(!(radius > 0.0) || n < 1) throw std::runtime_error("the arc '" + name + "' needs a radius > 0 and at least one point");
+    arc c{name, {}};
+    for(int i = 0; i < n; ++i)
+    {
+        const double t = 2.0*M_PI*i/n;
+        const Vec3 y = x + radius*(std::cos(t)*a + std::sin(t)*b);
+        if(s_.surface && y(2) > 0.0) continue;
+        char l[40];
+        std::snprintf(l, sizeof(l), "/%d", i);
+        c.at.emplace_back(observers(), 360.0*i/n);
+        add_observer(name + l, y, v);
+        obs_.back().arc = true;
+    }
+    if(c.at.empty()) throw std::runtime_error("the arc '" + name + "' is above the free surface");
+    arc_.push_back(std::move(c));
+}
+
 namespace
 {
     // angles in the file of a cavity per period of the blade rate
@@ -70,7 +90,13 @@ void sound_output::add_propeller(prop_load &p)
     }
     source *s = q.get();
     p.listener = [this, s](double t, const std::vector<prop_surface> &x) {step(*s, t, x);};
-    dt_ = src_.empty() ? p.dt() : std::min(dt_, p.dt());
+    dt_ = s_.sampling > 0.0 ? 1.0/s_.sampling : src_.empty() ? p.dt() : std::min(dt_, p.dt());
+    if(const double top = std::max(q->nh*q->f, p.turbulence() ? p.turbulence_top() : 0.0); s_.sampling > 0.0 && 8.0*top*dt_ > 1.0 + 1e-9)
+    {
+        char l[200];
+        std::snprintf(l, sizeof(l), "sampling %g Hz: at least %g Hz are needed, 8 values per period of the highest frequency that is resolved of the propeller '", s_.sampling, 8.0*top);
+        throw std::runtime_error(l + p.name() + "'");
+    }
     src_.push_back(std::move(q));
 }
 
@@ -352,6 +378,7 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
     static const char *const part_name[4] = {"_thickness", "_loading", "_cavity", "_cavity_as_volumes(not_in_sum)"};
     for(int o = 0; o < observers(); ++o)
     {
+        if(obs_[o].arc) continue;
         std::vector<std::string> names;
         std::vector<std::vector<double>> col;
         double t0 = 0.0;
@@ -426,6 +453,7 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
     }
     std::fclose(f);
     if(msg) *msg << "sound: " << file << ", sound_<observer>" << label_ << ".dat" << std::endl;
+    if(!arc_.empty()) write_directivity(dir, msg);
     if(!per_.empty()) write_permeable(dir, msg);
     if(!broad_.empty() || computed() > 0.0) write_broadband(dir, sums, msg);
 }
@@ -550,6 +578,7 @@ void sound_output::write_broadband(const std::string &dir, const std::vector<ton
     using table = std::vector<std::vector<double>>;             // mechanism x cell
     for(int o = 0; o < observers(); ++o)
     {
+        if(obs_[o].arc) continue;
         table all(nk, std::vector<double>(edges.size() - 1, 0.0));
         std::vector<double> every(edges.size() - 1, 0.0);       // of the total
         std::vector<sound_tone> tones, common;
@@ -635,6 +664,66 @@ void sound_output::write_broadband(const std::string &dir, const std::vector<ton
     if(msg) *msg << "sound: " << file << ", sound_broadband_density" << label_ << ".dat" << std::endl;
 }
 
+void sound_output::write_directivity(const std::string &dir, std::ostream *msg)
+{
+    const std::string file = dir + "/sound_directivity" + label_ + ".dat";
+    FILE *f = std::fopen(file.c_str(), "w");
+    if(!f) throw std::runtime_error("cannot write " + file);
+    const int np = cavity() ? 3 : 2;
+    int most = 1;
+    for(const auto &s : src_) most = std::max(most, s->nh);
+    std::fprintf(f, "# REEF3D::CORAL directivity of the resolved tones of propellers on arcs of observers: levels [dB re %g Pa], of thickness, loading%s and their sum over all\n"
+                    "# harmonics, then of the sum per harmonic; -inf: not resolved for this propeller. Points above the free surface are left out\n"
+                    "# arc propeller angle[deg] sum thickness loading%s", s_.pref, np > 2 ? ", cavity" : "", np > 2 ? " cavity" : "");
+    for(int h = 1; h <= most; ++h) std::fprintf(f, " harmonic_%d", h);
+    std::fprintf(f, "\n");
+    for(const arc &c : arc_)
+        for(int i = 0; i < propellers() + (one_rate() ? 1 : 0); ++i)
+        {
+            const bool all = i == propellers();
+            const source &s = *src_[all ? 0 : i];
+            const std::string name = all ? "all" : s.name;
+            double from = s.from, low = 1e300, high = -1e300, at_low = 0.0, at_high = 0.0;
+            int nh = s.nh;
+            if(all) for(const auto &q : src_) {from = std::max(from, q->from); nh = std::min(nh, q->nh);}
+            for(const auto &[o, angle] : c.at)
+            {
+                std::vector<sound_tone> sum;
+                double part[3] = {0.0, 0.0, 0.0}, total = 0.0;
+                for(int q = 0; q < np; ++q)
+                {
+                    double t0;
+                    std::vector<double> p;
+                    if(!signal(o, all ? -1 : i, q, t0, p)) break;
+                    const std::vector<sound_tone> a = tones(p, t0, from, s, nh);
+                    if(a.empty()) break;
+                    if(q == 0) sum = a;
+                    for(int h = 1; h <= nh; ++h)
+                    {
+                        part[q] += a[h].mean_square();
+                        if(q > 0) {sum[h].a += a[h].a; sum[h].b += a[h].b;}
+                    }
+                }
+                if(sum.empty()) continue;                       // not a revolution yet
+                for(int h = 1; h <= nh; ++h) total += sum[h].mean_square();
+                const double L = sound_level(total, s_.pref);
+                std::fprintf(f, "%s %s %.6g %.3f", c.name.c_str(), name.c_str(), angle, L);
+                for(int q = 0; q < np; ++q) std::fprintf(f, " %.3f", sound_level(part[q], s_.pref));
+                for(int h = 1; h <= most; ++h) std::fprintf(f, " %.3f", sound_level(h <= nh ? sum[h].mean_square() : 0.0, s_.pref));
+                std::fprintf(f, "\n");
+                if(L < low) {low = L; at_low = angle;}
+                if(L > high) {high = L; at_high = angle;}
+            }
+            if(!msg) continue;
+            char l[200];
+            if(high < low) std::snprintf(l, sizeof(l), "sound: arc %s: less than a revolution of %s has arrived", c.name.c_str(), name.c_str());
+            else std::snprintf(l, sizeof(l), "sound: arc %s: tones of %s from %.1f dB re %g Pa at %.4g deg to %.1f dB at %.4g deg", c.name.c_str(), name.c_str(), low, s_.pref, at_low, high, at_high);
+            *msg << l << std::endl;
+        }
+    std::fclose(f);
+    if(msg) *msg << "sound: " << file << std::endl;
+}
+
 void sound_output::write_permeable(const std::string &dir, std::ostream *msg)
 {
     const std::string file = dir + "/sound_permeable" + label_ + ".dat";
@@ -647,6 +736,7 @@ void sound_output::write_permeable(const std::string &dir, std::ostream *msg)
     const double deg = 180.0/M_PI;
     for(int o = 0; o < observers(); ++o)
     {
+        if(obs_[o].arc) continue;
         for(int i = 0; i < permeables(); ++i)
         {
             const source &s = *per_[i];

@@ -46,10 +46,11 @@ Author: Ahmet Soydan
 //        _flux [m^3/s] (net source strength of the blades and the hub, 0 but for the size of the panels))
 //   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> [nu <..>] [panels <nc> <ns> <nh>] [save <file>]
 //        (KT, KQ and efficiency in uniform inflow, computed while the input is read; written to save (<name>_open_water.dat))
-//   acoustics [c0 <1500>] [surface] [from <t>] [every <s>] [pref <1e-6>]
+//   acoustics [c0 <1500>] [surface] [from <t>] [every <s>] [pref <1e-6>] [sampling <Hz>]
 //        (the sound of all propellers at the observers, Ffowcs Williams and Hawkings' thickness, loading and cavity noise in unbounded water;
 //        surface: with the mirror image in a free surface at z = 0; from: of the tones, default two revolutions after the start; every: the
-//        files also during the run; files: coral_sound.h. The hull does not scatter the sound)
+//        files also during the run; sampling: of the signals at the observers, default the steps of the propeller, at least 8 times the highest
+//        frequency that these resolve; files: coral_sound.h. The hull does not scatter the sound)
 //   acoustic_permeable <name> propeller <P> [radius <1.4>] [from <x>] [to <1>] [caps <4>] [spacing <0.1>] [core <0.1>] [points <n>]
 //        (after the lines acoustics and propeller: a closed cylinder around the propeller, for a check of the sound of the blades and for what
 //        that leaves out, the quadrupoles around them, and in a wake field also errors of the model: coral/prop/README.md. Lengths over the
@@ -70,6 +71,9 @@ Author: Ahmet Soydan
 //        One line per mechanism. Accuracy and limits: coral/acoustic/README.md; files: coral_sound.h)
 //   acoustic_observer <name> <x y z> [moving <body>]
 //        (global at t = 0; it stays there, or goes on with the velocity that the body has in the input)
+//   acoustic_arc <name> <x y z> radius <R> plane <xy | xz | yz> [n <36>] [moving <body>]
+//        (n observers on a circle around the point for the directivity of the tones, sound_directivity.dat; the angle goes from the first axis to
+//        the second one)
 
 #ifndef CORAL_INPUT_PROP_H_
 #define CORAL_INPUT_PROP_H_

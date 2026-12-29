@@ -35,7 +35,7 @@ namespace coral
 
 const std::set<std::string> &prop_keywords()
 {
-    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_permeable", "acoustic_broadband"};
+    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_arc", "acoustic_permeable", "acoustic_broadband"};
     return k;
 }
 
@@ -185,7 +185,9 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
             s.surface = it.has("surface");
             s.from = it.get("from", s.from);
             s.every = it.get("every", s.every);
+            s.sampling = it.get("sampling", s.sampling);
             if(!(s.c0 > 0.0) || !(s.pref > 0.0) || s.every < 0.0) it.fail("c0 and pref > 0, every >= 0");
+            if(it.has("sampling") && !(s.sampling > 0.0)) it.fail("sampling: a frequency > 0");
             sound = std::make_shared<sound_output>(s);
         }
         else if(k=="acoustic_permeable")
@@ -257,7 +259,10 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
             const Vec3 x = it.vec(2);
             Vec3 v = Vec3::Zero();
             if(it.has("moving")) v = m.body(body_named(m, it, it.word("moving"))).v;
-            sound->add_observer(it.word(1), x, v);
+            if(k=="acoustic_observer") {sound->add_observer(it.word(1), x, v); return;}
+            const std::string plane = it.word("plane");
+            if(plane != "xy" && plane != "xz" && plane != "yz") it.fail("plane: xy, xz or yz");
+            sound->add_arc(it.word(1), x, it.get("radius", 0.0), plane == "yz" ? Vec3::UnitY() : Vec3::UnitX(), plane == "xy" ? Vec3::UnitY() : Vec3::UnitZ(), (int)it.get("n", 36.0), v);
         }
     }
     catch(const std::exception &e)
@@ -275,7 +280,7 @@ void finish_prop(model &m, std::shared_ptr<sound_output> &sound, std::ostream &o
         if(auto *p = dynamic_cast<prop_load*>(l.get())) sound->add_propeller(*p);
     if(!sound->propellers() || !sound->observers())
     {
-        out << "CORAL: WARNING acoustics: no " << (sound->propellers() ? "acoustic_observer" : "propeller") << ", nothing is written" << std::endl;
+        out << "CORAL: WARNING acoustics: no " << (sound->propellers() ? "acoustic_observer or acoustic_arc" : "propeller") << ", nothing is written" << std::endl;
         for(const auto &l : m.load_list)
             if(auto *p = dynamic_cast<prop_load*>(l.get())) {p->listener = nullptr; p->clear_permeable();}
         sound.reset();

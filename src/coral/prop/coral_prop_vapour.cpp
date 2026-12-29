@@ -23,11 +23,97 @@ Author: Ahmet Soydan
 #include"coral/prop/coral_prop_vapour.h"
 #include"coral/core/coral_parallel.h"
 #include<algorithm>
+#include<array>
 #include<cmath>
+#include<functional>
 #include<stdexcept>
 
 namespace coral
 {
+
+namespace
+{
+    // n in pieces of 'size' on the threads, the last one up to twice as long. Pieces of a multiple of 8 rows or columns give the bytes of
+    // the whole in Eigen's products, for any number of threads
+    void pieces(int n, int size, const std::function<void(int, int)> &f)
+    {
+        const int m = std::max(1, n/size);
+        parallel_for(m, [&](int k) {f(k*size, k + 1 < m ? size : n - k*size);});
+    }
+
+    // LU factorization with partial pivoting: the steps of Eigen's PartialPivLU, its products and solutions on the threads
+    class dense_lu
+    {
+    public:
+        explicit dense_lu(MatX &&A) : A_(std::move(A)), swap_((size_t)A_.rows()) {factor(0, (int)A_.rows(), 256);}
+        void solve(MatX &x) const
+        {
+            pieces((int)x.cols(), 8, [&](int c, int m)
+            {
+                auto y = x.middleCols(c, m);
+                exchange(y, 0, (int)A_.rows());
+                A_.triangularView<Eigen::UnitLower>().solveInPlace(y);
+                A_.triangularView<Eigen::Upper>().solveInPlace(y);
+            });
+        }
+        void solve(VecX &x) const
+        {
+            exchange(x, 0, (int)A_.rows());
+            A_.triangularView<Eigen::UnitLower>().solveInPlace(x);
+            A_.triangularView<Eigen::Upper>().solveInPlace(x);
+        }
+
+    private:
+        template<class T> void exchange(T &&x, int from, int to) const {for(int i = from; i < to; ++i) if(swap_[(size_t)i] != i) x.row(i).swap(x.row(swap_[(size_t)i]));}
+        // the columns c0 .. c0 + size - 1, from the row c0 down
+        void factor(int c0, int size, int largest)
+        {
+            const int n = (int)A_.rows(), end = c0 + size;
+            if(size <= 16)
+            {
+                for(int k = c0; k < end; ++k)
+                {
+                    int p;
+                    const double top = A_.col(k).tail(n - k).cwiseAbs().maxCoeff(&p);
+                    swap_[(size_t)k] = p += k;
+                    if(top != 0.0)
+                    {
+                        if(p != k) A_.row(k).segment(c0, size).swap(A_.row(p).segment(c0, size));
+                        A_.col(k).tail(n - k - 1) /= A_(k, k);
+                    }
+                    if(k + 1 < n) A_.block(k + 1, k + 1, n - k - 1, end - k - 1).noalias() -= A_.col(k).tail(n - k - 1)*A_.row(k).segment(k + 1, end - k - 1);
+                }
+                return;
+            }
+            const int nb = std::min(std::max(size/8/16*16, 8), largest);
+            for(int k = c0; k < end; k += nb)
+            {
+                const int m = std::min(nb, end - k), below = n - k - m, right = end - k - m;
+                const bool worth = (double)below*right*m > 2.0e5;       // less is done before the threads have begun
+                factor(k, m, 16);
+                if(k > c0) exchange(A_.middleCols(c0, k - c0), k, k + m);
+                if(right == 0) continue;
+                const auto L = A_.block(k, k, m, m).triangularView<Eigen::UnitLower>();
+                const auto down = A_.block(k + m, k, below, m);
+                auto update = [&](int c, int w)
+                {
+                    exchange(A_.middleCols(c, w), k, k + m);
+                    auto U = A_.block(k, c, m, w);
+                    L.solveInPlace(U);
+                };
+                if(below == 0) {update(k + m, right); continue;}
+                if(right >= 32 && worth) pieces(right, 16, [&](int c, int w) {update(k + m + c, w); A_.block(k + m, k + m + c, below, w).noalias() -= down*A_.block(k, k + m + c, m, w);});
+                else
+                {
+                    update(k + m, right);
+                    pieces(below, worth ? 96 : below, [&](int r, int h) {A_.block(k + m + r, k + m, h, right).noalias() -= down.middleRows(r, h)*A_.block(k, k + m, m, right);});
+                }
+            }
+        }
+        MatX A_;
+        std::vector<int> swap_;
+    };
+}
 
 prop_vapour::prop_vapour(const prop_bem &b) : N_(b.panels()), Z_(b.sectors()), nc_(b.blade_.ni/2), ns_(b.ns_)
 {
@@ -77,6 +163,11 @@ prop_vapour::prop_vapour(const prop_bem &b) : N_(b.panels()), Z_(b.sectors()), n
     flow_ = MatX::Zero(ns_, Z_);
     phi1_ = phi2_ = MatX::Zero(N_, Z_);
     v_.assign((size_t)cells()*Z_, Vec3::Zero());
+    // the rows of phi that the solution needs before its end: the cells and the edge, with those of their gradients
+    need_.assign((size_t)std::max(1, N_/ROWS), 0);
+    auto needs = [&](int i) {need_[std::min(need_.size() - 1, (size_t)(i/ROWS))] = 1;};
+    for(int e = -1; e < ne_; ++e) for(int j = 0; j < ns_; ++j) {needs(row(e, j)); for(int k : at(e, j).kb) needs(k);}
+    for(int s = 0; s < ns_; ++s) for(int i : {s, (b.blade_.ni - 1)*ns_ + s}) {needs(i); for(int k : b.grad_[i].k) needs(k);}
 }
 
 double prop_vapour::volume(int k) const {double v = 0.0; for(int c = 0; c < cells(); ++c) v += volume(c, k); return v;}
@@ -208,15 +299,28 @@ void prop_vapour::solve(prop_bem &b, const std::vector<std::vector<Vec3>> &Vin, 
         }
         phi = base0;
         fc.setZero();
-        parallel_for(Z_, [&](int k)
+        const MatX jump0 = jump, q0 = q_;
+        int used = 0;                                           // the cells after these have no sources
+        for(int k = 0; k < Z_; ++k) for(int c = nl; c > used; --c) if(q0(c - 1, k) != 0.0) used = c;
+        used = std::min(nl, (used + 15)/16*16);
+        // only what is needed, at the end the rest
+        auto potential = [&](bool rest)
         {
-            for(int m = 0; m < Z_; ++m)
+            const int m = (int)need_.size();
+            parallel_for(m*Z_, [&](int t)
             {
-                phi.col(k).noalias() += G_[(k - m + Z_)%Z_]*jump.col(m);
-                fc.col(k).noalias() += C_[(k - m + Z_)%Z_]*q_.col(m);
-            }
-            phi.col(k) += fc.col(k);
-        });
+                const int k = t/m, r = t%m*ROWS, h = t%m + 1 < m ? ROWS : N_ - r;
+                if((need_[(size_t)(t%m)] != 0) == rest) return;
+                auto f = fc.col(k).segment(r, h);
+                for(int l = 0; l < Z_; ++l)
+                {
+                    phi.col(k).segment(r, h).noalias() += G_[(k - l + Z_)%Z_].middleRows(r, h)*jump0.col(l);
+                    if(used > 0) f.noalias() += C_[(k - l + Z_)%Z_].block(r, 0, h, used)*q0.col(l).head(used);
+                }
+                phi.col(k).segment(r, h) += f;
+            });
+        };
+        potential(false);
         // velocity on the cells, pressure at their upstream edges
         std::vector<Vec3> v((size_t)nr*Z_);
         MatX pb(nr, Z_);
@@ -322,7 +426,7 @@ void prop_vapour::solve(prop_bem &b, const std::vector<std::vector<Vec3>> &Vin, 
         for(int k = 0; k < Z_; ++k) o1[k + 1] = o1[k] + (int)on[k].size();
         int n = o1[Z_];
         for(int k = 0; k < Z_; ++k) for(int s = 0; s < np; ++s) if(cav(s, k)) ox[(size_t)k*np + s] = n++;
-        MatX J = MatX::Zero(n, n);
+        matrix_rows J(n, n);                                    // by rows, as it is filled
         VecX R = VecX::Zero(n);
         // adds w dphi(i, k) + t d(dphi/dt)(i, k) to a row
         auto add = [&](int line, int i, int k, double w, double t = 0.0)
@@ -408,87 +512,100 @@ void prop_vapour::solve(prop_bem &b, const std::vector<std::vector<Vec3>> &Vin, 
             for(int i = 0; i < N_; ++i) if(std::fabs(w(i)) > small) add(line, i, k, w(i));
             R(line) = -sc*hn(c0 + ns_, k);
         };
-        parallel_for(Z_, [&](int k)
+        // Kutta condition
+        auto edge = [&](int line, int s, int k)
         {
-            // Kutta condition
             const int up = b.blade_.ni - 1;
-            for(int s = 0; s < ns_; ++s)
+            if(s >= ns_ - b.tip_)
             {
-                const int line = k*ns_ + s;
-                if(s >= ns_ - b.tip_)
-                {
-                    R(line) = -(phi(up*ns_ + s, k) - phi(s, k) - jump(s, k))*Vr;
-                    add(line, up*ns_ + s, k, Vr);
-                    add(line, s, k, -Vr);
-                    J(line, k*ns_ + s) -= Vr;
-                    continue;
-                }
-                // equal pressure; as a cavity comes near the trailing edge the linear condition, as at the tip: the other has no solution there
-                const int l = cav(s + ns_, k) ? s + ns_ : s;
-                const double from = 0.6*ne_, len = ne_ - 1 - from, t = cav(l, k) ? std::min(1.0, std::max(0.0, (end_(l, k) - from)/len)) : 0.0;
-                const double near = t*t*(3.0 - 2.0*t);
-                double pr[2];
-                for(int side = 0; side < 2; ++side)
-                {
-                    const int i = side ? up*ns_ + s : s;
-                    const double sg = side ? 1.0 - near : near - 1.0;
-                    const prop_bem::stencil &t = b.grad_[i];
-                    const Vec3 &V = Vin[k][i], &nn = b.pan_[i].n;
-                    Vec3 g = V - nn*nn.dot(V);
-                    for(int m = 0; m < 6; ++m) g += t.w[m]*phi(t.k[m], k);
-                    pr[side] = 0.5*(V.squaredNorm() - g.squaredNorm()) - rate(i, k);
-                    for(int l = 0; l < 6; ++l) add(line, t.k[l], k, -sg*g.dot(t.w[l]));
-                    add(line, i, k, (side ? near : -near)*Vr, -sg);
-                }
-                J(line, line) -= near*Vr;
-                const double r0 = pr[1] - pr[0], r1 = (phi(up*ns_ + s, k) - phi(s, k) - jump(s, k))*Vr;
-                R(line) = -(1.0 - near)*r0 - near*r1;
-                if(near > 0.0 && near < 1.0) J(line, ox[(size_t)k*np + l]) += (r1 - r0)*6.0*t*(1.0 - t)/len;
+                R(line) = -(phi(up*ns_ + s, k) - phi(s, k) - jump(s, k))*Vr;
+                add(line, up*ns_ + s, k, Vr);
+                add(line, s, k, -Vr);
+                J(line, k*ns_ + s) -= Vr;
+                return;
             }
-            for(size_t a = 0; a < on[k].size(); ++a)
+            // equal pressure; as a cavity comes near the trailing edge the linear condition, as at the tip: the other has no solution there
+            const int l = cav(s + ns_, k) ? s + ns_ : s;
+            const double from = 0.6*ne_, len = ne_ - 1 - from, t = cav(l, k) ? std::min(1.0, std::max(0.0, (end_(l, k) - from)/len)) : 0.0;
+            const double near = t*t*(3.0 - 2.0*t);
+            double pr[2];
+            for(int side = 0; side < 2; ++side)
             {
-                const int c = on[k][a], e = c/ns_, j = c%ns_, line = o1[k] + (int)a, r = c + ns_;
-                const int o = part(c, k);
-                const bool end = e == last(o, k);
-                // the last cell: s of it is cavity. The factor 0.3 makes the thickness at the end a smooth function of the length
-                const double s = end ? std::min(1.0, end_(o, k) - e) : 1.0, f = end ? 0.3*s : 1.0;
-                const double V = std::sqrt(V2(r, k)), x = co(c, k), y = 1.0/std::sqrt(1.0 - x*x);
-                const cell &g = g_[(size_t)r], &h = g_[(size_t)c];
-                // p = pv as the speed normal to the cross direction, forwards: V (sqrt(2 (P + ..) - Ub^2) - (Ua - x Ub)/sqrt(1 - x^2)) = 0
-                const double u = y*(Ua(c, k) - x*Ub(c, k)), w2 = 2.0*P(c, k) + u*u, w0 = 0.01*Vr*Vr, w1 = std::sqrt(w2*w2 + w0*w0);
-                const double root = std::sqrt(0.5*(w2 + w1)), dr = 0.25*(1.0 + w2/w1)/root, E = V*(root - u);
-                const double da = -f*V*y, db = 0.5*f*V*(x*y - 2.0*dr*Ub(c, k)), dt = -f*V*dr;
-                add(line, row(e, j), k, da/g.ds, dt);
-                add(line, row(e - 1, j), k, -da/g.ds, dt);
-                for(int m = 0; m < 3; ++m) {add(line, g.kb[m], k, db*g.b[m]); add(line, h.kb[m], k, db*h.b[m]);}
-                R(line) = -f*E;
-                if(end)
-                {
-                    J(line, line) += (1.0 - s)*V;
-                    R(line) -= (1.0 - s)*V*(q_(c, k) - qd(c, k));
-                    J(line, ox[(size_t)k*np + o]) = 0.3*E - V*(q_(c, k) - qd(c, k));
-                }
+                const int i = side ? up*ns_ + s : s;
+                const double sg = side ? 1.0 - near : near - 1.0;
+                const prop_bem::stencil &t = b.grad_[i];
+                const Vec3 &V = Vin[k][i], &nn = b.pan_[i].n;
+                Vec3 g = V - nn*nn.dot(V);
+                for(int m = 0; m < 6; ++m) g += t.w[m]*phi(t.k[m], k);
+                pr[side] = 0.5*(V.squaredNorm() - g.squaredNorm()) - rate(i, k);
+                for(int l = 0; l < 6; ++l) add(line, t.k[l], k, -sg*g.dot(t.w[l]));
+                add(line, i, k, (side ? near : -near)*Vr, -sg);
             }
-            for(int j = 0; j < np; ++j)
+            J(line, line) -= near*Vr;
+            const double r0 = pr[1] - pr[0], r1 = (phi(up*ns_ + s, k) - phi(s, k) - jump(s, k))*Vr;
+            R(line) = -(1.0 - near)*r0 - near*r1;
+            if(near > 0.0 && near < 1.0) J(line, ox[(size_t)k*np + l]) += (r1 - r0)*6.0*t*(1.0 - t)/len;
+        };
+        // p = pv on a cell, and the last one of a cavity
+        auto surface = [&](int line, int c, int k)
+        {
+            const int e = c/ns_, j = c%ns_, r = c + ns_;
+            const int o = part(c, k);
+            const bool end = e == last(o, k);
+            // the last cell: s of it is cavity. The factor 0.3 makes the thickness at the end a smooth function of the length
+            const double s = end ? std::min(1.0, end_(o, k) - e) : 1.0, f = end ? 0.3*s : 1.0;
+            const double V = std::sqrt(V2(r, k)), x = co(c, k), y = 1.0/std::sqrt(1.0 - x*x);
+            const cell &g = g_[(size_t)r], &h = g_[(size_t)c];
+            // p = pv as the speed normal to the cross direction, forwards: V (sqrt(2 (P + ..) - Ub^2) - (Ua - x Ub)/sqrt(1 - x^2)) = 0
+            const double u = y*(Ua(c, k) - x*Ub(c, k)), w2 = 2.0*P(c, k) + u*u, w0 = 0.01*Vr*Vr, w1 = std::sqrt(w2*w2 + w0*w0);
+            const double root = std::sqrt(0.5*(w2 + w1)), dr = 0.25*(1.0 + w2/w1)/root, E = V*(root - u);
+            const double da = -f*V*y, db = 0.5*f*V*(x*y - 2.0*dr*Ub(c, k)), dt = -f*V*dr;
+            add(line, row(e, j), k, da/g.ds, dt);
+            add(line, row(e - 1, j), k, -da/g.ds, dt);
+            for(int m = 0; m < 3; ++m) {add(line, g.kb[m], k, db*g.b[m]); add(line, h.kb[m], k, db*h.b[m]);}
+            R(line) = -f*E;
+            if(end)
             {
-                if(!cav(j, k)) continue;
-                const int line = ox[(size_t)k*np + j];
-                if(open(j, k) > 0.0) {J(line, line) = 1.0; continue;}
-                close(line, j, k);
+                J(line, line) += (1.0 - s)*V;
+                R(line) -= (1.0 - s)*V*(q_(c, k) - qd(c, k));
+                J(line, ox[(size_t)k*np + o]) = 0.3*E - V*(q_(c, k) - qd(c, k));
+            }
+        };
+        // whose is a line: strip, cell or end, and the sector
+        std::vector<std::array<int, 2>> what((size_t)n);
+        for(int k = 0; k < Z_; ++k)
+        {
+            for(int j = 0; j < ns_; ++j) what[(size_t)k*ns_ + j] = {j, k};
+            for(size_t a = 0; a < on[k].size(); ++a) what[(size_t)o1[k] + a] = {on[k][a], k};
+            for(int j = 0; j < np; ++j) if(cav(j, k)) what[(size_t)ox[(size_t)k*np + j]] = {j, k};
+        }
+        parallel_for((n + 3)/4, [&](int t)
+        {
+            for(int line = 4*t; line < std::min(n, 4*t + 4); ++line)
+            {
+                const auto [i, k] = what[(size_t)line];
+                J.row(line).setZero();
+                if(line < o1[0]) edge(line, i, k);
+                else if(line < o1[Z_]) surface(line, i, k);
+                else if(open(i, k) > 0.0) J(line, line) = 1.0;
+                else close(line, i, k);
             }
         });
         // the ends first, from the system without the rest; limited, and what is left follows them
         const int n0 = o1[0], n1 = o1[Z_], n2 = n - n1;
-        const Eigen::PartialPivLU<MatX> lu(J.topLeftCorner(n1, n1));
-        const VecX x1 = lu.solve(R.head(n1));
-        const MatX X = n2 > 0 ? MatX(lu.solve(J.topRightCorner(n1, n2))) : MatX(n1, 0);
+        MatX J1(n1, n1), X = J.topRightCorner(n1, n2);
+        pieces(n1, 16, [&](int c, int m) {J1.middleCols(c, m) = J.block(0, c, n1, m);});
+        const dense_lu lu(std::move(J1));
+        VecX x1 = R.head(n1);
+        lu.solve(x1);
+        if(n2 > 0) lu.solve(X);
         VecX df = VecX::Zero(n2);
         const double inner = x1.size() > n0 ? x1.tail(n1 - n0).cwiseAbs().maxCoeff()/Vr : 0.0;
         const bool ends = n2 > 0 && inner < 0.2;                    // the rest is near enough to its solution for these ends
         if(ends)
         {
-            const MatX B = J.bottomRightCorner(n2, n2) - J.bottomLeftCorner(n2, n1)*X;
-            const VecX r = R.tail(n2) - J.bottomLeftCorner(n2, n1)*x1;      // -h at the ends with the rest solved
+            const MatX J2 = J.bottomLeftCorner(n2, n1), B = J.bottomRightCorner(n2, n2) - J2*X;
+            const VecX r = R.tail(n2) - J2*x1;                      // -h at the ends with the rest solved
             MatX B1 = B;
             VecX r1 = r;
             auto hold = [&](int i, double d) {B1.row(i).setZero(); B1(i, i) = 1.0; r1(i) = d;};
@@ -545,7 +662,8 @@ void prop_vapour::solve(prop_bem &b, const std::vector<std::vector<Vec3>> &Vin, 
         VecX dx(n);
         dx << x1 - X*df, df;
         if(!dx.allFinite()) throw std::runtime_error("prop_vapour: no solution for the cavity");
-        double err = 0.0;
+        // of the circulations by the pressure that their error gives in the next step: alone, without a cavity, they need more than one step, too
+        double err = cdt*dx.head(n0).cwiseAbs().maxCoeff()/(Vr*Vr);
         for(int k = 0; k < Z_; ++k) jump.col(k) += dx.segment(k*ns_, ns_);
         for(int k = 0; k < Z_; ++k)
             for(size_t a = 0; a < on[k].size(); ++a)
@@ -620,7 +738,7 @@ void prop_vapour::solve(prop_bem &b, const std::vector<std::vector<Vec3>> &Vin, 
                         break;
                     }
                     if(cav(j + ns_, k)) tidy(j, k);
-                    if(stuck || gone(j, k) > 0.0 || j >= ns_ - tip || cav(j + ns_, k)) continue;
+                    if(none || stuck || gone(j, k) > 0.0 || j >= ns_ - tip || cav(j + ns_, k)) continue;
                     // two edges with p < pv, ahead of a cavity that is there
                     const int stop_ = any ? (int)from_(j, k) - 2 : ne_;
                     for(int e = 0; e + 1 < stop_; ++e)
@@ -644,6 +762,7 @@ void prop_vapour::solve(prop_bem &b, const std::vector<std::vector<Vec3>> &Vin, 
             ++changes;
         }
         if(!stop && (changed || stuck)) continue;
+        potential(true);
         ok_ = !stop;
         res_ = err;
         flow_ = hn.bottomRows(ns_).cwiseProduct(F.bottomRows(ns_));

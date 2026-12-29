@@ -25,8 +25,9 @@ Author: Ahmet Soydan
 //
 // Wake: every strip leaves the trailing edge and keeps its radius; along it dx/dt = Va + ux, dth/dt = -Omega + ut/r. Aligned: ux and ut
 // are the computed velocities in the middle of the strips over the first revolution, then their mean over its second half; the solution
-// is repeated until it does not change (align, 0: they are 0). 'revs' revolutions with a row per time step, 'far' more with 24 rows each.
-// It is that of the mean inflow, also in time.
+// is repeated until it does not change (align, 0: they are 0). 0.7 of the change is taken; at high load that grows from one repetition to
+// the next, so where the wake moves by more than 2 nD at once the search starts again from the first wake with half the step.
+// 'revs' revolutions with a row per time step, 'far' more with 24 rows each. It is that of the mean inflow, also in time.
 //
 // A cavity (coral_prop_cavity.h), in time only: sources on the backs of the blades, for the angle of each blade. It grows over the first
 // revolution after the start, so that it does not begin with a blow. The pressures are those on the blade below it. The pressures on the
@@ -35,7 +36,9 @@ Author: Ahmet Soydan
 // (compared with a blade that is thicker by the same shape: README.md. The pressures alone make a false thrust)
 //
 // A cavity that follows from the pressure (coral_prop_vapour.h), in time only: 'vapour' instead of 'cavity'. The pressure falls to the one
-// that is given over the first revolution. Its forces are the same ones, minus the momentum of what leaves a cavity that is open at the
+// that is given over the first revolution. In the first twentieth of it no cavity begins: the start of the unsteady solution is a blow, and
+// its suction is not that of the flow (propeller at 12 degrees, 240 steps: 26 in the first step, 7 half a revolution later, in
+// rho (nD)^2/2). Its forces are the same ones, minus the momentum of what leaves a cavity that is open at the
 // trailing edge; not the vapour pressure on it, which on a section with a closed cavity gives 15 % too much lift and a drag. No
 // friction under it.
 //
@@ -66,7 +69,7 @@ namespace coral
         int nc = 28, ns = 14, nh = 8;           // panels along the chord (one side), along the span, on the hub between two blades
         int steps = 120;                        // per revolution
         double revs = 3.0, far = 6.0;           // length of the wake, revolutions
-        int align = 6;                          // repetitions at most
+        int align = 6;                          // repetitions at most (4 times as many where the step is cut)
         double tol = 2.0e-4;                    // change of KT
         double rho = 1000.0, nu = 1.0e-6;
         double tip = 0.95;                      // strips beyond this part of the tip radius keep Morino's condition: the flow around the
@@ -170,7 +173,7 @@ namespace coral
 
     private:
         prop_wake wake(int steps) const;
-        void align();
+        double align(MatX &ux, MatX &wt) const;
         double edge(int j) const;                               // radius between the strips j - 1 and j: mean of leading and trailing edge
         void relative(const std::function<Vec3(const Vec3&)> &inflow);
         void set_cavity();                                      // at the present angle

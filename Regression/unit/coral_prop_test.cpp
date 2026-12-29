@@ -444,6 +444,35 @@ static void test_open_water()
     r.steady(0.4*n*g.D, n);
     check(std::fabs(r.wake_pitch(s.ns/2)/0.4 - 1.0) < 1e-9 && pw > 0.55 && r.KT() < 0.85*k4, fmt("J 0.4: pitch of the wake over D %.3f, KT %.3f; not aligned %.3f, %.3f", pw, k4, r.wake_pitch(s.ns/2), r.KT()));
     s.align = prop_settings().align;
+    // a high load behind which the innermost strips of the wake follow the hub: with whole steps the alignment leaps there until a wake cuts a blade
+    {
+        std::ifstream f("coral_prop_e779a.txt");
+        std::ofstream o("coral_prop_test_high.txt");
+        for(std::string l; std::getline(f, l);)
+        {
+            std::istringstream q(l);
+            std::string w, x, rest;
+            double pitch;
+            q >> w;
+            if(w == "hub") l = "hub -0.6 0 -0.5 0.09 -0.4 0.12 -0.3 0.132 0.4 0.132 1 0.132 1.2 0.09 1.3 0";
+            else if(w == "section") {q >> x >> pitch; std::getline(q, rest); l = "section " + x + fmt(" %.6g", 1.5*pitch) + rest;}
+            o << l << "\n";
+        }
+        o.close();
+        prop_geometry h;
+        std::string msg;
+        const bool ok = h.read("coral_prop_test_high.txt", msg);
+        std::remove("coral_prop_test_high.txt");
+        prop_settings t = s;
+        t.nc = 20; t.ns = 12;
+        // from the first guess, and from the wake of another load
+        propeller a(h, t), b(h, t);
+        a.steady(0.3*n*h.D, n);
+        const int m = a.alignments();
+        b.steady(0.6*n*h.D, n);
+        b.steady(0.3*n*h.D, n);
+        check(ok && m > t.align && std::fabs(a.KT()/b.KT() - 1.0) < 0.01 && a.KT() > 0.57 && a.KT() < 0.59, fmt("pitch x 1.5, J 0.3: KT %.4f after %.0f repetitions, from another wake %.4f", a.KT(), (double)m, b.KT()));
+    }
 
     // in time in the same inflow nothing may change; sound at a point at rest: Bernoulli against FW-H
     s.steps = 60; s.revs = 2.0; s.far = 3.0;
@@ -1122,6 +1151,143 @@ static void test_coupled()
 }
 
 // ---- broadband sound of the blades, through the input
+
+// arcs of observers, and another sampling of the signals
+static void test_directivity()
+{
+    std::cout<<"directivity and sampling"<<std::endl;
+    write_wake("coral_prop_test_wake.txt");
+    const double end = 3.6/rps;
+    std::ostringstream msg;
+    auto text = [&](const std::string &acoustics, const std::string &lines, bool two=false)
+    {
+        std::string t = case_text("ship", end);
+        t.replace(t.find("hub 0 0 0"), 9, "hub 0 0 -2");
+        t = t.substr(0, t.find("acoustics"));
+        if(two)
+        {
+            std::string q = t.substr(t.find("propeller P"));
+            q.replace(0, 11, "propeller Q");
+            q.replace(q.find("hub 0 0 -2"), 10, "hub 0 1 -2");
+            t += q;
+        }
+        return t + "acoustics c0 1500" + acoustics + "\n" + lines;
+    };
+    struct sounds {std::vector<std::vector<double>> arc; std::vector<std::string> of; std::vector<double> level[4], phase; double all[3] = {0.0, 0.0, 0.0}, dt; std::string text; bool file;};
+    auto run = [&](const std::string &t)
+    {
+        msg.str("");
+        coral_case c;
+        c.msg_out = &msg;
+        c.m.msg = &msg;
+        c.read_string(t, ".");
+        timeint ti(c.run.ti);
+        ti.initialize(c.m, 0.0);
+        for(int i = 0; i < (int)std::lround(end/c.run.dt); ++i) ti.advance(c.m, i*c.run.dt, c.run.dt);
+        c.sound->write(".", end, &msg);
+        sounds r;
+        r.dt = c.sound->dt();
+        r.text = msg.str();
+        std::string l;
+        {
+            std::ifstream f("sound_directivity.dat");
+            r.file = f.is_open();
+            while(std::getline(f, l))
+            {
+                if(l[0] == '#') continue;
+                std::istringstream q(l);
+                std::string a, b;
+                std::vector<double> v;
+                q >> a >> b;
+                for(std::string x; q >> x;) v.push_back(std::strtod(x.c_str(), nullptr));
+                r.of.push_back(a + " " + b);
+                r.arc.push_back(v);
+            }
+        }
+        std::ifstream f("sound_tones.dat");
+        while(std::getline(f, l))
+        {
+            std::istringstream q(l);
+            std::string o, name;
+            double h, fr, th, a, lo, b, su, x, le;
+            if(l[0] == '#' || !(q >> o >> name >> h >> fr >> th >> a >> lo >> b >> su >> x >> le)) continue;
+            if(o == "A0") {r.all[0] += 0.5*su*su; r.all[1] += 0.5*th*th; r.all[2] += 0.5*lo*lo;}
+            if(h != 1.0) continue;
+            r.level[0].push_back(le);
+            r.level[1].push_back(20.0*std::log10(th/std::sqrt(2.0)/1e-6));
+            r.level[2].push_back(20.0*std::log10(lo/std::sqrt(2.0)/1e-6));
+            r.phase.push_back(x*deg);
+        }
+        for(const char *q : {"sound_directivity.dat", "sound_tones.dat", "sound_A0.dat", "sound_A1.dat", "sound_A2.dat", "sound_B1.dat"}) std::remove(q);
+        r.level[3].push_back(std::ifstream("sound_A/0.dat").is_open());
+        return r;
+    };
+    // the points of the arcs as observers of their own: xz from downstream upwards, yz from the side upwards, xy from downstream to the side
+    const std::string o = "acoustic_observer A0 3 0 -5 moving ship\nacoustic_observer A1 0 0 -2 moving ship\nacoustic_observer A2 -3 0 -5 moving ship\nacoustic_observer B1 0 3 -5 moving ship\n";
+    const std::string a = "acoustic_arc A 0 0 -5 radius 3 plane xz n 4 moving ship\nacoustic_arc B 0 0 -5 radius 3 plane xy n 4 moving ship\nacoustic_arc C 0 0 -5 radius 3 plane yz n 4 moving ship\nacoustic_arc D 0 0 -5 radius 7 plane xz moving ship\n";
+    const sounds r = run(text(" surface", o + a));
+    double e = 1e9;
+    int above = 0, d = 0;
+    if(r.level[0].size() == 4 && r.arc.size() > 12)
+    {
+        e = 0.0;
+        // rows of A, B, C and the observers at the same places
+        const int same[7][2] = {{0, 0}, {1, 1}, {2, 2}, {4, 0}, {5, 3}, {8, 3}, {9, 1}};
+        for(const auto &q : same) for(int i = 0; i < 3; ++i) e = std::max(e, std::fabs(r.arc[(size_t)q[0]][(size_t)i + 1] - r.level[i][(size_t)q[1]]));
+        for(int i = 0; i < 12; ++i) e = std::max(e, std::fabs(r.arc[(size_t)i][0] - 90.0*(i%4)));
+        for(size_t i = 0; i < r.of.size(); ++i)
+            if(r.of[i] == "D P") {++d; above += -5.0 + 7.0*std::sin(r.arc[i][0]*deg) > 0.0;}
+    }
+    check(e < 2e-3, fmt("arcs in three planes against observers at the same places: %.4f dB", e));
+    check(d > 20 && d < 36 && above == 0, fmt("an arc through the free surface: %.0f of 36 points, none above it", d));
+    check(r.file && !r.level[3][0] && r.text.find("arc A: tones of P from") != std::string::npos, "sound_directivity.dat, no signals of its points, a message");
+    // with three harmonics: the sum and the parts over all of them
+    {
+        std::string t = text("", "acoustic_observer A0 3 0 -5 moving ship\nacoustic_arc A 0 0 -5 radius 3 plane xz n 1 moving ship\n");
+        t.replace(t.find("steps 60"), 8, "steps 120");
+        const sounds u = run(t);
+        double x = 1e9;
+        if(u.arc.size() == 1 && u.arc[0].size() == 7)
+        {
+            x = 0.0;
+            for(int i = 0; i < 3; ++i) x = std::max(x, std::fabs(u.arc[0][(size_t)i + 1] - 10.0*std::log10(u.all[i]/1e-12)));
+        }
+        check(x < 2e-3, fmt("three harmonics: sum, thickness and loading over all of them, %.4f dB", x));
+    }
+    // two propellers: their sum has the phases
+    {
+        const sounds t = run(text("", "acoustic_observer A0 3 0 -5 moving ship\nacoustic_arc A 0 0 -5 radius 3 plane xz n 2 moving ship\n", true));
+        double x = 1e9;
+        if(t.level[0].size() == 3 && t.of.size() == 6 && t.of[4] == "A all")
+        {
+            const auto amp = [&](int i) {return std::sqrt(2.0)*1e-6*std::pow(10.0, t.level[0][(size_t)i]/20.0);};
+            const cd s = std::polar(amp(0), t.phase[0]) + std::polar(amp(1), t.phase[1]);
+            x = std::max(std::fabs(t.arc[4][1] - t.level[0][2]), std::fabs(20.0*std::log10(std::abs(s)/amp(2))));
+        }
+        check(x < 0.01, fmt("two propellers: the sum of their pressures, %.4f dB", x));
+    }
+    // sampling: the step of the signals; the tones stay
+    {
+        const std::string one = "acoustic_observer A0 3 0 -5\n";
+        const double f = 4.0*rps;
+        const sounds p = run(text("", one)), q = run(text(fmt(" sampling %.10g", 37.0*f), one)), u = run(text(fmt(" sampling %.10g", 8.0*f), one));
+        check(std::fabs(p.dt*60*rps - 1.0) < 1e-9 && std::fabs(q.dt*37.0*f - 1.0) < 1e-9 && std::fabs(u.dt*8.0*f - 1.0) < 1e-9 && !p.file, fmt("steps of the signals %.5f, %.5f, %.5f s", p.dt, q.dt, u.dt));
+        const double x = p.level[0].size() == 1 && q.level[0].size() == 1 && u.level[0].size() == 1 ? std::max(std::fabs(q.level[0][0] - p.level[0][0]), std::fabs(u.level[0][0] - p.level[0][0])) : 1e9;
+        check(x < 0.1, fmt("the first harmonic with 37 and 8 values per period: %.3f dB", x));
+    }
+    auto error = [&](const std::string &t, const std::string &word)
+    {
+        coral_case c;
+        c.msg_out = &msg;
+        c.m.msg = &msg;
+        return throws([&] {c.read_string(t, ".");}, word);
+    };
+    const std::string arc = "acoustic_arc A 0 0 -5 radius 3 plane xz";
+    check(error(text(fmt(" sampling %.10g", 7.9*4.0*rps), "acoustic_observer H 0 0 -5\n"), "8 values per period") && error(text(" sampling -1", ""), "sampling") && error(text("", arc + "\n" + arc + "\n"), "the arc 'A' is there already")
+          && error(text("", "acoustic_arc A 0 0 -5 radius 0 plane xz\n"), "radius") && error(text("", "acoustic_arc A 0 0 -5 radius 3 plane zx\n"), "plane") && error(text("", arc + " n 0\n"), "point")
+          && error(text(" surface", "acoustic_arc A 0 0 5 radius 3 plane xz\n"), "above the free surface") && error(text("", arc + " nn 4\n"), "nn") && error(arc + "\n", "acoustics"), "errors of the input name what is wrong");
+    std::remove("coral_prop_test_wake.txt");
+}
 
 static void test_broadband()
 {
@@ -1988,6 +2154,44 @@ static void test_vapour()
         }
         check(a[0] > 1.2*a[1], fmt("with gravity: volume at the top %.2f of that at the bottom", a[0]/a[1]));
         v.gravity.setZero();
+    }
+    // oblique inflow, short steps. A pressure without cavities: the wetted flow, step by step (the circulations need more than one of Newton's
+    // steps; their error grew from step to step); with cavities: none by the blow of the start (without care at step 1), every step solved
+    {
+        prop_settings t;
+        t.nc = 12; t.ns = 8; t.nh = 5; t.steps = 240; t.revs = 1.0; t.far = 2.0; t.rho = 998.0;
+        const double J = 0.71, a = 12.0*M_PI/180.0, V = J*n*g.D;
+        auto oblique = [&](const Vec3&) {return Vec3(V*std::cos(a), 0.0, V*std::sin(a));};
+        propeller w(g, t, true);
+        prop_settings::vapour_settings x;
+        x.pressure = 0.5*t.rho*30.0*n*n*g.D*g.D;
+        t.vapour = x;
+        propeller c(g, t, true);
+        x.pressure = 0.5*t.rho*0.8*n*n*g.D*g.D;
+        t.vapour = x;
+        t.steps = 120;
+        propeller d(g, t, true);
+        w.start(oblique, n);
+        c.start(oblique, n);
+        d.start([&](const Vec3&) {return Vec3(n*g.D*std::cos(20.0*M_PI/180.0), 0.0, n*g.D*std::sin(20.0*M_PI/180.0));}, n);
+        double e = 0.0, early = 0.0, late = 0.0;
+        int bad_ = 0;
+        for(int i = 1; i <= 120; ++i)
+        {
+            d.step();
+            if(i <= 90)
+            {
+                w.step();
+                c.step();
+                e = std::max(e, std::fabs(c.KT()/w.KT() - 1.0));
+            }
+            bad_ += !d.vapour()->converged();
+            double q = 0.0;
+            for(int b = 0; b < g.blades; ++b) q += d.cavity_volume(b);
+            (i <= 6 ? early : late) = std::max(i <= 6 ? early : late, q);
+        }
+        check(e < 1e-6, fmt("oblique inflow, 240 steps per revolution, no cavity: KT differs from the wetted one by %.1e at most", e));
+        check(bad_ == 0 && early == 0.0 && late > 0.0, fmt("with cavities: every step solved, volume over D^3 in the first twentieth of a revolution %.0e, then up to %.1e", early/D3, late/D3));
     }
     // ends of cavities whose solution is at the edge of a cell: Newton's method went to and fro over it there
     for(int q = 0; q < 2; ++q)
@@ -3041,6 +3245,7 @@ int main()
     test_load();
     test_input();
     test_coupled();
+    test_directivity();
     test_broadband();
     test_cavity();
     test_cavity_load();

@@ -3,11 +3,12 @@
 Propellers in potential flow: geometry, a panel method in steady and in unsteady inflow, the wake field of a ship, and the
 propeller as a load on a body. Its surfaces, and permeable ones around it, go to the sound kernel (`acoustic/`) through `io/coral_sound`.
 
-**State:** open water is compared with an experiment (E779A). A sheet cavity is either given (a file) or computed from the pressure. The computed one is
-compared with an experiment without tuning (section Computed cavity): **in uniform inflow its area is 2 to 6 times the measured one (mostly 2.5), in a wake 0.8 to
-1.7 times; the pressures on the walls of the tunnel are consistent with the measured ones at the first harmonic of the blade rate and, without strong cavitation, at
-the second, not at the third and fourth.** The unsteady forces are compared with exact two-dimensional solutions and with themselves, **not with an experiment**.
-The permeable surface and the given cavity are checks of the method against itself.
+**State:** open water is compared with experiments of four propellers: around the design point KQ is within 10 %, KT of E779A within 5 %, of the three others at three of eight points within 5 %, else 5 to 13 % off.
+A sheet cavity is either given (a file) or computed from the pressure. The computed one is compared with experiments without tuning (sections Computed cavity and Three other propellers): **it gives trends, not
+levels.** In uniform inflow its area is 2 to 6 times the measured one (mostly 2.5), in a wake 0.8 to 1.7 times. The pressures on the walls of the tunnel of E779A are consistent with the measured ones at the first
+harmonic of the blade rate and, without strong cavitation, at the second, not at the third and fourth; those above PPTC are up to 10 dB off at the first.
+Of the unsteady flow without cavities the pressures above PPTC with an inclined shaft are compared with an experiment (the largest within 0.7 dB, others up to 5 dB too high), the unsteady forces only with exact
+two-dimensional solutions and with themselves. **No tone is compared with a measured sound under water.** The permeable surface and the given cavity are checks of the method against itself.
 
 ## Content
 
@@ -33,6 +34,7 @@ The permeable surface and the given cavity are checks of the method against itse
     acoustics c0 1500 surface
     acoustic_observer H1 0 0 -100
     acoustic_observer H2 0 50 -20 moving ship
+    acoustic_arc A 2.1 0 -3.9 radius 100 plane yz moving ship                # optional: directivity, 36 points on a circle (those above the surface left out)
     acoustic_permeable S propeller P                                         # optional: radius 1.4, x/R -2.3 to 1, 4 caps
     acoustic_broadband P turbulence 0.45 0.79                                # optional: rms velocity m/s, length m of the turbulence: yours
     acoustic_broadband P trailing_edge                                       # optional: the edges below their boundary layers; 'trip 0.05': turbulent from there on
@@ -69,7 +71,9 @@ A cavity file (angles of the blade from the top in degrees, length over the chor
   the error went with dt^0.65.
 * **The trailing edge is made sharp** (`sharp 0.95` in the file): potential flow cannot leave a round one.
 * **Wake:** helices, the pitch per radius from the velocities in the wake (up to 6 repetitions at the start, then kept). No contraction,
-  no roll-up.
+  no roll-up. A repetition takes 0.7 of the difference; **at high load that diverged** (PPTC, shaft at 12 degrees, J 0.6), or ended at a wrong wake without a message (at 6 degrees KT 1.20 instead
+  of 0.58). Where the wake leaps by more than 2 nD the search now begins again with half the step; the result does not depend on the wake it starts from (11 cases within 0.6 %, most within 0.1 %).
+  Where it converged before nothing changes, to the last digit.
 * **Wake field free of divergence.** Measured in one plane and used for every x, a wake field has a net flow into or out of any closed
   surface, and the blades get sources with a sum that is not zero. Behind and ahead of the plane the field is therefore
   ux = ux0 - g div, u_r and u_t = g' times those of the plane, with g = L tanh(x/L) and div their divergence in the plane. All measured
@@ -89,7 +93,10 @@ A cavity file (angles of the blade from the top in degrees, length over the chor
 * **The same term is a dipole in the sound of a cavity as a point.** A volume V(t) alone (the usual monopole) misses it.
 * **Over the angle, squares of cubic splines** through the square roots of the data: never negative, 0 between two zeros, no kink where the cavity
   begins or ends (a kink in the volume is a peak in the sound).
-* **It grows over the first revolution**, so the start is no blow; sound is evaluated after it. For a computed one the pressure of vapour rises to its value in that time.
+* **It grows over the first revolution**, so the start is no blow; sound is evaluated after it. For a computed one the pressure of vapour rises to its value in that time, and none begins in the first
+  twentieth of it: the wetted solution starts with a blow of its own (shaft at 12 degrees, 240 steps: suction 26 in the first step, 7 half a revolution later, in rho (nD)^2/2).
+* **The circulations are part of the test that ends Newton's method**, with a cavity or without. Without them it stopped after one step where no blade had a cavity, and the error grew from step to step
+  (shaft at 12 degrees, 240 steps: until there was no solution). Now a run with a pressure too high for cavities is the wetted one to 1e-9.
 * **Computed cavity: p = pv on it, and where it ends its thickness is 0.** Unknown are the sources on the cells, the ends and the jumps in the wake, of all strips and
   blades together (Newton). The condition is set on the blade below the cavity, linear in the thickness. The last cell is a cavity in part, so the length is no number of cells.
 * **p = pv as a speed forwards.** The pressure alone knows only the square of the speed: the solution then can jump to a flow backwards under the cavity.
@@ -141,6 +148,40 @@ J 0.87 with the Reynolds number.
 At J 0.88, default 0.1552 / 10 KQ 0.3200: hub panels 5 to 14 +-0.2 %; near wake 1.5 to 6 revolutions 0.1 %; far wake 12 instead of 6 -0.1 %,
 none +0.5 %; `tip` 0.9 / 0.97 -0.3 / -0.2 %; Morino's condition everywhere +1.5 %; no friction 0.1609 / 0.2840; **a wake with the
 pitch of the inflow, not aligned: -4 %, at J 0.4 -21 %.**
+
+### Three other propellers: PPTC VP1304, KP505, Princess Royal
+
+Measurements of SVA Potsdam (workshops smp'11 and smp'15), NMRI/SRI and KRISO, and of a round robin of five tunnels. Nothing was adjusted. The geometries are fits to the published CAD files
+(rms 0.08 to 0.09 mm; PPTC half the points within 0.12, a tenth more than 0.80 mm off, on a diameter of 250 mm). All cases with their targets, which were written down before the first run:
+`fnpf-coral/acoustics/checks/14_*` (`sh 14_run.sh`, results in `14_results.txt`).
+
+**Open water**, 28 x 14 panels, difference from the measurement:
+
+| | J 0.4 | 0.5 | 0.6 | 0.7 | 0.8 | 1.0 | 1.2 | 1.4 | 1.5 |
+|---|---|---|---|---|---|---|---|---|---|
+| PPTC, KT (10 KQ) | | | -7 % (-10) | | -4 % (-4) | **-1 % (0)** | **+3 % (+4)** | **+10 % (+7)** | +24 % (+9) |
+| KP505, KT (10 KQ) | -8 % (-10) | -7 % (-7) | **-7 % (-5)** | **-8 % (-3)** | **-12 % (-4)** | | | | |
+| Princess Royal, KT (10 KQ) | **-5 % (-4)** | **-2 % (+1)** | | | | | | | |
+
+* Bold: around the design point, target 5 % for KT, 10 % for KQ. **KQ is within it at all eight points, KT at three:** PPTC at J 1.4, KP505 everywhere and Princess Royal at J 0.4 (-5.4 %) are outside.
+* **KP505 has too little thrust, and no choice in the method explains it:** panels (20 x 10 to 40 x 20) 0.2 %, Morino's condition at the trailing edge 0.2 %, the wake not aligned makes it worse
+  (-7 % at J 0.7), without friction it would still be 4.5 % low (J 0.7). The two published measurements differ by 4 % at J 0.7. Not settled.
+* Other panels change KT by 1.2 % or less, Princess Royal with 28 strips along the span by 2 %.
+
+**Shaft inclined by 12 degrees** (PPTC, thrust along the shaft, 24 x 12 panels, 60 steps): -5.6, -2.7, 0.0, +3.1, +11.1 % at J 0.6, 0.8, 1.0, 1.2, 1.4: the errors of open water.
+
+**Pressures on the wall of the tunnel above that propeller**, blade rate, against the mean of the measurement (sensors p2 19 mm ahead of the centre of the propeller, p5 31 mm and p10 81 mm behind it; 240 steps):
+
+| dB | J 1.019 | J 1.269 | J 1.408 |
+|---|---|---|---|
+| wetted, p2 / p5 / p10 | +3.8 / -0.1 / +2.2 | +3.2 / -0.2 / +4.1 | +2.5 / -0.7 / +5.1 |
+| with the computed cavity | +4.5 / +2.7 / +7.3 | +6.0 / +0.1 / +1.0 | +3.8 / +10.4 / -8.7 |
+| the same, twice the blade rate | -9.0 / +5.8 / +6.7 | +10.3 / +11.4 / +8.6 | -15.9 / -4.1 / -0.8 |
+
+* **Wetted: the largest pulse (p5) is right within 0.7 dB, the two beside it are 2 to 5 dB too high.** Four of nine are outside of the target of 3 dB. Steps and panels change them by 0.2 dB. The calculations of
+  the workshop scatter as much (J 1.019: p2 0.44 to 0.71 kPa, here 0.60, measured 0.39). 
+  Twice the blade rate, without a target, is -6.6 to +4.5 dB off (measured: 3 to 6 % of the first at p2 and p5, 8 to 35 % at p10).
+* **With the computed cavity the target is missed at 6 of 9 points, for twice the blade rate (6 dB) as well.** It cannot be used for levels. See the next sections for why: the extent of the sheet.
 
 ### In time
 
@@ -380,13 +421,13 @@ Largest area over A0, and the area from -40 to 20 degrees over the measured one:
 | sigma0 | 2.5 | 3.5 | 4.5 | 5.5 | 6.5 | 7.5 |
 |---|---|---|---|---|---|---|
 | measured | 0.568 | 0.328 | 0.231 | 0.139 | 0.128 | 0.116 |
-| nominal wake | 0.583 | 0.398 | 0.281 | 0.194 | 0.137 | 0.111 |
-| effective wake | 0.455 | 0.292 | 0.201 | 0.139 | 0.095 | 0.078 |
-| nominal, over measured | 1.04 | 1.42 | 1.68 | 1.70 | 1.34 | 1.27 |
-| effective, over measured | 0.81 | 1.01 | 1.15 | 1.16 | 0.88 | 0.85 |
+| nominal wake | 0.583 | 0.398 | 0.281 | 0.195 | 0.139 | 0.111 |
+| effective wake | 0.455 | 0.292 | 0.201 | 0.140 | 0.095 | 0.079 |
+| nominal, over measured | 1.04 | 1.42 | 1.68 | 1.71 | 1.35 | 1.28 |
+| effective, over measured | 0.81 | 1.01 | 1.15 | 1.17 | 0.89 | 0.85 |
 
 * Largest between the top and 10 degrees after it, measured between 10 degrees before the top and the top: the computed cavity lasts longer after the top.
-* **The effective wake is the consistent one and fits better, but at a thrust that is too low:** KT 0.152, measured 0.175 (nominal 0.167). With the area too large in uniform inflow, the agreement is
+* **The effective wake is the consistent one and fits better, but at a thrust that is too low:** KT 0.151, measured 0.175 (nominal 0.167). With the area too large in uniform inflow, the agreement is
   partly two errors that cancel.
 * 60, 120, 180, 240 steps: largest area at sigma0 4.5 0.275, 0.279, 0.281, 0.282; 36 panels along the chord 0.292, 16 along the span 0.262; left and right of the wake exchanged 0.277.
 
@@ -413,7 +454,20 @@ amplitudes a, b allow them from |a - b| to a + b. Number of differences in these
 steps) and in 4 runs of 20 revolutions. 4 to 5 iterations per step in uniform inflow, 5 to 18 in the wake. One section (NACA 0004, 4 degrees, sigma 0.8: the cavity ends at the trailing edge) has no solution
 with 80 panels, but with 28, 40, 56 and 120.
 
-Without a computed cavity all results are those from before, to the last digit. Programs and all numbers: case 8 of the plan of the sound solver (`checks/08_*`, not in this repository).
+These numbers were run again after two corrections of the solver (the circulations in the test that ends the Newton steps; no cavity in the first twentieth of a revolution): in uniform inflow the same, in the wake
+the largest areas change by at most 0.002 and KT by 0.3 to 1 %; the table has the new ones. Without a computed cavity all results are those from before, to the last digit. Programs and all numbers: case 8 of the plan of the sound solver (`checks/08_*`, not in this repository).
+
+**Two other propellers in uniform inflow** (24 x 12 panels, 60 steps, sigma_n with nD; checks 14, every step solved):
+
+| | sigma_n | KT without | with cavity | measured without | with |
+|---|---|---|---|---|---|
+| PPTC, J 1.019 | 2.024 | 0.375 | 0.363 | 0.387 | 0.373 |
+| PPTC, J 1.269 | 1.424 | 0.252 | 0.226 | 0.245 | 0.206 |
+| PPTC, J 1.408 | 2.000 | 0.182 | 0.177 | 0.167 | 0.136 |
+
+* **The loss of thrust is right at J 1.019 (3.2 %, measured 3.7), too small at 1.269 (10 %, measured 16) and hardly there at 1.408 (3 %, measured 18).** For E779A it is too large. KT itself: -2.5, +9.4, +30 %.
+* **Princess Royal, J 0.4: the sheet reaches much further in than observed:** at sigma_n 2.22 to 0.23 R, observed in five tunnels 0.70 to 0.80 R; at 0.72 to 0.18 R, observed 0.30 to 0.80 R. Target (0.1 R) missed.
+  Over a revolution it sweeps 0.28 (24 x 12 panels) or 0.70 of the disc (36 x 18) at sigma_n 2.22: thin sheets at the leading edge come and go with the panels. At 0.72 it is 0.91 or 0.88.
 
 ### Broadband sound
 
@@ -555,11 +609,40 @@ E779A at 9 blade rates is at k 17 (0.7 R). 14 panels: 1 dB more at k 3 and 6. Ta
 
 44 deliberate errors in this part were each found by the test. **Cost:** 12.8 instead of 8.8 ms per step (`steps 360 panels 28 20 8 wake_length 1 6`, 10 threads, M4 Pro), 1 GB: 12 revolutions of a ship's propeller with 3 observers in 55 s.
 
+### Steps, panels, distance, sampling: a ship's propeller
+
+E779A with D 7.9 m, 1.6 rps, blade rate 6.4 Hz, wetted, in a smooth wake; five hydrophones that move with the ship, 10 to 1000 m away. Change of the level of the blade rate [dB], largest of the five:
+
+| against the default (120 steps, 28 x 14 x 8 panels) | blade rate | twice, 100 m ahead / below / beside, wake with 3 % of its 8th harmonic |
+|---|---|---|
+| 60 steps | 0.70 | -1.4 / -4.2 / -1.2 |
+| 240 steps | 0.20 | +0.2 / +0.9 / +0.2 |
+| 20 x 10 panels | 0.28 | +0.4 / +2.4 / +1.4 |
+| 40 x 20 panels | 0.20 | -0.2 / -0.4 / -0.7 |
+
+* **A tone that the wake does not excite is not a result.** In the smooth wake twice the blade rate is 52 dB below the blade rate on the axis; it is what is left of rings of the blade that cancel, and changes by up to
+  10 dB with the panels.
+* **On the axis** the sound is that of the force of all panels on a ring, to 0.002 dB at the blade rate, 0.2 dB at twice that (default steps and panels, and finer). From 100 to 1000 m it follows the exact field to 0.03 dB.
+* **Permeable surface against the blades,** radius 1.4 and 1.7: -0.56 to +0.52 dB at the blade rate, target 0.5 dB just missed; the radius changes it by 0.05 dB. Twice the blade rate: not usable (up to 11 dB).
+* **Sampling of the hydrophones** (`acoustics ... sampling`) of 154, 200 and 1000 Hz instead of the 192 Hz of the propeller: blade rate 0.000 dB, twice that 0.03 dB; the third harmonic, more than 80 dB below the first, up to 1.2 dB.
+* 1, 4 and 7 threads: all files the same bytes. Without `acoustics` 5.4 s instead of 5.5 s, no file of sound, the forces the same bytes.
+
 ## Cost
 
 Default panels, 120 steps per revolution, Apple M4 Pro, 8 threads: 2 s for the start, 8 ms per step, 0.6 GB. Four
 revolutions with 9 observers: 4 s; with a permeable surface (default, 6360 points) 8 s and 1.5 GB. 40 x 20 panels: 12 s, 1.8 GB. A given
-cavity: 7.7 instead of 4.4 ms per step (uniform inflow, without sound). A computed one: 1.5 to 1.7 times the time of a run without (in a wake, one thread, 24 x 12 panels). In a
+cavity: 7.7 instead of 4.4 ms per step (uniform inflow, without sound).
+
+A computed cavity in a wake, default panels, 3 revolutions with 3 observers, 0.7 GB; the matrix of Newton's method is built and solved with all threads, with the same bytes for any number of them:
+
+| threads | 1 | 4 | 8 | 14 |
+|---|---|---|---|---|
+| wetted | 16.2 s | 5.0 s | 2.8 s | 2.6 s |
+| with the cavity | 26.9 s | 9.5 s | 6.9 s | 7.3 s |
+| times | 1.7 | 1.9 | 2.4 | 2.8 |
+| before (one thread for the matrix) | | 13.8 s | 12.3 s | 12.7 s |
+
+In a
 run coupled to REEF3D every rank computes the propeller, with that memory.
 
 ## Not covered
@@ -567,7 +650,7 @@ run coupled to REEF3D every rank computes the propeller, with that memory.
 * **A given cavity** is where the file says, whether or not the pressure there is that of vapour, and its sound is as good as the
   file: a level follows the second derivative of the volume. Only on the back of the blades, ending on the blade.
 * **A computed cavity** is a sheet on the back of the blades. No cavity of the tip or hub vortex, no clouds that separate from the sheet, no bubbles, none on the face; no effect
-  of the boundary layer on where it begins, none of gas or nuclei. Expect the errors of the section above; levels above the second harmonic of the blade rate are not to be used.
+  of the boundary layer on where it begins, none of gas or nuclei. Expect the errors of the sections above: trends at the first and second harmonic of the blade rate, no levels; harmonics above are not to be used.
   A run stops where a step has no solution (residual 0.05); smaller ones are counted (`_cavity_unsolved`).
 * Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. In synthetic turbulence it has that of the leading edges at low frequency. `acoustic_broadband` puts models and an empirical level beside it. That of the tip vortex and of blunt trailing edges (singing) is nowhere.
 * Friction stays that of the wetted blade under a cavity.

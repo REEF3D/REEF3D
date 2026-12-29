@@ -24,7 +24,8 @@ Author: Ahmet Soydan
 // coral_prop_bem.h in time. Per strip up to two cavities on the back (a sheet divides where it becomes thin in the middle), each from a
 // cell to an end between the edges of a cell (cells: the panels of the back from the leading edge on; the last two before the trailing
 // edge stay without). Unknown: the sources q on the cells, the ends and the jumps of phi in the wake, of all strips and blades together
-// by Newton's method.
+// by Newton's method, until none of the three changes (the jumps as well when there is no cavity: pressures that are equal at the trailing
+// edge are not linear in them). The matrix is built and solved with the threads of the library, the same to the last digit for any number.
 //   on a cavity    p = pv at the edges of the cells, as the speed along the strip that belongs to it (forwards: the square of it alone
 //                  also has a solution with the flow reversed). With dphi/dt and the flow across the strips; dphi/dt of the sources with
 //                  two levels in time (with three, the end of a cavity gives suction a step later). Linear in the thickness: the condition is
@@ -83,6 +84,7 @@ namespace coral
         double tol = 1.0e-7;
         int limit_steps = 200;
         int tip = 0;                                            // the last strips never have a cavity
+        bool none = false;                                      // no new cavities in the next step
 
         void save(state_out&) const;                            // the state of a run
         bool load(state_in&);
@@ -104,6 +106,8 @@ namespace coral
         std::vector<MatX> G_;                                   // response of phi (panels, then cells of the wake) to the jumps
         typedef Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> matrix_rows;
         std::vector<matrix_rows> C_, H_;                        // to the sources; H_: G_ by rows
+        static constexpr int ROWS = 64;                         // of phi at a time on a thread
+        std::vector<char> need_;                                // of these pieces: wanted before the end of a step
 
         MatX phi1_, phi2_;                                      // the potential of the sources one and two steps ago
         MatX q_, hb_;                                           // cells x sectors: sources, thickness

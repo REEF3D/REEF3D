@@ -30,6 +30,8 @@ Author: Ahmet Soydan
 //                          thickness, loading and both, level of both [dB re pref]. Only harmonics with at least 10 steps of the
 //                          propeller per period: above, the pressures are not resolved, and what is there is numerical noise, no sound.
 //                          Propellers with the same blade rate: also their sum, as 'all'
+//   sound_directivity.dat  of arcs of observers (add_arc): per arc, propeller and angle the level of the resolved tones, of their thickness, loading
+//                          and cavity, and of every harmonic. No signals in time, no broadband sound of these points
 //                          With a cavity (given or computed, coral/prop/) its sound is a part too, and in the sum: that of its sources on the
 //                          blades. Beside it, in no sum, that of the same cavities as points with their volumes and forces, 'as volumes',
 //                          as a check: the two differ by what the size of a cavity does close to it. Of a given one only harmonics with at least 8 of
@@ -81,6 +83,7 @@ namespace coral
         bool surface = false;                                   // a free surface at z = 0 mirrors the sound (pressure 0)
         double from = std::numeric_limits<double>::quiet_NaN(); // of the tones; default: two revolutions after the start
         double every = 0.0;                                     // 0: at the end only
+        double sampling = 0.0;                                  // of the signals [Hz], 0: as many as the steps of the propeller
     };
 
     class sound_output
@@ -89,13 +92,16 @@ namespace coral
         explicit sound_output(const sound_settings &s) : s_(s) {}
         // before the first step. An observer at x at t = 0 with a constant velocity
         void add_observer(const std::string &name, const Vec3 &x, const Vec3 &v=Vec3::Zero());
+        // n points on a circle for the directivity, axes a and b (unit vectors): x + radius (a cos + b sin) at t = 0, the angle from 0 on. With a
+        // free surface those above it are left out
+        void add_arc(const std::string &name, const Vec3 &x, double radius, const Vec3 &a, const Vec3 &b, int n, const Vec3 &v=Vec3::Zero());
         void add_propeller(prop_load&);
         // before the start of the propeller
         void add_permeable(const std::string &name, prop_load&, const prop_permeable_settings&);
         // a broadband mechanism on the blades, before add_propeller; files up to the frequency to [Hz]
         void add_broadband(const prop_load&, std::shared_ptr<const section_noise>, double to);
         int permeables() const {return (int)per_.size();}
-        int observers() const {return (int)obs_.size();}
+        int observers() const {return (int)obs_.size();}        // with the points of arcs
         int propellers() const {return (int)src_.size();}
 
         // the common range of the signals of all propellers at observer o; false: nothing has arrived yet
@@ -116,7 +122,8 @@ namespace coral
         void write(const std::string &dir, double t, std::ostream *msg=nullptr);
 
     private:
-        struct observer {std::string name; Vec3 x, v;};
+        struct observer {std::string name; Vec3 x, v; bool arc = false;};
+        struct arc {std::string name; std::vector<std::pair<int, double>> at;};         // observers and their angles [deg]
         struct source
         {
             std::string name;
@@ -148,6 +155,7 @@ namespace coral
         // whole revolutions at the end of a signal of n values from the time from on: the number of values, 0: less than one
         long whole(long n, double t0, double from, const source&) const;
         std::vector<sound_tone> tones(const std::vector<double> &p, double t0, double from, const source&, int nh) const;
+        void write_directivity(const std::string &dir, std::ostream *msg);
         void write_permeable(const std::string &dir, std::ostream *msg);
         void write_broadband(const std::string &dir, const std::vector<tone_sum>&, std::ostream *msg);
 
@@ -155,6 +163,7 @@ namespace coral
         double dt_ = 0.0, next_ = 0.0;
         std::string label_;
         std::vector<observer> obs_;
+        std::vector<arc> arc_;
         std::vector<std::unique_ptr<source>> src_, per_;
         std::vector<fwh_panel> buf_;
         std::vector<std::pair<const prop_load*, std::shared_ptr<const section_noise>>> broad_;
