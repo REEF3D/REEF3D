@@ -512,6 +512,13 @@ void sflow_amr::sediment_step_sflow(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *
                      gsed(B.g)->exner()->amr_field(gsed(B.g)->s,n,B.ic,B.jc) = v[n];
                  });
 
+        // the covered cells of level 0 on the neighbouring ranks: the slopes of the coarse cells next to a patch whose edge
+        // lies on a rank boundary. With the qb of the level-0 physics there the cells around the patch, and the erosion at
+        // its edge, depended on the partition
+        if(maxlev>=1)
+        for(int n=0; n<sediment_exner::amr_nfield; ++n)
+        pgc->gcsl_start4(p,n==0 ? s0->s->qb : s0->exner()->bend_slice(n),1);
+
         // 2. qb around the blocks and in the ring of the native grid (multi-block grid), around the patches
         if(nblk>0)
         fill_run0(sediment_exner::amr_nfield,7958,
