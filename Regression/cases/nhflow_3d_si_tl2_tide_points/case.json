@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_si_tide_points",
+ "ctrl_set": {
+  "A 510": "12"
+ },
+ "steps": 120,
+ "description": "nhflow_3d_si_tide_points with two stages (A 510 12): the hydrostatic semi-implicit step of one Cartesian grid with the second-order time levels and the fourth-order horizontal operators (nhflow_momentum_SI: tl2, ho_begin), clamped level edges: the CPU run of the device cases `_n60_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "tide",
+  "background"
+ ],
+ "covers": [
+  "nhflow_momentum_SI: tl2 with SSP-RK2 stages, ho_begin, open level edges"
+ ],
+ "architect": "Hans Bihs"
+}
