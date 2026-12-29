@@ -353,6 +353,8 @@ private:
 
     // diffraction from an FNPF transfer function (A 718 3, seastate_f_transfer.cpp)
     void transfer_ini(lexer*, ghostcell*);
+    void transfer_solve(lexer*, ghostcell*);    // A 718 4: the transfer function by SEASTATE itself (seastate_f_mildslope.cpp)
+    std::string tname = "seastate-transfer.r3k";
     void transfer(lexer*, ghostcell*);
     void companion(lexer*, ghostcell*);     // the waves of the transfer function as SEASTATE carries them through the box
     void transfer_report(lexer*);

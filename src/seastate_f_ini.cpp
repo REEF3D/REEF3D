@@ -414,11 +414,15 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     if(p->A718==3)
     transfer_ini(p,pgc);
 
+    // by SEASTATE itself (A 718 4): after the first solution (parameters)
+    if(p->A718==4)
+    HsN = new slice4(p);
+
     parameters(p,pgc);
 
     pprint = new seastate_vtp(p,e,pgc,coupled);
 
-    if(ptrans!=nullptr)
+    if(HsN!=nullptr)
     pprint->add_field("Hs_SEASTATE",HsN);
 
     if(wmet!=nullptr)
@@ -702,10 +706,12 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 768: u* of A 732 3 and 4 must be 0 (the fixed point in every evaluation) or 1 (from the wave stress of the last time step, ecWAM)";
     else if(p->A799!=0 && p->A799!=1)
     msg = "A 799: the convergence test must be 0 (change per iteration) or 1 (estimated distance to the solution)";
-    else if(p->A718<0 || p->A718>3)
-    msg = "A 718: diffraction must be 0 (off), 1 (as SWAN, total energy), 2 (per frequency) or 3 (from an FNPF transfer function, seastate-transfer.r3k)";
-    else if(p->A718==3 && g1>0 && p->A795>0.0)
-    msg = "A 718 3 with mesh refinement (G 1): not with the spectral sparsity (A 795)";
+    else if(p->A718<0 || p->A718>4)
+    msg = "A 718: diffraction must be 0 (off), 1 (as SWAN, total energy), 2 (per frequency), 3 (from an FNPF transfer function, seastate-transfer.r3k) or 4 (by SEASTATE itself, from the mild-slope equation)";
+    else if(p->A718==4 && (coupled || p->A700!=2))
+    msg = "A 718 4: stationary runs (A 700 2) of SEASTATE alone for now";
+    else if(p->A718>=3 && g1>0 && p->A795>0.0)
+    msg = "A 718 3 and 4 with mesh refinement (G 1): not with the spectral sparsity (A 795)";
     else if(p->A718>=1 && p->A770==1)
     msg = "A 718: diffraction is not available with the surfbeat model (A 770 1)";
 
