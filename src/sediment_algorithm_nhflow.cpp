@@ -56,9 +56,6 @@ void sediment_f::sediment_algorithm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc,
     if(grids!=nullptr)
     {
     grids->sediment_step_nhflow(p,d,pgc,pflow,this);
-    
-    // the grids keep the exchange of the last flow step (sediment_amr.cpp)
-    pnhfsusp->bed_done(p,s);
     }
     else
     {
@@ -179,6 +176,10 @@ void sediment_f::sediment_algorithm_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc,
 
 void sediment_f::start_susp_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow, solver *psolv)
 {
+    // multi-block grids: all grids together (nhflow_amr_susp.cpp)
+    if(grids!=nullptr && grids->susp_step_nhflow(p,d,pgc,pflow,psolv,this))
+    return;
+
     pnhfsusp->start(p,d,pgc,pnhfsuspdisc,pnhfsuspdiff,psolv,pflow,s);
 }
 

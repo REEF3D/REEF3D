@@ -65,6 +65,24 @@ nhflow_suspended_IM1::~nhflow_suspended_IM1()
 
 void nhflow_suspended_IM1::start(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_scalar_convection *pconvec, nhflow_diffusion *pdiff, solver *psolv, ioflow *pflow, sediment_fdm *s)
 {
+    start_part(p,d,pgc,pconvec,pdiff,psolv,pflow,s,0);
+    start_part(p,d,pgc,pconvec,pdiff,psolv,pflow,s,1);
+
+    // sediment balance (every P 12 steps)
+    if(p->count%p->P12==0)
+    {
+    double v[4]={0.0,0.0,0.0,0.0};
+    balance_sum(p,d,s,nullptr,v);
+    balance_print(p,pgc,v);
+    }
+}
+
+// the step in parts, for the blocks of a multi-block grid (nhflow_amr_susp.cpp): 0 the system of the grid up to the
+// call of the solver, 1 the rest of the step with the solution in d->CONC
+void nhflow_suspended_IM1::start_part(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_scalar_convection *pconvec, nhflow_diffusion *pdiff, solver *psolv, ioflow *pflow, sediment_fdm *s, int part)
+{
+    if(part==0)
+    {
     starttime=pgc->timer();
     wet_columns(p,d);
     pconvec->wet_mask(WETS);
@@ -113,6 +131,10 @@ void nhflow_suspended_IM1::start(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_sc
     
     p->N43 = n43;
     }
+
+    return;
+    }
+
 	pgc->start60V(p,d->CONC,gcval_susp);
     fillconc(p,d,pgc,s);
     
@@ -128,40 +150,46 @@ void nhflow_suspended_IM1::start(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_sc
 	p->suspiter=p->solveriter;
 	if(p->mpirank==0 && (p->count%p->P12==0))
 	cout<<"suspiter: "<<p->suspiter<<"  susptime: "<<setprecision(3)<<p->susptime<<endl;
-    
-    // sediment balance (every P 12 steps): suspended volume, bed change (solids) since the start, the sediment
-    // of dried columns not yet deposited and the exchange since the last bed update, which the bed takes in the
-    // next sediment step (S 62 1); closed domains: the sum stays constant when the sediment time step is the flow
-    // time since the last bed update (S 15 4, or S 15 3 with S 42 1, S 44 1) and S 17 1, S 35 1
-    if(p->count%p->P12==0)
-    {
-    double vol=0.0, bed=0.0, dry=0.0, pend=0.0;
-    
+}
+
+// sediment balance: suspended volume, bed change (solids) since the start, the sediment
+// of dried columns not yet deposited and the exchange since the last bed update, which the bed takes in the
+// next sediment step (S 62 1); closed domains: the sum stays constant when the sediment time step is the flow
+// time since the last bed update (S 15 4, or S 15 3 with S 42 1, S 44 1) and S 17 1, S 35 1
+// own: the columns of the grid that count (multi-block grids: not the cells around a block), nullptr all;
+// v: volume, bed, dry, pending exchange, added to
+void nhflow_suspended_IM1::balance_sum(lexer *p, fdm_nhf *d, sediment_fdm *s, const std::function<bool(int,int)> &own, double *v)
+{
     // the plan area of a column: on a curvilinear grid (G 50) AREA2D (DXN, DYN are the spacings of the index grid)
     auto area = [&](int a, int b) { const int q = (a-p->imin)*p->jmax + (b-p->jmin); return p->geo_curv==1 ? p->AREA2D[q] : p->DXN[a+marge]*p->DYN[b+marge]; };
     
     SLICELOOP4
-    pend += ED(i,j)*area(i,j);
+    if(!own || own(i,j))
+    v[3] += ED(i,j)*area(i,j);
     
     LOOP
     if(p->DF[IJK]>0 && WETS[IJ]==1)
-    vol += MAX(d->CONC[IJK],0.0)*p->DZN[KP]*MAX(d->WL(i,j),0.0)*area(i,j);
+    if(!own || own(i,j))
+    v[0] += MAX(d->CONC[IJK],0.0)*p->DZN[KP]*MAX(d->WL(i,j),0.0)*area(i,j);
     
     SEDSLICELOOP
+    if(!own || own(i,j))
     {
-    bed += (1.0-p->S24)*(s->bedzh(i,j)-s->bedzh0(i,j))*area(i,j);
-    dry += s->dryd(i,j)*area(i,j);
+    v[1] += (1.0-p->S24)*(s->bedzh(i,j)-s->bedzh0(i,j))*area(i,j);
+    v[2] += s->dryd(i,j)*area(i,j);
     }
-    
-    vol = pgc->globalsum(vol);
-    bed = pgc->globalsum(bed);
-    dry = pgc->globalsum(dry);
-    pend = pgc->globalsum(pend);
+}
+
+void nhflow_suspended_IM1::balance_print(lexer *p, ghostcell *pgc, const double *v)
+{
+    const double vol = pgc->globalsum(v[0]);
+    const double bed = pgc->globalsum(v[1]);
+    const double dry = pgc->globalsum(v[2]);
+    const double pend = pgc->globalsum(v[3]);
     
     if(p->mpirank==0)
     cout<<"suspended load (S 12): volume "<<setprecision(8)<<vol<<" m^3, bed change "<<bed<<" m^3, dried columns "<<dry
         <<" m^3, pending exchange "<<-pend<<" m^3, balance "<<vol+bed+dry-pend<<" m^3"<<endl;
-    }
 }
 
 /*--------------------------------------------------------------------
@@ -906,6 +934,28 @@ void nhflow_suspended_IM1::inflow_conc(lexer *p, fdm_nhf *d, sediment_fdm *s)
     
     double cm;
     
+    // multi-block grid: the inflow faces of the blocks (G 54 type 1, 3), the cells of gcin next to the ghost cells
+    // with IO 1 (nhflow_amr::open_lists)
+    if(p->geo_mb>0 || p->amr_own_io==1)
+    {
+        for(int q=0; q<p->gcin_count; ++q)
+        if(p->gcin[q][3]==1 && p->gcin[q][2]==0)
+        {
+        i=p->gcin[q][0];
+        j=p->gcin[q][1];
+        cm=0.0;
+
+            for(k=0; k<p->knoz; ++k)
+            cm += MAX(d->CONC[IJK],0.0)*p->DZN[KP];
+
+            for(k=0; k<p->knoz; ++k)
+            if(p->IO[Im1JK]==1)
+            d->CONC[Im1JK] = d->CONC[Im2JK] = d->CONC[Im3JK] = (cm>1.0e-12) ? cin*MAX(d->CONC[IJK],0.0)/cm : cin;
+        }
+
+        return;
+    }
+
     // x-
     if(p->origin_i==0)
     for(j=0; j<p->knoy; ++j)
@@ -978,7 +1028,7 @@ void nhflow_suspended_IM1::bcsusp_start(lexer *p, fdm_nhf *d, ghostcell *pgc, se
             // implicit zero gradient, the off-diagonal is folded into the diagonal, so the
             // diffusive flux through the face is exactly zero (explicit C^n left a flux ~ C^(n+1)-C^n);
             // at inflow edges the inflow concentration is the cell value
-            if(cin_on==1 && i+p->origin_i==0 && p->IO[Im1JK]==1 && p->DF[Im1JK]>0)
+            if(cin_on==1 && (i+p->origin_i==0 || p->geo_mb>0 || p->amr_own_io==1) && p->IO[Im1JK]==1 && p->DF[Im1JK]>0)
             {
             d->rhsvec.V[n] -= d->M.s[n]*CONC[Im1JK];
             d->M.s[n] = 0.0;

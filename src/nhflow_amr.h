@@ -142,7 +142,7 @@ using namespace std;
 //  (with A 510 2/3; on a multi-block grid the blocks break as one grid), A 560 0/1/2/21/22 (turbulence on every grid, nhflow_amr_turb.cpp; not with
 //  A 561, A 563; with G 7 1 every level steps its own with its time step), B 200 0, X 10 0/1/2 (X 60 1, X 16 0, A 516 0/1/3; X 15 8, the sharp
 //  hull: on every grid, G 7 0/1, the zone around it (G 12, or implicit with G 10 boxes or flags),
-//  A 520 1, one body), S 10 0/1 (bed load on every grid, nhflow_amr_sed.cpp; S 12 0, S 51 0,
+//  A 520 1, one body), S 10 0/1 (bed load on every grid, nhflow_amr_sed.cpp; S 12 1 on multi-block grids without refinement, nhflow_amr_susp.cpp; S 51 0,
 //  S 31 1/2, S 32 1/2), fixed solids A 581-590 (not with G 7 1 or A 516 2/4; not A 580 1), no
 //  membranes (X 330), nets (X 320), DEM (E 10), particles (L 10), rods or FEM structures (Z 20,
 //  Z 30).  Cartesian and curvilinear grids (G 50 2), 2D grids
@@ -277,6 +277,7 @@ public:
     // A 560: the turbulence of level 0 (the fields of the ring and of the covered cells)
     void turb_attach(nhflow_turbulence*);
     void sediment_step_nhflow(lexer*, fdm_nhf*, ghostcell*, ioflow*, sediment_f*) override;
+    bool susp_step_nhflow(lexer*, fdm_nhf*, ghostcell*, ioflow*, solver*, sediment_f*) override;
     void print(lexer*, fdm_nhf*, ghostcell*);
     bool active() const { return (maxlev>0 && patches_total>0) || nblk>0; }
 
@@ -516,6 +517,8 @@ private:
     void df_sync(int);
     solver* df_capsolver();
     bool df_l0 = false;             // the system of level 0 alone (the turbulence of the blocks, turb_composite0)
+    bool own0(int g, int ii, int jj);       // a column of the blocks that grid g (-1: the native grid) holds itself
+    void df_grids0();               // the system of level 0 and the blocks: vectors, cell lists
     double* dvec(int, int);         // grid, vector (-1: the unknowns of the solve)
     struct dgrid
     {
@@ -736,6 +739,7 @@ private:
     sediment_f* gsed(int g) { return (g<0) ? sed0 : NP(g)->sed; }
     void sed_patch_ini(ghostcell*, nhflow_amr_patch&);
     void sed_bed_ghosts(ghostcell*);
+    void susp_fill0(ghostcell*);    // the concentration around the blocks and in the ring (nhflow_amr_susp.cpp)
     vector<vector<double>> sedr;    // remote matched faces: the fine flux of rmatch[g][n]
 };
 

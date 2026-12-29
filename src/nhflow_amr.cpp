@@ -362,9 +362,10 @@ int nhflow_amr::keys_ok(lexer *p)
     if(p->A550!=0 && (p->A510!=2 && p->A510!=3)) ok=0;
     if(p->A550!=0 && p->A550!=1 && !(p->A550==3 && p->geo_mb>0 && maxlev==0)) ok=0;
     if(p->B200!=0 || p->X330!=0 || p->A599!=0) ok=0;
-    // sediment transport (S 10 1): bed load, Exner (S 31 1/2, S 32 1/2), sand slide; no suspended load, no
-    // sediment fractions (nhflow_amr_sed.cpp)
-    if(p->S10!=0 && (p->S10!=1 || p->S12!=0 || p->S51>0 || p->S31==3 || p->S32>=3)) ok=0;
+    // sediment transport (S 10 1): bed load, Exner (S 31 1/2, S 32 1/2), sand slide; no sediment fractions
+    // (nhflow_amr_sed.cpp). Suspended load (S 12 1, S 62 1) on multi-block grids without refinement (nhflow_amr_susp.cpp)
+    if(p->S10!=0 && p->S12!=0 && !(p->S12==1 && p->S62==1 && p->geo_mb>0 && maxlev==0)) ok=0;
+    if(p->S10!=0 && (p->S10!=1 || p->S51>0 || p->S31==3 || p->S32>=3)) ok=0;
     if(p->X10!=0 && (b6==nullptr || p->X60!=1 || p->X16!=0 || p->X320!=0 || p->A516==2 || p->A516==4)) ok=0;
     // fixed solids (A 581-590): every grid forces its own (solid_patch); not with subcycling, not with the
     // forcing of the water level at the solids (A 516 2/4: the slice lists of level 0)
@@ -399,7 +400,7 @@ void nhflow_amr::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(ok==0 && p->geo_mb>0)
     {
         if(p->mpirank==0)
-        cout<<"!!! NHFLOW multi-block grid: only for A 510 2/3 or 11/12/13, A 511 1/2, A 520 0/1/2, A 512 0/1/2, A 560 0/1/2/21/22 (A 561 0, A 563 0), A 519 0/1, A 550 0/1/3 (3 without refinement), B 200 0, S 10 0/1 (S 12 0, S 51 0, S 31 1/2, S 32 1/2), no solids, membranes, nets, DEM, particles, rods or FEM structures !!!"<<endl;
+        cout<<"!!! NHFLOW multi-block grid: only for A 510 2/3 or 11/12/13, A 511 1/2, A 520 0/1/2, A 512 0/1/2, A 560 0/1/2/21/22 (A 561 0, A 563 0), A 519 0/1, A 550 0/1/3 (3 without refinement), B 200 0, S 10 0/1 (S 12 0/1, 1 with S 62 1 and without refinement, S 51 0, S 31 1/2, S 32 1/2), no solids, membranes, nets, DEM, particles, rods or FEM structures !!!"<<endl;
         exit(1);
     }
 

@@ -247,6 +247,13 @@ void sediment_f::ckpt_state(lexer *p, std::vector<double> &v)
     w.i(s->pmix->noneq_ini_k[q]);
     int *wl = (pnhfsusp!=nullptr) ? pnhfsusp->ckpt_wlini() : nullptr;
     w.i(wl!=nullptr ? *wl : 0);
+
+    // a block of a multi-block grid with suspended load: the registry of a block has its grid arrays only
+    double *acc = (amrgrid==1 && pnhfsusp!=nullptr) ? pnhfsusp->ckpt_acc() : nullptr;
+    if(acc!=nullptr)
+    {
+    w.d(acc[0]); w.d(acc[1]);
+    }
 }
 
 bool sediment_f::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double> &v)
@@ -272,6 +279,11 @@ bool sediment_f::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double
     r.i(wl);
     if(pnhfsusp!=nullptr && pnhfsusp->ckpt_wlini()!=nullptr)
     *pnhfsusp->ckpt_wlini() = wl;
+    double *acc = (amrgrid==1 && pnhfsusp!=nullptr) ? pnhfsusp->ckpt_acc() : nullptr;
+    if(acc!=nullptr)
+    {
+    r.d(acc[0]); r.d(acc[1]);
+    }
     return r.ok && k==ex.size();
 }
 

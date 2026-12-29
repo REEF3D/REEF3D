@@ -35,9 +35,13 @@ public:
 	nhflow_suspended_IM1(lexer *);
 	virtual ~nhflow_suspended_IM1();
 	void start(lexer*, fdm_nhf*, ghostcell*, nhflow_scalar_convection*, nhflow_diffusion*, solver*, ioflow*, sediment_fdm*) override final;
+    void start_part(lexer*, fdm_nhf*, ghostcell*, nhflow_scalar_convection*, nhflow_diffusion*, solver*, ioflow*, sediment_fdm*, int) override final;
+    void balance_sum(lexer*, fdm_nhf*, sediment_fdm*, const std::function<bool(int,int)>&, double*) override final;
+    void balance_print(lexer*, ghostcell*, const double*) override final;
 	void ctimesave(lexer*, fdm_nhf*) override final;
     double* ckpt_wln() override final {return WLN;}
     int* ckpt_wlini() override final {return &wl_ini;}
+    double* ckpt_acc() override final {return acc;}
     
     void suspsource(lexer*,fdm_nhf*,double*,sediment_fdm*);
     void bcsusp_start(lexer*,fdm_nhf*,ghostcell*,sediment_fdm*,double*);
