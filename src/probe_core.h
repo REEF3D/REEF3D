@@ -34,8 +34,8 @@ using namespace std;
 
 // probes (one file per probe): val[n*ncomp+c] holds component c of probe n on the rank that owns
 // the probe and -1e20 elsewhere; one reduction for all probes, then rank 0 writes the row
-// time \t val_0 \t val_1 ... to pout[n]
-void probe_rows(lexer*, ghostcell*, ofstream *pout, double *val, int num, int ncomp);
+// time \t val_0 \t val_1 ... to pout[n]; time: the times of the rows (nullptr: simtime)
+void probe_rows(lexer*, ghostcell*, ofstream *pout, double *val, int num, int ncomp, const double *time=nullptr);
 
 // gauges (one file for all gauges): the row time \t val_0 \t val_1 ... (rank 0, values already reduced),
 // flushed every fileFlushMaxCount gauges to limit data loss for many gauges

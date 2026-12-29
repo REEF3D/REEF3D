@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"cfd_press_time.h"
 #include"sloshing_force.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -55,8 +56,8 @@ void sloshing_force::start(lexer *p, fdm *a, ghostcell *pgc)
     force(p,a,pgc);
     
     // write to file
-    if(p->mpirank==0)
-    result<<p->simtime<<"\t "<<Fx_l<<"\t "<<Fx_r<<"\t "<<Fz<<"\t "<<M<<endl;
+    if(p->mpirank==0 && !cfd_press_skip(p))
+    result<<cfd_press_time(p)<<"\t "<<Fx_l<<"\t "<<Fx_r<<"\t "<<Fz<<"\t "<<M<<endl;
 }
 
 void sloshing_force::force(lexer *p, fdm *a, ghostcell *pgc)

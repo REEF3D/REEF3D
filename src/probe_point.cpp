@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"probe_point.h"
 #include<vector>
+#include<algorithm>
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -30,6 +31,7 @@ Author: Hans Bihs
 #include<sys/stat.h>
 #include<sys/types.h>
 #include"reefckpt.h"
+#include"cfd_press_time.h"
 
 #include"output_folder.h"
 probe_point::probe_point(lexer *p, fdm* a, ghostcell *pgc) : probenum(p->P61)
@@ -41,6 +43,14 @@ probe_point::probe_point(lexer *p, fdm* a, ghostcell *pgc) : probenum(p->P61)
 	
 	
 	pout = new ofstream[probenum];
+
+    // the same on every rank
+    if(probenum>0 && cfd_press_lag(p)>0.0)
+    {
+    last.assign(7*probenum+2,0.0);
+    for(n=0;n<probenum;++n)
+    pos.insert(pos.end(),{p->P61_x[n],p->P61_y[n],p->P61_z[n]});
+    }
 	
     if(p->mpirank==0 && probenum>0)
     {
@@ -110,9 +120,61 @@ void probe_point::start(lexer *p, fdm *a, ghostcell *pgc, turbulence *pturb)
 	
 	pgc->globalmax(val.data(),7*probenum);
 
-	if(p->mpirank==0)
+    // the time of the row is that of the pressure; the velocities and the turbulence at this time
+    std::vector<double> time(probenum,p->simtime);
+    const bool skip = cfd_press_skip(p);
+
+    if(!last.empty())
+    {
+        const std::vector<double> now = val;
+        const double tl = last[7*probenum];
+        const bool there = last[7*probenum+1]>0.0 && p->simtime>tl;
+
+        for(n=0;n<probenum;++n)
+        {
+            time[n] = cfd_press_time(p,amr!=nullptr ? amr->leaf_level(p->P61_x[n],p->P61_y[n],p->P61_z[n]) : 0);
+
+            if(!there)
+            continue;
+
+            const double w = MAX(0.0,MIN(1.0,(time[n]-tl)/(p->simtime-tl)));
+
+            for(int c=0; c<7; ++c)
+            if(c!=3)
+            val[7*n+c] = w*now[7*n+c] + (1.0-w)*last[7*n+c];
+        }
+
+        std::copy(now.begin(),now.end(),last.begin());
+        last[7*probenum] = p->simtime;
+        last[7*probenum+1] = 1.0;
+    }
+
+	if(p->mpirank==0 && !skip)
 	for(n=0;n<probenum;++n)
-	pout[n]<<setprecision(9)<<p->simtime<<" \t "<<val[7*n+0]<<" \t "<<val[7*n+1]<<" \t "<<val[7*n+2]<<" \t "<<val[7*n+3]<<" \t "<<val[7*n+4]<<" \t "<<val[7*n+5]<<" \t "<<val[7*n+6]<<endl;
+	pout[n]<<setprecision(9)<<time[n]<<" \t "<<val[7*n+0]<<" \t "<<val[7*n+1]<<" \t "<<val[7*n+2]<<" \t "<<val[7*n+3]<<" \t "<<val[7*n+4]<<" \t "<<val[7*n+5]<<" \t "<<val[7*n+6]<<endl;
+}
+
+void probe_point::ckpt_state(std::vector<double> &v) const
+{
+    v.push_back(double(last.size()));
+
+    if(last.empty())
+    return;
+
+    v.insert(v.end(),pos.begin(),pos.end());
+    v.insert(v.end(),last.begin(),last.end());
+}
+
+void probe_point::ckpt_restore(const std::vector<double> &v, size_t q)
+{
+    if(last.empty() || q>=v.size() || size_t(v[q])!=last.size() || v.size()<q+1+pos.size()+last.size())
+    return;
+
+    const auto x = v.begin()+q+1;
+    if(!std::equal(pos.begin(),pos.end(),x))
+    return;
+
+    std::copy(x+pos.size(),x+pos.size()+last.size(),last.begin());
 }
 
 void probe_point::ini_location(lexer *p, fdm *a, ghostcell *pgc)

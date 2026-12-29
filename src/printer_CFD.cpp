@@ -963,7 +963,7 @@ void printer_CFD::amr_probes(const amr_grid_lookup *amr)
 // surface and bed files (the times of the others are in the run scalars of reefrun_ckpt)
 void printer_CFD::ckpt_state(std::vector<double> &v)
 {
-    v.push_back(2.0);
+    v.push_back(2.0);     // 2: with P 185, behind it the row before of P 61 (none in older checkpoints)
     v.push_back(pfsf!=nullptr ? pfsf->print_counter() : 0);
     v.push_back(ptopo!=nullptr ? ptopo->print_counter() : 0);
     v.push_back(double(nP35));
@@ -972,6 +972,7 @@ void printer_CFD::ckpt_state(std::vector<double> &v)
     v.push_back(double(nP185));
     for(int qn=0; qn<nP185; ++qn)
     v.push_back(printfsftime_wT[qn]);
+    pprobe->ckpt_state(v);
 }
 
 void printer_CFD::ckpt_restore(const std::vector<double> &v)
@@ -994,6 +995,7 @@ void printer_CFD::ckpt_restore(const std::vector<double> &v)
     for(int qn=0; qn<m && q<v.size(); ++qn, ++q)
     if(qn<nP185)
     printfsftime_wT[qn] = v[q];
+    pprobe->ckpt_restore(v,q);
 }
 
 void printer_CFD::flush_outputs()
