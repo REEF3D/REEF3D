@@ -3727,6 +3727,9 @@ void control::read_control(lexer* p)
                 case 94: control>>Q94;
                          clear(c,numint);
                          break;
+                case 95: control>>Q95;
+                         clear(c,numint);
+                         break;
                 case 75: control>>Q75;
                          clear(c,numint);
                          break;
