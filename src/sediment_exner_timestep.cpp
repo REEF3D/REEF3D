@@ -124,9 +124,12 @@ void sediment_exner::timestep(lexer* p, ghostcell *pgc, sediment_fdm *s)
     p->dtsed = MIN(p->dtsed,ramp_dt(p));
     }
 
-    // flow time since the previous bed update (S 44 steps, S 46 seconds, ...)
-    double dtflow = (simtime_last>=0.0 && p->simtime>simtime_last) ? p->simtime-simtime_last : p->dt;
-    simtime_last = p->simtime;
+    // flow time since the previous bed update (S 44 steps, S 46 seconds, ...), up to the end of this flow step: the
+    // sediment step comes before simtime += dt. With simtime itself it was the length of the previous flow step, and
+    // the bed did not take the exchange with the suspended load of this step where the time step varied
+    const double tflow = p->simtime + p->dt;
+    double dtflow = (simtime_last>=0.0 && tflow>simtime_last) ? tflow-simtime_last : p->dt;
+    simtime_last = tflow;
 
     // suspended load of NHFLOW (S 12, S 62 1): the time of its solves since then, the current step included
     if(s->edtime>0.0)
@@ -300,9 +303,12 @@ void sediment_exner::timestep_curv(lexer* p, ghostcell *pgc, sediment_fdm *s)
     p->dtsed = MIN(p->dtsed,ramp_dt(p));
     }
 
-    // flow time since the previous bed update (S 44 steps, S 46 seconds, ...)
-    double dtflow = (simtime_last>=0.0 && p->simtime>simtime_last) ? p->simtime-simtime_last : p->dt;
-    simtime_last = p->simtime;
+    // flow time since the previous bed update (S 44 steps, S 46 seconds, ...), up to the end of this flow step: the
+    // sediment step comes before simtime += dt. With simtime itself it was the length of the previous flow step, and
+    // the bed did not take the exchange with the suspended load of this step where the time step varied
+    const double tflow = p->simtime + p->dt;
+    double dtflow = (simtime_last>=0.0 && tflow>simtime_last) ? tflow-simtime_last : p->dt;
+    simtime_last = tflow;
 
     // suspended load of NHFLOW (S 12, S 62 1): the time of its solves since then, the current step included
     if(s->edtime>0.0)

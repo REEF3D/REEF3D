@@ -886,14 +886,15 @@ void nhflow_suspended_IM1::suspsource(lexer* p, fdm_nhf *d, double *CONC, sedime
     count=0;
     LOOP
     {   
-        // exchange with the bed only where the Exner equation applies it (erodible region S71-S72, DFBED>0),
+        // exchange with the bed only where the Exner equation applies it (erodible region S71-S72, active region S77,
+        // DFBED>0),
         // otherwise erosion from or deposition onto a fixed bed creates or deletes sediment
         // E - D = ws (c_a - c_0/rbe) = wsx (cbe - c_0), wsx = ws/rbe: pick-up ws c_a at the reference level z = a
         // and deposition with the near-bed concentration c_0/rbe of the Rouse profile in the bottom cell
         // (bedconc_VR: cbe = rbe c_a is the cell mean). The equilibrium c_0 = cbe is that of ws (cbe - c_0); away
         // from it the exchange does not slow down with the thickness of the bottom cell (rbe << 1 in a thick
         // cell). S 127 1: the fall velocity hindered with the concentration of the cell, as at the faces above.
-        if(k==0 && p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72)
+        if(k==0 && p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72 && p->XP[IP]>p->S77_xs && p->XP[IP]<p->S77_xe)
         {
         zdist = p->DZN[KP]*d->WL(i,j);
         
@@ -1193,7 +1194,7 @@ void nhflow_suspended_IM1::exchange_sum(lexer *p, fdm_nhf *d, sediment_fdm *s)
     
     k=0;
     SLICELOOP4
-    if(p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72)
+    if(p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72 && p->XP[IP]>p->S77_xs && p->XP[IP]<p->S77_xe)
     ED(i,j) += s->wsx(i,j)*(s->cbe(i,j) - d->CONC[IJK])*p->dt;
     
     acc[0] += p->dt;
