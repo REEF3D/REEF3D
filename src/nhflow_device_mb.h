@@ -61,6 +61,7 @@ public:
     void step(lexer*,ghostcell*);
     void push(lexer*);                      // the state of all grids from the CPU (and the objects of the step: si_push)
     void pull(lexer*,bool all);             // the state of all grids to the CPU (all: every field, else the level)
+    void si_pull(lexer*);
     bool reduce(double *mx,bool &dry,double &wlmin);
     void maxima(double &um,double &vm,double &wm,double &hm,double &cadv,double &cvis);
     void check(lexer*,std::vector<std::pair<std::string,double>>&);

@@ -397,6 +397,41 @@ void nhflow_device::si_push(lexer *p)
     tr_push(p,sd);
 }
 
+// the state of the semi-implicit step of the device to the CPU object, for a checkpoint: the arrays of si_push
+void nhflow_device::si_pull(lexer *p)
+{
+    if(si==nullptr || !sqini)
+    return;
+
+    std::string err;
+    be->sync(err);
+
+    std::vector<double> full(std::max<size_t>(size_t(si->fN),size_t(N)),0.0);
+    auto get3 = [&](int a, double *v)
+    {
+        if(bits==64) get<double>(a,full.data(),N); else get<float>(a,full.data(),N);
+        si->lset(p,v,full.data());
+    };
+    auto get2 = [&](int a, double *v){ if(bits==64) get<double>(a,v,NS); else get<float>(a,v,NS); };
+
+    get3(NA_SQX,si->Qx);
+    get3(NA_SQY,si->Qy);
+    get3(NA_STX,si->Tx);
+    get3(NA_STY,si->Ty);
+    get2(NA_SQXS,si->qx.V);
+    get2(NA_SQYS,si->qy.V);
+
+    // the pressure gradient of the density (A 620): the estimate of the next step takes that of this one
+    if(tnt>0 && p->A620>0)
+    {
+    auto getf = [&](int a, double *v){ if(bits==64) get<double>(a,v,N); else get<float>(a,v,N); };
+    getf(NA_TRBFX,si->BFx);
+    getf(NA_TRBFY,si->BFy);
+    getf(NA_TRBX,si->Bx);
+    getf(NA_TRBY,si->By);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // the step (nhflow_momentum_SI::step_single with tp2)
 // ---------------------------------------------------------------------------------------------------------------------

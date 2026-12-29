@@ -421,6 +421,7 @@ public:
     static std::string si_unsupported(lexer*,fdm_nhf*,bool mb=false);
     bool si_attach(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_SI*,std::string &err);
     void si_push(lexer*);
+    void si_pull(lexer*);        // ... and back to it (the checkpoints)
     void si_check(lexer*,fdm_nhf*,std::vector<std::pair<std::string,double>>&);
     bool si_on() const {return si!=nullptr;}
     //  after reduce(): the maxima of nhflow_timestep_SI (|U|, |V|, |W| of the wet cells, the water depth) and its smallest
