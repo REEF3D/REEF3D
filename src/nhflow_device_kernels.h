@@ -1745,7 +1745,7 @@ NHF_INL void nhk_omega(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 }
 
 //  the vertical fluxes of the three momenta at the top face of cell k (WLOOP): i, j all, k 0..knoz-wlast-1
-//  a: U, V, W, omegaF, DZN, DZP, FZU, FZV, FZW; b: flag3, flag4, wet, the cells without a slope (the CPU's start3V on
+//  a: U, V, W, omegaF, DZN, DZP, FZU, FZV, FZW, [13] WL; b: flag3, flag4, wet, the cells without a slope (the CPU's start3V on
 //  the slopes, DFDX, sets those of the top cells to 0: with the relaxation zones the ghost cells above the top cell are
 //  no longer copies of it)
 NHF_INL sfr nhf_dz(const nhf_par P, const device sfr *f, const device sfr *dzp, const device nhf_u8 *f4,
@@ -1759,13 +1759,36 @@ NHF_INL sfr nhf_dz(const nhf_par P, const device sfr *f, const device sfr *dzp, 
     return nhf_limz(vp,vm);
 }
 
+//  the value between the two layers (nhflow_face::zflux): linear between the cell centres, blended to the upwind value of
+//  the limited slopes: bc the weight of the vertical Courant number (1 up to 1/4, 0 from 1/2), and 0 where the velocity has an
+//  extremum upwind of the face
 NHF_INL sfr nhf_zface(const nhf_par P, const device sfr *f, const device sfr *dzn, const device sfr *dzp, const device nhf_u8 *f4,
-                      const device nhf_u8 *z0, int wet, int n, int k, sfr om)
+                      const device nhf_u8 *z0, int wet, int n, int k, sfr om, sfr bc)
 {
-    if(om>=0.0f)
-    return om*(f[n] + 0.5f*dzn[k+P.mg]*nhf_dz(P,f,dzp,f4,z0,wet,n,k));
+    const sfr d0 = dzn[k+P.mg];
+    const sfr d1 = dzn[k+1+P.mg];
+    const sfr up = om>=0.0f ? f[n] + 0.5f*d0*nhf_dz(P,f,dzp,f4,z0,wet,n,k)
+                            : f[n+1] - 0.5f*d1*nhf_dz(P,f,dzp,f4,z0,wet,n+1,k+1);
 
-    return om*(f[n+1] - 0.5f*dzn[k+1+P.mg]*nhf_dz(P,f,dzp,f4,z0,wet,n+1,k+1));
+    if(bc<=0.0f)
+    return om*up;
+
+    const sfr g = (f[n+1] - f[n])/dzp[k+P.mg];
+    sfr gu = g;
+
+    if(om>=0.0f && k>0)
+    gu = (f[n] - f[n-1])/dzp[k-1+P.mg];
+
+    if(om<0.0f && k<P.knoz-2)
+    gu = (f[n+2] - f[n+1])/dzp[k+1+P.mg];
+
+    if(gu*g<=0.0f)
+    return om*up;
+
+    const sfr r = 10.0f*gu/g;
+    const sfr b = bc*(r<1.0f ? r : 1.0f);
+
+    return om*(b*(d1*f[n] + d0*f[n+1])/(d0+d1) + (1.0f-b)*up);
 }
 
 NHF_INL void nhk_fz(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
@@ -1786,9 +1809,22 @@ NHF_INL void nhk_fz(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, dev
     const device nhf_u8 *z0 = B + P.a[12];
     const int wet = B[P.a[11]+q];
 
-    F[P.a[6]+n] = nhf_zface(P,F+P.a[0],dzn,dzp,f4,z0,wet,n,k,om);
-    F[P.a[7]+n] = nhf_zface(P,F+P.a[1],dzn,dzp,f4,z0,wet,n,k,om);
-    F[P.a[8]+n] = nhf_zface(P,F+P.a[2],dzn,dzp,f4,z0,wet,n,k,om);
+    sfr b = 0.0f;
+
+    if(k<P.knoz-1 && wet==1)
+    {
+    const sfr d0 = dzn[k+P.mg];
+    const sfr d1 = dzn[k+1+P.mg];
+    const sfr wl = F[P.a[13]+q]>P.a544 ? F[P.a[13]+q] : P.a544;
+    const sfr c = P.dt*(om<0.0f ? -om : om)/((d0<d1 ? d0 : d1)*wl);
+
+    b = 2.0f - 4.0f*c;
+    b = b<0.0f ? 0.0f : (b>1.0f ? 1.0f : b);
+    }
+
+    F[P.a[6]+n] = nhf_zface(P,F+P.a[0],dzn,dzp,f4,z0,wet,n,k,om,b);
+    F[P.a[7]+n] = nhf_zface(P,F+P.a[1],dzn,dzp,f4,z0,wet,n,k,om,b);
+    F[P.a[8]+n] = nhf_zface(P,F+P.a[2],dzn,dzp,f4,z0,wet,n,k,om,b);
 }
 
 //  the log law of a wall (nhflow_bcmom): 1 / u+^2 of a cell centre dn/2 off the wall with roughness ks

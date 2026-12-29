@@ -213,17 +213,51 @@ inline double zgrid_corr(lexer *p, fdm_nhf *d, const double *Fb, const double *F
     return ((Gt - Gb)/C - (Gt/nt - Gb/nb))/p->DZN[KP];
 }
 
-inline void zflux(lexer *p, fdm_nhf *d, const double *Fb, const double *Ft)
+// The value q of the vertical flux omega q between two layers: linear between the two cell centres, blended to the
+// upwind value of the reconstruction (Fb, Ft) with two weights:
+//   - the vertical Courant number of the face, c = dt |omega|/(dsig D): linear up to 1/4, upwind from 1/2 (central
+//     differences in SSP-RK2 grow with c^4/8 per step, 5e-4 at 1/4)
+//   - the velocity changes monotonically over the layers, r = (slope upwind of the face)/(slope across the face):
+//     linear from r = 1/10 on, upwind at an extremum (r <= 0). Without it the jets of a lock filling through its floor
+//     set the chamber swinging (nhflow_3d_lock_filling). There is no slope beyond the top and the bed cell: linear.
+// The upwind value alone damped waves: omega is of the order of the wave amplitude, and the velocity of a short wave
+// changes over a few layers, with a limited slope that is zero in the top cell. The loss did not depend on the
+// horizontal grid, on the time step or on the flux (A 511, A 527), only on the layers and on the steepness: a
+// deep-water wave, kh 8, ka 0.16, lost 1.7 % of its height per wave length with 5 layers and 5.9 % with 3; now less than
+// 0.1 % with both. The semi-implicit step has the linear value too (nhflow_momentum_SI::col_vadv_central).
+// WL: the water depth of the stage output, D. The value is stored in Fb and Ft: zgrid_corr (VRANS) takes the same one.
+// The upwind value stays next to solid cells, at the faces of bodies and in dry cells.
+inline double zweight(double c, double gu, double g)
+{
+    const double bc = MAX(0.0,MIN(1.0,2.0 - 4.0*c));
+    
+    return gu*g<=0.0 ? 0.0 : bc*MIN(1.0,10.0*gu/g);
+}
+
+inline void zflux(lexer *p, fdm_nhf *d, slice &WL, const double *Q, double *Fb, double *Ft)
 {
     int i,j,k;
+    const int marge = increment::marge;
+    const double *fb = p->X10>0 ? d->FB : nullptr;
     
     WLOOP
     {
-    if(d->omegaF[FIJKp1]>=0.0)
-    d->Fz[IJK] = (d->omegaF[FIJKp1]*(Fb[IJK]))/(PORVALNH3*PORVALNH3);
+    const double om = d->omegaF[FIJKp1];
+    double q = om>=0.0 ? Fb[IJK] : Ft[IJK];
     
-    if(d->omegaF[FIJKp1]<0.0)
-    d->Fz[IJK] = (d->omegaF[FIJKp1]*(Ft[IJK]))/(PORVALNH3*PORVALNH3);
+    if(k<p->knoz-1 && p->wet[IJ]==1 && p->DF[IJK]>0 && p->DF[IJKp1]>0 && (fb==nullptr || (fb[IJK]<0.0)==(fb[IJKp1]<0.0)))
+    {
+        // the slope across the face, and that upwind of it
+        const double g  = (Q[IJKp1] - Q[IJK])/p->DZP[KP];
+        const double gu = om>=0.0 ? (k>0 ? (Q[IJK] - Q[IJKm1])/p->DZP[KM1] : g)
+                                  : (k<p->knoz-2 ? (Q[IJKp2] - Q[IJKp1])/p->DZP[KP1] : g);
+        const double b  = zweight(p->dt*fabs(om)/(MIN(p->DZN[KP],p->DZN[KP1])*MAX(WL(i,j),p->A544)),gu,g);
+        
+        q = b*(p->DZN[KP1]*Q[IJK] + p->DZN[KP]*Q[IJKp1])/(p->DZN[KP] + p->DZN[KP1]) + (1.0-b)*q;
+        Fb[IJK] = Ft[IJK] = q;
+    }
+    
+    d->Fz[IJK] = om*q/(PORVALNH3*PORVALNH3);
     }
 }
 }
