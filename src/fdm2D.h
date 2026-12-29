@@ -190,6 +190,11 @@ public:
     sflow_subgrid *sg = nullptr;
     sflow_structures *struc = nullptr;
 
+    // the discharge of the last step over the outflow side (gcslout) out of the domain, this rank [m3/s], from the
+    // continuity (sflow_eta::update, sflow_momentum_SI::eta_update), for the log (ioflow_f::Qout2D); qoset: it is set
+    double qoface = 0.0;
+    bool qoset = false;
+
     // vegetation (A 239 1, sflow_vegetation.h) and the transport of substances (A 245 1, sflow_transport.h), nullptr otherwise
     sflow_vegetation *veg = nullptr;
     sflow_transport *trans = nullptr;

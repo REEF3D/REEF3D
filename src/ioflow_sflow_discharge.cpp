@@ -170,6 +170,11 @@ void ioflow_f::Qout2D(lexer *p, fdm2D* b, ghostcell* pgc)
         }
     }
     
+    // the discharge in the continuity of the last step. The velocity of the boundary cell times its depth is not that of
+    // the face with supercritical flow at the outflow, a drop to its level or a free outfall: 20 % too low to 40 % too high
+    if(b->qoset)
+    p->Qo=b->qoface;
+
     Ao=pgc->globalsum(Ao);
     p->Qo=pgc->globalsum(p->Qo);
     Ho=pgc->globalsum(hval);
