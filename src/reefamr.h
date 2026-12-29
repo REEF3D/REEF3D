@@ -145,6 +145,11 @@ struct reefamr_patch
     // rank, served through the block plans: block_up, block_down)
     vector<int> rgrid, ric, rjc;
 
+    // par.sibs, for a restriction with a 4x4 stencil: the entries of fill one cell around the patch that another patch
+    // of the level holds; per 2x2 block, whether the 4x4 cells around it all lie in patches of the level
+    vector<int> fillsib;
+    vector<char> rin;
+
     bool fresh;                     // created by the current regrid
     bool bc2D = false;              // 2D wall lists built (build_bc2D)
     bool zown = false;              // own vertical grid arrays (vref)
@@ -203,6 +208,7 @@ struct reefamr_param
     double zr = 0.0;            // zone: margin around the hull
     double zL = 0.0;            // zone: length of the wake wedge (at most)
     double za = 0.0;            // zone: half angle of the wake wedge in degrees
+    bool sibs = false;          // fillsib, rin of the patches and sib_any (sib_fill)
     bool ring = false;          // flux matching also on the grids that compute the coarse face in the
                                 // cells around their box (xmatch, xrmatch), not only on the holder of
                                 // the outside coarse cell: their outer cells then see the fine fluxes
@@ -430,6 +436,31 @@ protected:
             }
         }
     }
+
+    // par.sibs: the cells one deep around the level-l patches that another patch of the level holds, from it: nv values,
+    // get and put (grid, ii, jj, values).  Nothing to do where no two patches of the level adjoin.  Before a restriction
+    // with a 4x4 stencil, so that the covered cells do not depend on how a level is cut into patches, and with that on
+    // the ranks
+    template<class GT, class PT>
+    void sib_fill(int l, int nv, int tag, GT &&get, PT &&put)
+    {
+        if(l>=(int)sib_any.size() || !sib_any[l])
+        return;
+
+        fill_run_sub(l,nv,tag,
+                     [&](const reefamr_fill &f, double *v)
+                     {
+                         if(f.kind==0 && !(f.g>=0 && skipped(f.g)))
+                         get(f.g,f.si,f.sj,v);
+                         else
+                         for(int m=0; m<nv; ++m)
+                         v[m] = 0.0;
+                     },
+                     [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w) { put(id,f.di,f.dj,w); },
+                     [&](reefamr_patch *c) -> const vector<int>* { return &c->fillsib; });
+    }
+    void build_sibs(ghostcell*);
+    vector<char> sib_any;           // per level: two patches adjoin (any rank)
 
     // fine face values of the level-l patches on the partition edges, to the rank of the coarse
     // cell: pack(reefamr_patch*, side, r, double*) gives nv values of the fine faces r, r+1,

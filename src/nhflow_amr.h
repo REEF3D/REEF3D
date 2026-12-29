@@ -404,6 +404,7 @@ private:
     void restrict_surface(int);
     void restrict_momentum(int, bool);
     void halo0(ghostcell*, int);
+    void sib_covered(int);
     void exchange_fluxes(int);
     vector<vector<double>> rval;    // [target grid id+1][rmatch index * NF]: fine face values from other ranks
     vector<vector<double>> xrval;           // as rval for the faces of reefamr_param::ring (xrmatch)
@@ -412,6 +413,7 @@ private:
     void ini_boxes(int);
     template<class SEL> void fill_col(int, int, SEL);
     template<class SEL> void restrict_col(SEL);
+    template<class SEL> void sib_col(int, int, SEL);
     void rcol_block(reefamr_patch*, int, const double*, int, double*);
     int pord = 4;                   // prolongation: 3 biquadratic, 4 bicubic
 
@@ -458,7 +460,7 @@ private:
     struct pstencil { int nw; int off[25]; double w[25]; };     // pcol: source offsets, weights
     void pst_make(int, int, int, int, int, pstencil&);
     void pst_col(const pstencil&, const double*, int, int, double*) const;
-    struct prblock { int mode, src; double wa[4]; };                // restriction of a 2x2 block
+    struct prblock { int mode, src; bool inner; double wa[4]; };                // restriction of a 2x2 block
     vector<vector<prblock>> pr_rbk;         // [patch id][block]
     vector<vector<pstencil>> pr_pik;        // [l][4 key + child]: interior prolongation from the parent
     vector<vector<char>> pr_pik_ok;         // made
@@ -474,7 +476,7 @@ private:
     template<class SEL> void pr_fill_sib(int, int, int, SEL);   // a fill from the patches of the level only
     bool pr_sib(const reefamr_patch*, int, int);                 // column (di,dj) of the patch lies in a patch of its level
     void pr_stencils();
-    template<class SEL> void pr_restrict(SEL);
+    template<class SEL> void pr_restrict(SEL sel, bool sib=false);
     template<class SEL> void pr_fill(int, int, SEL, bool d1=false);
     template<class SEL> void pr_fill0(SEL);  // multi-block: the columns around the blocks and the ring
     int npass0 = 2;                          // multi-block: passes of the block-local V-cycles (G 51)

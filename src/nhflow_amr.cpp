@@ -107,6 +107,7 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
     // (flux_hook): the breaking and the wetting and drying of a stage read the new surface there, which otherwise depended
     // on the partition
     q.ring = true;
+    q.sibs = true;
     q.maxlev = p->G1;
     q.regrid = 0;
     q.nbuf = MAX(p->G3,0);
@@ -2445,6 +2446,64 @@ void nhflow_amr::restrict_momentum(int s, bool withP)
     restrict_col([&](int g) -> double* { return gfd(g)->P; });
 }
 
+// As halo0 for the levels 1 .. below the finest: the cells around a patch that another patch of its level holds under a finer
+// one, with the restricted values.  The divergence and the gradients next to them otherwise took the predictor of the
+// coarser level, and with two levels the pressure depended on where the patches of level 1 are cut
+void nhflow_amr::sib_covered(int s)
+{
+    for(int l=1; l<maxlev; ++l)
+    {
+        const int Kl = klev(l);
+        const int nv = 3 + 6*Kl;
+
+        fill_run(l,nv,7350+l,
+                 [&](const reefamr_fill &f, double *v)
+                 {
+                     for(int m=0; m<nv; ++m)
+                     v[m] = 0.0;
+                     if(f.kind!=0)
+                     return;
+                     const reefamr_patch *c = P[f.g];
+                     if(!covered(l+1,2*(f.si-EXT+c->I0),ychild(f.sj-EY+c->J0)))
+                     return;
+                     fdm_nhf *d = gfd(f.g);
+                     stg S = stage_out(f.g,s);
+                     v[0] = 1.0;
+                     v[1] = d->eta(f.si,f.sj);
+                     v[2] = (*S.WL)(f.si,f.sj);
+                     for(int k=0; k<Kl; ++k)
+                     {
+                         const int n = cidx(glex(f.g),f.si,f.sj,k);
+                         v[3+6*k] = d->U[n];
+                         v[4+6*k] = d->V[n];
+                         v[5+6*k] = d->W[n];
+                         v[6+6*k] = S.UH[n];
+                         v[7+6*k] = S.VH[n];
+                         v[8+6*k] = S.WH[n];
+                     }
+                 },
+                 [&](reefamr_patch *q, int id, const reefamr_fill &f, const double *w)
+                 {
+                     if(w[0]<0.5)
+                     return;
+                     fdm_nhf *d = NP(q)->d;
+                     stg S = stage_out(id,s);
+                     d->eta(f.di,f.dj) = w[1];
+                     (*S.WL)(f.di,f.dj) = w[2];
+                     for(int k=0; k<Kl; ++k)
+                     {
+                         const int n = cidx(q->pp,f.di,f.dj,k);
+                         d->U[n] = w[3+6*k];
+                         d->V[n] = w[4+6*k];
+                         d->W[n] = w[5+6*k];
+                         S.UH[n] = w[6+6*k];
+                         S.VH[n] = w[7+6*k];
+                         S.WH[n] = w[8+6*k];
+                     }
+                 });
+    }
+}
+
 // level-0 ghost cells and partition halo after the restriction
 void nhflow_amr::halo0(ghostcell *pgc, int s)
 {
@@ -3231,6 +3290,7 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         }
         restrict_flags(pgc,s);
         halo0(pgc,s);
+        sib_covered(s);
         tm[3] += MPI_Wtime()-t0;
 
         // pressure projection on all grids; level 0 first: it advances the floating bodies,
