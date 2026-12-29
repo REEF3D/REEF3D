@@ -4,13 +4,15 @@
 // (standard deviations, spectra, coherence of u, no coherence of v and w by default, seeds, scaling at the hub);
 // TurbSim .bts written and read back, frozen turbulence, tower points; the keywords and the wind probe; the wind's drag on
 // a tower (wind_drag: constant and tabulated D and Cd, shear, the part in the water, inclined members, the member's own
-// velocity).
+// velocity); the wind on a sheet that floats flat on the water (sheet_wind: friction, the pressure over the distance from the
+// edge, oblique wind, the collar along the edge, the sheet's own velocity, the tangent).
 // Architect: Hans Bihs
 #include"coral/wind/coral_wind.h"
 #include"coral/wind/coral_wind_grid.h"
 #include"coral/wind/coral_wind_probe.h"
 #include"coral/io/coral_input.h"
 #include"coral/aero/coral_wind_drag.h"
+#include"coral/aero/coral_sheet_wind.h"
 #include<cmath>
 #include<limits>
 #include<complex>
@@ -427,6 +429,98 @@ static void test_wind_drag()
           "no wind: error");
 }
 
+// the wind on a flat sheet: a square of 10 m in 20 x 20 quadrilaterals
+static void test_sheet_wind()
+{
+    std::cout<<"the wind on a sheet flat on the water (sheet_wind)"<<std::endl;
+    const double U = 20.0, q = 0.5*1.225*U*U;
+    auto make = [](coral_case &c, const std::string &dir, const std::string &opt)
+    {
+        c.read_string("gravity 0 0 0\nrho_air 1.225\nwind steady U 20 z_ref 10 direction " + dir +
+                      "\nshell s plate -5 -5 0 size 10 10 cells 20 20 Cm 1e6 D 10 mass 10 fabric\nsheet_wind w shell s " + opt + "\n", ".");
+    };
+    auto load = [](const coral_case &c) -> const sheet_wind*
+    {
+        for(const auto &l : c.m.load_list)
+            if(auto *p = dynamic_cast<const sheet_wind*>(l.get())) return p;
+        return nullptr;
+    };
+    coral_case c1, c2, c3, c4, c5;
+    make(c1, "0", "Cf 0.004");
+    const auto r1 = load(c1)->total(c1.m, 0.0);
+    check((r1.friction - Vec3(q*0.004*100.0, 0, 0)).norm() < 1e-9 && r1.pressure.norm() < 1e-9, "friction: Cf q A along the wind, nothing else");
+    // Cp -1 at the edge to 0 at 4 m, linear, 0 beyond: 2 m of suction q over the width; facets of 0.5 m (their centres: exact)
+    make(c2, "0", "Cp 2 0 -1 4 0");
+    const auto r2 = load(c2)->total(c2.m, 0.0);
+    check((r2.pressure - Vec3(0, 0, q*2.0*10.0)).norm() < 1e-9, fmt("suction behind the windward edge: %.4f of q times 20 m2", r2.pressure(2)/(q*20.0)));
+    // at 45 deg over the corner: two edges, on each 1/2 Cp(s/sqrt 2); the distance to the nearer edge along the wind. Integral
+    // over the square: 2 int_0^10 dn (10 - n) (1/2) Cp(n) = int_0^4 (10 - n)(1 - n/4) dn = 20 - 8/3
+    make(c3, "45", "Cp 2 0 -1 4 0");
+    const auto r3 = load(c3)->total(c3.m, 0.0);
+    const double e3 = r3.pressure(2)/(q*(20.0 - 8.0/3.0)) - 1.0;
+    check(std::fabs(e3) < 5e-3, fmt("wind over a corner: cos^2 of the angle to the edge, the distance across it (%.1e)", e3));
+    coral_case c6;
+    make(c6, "90", "Cp 1 0 -0.1 Cp_lee 2 0 0.5 2 0");
+    const auto r6 = load(c6)->total(c6.m, 0.0);
+    check((r6.pressure - Vec3(0, 0, q*(10.0 - 5.0))).norm() < 1e-9, "Cp_lee: the pressure in front of the lee edge, added");
+    // a coarse mesh of triangles in a circle of 8 m: the force does not depend on how the mesh lies to the wind. Cp from
+    // -1 at the edge to 0 at 3 m: about pi/2 times the radius times 1.5 m, less for the curved edge
+    double lo = 1e30, hi = 0.0;
+    for(int d=0; d<60; d+=5)
+    {
+        coral_case k;
+        k.read_string("gravity 0 0 0\nrho_air 1.225\nwind steady U 20 z_ref 10 direction " + std::to_string(d) +
+                      "\nshell s cylinder 0 0 radius 8 z 0 0.001 cells 24 1 bottom 4 Cm 1e6 D 10 mass 10 fabric\nsheet_wind w shell s Cp 2 0 -1 3 0\n", ".");
+        const double F = load(k)->total(k.m, 0.0).pressure(2)/(q*M_PI/2*8.0*1.5);
+        lo = std::min(lo, F); hi = std::max(hi, F);
+    }
+    check(hi/lo < 1.03 && lo > 0.95 && hi < 1.0, fmt("suction on a coarse disc, wind from 12 directions: %.3f to %.3f (exact 0.992, times 0.989 for the polygon)", lo, hi));
+    make(c4, "0", "edge 0.5 0.2");
+    const auto r4 = load(c4)->total(c4.m, 0.0);
+    check((r4.edge - Vec3(q*0.7*10.0, 0, 0)).norm() < 1e-9, "edge: CdD of the windward and of the lee side, nothing along the wind");
+    // forces as eval gives them, with the sheet moving along with the wind
+    make(c5, "0", "Cf 0.004 Cp 2 0 -1 4 0 edge 0.5 0.2");
+    for(auto &b : c5.m.bodies) b.v = Vec3(5.0, 0.0, 0.0);
+    const auto r5 = load(c5)->total(c5.m, 0.0);
+    const double s = 15.0*15.0/400.0;
+    check((r5.friction + r5.pressure + r5.edge - s*q*Vec3(0.4 + 7.0, 0, 20.0)).norm() < 1e-9, "the sheet moving at 5 m/s with the wind: (U - v)^2");
+    const int n = c5.m.ndof();
+    VecX f = VecX::Zero(n);
+    load(c5)->eval(c5.m, 0.0, f);
+    Vec3 F = Vec3::Zero();
+    for(int b=0; b<(int)c5.m.bodies.size(); ++b) F += f.segment<3>(6*b);
+    check((F - (r5.friction + r5.pressure + r5.edge)).norm() < 1e-9, "the forces on the nodes add up to the channels");
+    // the damping against differences: a random velocity of the nodes
+    std::vector<triplet> T;
+    load(c5)->tangent(c5.m, 0.0, 0.0, 1.0, 0.0, T);
+    VecX dv = VecX::Zero(n), d = VecX::Zero(n);
+    unsigned h = 1;
+    for(int b=0; b<(int)c5.m.bodies.size(); ++b)
+        for(int k=0; k<2; ++k) {h = h*1103515245u + 12345u; dv(6*b + k) = (h/65536%1000)/1000.0 - 0.5;}
+    for(const triplet &x : T) d(x.row()) += x.value()*dv(x.col());
+    VecX fp = VecX::Zero(n), fm = VecX::Zero(n);
+    const double eps = 1e-4;
+    for(int sg : {1, -1})
+    {
+        for(int b=0; b<(int)c5.m.bodies.size(); ++b) c5.m.bodies[b].v = Vec3(5, 0, 0) + sg*eps*dv.segment<3>(6*b);
+        load(c5)->eval(c5.m, 0.0, sg > 0 ? fp : fm);
+    }
+    // the horizontal forces only: the change of the suction with the velocity is left out of the tangent
+    double num = 0.0, den = 0.0;
+    for(int b=0; b<(int)c5.m.bodies.size(); ++b)
+        for(int k=0; k<2; ++k) {const double g = (fp(6*b+k) - fm(6*b+k))/(2*eps); num += std::pow(g - d(6*b+k), 2); den += g*g;}
+    check(std::sqrt(num/den) < 1e-6, fmt("tangent: the damping by the relative wind (%.1e)", std::sqrt(num/den)));
+    auto err = [](const std::string &s)
+    {
+        try {coral_case k; k.read_string(s, ".");} catch(const std::exception &e) {return std::string(e.what());}
+        return std::string();
+    };
+    const std::string sh = "shell s plate 0 0 0 size 1 1 cells 2 2 Cm 1e6 D 10 mass 10\n";
+    check(err(sh + "sheet_wind w shell s Cf 0.01\n").find("needs a wind inflow") != std::string::npos, "no wind: error");
+    check(err(sh + "wind steady U 10 z_ref 10\nsheet_wind w shell s Cp 2 1 -1 1 0\n").find("must increase") != std::string::npos, "distances that do not increase: error");
+    check(err(sh + "wind steady U 10 z_ref 10\nsheet_wind w shell s cf 0.01\n").find("unknown word 'cf'") != std::string::npos, "a misspelt key: error");
+}
+
 int main()
 {
     test_steady();
@@ -436,6 +530,7 @@ int main()
     test_bts();
     test_input();
     test_wind_drag();
+    test_sheet_wind();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;
 }

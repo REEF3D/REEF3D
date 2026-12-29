@@ -1,0 +1,19 @@
+{
+ "base": "fnpf_3d_basin_break_a318_3",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "fnpf_3d_basin_break_a318_3",
+ "description": "fnpf_3d_basin_break_a318_3 with a device asked for (N 60 3): A 318 3 is not on the device, the run says so and takes the CPU step; same_as the CPU run bitwise.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "fnpf_device: A 318 3 goes to the CPU step"
+ ],
+ "architect": "Hans Bihs"
+}
