@@ -550,7 +550,7 @@ void reefmg_core::coarsen_t()
             double volsum=0.0, tsum=0.0, bsum=0.0, xsum=0.0, psum=0.0;
             double an=0.0,as=0.0,aw=0.0,ae=0.0;
             double wn=0.0,ws=0.0,ww_=0.0,we=0.0;
-            int na=0, ihi=rx*I, jhi=ry*J;
+            int na=0, nout=0, ihi=rx*I, jhi=ry*J;
 
             for(int a=0;a<rx;++a) if(rx*I+a<F.nx) ihi=rx*I+a;
             for(int b=0;b<ry;++b) if(ry*J+b<F.ny) jhi=ry*J+b;
@@ -559,11 +559,15 @@ void reefmg_core::coarsen_t()
             for(int j=ry*J;j<=jhi;++j)
             {
                 const long qf=F.idx(i,j,k);
-                if(F.act[qf]==0) continue;
-                ++na;
+                if(F.act[qf]==0){++nout; continue;}
 
                 const double fp=FV.p[qf], fn=FV.n[qf], fs=FV.s[qf], fw=FV.w[qf];
                 const double fe=FV.e[qf], ft=FV.t[qf], fb=FV.b[qf];
+
+                //  a row without a coupling (set_part_cells)
+                if(partcells && fn==0.0 && fs==0.0 && fw==0.0 && fe==0.0 && ft==0.0 && fb==0.0)
+                {++nout; continue;}
+                ++na;
 
                 const double hxf=F.hx[i+1], hyf=F.hy[j+1];
                 const double vol=hxf*hyf;
@@ -607,6 +611,16 @@ void reefmg_core::coarsen_t()
             const double HX=C.hx[I+1], HY=C.hy[J+1];
             const double DXn=0.5*(HX+C.hx[I+2]), DXs=0.5*(HX+C.hx[I]);
             const double DYw=0.5*(HY+C.hy[J+2]), DYe=0.5*(HY+C.hy[J]);
+
+            //  a partly active cell: over the full coarse cell (set_part_cells)
+            if(partcells && nout>0)
+            {
+                volsum=HX*HY;
+                if(wn >0.0) wn =HY;
+                if(ws >0.0) ws =HY;
+                if(ww_>0.0) ww_=HX;
+                if(we >0.0) we =HX;
+            }
 
             double ct=tsum/volsum;
             double cb=bsum/volsum;

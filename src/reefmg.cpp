@@ -104,6 +104,10 @@ reefmg::reefmg(lexer *p, ghostcell *pgc, int solve_input, int precon_input)
     //  N 15 0 is given (lexer_read).  Must precede setup().
     mg.set_agglomeration(p->N15==1 ? 1 : 0);
 
+    //  CFD: coarse cells that are part fluid, part solid (or part air in the
+    //  single phase)
+    mg.set_part_cells(p->A10==6);
+
     //  N 16: the V-cycle on a device - 1 (the default) the Apple Silicon GPU
     //  (Metal, in every macOS build) where it pays, 5 whatever the size of
     //  the grid (reefmg_core::device_key), 3 the reference device (the GPU
@@ -1337,6 +1341,15 @@ void reefmg::fill_matrix5(lexer *p, field &f, vec &rhs, matrix_diag &M)
         {
             r=CVAL4[IJK];
             if(M.p[r]==0.0) r=-1;
+
+            //  1 x = 0 (a cell inside a closed solid, the air of the single
+            //  phase): solved here, not a cell of the multigrid
+            else if(rhs.V[r]==0.0 && M.n[r]==0.0 && M.s[r]==0.0 && M.w[r]==0.0
+                 && M.e[r]==0.0 && M.t[r]==0.0 && M.b[r]==0.0)
+            {
+                f(i,j,k)=0.0;
+                r=-1;
+            }
         }
 
         if(r>=0)

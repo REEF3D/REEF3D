@@ -545,6 +545,7 @@ void cfd_amr::pr_setup()
     mg0 = new reefmg_core;
     mg0->set_precision(p0->N14==32 ? 32 : 64);
     mg0->set_fine_operator(&pr_fineop_none);
+    mg0->set_part_cells(true);      // coarse cells part fluid, part solid, as the uniform solver
     // N 15 1: the coarsest level of the level-0 multigrid gathered onto every rank and solved by a
     // serial hierarchy, as the uniform solver (reefmg.cpp).  The level-0 problem of a closed domain
     // is the Neumann problem with one pinned face (poisson_pcorr): its smooth modes are left to the
@@ -629,6 +630,7 @@ void cfd_amr::pr_setup()
         c->mg = new reefmg_core;
         c->mg->set_precision(pp->N14==32 ? 32 : 64);
         c->mg->set_fine_operator(&pr_fineop_none);
+        c->mg->set_part_cells(true);
         // (a patch over the whole length of a periodic direction: periodic there)
         if(!c->mg->setup(MPI_COMM_SELF,nx,ny,nz,nx,ny,0,wx.data(),wy.data(),pr_wrap(id,0),pr_wrap(id,1)))
         cout<<"CFD AMR: patch multigrid "<<c->mg->err()<<endl;
@@ -931,6 +933,7 @@ void cfd_amr::pr_level_mg_setup()
             M.mg = new reefmg_core;
             M.mg->set_precision(p0->N14==32 ? 32 : 64);
             M.mg->set_fine_operator(&pr_fineop_none);
+            M.mg->set_part_cells(true);
             if(!M.mg->setup(MPI_COMM_SELF,M.n[0],M.n[1],M.n[2],M.n[0],M.n[1],0,wx.data(),wy.data(),M.wrap[0],M.wrap[1]))
             {
                 cout<<"CFD AMR: level multigrid "<<M.mg->err()<<" (level "<<l<<"), the patch-local ones"<<endl;
