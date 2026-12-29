@@ -221,6 +221,13 @@ void nhflow_amr::si_fill3(ghostcell *pgc, int nf, int tag, A arr)
     if(!si_lv)
     return;
 
+    {
+        vector<double*> c;
+        for(int m=0; m<nf; ++m)
+        c.push_back(arr(-1,m));
+        rim_cols({},c,{},7464);
+    }
+
     for(int l=1; l<=maxlev; ++l)
     fill_run(l,nv,tag+20+l,
              [&](const reefamr_fill &f, double *v)
@@ -303,6 +310,8 @@ void nhflow_amr::si_fillF(ghostcell *pgc)
 
     if(!si_lv)
     return;
+
+    rim_cols({},{},{d0->omegaF},7465);
 
     for(int l=1; l<=maxlev; ++l)
     fill_run(l,nv,7660+l,

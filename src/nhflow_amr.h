@@ -406,6 +406,7 @@ private:
     void halo0(ghostcell*, int);
     void exchange_fluxes(int);
     vector<vector<double>> rval;    // [target grid id+1][rmatch index * NF]: fine face values from other ranks
+    vector<vector<double>> xrval;           // as rval for the faces of reefamr_param::ring (xrmatch)
     int NF = 0;                     // values per face entry: 4 variables x layers + dfx
     void prolong_patch(ghostcell*, int);         // fresh patches of level l
     void ini_boxes(int);
@@ -561,6 +562,9 @@ private:
     int nshore = 0;
     bool flagbreak = false;         // breaking flag (G 23): cells with breaking viscosity                 // shoreline flag (G 22): cells within nshore cells of the other wet state
     bool wet_at(lexer*, int, int, int);
+    // level 0 behind the corners of the rank box, with sides also beside it (reefamr::corners0): slices, columns of K cells
+    // and of K+1 nodes
+    void rim_cols(const vector<slice*>&, const vector<double*>&, const vector<double*>&, int tag, bool sides=false);
     void dry_cell(lexer*, fdm_nhf*, slice&, double*, double*, double*, int, int);
     void patch_flags(nhflow_amr_patch&);
     void restrict_flags(ghostcell*, int);

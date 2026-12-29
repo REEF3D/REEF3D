@@ -739,30 +739,52 @@ protected:
         }
     }
 
-    // the w x w cells of level 0 behind the four corners of the rank box, as the ranks that hold them have them: the
-    // exchange of the slices and of the 3D fields gives one corner cell only, the 4 x 4 stencil of the bicubic
-    // interpolation reaches two.  Only where such a corner is next to a patch of any rank (need_c0).  pack(int ii, int jj, double*) gives nv values of a cell of this rank,
-    // store(int ii, int jj, const double*) puts them into the ghost cell (lexer indices)
-    template<class PK, class ST>
-    void corners0(int w, int nv, int tag, PK &&pack, ST &&store)
+    // the cells (I,J) of rank b behind the corners of the box of rank a, w deep; sides: beside the box as well
+    void corner_cells0(int a, int b, int w, bool sides, vector<int> &c) const
     {
-        const int me = my_rank();
-        const int np = n_ranks();
-        if(np<2 || !need_c0)
-        return;
-
-        // the cells (I,J) of rank b behind the corners of the box of rank a
-        auto cells = [&](int a, int b, vector<int> &c)
+        c.clear();
+        for(int I=std::max(rbx0[a]-w,rbx0[b]); I<=std::min(rbx1[a]+w,rbx1[b]); ++I)
+        for(int J=std::max(rby0[a]-w,rby0[b]); J<=std::min(rby1[a]+w,rby1[b]); ++J)
         {
-            c.clear();
-            for(int I=std::max(rbx0[a]-w,rbx0[b]); I<=std::min(rbx1[a]+w,rbx1[b]); ++I)
-            if(I<rbx0[a] || I>rbx1[a])
-            for(int J=std::max(rby0[a]-w,rby0[b]); J<=std::min(rby1[a]+w,rby1[b]); ++J)
-            if(J<rby0[a] || J>rby1[a])
+            const bool oi = (I<rbx0[a] || I>rbx1[a]), oj = (J<rby0[a] || J>rby1[a]);
+            if(sides ? (oi || oj) : (oi && oj))
             {
                 c.push_back(I); c.push_back(J);
             }
-        };
+        }
+    }
+
+    // the cells of this rank that corners0 sends (lexer indices ii,jj,..): G 7 1 interpolates them in time as the others
+    vector<int> corner_send0(int w, bool sides) const
+    {
+        vector<int> r, c;
+        const int me = my_rank();
+        for(int a=0; a<(int)rbx0.size(); ++a)
+        if(a!=me)
+        {
+            corner_cells0(a,me,w,sides,c);
+            for(size_t m=0; m<c.size(); m+=2)
+            {
+                r.push_back(c[m]-O0i); r.push_back(c[m+1]-O0j);
+            }
+        }
+        return r;
+    }
+
+    // the w x w cells of level 0 behind the four corners of the rank box, as the ranks that hold them have them: the
+    // exchange of the slices and of the 3D fields gives one corner cell only, the 4 x 4 stencil of the bicubic
+    // interpolation reaches two.  Only where such a corner is next to a patch of any rank (need_c0).  pack(int ii, int jj, double*) gives nv values of a cell of this rank,
+    // store(int ii, int jj, const double*) puts them into the ghost cell (lexer indices).  sides: the cells beside the box as
+    // well, for values without an exchange of that depth
+    template<class PK, class ST>
+    void corners0(int w, int nv, int tag, PK &&pack, ST &&store, bool sides=false)
+    {
+        const int me = my_rank();
+        const int np = n_ranks();
+        if(np<2 || (!need_c0 && !sides))
+        return;
+
+        auto cells = [&](int a, int b, vector<int> &c) { corner_cells0(a,b,w,sides,c); };
 
         reefamr_xplan X;
         vector<vector<int>> rc;

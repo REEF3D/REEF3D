@@ -144,6 +144,21 @@ void nhflow_amr::tc_build(int g)
 
     for(const reefamr_fill &f : gserve[lc+1])
     add(f);
+
+    // level 0: the cells other ranks take around their boxes (corners0)
+    if(g<0)
+    {
+        const vector<int> c = corner_send0(2,true);
+        for(size_t m=0; m<c.size(); m+=2)
+        {
+            char &mk = mark[lij(q,c[m],c[m+1])];
+            if(mk)
+            continue;
+            mk = 1;
+            T.ci.push_back(c[m]);
+            T.cj.push_back(c[m+1]);
+        }
+    }
 }
 
 void nhflow_amr::tc_pack(int g, int n, double *v)
@@ -634,6 +649,12 @@ void nhflow_amr::sub_level(lexer *p, ghostcell *pgc, int l, int k, double t, dou
         c->pmom->step_begin(pp,c->d,pgc,c->S);
     }
     }
+
+    // the face depths of the next finer patches as their last stage left them, to the other ranks too: a patch on this
+    // rank has them in its records (flux_hook), those of other ranks were from the start of the level-0 step (sub_dfx)
+    // and differed after a bed update
+    if(l<maxlev)
+    exchange_fluxes(l+1);
 
     // A 560: the turbulence step of the level (the cells around its patches from the level or the parent)
     turb_level(pgc,l);

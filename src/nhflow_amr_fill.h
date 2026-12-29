@@ -103,6 +103,9 @@ inline void nhflow_amr::fill_col(int l, int tag, SEL sel)
     const int knf = klev(l);
     const int nv = knf+1;
 
+    if(l==1)
+    rim_cols({},{},{sel(-1)},7467);
+
     fill_run(l,nv,tag,
              [&](const reefamr_fill &f, double *v)
              {

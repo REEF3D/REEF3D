@@ -103,6 +103,10 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
 
     reefamr_param q;
     q.name = "NHFLOW AMR";
+    // the coarse faces next to a finer patch also on the grids that hold the covered cell or compute them around their box
+    // (flux_hook): the breaking and the wetting and drying of a stage read the new surface there, which otherwise depended
+    // on the partition
+    q.ring = true;
     q.maxlev = p->G1;
     q.regrid = 0;
     q.nbuf = MAX(p->G3,0);
@@ -1309,6 +1313,40 @@ bool nhflow_amr::wet_at(lexer *q, int a, int b, int mode)
     return true;
 }
 
+// slices, cell and node columns of level 0 behind the corners of the rank box, two deep, for the interpolation to the
+// cells around the patches (reefamr::corners0); sides: beside the box as well
+void nhflow_amr::rim_cols(const vector<slice*> &s, const vector<double*> &c, const vector<double*> &f, int tag, bool sides)
+{
+    const int K = p0->knoz;
+    const int nv = (int)s.size() + (int)c.size()*K + (int)f.size()*(K+1);
+
+    corners0(2,nv,tag,
+             [&](int ii, int jj, double *v)
+             {
+                 int m = 0;
+                 for(slice *a : s)
+                 v[m++] = (*a)(ii,jj);
+                 for(const double *a : c)
+                 for(int k=0; k<K; ++k)
+                 v[m++] = a[cidx(p0,ii,jj,k)];
+                 for(const double *a : f)
+                 for(int k=0; k<=K; ++k)
+                 v[m++] = a[fidx(p0,ii,jj,k)];
+             },
+             [&](int ii, int jj, const double *v)
+             {
+                 int m = 0;
+                 for(slice *a : s)
+                 (*a)(ii,jj) = v[m++];
+                 for(double *a : c)
+                 for(int k=0; k<K; ++k)
+                 a[cidx(p0,ii,jj,k)] = v[m++];
+                 for(double *a : f)
+                 for(int k=0; k<=K; ++k)
+                 a[fidx(p0,ii,jj,k)] = v[m++];
+             },sides);
+}
+
 // a dry cell as nhflow_fsf_f::wetdry leaves it: water level A 544, the surface on the bed, no
 // velocity and no momentum
 void nhflow_amr::dry_cell(lexer *pp, fdm_nhf *d, slice &WL, double *UH, double *VH, double *WH, int ii, int jj)
@@ -1816,8 +1854,16 @@ void nhflow_amr::fill_stage(ghostcell *pgc, int l, int s)
     const int nv = nm + 3*K;
     vector<double> uc(3*Kc);
 
+    // the sides of the rank box as well where a zone changes the velocities and the pressure after the last exchange of the
+    // stage (B 98, B 99: the interpolation took old values there), and the water level and the depth after a bed update
     if(l==1)
-    fill_corners0(s);
+    {
+        fill_corners0(s);
+        if(p0->B98>0 || p0->B99>0)
+        rim_cols({},{d0->U,d0->V,d0->W},{d0->P},7466,true);
+        if(sedw)
+        rim_cols({&d0->WL,&d0->depth},{},{},7467,true);
+    }
 
     fill_run(l,nv,7100+l,
              [&](const reefamr_fill &f, double *v)
@@ -2810,6 +2856,31 @@ void nhflow_amr::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *Fx, d
             for(int k=0; k<K; ++k)
             cr[k] += wdt*((m.dir==0) ? Fx[cidx(p,m.fi,m.fj,k)] : Fy[cidx(p,m.fi,m.fj,k)]);
         }
+
+        // the same faces where this grid holds the covered cell, or computes them around its box (reefamr_param::ring): the
+        // fine face depth, no register.  With the face depth of the coarser bed the covered cell differed from that of an
+        // undivided grid, and after the next stage the cells around it
+        if(ipol==4 && id<(int)xmatch.size())
+        {
+            for(const reefamr_match &m : xmatch[id])
+            {
+                nhflow_amr_patch &c = *NP(m.child);
+                const double df = 0.5*(c.rec[0][m.side][m.r]+c.rec[0][m.side][m.r+fr1(m.side)]);
+                if(m.dir==0)
+                d->dfx(m.fi,m.fj) = df;
+                else
+                d->dfy(m.fi,m.fj) = df;
+            }
+            if(id<(int)xrval.size())
+            for(size_t n=0; n<xrmatch[id].size(); ++n)
+            {
+                const reefamr_match &m = xrmatch[id][n];
+                if(m.dir==0)
+                d->dfx(m.fi,m.fj) = xrval[id][n*NF+4*K];
+                else
+                d->dfy(m.fi,m.fj) = xrval[id][n*NF+4*K];
+            }
+        }
         return;
     }
 
@@ -2819,7 +2890,7 @@ void nhflow_amr::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *Fx, d
     // coarse faces next to the patches of this rank: mean of the two fine faces, layer by layer
     // (G 6: of the two fine faces in both fine layers of the coarse layer; the fluxes are per
     // unit sigma and the halves have the same thickness)
-    for(auto &m : match[id])
+    auto near = [&](const reefamr_match &m)
     {
         nhflow_amr_patch &c = *NP(m.child);
         const vector<double> &R = c.rec[ipol][m.side];
@@ -2850,14 +2921,13 @@ void nhflow_amr::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *Fx, d
             else
             d->dfy(m.fi,m.fj) = df;
         }
-    }
+    };
+    for(const reefamr_match &m : match[id])
+    near(m);
 
     // coarse faces next to patches of other ranks
-    if(id<(int)rval.size())
-    for(size_t n=0; n<rmatch[id].size(); ++n)
+    auto far = [&](const reefamr_match &m, const double *v)
     {
-        const reefamr_match &m = rmatch[id][n];
-        const double *v = &rval[id][n*NF];
 
         for(int k=0; k<K; ++k)
         {
@@ -2875,7 +2945,18 @@ void nhflow_amr::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *Fx, d
             else
             d->dfy(m.fi,m.fj) = v[4*K];
         }
-    }
+    };
+    if(id<(int)rval.size())
+    for(size_t n=0; n<rmatch[id].size(); ++n)
+    far(rmatch[id][n],&rval[id][n*NF]);
+
+    // the same faces where this grid holds the covered cell, or computes them around its box (reefamr_param::ring)
+    if(id<(int)xmatch.size())
+    for(const reefamr_match &m : xmatch[id])
+    near(m);
+    if(id<(int)xrval.size())
+    for(size_t n=0; n<xrmatch[id].size(); ++n)
+    far(xrmatch[id][n],&xrval[id][n*NF]);
 }
 
 // fine face values of the level-l patches on the partition edges, to the rank of the coarse cell
@@ -2903,35 +2984,43 @@ void nhflow_amr::exchange_fluxes(int l)
         c->rec[0][side].resize(ns,0.0);
     }
 
-    face_run(l,NF,7200+l,
-             [&](reefamr_patch *q, int side, int r, double *sb)
-             {
-                 nhflow_amr_patch *c = NP(q);
-                 for(int ip=1; ip<=4; ++ip)
-                 {
-                     const vector<double> &R = c->rec[ip][side];
-                     for(int k=0; k<K; ++k)
-                     {
-                         if(Kf==K)
-                         sb[(ip-1)*K+k] = 0.5*(R[r*K+k]+R[(r+fr1(side))*K+k]);
-                         else
-                         sb[(ip-1)*K+k] = 0.25*(R[r*Kf+2*k]+R[r*Kf+2*k+1]+R[(r+fr1(side))*Kf+2*k]+R[(r+fr1(side))*Kf+2*k+1]);
-                     }
-                 }
-                 sb[4*K] = 0.5*(c->rec[0][side][r]+c->rec[0][side][r+fr1(side)]);
-                 for(int q=4*K+1; q<NF; ++q)
-                 sb[q] = 0.0;
-             },
-             [&](reefamr_match &m, const double *v)
-             {
-                 for(size_t g=0; g<rmatch.size(); ++g)
-                 if(!rmatch[g].empty() && &m>=&rmatch[g][0] && &m<=&rmatch[g].back())
-                 {
-                     const size_t n = &m-&rmatch[g][0];
-                     for(int q=0; q<NF; ++q)
-                     rval[g][n*NF+q] = v[q];
-                 }
-             });
+    auto pack = [&](reefamr_patch *q, int side, int r, double *sb)
+    {
+        nhflow_amr_patch *c = NP(q);
+        for(int ip=1; ip<=4; ++ip)
+        {
+            const vector<double> &R = c->rec[ip][side];
+            for(int k=0; k<K; ++k)
+            {
+                if(Kf==K)
+                sb[(ip-1)*K+k] = 0.5*(R[r*K+k]+R[(r+fr1(side))*K+k]);
+                else
+                sb[(ip-1)*K+k] = 0.25*(R[r*Kf+2*k]+R[r*Kf+2*k+1]+R[(r+fr1(side))*Kf+2*k]+R[(r+fr1(side))*Kf+2*k+1]);
+            }
+        }
+        sb[4*K] = 0.5*(c->rec[0][side][r]+c->rec[0][side][r+fr1(side)]);
+        for(int q=4*K+1; q<NF; ++q)
+        sb[q] = 0.0;
+    };
+    auto keep = [&](vector<vector<reefamr_match>> &M, vector<vector<double>> &R, reefamr_match &m, const double *v)
+    {
+        for(size_t g=0; g<M.size(); ++g)
+        if(!M[g].empty() && &m>=&M[g][0] && &m<=&M[g].back())
+        {
+            const size_t n = &m-&M[g][0];
+            for(int q=0; q<NF; ++q)
+            R[g][n*NF+q] = v[q];
+        }
+    };
+
+    face_run(l,NF,7200+l,pack,[&](reefamr_match &m, const double *v) { keep(rmatch,rval,m,v); });
+
+    // and to the other grids that compute these faces (reefamr_param::ring)
+    xrval.resize(xrmatch.size());
+    for(size_t g=0; g<xrmatch.size(); ++g)
+    xrval[g].resize(xrmatch[g].size()*NF);
+
+    face_run_ring(l,NF,7330+l,pack,[&](reefamr_match &m, const double *v) { keep(xrmatch,xrval,m,v); });
 }
 
 // --------------------------------------------------------------------- time stepping

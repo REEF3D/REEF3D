@@ -1113,6 +1113,7 @@ void nhflow_amr::pr_sync(int k, bool d1)
         double *x0 = pvec(-1,k);
         pgc0->gcparax7(p0,x0,7);
         pgc0->gcparax7co(p0,x0,7);
+        rim_cols({},{},{x0},7462);
     }
 
     for(int l=MAX(wlo,1); l<=wtop(); ++l)
@@ -1160,6 +1161,7 @@ void nhflow_amr::pr_fill0(SEL sel)
         double *x0 = sel(-1);
         pgc0->gcparax7(p0,x0,7);
         pgc0->gcparax7co(p0,x0,7);
+        rim_cols({},{},{x0},7462);
     }
 }
 
@@ -1304,6 +1306,7 @@ void nhflow_amr::pr_prec(int kr, int kz)
         {
             pgc0->gcparax7(p0,z,7);
             pgc0->gcparax7co(p0,z,7);
+            rim_cols({},{},{z},7462);
         }
     }
 
@@ -1450,6 +1453,7 @@ void nhflow_amr::pr_prec(int kr, int kz)
         {
             pgc0->gcparax7(p0,z,7);
             pgc0->gcparax7co(p0,z,7);
+            rim_cols({},{},{z},7462);
         }
 
         for(int l=1; l<=wl; ++l)
