@@ -327,7 +327,7 @@ void sixdof_obj_fnpf::print_force_fnpf(lexer *p, const Eigen::Matrix<double,6,1>
 void sixdof_obj_fnpf::ckpt_fnpf_state(std::vector<double> &v) const
 {
     ckpt_put w{v};
-    w.d(4.0);   // version
+    w.d(5.0);   // version
     w.i(chim_nx); w.i(chim_ny); w.i(chim_count);
     for(double x : {chim_x0,chim_y0,chim_h,chim_bx0,chim_bx1,chim_by0,chim_by1,Fx,Fy,Fz,DSM})
     w.d(x);
@@ -349,6 +349,13 @@ void sixdof_obj_fnpf::ckpt_fnpf_state(std::vector<double> &v) const
     {
     w.d(mr_Fc[n]); w.d(mr_E1[n]); w.d(mr_E2[n]);
     }
+    w.d(mr_age); w.d(mr_w); w.d(mr_b);
+    for(int n=0; n<2; ++n)
+    {
+    w.d(mr_F[n]); w.d(mr_Rw[n]); w.d(mr_Mw[n]);
+    }
+    for(double x : mr_z)
+    w.d(x);
 }
 
 bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
@@ -356,7 +363,7 @@ bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
     ckpt_get r{v};
     double version=0.0;
     r.d(version);
-    if(!r.ok || int(version)<2 || int(version)>4)
+    if(!r.ok || int(version)<2 || int(version)>5)
     return false;
     r.i(chim_nx); r.i(chim_ny); r.i(chim_count);
     for(double *x : {&chim_x0,&chim_y0,&chim_h,&chim_bx0,&chim_bx1,&chim_by0,&chim_by1,&Fx,&Fy,&Fz,&DSM})
@@ -385,6 +392,21 @@ bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
         for(int n=0; n<6; ++n)
         {
         r.d(mr_Fc[n]); r.d(mr_E1[n]); r.d(mr_E2[n]);
+        }
+        
+        // version 4: the full time constant from the start
+        mr_age = 1.0e20;
+        mr_w = 1.0;
+        
+        if(int(version)>=5)
+        {
+        r.d(mr_age); r.d(mr_w); r.d(mr_b);
+        for(int n=0; n<2; ++n)
+        {
+        r.d(mr_F[n]); r.d(mr_Rw[n]); r.d(mr_Mw[n]);
+        }
+        for(double &x : mr_z)
+        r.d(x);
         }
     }
     

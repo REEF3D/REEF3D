@@ -437,6 +437,8 @@ void sixdof_obj_fnpf::forces_fnpf_zero(lexer *p, fnpf_force_sum &S)
     for(int m=0; m<6; ++m)
     S.Fc[m] = S.Q[m] = 0.0;
     
+    S.Rw[0] = S.Rw[1] = S.Mw[0] = S.Mw[1] = 0.0;
+    
     S.tri.assign(mr_first ? 2*tricount : 0,0.0);
     
     for(int m=0; m<36; ++m)
@@ -738,6 +740,8 @@ void sixdof_obj_fnpf::forces_fnpf_sum(lexer *p, fdm_fnpf *c, double *psi0, doubl
                         const double fi = at(c->Fi,Vh);
                         const Eigen::Vector3d a = wb.cross(nh), b = Vh.cross(nh) + rh.cross(a);
                         S.phi += fi*wgt;
+                        S.Mw[0] -= rho*fi*wgt*nx;
+                        S.Mw[1] -= rho*fi*wgt*ny;
                         
                         for(int m=0; m<3; ++m)
                         {
@@ -829,10 +833,10 @@ void sixdof_obj_fnpf::forces_fnpf_set(lexer *p, ghostcell *pgc, fnpf_force_sum &
     const double beta = momentum_blend(p,S);
     double dF[6];
     
-    momentum_rate(p,pgc,S);
+    momentum_rate(p,pgc,S,beta);
     
     for(int m=0; m<6; ++m)
-    dF[m] = beta*(S.Fm[m]-S.Fs[m]) - mr_E2[m];
+    dF[m] = beta*(S.Fm[m]-S.Fs[m]) - mr_w*mr_E2[m];
     
     for(int m=0; m<3; ++m)
     {
