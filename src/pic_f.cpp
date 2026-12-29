@@ -276,7 +276,7 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
 
     if(surface)
     {
-    phi_build(p,a,pgc);
+    phi_build(p,a,pgc,false,single && p->N40==5);
 
     // the relaxation zones: the columns of the particles to the relaxed surface (pic_f_relax.cpp)
     if(relaxzones)
@@ -300,7 +300,11 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     // ahead of the velocities takes energy from the waves (sloshing tank: 2.8 % of the energy per period,
     // 0.7 % with the surface built again). With N 40 3 the stages build it
     if(p->N40==5)
+    {
+    deepkeep = true;
     phi_build(p,a,pgc);
+    deepkeep = false;
+    }
 
     // the waves in a closed flume (B 98 2, 3, 4): its water stays the same (pic_f_relax.cpp)
     if(relaxzones || wavein)

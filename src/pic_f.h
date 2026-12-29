@@ -139,11 +139,16 @@ private:
 
     // the free surface from the particles (pic_f_phi.cpp; F 81 1, 2)
     void phi_ini(lexer*, fdm*, ghostcell*);
-    void phi_build(lexer*, fdm*, ghostcell*, bool stage=false);
+    void phi_build(lexer*, fdm*, ghostcell*, bool stage=false, bool first=false);
     void phi_band(lexer*, fdm*, ghostcell*);            // phi in the band of the surface from the water fraction
-    void phi_rest(lexer*, fdm*, ghostcell*, bool);      // the signed distance, the relaxation, density and viscosity
+    void phi_rest(lexer*, fdm*, ghostcell*, bool, bool first=false);      // the signed distance, the relaxation, density and viscosity
     void phi_water(lexer*, fdm*);                       // F 81 1: density and viscosity of the water everywhere
     std::vector<char> sband;                            // the cells of the band (phi_band)
+    void phi_deep(lexer*, fdm*, const std::vector<double>&);
+    std::vector<char> deep,inner;                       // the cells deep in the water, those whose particles only reach such cells
+    bool halfnew = true;                                // the fluid positions changed (pic_f::support)
+    std::vector<double> halfcell;                       // half of the water of the seeding per cell, with the margin
+    bool deepkeep = false;                              // phi_band takes deep and inner of the last time
     void redistance(lexer*, fdm*, const std::vector<char>&);
     void support(lexer*, fdm*);
     void fraction_table(lexer*);
