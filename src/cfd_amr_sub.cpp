@@ -769,6 +769,7 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
         b6->object(nb)->amr_cover = cover0.data();
     }
 
+    lvc_step_begin();
     if(p->F69>0)
     lvc_cover(0);
 
@@ -815,6 +816,8 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
     pr_sync_project(p,pgc);
 
     press_step = true;
+
+    lvc_step_end();
 
     if(bodies)
     body_end();

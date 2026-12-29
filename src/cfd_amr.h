@@ -577,11 +577,20 @@ private:
     void lvc_correct(lexer*, ghostcell*);
     void lvc_level_begin(int l);        // F 69 with G 7 1, per step of level l: its patches together
     void lvc_level(int l, int s);
-    vector<double> lvc_restl;           // [l] the water the last correction of level l left
+    vector<double> lvc_restl;           // [l] the water the last correction of level l left; [0]: of lvc_step_end
     unsigned long long lvc_ckid = 0;    // (in the checkpoints)
     void lvc_cover(int l);              // the cells of level l covered by level l+1 (momentum_rk::lvc_cov)
     void lvc_flux(int l, double dt, bool fine);    // the fluxes at the edges of the patches of level l+1 (coarse side) or l (fine)
     void lvc_edge(int l);               // their difference into the balance of level l-1
+    void lvc_step_begin();              // F 69 with G 7 1 in a closed domain: the water of all levels at the start of the step
+    void lvc_step_end();                // of level 0, and its loss put back at the end over the leaf cells of all levels
+    double lvc_v0 = 0.0;
+    void lvc_fill();                    // the level set around the patches from the coarser levels
+    void lvc_leaf(vector<vector<char>> &leaf);  // the leaf cells of the fluid
+    double lvc_vol(const vector<vector<char>> &leaf);   // the water in them
+    // dV put back over the leaf cells (not those of ex) of all grids where the surface is curved; lam, V0: for the diagnostic;
+    // part: with |lambda| > 0.5 as much as 0.5 gives
+    bool lvc_put(double dV, const vector<vector<char>> &leaf, const vector<vector<char>> &ex, double &lam, double &V0, bool part);
     vector<double> lvc_q;               // [l] fine less coarse, water into the cells of level l-1 next to the patches of level l
     vector<vector<double>> lvc_hn;      // [g+1] H(phi) at the start of the step (the interior and one cell around)
     double lvc_time = 0.0;              // the time of F 69 (REEF3D_AMR_LVC=1: written per step)

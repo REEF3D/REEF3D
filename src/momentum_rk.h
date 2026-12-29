@@ -231,6 +231,7 @@ public:
     double lvc_hs(int q) const { return lvc_h[q]; }             // H(phi) at the start of the step
     bool lvc_out(int q) const { return lvc_ex[q]!=0; }          // left out of the balance of the step
     void lvc_add(double v) { lvc_rest += v; }                   // water for the balance of the next step
+    void lvc_clear() { lvc_rest = 0.0; }                        // (cfd_amr::lvc_step_end did it)
     std::vector<char> lvc_cov;      // the cells covered by a finer level, not in the balance of this grid (empty: none)
     bool lvc_covered(int q) const { return !lvc_cov.empty() && lvc_cov[q]!=0; }
     bool lvc_changed(int q) const { return q<(int)lvc_r0.size() && q<(int)lvc_r1.size() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12; }
