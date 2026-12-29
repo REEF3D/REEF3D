@@ -1,0 +1,20 @@
+{
+ "description": "nhflow_3d_mb_basin_susp as one curvilinear block on two ranks: the conservative diffusion of the suspended load on curvilinear grids (before: the chain-rule form of nhflow_idiff, which has no closed sediment balance).",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 80,
+ "files": [
+  "blocks.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "curvilinear",
+  "sediment",
+  "suspended",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_suspended_IM1::diffusion: fcurv, grad (non-orthogonal and mixed fluxes of the faces)"
+ ]
+}

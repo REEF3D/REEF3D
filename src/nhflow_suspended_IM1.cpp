@@ -34,6 +34,7 @@ Author: Hans Bihs
 #include"seastate_nhflow.h"
 #include"ckpt_registry.h"
 #include"nhflow_breaking_profile.h"
+#include"nhflow_curv.h"
 #include<utility>
 
 nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p),WUM(p),WUV(p),WVM(p),WVV(p),EWB(p),EWX(p),EWD(p),DIVMS(p)
@@ -90,10 +91,11 @@ void nhflow_suspended_IM1::start(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_sc
     std::swap(d->FEy,FYS);
     }
     
-    // diffusion: conservative for D*C (diffusion()); curvilinear grid (G 50): the chain-rule form of nhflow_idiff
+    // diffusion: conservative for D*C, on curvilinear grids (G 50) with the face vectors of the grid
+    // the mixed terms read the cells across the corners of the partitions
     if(p->geo_curv==1)
-    pdiff->diff_scalar(p,d,pgc,psolv,d->CONC,1.0,1.0);
-    else
+    pgc->start4V_edges(p,d->CONC);
+
     diffusion(p,d);
     settling_fit(p,d,s);
 	suspsource(p,d,d->CONC,s);
@@ -270,6 +272,11 @@ implicit: the horizontal fluxes D eps C_x with the mean depth of the face (the o
 explicit: the mixed terms, D eps s_x C_sigma through the vertical faces of the cell and eps s_x C_x through its sigma
           faces; zero through closed faces (bed, free surface, walls, dry and solid neighbours). D s_x is the slope
           of the sigma surface: bounded in thin water, where the chain-rule source 2 eps s_x C_x,sigma grew with 1/D.
+
+curvilinear grid (G 50): the same fluxes through the faces with the face vectors S = (SX1,SY1), (SX2,SY2) over the plan
+          area A of the column. S.grad C with the compact part L/dn (implicit, nhflow_curv::lapcoef) and the
+          non-orthogonal part (explicit, nhflow_curv::kvec); C_x, C_y by the chain rule in the plane (nhflow_curv::grad5),
+          a cell outside the solve replaced by the linear continuation of the opposite side
 --------------------------------------------------------------------*/
 void nhflow_suspended_IM1::diffusion(lexer *p, fdm_nhf *d)
 {
@@ -370,6 +377,44 @@ void nhflow_suspended_IM1::diffusion(lexer *p, fdm_nhf *d)
         return 0.0;
     };
     
+    // curvilinear grid: the horizontal gradient along the layer at the cell centre
+    const bool curv = p->geo_curv==1;
+
+    auto grad = [&](int a, int b, int c, double &gx, double &gy)
+    {
+        const double c0 = C[c3(a,b,c)];
+        const bool e = act(a+1,b,c), w = act(a-1,b,c), n = act(a,b+1,c), t = act(a,b-1,c);
+        const double ce = e ? C[c3(a+1,b,c)] : 0.0, cw = w ? C[c3(a-1,b,c)] : 0.0;
+        const double cn = n ? C[c3(a,b+1,c)] : 0.0, ct = t ? C[c3(a,b-1,c)] : 0.0;
+
+        nhflow_curv::grad5(p, a, b, e ? ce : (w ? 2.0*c0-cw : c0), w ? cw : (e ? 2.0*c0-ce : c0),
+                                    n ? cn : (t ? 2.0*c0-ct : c0), t ? ct : (n ? 2.0*c0-cn : c0), gx, gy);
+    };
+
+    // curvilinear grid: the explicit flux through the face dir (1: to (a+1,b), 2: to (a,b+1)) times its length: the
+    // non-orthogonal part of S.grad C and the mixed term
+    auto fcurv = [&](int dir, int a, int b, int c)
+    {
+        const int a1 = dir==1 ? a+1 : a, b1 = dir==1 ? b : b+1;
+
+        if(!act(a,b,c) || !act(a1,b1,c))
+        return 0.0;
+
+        const int q = c2(a,b);
+        const double S1 = dir==1 ? p->SX1[q] : p->SX2[q];
+        const double S2 = dir==1 ? p->SY1[q] : p->SY2[q];
+        double kx,ky,gx,gy,hx,hy;
+
+        nhflow_curv::kvec(p,dir,a,b,kx,ky);
+        grad(a,b,c,gx,gy);
+        grad(a1,b1,c,hx,hy);
+
+        return 0.5*(wl(a,b) + wl(a1,b1))
+             * (0.5*(epsh(a,b,c) + epsh(a1,b1,c)) * 0.5*((gx + hx)*kx + (gy + hy)*ky)
+              + 0.5*(eps(a,b,c) + eps(a1,b1,c)) * 0.5*((sxc(a,b,c) + sxc(a1,b1,c))*S1 + (syc(a,b,c) + syc(a1,b1,c))*S2)
+              * 0.5*(dcds(a,b,c) + dcds(a1,b1,c)));
+    };
+
     // mixed fluxes: the face between (a,b,c) and (a+1,b,c), (a,b+1,c), (a,b,c+1)
     auto fx = [&](int a, int b, int c)
     {
@@ -394,6 +439,14 @@ void nhflow_suspended_IM1::diffusion(lexer *p, fdm_nhf *d)
         if(!act(a,b,c) || !act(a,b,c+1))
         return 0.0;
         
+        if(curv)
+        {
+        double gx,gy,hx,hy;
+        grad(a,b,c,gx,gy);
+        grad(a,b,c+1,hx,hy);
+        return 0.5*(eps(a,b,c) + eps(a,b,c+1))*0.5*(p->sigx[f3(a,b,c+1)]*(gx + hx) + p->sigy[f3(a,b,c+1)]*(gy + hy));
+        }
+
         double v = p->sigx[f3(a,b,c+1)]*0.5*(dcdx(a,b,c) + dcdx(a,b,c+1));
         
         if(ydir)
@@ -414,6 +467,28 @@ void nhflow_suspended_IM1::diffusion(lexer *p, fdm_nhf *d)
         const double sz2 = p->sigz[IJ]*p->sigz[IJ];
         
         // horizontal
+        if(curv)
+        {
+        const double Ap = hp*p->AREA2D[IJ];
+        double cE,cW,cN,cS;
+        nhflow_curv::lapcoef(p,i,j,cE,cW,cN,cS);
+
+        cE *= 0.5*(eh + epsh(i+1,j,k))*(act(i+1,j,k) ? 0.5*(hp + wl(i+1,j)) : hp)/hp;
+        cW *= 0.5*(eh + epsh(i-1,j,k))*(act(i-1,j,k) ? 0.5*(hp + wl(i-1,j)) : hp)/hp;
+        cN *= 0.5*(eh + epsh(i,j+1,k))*(act(i,j+1,k) ? 0.5*(hp + wl(i,j+1)) : hp)/hp;
+        cS *= 0.5*(eh + epsh(i,j-1,k))*(act(i,j-1,k) ? 0.5*(hp + wl(i,j-1)) : hp)/hp;
+
+        d->M.p[n] += cE + cW + cN + cS;
+        d->M.n[n] -= cE;
+        d->M.s[n] -= cW;
+        d->M.w[n] -= cN;
+        d->M.e[n] -= cS;
+
+        d->rhsvec.V[n] += (fcurv(1,i,j,k) - fcurv(1,i-1,j,k) + fcurv(2,i,j,k) - fcurv(2,i,j-1,k))/Ap;
+        }
+
+        else
+        {
         const double aE = 0.5*(eh + epsh(i+1,j,k))*(act(i+1,j,k) ? 0.5*(hp + wl(i+1,j)) : hp)/(hp*p->DXN[IP]*p->DXP[IP]);
         const double aW = 0.5*(eh + epsh(i-1,j,k))*(act(i-1,j,k) ? 0.5*(hp + wl(i-1,j)) : hp)/(hp*p->DXN[IP]*p->DXP[IM1]);
         
@@ -434,6 +509,7 @@ void nhflow_suspended_IM1::diffusion(lexer *p, fdm_nhf *d)
             
             d->rhsvec.V[n] += (fy(i,j,k) - fy(i,j-1,k))/(hp*p->DYN[JP]);
             }
+        }
         
         // vertical: s^2 of the sigma faces (the links through the bed and the free surface are folded by bcsusp_start)
         const double gT = pow(p->sigx[FIJKp1],2.0) + pow(p->sigy[FIJKp1],2.0) + sz2;
@@ -530,7 +606,6 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
         {
         const double epsP = esed(p,d,i,j,k,d->VISC[IJK] + d->EV0[IJK]);
         const double sz2 = p->sigz[IJ]*p->sigz[IJ];
-        const double sxyz2 = pow(0.5*(p->sigx[FIJK]+p->sigx[FIJKp1]),2.0) + pow(0.5*(p->sigy[FIJK]+p->sigy[FIJKp1]),2.0) + sz2;
         const bool bedcell = p->DFBED[IJ]>0 && p->knoz>1;
         // the reference level z = a above the bottom cell (bedconc_VR: rbz = a, else at most the top of the bottom cell),
         // sigma units; 0: a in the bottom cell
@@ -546,8 +621,8 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
             const double wface = fabs(WVEL[FIJKp1]);
             eps = 0.5*(esed(p,d,i,j,k,d->VISC[IJK] + d->EV0[IJK]) + esed(p,d,i,j,k+1,d->VISC[IJKp1] + d->EV0[IJKp1]));
             // s^2 of this sigma face, the coefficient of diffusion(): the same from both cells (the cell value sxyz2
-            // differs between them where the depth changes along x; curvilinear grid: nhflow_idiff, the cell value)
-            const double sface2 = p->geo_curv==1 ? sxyz2 : pow(p->sigx[FIJKp1],2.0) + pow(p->sigy[FIJKp1],2.0) + sz2;
+            // differs between them where the depth changes along x)
+            const double sface2 = pow(p->sigx[FIJKp1],2.0) + pow(p->sigy[FIJKp1],2.0) + sz2;
             k=kb;
             
             // sigma distance from the node of the bottom cell to the centre above
