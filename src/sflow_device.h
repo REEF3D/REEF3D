@@ -792,6 +792,8 @@ private:
     //    momentum of the step
     struct win {int i0, i1, j0, j1;};        // i0 <= i < i1, j0 <= j < j1
     std::function<void(int,int,double,bool)> hull_stage;
+    //    ... hull_ahead: the host work of the step (mid) while the device runs the first stage, not after the last one
+    bool hull_ahead=false;
     std::function<bool()> hull_solve;
     std::function<void()> hull_end;
     //  friction between hull and water (A 218 1): before the sources of stage s, the velocities of its state in the windows of

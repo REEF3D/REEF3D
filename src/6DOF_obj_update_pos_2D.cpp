@@ -95,6 +95,17 @@ void sixdof_obj_2D::update_trimesh_2D(lexer *p, ghostcell *pgc)
 }
 
 
+void sixdof_obj_2D::hold(bool on)
+{
+    // before: other has the place of before (keep_place); after: the new one
+    std::swap(other.R,R_);
+    std::swap(other.c,c_);
+    std::swap(other.u,u_fb);
+
+    for(int q=0; q<8; ++q)
+    std::swap(other.wh[q],wh[q]);
+}
+
 void sixdof_obj_2D::wgcsl(lexer *p, ghostcell *pgc, slice &f)
 {
     if(wwin && !wgfull && p->geo_curv!=1)

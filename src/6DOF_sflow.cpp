@@ -179,6 +179,11 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     press_n(ii,jj) = press(ii,jj);
 
+    // SFLOW on a device: the place of the ships before their motion (sflow_hold)
+    if(win)
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->keep_place();
+
     // external dynamics (REEF3D::CORAL): the ship is connected before its first step
     if(finalize==1 && !ext_checked)
     ext_connect(p,pgc);
@@ -214,6 +219,9 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
             
             fb_obj[nb]->print_parameter(p,pgc);
     }
+
+    if(finalize==1)
+    started = true;
 
     if(finalize==1 && number6DOF>1)
     {
@@ -345,8 +353,31 @@ void sixdof_sflow::window_edge(lexer *p, sflow_cells &w) const
     w.j1 = p->jmin + p->jmax;
 }
 
+// the motion of a ship over the step depends on the loads at the end of the last one, so it can be done before the water has
+// its stages; not in the first step (the stations of the cross flow, the external dynamics), with the level at the hull
+// in the pressure (X 410 1) or with friction (A 218 1), which take the water or the ship of the stage
+bool sixdof_sflow::sflow_ahead(lexer *p) const
+{
+    return win && rigid_on && !mid && started && (cr_ini || !cross()) && p->X410==0 && p->A218!=1;
+}
+
+void sixdof_sflow::sflow_hold(bool on)
+{
+    if(on==held)
+    return;
+
+    held = on;
+
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->hold(on);
+}
+
 void sixdof_sflow::hull_boxes(lexer *p)
 {
+    // (the ships have moved already, the step still takes them where they were: those of its start)
+    if(held)
+    return;
+
     // one ship: once, for its length (friction)
     if(number6DOF==1 && !hbox.empty())
     return;

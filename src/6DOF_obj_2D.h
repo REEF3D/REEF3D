@@ -90,6 +90,8 @@ public:
     sflow_hull_box hull_box(lexer*);
     sflow_hull_box hull_axes() const;       // ... centre of gravity and heading alone
     void set_boxes(const std::vector<sflow_hull_box> &b) {boxes = b;}
+    // ship waves on a device: the place and the velocity from before the last motion (on), then the new ones (off)
+    void hold(bool);
     bool own_cell(double, double) const;    // several ships: the cell belongs to this hull
     // X 402 2: the plane of the rigid hull (sixdof_sflow::rigid_plane)
     bool rig = false;
@@ -171,6 +173,18 @@ protected:
     bool wcopy = false;         // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
     int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
     int wh[8] = {0,0,0,0,0,0,0,0};      // window_hull: now, the step before
+    // hold: what the stages of a step read of the ship, kept before each motion
+    struct place
+    {
+    Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
+    Eigen::Vector3d c = Eigen::Vector3d::Zero();
+    Eigen::Matrix<double,6,1> u = Eigen::Matrix<double,6,1>::Zero();
+    int wh[8] = {0,0,0,0,0,0,0,0};
+    };
+    place other;
+public:
+    void keep_place() {std::copy(wh,wh+8,other.wh); other.R = R_; other.c = c_; other.u = u_fb;}
+protected:
     bool still = false;                 // the pose of the last update_trimesh_2D
     Eigen::Matrix3d Rs;
     Eigen::Vector3d cs;

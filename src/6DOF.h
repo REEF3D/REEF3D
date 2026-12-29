@@ -126,6 +126,10 @@ public:
     // ... the pressure of the step (as sflow_press_step) around ship nb, the cells i0 <= i < i1, j0 <= j < j1 into v, row by
     // row: the window and the one of the step before; vn: the pressure of the start of the step; false: none
     virtual bool sflow_press_window(lexer*, int, int&, int&, int&, int&, std::vector<double> &v, std::vector<double> &vn) { return false; }
+    // ... explicit step with X 402 2/3: the ships may move while the device runs the first stage (sflow_ahead). The stages of
+    // the step still take them where they were: on: the place, the velocity and the pressure of before, off: the new ones
+    virtual bool sflow_ahead(lexer*) const { return false; }
+    virtual void sflow_hold(bool) {}
     // ... the cells the pressure of ship nb can reach
     virtual void sflow_window_cells(int, int&, int&, int&, int&) const {}
     // SFLOW ship waves (X 10 3): the loads on the hull and its squat from the water surface at the end of the step

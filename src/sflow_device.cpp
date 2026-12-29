@@ -1541,6 +1541,13 @@ void sflow_device::stage(int in,int out,double a)
     //  X 402 2/3: the cross flow below the hulls, then their position on the water for the next stage (on the host)
     if(hull_stage)
     {
+        if(xmid && hstg==0)
+        {
+            be->flush();
+            xmid();
+            xmid=nullptr;
+        }
+
         wait();
         hull_stage(hstg,out,a,hstg==rk-1);
     }
@@ -1577,8 +1584,9 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
 {
     step_begin(p);
 
-    //  (X 402 2/3, friction: the ships move once all stages have had their pressure and velocity)
-    if(!hull_stage)
+    //  (X 402 2/3, friction: the ships move once all stages have had their pressure and velocity, or in the first stage, and the
+    //  stages take them where they were: hull_ahead)
+    if(!hull_stage || hull_ahead)
     xmid=mid;
 
     for(int s=0;s<rk;++s)
@@ -1586,7 +1594,7 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
 
     step_finish();
 
-    if(hull_stage)
+    if(hull_stage && !hull_ahead)
     xmid=mid;
 
     if(xmid)

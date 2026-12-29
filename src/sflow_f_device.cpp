@@ -769,11 +769,23 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     }
 
     if(p->X10==3)
+    {
+    // X 402 2/3: the ships move while the device runs the first stage; the stages take them where they were
+    const bool ahead = pdhull!=nullptr && p6dof->sflow_ahead(p);
+    pdev->hull_ahead = ahead;
+
     pdev->step(p,[&]()
     {
     ship_clock tm(pgc,dev_ship.move);
     p6dof->start_sflow(p,b,pgc,p->count,b->fs,b->U,b->V,b->W,b->fx,b->fy,b->eta,true);
+
+        if(ahead)
+        p6dof->sflow_hold(true);
     });
+
+    if(ahead)
+    p6dof->sflow_hold(false);
+    }
 
     else
     if(pdmb!=nullptr)
