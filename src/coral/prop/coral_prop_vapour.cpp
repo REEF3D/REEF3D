@@ -160,7 +160,7 @@ prop_vapour::prop_vapour(const prop_bem &b) : N_(b.panels()), Z_(b.sectors()), n
     q_ = hb_ = limit = MatX::Zero(cells(), Z_);
     from_ = MatX::Constant(2*ns_, Z_, -1.0);
     open_ = end_ = MatX::Zero(2*ns_, Z_);
-    flow_ = MatX::Zero(ns_, Z_);
+    flow_ = start = MatX::Zero(ns_, Z_);
     phi1_ = phi2_ = MatX::Zero(N_, Z_);
     v_.assign((size_t)cells()*Z_, Vec3::Zero());
     // the rows of phi that the solution needs before its end: the cells and the edge, with those of their gradients
@@ -711,7 +711,7 @@ void prop_vapour::solve(prop_bem &b, const std::vector<std::vector<Vec3>> &Vin, 
                     {
                         if(!cav(s, k)) continue;
                         const int e = (int)from_(s, k), m = last(s, k) + (open(s, k) > 0.0 ? 1 : 0);
-                        if(e > 0 && P((e - 1)*ns_ + j, k) < small) {from_(s, k) = e - 1; changed = true; fresh(s, k); continue;}
+                        if(e > (int)start(j, k) && P((e - 1)*ns_ + j, k) < small) {from_(s, k) = e - 1; changed = true; fresh(s, k); continue;}
                         if(hn((e + 1)*ns_ + j, k) < 0.0 && end_(s, k) > e + 2.0) {from_(s, k) = e + 1; changed = true; fresh(s, k); continue;}
                         // the nodes n0 .. n1 have h < 0: what is ahead of them and what is behind go on as two
                         double top = 0.0;
@@ -741,7 +741,7 @@ void prop_vapour::solve(prop_bem &b, const std::vector<std::vector<Vec3>> &Vin, 
                     if(none || stuck || gone(j, k) > 0.0 || j >= ns_ - tip || cav(j + ns_, k)) continue;
                     // two edges with p < pv, ahead of a cavity that is there
                     const int stop_ = any ? (int)from_(j, k) - 2 : ne_;
-                    for(int e = 0; e + 1 < stop_; ++e)
+                    for(int e = (int)start(j, k); e + 1 < stop_; ++e)
                         if(P(e*ns_ + j, k) < small && P((e + 1)*ns_ + j, k) < 0.0)
                         {
                             int m = e + 1;

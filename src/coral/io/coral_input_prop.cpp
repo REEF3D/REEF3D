@@ -113,8 +113,11 @@ namespace
             prop_settings::vapour_settings c;
             c.pressure = it.need("cavitation");
             if(!(c.pressure > 0.0)) it.fail("cavitation: the static pressure minus that of vapour must be positive");
+            c.smooth = it.has("smooth");
+            if(c.smooth && !(s.flow.nu > 0.0)) it.fail("smooth: the layer on the blade needs a viscosity, nu > 0");
             s.flow.vapour = c;
         }
+        else if(it.has("smooth")) it.fail("smooth belongs to cavitation <Pa>");
         if(const int i = it.find("turbulence"); i >= 0)
         {
             prop_load_settings::turbulence_settings u;

@@ -83,6 +83,8 @@ namespace coral
             Vec3 gravity = Vec3(0.0, 0.0, -9.81);
             double reach = 0.98;                        // no cavity on strips with their centre beyond this radius (over R): what begins
                                                         // there is the cavity of the tip vortex, and the solution finds no sheet
+            bool smooth = false;                        // no cavity where the layer on the blade is laminar and attached: a lower bound for model
+                                                        // propellers without roughness (README); needs nu > 0
         };
         std::optional<vapour_settings> vapour;
     };
@@ -183,6 +185,9 @@ namespace coral
         // through panel i of the inflow relative to the blades that are turned by R
         double flux(int i, const Mat3 &R, const std::function<Vec3(const Vec3&)> &inflow) const;
         prop_layer layer(int strip, int sector, int side, double trip) const;
+        // the wall of a strip from the stagnation point at the leading edge on: way, speed, panel (-1: the point itself). false: there is none
+        bool wall(int strip, int sector, int side, std::vector<double> &s, std::vector<double> &U, std::vector<int> &panel) const;
+        void hold_vapour();                                     // where its cavities may begin, by the flow of the step before
         void solve_steady(const std::vector<Vec3> &Vin, const MatX &flux);
         prop_load_sum load(int first, int last, int sector) const;
 

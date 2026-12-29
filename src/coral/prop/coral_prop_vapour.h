@@ -37,8 +37,11 @@ Author: Ahmet Soydan
 //                  solution: from 0.6 of the cells on the condition for the jump goes over to Morino's
 //   open           where no end has h = 0 the cavity goes to the last cell and what it holds leaves with the flow (open()). It is not
 //                  followed into the wake
-//   its begin      where p falls below pv; moves so that h >= 0 behind it and p >= pv ahead of it. Smaller cavities than a cell: none
-// Not in it: the cavity of the tip vortex (tip: strips without a cavity), clouds that separate, bubbles, the effect of viscosity.
+//   its begin      where p falls below pv; moves so that h >= 0 behind it and p >= pv ahead of it. Smaller cavities than a cell: none.
+//                  With start (smooth blades, propeller::hold_vapour): not before the layer on the blade is turbulent or has separated. A cavity
+//                  does not hold on to a laminar layer that follows the wall: J.P. Franc and J.M. Michel, J. Fluid Mech. 154, 1985; G. Kuiper,
+//                  Cavitation inception on ship propeller models, Delft, 1981
+// Not in it: cavities on the face, the cavity of the tip vortex (tip: strips without a cavity), clouds that separate, bubbles, the effect of viscosity.
 
 #ifndef CORAL_PROP_VAPOUR_H_
 #define CORAL_PROP_VAPOUR_H_
@@ -85,6 +88,9 @@ namespace coral
         int limit_steps = 200;
         int tip = 0;                                            // the last strips never have a cavity
         bool none = false;                                      // no new cavities in the next step
+        // strips x sectors: the first cell a cavity may begin with, set before a step (0: anywhere). For blades with a laminar layer: a
+        // cavity needs a layer that is turbulent or has separated
+        MatX start;
 
         void save(state_out&) const;                            // the state of a run
         bool load(state_in&);

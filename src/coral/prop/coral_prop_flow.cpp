@@ -77,6 +77,7 @@ propeller::propeller(const prop_geometry &g, const prop_settings &s, bool unstea
         sheet_.emplace(*s.cavity, geo_, blade_, bem_.panel(), geo_.blades);
     }
     if(s.vapour && (!unsteady || s.cavity)) throw std::runtime_error("propeller: a computed cavity needs a run in time and no given one");
+    if(s.vapour && s.vapour->smooth && !(s.nu > 0.0)) throw std::runtime_error("propeller: a cavity on a smooth blade needs the viscosity");
 }
 
 // the wake with rows of 2 pi/steps
@@ -368,6 +369,7 @@ void propeller::step()
         // the start is a blow, from the mean inflow to that of every blade: it dies out without cavities, over a twentieth of a revolution
         set_vapour();
         vapour_->none = std::lround(t_/dt()) <= std::max(3, set_.steps/20);
+        if(set_.vapour->smooth) hold_vapour();
         bem_.step(vin_, flux_, *vapour_);
         cavity_forces();
         return;
@@ -452,10 +454,9 @@ double propeller::swept() const
     return a;
 }
 
-prop_layer propeller::layer(int j, int k, int side, double trip) const
+bool propeller::wall(int j, int k, int side, std::vector<double> &s, std::vector<double> &U, std::vector<int> &panel) const
 {
     const int nc = set_.nc, ns = set_.ns, n = 2*nc;
-    if(side == 1 && ((vapour_ && vapour_->on(j, k)) || (sheet_ && swept(k, j) > 0.0))) return {};
     // along the strip from the trailing edge over the face, the leading edge and the back; u: velocity that way
     std::vector<double> a(n, 0.0), u(n);
     auto point = [&](int i) -> const Vec3& {return bem_.panel()[(size_t)i*ns + j].c;};
@@ -467,28 +468,71 @@ prop_layer propeller::layer(int j, int k, int side, double trip) const
     // the stagnation point next to the leading edge
     int m = -1;
     for(int i = 1; i < n - 2; ++i) if(u[i] < 0.0 && u[i + 1] >= 0.0 && (m < 0 || std::abs(i - nc + 1) < std::abs(m - nc + 1))) m = i;
-    if(m < 0) return {};
-    const double q = -u[m]/(u[m + 1] - u[m]), at = 0.97;
-    auto chord = [&](int i) {return 0.5*(1.0 - std::cos(M_PI*(i + 0.5 - nc)/nc));};       // coral_prop_geometry.h
-    std::vector<double> s = {0.0}, U = {0.0};
-    double end = 0.0, from = trip < 0.0 ? -1.0 : 1.0e30, before = 0.0;
+    if(m < 0) return false;
+    const double q = -u[m]/(u[m + 1] - u[m]);
+    s = {0.0};
+    U = {0.0};
+    panel = {-1};
     const int d = side ? 1 : -1;
     for(int i = side ? m + 1 : m; i >= 0 && i < n; i += d)
     {
-        const double x = std::fabs(a[i] - a[m] - q*(a[m + 1] - a[m])), z = chord(i);
-        // ahead of the leading edge the wall goes on around it
-        const bool past = side ? i >= nc : i < nc;
+        const double x = std::fabs(a[i] - a[m] - q*(a[m + 1] - a[m]));
         if(!(x > s.back())) continue;
-        auto part = [&](double p) {return before < p ? s.back() + (x - s.back())*(p - before)/(z - before) : 0.0;};
-        if(past && trip >= 0.0 && from > 1.0e29 && z >= trip) from = part(trip);
-        if(past && end == 0.0 && z >= at) end = part(at);
         s.push_back(x);
         U.push_back(std::fabs(u[i]));
+        panel.push_back(i);
+    }
+    return s.size() >= 4;
+}
+
+prop_layer propeller::layer(int j, int k, int side, double trip) const
+{
+    if(side == 1 && ((vapour_ && vapour_->on(j, k)) || (sheet_ && swept(k, j) > 0.0))) return {};
+    std::vector<double> s, U;
+    std::vector<int> panel;
+    if(!wall(j, k, side, s, U, panel)) return {};
+    const int nc = set_.nc;
+    const double at = 0.97;
+    auto chord = [&](int i) {return 0.5*(1.0 - std::cos(M_PI*(i + 0.5 - nc)/nc));};       // coral_prop_geometry.h
+    double end = 0.0, from = trip < 0.0 ? -1.0 : 1.0e30, before = 0.0;
+    for(size_t p = 1; p < s.size(); ++p)
+    {
+        // ahead of the leading edge the wall goes on around it
+        const int i = panel[p];
+        const double z = chord(i);
+        const bool past = side ? i >= nc : i < nc;
+        auto part = [&](double q) {return before < q ? s[p - 1] + (s[p] - s[p - 1])*(q - before)/(z - before) : 0.0;};
+        if(past && trip >= 0.0 && from > 1.0e29 && z >= trip) from = part(trip);
+        if(past && end == 0.0 && z >= at) end = part(at);
         before = past ? z : 0.0;
     }
-    if(s.size() < 4) return {};
     if(end == 0.0) end = s.back();
     return boundary_layer(s, U, set_.nu, end, from);
+}
+
+void propeller::hold_vapour()
+{
+    const int ns = set_.ns, rows = vapour_->cells()/ns;
+    std::vector<double> s, U;
+    std::vector<int> panel;
+    for(int k = 0; k < geo_.blades; ++k)
+        for(int j = 0; j < ns; ++j)
+        {
+            if(vapour_->on(j, k)) continue;                         // as when it began
+            double &row = vapour_->start(j, k);
+            row = rows;
+            int last = -1;                                          // with a pressure below that of vapour
+            for(int e = 0; e < rows; ++e) if(bem_.pressure(vapour_->first() + e*ns + j, k) < vapour_->limit(e*ns + j, k)) last = e;
+            if(last < 0) continue;
+            if(!wall(j, k, 1, s, U, panel)) {row = 0.0; continue;}
+            size_t p = 1;
+            while(p + 1 < s.size() && panel[p] < set_.nc + last) ++p;
+            const prop_layer a = boundary_layer(s, U, set_.nu, s[p]);
+            if(!a.turbulent()) continue;
+            p = 1;
+            while(p + 1 < s.size() && s[p] < a.start) ++p;
+            row = std::max(0, panel[p] - set_.nc);
+        }
 }
 
 std::vector<prop_strip> propeller::strips(bool layers, double trip) const
@@ -521,7 +565,8 @@ std::vector<prop_strip> propeller::strips(bool layers, double trip) const
             a.push_back(s);
         }
     }
-    // without a viscosity boundary_layer throws
+    // before the threads start: an error in one of them ends the program
+    if(layers && !(set_.nu > 0.0)) throw std::runtime_error("propeller: the layers on the blades need the viscosity");
     if(layers) parallel_for((int)a.size(), [&](int i) {for(int side : {0, 1}) a[i].layer[side] = layer(i/geo_.blades, unsteady_ ? i%geo_.blades : 0, side, trip);});
     return a;
 }
@@ -554,7 +599,12 @@ void propeller::save(state_out &o) const
     o.m(ux_); o.m(wt_);
     bem_.save(o, cavitates());
     if(cavitates()) for(const MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) o.m(*q);
-    if(vapour_) {o.d(above_); vapour_->save(o);}
+    if(vapour_)
+    {
+        o.d(above_);
+        vapour_->save(o);
+        if(set_.vapour->smooth) o.m(vapour_->start);
+    }
 }
 
 bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow)
@@ -573,7 +623,14 @@ bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow
     if(!cavitates()) return o.ok;
     for(MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) {o.m(*q); if(q->rows() != 6 || q->cols() != geo_.blades*set_.ns) o.ok = false;}
     if(o.ok && sheet_) set_cavity();
-    if(o.ok && set_.vapour) {make_vapour(); o.d(above_); vapour_->load(o);}
+    if(o.ok && set_.vapour)
+    {
+        make_vapour();
+        o.d(above_);
+        vapour_->load(o);
+        MatX &a = vapour_->start;
+        if(set_.vapour->smooth) {o.m(a); if(a.rows() != set_.ns || a.cols() != geo_.blades) o.ok = false;}
+    }
     return o.ok;
 }
 

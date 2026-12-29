@@ -8,7 +8,7 @@
 // and its errors, the files of the sound, threads. A given cavity: its volume and sources, its sound against Bernoulli's pressure, as
 // volumes and on a permeable surface, the forces against a thicker blade, as a load, its file and errors. A computed cavity: a section
 // against the linear theory of partial cavities, its volume, pressure and forces; on the propeller in a wake field, its sound against
-// Bernoulli's pressure; as a load: gravity, left-handed, restart, errors. Broadband sound: the strips of the blades, the same in a tunnel, on a
+// Bernoulli's pressure; none on a smooth blade where the layer is laminar; as a load: gravity, left-handed, restart, errors. Broadband sound: the strips of the blades, the same in a tunnel, on a
 // ship, turning, left-handed, below a free surface, in a long run; its files and their sums with the tones, errors of the input. The part of the
 // disc that a given or a computed cavity sweeps, the sound of sheet cavitation from it against the formula by hand. Synthetic turbulence: the
 // field against von Karman's spectrum, short gusts against Sears' function, a gust on the blades; as a load: against the same by hand, on a
@@ -2284,6 +2284,55 @@ static void test_vapour()
         check(el < 1e-14 + 1e-12*ml, "volumes and rates of the strips add up to those of the blades");
         std::remove("coral_prop_test_wake.txt");
     }
+    // smooth blades: none where the layer is laminar and attached, although the pressure is below that of vapour (coral_prop_vapour.h). The strips
+    // and the begin from the layers of a propeller without cavities; with next to no viscosity nearly as with rough ones
+    {
+        prop_settings t;
+        t.nc = 32; t.ns = 8; t.nh = 5; t.steps = 40; t.revs = 1.0; t.far = 2.0; t.rho = 998.0; t.nu = 1.01e-6;
+        const double J = 0.71, m = 36.0;
+        const auto inflow = [&](const Vec3&) {return Vec3(J*m*g.D, 0.0, 0.0);};
+        propeller w(g, t, true);
+        w.start(inflow, m);
+        const std::vector<prop_strip> S = w.strips(true);
+        prop_settings::vapour_settings x;
+        x.gravity.setZero();
+        x.pressure = 0.5*t.rho*1.764*m*m*g.D*g.D;
+        const double nu[3] = {t.nu, t.nu, 1e-12};
+        std::vector<int> begin[3];
+        double area[3], KT[3];
+        int bad_ = 0;
+        for(int i = 0; i < 3; ++i)
+        {
+            x.smooth = i > 0;
+            t.nu = nu[i];
+            t.vapour = x;
+            propeller c(g, t, true);
+            c.start(inflow, m);
+            for(int k = 0; k < 48; ++k) {c.step(); bad_ += !c.vapour()->converged();}
+            const prop_vapour &q = *c.vapour();
+            begin[i].assign(t.ns, -1);
+            for(int j = 0; j < t.ns; ++j) for(int e = q.cells()/t.ns - 1; e >= 0; --e) if(q.covered(e*t.ns + j, 0) > 0.0) begin[i][j] = e;
+            area[i] = q.area(0);
+            KT[i] = c.KT();
+        }
+        int wrong = 0, held = 0, there = 0, near = 0;
+        for(int j = 0; j < t.ns; ++j)
+        {
+            const prop_layer &a = S[(size_t)(j*g.blades)].layer[1];
+            if(begin[0][j] < 0) {wrong += begin[1][j] >= 0; continue;}
+            near += std::abs(begin[2][j] - begin[0][j]) <= 1;
+            ++there;
+            if(begin[1][j] < 0) {++held; continue;}
+            // the way along the chord to the first cell with a cavity; the layer begins ahead of the nose
+            const double at = 0.5*(1.0 - std::cos(M_PI*begin[1][j]/t.nc))*S[(size_t)(j*g.blades)].chord;
+            wrong += !a.turbulent() || at < a.start - 0.03*S[(size_t)(j*g.blades)].chord;
+        }
+        check(bad_ == 0 && wrong == 0 && held >= 2 && there > held && area[1] < 0.6*area[0], fmt("smooth blades: a cavity on %.0f strips, on %.0f with rough ones; area %.2f of theirs", there - held, there, area[1]/area[0]));
+        // the layer turns behind the lowest pressure even then: the smallest cavity, four cells long, does not find its two edges any more
+        check(near >= there - 1 && std::fabs(area[2]/area[0] - 1.0) < 0.1 && std::fabs(KT[2]/KT[0] - 1.0) < 0.02, fmt("with next to no viscosity nearly as rough ones: %.0f of %.0f strips begin there, area %.3f, KT %.4f of theirs", near, there, area[2]/area[0], KT[2]/KT[0]));
+        t.nu = 0.0;
+        check(throws([&] {propeller p(g, t, true);}, "viscosity"), "smooth without a viscosity: an error");
+    }
     // what cannot be
     prop_settings z = s;
     z.cavity = std::make_shared<prop_cavity>();
@@ -2324,12 +2373,13 @@ static void test_vapour_load()
     check(differ(V, channel(l, 9)) < 1e-6 && differ(channel(a, 0), channel(l, 0)) < 1e-6 && differ(a.s2, l.s2) < 1e-6, fmt("left-handed: the mirror image, volume %.1e, sound %.1e", differ(V, channel(l, 9)), differ(a.s2, l.s2)));
     check(differ(channel(o, 9), channel(s, 9)) < 1e-4 && differ(channel(o, 0), channel(s, 0)) < 1e-4, fmt("on a ship in water at rest as in a tunnel: volume %.1e", differ(channel(o, 9), channel(s, 9))));
     check(differ(std::vector<double>(V.begin(), V.begin() + (long)one.v.size()), channel(one, 9)) == 0.0, "one thread: the same to the last digit");
-    // restart with cavities on the blades, while the pressure still falls and later
-    for(int at : {16, 22})
+    // restart with cavities on the blades, while the pressure still falls and later; on smooth ones
+    for(int at : {16, 22, 23})
     {
+        const std::string wx = at == 23 ? w1 + " smooth" : w1;
         std::ostringstream msg;
         coral_case p, r;
-        for(coral_case *q : {&p, &r}) {q->msg_out = &msg; q->m.msg = &msg; q->read_string(case_text("ground", end, G, w1), ".");}
+        for(coral_case *q : {&p, &r}) {q->msg_out = &msg; q->m.msg = &msg; q->read_string(case_text("ground", end, G, wx), ".");}
         timeint tp(p.run.ti), tr(r.run.ti);
         tp.initialize(p.m, 0.0);
         tr.initialize(r.m, 0.0);
@@ -2370,8 +2420,11 @@ static void test_vapour_load()
     std::ostringstream msg;
     auto read = [&](const std::string &x) {coral_case q; q.check_only = true; q.msg_out = &msg; q.m.msg = &msg; q.read_string(x, ".");};
     write_cavity(1e-4);
-    check(throws([&] {read(case_text("ground", end, "", w1 + " cavity " + cavity_file));}, "not both") && throws([&] {read(case_text("ground", end, "", "coral_prop_test_wake.txt cavitation -5"));}, "positive"),
-          "a given cavity too, a negative pressure: errors");
+    std::string inviscid = case_text("ground", end, "", w1 + " smooth");
+    inviscid.replace(inviscid.find(" nu 1.1099e-6"), 13, " nu 0");
+    check(throws([&] {read(case_text("ground", end, "", w1 + " cavity " + cavity_file));}, "not both") && throws([&] {read(case_text("ground", end, "", "coral_prop_test_wake.txt cavitation -5"));}, "positive")
+          && throws([&] {read(case_text("ground", end, "", "coral_prop_test_wake.txt smooth"));}, "belongs") && throws([&] {read(inviscid);}, "viscosity"),
+          "a given cavity too, a negative pressure, smooth without a cavity or without a viscosity: errors");
     for(const char *q : {"sound_tones.dat", "sound_H1.dat", "sound_H2.dat", "sound_H1_S.dat", "sound_H2_S.dat", "sound_permeable.dat", "coral_prop_test_wake.txt", "coral_prop_test_wake2.txt", "coral_prop_test_left.txt", cavity_file}) std::remove(q);
 }
 

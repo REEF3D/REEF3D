@@ -23,7 +23,7 @@ Author: Ahmet Soydan
 // REEF3D::CORAL: keywords of propellers (coral/prop/) and of their sound (coral/acoustic/, coral_sound.h)
 //
 //   propeller <name> body <b | ground> file <geometry> hub <x y z> rps <n> [downstream <x y z>] [speed <m/s>] [wake_field <file>]
-//        [wake_continuity <2>] [cavity <file> | cavitation <Pa>] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>]
+//        [wake_continuity <2>] [cavity <file> | cavitation <Pa> [smooth]] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>]
 //        [wake_length <revs> <far revs>] [turbulence <w> <length> [turbulence_seed <k>] [turbulence_waves <600>]]
 //        (a propeller at constant revolutions by an unsteady panel method, potential flow; geometry: file format in
 //        coral/prop/coral_prop_geometry.h; hub: its centre; downstream -1 0 0: along the shaft, for a ship that goes to +x; the water
@@ -35,6 +35,9 @@ Author: Ahmet Soydan
 //        cavitation: a sheet cavity that follows from the pressure, coral/prop/coral_prop_vapour.h; the static pressure at the hub's centre minus that of
 //        vapour [Pa], for a ship 101325 + rho g depth - 1700 or so; also channels _cavity_area [m^2] and _cavity_unsolved (steps without a full
 //        solution); with both, last, _cavity_swept: mean over a revolution = part of the disc swept with a cavity. Its accuracy: coral/prop/README.md, read it first;
+//        smooth: no cavity where the layer on the blade is still laminar and attached, although the pressure is below that of vapour. A lower bound for
+//        model propellers without roughness, often no cavity at all where the test has one; without it: an upper bound, 2 to 6 times the measured
+//        area. Never the quieter one alone; not for a ship; needs panels 64 along the chord, with fewer the layer does not see the nose of the blade;
 //        nu 1.19e-6: for the friction of the blades; steps: per revolution, whatever the time step of the run; panels 28 14 8: along
 //        the chord on each side, along the span, on the hub between two blades; wake_length 3 6: revolutions with a row per step and
 //        with 24 rows; turbulence: the inflow is shaken by frozen turbulence made of waves, coral/prop/coral_prop_turbulence.h; w: rms velocity of a

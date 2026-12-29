@@ -5,7 +5,7 @@ propeller as a load on a body. Its surfaces, and permeable ones around it, go to
 
 **State:** open water is compared with experiments of four propellers: around the design point KQ is within 10 %, KT of E779A within 5 %, of the three others at three of eight points within 5 %, else 5 to 13 % off.
 A sheet cavity is either given (a file) or computed from the pressure. The computed one is compared with experiments without tuning (sections Computed cavity and Three other propellers): **it gives trends, not
-levels.** In uniform inflow its area is 2 to 6 times the measured one (mostly 2.5), in a wake 0.8 to 1.7 times. The pressures on the walls of the tunnel of E779A are consistent with the measured ones at the first
+levels.** In uniform inflow its area is 2 to 6 times the measured one (mostly 2.5), in a wake 0.8 to 1.7 times; three reasons are known, none is removed. The pressures on the walls of the tunnel of E779A are consistent with the measured ones at the first
 harmonic of the blade rate and, without strong cavitation, at the second, not at the third and fourth; those above PPTC are up to 10 dB off at the first.
 Of the unsteady flow without cavities the pressures above PPTC with an inclined shaft are compared with an experiment (the largest within 0.7 dB, others up to 5 dB too high), the unsteady forces only with exact
 two-dimensional solutions and with themselves. **No tone is compared with a measured sound under water.** The permeable surface and the given cavity are checks of the method against itself.
@@ -23,7 +23,7 @@ two-dimensional solutions and with themselves. **No tone is compared with a meas
   the grid of a blade.
 * `coral_prop_vapour.h/.cpp`, `prop_vapour`: a sheet cavity that follows from the pressure, solved together with the flow.
 * `coral_prop_turbulence.h/.cpp`, `prop_turbulence`: synthetic turbulence, frozen waves without divergence (method in the header).
-* `coral_prop_boundary.h/.cpp`, `boundary_layer`: the layer on one side of a section up to its trailing edge, laminar (Thwaites) and turbulent (Head), only for the sound of the edges (method in the header).
+* `coral_prop_boundary.h/.cpp`, `boundary_layer`: the layer on one side of a section up to its trailing edge, laminar (Thwaites) and turbulent (Head), for the sound of the edges and for `smooth` (method in the header).
 * `coral_prop_load.h/.cpp`, `prop_load`: on a body or at rest; steps of a fixed angle whatever the time step of the run.
 
 ## Use
@@ -411,7 +411,7 @@ drag 0.0000 (exact: 0); with pv set as the pressure under the cavity 0.563 and 0
 | 0.83 | 1.719 | 0.042 | 0.126 | 0.192 | 0.178 | 0.368 | 0.344 |
 
 * **The area is too large at every one of the 26 points**, 2.0 to 3.1 times, 4.1 to 5.8 at three points with strong cavitation. More panels do not change it (J 0.71, sigma_n 1.764: 0.289, with 36 along
-  the chord 0.300, with 20 along the span 0.276, with 120 steps 0.288). The same tendency is published for this propeller with another panel method (Baltazar and Falcao de Campos, 2012). Why is not settled here.
+  the chord 0.300, with 20 along the span 0.276, with 120 steps 0.288). The same tendency is published for this propeller with another panel method (Baltazar and Falcao de Campos, 2012). Why: section Why the computed sheet is too large.
 * **The thrust holds down to sigma_n 1.4 (J 0.71) as measured, then falls too early:** at 1.0 by 14 %, measured 3 %.
 
 **Behind the wake generator**, 6.22 m/s, 30.5 rps (J 0.90), sigma0 with the speed of the tunnel, 180 steps. The wake was read from the figure of the report; its radial and tangential parts were not
@@ -465,9 +465,37 @@ the largest areas change by at most 0.002 and KT by 0.3 to 1 %; the table has th
 | PPTC, J 1.269 | 1.424 | 0.252 | 0.226 | 0.245 | 0.206 |
 | PPTC, J 1.408 | 2.000 | 0.182 | 0.177 | 0.167 | 0.136 |
 
-* **The loss of thrust is right at J 1.019 (3.2 %, measured 3.7), too small at 1.269 (10 %, measured 16) and hardly there at 1.408 (3 %, measured 18).** For E779A it is too large. KT itself: -2.5, +9.4, +30 %.
-* **Princess Royal, J 0.4: the sheet reaches much further in than observed:** at sigma_n 2.22 to 0.23 R, observed in five tunnels 0.70 to 0.80 R; at 0.72 to 0.18 R, observed 0.30 to 0.80 R. Target (0.1 R) missed.
-  Over a revolution it sweeps 0.28 (24 x 12 panels) or 0.70 of the disc (36 x 18) at sigma_n 2.22: thin sheets at the leading edge come and go with the panels. At 0.72 it is 0.91 or 0.88.
+* **The loss of thrust is too small:** at J 1.269 10 % (measured 16), at 1.408 3 % (measured 18, there the sheet of the test is on the face). At 1.019 it is 3.2 % (measured 3.7), but only by the coarse panels:
+  2.1, 1.6, 1.4 % with 36, 48, 64 along the chord, none with 64 x 16. For E779A it is too large. KT itself: -2.5, +9.4, +30 %.
+* **Princess Royal, J 0.4:** the sheet begins at 0.84 R at sigma_n 2.22, observed in five tunnels 0.70 to 0.80 R, and at 0.29 R at 0.72, observed 0.30 to 0.80 R. (Until 2026-12-29 0.23 and 0.18 R stood here: read
+  by the wrong index.) More panels: 0.54 and 0.35 R (36 x 18). Over a revolution it sweeps 0.28 (24 x 12 panels) or 0.70 of the disc (36 x 18) at sigma_n 2.22: thin sheets at the leading edge come and go with the
+  panels. At 0.72 it is 0.91 or 0.88.
+
+### Why the computed sheet is too large, and `smooth`
+
+Steps, revolutions, panels and the pressure of the wetted blade are not the reason. Three things are (64 x 16 panels, 40 steps; programs and all numbers: case 05 of the validation, not in this repository):
+
+* **In a model test there is no sheet at a pressure peak on a smooth nose.** For PPTC the sheet begins where the lowest computed pressure is 2.1 to 3.1 times that of the test if it is such a peak, 0.9 and 1.3 times
+  where the low pressure is wide. A sheet does not hold on to a laminar layer that follows the wall (Franc and Michel, 1985; Kuiper, 1981).
+* **The condition p = pv is set on the blade, not on the surface of the cavity.** On sections (4 and 6 % thick, 2 and 4 degrees, sheets of 0.1 to 0.4 of the chord) an independent solver with the same condition has
+  the same length within 5 %; with the surface moved ours is 14 to 21 % (2 degrees) and 30 to 46 % (4 degrees) too long.
+* **There are no sheets on the face.** PPTC at J 1.408 has one there from 0.45 to 0.9 R; the computed pressure is below that of vapour there from 0.43 to 0.94 R.
+
+`cavitation <Pa> smooth` begins a sheet only where the layer is turbulent or has separated before the pressure rises above that of vapour again (Thwaites, Michel). **It is a lower bound, not the extent;** without
+it: an upper bound. The measured area of E779A is between the two at 32 of 38 points, that of PPTC at 3 of 3. At the other six, the strongest
+cavitation (sigma_n below 0.9), `smooth` too is 1.3 to 2.5 times too large.
+
+| | measured | `smooth` | without |
+|---|---|---|---|
+| E779A, area over the measured one, mean of 38 points | 1 | 0.53 (0.00 to 2.5) | 2.93 (1.8 to 6.3) |
+| E779A, KT, worst point | | -12 % | -22 % |
+| PPTC, area over R^2, KT 0.439 / 0.382 / 0.387 | 0.15 / 0.04 / 0.03 | 0.010 / 0 / 0 | 0.31 / 0.11 / 0.12 |
+| Princess Royal, inner radius, sigma_n 2.22 / 0.72 | rough blades 0.70 / 0.30, smooth 0.76 / 0.60 | 0.74 / 0.32 | 0.45 / 0.21 |
+
+* **Eleven of twelve targets are missed** (area 30 %, inner radius 0.1 R, thrust 10 %; only the section with the same condition is met). At J 0.77 and 0.83 `smooth` leaves almost nothing of the sheets of E779A, for PPTC
+  nothing at the leading edge: nuclei, small defects of the edge and the turbulence of the tunnel are not in it. **Never use `smooth` alone: no cavity makes no sound.** A ship's blades are not laminar.
+* It needs 64 panels along the chord. With 24 the layer does not see the nose, and the Princess Royal has no sheet at all at sigma_n 2.22.
+* Without the word everything is as before, to the last digit.
 
 ### Broadband sound
 
@@ -650,7 +678,7 @@ run coupled to REEF3D every rank computes the propeller, with that memory.
 * **A given cavity** is where the file says, whether or not the pressure there is that of vapour, and its sound is as good as the
   file: a level follows the second derivative of the volume. Only on the back of the blades, ending on the blade.
 * **A computed cavity** is a sheet on the back of the blades. No cavity of the tip or hub vortex, no clouds that separate from the sheet, no bubbles, none on the face; no effect
-  of the boundary layer on where it begins, none of gas or nuclei. Expect the errors of the sections above: trends at the first and second harmonic of the blade rate, no levels; harmonics above are not to be used.
+  of gas or nuclei, of the boundary layer only with `smooth`. Expect the errors of the sections above: trends at the first and second harmonic of the blade rate, no levels; harmonics above are not to be used.
   A run stops where a step has no solution (residual 0.05); smaller ones are counted (`_cavity_unsolved`).
 * Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. In synthetic turbulence it has that of the leading edges at low frequency. `acoustic_broadband` puts models and an empirical level beside it. That of the tip vortex and of blunt trailing edges (singing) is nowhere.
 * Friction stays that of the wetted blade under a cavity.
