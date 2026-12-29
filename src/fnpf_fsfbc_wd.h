@@ -87,7 +87,12 @@ private:
     std::vector<coast_cell> cz3, cz4, cz5;      // coastline>=0 and db<dist3/4/5
     std::vector<coast_cell> czdry;              // coastline<0
     bool cz_built=false;
-    void coast_cache(lexer*,fdm_fnpf*);
+    void coast_cache(lexer*,fdm_fnpf*,ghostcell*);
+
+    // the absorbing shore of a linear run (A 314 1), fnpf_fsfbc_wd_coastline.cpp: cells and rates (1/s)
+    std::vector<coast_cell> czabs;
+    void coast_absorb_ini(lexer*,fdm_fnpf*,ghostcell*);
+    bool coast_absorbs(lexer*) const;
     inline bool coast_cached(lexer *p) const {return !(p->I30>=1 && p->count==0) && p->count>0;}
     
     double rb3(lexer*,double);

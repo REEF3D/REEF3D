@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_box_channel_ediff",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_box_channel_ediff",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 0.0001,
+ "description": "sflow_2d_box_channel_ediff with SFLOW on the reference device in single precision (N 60 2); within 0.0001 of the CPU run (needs the patch Metal GPU/SFLOW/0084).",
+ "tags": [
+  "2d",
+  "sflow",
+  "turbulence",
+  "diffusion",
+  "device",
+  "river",
+  "solids"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): sflow_device::tu_step, tu_diffusion (sflow_device_turb_kernels.h)"
+ ],
+ "architect": "Hans Bihs"
+}

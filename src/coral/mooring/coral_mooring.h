@@ -54,6 +54,10 @@ Architect: Hans Bihs
 // attached bodies, the largest segment tension and the tensions of the end segments (Ta, Tb), with BA
 // (negative for a segment that pushes: mooring_props::BA_slack, the damping also in slack segments).
 //
+// A pipe with contents (contents, d_i): their mass and weight, and with a mass flow the forces of a fluid that is led round a
+// bend and along a pipe that moves, slugs that travel along it (coral_mooring_flow.cpp).
+// Lines of a system can touch each other, and one can lie in the wake of another (coral_mooring_contact.cpp).
+//
 // Wave kinematics (free surface, velocity, acceleration) are taken at the converged nodes at the start
 // and at the end of the multibody step and are linear in time in between (the nodes move little against
 // a wave length within a step); exact_kinematics evaluates them at every node position of every
@@ -135,11 +139,12 @@ namespace coral
         double Cl = 0.0, cF = 0.18, dF = 0.08, viv_tau = -1.0;
         // coupled cross-flow and in-line vibration (viv_coupled, coral_mooring_viv.cpp) instead: the lift Cl grows
         // with the amplitude of the vibration, a force Cl_il along the flow at twice the shedding of the cross-flow
-        // force, the Strouhal number from the local Reynolds number, the drag amplified by the vibration
+        // force, the Strouhal number from the local Reynolds number, the drag and the added mass of a vibrating line
         bool viv_coupled = false;
         double Cl_il = 0.6;
-        // the coefficients of the coupled model, calibrated on forced-vibration tests of rigid cylinders
-        void set_viv_coupled() {viv_coupled = true; Cl = 1.15; cF = 0.19; dF = 0.07; Cl_il = 0.6;}
+        // the coefficients of the coupled model: those of forced-vibration tests of rigid cylinders across the flow (cF 0.19,
+        // dF 0.07) with all frequencies times 0.9, as a line that also moves along the flow sheds more slowly
+        void set_viv_coupled() {viv_coupled = true; Cl = 1.15; cF = 0.171; dF = 0.063; Cl_il = 0.6;}
         // a cable near the bed (> 0; near_bed): the mean lift 1/2 rho d Cl_bed |v|^2 off the bed on a cable that touches it, falling
         // linearly to nothing at a gap of 0.3 d (the flow under it takes it away), and no vortex shedding with a gap below
         // 0.2 d, all of it from 0.4 d (Bearman and Zdravkovich, J. Fluid Mech. 89, 1978: none below about 0.3 d)
@@ -149,6 +154,29 @@ namespace coral
         // holds the last tension there); empty: EA. The quasi-static line, the catenary start and BA < 0 take
         // the secant stiffness of the last point (EA_secant)
         std::vector<double> EA_strain, EA_tension;
+
+        // contents of a pipe (coral_mooring_flow.cpp): their density, the inner area, the mass flow from end a to end b [kg/s]
+        // (< 0: from b to a). mass has the contents in it already, contents() of them
+        double rho_c = 0.0, Ai = 0.0, mdot = 0.0;
+        double contents() const {return rho_c*Ai;}
+        double flow_speed() const {return rho_c*Ai > 0.0 ? mdot/(rho_c*Ai) : 0.0;}
+        // slugs of the density rho that enter where the flow does, each for T_s seconds, every T, the first at t0, n of them; t_in:
+        // the time that the flow needs to this line from there (the sections before it)
+        struct slug_train
+        {
+            double rho = 0.0, Ts = 0.0, T = 0.0, t0 = 0.0, n = std::numeric_limits<double>::infinity(), t_in = 0.0;
+            bool on() const {return Ts > 0.0;}
+            // for how long slugs have entered until the time t
+            double entered(double t) const
+            {
+                const double x = t - t0;
+                if(!(x > 0.0)) return 0.0;
+                const double k = std::floor(x/T);
+                return k >= n ? n*Ts : k*Ts + std::min(x - k*T, Ts);
+            }
+        } slug;
+        // the smallest mass per length (light slugs): the explicit time step
+        double mass_min() const {return slug.on() ? mass + std::min(0.0, (slug.rho - rho_c)*Ai) : mass;}
 
         // elastic tension at the strain e > 0
         double elastic(double e) const
@@ -251,6 +279,19 @@ namespace coral
         int end = -1;                // 0: a, 1: b, -1: b for the time, the end that reaches T for the tension
     };
 
+    // lines that can touch each other or lie in each other's wake (coral_mooring_contact.cpp)
+    struct line_contact
+    {
+        std::string name;
+        std::vector<std::pair<int, int>> pairs;  // indices of the lines
+        bool touch = true;           // contact forces
+        double k = 0.0;              // [N/m]; <= 0: from the masses and radii, at most what the time step of the lines bears
+        double c = -1.0;             // [N s/m]; < 0: a tenth of the critical damping of the lighter node
+        double mu = 0.0, v_eps = 0.01;           // friction mu F tanh(v/v_eps)
+        bool wake = false;           // the current behind the line upstream
+        double lift = 0.0;           // C_L = - lift d dC_D/dy towards the middle of the wake
+    };
+
     // REEF3D::CORAL: a mooring system: dynamic lumped-mass lines (MoorDyn type, see above) whose ends sit on
     // bodies (or the ground) or on free points of the system. The inner nodes of all lines and the free
     // points are advanced together with explicit RK4 sub-steps inside the step of the multibody system;
@@ -288,6 +329,18 @@ namespace coral
         void set_obstacles(std::shared_ptr<line_obstacles> o) {obst_ = std::move(o); update_dt();}
         // the largest contact force of a line on a body in the last converged step [N], per contact point
         double obstacle_force() const {return oc_.Fmax;}
+        // pairs of lines that can touch each other, or lie in each other's wake (coral_mooring_contact.cpp)
+        void add_contact(const line_contact&);
+        // of the converged step: the gap between the surfaces (< 0: they are pressed together; 1e30: no line of the pair is near),
+        // the largest force between the lines, where, how fast they met when they touched last [m/s], how often they have met
+        struct contact_result {double gap = 1.0e30, F = 0.0, v = 0.0; int a = -1, b = -1; double sa = 0.0, sb = 0.0; long hits = 0;};
+        const contact_result &contact(int i) const {return contacts_[i].r;}
+        int ncontacts() const {return (int)contacts_.size();}
+        double contact_stiffness(int i) const {return contacts_[i].k;}
+        // the velocity that the wakes take from the current at node i of line k
+        Vec3 wake_deficit(int k, int i) const {return lines_[k].Wk.empty() ? Vec3(Vec3::Zero()) : lines_[k].Wk[i];}
+        // the tension of a pipe with a flow less what turns the flow in its bends, T - m U^2: what holds it like a rope
+        double line_flow_thrust(int k) const {const mooring_props &p = lines_[k].p; return p.mdot*p.flow_speed();}
         void set_line_flat(int k) {lines_[k].surf = lines_[k].fbed = false;}
         // bending (EI > 0): end e of line k clamped to its body (or the ground) along the global direction d
         // into the line (zero: the line's start tangent there); the other ends are pinned
@@ -405,7 +458,9 @@ namespace coral
                       // coupled model: the slow velocity of the node (vibration filtered out), the phase of the in-line
                       // force, the mean squares of the in-line velocity and acceleration, the amplitudes over the
                       // diameter; work as above
-                      std::vector<Vec3> vm; std::vector<double> phx, x2, b2, ay, ax, psx, pdx, dx[3];};
+                      std::vector<Vec3> vm; std::vector<double> phx, x2, b2, ay, ax, psx, pdx, dx[3];
+                      // the added mass of the vibration beyond Can and its direction (across the flow), of the running stage
+                      std::vector<double> mc; std::vector<Vec3> me;};
         // stick and slip of the armour: per node the tangent (zero: not started), the curvatures at which the three
         // sliders rest, the friction moment at the end of the last sub-step (outside state for the same reason)
         struct armour_t {std::vector<Vec3> t, cp[3], m;};
@@ -454,12 +509,28 @@ namespace coral
             mutable std::vector<Vec3> B;                    // work: bending forces
             mutable std::vector<Vec3> O, On;                // work: forces of the bodies, normal of the nearest body
             mutable std::vector<double> Og;                 // work: gap to the nearest body over the diameter
+            mutable std::vector<Vec3> Cf;                   // work: forces of the lines that touch it
+            std::vector<Vec3> Wk;      // wakes of other lines at the nodes (converged): the velocity they take from the current,
+            std::vector<Vec3> Wl;      // the force per length and per |v|^2 towards the middle of the wake (empty: none)
+            mutable std::vector<Vec3> Qf;                   // work: forces of the contents that flow (without their weight of rest)
+            mutable std::vector<double> Qm;                 // work: mass of the slugs beyond that of the contents
+            bool open[2] = {false, false};                  // the contents leave the end freely
             bend_stiffener bs[2];      // bend stiffeners at the ends (L 0: none)
             std::vector<double> kn;    // bending springs [N m] of the nodes 0 .. N with a bend stiffener (empty: EI/l, 2 EI/l at the ends)
             bool joint[2] = {false, false};                 // bending continuous through the point at the end
             mutable Vec3 Jn[2] = {Vec3::Zero(), Vec3::Zero()}, Jp[2] = {Vec3::Zero(), Vec3::Zero()};     // work: the joint's force on the node next to the end and on the end
         };
         struct bend_joint {int k[2], e[2]; double kj;};     // two line ends in one point, the bending spring [N m]
+        struct contact_t : line_contact
+        {
+            double ks = 0.0, cs = 0.0;           // as used
+            contact_result r;                    // converged
+            mutable contact_result w;            // of the running step
+            mutable double sum = 0.0;            // force at the end of a sub-step
+            bool near = false, warned = false;   // they touched in the last step; the depth has been reported
+        };
+        // two segments that may touch during the step
+        struct contact_pair {int c, k1, j1, k2, j2;};
         struct point_t
         {
             std::string name;
@@ -511,6 +582,16 @@ namespace coral
         Vec3 obstacle_point_force(size_t j, const state&, double t, bool upd) const;
         static double contact_radius(const mooring_point_props&);
         void obstacles_keep(const state&, double t, obst_t&) const;
+        // the contents that flow: forces on the nodes of L into L.Qf, slugs into L.Qm (coral_mooring_flow.cpp)
+        void flow_forces(const line_t&, const state&, double t) const;
+        void update_open_ends();
+        // lines on lines (coral_mooring_contact.cpp): the pairs of segments near each other over the time T, their forces into
+        // L.Cf, the wakes at the converged nodes (returns the largest change), the results of the step
+        void contacts_find(const state&, double T) const;
+        void contact_forces(const state&, bool upd) const;
+        double update_wakes(double relax=1.0);
+        void contacts_keep(const state&);
+        void update_contacts();
         // the cross-flow lift of inner node i of line L (vrn: the relative flow normal to the line, sl the submerged
         // length of its piece); the phase rate into vc_->pd; upd: the rms of the cross-flow velocity and acceleration
         // advance by the sub-step vh_
@@ -602,6 +683,10 @@ namespace coral
         mutable std::vector<obst_plane> ob_;        // the bodies near the lines during a step
         mutable std::vector<size_t> on_;            // the first one of each line
         mutable double ot_ = 0.0, oh_ = 0.0;        // the time of the planes, the weight of the sub-step in the impulse
+        std::vector<contact_t> contacts_;           // lines that touch or shelter each other
+        bool touch_ = false, wake_ = false, flow_ = false;       // some do; some line has a flow
+        mutable std::vector<contact_pair> cp_;      // the pairs of the running step
+        mutable bool slugs_ = false;                // the slugs are on (not in static solutions)
         bool calm_ = false;            // static start on movable bodies: without the current (the search knows no friction, which holds the line there)
         mutable bool ostep_ = false;                // inside a step (else the planes are taken anew with every evaluation)
         double t_ = 0.0;
@@ -620,6 +705,7 @@ namespace coral
         mutable double kt0_ = 0.0, kt1_ = 0.0;
         mutable double creg_ = 0.0;    // static solve: compression stiffness of slack segments (fraction of EA)
         mutable double bfac_ = 1.0;    // static solve: fraction of the bending stiffness (cables start as chains)
+        double cfac_ = 1.0;            // static solve: fraction of the stiffness of the contacts between lines
 
         // work arrays
         mutable std::vector<Vec3> w_[4];

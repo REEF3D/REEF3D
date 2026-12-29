@@ -1,0 +1,30 @@
+{
+ "base": "nhflow_3d_dem_slope_porosity",
+ "np": 2,
+ "steps": 600,
+ "same_as": "nhflow_3d_dem_slope_porosity",
+ "chain": [
+  {
+   "case": "nhflow_3d_dem_slope_porosity",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_DEM"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "400"
+ },
+ "description": "the restart of nhflow_3d_dem_slope_porosity from its checkpoint at step 400 (I 45 400): the places of the stones in the porosity are in the checkpoint; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "dem",
+  "waves",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "dem_f::ckpt_state (dem_cpl::xpor)"
+ ]
+}

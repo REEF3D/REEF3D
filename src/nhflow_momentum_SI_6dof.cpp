@@ -68,7 +68,8 @@ Architect: Hans Bihs
 // The time step stays within the Courant number N 47 of the body velocity (nhflow_timestep_SI::limit).
 //
 // 8. (v46) The ship pressure (X 10 3): the level -p/(rho g) of the pressure of the moving ship with the gravity term
-//    (ship_step). (v47) Nets (X 320): their forces on the fluid once per step, kept for all stages (net_step). (v48) The
+//    (ship_step). (v47) Nets (X 320): their forces on the fluid once per step, kept for all stages (net_step); the nets of
+//    a floating body and the body are solved together in the body step (sixdof_obj_nhflow::net_onestep). (v48) The
 //    porous floating body (X 16): fluid for the solves, its resistance on the predictor (fb_porous). (v49) X 15 6/7
 //    with the cell forcing of X 15 1/3, X 15 8, 10 and 11 with that of X 15 1 (check). (v50) X 13 1: the level of the
 //    pierced columns from the surrounding free surface after eta_update (nhflow_fsf_body, si_end_cells).
@@ -179,6 +180,15 @@ int nhflow_momentum_SI::fb_wcell(lexer *p)
     return 0;
 
     return (k>0 && p->DF[IJKm1]==-2) ? 2 : 1;
+}
+
+// the cell (i,j,k) is water on top of a cell of a body (a submerged body, a wave over it): the vertical velocity of its lower
+// interface is that of the hull. The recursion of the box scheme over the column, w_{k+1/2} = 2 w_k - w_{k-1/2} from the bed
+// up, went on through the body and gave it w_b +- (w - w_b) of the interface below the keel, the sign with the number of
+// body cells: the water over the body answered to the pressure below it (nh_residual, nh_assemble_col)
+bool nhflow_momentum_SI::fb_wtop(lexer *p)
+{
+    return k>0 && p->DF[IJK]>=0 && p->DF[IJKm1]==-2;
 }
 
 // the discharge of the body motion of the layer face (dir 1: x, 2: y) of the cell (i,j,k) and its neighbour, where one of
@@ -475,7 +485,7 @@ void nhflow_momentum_SI::ship_faces(lexer *p, ghostcell *pgc)
 // forces are spread on the cells around them (sink_step: momentum_sink::nhflow, Fext, Gext, Hext: the acceleration times
 // WL, a source of the conservative momentum, irhs). Once per step at its start: fixed nets without a
 // body (X 10 0, sixdof_void::start_nhflow) here, the nets of a floating body (X 10 1) with the body step (fb_step:
-// sixdof_obj_nhflow::externalForces_nhflow, with their loads on the body). irhs, jrhs and krhs take the forces out of
+// sixdof_obj_nhflow::net_onestep, net and body together at the end of the step). irhs, jrhs and krhs take the forces out of
 // Fext, Gext, Hext in the first predictor stage: they are kept for the other stages (A 510 12/13) and the second pass
 // of tl2. The drag of the net is explicit in the step, as in the explicit NHFLOW.
 // ---------------------------------------------------------------------------

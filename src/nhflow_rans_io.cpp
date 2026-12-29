@@ -391,7 +391,7 @@ void nhflow_rans_io::length_limit(lexer *p, fdm_nhf *d, bool komega)
     WETN[IJ] = p->wet[IJ];
 }
 
-// A 623 (P12c), k-epsilon in a stratification: the floor k_min (A 626) keeps the quiet stratified water able to take up
+// A 623 (P12c), k-epsilon and k-omega in a stratification: the floor k_min (A 626) keeps the quiet stratified water able to take up
 // turbulence from the shear (with k -> 0 the eddy viscosity vanishes, the shear piles up at the edge of the turbulent
 // layer and is released in bursts), and the length limit of Galperin et al. (1988), l <= c_lim sqrt(2k)/N (A 626),
 // bounds the eddy viscosity of that floor in the stratified water: nu_t <= cmu^(1/4) c_lim sqrt(2) k/N
@@ -405,7 +405,7 @@ void nhflow_rans_io::strat_kmin(lexer *p)
     KIN[IJK] = MAX(KIN[IJK],p->A626_kmin);
 }
 
-void nhflow_rans_io::strat_limit(lexer *p, fdm_nhf *d)
+void nhflow_rans_io::strat_limit(lexer *p, fdm_nhf *d, bool komega)
 {
     if(N2S==nullptr)
     return;
@@ -416,7 +416,12 @@ void nhflow_rans_io::strat_limit(lexer *p, fdm_nhf *d)
     if(p->DF[IJK]>0 && N2S[IJK]>0.0 && KIN[IJK]>0.0)
     {
         const double lmax = p->A626_clim*sqrt(2.0*KIN[IJK]/N2S[IJK]);
+
+        if(!komega)
         EPS[IJK] = MAX(EPS[IJK], c34*pow(KIN[IJK],1.5)/lmax);
+
+        if(komega)
+        EPS[IJK] = MAX(EPS[IJK], sqrt(KIN[IJK])/(pow(p->cmu,0.25)*lmax));
     }
 }
 

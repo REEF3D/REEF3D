@@ -1,0 +1,20 @@
+{
+ "np": 2,
+ "steps": 600,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Two layers of stones (boxes) on an impermeable slope 1:2 in regular waves (H 0.08 m, T 1.2 s), on 2 ranks, with the volume of the stones as porosity of the flow (E 28 1, B 265 1) and checkpoints (P 48 200). At run-down the water between the stones is some millimetres deep. The porosity is fixed in space for stones at rest, and the porous wave speeds, time step and swept volume of the sigma layers (B 206, B 221) hold for it as for a VRANS structure. Before, jets of several m/s came up in the thin films.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "dem",
+  "waves",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "dem_f::porosity_nhflow, porosity_place",
+  "PORFLOWNH (nhflow_signal_speed, nhflow_timestep, nhflow_sigma::omega_update, nhflow_face::zgrid_corr)"
+ ]
+}

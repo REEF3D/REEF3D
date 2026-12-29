@@ -73,6 +73,8 @@ class sediment_grids
 public:
     virtual ~sediment_grids(){}
     virtual void sediment_step_nhflow(lexer*, fdm_nhf*, ghostcell*, ioflow*, class sediment_f*) {}
+    // the suspended load of NHFLOW (S 12 1) of all grids; false: the grid is alone
+    virtual bool susp_step_nhflow(lexer*, fdm_nhf*, ghostcell*, ioflow*, solver*, class sediment_f*) {return false;}
     virtual void sediment_step_sflow(lexer*, fdm2D*, ghostcell*, ioflow*, class sediment_f*) {}
 };
 
@@ -92,6 +94,7 @@ public:
     void ckpt_rank_state(lexer*, std::vector<double>&) override;
     bool ckpt_rank_restore(lexer*, ghostcell*, const std::vector<std::vector<double>>&, bool) override;
     double* ckpt_wln() override;
+    bool ckpt_beach(lexer*, reefckpt&, bool) override;
     // multi-block grids: the cells beyond the open faces of a block (G 54) carry the sediment flag as the ghost cells
     // of the native in- and outflow (lexer indices (i - imin)*jmax + j - jmin; active_sflow keeps them open)
     std::vector<int> dfbed_open;
@@ -230,6 +233,9 @@ public:
     void amr_physics_nhflow(lexer*, fdm_nhf*, ghostcell*);
     void amr_physics_sflow(lexer*, fdm2D*, ghostcell*);
     void amr_finish_nhflow(lexer*, fdm_nhf*, ghostcell*, ioflow*);
+    void amr_susp_part(lexer*, fdm_nhf*, ghostcell*, ioflow*, solver*, int part);   // the suspended load of one grid (nhflow_amr_susp.cpp)
+    void amr_susp_balance(lexer*, fdm_nhf*, const std::function<bool(int,int)>&, double*);
+    void amr_susp_print(lexer*, ghostcell*, const double*);
     void amr_finish_sflow(lexer*, fdm2D*, ghostcell*, ioflow*);
     sediment_exner* exner();
     sediment_grids *grids = nullptr;    // set by nhflow_amr / sflow_amr when they run the sediment step

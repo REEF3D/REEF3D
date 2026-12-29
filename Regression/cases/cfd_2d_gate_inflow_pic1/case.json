@@ -1,0 +1,16 @@
+{
+ "description": "discharge inflow (B 60) under a gate, a tailwater over a weir behind it, F 81 1 with the cut cells of the solids (D 1 2): the velocity of the particles next to the gate in the ghost cells of the inflow (PICFSF patch 0055)",
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "inflow",
+  "pic"
+ ],
+ "covers": [
+  "pic_f_inflow: inflow_ghost",
+  "pic_f_extend: wall_values at a solid along the inflow"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -189,6 +189,16 @@ hull_wind::result hull_wind::loads(const model &m, double t) const
     return r;
 }
 
+hull_wind::result hull_wind::steady(double V, double eps) const
+{
+    double cx, cy, cn;
+    coefficients(std::fabs(eps), cx, cy, cn);
+    const double q = 0.5*set_.rho*V*V, lee = eps > 0.0 ? -1.0 : 1.0;
+    result r{V, eps, q*set_.AF*cx, lee*q*set_.AL*cy, lee*q*set_.AL*set_.L*cn, 0.0};
+    r.K = -set_.kappa*set_.sH*r.Y;
+    return r;
+}
+
 void hull_wind::eval(const model &m, double t, VecX &f) const
 {
     const rigid_body &b = m.body(b_);

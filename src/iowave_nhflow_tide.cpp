@@ -1061,9 +1061,9 @@ void iowave::nhflow_mass_balance(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 // B 513: profile factor of the current layer k (member), f(zeta_k) / sum_m DZN_m f(zeta_m), so
 // that the depth average of the profiled current stays the background's
-double iowave::bg_prof(lexer *p, int b, double h)
+double iowave::bg_prof(lexer *p, int b, double h, int kc)
 {
-    const int kk = k;
+    const int kk = kc<0 ? k : kc;
     double zc=0.0, s=0.0, fk=1.0;
     
     for(int m=0; m<p->knoz; ++m)
@@ -1230,7 +1230,7 @@ std::string iowave::nhflow_device_edges(lexer *p, fdm_nhf *d, nhflow_device_wave
 
         if(w!=nullptr)
         {
-        w->em[side] = z->method==bc_method::riemann ? 3 : z->method==bc_method::flather ? 4 : z->method==bc_method::clamp_level ? 5 : 6;
+        w->em[side] = z->method==bc_method::riemann ? 3 : z->method==bc_method::flather ? 4 : z->method==bc_method::clamp_level ? 5 : z->method==bc_method::lateral ? 7 : 6;
         w->eq[side] = (z->method==bc_method::clamp_q && z->has_Q) ? 1 : 0;
         w->eb[side] = z->bg>0 ? bgs.index(z->bg) : -1;
         w->ep[side] = bgs.profiled(w->eb[side]) ? 1 : 0;

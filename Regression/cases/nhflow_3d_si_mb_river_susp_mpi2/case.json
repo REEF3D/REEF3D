@@ -1,0 +1,23 @@
+{
+ "description": "Suspended load with a prescribed inflow concentration (S 124) through the open face of a block (G 54 type 1): the river of three wavy blocks of nhflow_3d_mb_open_faces_mpi2, semi-implicit (A 510 11), k-epsilon. The sediment balance of the log grows with Q C t (0.1 m3/s times 1e-4) until the outflow is reached.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "blocks.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "river",
+  "sediment",
+  "suspended",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_suspended_IM1::inflow_conc, bcsusp_start with the inflow faces of a block (gcin, IO)"
+ ]
+}

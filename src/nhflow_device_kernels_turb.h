@@ -245,8 +245,20 @@ NHF_INL void nhk_tpk(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     }
 
     const sfr ss = 2.0f*s11*s11 + 2.0f*s22*s22 + 2.0f*s33*s33 + s12*s12 + s13*s13 + s23*s23;
-    F[P.a[6]+n] = F[P.a[4]+n]*ss;
-    F[P.a[5]+n] = F[P.a[3]+n]*ss;
+    sfr pb = 0.0f;
+
+    // A 543: the share r[0] of the energy the breaking viscosity takes out of the mean flow (nhflow_strain::Pk_update);
+    // [33] VB, -1 none, ti[0] 1 the top layer only (A 550 1)
+    if(P.a[33]>=0 && (P.ti[0]!=1 || k==P.knoz-1))
+    {
+    const sfr h11 = gr[0];
+    const sfr h22 = jdir==1 ? gr[4] : 0.0f;
+    const sfr h12 = jdir==1 ? (gr[1] + gr[3]) : 0.0f;
+    pb = P.r[0]*F[P.a[33]+q]*(2.0f*h11*h11 + 2.0f*h22*h22 + h12*h12);
+    }
+
+    F[P.a[6]+n] = F[P.a[4]+n]*ss + pb;
+    F[P.a[5]+n] = F[P.a[3]+n]*ss + pb;
 
     if(P.a[7]>=0)
     {
@@ -392,10 +404,10 @@ NHF_INL void nhk_tmat(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     if(i<P.knox-1 && df[n+sx]==2)
     iv2 = 0.0f;
 
-    if(j==0 || df[n-sy]==2)
+    if((j==0 && P.ti[1]==0) || df[n-sy]==2)
     jv1 = 0.0f;
 
-    if(j==P.knoy-1 || df[n+sy]==2)
+    if((j==P.knoy-1 && P.ti[1]==0) || df[n+sy]==2)
     jv2 = 0.0f;
 
     const sfr up1 = nhf_max(iv1,0.0f);

@@ -199,7 +199,7 @@ namespace coral
         // steady_nonlinear cuts it at its wave
         panel_mesh ss_freeboard;
         // steady_nonlinear > 0: the steady wave of steady_surface from the nonlinear steady flow (dawson_solver::
-        // solve_nonlinear, at most this many steps; nl_raise, nl_relax, nl_tol as resistance_options) instead of Dawson's linear one
+        // solve_nonlinear, at most this many steps; nl_raise, nl_relax, nl_tol: raven_* of resistance_options) instead of Dawson's linear one
         int steady_nonlinear = 0;
         double nl_raise = 1.5, nl_relax = 1.0, nl_tol = 1.0e-4;
         // near_fade: two flows in one call. The motions, A, B and the wave forces from this flow as it is (near field

@@ -64,7 +64,7 @@ void iowave::wavegen2D(lexer *p, fdm2D* b, ghostcell* pgc, slice &P, slice &Q, s
 		deltaz = (0.5*(eta(i,j)+eta(i+1,j)) + p->wd - 0.5*(bed(i,j)+bed(i+1,j)))/(double(p->B160));
         
         uval=0.0;
-        z=-p->wd;
+        z = 0.5*(bed(i,j)+bed(i+1,j)) - p->wd;
         for(int qn=0;qn<=p->B160;++qn)
         {
         uval += wave_u(p,pgc,x1,y,z);
@@ -77,7 +77,7 @@ void iowave::wavegen2D(lexer *p, fdm2D* b, ghostcell* pgc, slice &P, slice &Q, s
         deltaz = (0.5*(eta(i,j)+eta(i,j+1)) + p->wd - 0.5*(bed(i,j)+bed(i,j+1)))/(double(p->B160));
         
         vval=0.0;
-        z=-p->wd;
+        z = 0.5*(bed(i,j)+bed(i,j+1)) - p->wd;
         for(int qn=0;qn<=p->B160;++qn)
         {
         vval += wave_v(p,pgc,x,y2,z);

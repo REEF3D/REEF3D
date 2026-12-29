@@ -77,6 +77,8 @@ public:
     // the columns within band_v, the rest of the band takes that of the device
     typedef std::function<void(lexer*,slice&,const double *v,int iter)> psi_data;
     static const int band_v = 4;
+    // ... the columns whose velocities the loads read besides those at the hull (marked in col, i*knoy+j)
+    virtual void load_columns(lexer*, ghostcell*, std::vector<unsigned char>&){}
     virtual void set_psi_solver(const psi_solver&, const psi_data&){}
     // theta-Robin (A 310 5, fnpf_theta), which assembles and solves its Robin system itself instead of
     // calling the Laplace solver: the body geometry on the current sigma grid before the assembly, the

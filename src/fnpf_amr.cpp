@@ -782,6 +782,47 @@ void fnpf_amr::tag(int l, vector<unsigned char> &M)
     }
 }
 
+// --------------------------------------------------------------------- restriction
+// Before, the outermost blocks of every patch took the plain average, also at a cut between two patches of the level or two
+// ranks inside the refined area: the covered coarse cells there had other values, and with them the cells around the patch that
+// are interpolated from them.  The solution depended on where the patches are cut (1e-5 m in eta after 8 s in the
+// regular waves on a rough beach)
+void fnpf_amr::rcub_blocks()
+{
+    if(rcub_gen==plan_gen && rcub.size()==P.size())
+    return;
+    rcub_gen = plan_gen;
+
+    rcub.assign(P.size(),vector<char>());
+    vector<int> need(maxlev+1,0);
+
+    for(int id=0; id<(int)P.size(); ++id)
+    {
+        reefamr_patch *c = P[id];
+        const int l = c->lev;
+        const int nbx = c->nx/2, nby = c->ny>>sy;
+        rcub[id].assign((size_t)nbx*nby,1);
+        for(int bi=0; bi<nbx; ++bi)
+        for(int bj=0; bj<nby; ++bj)
+        {
+            if(bi>0 && bi<nbx-1 && (sy==0 || (bj>0 && bj<nby-1)))
+            continue;
+            const int I = c->I0+2*bi, J = c->J0+(sy==1 ? 2*bj : bj);
+            bool all = true;
+            for(int a=-1; a<=2 && all; ++a)
+            for(int b=(sy==1 ? -1 : 0); b<=(sy==1 ? 2 : 0) && all; ++b)
+            all = covered(l,I+a,J+b);
+            rcub[id][(size_t)bi*nby+bj] = all ? 1 : 0;
+            if(all)
+            need[l] = 1;
+        }
+    }
+
+    rsib.assign(maxlev+1,0);
+    for(int l=1; l<=maxlev; ++l)
+    rsib[l] = (pgc0->globalimax(need[l])>0) ? 1 : 0;
+}
+
 // --------------------------------------------------------------------- interpolation
 // interpolation from coarse cell (ic,jc) to the centre of its child (ox,oy), a quarter coarse
 // cell away in x and y: weights w[(di+2)*5+(dj+2)] of the coarse cells (ic+di,jc+dj).
@@ -791,7 +832,8 @@ void fnpf_amr::tag(int l, vector<unsigned char> &M)
 void fnpf_amr::pweights(lexer *q, int ic, int jc, int ox, int oy, double *w)
 {
     // wfill (coastline in the patches): dry cells of the coarse grid as solids
-    auto fl = [&](int a, int b) { const int n = lij(q,a,b); return q->flagslice4[n]>0 && (!wfill || q->wet[n]==1); };
+    // (level 0: the flags of the grid reach one cell over a partition boundary, the 4 x 4 stencil two: flag00)
+    auto fl = [&](int a, int b) { const int n = lij(q,a,b); return (q==p0 ? flag00(a,b) : q->flagslice4[n])>0 && (!wfill || q->wet[n]==1); };
 
     for(int m=0; m<25; ++m)
     w[m] = 0.0;
@@ -1046,6 +1088,11 @@ void fnpf_amr::regrid_prepare(ghostcell *pgc)
 {
     Se0 = &c0->eta;
     Sf0 = &c0->Fifsf;
+
+    // the vertical velocity at the surface and the breaking viscosity are cell values of the solver without ghost cells: a new
+    // patch across a partition edge was interpolated from old ones (3.7e-5 m in eta after one step in regular waves)
+    pgc->gcsl_start4(p0,c0->Fz,1);
+    pgc->gcsl_start4(p0,c0->vb,1);
 
     auto sel = [&](int g, int m) -> slice& { return sval(g,2,m); };
     for(int l=1; l<=maxlev; ++l)
@@ -1568,8 +1615,63 @@ void fnpf_amr::step_end(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         tm[4] += MPI_Wtime()-t0;
     }
 
+    fill_out();
+
     // load statistics of the ranks (G 43)
     load_step(p);
+}
+
+// the cells around the patches that another patch of the level holds, from it, for the outputs on the finest grid.
+// Without it a gauge or a probe within two cells of another patch was read on level 0, on several ranks also in the
+// middle of a refined area cut by a rank boundary (P 51: 0.0159 m against 0.0162 m on one rank)
+void fnpf_amr::fill_out()
+{
+    const double t0 = MPI_Wtime();
+
+    for(int l=1; l<=maxlev; ++l)
+    {
+        const int nk = klev(l)+1;
+        const int nv = 2 + 4*nk;
+
+        fill_run(l,nv,7480+l,
+                 [&](const reefamr_fill &f, double *v)
+                 {
+                     for(int m=0; m<nv; ++m)
+                     v[m] = 0.0;
+                     if(f.kind!=0)
+                     return;
+                     fdm_fnpf *d = gfd(f.g);
+                     const int n = fidx(glex(f.g),f.si,f.sj,0);
+                     v[0] = d->eta(f.si,f.sj);
+                     v[1] = d->Fifsf(f.si,f.sj);
+                     for(int kk=0; kk<nk; ++kk)
+                     {
+                         v[2+kk] = d->Fi[n+kk];
+                         v[2+nk+kk] = d->U[n+kk];
+                         v[2+2*nk+kk] = d->V[n+kk];
+                         v[2+3*nk+kk] = d->W[n+kk];
+                     }
+                 },
+                 [&](reefamr_patch *q, int id, const reefamr_fill &f, const double *w)
+                 {
+                     // a cell of a patch of the level: on this rank (kind 0) or on another one (kind 2)
+                     if(!(f.kind==0 || (f.kind==2 && covered(l,f.di-EXT+q->I0,f.dj-EY+q->J0))))
+                     return;
+                     fdm_fnpf *d = FP(q)->c;
+                     const int n = fidx(q->pp,f.di,f.dj,0);
+                     d->eta(f.di,f.dj) = w[0];
+                     d->Fifsf(f.di,f.dj) = w[1];
+                     for(int kk=0; kk<nk; ++kk)
+                     {
+                         d->Fi[n+kk] = w[2+kk];
+                         d->U[n+kk] = w[2+nk+kk];
+                         d->V[n+kk] = w[2+2*nk+kk];
+                         d->W[n+kk] = w[2+3*nk+kk];
+                     }
+                 });
+    }
+
+    tm[0] += MPI_Wtime()-t0;
 }
 
 // time step of the finest grid, same rule as fnpf_timestep (N 48)

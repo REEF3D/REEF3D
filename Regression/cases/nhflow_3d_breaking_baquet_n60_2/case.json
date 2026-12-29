@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_breaking_baquet",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "description": "nhflow_3d_breaking_baquet on the reference device in single precision (N 60 2): the breaking model on the device as the Metal GPU runs it.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "breaking",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): wave breaking A 550"
+ ],
+ "architect": "Hans Bihs"
+}

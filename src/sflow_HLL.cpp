@@ -537,7 +537,7 @@ void sflow_HLL::flux_bc(lexer *p, fdm2D *b, int ipol)
     slice &Fxp = (ipol==4)?b->FEx:b->Fx;
     slice &Fyp = (ipol==4)?b->FEy:b->Fy;
     
-    if(p->mpi_size>1)
+    if(p->mpi_size>1 || p->periodic2==2)
     {
     pgc->gcslparax(p,Fxp,1);
     pgc->gcslparacox(p,Fxp,14);

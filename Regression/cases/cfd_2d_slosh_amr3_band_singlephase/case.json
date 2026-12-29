@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_slosh_amr3_band_g17",
+ "np": 1,
+ "steps": 180,
+ "ctrl_add": [
+  "F 41 1"
+ ],
+ "description": "cfd_2d_slosh_amr3_band_g17 as single phase (F 41 1): the edge of the finest patch along the free surface. A cell of the coarser level under the patch is in the air (p = 0) while the fine cells in it are still in the water; the residual restricted into it must not become its correction (cfd_amr::pr_air_zero). Without that the preconditioner of the composite projection had eigenvalues with a negative real part, BiCGStab stopped at 250 iterations at step 158 and the run blew up at 0.37 s. Now 0.25 m/s at most to 6 s.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "amr",
+  "singlephase"
+ ],
+ "covers": [
+  "pr_air_zero: the covered cells in the air in the preconditioner of the composite projection (F 41 1, three refined levels)"
+ ],
+ "architect": "Hans Bihs"
+}

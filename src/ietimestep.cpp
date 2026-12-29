@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"cfd_airband_dt.h"
 #include"cfd_rowloop.h"
 #include"kepsilon_void.h"
+#include"rans_io.h"
 #include<iomanip>
 #include"lexer.h"
 #include"fdm.h"
@@ -89,7 +90,16 @@ void ietimestep::start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb)
     }
     
     // no turbulence model: its values are 0 in every cell
-    if(dynamic_cast<kepsilon_void*>(pturb)==nullptr)
+    if(rans_io *pr = dynamic_cast<rans_io*>(pturb))
+    {
+    // (k and epsilon, omega of the RANS models: their fields)
+    const double *kv=pr->kin.V, *ev=pr->eps.V;
+
+    p->kinmax = R4.largest(p->kinmax,[&](long q, int kk){return kv[q+kk];});
+    p->epsmax = R4.largest(p->epsmax,[&](long q, int kk){return ev[q+kk];});
+    }
+
+    else if(dynamic_cast<kepsilon_void*>(pturb)==nullptr)
     {
 	LOOP
 	p->kinmax=MAX(p->kinmax,pturb->kinval(i,j,k));

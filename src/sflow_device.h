@@ -151,6 +151,7 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                                                     // (fdn) and the Jacobian of sflow_curv::grad5 (xe ye xn yn det), 7 each
                    SIA_LID,                         // X 402 2/3 (sflow_device_hull.cpp): the draft of the rigid hulls (explicit step)
                    SIA_HK, SIA_HS,                  // ... their storage in the eta system (sis_hull)
+                   SIA_SPN,                         // X 10 3, semi-implicit step: SIA_SPS at t^n (sflow_momentum_SI::src_lev)
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -179,6 +180,14 @@ enum sfl_nh_array {NHA_WH=SIA_N, NHA_AWO, NHA_WHP,      // W H, the divergence o
                    //  a ship (X 10 3), the flags at the start of the step (ex_save); A 248 1: the level at the end of the last
                    //  two explicit steps before the sweep (eta_n of the CPU), in turns
                    XNA_BRK, XNA_BPR, XNA_BSH, XNA_SBK, XNA_BE0, XNA_BE1, XNA_BL0, XNA_BL1,
+                   //  turbulence (A 260) and the horizontal diffusion with a viscosity of the cells (A 212 1; A 212 2 with A 260 or
+                   //  on a curvilinear grid; sflow_device_turb.cpp): the eddy viscosity, k, eps (omega), those of t^n, the
+                   //  production, |S|, the shear velocity, cf, eps/k, the rows (four neighbours, diagonal, right-hand side),
+                   //  the gradients of U and V (four per cell), the constants, the distances of the cell centres (x, then y),
+                   //  the largest sink (of the step, of the rows), the reductions, k, eps and viscosity at the start of a step
+                   //  without waits (ex_save)
+                   TUA_NUT, TUA_K, TUA_E, TUA_KN, TUA_EN, TUA_PK, TUA_SS, TUA_US, TUA_CF, TUA_RK, TUA_CO, TUA_DG, TUA_RH,
+                   TUA_GR, TUA_CN, TUA_DP, TUA_RW, TUA_RED, TUA_SK, TUA_SE, TUA_SN,
                    NHA_N};
 
 //  parameters of a launch, in double; a backend converts them to its precision
@@ -205,6 +214,8 @@ struct sfl_host_par
     double a247=0.0, a249=0.0, a355=0.0, dxm=1.0, nub=0.0, bg=9.81;
     int rig=0;                  // X 402 2/3, the explicit step: the draft of the rigid hulls (SIA_LID)
     double adis=0.0;            // the semi-implicit step: the mass flux dissipation (A 231)
+    int tu=0, tud=0, tup=0;     // turbulence (A 260; sflow_device_turb.cpp)
+    int bri=0;                  // the explicit step: a free outfall at the outflow side of B 60
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -237,6 +248,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
     Q.rig=H.rig; Q.brl=H.brl;
     Q.adis=REAL(H.adis); Q.adpad=REAL(0.0);
+    Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.bri=H.bri;
 }
 
 class sflow_device_backend
@@ -353,7 +365,8 @@ public:
     long cells() const {return N;}
     int dev_i(int li) const {return li-io;}
     void edge_get(int side,int n,double &eta,double &wl,double &u,double &v,int &wet) const;
-    void edge_set(int side,int n,bool own,double eg,double ug,double vg);
+    //  ... own 2: the level eg where the cell is wet in a stage, else that of the cell
+    void edge_set(int side,int n,int own,double eg,double ug,double vg);
 
     //  waits for the device; the time step of the next step from the state
     //  (sflow_etimestep): p->dt, p->dt_old, p->umax, p->vmax.  False if the
@@ -474,7 +487,7 @@ public:
     void met_step(lexer*);
     void max_step(double t,double dtw,bool start,double p114,double ydir);
     void max_pull(const std::function<void(long,const double*)> &f);
-    //  the sum of WL a over the cells q, WL as pull gives it after a step (sflow_amr::mass without the fields on the host)
+    //  the water of the cells q with the weights a, without the film of the semi-implicit step (sflow_amr::mass)
     double mb_mass(const std::vector<long> &q,const std::vector<double> &a) const;
     void mb_sc_set(int k,double v) {set(SIA_SC,k,v);}
     void mb_wd_pass();                      // the new wet pattern after a solve (WDUPD, the dry rows without an exit, islands)
@@ -597,7 +610,25 @@ private:
     double tlaunch=0.0;
     long nlaunch=0, nsync=0;
     void counted_launch(const sfl_launch&);
-    bool idiff=false;        // the implicit horizontal diffusion (A 212 2, sflow_idiff)
+    bool idiff=false;        // the horizontal diffusion of the semi-implicit step (A 212 1/2)
+    //  turbulence and the diffusion with a viscosity of the cells (sflow_device_turb.cpp)
+    int tum=0;               // A 260 1 k-eps, 2 k-omega, 3 Prandtl, 4 parabolic
+    bool tdf=false;          // the viscosity of the cells (TUA_NUT) is on: A 260, A 212 1 or a curvilinear grid
+    bool dexp=false;         // A 212 1: explicit
+    bool town=false;         // A 260 3/4 from the state of the stage in the diffusion (sflow_ediff::own_eddyv)
+    double tgeo=0.0;         // curvilinear grid: the largest row sum of the implicit diffusion over the viscosity
+    double tvm=0.0, ttr=-1.0, trw=1.0;   // of the last step: the largest viscosity, transport over sink and 1/dt, sink of eps
+    double tdt=0.0;          // ... its time step
+    int tusw=0, tupn=0;      // ... sweeps of a solve and passes of the step
+    long tubytes(int a,long w) const;    // the size of the arrays
+    void tu_ini(lexer*,fdm2D*);
+    void tu_begin();
+    void tu_grad(int W);
+    void tu_diffusion(int E,int L,int W,int uhs,int vhs,int c0,int c1,int wv);
+    void tu_solve(int c);
+    void tu_step(int E,int L,int W);
+    void tu_reduce(int W);
+    double tu_dtv(lexer*);
     int dsweeps(lexer*,double);   // ... the Jacobi sweeps of a stage with the weight 1 - a of the stage
     double drho=0.0;              // ... the largest eigenvalue of their iteration (the Chebyshev weights with A 246 2)
     void diffusion(lexer*,int,int,int,int,int,int c0=1,int c1=2,int wv=-1);   // ... of the stage momenta UHs, VHs into SIA_UHD, SIA_VHD (eta, el, wet of t^n)
@@ -675,7 +706,8 @@ private:
     void set_outlevel(double v);
     //  X 10 3: the ship pressure of the step (the stored sign, minus the pressure on the water) of the cells i0 <= i < i1,
     //  j0 <= j < j1 (row by row) as the level it holds (sflow_momentum_SI::ship_level); the other cells keep theirs
-    void set_ship(lexer*,int,int,int,int,const std::vector<double>&);
+    //  vn: that of the start of the step (semi-implicit step)
+    void set_ship(lexer*,int,int,int,int,const std::vector<double> &v,const std::vector<double> &vn);
     //  ... after the windows of all ships: the ghost cells
     void set_ship_end();
   private:
@@ -685,7 +717,7 @@ private:
     double nhtol=1.0e-6;     // relative tolerance (nh_solve)
     //  the explicit step with the non-hydrostatic pressure (sflow_device_ex.cpp)
     bool xnh=false;
-    bool xdf=false;          // the explicit step with the implicit diffusion (A 212 2)
+    bool xdf=false;          // the explicit step with the diffusion (A 212 1/2)
     lexer *lxp=nullptr;      // the lexer of the step (the sweeps of the diffusion of a stage)
     double xtol=1.0e-12;     // relative tolerance of its pressure (REEF3D_SFLOW_DEVICE_XTOL)
     int xit=0;               // iterations of the last solve
@@ -733,6 +765,13 @@ private:
     void breaking_ship(lexer*,fdm2D*,int,int,int,int);  // X 10 3: the cells under the hulls, from their level set
     void breaking_ships_off();                          // ... first without the ones of the position before
     bool explicit_nh() const {return xnh;}
+    //  turbulence (A 260): k, eps (omega) and the eddy viscosity of the lexer's cell q, from and to the host (the device idle)
+    int turbulence_on() const {return tdf ? 1 : 0;}
+    void turb_get(long q,double &k,double &e,double &nut) const;
+    void turb_set(long q,double k,double e,double nut);
+    int turb_sweeps() const {return tusw;}
+    int turb_passes() const {return tupn;}
+    double turb_rate() const {return trw;}
     int ex_iterations() const {return xit;}
     long ex_misses() const {return xmiss;}
     long ex_redos() const {return xredos;}
@@ -741,6 +780,9 @@ private:
     int shp() const {return P.xps!=0 ? SIA_SPS : SFA_DEP;}
     //  ... of X 402 2/3: the draft of the rigid hulls
     int shl() const {return P.rig!=0 ? SIA_LID : SFA_DEP;}
+    //  the semi-implicit step: the level of the pressure at t^n
+    int shn() const {return shn_on ? SIA_SPN : SIA_SPS;}
+    bool shn_on=false;
 
     //  X 402 2/3 (sflow_device_hull.cpp): the hull rigid on the water and the cross flow below it.  The position of a hull
     //  and the impulses of its stations come from the CPU code (6DOF_sflow_rigid.cpp, 6DOF_sflow_cross.cpp) in the
@@ -765,8 +807,8 @@ private:
     //  the pressure head pbh and the draft lid of the next stage; hull_head_end: their ghost cells
     void hull_head(const win&,const double *pbh,const double *lid);
     void hull_head_end();
-    //  semi-implicit step: the level of the ship pressure with e, k and s of sis_hull
-    void hull_store(const win&,const double *e,const double *k,const double *s);
+    //  semi-implicit step: the level of the ship pressure with e (en: that of t^n), k and s of sis_hull
+    void hull_store(const win&,const double *e,const double *en,const double *k,const double *s);
     void hull_storage(bool on) {hstore=on;}
     //  ... the solution of the first solve (the increment of phi); ds added to s
     void hull_phi(fdm2D*,const win&,double *d) const;

@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_amr_rank_cut",
+ "np": 4,
+ "same_as": "nhflow_3d_amr_rank_cut",
+ "same_as_rtol": 1e-07,
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "nhflow_3d_amr_rank_cut on 2 x 2 ranks, the patch in four pieces: the result of one rank to the tolerance of the pressure (before: the water level 2e-6 m apart).",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "amr",
+  "breaking",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_amr::sib_col, restrict_col, pr_restrict: the covered pressure does not depend on how a level is cut into patches",
+  "nhflow_amr::diff_solve: the increment of the cells filled from another rank"
+ ],
+ "architect": "Hans Bihs"
+}

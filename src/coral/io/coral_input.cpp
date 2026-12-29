@@ -23,8 +23,10 @@ Architect: Hans Bihs
 #include"coral/io/coral_input.h"
 #include"coral/io/coral_input_item.h"
 #include"coral/io/coral_input_farm.h"
+#include"coral/io/coral_input_dp.h"
 #include"coral/io/coral_input_heli.h"
 #include"coral/io/coral_input_prop.h"
+#include"coral/io/coral_output.h"
 #include"coral/io/coral_input_plan.h"
 #include"coral/core/coral_constraint.h"
 #include"coral/core/coral_gravity.h"
@@ -61,6 +63,7 @@ Architect: Hans Bihs
 #include"coral/pto/coral_pto.h"
 #include"coral/pto/coral_joint_drive.h"
 #include"coral/pto/coral_joint_force.h"
+#include"coral/pto/coral_flywheel.h"
 #include"coral/pto/coral_pto_wec_control.h"
 #include"coral/pto/coral_generator.h"
 #include"coral/hydro/coral_radiation.h"
@@ -198,15 +201,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     using item = input_item;
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
-    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "skirt_loss", "roll_damping", "fk", "modal",
+    static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "flywheel", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "skirt_loss", "roll_damping", "fk", "modal",
         "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
-        "point", "line_type", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam", "hull_strips",
+        "point", "line_type", "line_contact", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam", "hull_strips",
         "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag", "modal_damping"};
     for(const auto &l : lines)
     {
         items.push_back(item{l.first, l.second});
         const std::string w0 = l.second.empty() ? std::string() : l.second[0];
-        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm" || w0=="hull_wind" || farm_named().count(w0) || heli_keywords().count(w0) || plan_keywords().count(w0) || (prop_keywords().count(w0) && w0 != "acoustics"))
+        if(named.count(w0) || w0=="lift_section" || w0=="sail" || w0=="foil" || w0=="hull_calm" || w0=="hull_wind" || farm_named().count(w0) || dp_keywords().count(w0) || heli_keywords().count(w0) || plan_keywords().count(w0) || (prop_keywords().count(w0) && w0 != "acoustics"))
             items.back().first = 2;
     }
     auto path = [&](const std::string &f) {return (f.empty() || f[0]=='/') ? f : dir + "/" + f;};
@@ -1020,6 +1023,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::map<std::string, mooring_props> line_types;
     auto read_props = [&](const item &it, mooring_props p, bool need)
     {
+        p.mass -= p.contents();
         if(need || it.has("d")) p.d = need ? it.need("d") : it.get("d", p.d);
         if(need || it.has("mass")) p.mass = need ? it.need("mass") : it.get("mass", p.mass);
         if(it.has("EA_curve"))
@@ -1074,7 +1078,41 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         if(p.v_eps < 0.0) it.fail("v_eps must be >= 0 (0: stick-slip friction)");
         if(p.d <= 0.0 || p.EA <= 0.0 || p.mass < 0.0 || p.EI < 0.0) it.fail("d and EA must be > 0, mass and EI >= 0");
         p.rho = rho;
+        // the contents of a pipe, and their mass flow from end a to end b
+        if(it.has("contents") || it.has("d_i"))
+        {
+            p.rho_c = it.get("contents", p.rho_c);
+            if(it.has("d_i")) p.Ai = 0.25*M_PI*it.need("d_i")*it.need("d_i");
+            if(!(p.rho_c >= 0.0) || !(p.Ai > 0.0)) it.fail("contents <density> with the inner diameter d_i > 0");
+        }
+        p.mdot = it.get("flow", p.mdot);
+        if(p.mdot != 0.0 && !(p.contents() > 0.0)) it.fail("flow <kg/s> needs contents <density> d_i <inner diameter>");
+        p.mass += p.contents();
         return p;
+    };
+    // slugs <density> <length> <period> [from <t>] [count <n>]: they enter where the flow does; the length in the pipe there. The time that
+    // the flow needs through the sections before it
+    auto slugs = [&](const item &it, std::vector<mooring_props*> sec)
+    {
+        const int i = it.find("slugs");
+        if(i < 0) return;
+        for(const mooring_props *p : sec)
+            if(p->mdot == 0.0) it.fail("slugs need a flow <kg/s>, in every section");
+        if(sec[0]->mdot < 0.0) std::reverse(sec.begin(), sec.end());
+        mooring_props::slug_train s;
+        s.rho = it.num(i+1);
+        s.Ts = it.num(i+2)/std::fabs(sec[0]->flow_speed());
+        s.T = it.num(i+3);
+        s.t0 = it.get("from", run.t_start);
+        s.n = it.get("count", s.n);
+        if(s.rho < 0.0 || !(s.Ts > 0.0) || !(s.T >= s.Ts) || !(s.n >= 1.0)) it.fail("slugs <density> <length> <period>: the period at least the length over the speed of the flow ("
+                                                                            + std::to_string(std::fabs(sec[0]->flow_speed())) + " m/s), count >= 1");
+        for(mooring_props *p : sec)
+        {
+            if(p->slug.on()) it.fail("slugs twice");
+            p->slug = s;
+            s.t_in += p->L/std::fabs(p->flow_speed());
+        }
     };
     for(const item &it : items)
         if(it.t[0]=="line_type")
@@ -1105,6 +1143,32 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         return v;
     };
 
+    // line_contact <name> lines <l1> ... [against <l2> ...]: the lines named after a key (names or patterns with * ?)
+    auto name_matches = [](const std::string &p, const std::string &n) {return p.find_first_of("*?")==std::string::npos ? p==n : column_selected(n, {p});};
+    auto contact_names = [&](const item &it, const char *key)
+    {
+        static const std::set<std::string> stop = {"lines", "against", "k", "c", "mu", "v_eps", "wake", "lift", "no_contact"};
+        std::vector<std::string> v;
+        const int i = it.find(key);
+        for(int j=i+1; i >= 0 && j < (int)it.t.size() && !stop.count(it.t[j]); ++j) v.push_back(it.word(j));
+        return v;
+    };
+    auto in_contact = [&](const item &it, const std::string &line)
+    {
+        for(const char *key : {"lines", "against"})
+            for(const std::string &p : contact_names(it, key))
+                if(name_matches(p, line)) return true;
+        return false;
+    };
+    for(const item &it : items)
+        if(it.t[0]=="line_contact")
+            for(const char *key : {"lines", "against"})
+                for(const std::string &p : contact_names(it, key))
+                {
+                    bool found = false;
+                    for(const item &q : items) found = found || (q.t[0]=="mooring" && q.t.size() > 2 && q.t[2]=="dynamic" && name_matches(p, q.t[1]));
+                    if(!found) it.fail("no dynamic line '" + p + "'");
+                }
     // mooring systems: the free points (point) and the dynamic lines that end on them, grouped by their
     // connections (a line of several sections is a group with its junctions as points); a group is built
     // where its first line stands in the file
@@ -1157,6 +1221,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                         pe.push_back(j);
                     }
                 }
+                // lines that touch or shelter each other (line_contact)
+                for(const item &q : items)
+                    if(q.t[0]=="line_contact" && in_contact(q, it.word(1)))
+                    {
+                        const std::string j = "\x02" + q.word(1);
+                        if(!parent.count(j)) parent[j] = j;
+                        pe.push_back(j);
+                    }
                 if(sections_of(it).size() > 1)
                 {
                     // the junctions of the sections: a group of its own (joined with the points at the ends)
@@ -1389,13 +1461,18 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if((it.vec("current", Vec3::Zero()) - first.vec("current", Vec3::Zero())).norm() > 0.0
                || (it.has("current_profile") && (!first.has("current_profile") || it.word("current_profile") != first.word("current_profile"))))
                 it.fail("the lines of a mooring system take one current (that of " + first.word(1) + ")");
-            const std::vector<line_section> sec = sections_of(it);
+            std::vector<line_section> sec = sections_of(it);
             if(sec.size() > 1)
             {
                 if(it.has("pretension")) it.fail("pretension: a line of one section");
                 // junction points between the sections (no mass, volume or drag of their own), the sections
                 // as lines '<name>.1' .. '<name>.n', the junctions '<name>.p1' ..
                 auto pos = [&](const mooring_end &e) {return e.point >= 0 ? sys->point_position(e.point) : e.p;};
+                {
+                    std::vector<mooring_props*> ps;
+                    for(line_section &q : sec) ps.push_back(&q.p);
+                    slugs(it, ps);
+                }
                 std::vector<mooring_props> sp;
                 for(const auto &q : sec) sp.push_back(q.p);
                 const std::vector<Vec3> J = mooring_junctions(pos(ea), pos(eb), sp, zbed, m.gravity.norm());
@@ -1442,6 +1519,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 const int pe = pretension_end(it, ea, eb);
                 auto pos = [&](const mooring_end &e) {return e.point >= 0 ? sys->point_position(e.point) : e.p;};
                 pretension_length(it, p, pos(ea), pos(eb), pe, zbed);
+                slugs(it, {&p});
                 const int q = sys->add_line(m, it.word(1), ea, eb, p, sec.size()==1 ? sec[0].nseg : (int)it.get("nseg", 20), zbed);
                 if(pe >= 0)
                 {
@@ -1462,6 +1540,54 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             exact = exact || it.has("exact_kinematics");
             nostatic = nostatic || it.has("no_static");
             if(it.has("settle")) settle = std::max(settle, it.need("settle"));
+        }
+        // lines that touch or shelter each other
+        for(const item &it : items)
+        {
+            if(it.t[0] != "line_contact") continue;
+            line_contact c;
+            c.name = it.word(1);
+            const std::vector<std::string> na = contact_names(it, "lines"), nb = contact_names(it, "against");
+            std::vector<std::pair<int, std::string>> A, B;           // line, its name in the input
+            for(const item *li : g.lines)
+            {
+                const std::string n = li->word(1);
+                bool a = false, b = false;
+                for(const std::string &p : na) a = a || name_matches(p, n);
+                for(const std::string &p : nb) b = b || name_matches(p, n);
+                if(!a && !b) continue;
+                for(int k=0; k<sys->nlines(); ++k)
+                {
+                    const std::string &x = sys->line_name(k);
+                    if(x != n && x.rfind(n + ".", 0) != 0) continue;
+                    if(a) A.push_back({k, n});
+                    if(b) B.push_back({k, n});
+                }
+            }
+            if(A.empty() && B.empty()) continue;                     // of another system
+            only_known(it, {}, [&]() {std::set<std::string> s = {"lines", "against", "k", "c", "mu", "v_eps", "wake", "lift", "no_contact"};
+                                      s.insert(na.begin(), na.end()); s.insert(nb.begin(), nb.end()); return s;}());
+            c.touch = !it.has("no_contact");
+            c.k = it.get("k", c.k);
+            c.c = it.get("c", c.c);
+            c.mu = it.get("mu", c.mu);
+            c.v_eps = it.get("v_eps", c.v_eps);
+            c.wake = it.has("wake");
+            c.lift = it.get("lift", c.lift);
+            if((it.has("k") && !(c.k > 0.0)) || (it.has("c") && c.c < 0.0) || c.mu < 0.0 || !(c.v_eps > 0.0) || c.lift < 0.0) it.fail("k and v_eps > 0, c, mu and lift >= 0");
+            if(!c.touch && !c.wake) it.fail("no_contact without wake: nothing left");
+            if(it.has("lift") && !c.wake) it.fail("lift: with wake");
+            // every pair of different lines once
+            for(size_t i=0; i<A.size(); ++i)
+                for(size_t j=(nb.empty() ? i + 1 : 0); j<(nb.empty() ? A.size() : B.size()); ++j)
+                {
+                    const auto &o = nb.empty() ? A[j] : B[j];
+                    const std::pair<int, int> q(std::min(A[i].first, o.first), std::max(A[i].first, o.first));
+                    if(o.second != A[i].second && std::find(c.pairs.begin(), c.pairs.end(), q)==c.pairs.end()) c.pairs.push_back(q);
+                }
+            if(c.pairs.empty()) it.fail("a pair of different dynamic lines is needed (lines <line 1> <line 2> ... [against <line> ...])");
+            sys->add_contact(c);
+            sys->set_messages(msg_out);
         }
         sys->set_dt_line(dt);
         sys->set_exact_kinematics(exact);
@@ -2403,6 +2529,49 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             s.ramp = it.get("ramp", 0.0);
             s.periodic = it.has("periodic");
             m.add_load(std::make_unique<joint_force>(*joints[jn], it.has("rotational"), s, name));
+        }
+        else if(k=="flywheel")
+        {
+            // a balanced wheel on board, its speed or its motor's torque prescribed
+            flywheel_settings s;
+            const int b = body_of(it, it.word("body"));
+            if(b < 0) it.fail("a flywheel is on a body, not on the ground");
+            s.axis = it.need_vec("axis");
+            if(!(s.axis.norm() > 0.0)) it.fail("the axis must not be zero");
+            s.J = it.need("J");
+            if(!(s.J > 0.0)) it.fail("J must be positive");
+            const int i = it.find("speed"), j = it.find("torque");
+            if((i < 0) == (j < 0)) it.fail("'speed' or 'torque' is required, one of them");
+            s.torque = j >= 0;
+            const int q = s.torque ? j : i;
+            const double rpm = M_PI/30.0, unit = s.torque ? 1.0 : rpm, scale = it.get("scale", 1.0);
+            const std::string how = it.word(q+1);
+            if(how=="sine")
+            {
+                s.amp = scale*unit*it.num(q+2);
+                s.period = it.num(q+3);
+                if(!(s.period > 0.0)) it.fail("the period must be positive");
+                s.phase = it.get("phase", 0.0);
+                if(it.has("periodic")) it.fail("periodic needs a table (file)");
+            }
+            else if(how=="file")
+            {
+                for(const auto &r : read_table(it, it.word(q+2), 2))
+                {
+                    if(!s.t.empty() && r[0] <= s.t.back()) it.fail(it.word(q+2) + ": the times must increase");
+                    s.t.push_back(r[0]);
+                    s.y.push_back(scale*unit*r[1]);
+                }
+                if(s.t.size() < 2) it.fail(it.word(q+2) + ": at least two lines needed");
+                s.periodic = it.has("periodic");
+                if(it.has("phase")) it.fail("phase belongs to the sine");
+            }
+            else
+                it.fail("'sine <amplitude> <period>' or 'file <table>' is required after speed or torque");
+            s.W0 = rpm*it.get("rpm0", 0.0);
+            s.ramp = it.get("ramp", 0.0);
+            if(s.torque && s.ramp > 0.0) it.fail("ramp goes with speed; a torque starts as its table does");
+            m.add_load(std::make_unique<flywheel>(b, s, it.word(1)));
         }
         else if(k=="spring")
         {
@@ -3371,8 +3540,10 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             const int pe = pretension_end(it, ea, eb);
             if(type=="quasi_static" && pe >= 0) p.L = 0.0;
             pretension_length(it, p, ea.p, eb.p, pe, zbed);
+            slugs(it, {&p});
             if(type=="quasi_static")
             {
+                if(p.mdot != 0.0) it.fail("flow: in a dynamic line");
                 if(pe >= 0)
                 {
                     const std::streamsize pr = msg_out->precision(10);
@@ -3431,6 +3602,15 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     Mt.emplace_back(r[4], r[5], r[6]);
                 }
                 pf->set_table(tt, Ft, Mt, it.get("scale", 1.0));
+                pf->periodic = it.has("periodic");
+                if(pf->periodic && tt.size() < 2) it.fail("periodic needs a table of at least two lines");
+            }
+            else if(it.has("periodic")) it.fail("periodic needs a table (file)");
+            if(it.has("frame"))
+            {
+                const std::string fr = it.word("frame");
+                if(fr!="body" && fr!="global") it.fail("frame must be body or global");
+                pf->body_frame = fr=="body";
             }
             m.add_load(std::move(pf));
         }
@@ -4612,7 +4792,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 j += 5;
                 double a2 = 0.0;
                 if(j < (int)it.t.size() && it.is(j, "a2")) {a2 = it.num(j+1); j += 2;}
-                one = panel_mesh::wigley(it.num(j0), it.num(j0+1), it.num(j0+2), (int)it.num(j0+3), (int)it.num(j0+4), a2);
+                double fb = 0.0;
+                int nf = 0;
+                if(j < (int)it.t.size() && it.is(j, "freeboard"))
+                {
+                    fb = it.num(j+1); nf = (int)it.num(j+2); j += 3;
+                    if(!(fb > 0.0) || nf < 1) it.fail("freeboard <height> <panels>");
+                }
+                one = panel_mesh::wigley(it.num(j0), it.num(j0+1), it.num(j0+2), (int)it.num(j0+3), (int)it.num(j0+4), a2, fb, nf);
             }
             else if(sh=="box") {one = panel_mesh::box(it.num(j), it.num(j+1), it.num(j+2), (int)it.num(j+3), (int)it.num(j+4), (int)it.num(j+5)); j += 6;}
             else if(sh=="sphere") {one = panel_mesh::sphere(it.num(j), 0.0, (int)it.num(j+1), (int)it.num(j+2)); j += 3;}
@@ -4637,17 +4824,20 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             ro.rho = rho;
             ro.g = std::fabs(m.gravity(2));
             ro.L = it.get("length", 0.0);
-            // resistance: depth <h> a flat sea bed, tank <W> the walls of a tank of this width (Dawson's method alone, unless depth
-            // without tank)
+            // resistance: depth <h> a flat sea bed, tank <W> the walls of a tank of this width (Dawson's or the nonlinear method; tank_width
+            // <W>: the same for the nonlinear one)
             if(k=="resistance")
             {
                 ro.depth = it.get("depth", 0.0);
-                ro.tank = it.get("tank", 0.0);
+                const std::string me = it.has("method") ? it.word("method") : "";
+                const bool tw = me=="nonlinear" && it.has("tank_width");
+                if(tw && it.has("tank")) it.fail("tank or tank_width, not both");
+                ro.tank = it.get(tw ? "tank_width" : "tank", 0.0);
                 if(it.has("depth") && !(ro.depth > 0.0)) it.fail("depth <h>: positive (deep water: leave it out)");
-                if(it.has("tank") && !(ro.tank > 0.0)) it.fail("tank <W>: positive (open water: leave it out)");
+                if((tw || it.has("tank")) && !(ro.tank > 0.0)) it.fail("tank <W>: positive (open water: leave it out)");
                 if(ro.tank > 0.0) ro.michell = false;
-                if(ro.tank > 0.0 && it.has("method") && it.word("method")!="dawson") it.fail("tank: method dawson");
-                if(ro.tank > 0.0 && it.has("fs_width")) it.fail("tank: the free surface ends at the walls, no fs_width");
+                if(ro.tank > 0.0 && !me.empty() && me!="dawson" && me!="nonlinear") it.fail("tank: method dawson or nonlinear");
+                if(ro.tank > 0.0 && !tw && it.has("fs_width")) it.fail("tank: the free surface ends at the walls, no fs_width");
                 if(!it.has("depth") && (waves ? waves->depth() : wdepth) > 0.0)
                     std::printf("resistance %s: note: deep water; 'depth <h>' for the depth of the waves (%.4g m)\n", name.c_str(), waves ? waves->depth() : wdepth);
             }
@@ -4668,8 +4858,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(it.has("cog")) {ro.has_cog = true; ro.cog = it.vec(it.find("cog")+1);}
                 if(ro.trim_iter < 1 || !(ro.trim_tol > 0.0)) it.fail("running_trim: iterations >= 1, tolerance > 0");
             }
+            if(it.has("method") && k=="resistance" && (it.word("method")=="nonlinear" || it.word("method")=="all")) ro.nonlinear = true;
             hull_waterline hw;
-            try {hw = waterline(ro.running_trim ? pm.below_water() : pm);}
+            try {hw = waterline(ro.running_trim || ro.nonlinear ? pm.below_water() : pm);}
             catch(const std::exception &e) {it.fail(e.what());}
             const double L = ro.L > 0.0 ? ro.L : hw.xb - hw.xs;
             for(double x : v)
@@ -4682,30 +4873,52 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 const std::string me = it.word("method");
                 if(me=="michell") ro.dawson = false;
                 else if(me=="dawson") ro.michell = false;
-                else if(me!="both") it.fail("method: michell, dawson or both");
+                else if(me=="nonlinear") ro.michell = ro.dawson = false;
+                else if(me!="both" && me!="all") it.fail("method: michell, dawson, both, nonlinear or all");
+            }
+            if(ro.nonlinear)
+            {
+                ro.nl_iter = (int)it.get("nl_iterations", (double)ro.nl_iter);
+                ro.nl_tol = it.get("nl_tolerance", ro.nl_tol);
+                ro.nl_relax = it.get("nl_relax", ro.nl_relax);
+                ro.fs_raise = it.get("fs_raise", ro.fs_raise);
+                if(!ro.running_trim)
+                {
+                    ro.mass = it.get("mass", 0.0);
+                    if(it.has("cog")) {ro.has_cog = true; ro.cog = it.vec(it.find("cog")+1);}
+                }
+                if(ro.nl_iter < 1 || !(ro.nl_tol > 0.0) || !(ro.nl_relax > 0.0) || ro.nl_relax > 1.0 || (it.has("fs_raise") && !(ro.fs_raise > 0.0)))
+                    it.fail("nl_iterations >= 1, nl_tolerance and fs_raise > 0, 0 < nl_relax <= 1");
             }
             ro.lambda_max = it.get("lambda_max", ro.lambda_max);
             ro.fs_up = it.get("fs_up", ro.fs_up);
             ro.fs_down = it.get("fs_down", ro.fs_down);
-            ro.fs_width = it.get("fs_width", ro.fs_width);
+            ro.fs_width = it.get("fs_width", ro.nonlinear && ro.depth > 0.0 ? 2.5 : ro.fs_width);
             ro.fs_per_wave = it.get("fs_per_wave", ro.fs_per_wave);
             ro.fs_dx_max = it.get("fs_dx_max", ro.fs_dx_max);
             ro.fs_growth = it.get("fs_growth", ro.fs_growth);
             ro.fs_points = (int)it.get("fs_points", (double)ro.fs_points);
             if(ro.fs_points < 2 || ro.fs_points > 8) it.fail("fs_points <n>: 2 to 8 points of the upwind difference (Dawson: 4)");
             if(it.has("free_surface")) ro.fs_out = path(it.word("free_surface"));
-            // nonlinear <n> [nl_raise <x>] [nl_relax <x>] [nl_tol <x>]: the nonlinear steady flow (Raven's iteration)
-            if(k=="resistance" && it.has("nonlinear"))
+            // nonlinear <n> [nl_raise <x>] [nl_relax <x>] [nl_tol <x>]: the nonlinear steady flow after Dawson's (Raven's iteration);
+            // not the nonlinear of 'method nonlinear', which is a method of its own (above)
+            int in = k=="resistance" ? it.find("nonlinear") : -1;
+            if(in > 0 && it.t[in-1]=="method") in = it.find("nonlinear", in+1);
+            if(in > 0)
             {
-                ro.nonlinear = (int)it.get("nonlinear", 0.0);
-                if(ro.nonlinear < 1) it.fail("nonlinear <n>: at least one step");
+                ro.raven = (int)it.num(in+1);
+                if(ro.raven < 1) it.fail("nonlinear <n>: at least one step");
                 if(ro.running_trim) it.fail("nonlinear: not with running_trim (fixed sinkage and trim)");
                 if(!ro.dawson) it.fail("nonlinear: Dawson's method");
             }
-            ro.nl_raise = it.get("nl_raise", ro.nl_raise);
-            ro.nl_relax = it.get("nl_relax", ro.nl_relax);
-            ro.nl_tol = it.get("nl_tol", ro.nl_tol);
-            if(!(ro.nl_raise > 0.0) || !(ro.nl_relax > 0.0 && ro.nl_relax <= 1.0) || !(ro.nl_tol > 0.0)) it.fail("nl_raise > 0, 0 < nl_relax <= 1, nl_tol > 0");
+            // (without 'nonlinear <n>' they have no effect: not asked for, so finish() names them)
+            if(in > 0 || k=="seakeeping")
+            {
+                ro.raven_raise = it.get("nl_raise", ro.raven_raise);
+                ro.raven_relax = it.get("nl_relax", ro.raven_relax);
+                ro.raven_tol = it.get("nl_tol", ro.raven_tol);
+            }
+            if(!(ro.raven_raise > 0.0) || !(ro.raven_relax > 0.0 && ro.raven_relax <= 1.0) || !(ro.raven_tol > 0.0)) it.fail("nl_raise > 0, 0 < nl_relax <= 1, nl_tol > 0");
             if(k=="resistance" && it.has("hull_pressure"))
             {
                 if(!ro.dawson) it.fail("hull_pressure <prefix>: Dawson's method");
@@ -5450,6 +5663,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             build_heli(m, it, wakes ? wakes->inflow(-1) : wind, rho_air, dir);      // coral_input_heli.h
         else if(prop_keywords().count(k))
             build_prop(m, sound, it, rho, dir, check_only, *msg_out);      // coral_input_prop.h
+        else if(dp_keywords().count(k))
+            build_dp(m, it, items, waves, kin, dir, check_only, *msg_out);      // coral_input_dp.h
         else if(plan_keywords().count(k))
             run_plan_item(it, sections_2d, rho, m.gravity.norm(), dir, check_only, *msg_out);      // coral_input_plan.h
         else if(k=="fluid_coupling")
@@ -5464,7 +5679,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="cable_fatigue" && k!="cable_fatigue_output" && k!="waves" && k!="body" && k!="joint"
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
-                && k!="point" && k!="line_type" && k!="bathymetry" && k!="pile_flow" && k!="rocks" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
+                && k!="point" && k!="line_type" && k!="line_contact" && k!="bathymetry" && k!="pile_flow" && k!="rocks" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
                 && k!="shell" && k!="fluid_sheet" && k!="passing_ship" && k!="flow_wall" && !farm_keywords().count(k))
             it.fail("unknown keyword");
     }

@@ -1,0 +1,27 @@
+{
+ "base": "sflow_2d_break_rk3_nh",
+ "np": 1,
+ "ctrl_set": {
+  "A 260": "1",
+  "A 212": "1",
+  "A 246": "2",
+  "N 43": "1.0e-14",
+  "N 44": "1.0e-14"
+ },
+ "ctrl_add": [],
+ "description": "sflow_2d_break_rk3_nh with k-epsilon (A 260 1), solved to 1e-14, and the explicit horizontal diffusion (A 212 1), the breaking viscosity A 246 2; the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "turbulence",
+  "diffusion",
+  "waves",
+  "non_hydrostatic",
+  "breaking"
+ ],
+ "covers": [
+  "SFLOW turbulence (A 260) and diffusion (A 212), the CPU run of the device cases"
+ ],
+ "steps": 600,
+ "architect": "Hans Bihs"
+}

@@ -81,6 +81,23 @@ wave_lib_irregular_2nd_a::wave_lib_irregular_2nd_a(lexer *p, ghostcell *pgc) : w
     // reconstructed waves with directions: evaluated as a directional sea
     if(recon_dir)
     B130v = 1;
+    
+    B537v = p->B537;
+    
+    // waves on a background (B 530): not the wave packets (B 85 4, 5, 6)
+    bg_ok = p->B92==52 || (p->B85!=4 && p->B85!=5 && p->B85!=6);
+    bg_h = wdt;
+    bg_Ai0.assign(Ai,Ai+Nw);
+    bg_si.assign(wi,wi+Nw);
+    bg_af.assign(Nw,1.0);
+    
+    // focused waves: the phase is k (x-xF) - omega (t-tF), ei follows k
+    if(bg_ok && p->B92==42)
+    for(int n=0; n<Nw; ++n)
+    {
+    foc_x.push_back(p->B130>0 ? cosbeta[n]*p->B81_1 + sinbeta[n]*p->B81_3 : p->B81_1);
+    foc_e.push_back(ei[n] - ki[n]*foc_x[n]);
+    }
 }
 
 wave_lib_irregular_2nd_a::~wave_lib_irregular_2nd_a()
@@ -100,32 +117,32 @@ void wave_lib_irregular_2nd_a::wave_prestep(lexer *p, ghostcell *pgc)
 // evaluation, when amplitudes and phases are set
 // ---------------------------------------------------------------------
 
-void wave_lib_irregular_2nd_a::terms(lexer *p)
+void wave_lib_irregular_2nd_a::terms()
 {
     if(tt.on)
     return;
     
-    tt.build(Nw,Ai,wi,ki,cosbeta,sinbeta,wdt,9.81);
+    tt.build(Nw,Ai,bg_si.data(),ki,cosbeta,sinbeta,bg_h,9.81);
     
     // mean set-down and return current (B 537 1): zero mean mass flux, -U h = sum g a^2 k / (2 omega)
     // along the direction of each component
-    tt.eta0 = p->B537==1 ? wave_lib_irregular_2nd_terms::setdown(Nw,Ai,ki,wdt) : 0.0;
-    sdm = p->B537==1;
+    tt.eta0 = B537v==1 ? wave_lib_irregular_2nd_terms::setdown(Nw,Ai,ki,bg_h) : 0.0;
+    sdm = B537v==1;
     urx = ury = 0.0;
     
     if(sdm)
     for(int n=0; n<Nw; ++n)
     {
-    const double M = 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*wi[n]);
-    urx -= M*cosbeta[n]/wdt;
-    ury -= M*sinbeta[n]/wdt;
+    const double M = 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*bg_si[n]);
+    urx -= M*cosbeta[n]/bg_h;
+    ury -= M*sinbeta[n]/bg_h;
     }
     dc.M = Nw;
 }
 
 void wave_lib_irregular_2nd_a::direct(lexer *p, double x, double y)
 {
-    terms(p);
+    terms();
     dc.phases_at(x,y,p->wavetime,ki,cosbeta,sinbeta,wi,ei);
 }
 
@@ -149,7 +166,7 @@ double wave_lib_irregular_2nd_a::wave_fi(lexer *p, double x, double y, double z)
     double u,v,w,f;
     direct(p,x,y);
     tt.pair_phases(dc);
-    tt.kin(dc,z,4,u,v,w,f);
+    tt.kin(dc,z+(wdt-bg_h),4,u,v,w,f);
     if(sdm)
     f += urx*x + ury*y;
     return f;
@@ -160,7 +177,7 @@ double wave_lib_irregular_2nd_a::wave_u(lexer *p, double x, double y, double z)
     double u,v,w,f;
     direct(p,x,y);
     tt.pair_phases(dc);
-    tt.kin(dc,z,1,u,v,w,f);
+    tt.kin(dc,z+(wdt-bg_h),1,u,v,w,f);
     if(sdm)
     u += urx;
     rotate(p,u,v);
@@ -172,7 +189,7 @@ double wave_lib_irregular_2nd_a::wave_v(lexer *p, double x, double y, double z)
     double u,v,w,f;
     direct(p,x,y);
     tt.pair_phases(dc);
-    tt.kin(dc,z,2,u,v,w,f);
+    tt.kin(dc,z+(wdt-bg_h),2,u,v,w,f);
     if(sdm)
     v += ury;
     rotate(p,u,v);
@@ -184,7 +201,7 @@ double wave_lib_irregular_2nd_a::wave_w(lexer *p, double x, double y, double z)
     double u,v,w,f;
     direct(p,x,y);
     tt.pair_phases(dc);
-    tt.kin(dc,z,1,u,v,w,f);
+    tt.kin(dc,z+(wdt-bg_h),1,u,v,w,f);
     return w;
 }
 
@@ -193,7 +210,7 @@ void wave_lib_irregular_2nd_a::wave_cache_points(lexer *p, const std::vector<dou
 {
     cache_x=x;
     cache_y=y;
-    terms(p);
+    terms();
     cc.points(x,y,Nw,ki,cosbeta,sinbeta);
     
     // points with the same phases (the cells across the crests of a unidirectional sea); the profiles
@@ -222,7 +239,7 @@ double wave_lib_irregular_2nd_a::wave_fi_c(lexer *p, int q, double z)
     {
         double u,v,w,f;
         cc.phases_pairs(q,tt);
-        tt.kin(cc,zz,4,u,v,w,f);
+        tt.kin(cc,zz+(wdt-bg_h),4,u,v,w,f);
         if(sdm)
         f += urx*cache_x[q] + ury*cache_y[q];
         return f;
@@ -238,7 +255,7 @@ void wave_lib_irregular_2nd_a::wave_uvw_c(lexer *p, int q, double z, double &u, 
     {
         double f;
         cc.phases_pairs(q,tt);
-        tt.kin(cc,zz,mode,uu,vv,ww,f);
+        tt.kin(cc,zz+(wdt-bg_h),mode,uu,vv,ww,f);
         if(sdm)
         {
         uu += urx;
@@ -277,7 +294,7 @@ double wave_lib_irregular_2nd_a::wave_w_c(lexer *p, int q, double z)
 // eta at one point for the times tv (iowave::timeseries)
 void wave_lib_irregular_2nd_a::wave_eta_series(lexer *p, double x, double y, const std::vector<double> &tv, std::vector<double> &ev)
 {
-    terms(p);
+    terms();
     
     std::vector<double> phi(Nw);
     for(int n=0; n<Nw; ++n)
@@ -289,7 +306,7 @@ void wave_lib_irregular_2nd_a::wave_eta_series(lexer *p, double x, double y, con
 // mean of the wave (B 537 1): set-down and return current, the latter rotated like u, v
 void wave_lib_irregular_2nd_a::wave_mean(lexer *p, double &eta0, double &ux, double &uy)
 {
-    terms(p);
+    terms();
     eta0 = tt.eta0;
     ux = urx;
     uy = ury;
@@ -300,18 +317,78 @@ void wave_lib_irregular_2nd_a::wave_mean(lexer *p, double &eta0, double &ux, dou
 bool wave_lib_irregular_2nd_a::wave_mass_flux(lexer *p, double &Mx, double &My)
 {
     Mx = My = 0.0;
-    terms(p);
+    terms();
     
     if(sdm)
     return true;
     
     for(int n=0; n<Nw; ++n)
     {
-    const double M = wi[n]>0.0 ? 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*wi[n]) : 0.0;
+    const double M = wi[n]>0.0 ? 9.81*Ai[n]*Ai[n]*ki[n]/(2.0*bg_si[n]) : 0.0;
     Mx += M*cosbeta[n];
     My += M*sinbeta[n];
     }
     
     rotate(p,Mx,My);
     return true;
+}
+
+// ---------------------------------------------------------------------
+// waves on a background (iowave B 530, wave_lib.h): first order with k, sigma and h_eff of every component; the
+// second-order terms are those of the waves in the frame moving with the current (sigma, k), the phases of the
+// pairs follow from the first order. On a uniform current this is the second-order theory; on a sheared current
+// (B 513) every component has its own weighted current and the terms are an approximation.
+// ---------------------------------------------------------------------
+
+void wave_lib_irregular_2nd_a::wave_comp(int n, double &k, double &omega, double &sigma, double &b, double &af) const
+{
+    k = ki[n];
+    omega = wi[n];
+    sigma = bg_si[n];
+    b = beta[n];
+    af = bg_af[n];
+}
+
+void wave_lib_irregular_2nd_a::wave_comp_set(int n, double k, double sigma, double af)
+{
+    // the terms are built again after a change: not for round-off
+    if(fabs(k-ki[n])<=1.0e-13*ki[n] && fabs(sigma-bg_si[n])<=1.0e-13*fabs(bg_si[n]) && af==bg_af[n])
+    return;
+    
+    ki[n] = k;
+    bg_si[n] = sigma;
+    bg_af[n] = af;
+    Ai[n] = bg_Ai0[n]*af;
+    
+    if(!foc_x.empty())
+    ei[n] = k*foc_x[n] + foc_e[n];
+    
+    bg_dirty = true;
+}
+
+void wave_lib_irregular_2nd_a::wave_depth_set(double h)
+{
+    if(fabs(h-bg_h)<=1.0e-13*bg_h)
+    return;
+    
+    bg_h = h;
+    bg_dirty = true;
+}
+
+void wave_lib_irregular_2nd_a::wave_comp_update()
+{
+    if(!bg_dirty)
+    return;
+    
+    bg_dirty = false;
+    
+    tt.on = false;
+    terms();
+    
+    if(cache_x.empty())
+    return;
+    
+    cc.points(cache_x,cache_y,Nw,ki,cosbeta,sinbeta);
+    zg.kz = 2.0*tt.kmax;
+    zg.invalidate();
 }

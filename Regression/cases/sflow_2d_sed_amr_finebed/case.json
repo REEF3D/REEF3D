@@ -1,0 +1,22 @@
+{
+ "description": "Breach of a sand dike (S 10 1) that starts from a pilot notch 4 m wide, with 4 m level-0 cells and a static patch of 2 m cells: the fine bed of DIVEMesh G 70 2 (G 60 1) is the initial erodible bed of level 0 (the means, after the sweep of A 209) and of the patch (the samples), so the notch starts at its 2.50 m; before, the fine bed was off with S 10 and the notch was 2.70 m.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "sediment",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_amr::fbed_on, fbed_level0 with S 10",
+  "sflow_amr::sed_fbed, sed_bed_regrid: the samples as the bed of the patches"
+ ],
+ "architect": "Hans Bihs"
+}

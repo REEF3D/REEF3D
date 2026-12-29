@@ -22,6 +22,8 @@ Architect: Hans Bihs
 
 #include"iowave.h"
 #include"lexer.h"
+#include"fdm_nhf.h"
+#include"host_threads.h"
 #include"wave_lib.h"
 #include"nhflow_device_waves.h"
 #include"met_provider.h"
@@ -40,14 +42,24 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
     // B 98 0: iowave::nhflow_inflow_plain sets the x- ghost cells at the start of the step; the device has that only
     // where the x- side is an open edge (B 520 methods 3-6, nhflow_device_edges)
     no(p->B98==0 && p->gcin_count>0 && p->open_xm==0,"an inflow without wave generation (B 98 0) that is not an open edge (B 520)");
-    no(!lat.empty(),"the open side of a coast (B 520 zones at y-, y+)");
+    // the open sides of a coast (iowave_nhflow_lateral.cpp): their columns from the host (nhflow_device_lateral)
+    no(!lat.empty() && p->M10>1,"the open side of a coast on more than one rank");
+    no(!lat.empty() && p->A534==1,"the open side of a coast with the semi-implicit step");
+    no(!lat.empty() && w!=nullptr && !lat_built,"the open side of a coast before the initialisation");
     no(p->B99!=0 && p->B99!=1 && p->B99!=2,"a beach other than the relaxation zone (B 99 1, 2)");
     no(p->B89!=0,"the decomposed wave generation (B 89 1)");
     no(p->B95!=0.0,"the step-size consistent zones (B 95)");
     no(p->B97!=0,"waves on the inflow current (B 97)");
     no(p->W10!=0.0,"an inflow discharge (W 10)");
     no(gen_lp || beach_lp,"the combined generation and beach (B 98 6, B 99 6)");
-    no(zones.has_sources(),"zones with their own wave sources (B 524)");
+
+    // source 1 is the wave of B 92
+    bool own = p->B500>0;
+    for(const bc_zone &q : zones.relax)
+    for(int src : q.sources)
+    if(src!=1)
+    own = true;
+    no(zones.has_sources() && (own || lat.empty()),"zones with their own wave sources (B 524)");
     no(met_provider::ib_on(p),"the inverse barometer of the met forcing (W 210 1)");
 
     wave_harm h;
@@ -86,6 +98,9 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
     {
         i = zc_i[zcn];
         j = zc_j[zcn];
+
+        if(lat_on && lat_col[IJ]>=0)
+        continue;
 
         dg = distgen(p);
         db = distbeach(p);
@@ -201,4 +216,121 @@ void iowave::nhflow_device_zones_time(lexer *p, double &phase, double &rmp, int 
 
     rmp = ramp(p);
     on = (p->simtime>=p->wts && p->simtime<=p->wte) ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The open sides of a coast (iowave_nhflow_lateral.cpp) with the device: the filters, the strips and the history of the
+// edges stay on the host, which works on the columns of the zones and the strips (nhflow_device::lateral)
+// ---------------------------------------------------------------------------------------------------------------------
+
+int iowave::nhflow_device_lateral(lexer *p, std::vector<int> &ci, std::vector<int> &cj, std::vector<unsigned char> &zc)
+{
+    ci.clear(); cj.clear(); zc.clear();
+
+    if(!lat_on)
+    return 0;
+
+    ILOOP
+    JLOOP
+    PSLICECHECK4
+    {
+        bool in = lat_col[IJ]>=0;
+        const bool z = in;
+
+        for(const lateral_side &S : lat)
+        if(S.on && (S.edge==3 ? p->YP[JP]-p->ycoormin : p->ycoormax-p->YP[JP])<=1.25*S.d)
+        in = true;
+
+        if(!in)
+        continue;
+
+        ci.push_back(i);
+        cj.push_back(j);
+        zc.push_back(z ? 1 : 0);
+    }
+
+    lat_dev = p->M10==1 && !ci.empty();
+
+    return int(ci.size());
+}
+
+// the state of the start of the step in the fields of d (the columns of nhflow_device_lateral)
+void iowave::nhflow_device_lateral_start(lexer *p, fdm_nhf *d, ghostcell *pgc, const nhflow_device_waves &w, std::vector<double> &eh)
+{
+    nhflow_lateral_targets(p,d,pgc);
+
+    for(int side : {3,4})
+    if(open_coast(side) && (side==3 ? p->open_ym : p->open_yp)==1)
+    nhflow_lateral_edge(p,d,side,side==3 ? 3 : 2,side==3 ? -1 : 1,d->U,d->V,d->W,d->UH,d->VH,d->WH,d->WL);
+
+    eh.assign(w.ei.size(),0.0);
+    for(size_t m=0; m<w.ei.size(); ++m)
+    if(open_coast(w.es[m]))
+    {
+        i = w.ei[m];
+        j = w.ej[m];
+        eh[m] = edge_h[size_t(w.es[m]-1)*size_t(p->imax*p->jmax) + IJ];
+    }
+}
+
+// the columns of a part are relaxed in one thread, the filters are made before
+void iowave::nhflow_device_lateral_level(lexer *p, fdm_nhf *d)
+{
+    if(h_switch!=1 || lat_cl.empty())
+    return;
+
+    const double r = ramp(p);
+    const int n = p->imax*p->jmax;
+    nhflow_lateral_filter(lat_wl,n);
+
+    host_par(int(lat_cl.size()/3),[&](int q0, int q1)
+    {
+        for(int q=q0; q<q1; ++q)
+        {
+            const int i = lat_cl[3*size_t(q)], j = lat_cl[3*size_t(q)+1];
+
+            WETDRYDEEP
+            d->WL(i,j) = nhflow_lateral_relax(p,lat_wl,n,IJ,d->depth(i,j) + r*eta(i,j),d->WL(i,j),0,d->depth(i,j),i,j,0);
+        }
+    });
+}
+
+void iowave::nhflow_device_lateral_vel(lexer *p, fdm_nhf *d)
+{
+    const int n = p->imax*p->jmax*(p->kmax+2);
+    const double r = ramp(p);
+
+    struct {bool on; lowpass *lp; double *tg, *f; int m;} const v[6] =
+    {
+        {u_switch==1, &lat_u,  uval,  d->U,  1},
+        {u_switch==1, &lat_uh, UHval, d->UH, 2},
+        {v_switch==1, &lat_v,  vval,  d->V,  3},
+        {v_switch==1, &lat_vh, VHval, d->VH, 4},
+        {w_switch==1, &lat_wv, wval,  d->W, -1},
+        {w_switch==1, &lat_wh, WHval, d->WH,-1}
+    };
+
+    for(const auto &q : v)
+    if(q.on)
+    nhflow_lateral_filter(*q.lp,n);
+
+    host_par(int(lat_cl.size()/3),[&](int q0, int q1)
+    {
+        for(int q=q0; q<q1; ++q)
+        {
+            const int i = lat_cl[3*size_t(q)], j = lat_cl[3*size_t(q)+1];
+            int c = lat_cl[3*size_t(q)+2];
+
+            for(int k=0; k<p->knoz; ++k)
+            PCHECK
+            {
+                WETDRYDEEP
+                for(const auto &e : v)
+                if(e.on)
+                e.f[IJK] = nhflow_lateral_relax(p,*e.lp,n,IJK,r*e.tg[c],e.f[IJK],e.m,0.0,i,j,k);
+
+                ++c;
+            }
+        }
+    });
 }

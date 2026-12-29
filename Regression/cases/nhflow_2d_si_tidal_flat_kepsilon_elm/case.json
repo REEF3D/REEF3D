@@ -1,6 +1,6 @@
 {
  "base": "nhflow_2d_si_tidal_flat_kepsilon_floor",
- "description": "nhflow_2d_si_tidal_flat_kepsilon_floor with the semi-Lagrangian momentum advection (A 549 1 2.0): with a turbulence model the Courant number of the time step stays at 1 (the explicit upwind convection of k and epsilon).",
+ "description": "nhflow_2d_si_tidal_flat_kepsilon_floor with the semi-Lagrangian momentum advection (A 549 1 2.0): the time step up to Courant number 2 also with the turbulence model (the convection of k and epsilon is implicit upwind).",
  "ctrl_add": [
   "A 549 1 2.0"
  ],

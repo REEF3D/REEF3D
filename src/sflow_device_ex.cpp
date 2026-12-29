@@ -456,6 +456,12 @@ void sflow_device::ex_save(bool back)
     for(int k=0;k<9;++k)
     {const int a[2]={back ? XNA_S0+k : f[k],back ? f[k] : XNA_S0+k}; launch(XK_COPY,a,2,nj,ni);}
 
+    //  turbulence: k, eps, the viscosity
+    const int t[3]={TUA_NUT,TUA_K,TUA_E}, ts[3]={TUA_SN,TUA_SK,TUA_SE};
+    if(tdf)
+    for(int k=0;k<((tum==1 || tum==2) ? 3 : 1);++k)
+    {const int a[2]={back ? ts[k] : t[k],back ? t[k] : ts[k]}; launch(XK_COPY,a,2,nj,ni);}
+
     for(int k=0;k<2;++k)
     {const int a[2]={back ? XNA_SW0+k : SFA_WET0+k,back ? SFA_WET0+k : XNA_SW0+k}; launch(XK_COPYB,a,2,nj,ni);}
 

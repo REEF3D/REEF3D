@@ -347,6 +347,10 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     rm = std::max(rm,crad[l]);
     const double rm2 = rm*rm;
 
+    std::vector<double> crad2(n);
+    for(int l=0; l<n; ++l)
+    crad2[l] = crad[l]>0.0 ? crad[l]*crad[l] : 1.0e-300;
+
     // the particles of this rank and the halo: their kernel weights at the cell centres around
     auto deposit = [&](double x, double y, double z, double vol)
     {
@@ -354,7 +358,13 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         const int cj = p->j_dir==1 ? cell(p->YN,p->knoy,y) : 0;
         const int ck = cell(p->ZN,p->knoz,z);
 
-        const int k0 = std::max(ck-3,0), k1 = std::min(ck+3,p->knoz-1);
+        // the cells within the largest radius
+        int k0 = std::max(ck-3,0), k1 = std::min(ck+3,p->knoz-1);
+        while(k0<k1 && z-p->ZP[k0+marge]>=rm)
+        ++k0;
+        while(k1>k0 && p->ZP[k1+marge]-z>=rm)
+        --k1;
+        const int nk = k1-k0+1;
         double dz2[7];
 
         for(int tk=k0; tk<=k1; ++tk)
@@ -378,20 +388,15 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
                 if(dh2>=rm2)
                 continue;
 
-                const int l0 = lid(p,ti,tj,0);
+                const int l0 = lid(p,ti,tj,k0);
+                double *s = &sw[l0];
+                const double *R2 = &crad2[l0];
 
-                for(int tk=k0; tk<=k1; ++tk)
+                #pragma omp simd
+                for(int m=0; m<nk; ++m)
                 {
-                    const double d2 = dh2 + dz2[tk-k0];
-
-                    if(d2>=rm2)
-                    continue;
-
-                    const int l = l0+tk;
-                    const double R2 = crad[l]*crad[l];
-
-                    if(d2<R2)
-                    sw[l] += vol*kernel(d2,R2);
+                    const double q = 1.0 - (dh2 + dz2[m])/R2[m];
+                    s[m] += q>0.0 ? vol*(q*q*q) : 0.0;
                 }
             }
         }
@@ -541,7 +546,10 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage)
 
     // B 60: phi in the ghost cells of the inflow, as for the level set
     if(inflowsrc)
+    {
     pflow->fsfinflow(p,a,pgc);
+    inflow_level(p,a,pgc);
+    }
 
     // density and viscosity
     pupdate->start(p,a,pgc,a->u,a->v,a->w);

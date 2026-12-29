@@ -410,7 +410,7 @@ panel_mesh panel_mesh::box(double Lx, double Ly, double draft, int nx, int ny, i
     return s;
 }
 
-panel_mesh panel_mesh::wigley(double L, double B, double T, int nx, int nz, double a2)
+panel_mesh panel_mesh::wigley(double L, double B, double T, int nx, int nz, double a2, double freeboard, int nf)
 {
     // y = +-B/2 (1 - xi^2)(1 + a2 xi^2)(1 - (z/T)^2), xi = 2x/L: x uniform (bow at x = L/2), z uniform; the panels at the
     // stem, stern and keel, where the two sides meet, are triangles (a repeated vertex)
@@ -424,6 +424,14 @@ panel_mesh panel_mesh::wigley(double L, double B, double T, int nx, int nz, doub
                 const double ym = sg*f(0.5*(xa + xb), 0.5*(za + zb));
                 add_oriented(s, {Vec3(xa, sg*f(xa, za), za), Vec3(xb, sg*f(xb, za), za), Vec3(xb, sg*f(xb, zb), zb),
                                  Vec3(xa, sg*f(xa, zb), zb)}, Vec3(0.0, ym == 0.0 ? sg : ym, 0.0));
+            }
+    for(int sg : {-1, 1})
+        for(int i=0; i<nx; ++i)
+            for(int k=0; k<nf; ++k)
+            {
+                const double xa = -0.5*L + L*i/nx, xb = -0.5*L + L*(i + 1)/nx, za = freeboard*(k + 1)/nf, zb = freeboard*k/nf;
+                add_oriented(s, {Vec3(xa, sg*f(xa, 0.0), za), Vec3(xb, sg*f(xb, 0.0), za), Vec3(xb, sg*f(xb, 0.0), zb),
+                                 Vec3(xa, sg*f(xa, 0.0), zb)}, Vec3(0.0, sg, 0.0));
             }
     return s;
 }

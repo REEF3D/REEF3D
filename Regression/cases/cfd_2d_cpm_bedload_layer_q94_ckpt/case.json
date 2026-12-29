@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer_mpi2_ckpt",
+ "np": 2,
+ "steps": 150,
+ "ctrl_set": {
+  "Q 94": "1"
+ },
+ "description": "cfd_2d_cpm_bedload_layer_mpi2_ckpt as realisation 1 (Q 94 1): the same bed at the start, other random numbers of the hops and pickups; a checkpoint every 50 steps. The uninterrupted run of cfd_2d_cpm_bedload_layer_q94_restart.",
+ "tags": [
+  "2d",
+  "cfd",
+  "sediment",
+  "cpm",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "CPM::rng_start (Q 94)",
+  "CPM::ckpt_rank_state (version 2)"
+ ]
+}

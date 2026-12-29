@@ -704,6 +704,7 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
     // ---- fill, restriction and flux matching plans of the new hierarchy
     rt0 = MPI_Wtime();
     build_plans(pgc);
+    build_sibs(pgc);
     rgt[3] += MPI_Wtime()-rt0;
 
     // ---- state of the new patches, coarse to fine
@@ -1273,6 +1274,27 @@ void reefamr::build_plans(ghostcell *pgc)
                 }
             }
         }
+    }
+
+    // corners0: does a patch take values from a cell of level 0 next to a corner of a rank box
+    if(np>1 && maxlev>=1)
+    {
+        int need = 0;
+        auto src0 = [&](const reefamr_fill &f) { if(f.kind==1 && f.g==-1 && at_corner0(f.si,f.sj)) need = 1; };
+        for(const reefamr_fill &f : gserve[1])
+        src0(f);
+        for(const reefamr_block &b : bsrv[1])
+        if(b.g==-1 && at_corner0(b.ic,b.jc))
+        need = 1;
+        for(int id : lev[1])
+        {
+            for(const reefamr_fill &f : P[id]->fill)
+            src0(f);
+            for(size_t k=0; k<P[id]->rgrid.size(); ++k)
+            if(P[id]->rgrid[k]==-1 && at_corner0(P[id]->ric[k],P[id]->rjc[k]))
+            need = 1;
+        }
+        need_c0 = pgc->globalimax(need)>0;
     }
 
     violations = pgc->globalisum(violations);
@@ -2103,4 +2125,49 @@ void reefamr::place_patches(lexer *p, ghostcell *pgc, vector<vector<unsigned cha
 
     if(me==0 && regrids>0 && fresh && anyold)
     cout<<par.name<<": patches placed anew, predicted load max/mean "<<setprecision(3)<<mold/wmeanp<<" -> "<<mnew/wmeanp<<endl;
+}
+
+// the blocks and cells of a restriction with a 4x4 stencil (sib_fill)
+void reefamr::build_sibs(ghostcell *pgc)
+{
+    sib_any.assign(maxlev+1,0);
+    if(!par.sibs)
+    return;
+
+    vector<int> any(maxlev+1,0);
+
+    for(reefamr_patch *c : P)
+    {
+        const int l = c->lev;
+        c->fillsib.clear();
+        c->rin.clear();
+        if(l<1)
+        continue;
+
+        for(size_t e=0; e<c->fill.size(); ++e)
+        {
+            const reefamr_fill &f = c->fill[e];
+            if(f.di>=EXT-1 && f.di<=EXT+c->nx && f.dj>=EY-sy && f.dj<=EY+c->ny-1+sy && f.kind<=2
+            && covered(l,f.di-EXT+c->I0,f.dj-EY+c->J0))
+            c->fillsib.push_back((int)e);
+        }
+        if(!c->fillsib.empty())
+        any[l] = 1;
+
+        const int nby = c->ny>>sy;
+        c->rin.assign((size_t)(c->nx/2)*nby,1);
+        for(int bi=0; bi<c->nx/2; ++bi)
+        for(int bj=0; bj<nby; ++bj)
+        if(!(bi>0 && bi<c->nx/2-1 && (sy==0 || (bj>0 && bj<nby-1))))
+        {
+            bool in = true;
+            for(int a=-1; a<=2 && in; ++a)
+            for(int b=-sy; b<=2*sy && in; ++b)
+            in = covered(l,c->I0+2*bi+a,c->J0+ychild(bj)+b);
+            c->rin[bi*nby+bj] = in ? 1 : 0;
+        }
+    }
+
+    for(int l=1; l<=maxlev; ++l)
+    sib_any[l] = pgc->globalimax(any[l])>0 ? 1 : 0;
 }

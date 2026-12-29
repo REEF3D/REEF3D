@@ -165,9 +165,35 @@ public:
     // ice floes (A 380, sflow_ice.h), nullptr otherwise
     sflow_ice *ice = nullptr;
 
+    // mesh refinement (sflow_amr): the offset of the water surface of the cells below a finer patch at a shoreline from their
+    // mean water level plus mean bed (the dry children reach above the water), NaN elsewhere; nullptr without patches
+    const double *shore = nullptr;
+
+    // mesh refinement with one time step for all levels (G 7 0): the faces next to finer patches (array index of the cell at
+    // their low side; x- and y-faces), whose mass flux is that of the patches after their positivity limiter
+    std::vector<int> edgefx, edgefy;
+
+    // the grids of finer patches: the water level of the coarse cell a cell around the patch lies in (pwl, NaN for a copy) and
+    // the index of these cells; pwlf: the share of a step in the step of the coarser grid (G 7 1)
+    const double *pwl = nullptr;
+    std::vector<int> pwlq;
+    double pwlf = 1.0;
+    // G 7 1: the cells next to finer patches (indices) and the part of their water level that came through the faces next to the
+    // patches in the step so far (sflow_amr::mass_hook): the refluxing at its end replaces it with the flux of the patches
+    std::vector<int> subq;
+    std::vector<double> subi;
+
+    // semi-implicit step: the still water depth of that coarse cell (its bed the mean of its children), NaN elsewhere
+    std::vector<double> pdep;
+
     // subgrid bathymetry (A 237 1, sflow_subgrid.h) and hydraulic structures (A 238 1, sflow_structures.h), nullptr otherwise
     sflow_subgrid *sg = nullptr;
     sflow_structures *struc = nullptr;
+
+    // the discharge of the last step over the outflow side (gcslout) out of the domain, this rank [m3/s], from the
+    // continuity (sflow_eta::update, sflow_momentum_SI::eta_update), for the log (ioflow_f::Qout2D); qoset: it is set
+    double qoface = 0.0;
+    bool qoset = false;
 
     // vegetation (A 239 1, sflow_vegetation.h) and the transport of substances (A 245 1, sflow_transport.h), nullptr otherwise
     sflow_vegetation *veg = nullptr;

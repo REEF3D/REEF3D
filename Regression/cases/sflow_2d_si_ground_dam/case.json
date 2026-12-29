@@ -1,0 +1,22 @@
+{
+ "description": "SFLOW semi-implicit with groundwater (R 130 1): a river and a polder with a dam between them, seepage through the dam, a tide at the east side, a drain, a well and recharge.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "groundwater.dat",
+  "tide.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "groundwater",
+  "semi_implicit"
+ ],
+ "covers": [
+  "hydro_sflow_ground: bank, sides, drains, wells"
+ ],
+ "architect": "Hans Bihs"
+}

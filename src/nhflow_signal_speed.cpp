@@ -43,7 +43,7 @@ void nhflow_signal_speed::signal_speed_update(lexer* p, ghostcell *pgc, fdm_nhf 
 {
     // the celerities sqrt(9.81*D) depend only on the column: evaluated once per (i,j)
     
-    const bool porous = (p->B200==1 && p->B206==1);
+    const bool porous = (PORFLOWNH && p->B206==1);
     
     // signal speed x-dir  (ULOOP)
     for(i=0; i<p->knox-p->ulast; ++i)

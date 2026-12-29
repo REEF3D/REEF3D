@@ -1,0 +1,27 @@
+{
+ "base": "nhflow_3d_amr_rough_shore",
+ "np": 4,
+ "ctrl_add": [
+  "G 40 2"
+ ],
+ "same_as": "nhflow_3d_amr_rough_shore",
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "nhflow_3d_amr_rough_shore on 4 ranks in the placement test mode (G 40 2: small pieces, on other ranks after every regrid): the gauges bitwise those of one rank.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "wetdry",
+  "amr",
+  "adaptive",
+  "mpi",
+  "place"
+ ],
+ "covers": [
+  "nhflow_amr::fill_corners0, wet_at (reefamr::corners0, flag00)",
+  "nhflow_amr::fill_stage: copies between patches of a level",
+  "nhflow_amr::sync_wet"
+ ],
+ "architect": "Hans Bihs"
+}

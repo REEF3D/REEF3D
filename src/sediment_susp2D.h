@@ -109,7 +109,7 @@ public:
     
     double total(lexer*, ghostcell*);   // suspended volume in the domain [m^3]
     
-    slice4 M,C,Ceq,ED,hn,rate,beta;
+    slice4 M,C,Ceq,ED,hn,rate,beta,area;
     
 private:
     void start_load(lexer*,fdm2D*,ghostcell*);
@@ -118,6 +118,7 @@ private:
     void diffusion(lexer*, fdm2D*, ghostcell*);
     void exchange(lexer*, fdm2D*, ghostcell*, sediment_fdm*);
     double rouse(double h, double a, double Z) const;
+    double surface(lexer*,fdm2D*);
     double cin(lexer*, int, int);
     
     // the inflow concentration (S 124 or the time series of S 129 2)

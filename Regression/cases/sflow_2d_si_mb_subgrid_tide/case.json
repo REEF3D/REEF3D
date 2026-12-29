@@ -1,0 +1,27 @@
+{
+ "steps": 100,
+ "description": "subgrid bathymetry (A 237 1) on a multi-block grid (G 50 1): a tide into a river bed with flood plains in a 90 deg bend, three blocks of 10 m cells on a raster of 4 m, the one in the middle turned by 180 deg, a clamped level edge on a block (B 520 method 5, B 522).",
+ "tags": [
+  "quick",
+  "multiblock",
+  "curvilinear",
+  "tide",
+  "wetdry",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "reefamr::rsi_solve: Newton iteration of the subgrid over all blocks",
+  "sflow_amr::si_subfaces: velocities and discharges of the faces around a block",
+  "ioflow_amr_block::edges2D: the edge with the section of the raster"
+ ],
+ "files": [
+  "blocks.dat",
+  "subgrid-topo.asc"
+ ],
+ "solver": "sflow",
+ "np": 1,
+ "architect": "Hans Bihs"
+}

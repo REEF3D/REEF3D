@@ -37,6 +37,7 @@ Architect: Hans Bihs
 #include"pjm_corr.h"
 #include"pic_gfm.h"
 #include"pic_f_amr.h"
+#include"ckpt_registry.h"
 #include"cfd_singlephase.h"
 #include<set>
 #include<array>
@@ -636,7 +637,10 @@ void cfd_amr::pr_setup()
     for(int id=0; id<npat; ++id)
     if(CP(id)->kc7.empty())
     for(int m=0; m<7; ++m)
-    CP(id)->kc7.push_back(new field4(CP(id)->pp));
+    {
+        CP(id)->kc7.push_back(new field4(CP(id)->pp));
+        ckpt_registry::set_local(CP(id)->kc7.back()->V);
+    }
 
     l0a.clear();
     l0f.clear();
@@ -3069,6 +3073,32 @@ void cfd_amr::pr_residual(int kr, int kz, int kt, int lmin)
     PRS rs_(prc,PR_RESTRICT);
     for(int l=maxlev; l>lmin; --l)
     restrict_level(l,cells,none);
+    pr_air_zero(kt,lmin);
+}
+
+// the ghost fluid method (F 41 1, 2, F 81 1): the row of a cell in the air is p = 0 with 1 on the
+// diagonal.  A covered cell in the air can lie over fine cells in the water (their centres are
+// nearer to the edge of the patch); the residual restricted into it from their rows (1/(rho h^2) on
+// the diagonal) became the correction of that cell itself, and the V-cycle of the level carried it
+// into the water next to the patch.  The preconditioner had eigenvalues with a negative real part
+// then, and BiCGStab diverged (sloshing tank with three levels, the edge of the finest patch along
+// the surface: 250 iterations, 1e3 m/s).  The correction of a cell in the air is 0
+void cfd_amr::pr_air_zero(int k, int lmin)
+{
+    if(!gfm_single(p0))
+    return;
+
+    for(int g=-1; g<npat; ++g)
+    {
+        if(glevel(g)<lmin || cq[g+1].empty())
+        continue;
+        const double wet = pic_gfm_wet_level(glex(g));
+        const field &phi = gfd(g)->phi;
+        double *v = pvec(g,k);
+        for(int qq : cq[g+1])
+        if(phi.V[qq]<wet)
+        v[qq] = 0.0;
+    }
 }
 
 // the half width of the interface band of grid g (psi of its level; with G 28 the one width of the
@@ -3293,6 +3323,7 @@ void cfd_amr::pr_prec(int kr, int kz)
             }
             for(int l=maxlev; l>0; --l)
             restrict_level(l,cells,none);
+            pr_air_zero(kr,0);
         }
 
         // level 0
@@ -3371,13 +3402,14 @@ void cfd_amr::pr_prec(int kr, int kz)
                     const int lf = glevel(F.pid);
 
                     // a fine row of the level at its edge: the coarse value at its position
-                    if(lf==l)
-                    pvec(F.pid,KT)[F.qf] += F.kf*pr_xs(F,kz);
+                    // (F 41 1: the ghost fluid method across the face as in pr_apply)
+                    if(lf==l && F.fw)
+                    pvec(F.pid,KT)[F.qf] += F.kf*F.gs*pr_xs(F,kz);
 
                     // a face of a finer patch: the coarse row (its coupling across the face is folded
                     // into its diagonal, pr_matrix) and the row of the covered cell (the coupling of
                     // the level, cp) take the flux kc of the fine face between the two of them
-                    if(lf==l+1)
+                    if(lf==l+1 && F.cw)
                     {
                         const double zc = pvec(F.gc,kz)[F.qc], zp = pvec(F.gp,kz)[F.qp];
                         pvec(F.gc,KT)[F.qc] -= F.kc*(zc-zp);
@@ -3444,6 +3476,7 @@ void cfd_amr::pr_prec(int kr, int kz)
         PRS rs_(prc,PR_RESTRICT);
         for(int l=maxlev; l>0; --l)
         restrict_level(l,cells,none);
+        pr_air_zero(KT,0);
     }
     {
         PRS p0_(prc,PR_L0CYCLE);

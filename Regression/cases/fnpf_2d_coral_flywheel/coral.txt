@@ -1,0 +1,10 @@
+# REEF3D::CORAL: the FNPF box (fnpf_2d_6dof_box) in still water, rolled by a flywheel on board (its speed a sine) and by a
+# recorded moment from a table in the axes of the box; surge, heave and pitch through a planar joint.
+# Architect: Hans Bihs
+time dt 0.005 end 100
+output dt 0.01 file box.dat
+body box mass 1.0 cog 6.0 0.025 0.53
+joint plane planar ground box point 6.0 0.025 0.53 axis 0 1 0
+fluid_body box
+flywheel wheel body box axis 0 1 0 J 0.01 speed sine 120 1.0 rpm0 60 ramp 0.5
+force motor body box file moment.txt periodic frame body

@@ -65,7 +65,8 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
     const double starttime = pgc->timer();
     const double dt = p->dt;
     const int K = p->knoz;
-    const double hv4 = p->A546*p->A546*p->A546*p->A546;
+    const double ht = thin_depth(p);
+    const double hv4 = ht*ht*ht*ht;
     double *EVh = (p->A561>0) ? d->EVH : d->EV;
     const bool curv = p->geo_curv==1;
     const size_t N = fN;
@@ -112,7 +113,7 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
     {
         const double h = WL0(i,j);
 
-        if(h>=p->A546)
+        if(h>=ht)
         return uh/h;
 
         return sqrt(2.0)*h/sqrt(h*h*h*h + hv4)*uh;

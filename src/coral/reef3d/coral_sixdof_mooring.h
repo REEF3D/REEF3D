@@ -22,8 +22,9 @@ Architect: Hans Bihs
 // The mooring lines of the 6DOF bodies in ctrl.txt (X 310, X 311, X 312, X 314, X 315) on the elements of REEF3D::CORAL:
 //   X 310 1, 2   the elastic catenary (coral/mooring/coral_catenary.h), on the bed at the height of the anchor
 //   X 310 3      a dynamic line of rope elements (coral/aqua/coral_net.h) in the implicit time integration, with drag,
-//                added mass and the bed at the height of the anchor, in still water; the axial stiffness of the line does
-//                not limit the time step
+//                added mass and the bed at the height of the anchor; the axial stiffness of the line does not limit the time
+//                step. In the water of the solver: its velocity (waves, current) and free surface at the middles of the
+//                segments, sampled once per step, as for the nets (X 320). The lines do not act back on the water
 //   X 310 4      a linear spring with pretension (X 312) that does not push
 // For cases set up with X 310 only; the lines of coral.txt (mooring systems, multi-body farms) do more.
 //
@@ -40,6 +41,7 @@ Architect: Hans Bihs
 
 class lexer;
 class ghostcell;
+class coral_fluid_sampler;
 
 namespace coral
 {
@@ -55,18 +57,20 @@ public:
     // all lines of the case, set up; adds them to v
     static void create(lexer*, ghostcell*, std::vector<coral_sixdof_mooring*> &v);
 
-    void start(lexer*, ghostcell*);
+    void start(lexer*, ghostcell*, coral_fluid_sampler *water = nullptr);   // no water: still water
     void initialize(lexer*, ghostcell*);
     void mooringForces(double&, double&, double&);           // of the line on the body, at the fairlead
-    // checkpoints (P 48, I 45): the state of the line, whether it is broken, the print time
+    // output num with the shape of the line at time t, with the body: xf the fairlead of its pose
+    void output(lexer*, int num, double t, const Eigen::Vector3d &xf);
+    // checkpoints (P 48, I 45): the state of the line, whether it is broken
     void ckpt_state(std::vector<double>&) const;
     void ckpt_restore(const std::vector<double>&, size_t&);
 
 private:
     void solve(lexer*, double dt);
+    void sample(ghostcell*, coral_fluid_sampler&, double t);
     void log(lexer*);
-    void print(lexer*);
-    void shape(lexer*, std::vector<Eigen::Vector3d> &x, std::vector<double> &T) const;
+    void shape(const Eigen::Vector3d &xf, std::vector<Eigen::Vector3d> &x, std::vector<double> &T) const;
 
     const int line;
     int type_ = 0, count_ = -1;
@@ -81,7 +85,7 @@ private:
     std::unique_ptr<coral::hung_system> rope_;
     std::vector<int> nodes_;               // of the rope, from the anchor
     bool broken_ = false, told_ = false;
-    double T_break_ = 0.0, t_break_ = 0.0, printtime_ = 0.0;
+    double T_break_ = 0.0, t_break_ = 0.0;
     std::ofstream out_;
 };
 

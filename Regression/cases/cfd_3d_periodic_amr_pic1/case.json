@@ -1,0 +1,23 @@
+{
+ "base": "cfd_3d_periodic_pic1",
+ "np": 1,
+ "steps": 40,
+ "ctrl_set": {
+  "G 1": "1",
+  "G 15": "0.1 0.3 0.0 0.4 0.05 0.35"
+ },
+ "tags": [
+  "quick",
+  "3d",
+  "pic",
+  "amr",
+  "singlephase",
+  "periodic",
+  "onestep"
+ ],
+ "description": "cfd_3d_periodic_pic1 with a refined box over the whole width.",
+ "covers": [
+  "pic_f_amr::tables, ghosts, place with periodic sides"
+ ],
+ "architect": "Hans Bihs"
+}

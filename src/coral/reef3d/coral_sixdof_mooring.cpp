@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"6DOF_output_dir.h"
 #include"ghostcell.h"
 #include"lagoon_nets.h"
+#include"coral_fluid_sampler.h"
 #include"lexer.h"
 #include"output_folder.h"
 #include"reefckpt.h"
@@ -83,7 +84,7 @@ void coral_sixdof_mooring::initialize(lexer *p, ghostcell*)
             std::vector<Eigen::Vector3d> x;
             std::vector<double> T;
             type_ = 2;
-            shape(p, x, T);
+            shape(xf_, x, T);
             type_ = 3;
             rope_ = std::make_unique<coral::hung_system>(rho, g, "line " + std::to_string(line));
             coral::net_system &s = rope_->net();
@@ -123,10 +124,7 @@ void coral_sixdof_mooring::initialize(lexer *p, ghostcell*)
             out_<<"time \t T \t T_anchor"<<std::endl;
     }
     if(p->I45 != 1)
-    {
         log(p);
-        print(p);
-    }
 }
 
 void coral_sixdof_mooring::solve(lexer *p, double dt)
@@ -179,7 +177,21 @@ void coral_sixdof_mooring::solve(lexer *p, double dt)
     Ta_ = std::hypot(HA, VA);
 }
 
-void coral_sixdof_mooring::start(lexer *p, ghostcell*)
+// the water along the dynamic line at time t: the velocities of the solver at the start of the step, for its end (a lag of
+// one step instead of an extrapolation)
+void coral_sixdof_mooring::sample(ghostcell *pgc, coral_fluid_sampler &w, double t)
+{
+    const Eigen::Vector3d o(0.0, 0.0, zs_);
+    std::vector<Eigen::Vector3d> x;
+    rope_->fluid().collect(rope_->mbs(), x, t);
+    for(Eigen::Vector3d &q : x) q += o;
+    coral_fluid_sample f;
+    coral_sample_fluid(w, pgc, x, f);
+    for(double &e : f.eta) e -= zs_;
+    rope_->fluid().add_sample(t, f.u, f.eta, f.in);
+}
+
+void coral_sixdof_mooring::start(lexer *p, ghostcell *pgc, coral_fluid_sampler *water)
 {
     if(p->count != count_)
     {
@@ -187,9 +199,12 @@ void coral_sixdof_mooring::start(lexer *p, ghostcell*)
         if(count_ >= 0)
             log(p);
         if(rope_)
+        {
             rope_->accept();
+            if(water != nullptr && p->count > 0)
+                sample(pgc, *water, rope_->time() + p->dt);
+        }
         count_ = p->count;
-        print(p);
     }
     xf_ = Eigen::Vector3d(p->X311_xe[line], p->X311_ye[line], p->X311_ze[line]);
     solve(p, p->dt);
@@ -215,13 +230,13 @@ void coral_sixdof_mooring::log(lexer *p)
         out_<<p->simtime<<" \t "<<(broken_ ? 0.0 : T_)<<" \t "<<(broken_ ? 0.0 : Ta_)<<std::endl;
 }
 
-void coral_sixdof_mooring::shape(lexer*, std::vector<Eigen::Vector3d> &x, std::vector<double> &T) const
+void coral_sixdof_mooring::shape(const Eigen::Vector3d &xf, std::vector<Eigen::Vector3d> &x, std::vector<double> &T) const
 {
     x.clear();
     T.clear();
     if(type_ == 4)
     {
-        x = {xa_, xf_};
+        x = {xa_, xf};
         T = {T_, T_};
     }
     else if(type_ == 3)
@@ -233,6 +248,7 @@ void coral_sixdof_mooring::shape(lexer*, std::vector<Eigen::Vector3d> &x, std::v
             const int a = std::max(i - 1, 0), b = std::min(i, n_ - 1);
             T.push_back(0.5*(rope_->net().bar_tension(rope_->mbs(), a) + rope_->net().bar_tension(rope_->mbs(), b)));
         }
+        x.back() = xf;
     }
     else
     {
@@ -240,29 +256,33 @@ void coral_sixdof_mooring::shape(lexer*, std::vector<Eigen::Vector3d> &x, std::v
         c.L = L_;
         c.w = w_;
         c.EA = EA_;
-        const Eigen::Vector3d d = xf_ - xa_;
+        const Eigen::Vector3d d = xf - xa_;
         const double r = std::max(std::hypot(d(0), d(1)), 1.0e-9);
+        double H = HF_, V = VF_;
+        if(xf != xf_ && !coral::catenary_solve(c, r, d(2), H, V))
+        {
+            H = HF_;
+            V = VF_;
+        }
         for(int i=0; i<=n_; ++i)
         {
             double a = 0.0, z = 0.0;
             const double s = L_*i/n_;
-            coral::catenary_profile(c, HF_, VF_, s, a, z);
+            coral::catenary_profile(c, H, V, s, a, z);
             x.push_back(xa_ + Eigen::Vector3d(a*d(0)/r, a*d(1)/r, z));
-            T.push_back(std::hypot(HF_, std::max(VF_ - w_*(L_ - s), 0.0)));
+            T.push_back(std::hypot(H, std::max(V - w_*(L_ - s), 0.0)));
         }
     }
 }
 
-void coral_sixdof_mooring::print(lexer *p)
+void coral_sixdof_mooring::output(lexer *p, int num, double t, const Eigen::Vector3d &xf)
 {
-    if(p->mpirank != 0 || !((p->count%p->P20 == 0 && p->P30 < 0.0) || (p->simtime > printtime_ && p->P30 > 0.0) || p->count == 0))
+    if(p->mpirank != 0)
         return;
-    printtime_ += p->P30;
-    const int num = std::max(0, p->P15 == 2 ? p->count : p->printcount_sixdof);
 
     std::vector<Eigen::Vector3d> x;
     std::vector<double> T;
-    shape(p, x, T);
+    shape(xf, x, T);
     const int n = (int)x.size();
 
     lagoon_line_points k;
@@ -273,7 +293,7 @@ void coral_sixdof_mooring::print(lexer *p)
         if(i > 0) k.bars.insert(k.bars.end(), {i - 1, i});
     }
     // P 18 1: the store instead of the .vtk file
-    if(lagoon_moorings::output(p, line, num, std::move(k)) && p->P18 == 1)
+    if(lagoon_moorings::output(p, line, num, t, std::move(k)) && p->P18 == 1)
         return;
 
     char name[200], sname[32];
@@ -295,7 +315,7 @@ void coral_sixdof_mooring::print(lexer *p)
 void coral_sixdof_mooring::ckpt_state(std::vector<double> &v) const
 {
     for(const Eigen::Vector3d *a : {&xf_, &Fa_, &Ff_}) v.insert(v.end(), a->data(), a->data() + 3);
-    v.insert(v.end(), {T_, Ta_, HF_, VF_, broken_ ? 1.0 : 0.0, printtime_, (double)count_});
+    v.insert(v.end(), {T_, Ta_, HF_, VF_, broken_ ? 1.0 : 0.0, 0.0, (double)count_});      // 0.0: was the print time
     if(rope_)
     {
         // the step before the checkpoint stands
@@ -314,7 +334,7 @@ void coral_sixdof_mooring::ckpt_restore(const std::vector<double> &v, size_t &k)
     HF_ = v[k++];
     VF_ = v[k++];
     broken_ = v[k++] > 0.5;
-    printtime_ = v[k++];
+    ++k;
     count_ = (int)v[k++];
     if(rope_)
         rope_->load_state(v, k);

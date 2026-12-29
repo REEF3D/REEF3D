@@ -1,0 +1,24 @@
+{
+ "steps": 60,
+ "description": "subgrid bathymetry (A 237 1) on a curvilinear grid (G 50 2): a dam break over rough ground in a closed basin, distorted cells of 12 m on a raster of 4 m.",
+ "tags": [
+  "quick",
+  "curvilinear",
+  "wetdry",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "sflow_subgrid: tables of curvilinear cells and faces",
+  "sflow_momentum_SI::sub_velocity_curv, friction_sub, si_assemble, cell_update_sub on a curvilinear grid"
+ ],
+ "files": [
+  "curvgrid.dat",
+  "subgrid-topo.asc"
+ ],
+ "solver": "sflow",
+ "np": 1,
+ "architect": "Hans Bihs"
+}

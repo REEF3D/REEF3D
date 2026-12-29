@@ -1,0 +1,24 @@
+{
+ "base": "seastate_sflow_periodic_mpi2",
+ "np": 1,
+ "control_set": {
+  "M 10": "1",
+  "M 30": "1 1 1"
+ },
+ "ctrl_set": {
+  "M 10": "1"
+ },
+ "description": "seastate_sflow_periodic_mpi2 on one rank: SFLOW and the waves are their own neighbour at the periodic sides (read_grid, seastate_exchange::inside), as NHFLOW. Before, the sides were walls for SFLOW on one rank. A reference of its own: the sweeps of the waves run in another order than on two ranks, the values agree to about 1e-2.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "seastate",
+  "periodic"
+ ],
+ "covers": [
+  "periodic sides in SFLOW on one rank",
+  "seastate_exchange::inside"
+ ],
+ "architect": "Hans Bihs"
+}

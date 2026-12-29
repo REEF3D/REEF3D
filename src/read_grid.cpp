@@ -78,10 +78,10 @@ static void periodic_slice(lexer *p)
     side(p->nb2,p->gcslpara2_count,p->gcslpara2,p->gcslparaco2_count,p->gcslparaco2,p->knoy-1);
 }
 
-// NHFLOW with a periodic side in y (DIVEMesh C 22) and one rank in that direction: the rank becomes its own
+// NHFLOW and SFLOW with a periodic side in y (DIVEMesh C 22) and one rank in that direction: the rank becomes its own
 // neighbour. The halo exchange, the flags and the pressure solver then treat the side as the partition boundary that
 // it is with several ranks in y, for every field: the ghost cells come from the opposite end and no wall condition
-// is set. Before, the side was a slip wall in NHFLOW (the periodic copy of the serial case covers the CFD fields only).
+// is set. Before, the side was a slip wall in NHFLOW and SFLOW (the periodic copy of the serial case covers the CFD fields only).
 static void periodic_self(lexer *p)
 {
     if(p->periodic2==2 && p->j_dir==1)
@@ -176,7 +176,7 @@ static void periodic_self(lexer *p)
     p->gcparaco_sum=p->gcparaco1_count+p->gcparaco2_count+p->gcparaco3_count+p->gcparaco4_count+p->gcparaco5_count+p->gcparaco6_count;
 
     if(p->mpirank==0)
-    cout<<"NHFLOW: periodic in y, one rank in y"<<endl;
+    cout<<(p->A10==2 ? "SFLOW" : "NHFLOW")<<": periodic in y, one rank in y"<<endl;
 }
 
 void lexer::read_grid()
@@ -760,8 +760,8 @@ void lexer::read_grid()
     gf.fail(this,"section SLPC inconsistent");
     }
     
-    // NHFLOW, a periodic side on one rank: the rank is its own neighbour
-    if(A10==5)
+    // NHFLOW, SFLOW (one grid), a periodic side on one rank: the rank is its own neighbour
+    if(A10==5 || (A10==2 && G1==0))
     periodic_self(this);
 
     // --------------------------------------------------------------------------------------------

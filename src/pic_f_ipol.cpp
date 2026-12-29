@@ -136,13 +136,9 @@ int pic_f::stencil(lexer *p, int type, double xp, double yp, double zp, int *ii,
     return n;
 }
 
-double pic_f::ipol(lexer *p, field &f, int type, double xp, double yp, double zp) const
+// the values and weights of pic_f::stencil, straight from the array
+double pic_f::ipol_at(lexer *p, field &f, int i0, int j0, int k0, double tx, double ty, double tz)
 {
-    // the values and weights of pic_f::stencil, straight from the array
-    int i0,j0,k0;
-    double tx,ty,tz;
-    corner(p,type,xp,yp,zp,i0,j0,k0,tx,ty,tz);
-
     const int sx = p->jmax*p->kmax, sy = p->kmax;
     const double *V = f.V + cell_index(p,i0,j0,k0);
     const double wx[2] = {1.0-tx, tx};
@@ -165,6 +161,37 @@ double pic_f::ipol(lexer *p, field &f, int type, double xp, double yp, double zp
     }
 
     return val;
+}
+
+double pic_f::ipol(lexer *p, field &f, int type, double xp, double yp, double zp) const
+{
+    int i0,j0,k0;
+    double tx,ty,tz;
+    corner(p,type,xp,yp,zp,i0,j0,k0,tx,ty,tz);
+
+    return ipol_at(p,f,i0,j0,k0,tx,ty,tz);
+}
+
+// ipol of the three components of a velocity: they share the places among the cell centres
+void pic_f::ipol3(lexer *p, field &fu, field &fv, field &fw, double xp, double yp, double zp, double &up, double &vp, double &wp) const
+{
+    int ic,jc=0,kc,in,jn=0,kn;
+    double sx,sy=0.0,sz,tx,ty=0.0,tz;
+
+    bracket(p->XP, marge, -fmarg, p->knox+fmarg-1, xp, ic, sx);
+    bracket(p->XN, 1+marge, -fmarg, p->knox+fmarg-2, xp, in, tx);
+    bracket(p->ZP, marge, -fmarg, p->knoz+fmarg-1, zp, kc, sz);
+    bracket(p->ZN, 1+marge, -fmarg, p->knoz+fmarg-2, zp, kn, tz);
+
+    if(p->j_dir==1)
+    {
+    bracket(p->YP, marge, -fmarg, p->knoy+fmarg-1, yp, jc, sy);
+    bracket(p->YN, 1+marge, -fmarg, p->knoy+fmarg-2, yp, jn, ty);
+    }
+
+    up = ipol_at(p,fu,in,jc,kc,tx,sy,sz);
+    vp = p->j_dir==1 ? ipol_at(p,fv,ic,jn,kc,sx,ty,sz) : 0.0;
+    wp = ipol_at(p,fw,ic,jc,kn,sx,sy,tz);
 }
 
 // the trilinear weights as pic_f::stencil and their gradient (gw: 3 per node); for the affine

@@ -54,6 +54,7 @@ Author: Hans Bihs
 #include"sediment.h"
 #include"hydro_sflow.h"
 #include"hydro_sflow_sewer.h"
+#include"hydro_sflow_ground.h"
 #include"sflow_subgrid.h"
 #include"sflow_structures.h"
 #include"sflow_transport.h"
@@ -177,6 +178,10 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
                 b->hydro->sewer->ckpt_state(pgc,sv);
                 ck.blob("hydro_sewer",sv);
             }
+
+            // ... the groundwater (R 130 1)
+            if(b->hydro->ground!=nullptr)
+            ck.blob("hydro_ground",b->hydro->ground->state());
         }
 
         // REEF3D::HYDRO coupled (R 100 2): the catchment model and the coupling (gathered on rank 0)
@@ -304,6 +309,12 @@ reefrun_ckpt& sflow_f::ckpt(lexer *p, fdm2D *b, ghostcell *pgc)
             if(b->hydro->sewer!=nullptr && (!ck.has("hydro_sewer") || !b->hydro->sewer->ckpt_restore(ck.get_blob("hydro_sewer"))))
             {
                 msg = "the checkpoint has no sewer network that fits this run (R 120, hydro_sewer.inp, hydro_sewer_inlets.dat)";
+                return false;
+            }
+
+            if(b->hydro->ground!=nullptr && (!ck.has("hydro_ground") || !b->hydro->ground->restore(ck.get_blob("hydro_ground"))))
+            {
+                msg = "the checkpoint has no groundwater that fits this run (R 130, groundwater.dat)";
                 return false;
             }
         }

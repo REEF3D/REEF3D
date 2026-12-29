@@ -163,16 +163,33 @@ Architect: Hans Bihs
 //        mass, damping, memory and restoring in her axes with the terms of the turning axes (Munk's yaw moment too: no 'munk' in
 //        hull_calm), waves by their direction relative to her and at her place; without it, a line on the screen once she has
 //        turned by 10 deg; coral/hydro/coral_hydro_load.h)
-//   resistance <name> panel <mesh.gdf | mesh.dat | mesh.stl | wigley <L> <B> <T> <nx> <nz> [a2 <a>] | box ...> [scale <s>] [rotz <deg>]
-//          [at <x y z>] (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both>] [lambda_max <l>]
+//   resistance <name> panel <mesh.gdf | mesh.dat | mesh.stl | wigley <L> <B> <T> <nx> <nz> [a2 <a>] [freeboard <h> <n>] | box ...> [scale <s>] [rotz <deg>]
+//          [at <x y z>] (froude <Fr> ... | speeds <U> ...) [length <L>] [method <michell|dawson|both|nonlinear|all>] [lambda_max <l>]
 //          [fs_up <a>] [fs_down <b>] [fs_width <w>] [fs_per_wave <n>] [fs_dx_max <d>] [fs_growth <q>]
-//          [depth <h>] [tank <W>] [free_surface <prefix>] [save <file>] [vtk <file>]
+//          [nonlinear <n> [nl_raise <x>] [nl_relax <x>] [nl_tol <x>]] [nl_iterations <40>] [nl_tolerance <0.002>] [nl_relax <1>] [fs_raise <a>]
+//          [depth <h>] [tank <W> | tank_width <W>] [mass <m>] [cog <x y z>] [running_trim [iterations <n>] [tolerance <t>]]
+//          [free_surface <prefix>] [save <file>] [vtk <file>]
 //        the steady wave resistance in calm water of a hull advancing along +x (bow at the largest x), deep water or over a flat
-//        bed (depth <h>), between the walls of a tank (tank <W>: y = +-W/2, method dawson), fixed sinkage and trim, computed while the input is read and written to save (<name>_resistance.dat): Michell's
+//        bed (depth <h>), between the walls of a tank (tank <W>: y = +-W/2, method dawson or nonlinear; tank_width the same for the
+//        nonlinear one), fixed sinkage and trim or the running ones, computed while the input is read and written to save (<name>_resistance.dat): Michell's
 //        thin-ship integral and Dawson's double-body linearised Rankine panel method (coral/panel/coral_panel_resistance.h).
 //        The mesh is the wetted hull below z = 0, symmetric about y = 0; length: the reference length of Fr (default the
 //        waterline length). fs_*: Dawson's free-surface grid (in L: 0.75 ahead, 1.5 behind, 0.6 wide; 24 panels per
 //        transverse wave, at most 0.025 L, lateral growth 1.02); free_surface writes the elevation per speed.
+//        nonlinear <n> (method dawson, both or all): from Dawson's solution on by Raven's iteration on the wave surface, on the same grid, at
+//        most n steps; nl_raise: height of the sources over the surface in panels (1.5), nl_relax: share of each step (1), nl_tol: change of
+//        the elevation over 2 pi U^2/g at which it stops (1e-4).
+//        method nonlinear (all: the three of them): both conditions of the water surface on the surface itself, the hull wet up to the wave along
+//        her side, by iteration (coral/panel/coral_panel_nonlinear.h); the mesh then reaches above the water (freeboard, higher than
+//        the bow wave), and a transom stern has its transom in the mesh, plane and across: the water leaves its lower edge if that is less than
+//        0.3 U^2/(2 g) above the still water, dry behind (the counter ahead of it needs panels narrow enough across to give the waterline
+//        there); running_trim: she sinks and trims with the iteration; nl_iterations, nl_tolerance:
+//        the residual of the kinematic condition over U; nl_relax: share of each change of the surface (halved by itself, twice at most, if it
+//        diverges); fs_raise: height of the source panels above the water, in their length (0.8; 0.45 if more than 8 waves
+//        lie along the grid behind the bow). depth, tank_width with this method: a flat bed h below the still water, vertical walls
+//        at y = +-W/2, she in their middle (fs_width is then W/2; without it, over a bed, walls at fs_width, by default 2.5; squat with running_trim;
+//        a slow ship, Fr below about 0.13: fs_per_wave 3 or 4, too coarse for her small waves, which then stay out, the squat does not need them). In save after the columns of the others;
+//        free_surface then writes <prefix>_nl_<i>.dat and the wave along the side, <prefix>_side_<i>.dat.
 //        Nothing else needed in the file ('time dt 1 end 0' skips the time integration).
 //   seakeeping <name> panel <mesh | wigley ... | box ...> [scale] [rotz] [at] (froude <Fr> ... | speeds <U> ...) [length <L>]
 //          (wavelengths <lambda_min/L> <lambda_max/L> <n> | frequencies <w0_min> <w0_max> <n> | encounter <we_min> <we_max> <n>)
@@ -285,6 +302,14 @@ Architect: Hans Bihs
 //   jforce <name> joint <joint> file <t F table> [scale <s>] [ramp <t>] [periodic] [rotational]
 //        (prescribed force along the joint axis, or torque about it, interpolated in the table, 0 outside
 //        it unless periodic; system identification with a multisine or chirp force, coral/pto/coral_joint_force.h)
+//   flywheel <name> body <b> axis <ex ey ez> J <J> (speed | torque) (sine <amplitude> <period> [phase <deg>] | file <t y table>)
+//        [scale <s>] [periodic] [rpm0 <n>] [ramp <t>]
+//        (a balanced wheel on board, its axis in the axes of the body (1 0 0: roll), inertia J about it [kg m^2]; mass and
+//        inertia of the body include the wheel at rest on board. speed: relative to the body, in rpm (table: C1 curve, held at its
+//        end values), plus rpm0; ramp: cosine ramp of the sine or table. torque: of the motor on the wheel [N m] (table: linear,
+//        zero outside), rpm0 the speed at t = 0. The body gets the reaction -J W' e and the gyroscopic moment -w x J W e: roll
+//        exciters of model tests, gyroscopic stabilisers, coral/pto/coral_flywheel.h.
+//        Channels <name>_rpm, _T (motor torque), _P (its power), _Mx _My _Mz (moment on the body, axes of the body))
 //   spring <name> a <body> <x y z> b <body> <x y z> (k <k> [T0 <T>] [tension_only] | EA_curve <file>) [c <c>] [L0 <L>]
 //        [break_time <t>] [break_tension <T>]
 //                                                 (EA_curve: a rope or hawser by its table of strain and tension, as the mooring
@@ -383,10 +408,12 @@ Architect: Hans Bihs
 //   linear6 <name> body <b> point <x y z> [k <k1..k6>] [c <c1..c6>]       (diagonal stiffness, damping)
 //        [K <36 values>] [C <36 values>]           (full 6x6 matrices, row by row, e.g. coupled springs)
 //   force <name> body <b> [point <x y z>] [F <fx fy fz>] [M <mx my mz>] [ramp <t>] [until <t>]
-//        [file <t Fx Fy Fz Mx My Mz table> [scale <s>]]
+//        [file <t Fx Fy Fz Mx My Mz table> [scale <s>] [periodic]] [frame <global|body>]
 //        (constant load; until: released at that time, e.g. a free decay from the equilibrium under the load with static;
 //        file: plus a force and moment in time (global, at the point moving with the body, linear in time, zero outside
-//        the table), e.g. another code's wave excitation replayed on the body)
+//        the table), e.g. another code's wave excitation replayed on the body; periodic: the table repeats; frame body:
+//        F, M and the table in the axes of the body (those of its inertia) and turning with it: loads made on board, e.g. the
+//        measured moment of an exciter in a ship model; for a flywheel see 'flywheel')
 //   roll_damping <name> body <b> (linear <B1> quadratic <B2> | ikeda ...) [strips <n>] [span <x0> <x1>]
 //        [mode shapes <mode_shapes.dat> <q> [nodes <prefix>] | mode bending ... modal <name>]
 //        (viscous roll damping M = -(B1 p + B2 |p| p) about the body's x axis, p the roll velocity [N m s, N m s^2];
@@ -487,6 +514,13 @@ Architect: Hans Bihs
 //        [no_static] [break_time <t>] [break_tension <T>] [break_end <a|b>] [EI <EI>] [EI_stick <EI> M_slip <M> [M_slip_T <c>]] [MBR <R>] [clamp_a [<dx dy dz>]] [clamp_b [...]]
 //        [bend_stiffener_a <length> <D_root> <D_tip> <E>] [bend_stiffener_b ...] [bend_stiffener_p<i> ...]
 //        [EA_curve <file>] [current_profile <file>] [outputs <flags of p t c m v s>] [pretension <T> [pretension_end <a|b>]]
+//        [contents <rho> d_i <D_i> [flow <kg/s>] [slugs <rho> <length> <period> [from <t>] [count <n>]]]
+//        (contents: a pipe of the inner diameter d_i filled with a fluid of the density rho, its mass comes on top of 'mass' (the empty
+//        pipe); flow: it runs from end a to end b (< 0: from b to a) with this mass flow, the same in every section: the force of the flow in
+//        bends, its Coriolis force where the pipe turns; ends on bodies, on the ground and at other lines with a flow take it up, at a free
+//        end it leaves as a jet (coral_mooring_flow.cpp); the tensions are effective ones; slugs: pieces of another density and this length in
+//        the pipe enter with the flow every period, from a time on (default the start), count of them (default without end); dynamic lines;
+//        contents, d_i and flow also in line_type)
 //        (pretension: the unstretched length L is solved so that the line carries the tension T at its end
 //        (pretension_end; default the end on a body, b if both ends or neither are on one) in the static
 //        equilibrium at the start positions of its ends, in the water at rest; L is then optional, the start value
@@ -552,9 +586,10 @@ Architect: Hans Bihs
 //        cross-flow velocity and acceleration are taken (default five local shedding periods; MoorDyn: 500 dtM);
 //        in-line VIV is left out (as MoorDyn), the static start and settling have none;
 //        viv coupled: the vibration across and along the flow instead (recommended for cables and risers; with its own
-//        coefficients Cl 1.15, cF 0.19, dF 0.07, Cl_il 0.6 for Cdn 1.2, from forced-vibration tests of rigid cylinders;
+//        coefficients Cl 1.15, cF 0.171, dF 0.063, Cl_il 0.6 for Cdn 1.2, from forced-vibration tests of rigid cylinders;
 //        coral_mooring_viv.cpp): the lift grows with the amplitude, a force along the flow at twice the shedding, the
-//        Strouhal number from the local Reynolds number, the drag of the vibrating line; about ten segments per half
+//        Strouhal number from the local Reynolds number, the drag and the added mass of the vibrating line; cF 0.19 dF 0.07:
+//        a line that can hardly move along the flow; about ten segments per half
 //        wave of the highest mode across the flow (twice as high along it);
 //        channels <name>_Fa_x .. _Fb_z (forces on the bodies), _Tmax, _Ta, _Tb (end segment tensions, negative
 //        for a segment that pushes with BA_slack); the quasi-static line has a seabed portion
@@ -562,6 +597,17 @@ Architect: Hans Bihs
 //        dynamic line takes the free surface and kinematics of the waves of coral.txt, of the resolved fluid
 //        with fluid_kinematics, or else still water at z = 0 of CORAL's frame: with REEF3D set
 //        fluid_coupling origin 0 0 <F 60> or fluid_kinematics, CORAL warns otherwise)
+//   line_contact <name> lines <l1> [<l2> ...] [against <l3> ...] [k <k>] [c <c>] [mu <mu>] [v_eps <0.01>] [wake [lift <c>]] [no_contact]
+//        (dynamic lines that touch each other (clashing risers, crossing mooring lines, a cable over a line): every two of the lines, or each of
+//        the first with each of those after 'against'; names or patterns with * and ?, a name stands for all sections of the line; a line does not
+//        touch itself. k: stiffness of the contact [N/m] (default: two nodes that meet at 2 m/s press the lines into each other by 5 % of the sum of their
+//        radii, softer if the time step of the lines does not bear it; a given one may make the time step smaller), c: damping [N s/m] (default a tenth of the critical one), mu: friction, v_eps: its speed [m/s]. The impulse of a hit hardly
+//        depends on k, its largest force does: for the force on a coating give the stiffness of both walls in series.
+//        wake: the lines stand in the wake of each other in the current (Huse 1993: less current and drag for the line downstream, which is why
+//        risers clash), also in the static start; lift: the pull into the middle of the wake (Rawlins' hypothesis; from tests, default 0);
+//        no_contact: the wake alone; a pretension is that of the line on its own, without contact and wakes; coral_mooring_contact.cpp.
+//        Channels <name>_gap (smallest gap [m], < 0: contact), _F (total force between the lines [N]), _hits (hits so far), _speed (the speed
+//        of the last hit [m/s]), _sa, _sb (arc length from end a of the two lines where they are nearest))
 //   pile_flow <x> <y> <D>
 //        (a vertical pile, a monopile, beside the dynamic mooring lines: the waves and the current of coral.txt go around it
 //        as potential flow, up to twice as fast at its sides, hydro/coral_pile_flow.h; not with a resolved fluid that has the
@@ -811,6 +857,7 @@ Architect: Hans Bihs
 //        channels <name>_Fx .. _Mz (global, about the body's cog), _drive, _side (forward, to port), _CL, _CD (across and
 //        along the apparent wind), _U, _beta (apparent wind, deg from ahead, positive from port), _alpha (chord to the
 //        apparent wind; rotor: spin ratio at mid-span), _angle or _rpm, rotor: _P (shaft power))
+//   dp, thruster, dp_capability: dynamic positioning, see coral/io/coral_input_dp.h
 //   heli_rotor, oleo, deck_pilot, air_wake: a helicopter that lands on a deck that moves, see coral/io/coral_input_heli.h
 //   propeller, propeller_open_water, acoustics, acoustic_observer: a ship's propeller and its sound, see coral/io/coral_input_prop.h
 //   section_waves, plan_waves: linear waves at the section of a floating breakwater and in the plan of a harbour, see

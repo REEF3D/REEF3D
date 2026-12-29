@@ -200,6 +200,8 @@ void control::ini_default()
     A414=0;      // int ice: overwash, 1: water washing over the floe tops (weir flow over the edges, weight, inertia and inflow momentum on the floe)
     A416=1.0;    // double ice: cap of the lid pressure in units of the full-submergence buoyancy rho_w*g*(h + h_over); 0: no cap
     A417=0.5;    // double ice: form drag coefficient C_e of the submerged floe edges (0: off); resists the mean drift, without it floes accelerate
+    A418_Hs=0.0; // double FNPF, linear runs (A 314 1) with a coast band (A 341, A 342): Hs [m] of the sea for which the shore reflects a part of the waves, by the bed slope (Battjes); 0: the shore absorbs them
+    A418_Tp=0.0; // double ... Tp [s] of the sea
     A415=0.4;    // double ice overwash: weir coefficient C_w of q = C_w*sqrt(2g)*dh^1.5 per edge length
     A413=1.5e-3; // double ice: air-ice drag coefficient of the floes' top surface (wind A 371), tau = rho_a*A413*|U10-u|*(U10-u); 0: no wind drag
 
@@ -289,8 +291,8 @@ void control::ini_default()
     A609=2;      // int NHFLOW tracers: horizontal advection, 1 first-order upwind, 2 TVD van Leer, 3 TVD monotonised central
     A611=0;      // int NHFLOW tracers: number of A 611 z S points, the initial salinity a function of z (linear between the points sorted by z, constant beyond; over A 601/602)
     A612=0;      // int NHFLOW tracers: number of A 612 z T points, the initial temperature a function of z
-    A623=0;      // int NHFLOW density: mixing damped by the stratification (needs A 620), 0 off, 1 on: A 547 with the stability functions of A 625, k-epsilon with the buoyancy term
-    A624=0.0;    // double NHFLOW density, k-epsilon with A 623: c3e of the buoyancy term in the epsilon equation for stable stratification (G_b < 0); unstable: 1
+    A623=0;      // int NHFLOW density: mixing damped by the stratification (needs A 620), 0 off, 1 on: A 547 with the stability functions of A 625, k-epsilon and k-omega with the buoyancy term
+    A624=0.0;    // double NHFLOW density, k-epsilon with A 623: c3e of the buoyancy term in the epsilon equation for stable stratification (G_b < 0); unstable: 1; k-omega: the c3w of the same steady-state flux Richardson number
     A625_am=10.0;  // double NHFLOW density, A 547 with A 623: A 625 a_m p_m a_h p_h, nu = nu_n (1 + a_m Ri)^p_m (Munk and Anderson 1948)
     A625_pm=-0.5;  // double
     A625_ah=3.33;  // double K = nu_n/sigma_t (1 + a_h Ri)^p_h
@@ -298,7 +300,7 @@ void control::ini_default()
     A626_kmin=1.0e-7;  // double NHFLOW density, k-epsilon with A 623: A 626 k_min c_lim, the floor of k (m2/s2)
     A626_clim=0.53;    // double the length limit l <= c_lim sqrt(2k)/N (Galperin et al. 1988)
     A549=0;      // int NHFLOW semi-implicit (A 510 11/12/13): A 549 m C, momentum advection, 0 flux form in the SSP-RK predictor, 1 semi-Lagrangian (one stage)
-    A549_c=2.0;  // double the Courant number of the time step with A 549 1 (0 < C <= 2.5; at most 1 with a turbulence model)
+    A549_c=2.0;  // double the Courant number of the time step with A 549 1 (0 < C <= 2.5)
     A627_c=0.0;  // double NHFLOW semi-implicit, turbulence model (A 560 > 0): A 627 c h, eddy viscosity >= c times the parabolic profile of A 547 (thin water), 0 off
     A627_h=0.0;  // double in the columns with depth <= h, tapered to 0 at 2h; h <= 0: all columns
     A613=0;      // int NHFLOW tracers: vertical advection, 1 implicit upwind, 2 implicit upwind with the explicit TVD correction (Lax-Wendroff, A 609 limiter); 0: 2 with A 620, else 1
@@ -317,7 +319,7 @@ void control::ini_default()
     A610=4;      // int NHFLOW tracers: largest number of substeps of a time step (cells beyond it: first-order outflow of the mixed content)
     A615=0.0;    // double NHFLOW tracers (A 600 2): heat exchange with the atmosphere from weather.dat (weather_series.h), A 615 k_e: extinction of the sun light in the water (1/m); 0 off
     A548=0;      // int NHFLOW semi-implicit: still water depth of a face between two wet cells, 0 the mean of the two cells, 1 the smaller one (the higher bed, Stelling and Duinmeijer 2003), 2 the smaller one only where one of the cells holds less than 10 A 544 (shoreline films: no flip-flop over bed steps, the conveyance of the channels kept)
-    A546=0.05;   // double NHFLOW semi-implicit: depth below which the cell velocities of the momentum predictor are desingularised
+    A546=0.05;   // double NHFLOW semi-implicit: depth below which the cell velocities of the momentum predictor are desingularised; the default with generated waves (B 92): a tenth of their height at most
     
     A501=0.15;   // double breaking eddy viscosity (A 550 3): end of breaking, deta/dt > A 501 sqrt(g h) (Kennedy et al. 2000: 0.08-0.15)
     A502=0.5;    // double breaking eddy viscosity (A 550 3): spread over a band of A 502 h around the breaking columns (the crest behind the front); A 550 4: A 502 L_k, L_k = tanh(k h)/k
@@ -857,7 +859,7 @@ void control::ini_default()
     F77=1;             // int PIC velocity transfer (F 81 1, 2): 0 FLIP/PIC (F 82), 1 APIC, 2 FLIP/PIC (F 82) with the affine velocities of APIC
     F78=30;            // int PIC redistribution of the particles every F78 steps at CFL 0.25 (adaptive time step: every F78 0.25/N47 steps, the same interval in time; 0: off)
     F86=1;             // int PIC particles kept in the water of the relaxation zones every F86 steps (0: off); elsewhere the volume correction (pic_f_volume.cpp) keeps their density, their number does not change
-    F87=-1.0;          // double PIC output interval in seconds; <= 0: with the CFD output (P 30, P 20)
+    F87=-1.0;          // double PIC output interval in seconds; <= 0: with the CFD output (P 30, P 20, the time windows P 35)
     F79=0.1;           // double PIC redistribution step (particle spacings per unit of the neighbour push)
     F85=0;             // int convection scheme VOF
     F88=10;             // int interface normal for VOF PLIC: 10 centred columns (2D) as default, 3D runs take 13 (driver::logic_cfd)
@@ -925,7 +927,7 @@ void control::ini_default()
     G7=0;       // int SFLOW, NHFLOW and CFD mesh refinement: 0 one time step for all levels, 1 subcycling (every level two steps per step of the next coarser one)
     G8=1;      // int CFD mesh refinement, the free surface at a patch edge: not a key, set by logic_cfd (driver_logic_cfd.cpp)
     G10=0;      // int SFLOW, FNPF and NHFLOW mesh refinement: number of static refinement boxes
-    G60=0;      // int SFLOW mesh refinement: 1 the bed from the fine bed file amr-bed.dat: level-0 cells inside a tile take the mean of its samples, the refined levels the samples (sflow_amr_bed.cpp; without G 1 the grid takes the means); DIVEMesh G 70 r writes the file from geo.dat; 2 the samples from the geometry of the grid file (solids and topography, S and T keys: the highest crossing of the vertical ray at the cell centres of the finest level, over the geodat bed of amr-bed.dat or bilinear between the level-0 cells), whole domain, uniform grids
+    G60=0;      // int SFLOW mesh refinement: 1 the bed from the fine bed file amr-bed.dat: level-0 cells inside a tile take the mean of its samples, the refined levels the samples (sflow_amr_bed.cpp; without G 1 the grid takes the means; with S 10 1 the initial erodible bed); DIVEMesh G 70 r writes the file from geo.dat; 2 the samples from the geometry of the grid file (solids and topography, S and T keys: the highest crossing of the vertical ray at the cell centres of the finest level, over the geodat bed of amr-bed.dat or bilinear between the level-0 cells), whole domain, uniform grids
     G61=0.0;    // double SFLOW mesh refinement with the fine bed (G 60 1, 2): flag the cells whose fine bed crosses the water surface by more than this (m): a wet cell with samples above its surface (a dike, an island narrower than the cell), a dry cell with samples below the surface of a wet neighbour (a channel); the shoreline of the fine bed, refined from the start (sflow_amr::tag); 0 off
     G15=0;      // int CFD mesh refinement: number of static refinement boxes xs xe ys ye zs ze
     G16=0;      // int CFD mesh refinement: number of static refinement boxes refined up to level l: l xs xe ys ye zs ze (G 15: up to the finest level G 1)
@@ -1322,6 +1324,7 @@ void control::ini_default()
     R108=0;             // int HYDRO catchment model: start from hydro_state.dat (hot start)
     R110=0;             // int HYDRO catchment model: reservoirs from hydro_reservoir.dat
     R120=0;             // int HYDRO sewer network coupled with SFLOW: hydro_sewer.inp, hydro_sewer_inlets.dat
+    R130=0;             // int HYDRO groundwater below SFLOW: groundwater.dat
     R109=0.0;           // double HYDRO coupled (R 100 2, R 108 1): SFLOW time of the river start state [s], 0 none
     Q10=0;              // int particle sediment model (S 10>0): 0 Eulerian bedload/exner, 1 CPM explicit Euler, 2 CPM RK2
     Q11=1;              // int particle movement model: 1 plain (empirical threshold), 2 MP-PIC
@@ -1373,6 +1376,7 @@ void control::ini_default()
     Q91=0.0;            // double CPM with Q 67: the grains below the mobile surface layer sleep where the yield ratio of their column is at most Q 91 (0.5 as tested; at most 0.95, where the jam weight is 1), as without Q 67; 0: every grain is updated in every sub-step
     Q92=1.0e20;         // double CPM: brink level [m] at an outflow (C 1x 2): the grains of the end column below it are held, above it they leave over the brink (the sand slide Q 75 and the hops of the layer carry them out); 1e20: the whole end column is held, the bed there stays at its initial level
     Q93=0;              // int CPM: open bed at an outflow (C 1x 2), 1: the end column is not held and the bed there follows the column upstream of it (the bed continues beyond the domain: the grains leave across the outflow at the rate the flow carries them, no sill and no brink; Q 92 is not used); 0: Q 92
+    Q94=0;              // int CPM: number of the realisation, the start value of the random numbers of the hops and pickups (Q 58), the depth of deposits in a mixture (S 51) and the dispersion (Q 52); runs that differ in Q 94 only have the same bed at the start and other random numbers. Restart (I 45): the numbers go on where the checkpoint left them if Q 94 is that of the run that wrote it, and start anew from Q 94 if it is another. 0: as before
     Q70=0.0;            // double seepage (Q 69): excess pore pressure [Pa] at the bottom of the domain (upflow tests), 0: closed bottom
     Q72=2;              // int bedload layer: passes of a 1-2-1 filter over the columns of the bed level seen by the fluid, 0: off
     Q74=0;              // int bedload layer: 1 grains of the bed not released into the suspension see no resolved flow and no dispersion

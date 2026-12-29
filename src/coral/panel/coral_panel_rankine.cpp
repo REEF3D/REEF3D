@@ -379,12 +379,12 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
         if(sw->n_hull() != nH) throw std::runtime_error("seakeeping (Rankine): steady_wave: Dawson's hull differs from this one");
         resistance_result rr;
         rr.U = Us; rr.L = L; rr.S = wl.S; rr.Fr = Us/std::sqrt(o.g*L);
-        sw_ro.nonlinear = o.steady_surface ? o.steady_nonlinear : 0;
-        sw_ro.nl_raise = o.nl_raise; sw_ro.nl_relax = o.nl_relax; sw_ro.nl_tol = o.nl_tol;
+        sw_ro.raven = o.steady_surface ? o.steady_nonlinear : 0;
+        sw_ro.raven_raise = o.nl_raise; sw_ro.raven_relax = o.nl_relax; sw_ro.raven_tol = o.nl_tol;
         sw->solve(Us, rr);
         sw->wave_field();
-        if(sw_ro.nonlinear > 0 && !o.ss_freeboard.p.empty()) sw->set_freeboard(o.ss_freeboard);
-        if(sw_ro.nonlinear > 0) sw->solve_nonlinear(Us, rr);
+        if(sw_ro.raven > 0 && !o.ss_freeboard.p.empty()) sw->set_freeboard(o.ss_freeboard);
+        if(sw_ro.raven > 0) sw->solve_nonlinear(Us, rr);
         double vmax = 0.0;
 #pragma omp parallel for schedule(dynamic, 8) reduction(max:vmax)
         for(int i = 0; i < nH; ++i)

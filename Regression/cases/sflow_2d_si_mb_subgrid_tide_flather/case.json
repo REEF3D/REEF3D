@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si_mb_subgrid_tide",
+ "steps": 100,
+ "ctrl_set": {
+  "B 520": "1 4 0"
+ },
+ "description": "sflow_2d_si_mb_subgrid_tide with a Flather edge (B 520 method 4).",
+ "tags": [
+  "multiblock",
+  "tide",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_setup: flather edge with the area of the face"
+ ],
+ "np": 1,
+ "architect": "Hans Bihs"
+}

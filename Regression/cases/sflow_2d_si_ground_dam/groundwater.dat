@@ -1,0 +1,8 @@
+# a river (3 m) and a polder (1 m) with a dam between them
+conductivity 1e-3
+yield 0.05
+base -1
+side east tide.dat
+drain 80 0 90 2 0.5 1e-5
+well 50 1 -1e-4
+recharge 0.5

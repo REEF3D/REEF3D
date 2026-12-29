@@ -51,7 +51,10 @@ public:
     
     void initialize_fnpf(lexer*, fdm_fnpf*, ghostcell*);
     // own: the unit modes are those of the body itself (its hull prescribes their normal gradient, that of others not)
-    struct fnpf_force_sum { double F[3], Mo[3], Am[36], Atot; bool own = true; };
+    // Fs: the part of rho/2 |u|^2 in the loads from the pressure on the hull, Fm: the same from the momentum of the water
+    // around the body (6DOF_obj_fnpf_momentum.cpp), area: the free surface with the weight of that, as visited
+    struct fnpf_force_sum { double F[3], Mo[3], Am[36], Atot, Fs[6], Fm[6], F1[6], area, phi; bool own = true;
+        double Fc[6], Q[6], Rw[2], Mw[2]; std::vector<double> tri; };   // momentum_rate
     void solve_eqmotion_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, bool);
     // several bodies (X 20 > 1): the stage in two parts around the coupled added-mass solve
     // of fnpf_6DOF::motion: loads and the body's block, then the accelerations and the RK stage
@@ -106,6 +109,20 @@ public:
         }
     };
     void hull_point_set(lexer*, fdm_fnpf*, const Eigen::Vector3d &x, const Eigen::Vector3d &n, hull_point&);
+    // the water around the body whose momentum gives the mean loads: h the cell size at the body
+    void momentum_zone(lexer*, double h);
+    double momentum_weight(double x, double y, bool plane) const {const double z[6]={mz_x0,mz_y0,mz_c,mz_s,mz_a,mz_b}; return momentum_weight(z,x,y,plane);}
+    double momentum_weight(const double *z, double x, double y, bool plane) const;    // plane: 2D
+    void momentum_sum(lexer*, fdm_fnpf*, const std::function<bool(double,double)>*, fnpf_force_sum&);
+    // the hull's own velocity in it from the potential along the waterline (psi_0 as chi, 6DOF_obj_fnpf_momentum.cpp)
+    bool momentum_line_on(lexer*) const;
+    void momentum_line(lexer*, fdm_fnpf*, const Eigen::Vector3d&, const Eigen::Vector3d&, const Eigen::Vector3d&, double, fnpf_force_sum&);
+    // the pressure from phi_t against the change of the potential at the hull over the time step: first, the evaluation
+    // is that of the start of a step; Fa, the loads from the accelerations of the step, once these are known
+    void momentum_first(bool on) {mr_first = on;}
+    void momentum_hold(const Eigen::Matrix<double,6,1> &Fa);
+    void momentum_rate(lexer*, ghostcell*, fnpf_force_sum&, double beta);
+    double momentum_blend(lexer*, const fnpf_force_sum&) const;
     void forces_fnpf_zero(lexer*, fnpf_force_sum&);
     void forces_fnpf_sum(lexer*, fdm_fnpf*, double*, double**, bool, const std::function<bool(double,double)>*, fnpf_force_sum&);
     void forces_fnpf_set(lexer*, ghostcell*, fnpf_force_sum&, bool);
@@ -131,7 +148,8 @@ public:
     // external dynamics: the acceleration at the start of a step of dt that ends with the velocities v, from the mean
     // accelerations of the steps before and after it (the first step: that after it)
     void fnpf_acceleration_step(const Eigen::Matrix<double,6,1> &v, double dt);
-    void fnpf_acceleration_start(const Eigen::Matrix<double,6,1> &v) {vstep_ = v;}
+    // (an external solver without a step yet can have no velocity to give: that of the body)
+    void fnpf_acceleration_start(const Eigen::Matrix<double,6,1> &v) {vstep_ = v.allFinite() ? v : Eigen::Matrix<double,6,1>(u_fb);}
     bool fnpf_acceleration_started() const {return dtstep_>0.0;}
     // the acceleration of the prescribed DOFs (X 11 2) at the state of the next evaluation of the loads, for psi_0
     void prescribed_acceleration_fnpf(lexer*);
@@ -161,6 +179,20 @@ private:
     // external dynamics: the velocities at the end of the last step, its mean acceleration and size
     Eigen::Matrix<double,6,1> vstep_ = Eigen::Matrix<double,6,1>::Zero(), astep_ = Eigen::Matrix<double,6,1>::Zero();
     double dtstep_ = 0.0;
+    
+    // momentum_rate: potential and wetted (1) at the centroids of the hull triangles at the last start of a step, its
+    // time and loads from phi_t; the two stages of the running mean of the difference
+    std::vector<double> mr_phi;
+    double mr_t=0.0, mr_age=0.0, mr_w=0.0, mr_Fc[6]={0.0,0.0,0.0,0.0,0.0,0.0}, mr_E1[6]={0.0,0.0,0.0,0.0,0.0,0.0}, mr_E2[6]={0.0,0.0,0.0,0.0,0.0,0.0};
+    bool mr_first=false;
+    // the whole horizontal load at that time, the same from the water around the body: the flux Rw, its momentum Mw; the
+    // part of the strip that was there, the zone (mz_)
+    double mr_F[2]={0.0,0.0}, mr_Rw[2]={0.0,0.0}, mr_Mw[2]={0.0,0.0}, mr_b=0.0, mr_z[6]={0.0,0.0,1.0,0.0,0.0,0.0};
+    
+    std::vector<double> strip_q_;      // the strips' part of rho/2 |u|^2
+    
+    // momentum_zone: the rectangle around the hull with the heading of the body, the cell size
+    double mz_x0=0.0, mz_y0=0.0, mz_c=1.0, mz_s=0.0, mz_a=0.0, mz_b=0.0, mz_h=0.0;
     
     // X 27: a point of the body that lies above still water when the body floats upright at its
     // starting height (a deck with freeboard); the columns over such a deck stay body columns

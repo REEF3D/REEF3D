@@ -76,9 +76,10 @@ public:
     void jsource2D(lexer*,fdm2D*,ghostcell*) override final;
     void sflow_midpoint(bool on) override final {mid = on;}
     bool sflow_press_step(lexer*, slice&) override final;
+    bool sflow_press_start(lexer*, slice&) override final;
     bool sflow_window(lexer*, bool) override final;
     int sflow_windows() const override final {return win ? number6DOF : 0;}
-    bool sflow_press_window(lexer*, int, int&, int&, int&, int&, std::vector<double>&) override final;
+    bool sflow_press_window(lexer*, int, int&, int&, int&, int&, std::vector<double>&, std::vector<double>&) override final;
     void sflow_window_cells(int nb, int &i0, int &i1, int &j0, int &j1) const override final {fb_obj[nb]->window_hull(i0,i1,j0,j1);}
     void sflow_step_end(lexer*, fdm2D*, ghostcell*) override final;
     double sflow_dt_cap() const override final {return dt_cap;}

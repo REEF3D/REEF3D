@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_amr_dike_edge_lake",
+ "ctrl_set": {
+  "A 210": "13"
+ },
+ "description": "sflow_2d_amr_dike_edge_lake with the semi-implicit step: the faces between the patch and a dry coarse cell take the bed of the coarse cell.",
+ "steps": 20,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "wetdry",
+  "si"
+ ],
+ "covers": [
+  "sflow_momentum_SI::face_depth next to a patch (fdm2D::pdep)",
+  "sflow_amr::si_pdep"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -83,7 +83,7 @@ public:
     int A399_seed;
     int A400,A401,A406,A412,A414;
     double A402_L,A402_C,A402_T;
-    double A403,A413,A415,A416,A417;
+    double A403,A413,A415,A416,A417,A418_Hs,A418_Tp;
     int A450,A453,A454,A455,A456,A460,A461,A463,A465,A466,A470;
     double A451,A452,A457,A458,A459,A462,A464,A467,A468,A469;
     double A381,A382,A383,A384_mu,A384_e,A387,A389;
@@ -593,6 +593,7 @@ public:
     double R34;             // HYDRO: sealed fraction
     int R100,R106,R107,R108,R110;    // HYDRO catchment model
     int R120;                        // HYDRO sewer network
+    int R130;                        // HYDRO groundwater
     double R101,R102,R103,R104,R105,R109;
     int *R40_ID,*R41_ID;
     double *R40_x,*R40_y,*R40_Q;
@@ -625,6 +626,7 @@ public:
     double Q89;
     int Q90;
     int Q93;
+    int Q94;
     double Q91;
     double Q92;
     double Q85_xs,Q85_xe,Q85_ys,Q85_ye,Q85_zs,Q85_ze;

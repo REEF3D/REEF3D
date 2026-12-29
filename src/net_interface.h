@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #ifndef SIXDOF_CFD_H_
@@ -49,16 +49,25 @@ public:
     void netForces_nhflow(lexer*, fdm_nhf*, ghostcell*, double, Eigen::Matrix3d, vector<double>&, vector<double>&, 
                         vector<double>&, vector<double>&, vector<double>&, vector<double>&, bool);
     
+    // nets and body solved together (sixdof_obj_nhflow::net_onestep), as coral_sixdof_net::begin, trial, finish: trial gives
+    // the force and the moment about c of all nets
+    void joint_begin(lexer*, ghostcell*, const Eigen::Vector3d &c, const Eigen::Matrix3d &R);
+    Eigen::Matrix<double,6,1> joint_trial(lexer*, const Eigen::Vector3d &c, const Eigen::Matrix3d &R);
+    void joint_finish(lexer*, vector<double>&, vector<double>&, vector<double>&, vector<double>&, vector<double>&, vector<double>&);
+    
     void initialize_cfd(lexer*, fdm*, ghostcell*);
     void initialize_nhflow(lexer*, fdm_nhf*, ghostcell*);
     
     typedef vector<Eigen::Vector3d> EigenMat;
+
+    void output(lexer*, int num, double t);   // the .vtk files, the LAGOON store
 
     // checkpoints (P 48, I 45): the nets (X 320), each with its length; false: the nets do not fit
     void ckpt_state(std::vector<double>&) const;
     bool ckpt_restore(const std::vector<double>&);
 
 private:
+    void loads(vector<double>&, vector<double>&, vector<double>&, vector<double>&, vector<double>&, vector<double>&) const;
     void net_step(lexer*, ghostcell*, const Eigen::Matrix3d&, vector<double>&, vector<double>&, vector<double>&, vector<double>&,
                   vector<double>&, vector<double>&, bool);
 

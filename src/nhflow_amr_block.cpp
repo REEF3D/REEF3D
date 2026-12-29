@@ -404,6 +404,15 @@ void nhflow_amr::dump_grids(lexer *p)
             for(int jj=i0; jj<i0+ny; ++jj)
             f->push_back(m==0 ? d->eta(ii,jj) : (m==1 ? d->WL(ii,jj) : d->bed(ii,jj)));
         }
+        // the wet and deep flags
+        const char *nmf[2] = {"wet","deep"};
+        for(int m=0; m<2; ++m)
+        {
+            vector<double> *f = add(nmf[m]);
+            for(int ii=i0; ii<i0+nx; ++ii)
+            for(int jj=i0; jj<i0+ny; ++jj)
+            f->push_back(m==0 ? q->wet[lij(q,ii,jj)] : q->deep[lij(q,ii,jj)]);
+        }
         const char *nm3[6] = {"U","V","W","UH","VH","WH"};
         double *src[6] = {d->U,d->V,d->W,d->UH,d->VH,d->WH};
         for(int m=0; m<6; ++m)

@@ -66,7 +66,8 @@ void nhflow_fsf_f::solid_dry(lexer *p)
 void nhflow_fsf_f::wetdry(lexer* p, fdm_nhf* d, ghostcell* pgc, double *UH, double *VH, double *WH, slice &WL)
 {
         // mesh refinement (G 30): the cells around a patch keep the flags and the state of their
-        // source cell (wetfix >= 0); everywhere else nothing changes
+        // source cell (wetfix >= 0); everywhere else nothing changes.  -2: a cell of another patch of the level, it
+        // wets and dries here too; whether it is an isolated cell its own patch decides (nhflow_amr::sync_wet)
         auto fixed = [&]() { return p->wetfix!=nullptr && p->wetfix[IJ]>=0; };
 
         if(p->count==0)
@@ -176,7 +177,7 @@ void nhflow_fsf_f::wetdry(lexer* p, fdm_nhf* d, ghostcell* pgc, double *UH, doub
     temp[IJ] = p->wet[IJ];
 
     SLICELOOP4
-    if(p->wet[IJ]==1 && !fixed())
+    if(p->wet[IJ]==1 && (p->wetfix==nullptr || p->wetfix[IJ]==-1))
     {
     const bool cx = (p->wet[Im1J]==0 && (p->wet[Ip1J]==0 || p->flagslice4[Ip1J]<0)) || (p->wet[Ip1J]==0 && p->flagslice4[Im1J]<0);
     const bool cy = (p->wet[IJm1]==0 && (p->wet[IJp1]==0 || p->flagslice4[IJp1]<0)) || (p->wet[IJp1]==0 && p->flagslice4[IJm1]<0);

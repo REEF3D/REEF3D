@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_breaking_baquet",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "description": "nhflow_3d_breaking_baquet on the reference device in double precision (N 60 3): the breaking model of the device (nhflow_device_brk.cpp) within 1e-8 of the CPU run.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "breaking",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): wave breaking A 550"
+ ],
+ "architect": "Hans Bihs",
+ "same_as": "nhflow_3d_breaking_baquet",
+ "same_as_rtol": 1e-08
+}

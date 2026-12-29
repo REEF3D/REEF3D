@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_amr_rough_beach_adapt",
+ "np": 4,
+ "same_as": "fnpf_3d_amr_rough_beach_adapt",
+ "same_as_rtol": 1e-07,
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "fnpf_3d_amr_rough_beach_adapt on 4 ranks: new patches across the partition edges: regression.py ranks: the gauges those of one rank to the tolerance of the solver.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "fnpf_amr::regrid_prepare: the ghost cells of Fz and vb of level 0"
+ ],
+ "architect": "Hans Bihs"
+}

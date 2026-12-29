@@ -40,8 +40,7 @@ Saturated: under water within the last n 0.1 m/K, the time in which the uppermos
            K as for the seepage (S 151, default Hazen 0.01 (d50[mm])^2 m/s).
 Everywhere else (below the water surface, on dry sand) the angle of repose is unchanged.
 
-Called between slope_cds, which sets phi, and the sand slide; not in the checkpoint: after a restart a column counts
-as saturated from its next wetting on. One grid (Cartesian or curvilinear), not
+Called between slope_cds, which sets phi, and the sand slide; the times are in the checkpoint (ckpt_beach). One grid (Cartesian or curvilinear), not
 on the patches of the mesh refinement and the blocks (sediment_amr.cpp).
 --------------------------------------------------------------------*/
 

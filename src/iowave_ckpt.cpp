@@ -96,7 +96,7 @@ static void wave_libs_restore(const wave_interface &w, const std::vector<double>
 void iowave::ckpt_state(lexer *p, std::vector<double> &v)
 {
     ckw w{v};
-    w.d(5.0);   // version (2: SIRW, 3: paddle absorption, 4: its moving face, 5: open sides of a coast)
+    w.d(6.0);   // version (2: SIRW, 3: paddle absorption, 4: its moving face, 5, 6: open sides of a coast)
 
     for(lowpass *l : {&lp_wl,&lp_u,&lp_uh,&lp_v,&lp_vh,&lp_w,&lp_wh,&lp_fifsf,
                       &lpg_eta,&lpg_fifsf,&lpg_wl,&lpg_u,&lpg_uh,&lpg_v,&lpg_vh,&lpg_w,&lpg_wh})
@@ -146,9 +146,11 @@ void iowave::ckpt_state(lexer *p, std::vector<double> &v)
     if(lat_on)
     {
         wa.d(lat_t0); wa.d(lat_ts); wa.d(lat_dl); wa.d(double(lat_sc));
+        wa.d(lat_cy); wa.d(lat_ta);
         for(const lateral_side &S : lat)
         {
-            for(const std::vector<double> *q : {&S.r,&S.ph,&S.st,&S.mw,&S.mm,&S.lv,&S.wn,&S.hw,&S.hh,&S.hn})
+            wa.d(S.Lo); wa.d(S.wd);
+            for(const std::vector<double> *q : {&S.A0,&S.kx0,&S.ky,&S.F0,&S.vc,&S.sb,&S.r,&S.ph,&S.st,&S.mw,&S.mm,&S.lv,&S.wn,&S.hw,&S.hh,&S.hn})
             wa.vd(*q);
             wa.d(double(S.mn));
         }
@@ -176,7 +178,7 @@ void iowave::ckpt_restore(lexer *p, const std::vector<double> &v)
 
     ckr r{v};
     const int version = int(r.d());
-    if(version<1 || version>5)
+    if(version<1 || version>6)
     return;
 
     for(lowpass *l : {&lp_wl,&lp_u,&lp_uh,&lp_v,&lp_vh,&lp_w,&lp_wh,&lp_fifsf,
@@ -232,12 +234,14 @@ void iowave::ckpt_restore(lexer *p, const std::vector<double> &v)
             r.vi(l->c);
         }
         r.vd(lat_ck);      // into the sides, now or when they are built (nhflow_lateral_build)
+        if(version==5)
+        lat_ck.clear();
         if(lat_built && lat_on)
         {
-            nhflow_lateral_restore();
+            nhflow_lateral_restore(p);
             for(lateral_side &S : lat)
             if(S.on)
-            nhflow_lateral_tables(p,S,false);
+            nhflow_lateral_tables(p,S,true);
         }
         for(int e=1; e<5; ++e)
         {
@@ -264,7 +268,7 @@ void iowave::ckpt_restore(lexer *p, const std::vector<double> &v)
 }
 
 // the state of the open sides (iowave_nhflow_lateral.cpp) after they are built
-void iowave::nhflow_lateral_restore()
+void iowave::nhflow_lateral_restore(lexer *p)
 {
     if(lat_ck.empty())
     return;
@@ -274,9 +278,15 @@ void iowave::nhflow_lateral_restore()
     lat_ts = r.d();
     lat_dl = r.d();
     lat_sc = int(r.d());
+    lat_cy = r.d(); lat_ta = r.d();
     for(lateral_side &S : lat)
     {
-        for(std::vector<double> *q : {&S.r,&S.ph,&S.st,&S.mw,&S.mm,&S.lv,&S.wn,&S.hw,&S.hh,&S.hn})
+        S.Lo = r.d(); S.wd = r.d();
+        for(std::vector<double> *q : {&S.A0,&S.kx0,&S.ky,&S.F0,&S.vc})
+        r.vd(*q);
+        if(S.on)
+        nhflow_lateral_carry(p,S);
+        for(std::vector<double> *q : {&S.sb,&S.r,&S.ph,&S.st,&S.mw,&S.mm,&S.lv,&S.wn,&S.hw,&S.hh,&S.hn})
         r.vd(*q);
         S.mn = int(r.d());
     }

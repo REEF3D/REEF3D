@@ -82,6 +82,21 @@ void sflow_ediff::diff_w(lexer* p, fdm2D *b, ghostcell *pgc, solver2D *psolv, sl
     {
     WHdiff(i,j) = WH(i,j);
     
+    // curvilinear grid: the orthogonal part of the Laplacian (sflow_curv::lapcoef), as sflow_idiff::diff_w
+    if(p->geo_curv==1)
+    {
+        if(p->wet[IJ]==1)
+        {
+        double cE,cW,cN,cS;
+        sflow_curv::lapcoef(p,i,j,cE,cW,cN,cS);
+
+        auto fx = [&](int a, int d, double c) { return sflow_dflux::fluid(p,a,d) ? c*sflow_dflux::hnu(p,b,WL,i,j,a,d)*(W(a,d) - W(i,j)) : 0.0; };
+
+        b->H(i,j) += fx(i+1,j,cE) + fx(i-1,j,cW) + fx(i,j+1,cN) + fx(i,j-1,cS);
+        }
+        continue;
+    }
+    
     WETDRY
 	b->H(i,j) += fxx(p,b,WL,W) + fyy(p,b,WL,W);
     }

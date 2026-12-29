@@ -1,0 +1,20 @@
+{
+ "np": 2,
+ "steps": 60,
+ "description": "a box on four slack mooring lines (X 310 2) in 2nd-order Stokes waves with the single phase F 41 1 and k-omega (T 10 2): surge, heave and pitch free, the coupling with the added mass of the hull on the grid X 14 11 on by itself. The box and the lines of Wu et al. (2019) in a short tank on a coarse grid; against the measurement: validation CFD AMR speed/45.",
+ "tags": [
+  "3d",
+  "6dof",
+  "floating",
+  "mooring",
+  "waves",
+  "levelset",
+  "singlephase",
+  "onestep",
+  "turbulence",
+  "mpi"
+ ],
+ "covers": [
+  "F 41 1 with X 10, X 310 2, B 90 1 and T 10 2"
+ ]
+}

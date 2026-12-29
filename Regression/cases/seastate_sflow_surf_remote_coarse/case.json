@@ -1,0 +1,25 @@
+{
+ "base": "seastate_sflow_surf_remote",
+ "remote": {
+  "case": "seastate_remote_waves_surf",
+  "dir": "waves"
+ },
+ "control_set": {
+  "B 1": null,
+  "B 2": "20 2 1"
+ },
+ "steps": 300,
+ "description": "seastate_sflow_surf_remote with host cells of 40 m under waves on 10 m, a closed basin with a shoreline: the Stokes mass source of the vortex force (A 751 2) in flux form on the faces of the host. With div(M) of the wave grid interpolated to the host the basin gained 1.8 % of its water in 6 min.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "seastate",
+  "mpmd",
+  "wetdry"
+ ],
+ "covers": [
+  "seastate_coupling::fields_at, div(M) of the host with remote waves on a finer grid (A 751 2)"
+ ],
+ "architect": "Hans Bihs"
+}

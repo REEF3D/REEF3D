@@ -590,6 +590,8 @@ void cfd_amr::hierarchy(bool first)
                 <<" (level 0 "<<wmax[0]/(wsum[0]/nranks)<<", patches "<<(wsum[1]>0.0 ? wmax[1]/(wsum[1]/nranks) : 0.0)<<")"<<endl;
             cout.precision(pr);
         }
+
+        load_cuts(p,tmax/(tsum/nranks));
     }
 
     sync_x_ok = false;
@@ -621,6 +623,73 @@ void cfd_amr::hierarchy(bool first)
         if(P[id]->lev<maxlev && CP(id)->ts==nullptr)
         CP(id)->ts = new cfd_amr_tlev(CP(id)->pp,tl_types());
     }
+}
+
+// DIVEMesh does not know the refined boxes: with the patches on the ranks of the level-0 cells below them (G 40 0) its cuts
+// left nearly all of them on one of 2 ranks (a breaking wave in a flume: 1.25 times faster than one rank, 1.6 times with
+// the cut through the box). Where the load is uneven and the ranks lie one after the other in x, the cuts in x that share
+// level 0 and the patches evenly, for control.txt; at the start, as long as the boxes stay where they are
+void cfd_amr::load_cuts(lexer *p, double uneven)
+{
+    if(cuts_done || place || uneven<1.15)
+    return;
+
+    cuts_done = true;
+
+    std::vector<double> w(size_t(gn0[0]),0.0);
+
+    for(int i=0; i<p->knox; ++i)
+    w[size_t(i+p->origin_i)] += double(p->knoy)*p->knoz;
+
+    for(int q=0; q<npat; ++q)
+    {
+        const r3patch *c = P[q];
+        const int R = ratio(c->lev,0);
+
+        for(int I=c->lo[0]; I<=c->hi[0]; ++I)
+        w[size_t(I/R)] += load_w(c->lev)*double(c->n[1])*c->n[2];
+    }
+
+    MPI_Allreduce(MPI_IN_PLACE,w.data(),int(w.size()),MPI_DOUBLE,MPI_SUM,reef3d_comm());
+
+    int ny0 = p->knoy==gn0[1] ? 1 : 0, one = 0;
+    MPI_Allreduce(&ny0,&one,1,MPI_INT,MPI_MIN,reef3d_comm());
+
+    if(p->mpirank!=0 || one==0 || gn0[0]<4*nranks)
+    return;
+
+    double total = 0.0;
+    for(double v : w)
+    total += v;
+
+    std::vector<int> cut;
+    double sum = 0.0, most = 0.0, part = 0.0;
+
+    for(int i=0; i<gn0[0]; ++i)
+    {
+        // the cut in front of column i where the sum is closest to the share
+        if((int)cut.size()<nranks-1 && sum+0.5*w[size_t(i)]>=total*double(cut.size()+1)/double(nranks) && i>0)
+        {
+        cut.push_back(i);
+        most = MAX(most,part);
+        part = 0.0;
+        }
+
+        sum += w[size_t(i)];
+        part += w[size_t(i)];
+    }
+    most = MAX(most,part);
+
+    if((int)cut.size()!=nranks-1 || most*double(nranks)/total>0.9*uneven)
+    return;
+
+    const std::streamsize pr = cout.precision();
+    cout<<"CFD AMR: an even load (max/mean "<<setprecision(3)<<most*double(nranks)/total<<") with these lines in control.txt of DIVEMesh:  M 20 4;  M 30 "
+        <<nranks<<" 1 1;  M 31";
+    for(int c : cut)
+    cout<<" "<<c;
+    cout<<endl;
+    cout.precision(pr);
 }
 
 cfd_amr::~cfd_amr()

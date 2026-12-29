@@ -247,7 +247,7 @@ void seastate_coupling::remote_step_grids(lexer *p, ghostcell *pgc, const std::v
 
     sbuf.assign(loc.size(),0.0);
     MPI_Reduce(loc.data(),sbuf.data(),int(loc.size()),MPI_DOUBLE,MPI_SUM,0,pgc->mpi_comm);
-    sbuf[0] = 1.0;
+    sbuf[0] = hsub ? 2.0 : 1.0;
     sbuf[1] = p->simtime;
 
     exchange(p,pgc,sbuf,rbuf,4961,4962);

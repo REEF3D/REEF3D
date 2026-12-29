@@ -42,6 +42,7 @@ class slice;
 class sixdof_obj;
 class reefckpt;
 class si_eta2D;
+class sflow_subgrid;
 class matrix2D;
 class vec2D;
 
@@ -144,6 +145,11 @@ struct reefamr_patch
     // rank, served through the block plans: block_up, block_down)
     vector<int> rgrid, ric, rjc;
 
+    // par.sibs, for a restriction with a 4x4 stencil: the entries of fill one cell around the patch that another patch
+    // of the level holds; per 2x2 block, whether the 4x4 cells around it all lie in patches of the level
+    vector<int> fillsib;
+    vector<char> rin;
+
     bool fresh;                     // created by the current regrid
     bool bc2D = false;              // 2D wall lists built (build_bc2D)
     bool zown = false;              // own vertical grid arrays (vref)
@@ -202,6 +208,7 @@ struct reefamr_param
     double zr = 0.0;            // zone: margin around the hull
     double zL = 0.0;            // zone: length of the wake wedge (at most)
     double za = 0.0;            // zone: half angle of the wake wedge in degrees
+    bool sibs = false;          // fillsib, rin of the patches and sib_any (sib_fill)
     bool ring = false;          // flux matching also on the grids that compute the coarse face in the
                                 // cells around their box (xmatch, xrmatch), not only on the holder of
                                 // the outside coarse cell: their outer cells then see the fine fluxes
@@ -321,6 +328,18 @@ protected:
     // of the step when the outputs read them (the module fills them then)
     virtual bool fills_current() const {return false;}
     int flag0(int, int);                    // level-0 flagslice4 of the global cell (I,J), from the rank box + halo
+    // the solid flag of the cell (ii,jj) of level 0 (lexer indices), also two and three cells outside the rank box
+    int flag00(int ii, int jj)
+    {
+        const int I = ii+O0i, J = jj+O0j;
+        if(I<0 || I>=GNX || J<0 || J>=GNY)
+        return flag_ghost(ii,jj);
+        return flag0(I,J);
+    }
+    int flag_ghost(int,int) const;
+    // a cell of level 0 whose 4 x 4 stencil reaches behind a corner of the rank box
+    bool at_corner0(int ii, int jj) const { return (ii<2 || ii>=NX0-2) && (jj<2 || jj>=NY0-2); }
+    bool need_c0 = true;                    // corners0 has work on a rank (build_plans)
     // flagslice4 of cell (I,J) of level l: that of its level-0 cell; a module may take it from a finer geometry
     // (sflow_amr, G 60 2: the solids that reach the top of the domain at the cell centre of the level)
     virtual int flagl(int, int, int);
@@ -417,6 +436,31 @@ protected:
             }
         }
     }
+
+    // par.sibs: the cells one deep around the level-l patches that another patch of the level holds, from it: nv values,
+    // get and put (grid, ii, jj, values).  Nothing to do where no two patches of the level adjoin.  Before a restriction
+    // with a 4x4 stencil, so that the covered cells do not depend on how a level is cut into patches, and with that on
+    // the ranks
+    template<class GT, class PT>
+    void sib_fill(int l, int nv, int tag, GT &&get, PT &&put)
+    {
+        if(l>=(int)sib_any.size() || !sib_any[l])
+        return;
+
+        fill_run_sub(l,nv,tag,
+                     [&](const reefamr_fill &f, double *v)
+                     {
+                         if(f.kind==0 && !(f.g>=0 && skipped(f.g)))
+                         get(f.g,f.si,f.sj,v);
+                         else
+                         for(int m=0; m<nv; ++m)
+                         v[m] = 0.0;
+                     },
+                     [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w) { put(id,f.di,f.dj,w); },
+                     [&](reefamr_patch *c) -> const vector<int>* { return &c->fillsib; });
+    }
+    void build_sibs(ghostcell*);
+    vector<char> sib_any;           // per level: two patches adjoin (any rank)
 
     // fine face values of the level-l patches on the partition edges, to the rank of the coarse
     // cell: pack(reefamr_patch*, side, r, double*) gives nv values of the fine faces r, r+1,
@@ -726,6 +770,85 @@ protected:
         }
     }
 
+    // the cells (I,J) of rank b behind the corners of the box of rank a, w deep; sides: beside the box as well
+    void corner_cells0(int a, int b, int w, bool sides, vector<int> &c) const
+    {
+        c.clear();
+        for(int I=std::max(rbx0[a]-w,rbx0[b]); I<=std::min(rbx1[a]+w,rbx1[b]); ++I)
+        for(int J=std::max(rby0[a]-w,rby0[b]); J<=std::min(rby1[a]+w,rby1[b]); ++J)
+        {
+            const bool oi = (I<rbx0[a] || I>rbx1[a]), oj = (J<rby0[a] || J>rby1[a]);
+            if(sides ? (oi || oj) : (oi && oj))
+            {
+                c.push_back(I); c.push_back(J);
+            }
+        }
+    }
+
+    // the cells of this rank that corners0 sends (lexer indices ii,jj,..): G 7 1 interpolates them in time as the others
+    vector<int> corner_send0(int w, bool sides) const
+    {
+        vector<int> r, c;
+        const int me = my_rank();
+        for(int a=0; a<(int)rbx0.size(); ++a)
+        if(a!=me)
+        {
+            corner_cells0(a,me,w,sides,c);
+            for(size_t m=0; m<c.size(); m+=2)
+            {
+                r.push_back(c[m]-O0i); r.push_back(c[m+1]-O0j);
+            }
+        }
+        return r;
+    }
+
+    // the w x w cells of level 0 behind the four corners of the rank box, as the ranks that hold them have them: the
+    // exchange of the slices and of the 3D fields gives one corner cell only, the 4 x 4 stencil of the bicubic
+    // interpolation reaches two.  Only where such a corner is next to a patch of any rank (need_c0).  pack(int ii, int jj, double*) gives nv values of a cell of this rank,
+    // store(int ii, int jj, const double*) puts them into the ghost cell (lexer indices).  sides: the cells beside the box as
+    // well, for values without an exchange of that depth
+    template<class PK, class ST>
+    void corners0(int w, int nv, int tag, PK &&pack, ST &&store, bool sides=false)
+    {
+        const int me = my_rank();
+        const int np = n_ranks();
+        if(np<2 || (!need_c0 && !sides))
+        return;
+
+        auto cells = [&](int a, int b, vector<int> &c) { corner_cells0(a,b,w,sides,c); };
+
+        reefamr_xplan X;
+        vector<vector<int>> rc;
+        vector<int> c;
+        for(int r=0; r<np; ++r)
+        if(r!=me)
+        {
+            cells(r,me,c);
+            if(!c.empty())
+            {
+                vector<double> sb(c.size()/2*nv);
+                for(size_t k=0; k<c.size(); k+=2)
+                pack(c[k]-O0i,c[k+1]-O0j,&sb[k/2*nv]);
+                X.speer.push_back(r);
+                X.sitem.push_back(vector<int>());
+                X.sbuf.push_back(sb);
+            }
+            cells(me,r,c);
+            if(!c.empty())
+            {
+                X.rpeer.push_back(r);
+                X.rcount.push_back((int)c.size()/2);
+                rc.push_back(c);
+            }
+        }
+
+        xrun(X,nv,tag);
+
+        for(size_t m=0; m<X.rpeer.size(); ++m)
+        for(size_t k=0; k<rc[m].size(); k+=2)
+        store(rc[m][k]-O0i,rc[m][k+1]-O0j,&X.rbuf[m][k/2*nv]);
+    }
+
     // the cells of the fresh level-l patches that an old patch of the same level held (regrid_state,
     // old patches still alive): pack(reefamr_patch *old, int io, int jo, double*) gives nv values of
     // the old patch on its rank, unpack(reefamr_patch*, int id, int ii, int jj, const double*) puts
@@ -1004,6 +1127,7 @@ public:
         lexer *q = nullptr;
         si_eta2D *e = nullptr;
         slice *ax = nullptr, *ay = nullptr, *etaI = nullptr, *rhsW = nullptr, *depth = nullptr, *bdiag = nullptr;
+        sflow_subgrid *sg = nullptr;    // SFLOW A 237 1: the volume of the cells from their tables, not max(eta + d, 0)
     };
     struct rsi_result { int iter = 0, wd_iter = 0, dry = 0; double time = 0.0; };
     // the eta system of all grids (the rows and right-hand sides assembled by the grids): wetting and drying
@@ -1173,6 +1297,7 @@ protected:
     void rsi_couple();                          // the coarse faces next to the patches: the mean fine coefficient
     vector<vector<double>> rsm_rec;             // [patch id]: nv values per box face, sides x-, x+, y-, y+
     vector<vector<double>> rsm_val;             // [grid id+1]: rmatch index * nv, the fine values from other ranks
+    vector<vector<double>> rsm_xval;            // as rsm_val for xrmatch (par.ring)
     int rsm_nv = 0;
 
 private:

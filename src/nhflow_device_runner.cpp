@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_device_runner.h"
+#include"host_threads.h"
 #include"nhflow_device.h"
 #include"nhflow_device_mb.h"
 #include"nhflow_amr.h"
@@ -564,6 +565,9 @@ void nhflow_device_runner::summary(lexer *p)
         <<double(dev->syncs())/n<<" waits per step, the host "<<1000.0*tstep/n<<" ms queuing and "<<1000.0*twait/n
         <<" ms waiting per step, "<<1000.0*tpull/n<<" ms for the fields ("<<fulls<<" times all), device busy "
         <<dev->busy_time()<<" s"<<endl;
+
+    if(dev->lateral_time()>0.0)
+    cout<<"NHFLOW device: the open sides of the coast on the host "<<1000.0*dev->lateral_time()/n<<" ms per step ("<<host_threads()<<" threads)"<<endl;
 
     if(!dev->solve_info().empty())
     cout<<"NHFLOW device: "<<dev->solve_info()<<endl;

@@ -163,6 +163,11 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_TRSV0, NA_TRSV1,             // ... the saved tracers (the predictor) ...
                 NA_TRBIN, NA_TRCLP, NA_TRVIO,   // ... per column the inflow, the clipped mass, the clipped values ...
                 NA_TRST, NA_TRGV,               // ... the sums of the log, the values of the gauges
+                NA_VB, NA_VBW,                  // wave breaking (A 550; nhflow_device_brk.cpp): the breaking viscosity, its work array ...
+                NA_AGE, NA_AGEN,                // ... the ages of the events, at the end of the last step (A 550 3) ...
+                NA_ETF, NA_ETFW,                // ... deta/dt filtered over A 542 h, its work array ...
+                NA_EX, NA_EY,                   // ... the slopes of the level of the stage input ...
+                NA_BRR,                         // ... the results of nhk_brrow
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -187,6 +192,7 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_TSOL,                         // ... the horizontal faces of a cell at solids (nhflow_turb_solid)
                NB_TRMK,                         // the tracers on the multi-block grid: the fluid mask, also around a block
                NB_TROWN,                        // ... the own cells of the log (not the ring of the native grid)
+               NB_BRF, NB_BRD, NB_BRZ,          // wave breaking: the flags, the detection / the onsets, the relaxation zones
                NB_N};
 
 //  arrays of integers
@@ -350,6 +356,7 @@ public:
     //  REEF3D_NHFLOW_DEVICE_PROFILE=1 (Metal): the GPU time per kernel; with REEFMG_DEVICE_PROFILE=1 that of the solve
     std::string profile_report(double steps) const;
     double wait_time() const {return twait;}
+    double lateral_time() const {return tlat;}
     long launches() const {return nlaunch;}
     //  the multi-block grid: the launches of this grid held back by rec (on) as lane lane
     nhf_rec *rec=nullptr;
@@ -446,6 +453,16 @@ private:
     int tm=0;
     bool tqon=false;              // the extra stresses (QCR A 563, EARSM A 559)
     void turbulence(lexer*);
+
+    //  wave breaking (A 550 1, 3; nhflow_device_brk.cpp, nhflow_device_kernels_brk.h): brk_unsupported why the device cannot
+    //  run the breaking model of this case, brk_ini the relaxation zones, brk_slope the slopes of the level of the stage
+    //  input, breaking the viscosity of stage s (nhflow_breaking::breaking), Eo the level of the output
+    static std::string brk_unsupported(lexer*);
+    void brk_ini(lexer*);
+    void brk_slope(lexer*,int Ei);
+    void breaking(lexer*,int s,int Eo);
+    bool brk=false;
+    bool brks=false;             // ... with the slopes (A 550 1 with A 551 2, 3; A 582)
     void tsolve(lexer*,const nhf_host_par &H,int c);
     double *tkin=nullptr, *teps=nullptr, *tkn=nullptr, *ten=nullptr, *ttq[6]={nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
     int *twetn=nullptr;
@@ -455,6 +472,17 @@ private:
     double ttol=1.0e-6;           // the relative residual of the solves of the turbulence model (REEF3D_NHFLOW_DEVICE_TTOL)
     int sgh=1;                    // the half width of the filter of sigma_update (nhflow_filter)
     ghostcell *hpgc=nullptr;      // the projection: the solve on the host (set_solver)
+
+    // the open sides of a coast (iowave_nhflow_lateral.cpp): the host relaxes their columns (lci, lcj; lz: zone, else
+    // only read, the strips next to the zones) and sets the ghost cells of their edges
+    std::vector<int> lci, lcj;
+    std::vector<unsigned char> lz;
+    double tlat=0.0;              // time of the host in them
+    void lateral_start(lexer*);
+    void lateral_level(lexer*, int Eo);
+    void lateral_vel(lexer*, int UHo, int VHo, int WHo);
+    template<class R> void lateral_columns(lexer*, int a, double *v, bool in, bool zone);
+    void lateral_sync(lexer*);
     solver *hsolv=nullptr;
     std::vector<double> hpc;      // ... its correction
     std::vector<double> hrows;    // REEF3D_NHFLOW_DEVICE_CHECK: the rows of the last solve

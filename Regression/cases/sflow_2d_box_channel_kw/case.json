@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_box_channel_fr077",
+ "np": 1,
+ "ctrl_set": {
+  "A 260": "2",
+  "A 212": "1",
+  "W 2": "0.01",
+  "N 43": "1.0e-14",
+  "N 44": "1.0e-14"
+ },
+ "ctrl_add": [],
+ "description": "sflow_2d_box_channel_fr077 with k-omega (A 260 2), solved to 1e-14, and the explicit horizontal diffusion (A 212 1); the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "turbulence",
+  "diffusion",
+  "river",
+  "solids"
+ ],
+ "covers": [
+  "SFLOW turbulence (A 260) and diffusion (A 212), the CPU run of the device cases"
+ ],
+ "steps": 200,
+ "architect": "Hans Bihs"
+}

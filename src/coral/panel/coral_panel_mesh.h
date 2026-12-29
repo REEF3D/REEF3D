@@ -96,8 +96,9 @@ namespace coral
         static panel_mesh cylinder(double R, double draft, int n, int m, int nr, bool bottom=true);
         static panel_mesh box(double Lx, double Ly, double draft, int nx, int ny, int nz);
         // the Wigley hull y = +-B/2 (1 - xi^2)(1 + a2 xi^2)(1 - (z/T)^2), xi = 2x/L, both sides, bow at x = L/2 (a2 = 0:
-        // the parabolic hull of the ITTC cooperative tests; 0.2: the Delft models of Journee 1992)
-        static panel_mesh wigley(double L, double B, double T, int nx, int nz, double a2=0.0);
+        // the parabolic hull of the ITTC cooperative tests; 0.2: the Delft models of Journee 1992); freeboard: vertical sides
+        // above the water, nf panels high
+        static panel_mesh wigley(double L, double B, double T, int nx, int nz, double a2=0.0, double freeboard=0.0, int nf=0);
 
         // the mesh of a hull given with its freeboard at another floating position: rotated about the y axis through the
         // origin by pitch [rad] (> 0: the +x end down) and raised by rise [m], the part below z = 0 kept (panels cut at

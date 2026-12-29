@@ -82,6 +82,16 @@ void wave_lib_spectrum::recon_parameters(lexer *p, ghostcell *pgc)
 	ki[n] = 2.0*PI/Li[n];
 	}
     
+    // the range of the frequencies of the run (the absorbing shore of a linear run, fnpf_fsfbc_wd_coastline.cpp)
+    p->ww_s = p->ww_e = 0.0;
+    
+    for(int n=0;n<p->wN;++n)
+    if(Ai[n]>0.0)
+    {
+    p->ww_s = p->ww_s>0.0 ? MIN(p->ww_s,wi[n]) : wi[n];
+    p->ww_e = MAX(p->ww_e,wi[n]);
+    }
+    
 }
 
 void wave_lib_spectrum::recon_read(lexer *p, ghostcell* pgc)

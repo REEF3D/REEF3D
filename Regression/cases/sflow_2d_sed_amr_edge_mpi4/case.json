@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_sed_amr_edge",
+ "np": 4,
+ "same_as": "sflow_2d_sed_amr_edge",
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "sflow_2d_sed_amr_edge on 4 ranks, the edge of the patch on a rank boundary: the result of one rank bitwise.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "sediment",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_amr::sediment_step_sflow: the bed load of the covered cells on the neighbouring ranks"
+ ],
+ "architect": "Hans Bihs"
+}

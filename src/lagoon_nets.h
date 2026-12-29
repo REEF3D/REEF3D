@@ -61,10 +61,10 @@ class lagoon_nets
 public:
     using knots = lagoon_line_points;
 
-    // rank 0: net `net` printed output num (the number of its .vtk file). True when
+    // rank 0: net `net` printed output num (the number of its .vtk file) at time t. True when
     // the output goes into the store (with P 18 1 the .vtk file is then left out);
     // false without P 18 or once the store could not be written.
-    static bool output(lexer*, int net, int num, knots &&k);
+    static bool output(lexer*, int net, int num, double t, knots &&k);
 
     // rank 0, at the end of the run (lagoon_output::finish_all): the last output
     static void finish(lexer*);
@@ -75,7 +75,7 @@ class lagoon_moorings
 public:
     // rank 0: mooring line `line` printed output num (velocity and acceleration
     // are not stored for mooring lines). As lagoon_nets::output.
-    static bool output(lexer*, int line, int num, lagoon_line_points &&points);
+    static bool output(lexer*, int line, int num, double t, lagoon_line_points &&points);
 
     // rank 0, at the end of the run (lagoon_output::finish_all): the last output
     static void finish(lexer*);

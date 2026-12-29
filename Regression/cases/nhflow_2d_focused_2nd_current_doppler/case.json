@@ -1,0 +1,25 @@
+{
+ "base": "nhflow_2d_focused_current_doppler",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "description": "nhflow_2d_focused_current_doppler with second-order focused waves (B 92 42): the pair terms are built again from sigma and k on the current.",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "iowave",
+  "bc_zone",
+  "background",
+  "doppler",
+  "focused",
+  "second_order"
+ ],
+ "ctrl_set": {
+  "B 92": "42"
+ },
+ "covers": [
+  "B 530 with second-order irregular waves: wave_lib_irregular_2nd_a wave_comp_update"
+ ],
+ "architect": "Hans Bihs"
+}

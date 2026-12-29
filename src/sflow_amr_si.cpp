@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"6DOF_sflow.h"
 #include"sflow_fsf.h"
 #include"si_eta2D.h"
+#include"sflow_subgrid.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -98,6 +99,7 @@ bool sflow_amr::rsi_rows_of(int g, rsi_rows &R)
     R.rhsW = &m->rhsW;
     R.depth = (g<0) ? &b0->depth : &SP(g)->b->depth;
     R.bdiag = &m->bdiag;
+    R.sg = (g<0) ? b0->sg : SP(g)->b->sg;
     return true;
 }
 
@@ -228,6 +230,179 @@ void sflow_amr::si_fillS(ghostcell *pgc, int nf, int tag, const std::function<sl
              });
 }
 
+// The face discharges of t^n and their time levels on the faces between two patches of a level: both patches take those of the
+// one that holds the cell at the low side of the face.  They set the upwind side and the extrapolation of the face depth
+// (sflow_momentum_SI::face_depth, nh_levels): where they differed, next to a patch new at a regrid, the face had two
+// depths and two discharges, open for one patch and closed for the other, and the water one of them gave was not what the
+// other got (bowl with a rough bed: +1.7e-3 of the volume in 280 steps)
+void sflow_amr::si_fillq(ghostcell *pgc)
+{
+    const int nv = sflow_momentum_SI::NTL-1;    // (the last one, WL^{n-1}, is a cell value)
+
+    for(int l=1; l<=maxlev; ++l)
+    fill_run(l,nv,8740+l,
+             [&](const reefamr_fill &f, double *v)
+             {
+                 for(int k=0; k<nv; ++k)
+                 v[k] = 0.0;
+                 if(f.kind!=0)
+                 return;
+                 const std::array<slice*,sflow_momentum_SI::NTL> h = gsi(f.g)->levels();
+                 for(int k=0; k<nv; ++k)
+                 v[k] = (*h[k])(f.si,f.sj);
+             },
+             [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w)
+             {
+                 // (cells of the coarser level: their faces keep the values of the patch)
+                 if(!covered(c->lev,f.di-EXT+c->I0,f.dj-EY+c->J0))
+                 return;
+                 const std::array<slice*,sflow_momentum_SI::NTL> h = gsi(id)->levels();
+                 for(int k=0; k<nv; ++k)
+                 (*h[k])(f.di,f.dj) = w[k];
+             });
+}
+
+// Subgrid bathymetry (A 237 1): the momentum lives on the faces. The faces around the blocks (and of the ring of the native
+// grid) take the discharge of t^n and the velocity of the grid that holds the cell. Every cell sends those of its four faces,
+// outward positive: a block can be turned against its neighbour. Which face is which: from the midpoints of the faces, once
+void sflow_amr::si_subfaces(ghostcell *pgc)
+{
+    // side 0 +i, 1 -i, 2 +j, 3 -j
+    static const int ca[4] = {0,-1,0,0}, cc[4] = {0,0,0,-1};
+    auto F = [&](int g, int k) -> slice& { return *gsi(g)->sfl[k]; };
+
+    auto mid = [](lexer *q, int s, int a, int c, double &x, double &y)
+    {
+        const int o[4][4] = {{1,0,1,1},{0,0,0,1},{0,1,1,1},{0,0,1,0}};
+        const int n1 = q->nij(a+o[s][0],c+o[s][1]), n2 = q->nij(a+o[s][2],c+o[s][3]);
+        x = 0.5*(q->XN2D[n1]+q->XN2D[n2]);
+        y = 0.5*(q->YN2D[n1]+q->YN2D[n2]);
+    };
+
+    if(psim0->sfl.empty())
+    {
+        for(int g : rsi_grids())
+        {
+            sflow_momentum_SI *m = gsi(g);
+            lexer *q = glex(g);
+
+            for(int k=0; k<8; ++k)
+            m->sfl.push_back(new slice4(q));
+
+            for(int k=0; k<8; ++k)
+            for(int a=q->imin; a<q->imin+q->imax; ++a)
+            for(int c=q->jmin; c<q->jmin+q->jmax; ++c)
+            (*m->sfl[k])(a,c) = 1.0e30;
+
+            for(int a=0; a<q->knox; ++a)
+            for(int c=0; c<q->knoy; ++c)
+            if(rsi_own(g,a,c))
+            for(int s=0; s<4; ++s)
+            mid(q,s,a,c,(*m->sfl[2*s])(a,c),(*m->sfl[2*s+1])(a,c));
+        }
+
+        si_fillS(pgc,8,8900,F);
+
+        for(int g : rsi_grids())
+        {
+            sflow_momentum_SI *m = gsi(g);
+            lexer *q = glex(g);
+            m->sring.clear();
+
+            for(int a=0; a<q->knox; ++a)
+            for(int c=0; c<q->knoy; ++c)
+            if(q->flagslice4[lij(q,a,c)]>0 && !rsi_own(g,a,c))
+            {
+                std::array<int,6> e = {a,c,-1,-1,-1,-1};
+                const double tol = 1.0e-3*sqrt(m->carea(q,a,c));
+
+                for(int s=0; s<4; ++s)
+                {
+                double x,y;
+                mid(q,s,a,c,x,y);
+
+                    for(int k=0; k<4; ++k)
+                    if(fabs((*m->sfl[2*k])(a,c)-x)<tol && fabs((*m->sfl[2*k+1])(a,c)-y)<tol)
+                    e[2+s] = k;
+                }
+
+            m->sring.push_back(e);
+            }
+        }
+    }
+
+    if(!psim0->qini)
+    return;
+
+    for(int g : rsi_grids())
+    {
+        sflow_momentum_SI *m = gsi(g);
+        lexer *q = glex(g);
+
+        for(int a=0; a<q->knox; ++a)
+        for(int c=0; c<q->knoy; ++c)
+        for(int s=0; s<4; ++s)
+        {
+        const double sg = (s==0 || s==2) ? 1.0 : -1.0;
+        (*m->sfl[s])(a,c) = sg*(s<2 ? m->qx(a+ca[s],c) : m->qy(a,c+cc[s]));
+        (*m->sfl[4+s])(a,c) = sg*(s<2 ? m->fxU(a+ca[s],c) : m->fyU(a,c+cc[s]));
+        }
+    }
+
+    si_fillS(pgc,8,8900,F);
+
+    for(int g : rsi_grids())
+    {
+        sflow_momentum_SI *m = gsi(g);
+        lexer *q = glex(g);
+
+        for(const auto &e : m->sring)
+        for(int s=0; s<4; ++s)
+        {
+            const int a = e[0], c = e[1], k = e[2+s];
+            const int an = a + (s==0 ? 1 : (s==1 ? -1 : 0)), cn = c + (s==2 ? 1 : (s==3 ? -1 : 0));
+
+            // the faces of the own cells are those of this grid
+            if(k<0 || (an>=0 && an<q->knox && cn>=0 && cn<q->knoy && rsi_own(g,an,cn)))
+            continue;
+
+            const double sg = (s==0 || s==2) ? 1.0 : -1.0, Q = sg*(*m->sfl[k])(a,c), U = sg*(*m->sfl[4+k])(a,c);
+
+            if(s<2)
+            {
+            m->qx(a+ca[s],c) = Q;
+            m->fxU(a+ca[s],c) = U;
+            }
+
+            else
+            {
+            m->qy(a,c+cc[s]) = Q;
+            m->fyU(a,c+cc[s]) = U;
+            }
+        }
+    }
+
+    psim0->exchange1(p0,pgc,psim0->qx);
+    psim0->exchange1(p0,pgc,psim0->fxU);
+    psim0->exchange2(p0,pgc,psim0->qy);
+    psim0->exchange2(p0,pgc,psim0->fyU);
+}
+
+// the depth on the raster of the subgrid at the end of the run from all grids of this rank
+void sflow_amr::sub_finish(lexer *p, ghostcell *pgc)
+{
+    std::vector<std::pair<lexer*,fdm2D*>> grids;
+    std::vector<int> id;
+
+    for(int g : rsi_grids())
+    {
+    grids.push_back({glex(g),g<0 ? b0 : SP(g)->b});
+    id.push_back(g);
+    }
+
+    b0->sg->finish(p,pgc,grids,[&](int k, int a, int c) {return rsi_own(id[k],a,c);});
+}
+
 // the advection hooks: a coarse face next to a finer patch takes the mean of the two fine fluxes of UH and VH
 // (multi-block: with the sign of the coarse face), a patch records the fluxes of its box faces
 void sflow_amr::si_hooks(bool on)
@@ -339,6 +514,138 @@ void sflow_amr::si_match(int what)
     }
 }
 
+// the still water depth of the coarse cells the cells around a patch lie in: the mean of their children (bed_at, sediment)
+void sflow_amr::si_pdep(sflow_amr_patch &c)
+{
+    lexer *pp = c.pp;
+    fdm2D *b = c.b;
+    const int nx = c.nx+2*EXT, ny = c.ny+2*EY;
+
+    if(b->pdep.empty())
+    b->pdep.assign((size_t)pp->imax*pp->jmax,NAN);
+
+    for(int i0=0; i0<nx; i0+=2)
+    for(int j0=0; j0<ny; j0+=(1<<sy))
+    {
+        if(i0>=EXT && i0<EXT+c.nx && j0>=EY && j0<EY+c.ny)
+        continue;
+
+        // not the cells another patch of the level holds: their own bed counts.  With that of their parent a dry cell on the
+        // other side of the edge between two patches closed the face for one of them and not for the other
+        const bool sib = covered(c.lev,i0-EXT+c.I0,j0-EY+c.J0);
+
+        double s=0.0, w=0.0;
+        for(int a=0; a<2; ++a)
+        for(int d=0; d<=sy; ++d)
+        {
+            const double A = (pp->geo_curv==1) ? pp->AREA2D[lij(pp,i0+a,j0+d)] : 1.0;
+            s += A*b->depth(i0+a,j0+d);
+            w += A;
+        }
+        for(int a=0; a<2; ++a)
+        for(int d=0; d<=sy; ++d)
+        b->pdep[lij(pp,i0+a,j0+d)] = sib ? NAN : s/w;
+    }
+}
+
+// --------------------------------------------------------------------- the water at a regrid
+// The dry cells of the semi-implicit step hold no water (si_restore); the film A 244 that sflow_eta::depth_update puts on
+// them after the step is for the other modules only, the water of the step is WLk.  Before a regrid the patches take WLk,
+// so that the new ones get the water of the cells they replace (with the film a fresh patch lost the water below A 244 of its thin
+// cells, and the film of the dry children was taken from that of their parent).  si_water_new: the water of the new patches
+// for their first step, then the film again.  Not with REEF3D::HYDRO rain and sources (the film is part of its budget) and
+// with subgrid bathymetry (no film)
+bool sflow_amr::si_water(const vector<reefamr_patch*> &oldP)
+{
+    film = p0->A244;
+
+    // (the initial hierarchy: level 0 has the film as well, si_restore takes it off at the first step)
+    if(si!=1 || ini_pass || hydro_sflow::wetting(p0) || b0->sg!=nullptr)
+    return false;
+
+    film = 0.0;
+
+    auto take = [&](reefamr_patch *q)
+    {
+        sflow_amr_patch *c = SP(q);
+        if(q->lev<1 || c->psim==nullptr || !(c->psim->qini || c->psim->wini))
+        return;
+        lexer *pp = c->pp;
+        for(int ii=EXT; ii<EXT+q->nx; ++ii)
+        for(int jj=EY; jj<EY+q->ny; ++jj)
+        if(pp->flagslice4[lij(pp,ii,jj)]>0)
+        {
+        c->b->WL(ii,jj) = c->psim->WLk(ii,jj);
+        c->b->eta(ii,jj) = c->psim->WLk(ii,jj) - c->b->depth(ii,jj);
+        }
+    };
+
+    for(auto q : oldP)
+    take(q);
+    for(auto q : P)
+    if(!q->fresh)
+    take(q);
+
+    return true;
+}
+
+void sflow_amr::si_water_new()
+{
+    film = p0->A244;
+
+    for(auto q : P)
+    {
+        if(q->lev<1)
+        continue;
+        sflow_amr_patch *c = SP(q);
+        lexer *pp = c->pp;
+        for(int ii=EXT; ii<EXT+q->nx; ++ii)
+        for(int jj=EY; jj<EY+q->ny; ++jj)
+        if(pp->flagslice4[lij(pp,ii,jj)]>0)
+        {
+            double &wl = c->b->WL(ii,jj);
+
+            if(q->fresh)
+            c->psim->WLk(ii,jj) = wl;
+
+            if(pp->wet[lij(pp,ii,jj)]==0 && wl<p0->A244)
+            {
+            wl = p0->A244;
+            c->b->eta(ii,jj) = wl - c->b->depth(ii,jj);
+            }
+        }
+        if(q->fresh)
+        c->psim->wini = true;
+    }
+}
+
+// the water of all grids for the log: WLk on the leaf cells, without the film
+double sflow_amr::si_mass()
+{
+    double m = 0.0;
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        lexer *q = (g<0) ? p0 : SP(g)->pp;
+        fdm2D *bb = (g<0) ? b0 : SP(g)->b;
+        sflow_momentum_SI *sm = gsi(g);
+        const bool wk = (sm!=nullptr && (sm->qini || sm->wini));
+        const int i0 = (g<0) ? 0 : EXT, j0 = (g<0) ? 0 : EY;
+        const int ni = (g<0) ? q->knox : P[g]->nx, nj = (g<0) ? q->knoy : P[g]->ny;
+
+        for(int ii=i0; ii<i0+ni; ++ii)
+        for(int jj=j0; jj<j0+nj; ++jj)
+        if(q->flagslice4[lij(q,ii,jj)]>0 && rsi_leaf(g,ii,jj))
+        {
+            double wl = wk ? sm->WLk(ii,jj) : bb->WL(ii,jj);
+            if(!wk && b0->sg==nullptr && !hydro_sflow::wetting(p0) && wl<=p0->A244+1.0e-6)
+            wl = 0.0;
+            m += wl*((q->geo_curv==1) ? q->AREA2D[lij(q,ii,jj)] : q->DXN[ii+marge]*q->DYN[jj+marge]);
+        }
+    }
+    return m;
+}
+
 // --------------------------------------------------------------------- the step
 void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
 {
@@ -374,6 +681,12 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // the water column of the step before, then the state of t^n around the grids
     si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_restore(q,bb,pgc); });
+
+    // shoreline: the covered cells start the step with the surface of their wet children (depth_update at the end of the last
+    // step set it from the mean water level and the mean bed)
+    if(si_lv)
+    for(int l=0; l<maxlev; ++l)
+    sfc_stage(l);
 
     // X 10 3: the ship pressure of the step, of the time n+theta (step_single); the patches evaluate the
     // body of level 0 before and after it moves (ship_patches, sflow_amr_ship.cpp)
@@ -430,11 +743,29 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
         }
     }
 
+    // the bed of the coarse cells around the patches for the faces next to dry ones (sflow_momentum_SI::face_depth)
+    if(si_lv)
+    for(auto q : P)
+    if(q->lev>=1)
+    si_pdep(*SP(q));
+
     // X 402 2/3: the level of the rigid hull once more, now that the cells around the grids have the water of t^n (ship_begin was
     // before that: the two sides of a rank boundary had different levels there, and the step broke down)
     if(psim0->hull)
     for(int g : rsi_grids())
     gsi(g)->hull_level(glex(g),g<0 ? b0 : SP(g)->b);
+
+    if(b0->sg!=nullptr)
+    si_subfaces(pgc);
+
+    // the face discharges of t^n of the patches new at the last regrid, then one value per face between two patches of a level
+    if(si_lv && b0->sg==nullptr)
+    {
+        for(int l=1; l<=maxlev; ++l)
+        si_level(pgc,l,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { if(!m->qini) m->q_fresh(q,bb,pgc); });
+
+        si_fillq(pgc);
+    }
 
     si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_begin(q,bb,pgc); });
 
@@ -636,6 +967,25 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
     {
     cache_stage(0);
     fill_level0(pgc,0);
+    }
+
+    // the outputs on the finest grid (gauges, probes, free surface) read the end-of-step state of the patches up to the cells
+    // around them (fills_current), as the explicit step (step_end).  Without it an output within two cells of a rank boundary
+    // through a patch came from level 0: a gauge at a dike gave another level on 4 ranks than on one
+    if(nblk==0 && patches_total>0)
+    {
+    double t0 = MPI_Wtime();
+    cache_stage(0);
+    for(int l=1; l<=maxlev; ++l)
+    fill_level(pgc,l,0);
+    tm[0] += MPI_Wtime()-t0;
+
+    comms_off guard(pgc);
+    for(auto q : P)
+    {
+        sflow_amr_patch *c = SP(q);
+        c->psim->face_velocities(c->pp,c->b,pgc,c->b->WL);
+    }
     }
 
     load_step(p);

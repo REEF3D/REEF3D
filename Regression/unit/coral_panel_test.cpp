@@ -4464,15 +4464,15 @@ static void test_hull_cut()
     const double L = 3.0, g = 9.81, rho = 999.1;
     {
         resistance_options o;
-        o.rho = rho; o.g = g; o.L = L; o.U = {0.3*std::sqrt(g*L)}; o.michell = false; o.nonlinear = 15; o.nl_raise = 1.5;
+        o.rho = rho; o.g = g; o.L = L; o.U = {0.3*std::sqrt(g*L)}; o.michell = false; o.raven = 15; o.raven_raise = 1.5;
         o.fs_points = 3; o.verbose = false;
         const auto rb = ship_resistance(panel_mesh::wigley(L, 0.3, 0.1875, 80, 16, 0.0), o);
         const auto rc = ship_resistance(wigley_freeboard(L, 0.3, 0.1875, 80, 16, 0.0, 0.1, 6), o);
-        const double cb = rb[0].cw(rb[0].nl_R, rho), cc = rc[0].cw(rc[0].nl_R, rho);
-        check(rb[0].nl_converged && rc[0].nl_converged && std::fabs(cc/cb - 1.0) < 0.03 &&
+        const double cb = rb[0].cw(rb[0].raven_R, rho), cc = rc[0].cw(rc[0].raven_R, rho);
+        check(rb[0].raven_converged && rc[0].raven_converged && std::fabs(cc/cb - 1.0) < 0.03 &&
               std::fabs(rc[0].dawson_p/rb[0].dawson_p - 1.0) < 1e-6,
               fmt("nonlinear steady flow, Wigley Fn 0.3: the hull with its freeboard cut at the wave Cw %.4e (%.0f steps), the band %.4e "
-                  "(%.0f steps)", cc, rc[0].nl_steps, cb, rb[0].nl_steps));
+                  "(%.0f steps)", cc, rc[0].raven_steps, cb, rb[0].raven_steps));
     }
     // steady_surface on Wigley III (Fn 0.3, lambda/L 1.5, the mesh of test_rankine_steady_surface): ss_freeboard against the
     // band, heave and pitch within 2 %

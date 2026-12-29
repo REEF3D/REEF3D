@@ -353,7 +353,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     if(p->A538>0.0)
     cout<<", mass flux dissipation "<<p->A538;
 
-    cout<<", thin-water velocities below "<<p->A546<<" m (A 546)";
+    cout<<", thin-water velocities below "<<thin_depth(p)<<" m (A 546)";
 
     cout<<endl;
 
@@ -1157,6 +1157,12 @@ void nhflow_momentum_SI::si_begin(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     psolv = S.psolv;
     nhflow_fsf *pfsf = S.pfsf;
 
+    // the open sides of a coast (B 520 1 along y-, y+): the waves and the mean flow of their ghost cells come in, the
+    // rest leaves (Riemann)
+    for(int e=3;e<=4;++e)
+    if(pflow->open_coast(e))
+    method[e==3 ? 3 : 2] = 3;
+
     // the implicit horizontal diffusion: iterations and time of this step
     hd_iter = 0;
     hd_time = 0.0;
@@ -1733,6 +1739,16 @@ void nhflow_momentum_SI::eddy_floor(lexer *p, fdm_nhf *d)
     }
 
     i=ii; j=jj; k=kk;
+}
+
+double nhflow_momentum_SI::thin_depth(lexer *p)
+{
+    // A 546, the depth below which the velocities are desingularised. Its default of 0.05 m is a value of the field: in a
+    // laboratory surf zone the bores run in less water, their velocities came out too small and they lost too little height.
+    // With generated waves (B 92) a tenth of their height at most
+    const double H = p->B92>0 ? MAX(p->B91_1,p->B93_1) : 0.0;
+
+    return (H>0.0 && p->A546==0.05) ? MIN(p->A546,0.1*H) : p->A546;
 }
 
 double nhflow_momentum_SI::vb_layer(lexer *p, fdm_nhf *d, int a, int b, int kk)
@@ -2357,13 +2373,14 @@ void nhflow_momentum_SI::si_stage_vel(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     // below the depth A 546 desingularised (Kurganov and Petrova 2007), as sflow_momentum_SI::rk_stage:
     // u = sqrt(2) h (uh)/sqrt(h^4 + max(h^4, h_v^4)); a wetting cell gets the momentum of its deep
     // neighbours with the inflow while its depth is that of t^n
-    const double hv4 = p->A546*p->A546*p->A546*p->A546;
+    const double ht = thin_depth(p);
+    const double hv4 = ht*ht*ht*ht;
 
     LOOP
     {
         if(p->wet[IJ]==1 && WL0(i,j)>p->A544)
         {
-            if(WL0(i,j)>=p->A546)
+            if(WL0(i,j)>=ht)
             {
             d->U[IJK] = UHs[PIJK]/WL0(i,j);
             d->V[IJK] = VHs[PIJK]/WL0(i,j)*p->y_dir;
@@ -2456,7 +2473,16 @@ void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     LOOP
     FSy[PIJK] = p->j_dir==1 ? d->G[IJK] : 0.0;
 
+    // the stresses of the turbulence model in the w equation (T 33 1, QCR A 563, EARSM A 559): with the non-hydrostatic
+    // pressure only. The hydrostatic step (A 520 0) has no pressure that balances d tau_33/dz: w grew with it to
+    // 2 m/s in an open channel (400 s), its strain raised nu_t by a factor of 10 to 30 and mixed the profile to a plug
+    if(p->A520>0)
     pturb->ksource(p,d);
+
+    else
+    LOOP
+    d->H[IJK] = 0.0;
+
     pflow->ksource_nhflow(p,d,pgc,pvrans,WL0);
     krhs(p,d,pgc);
 

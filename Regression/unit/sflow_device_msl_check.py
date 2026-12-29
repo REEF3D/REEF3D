@@ -2,7 +2,7 @@
 # Architect: Hans Bihs
 #
 # The kernel text of REEF3D::SFLOW on a device as the Metal compiler gets it (src/sflow_device_metal.cpp: prelude +
-# sfl_kernel_source + sfl_si_kernel_source + the entry points), checked on any machine: the text is compiled as C++ with
+# sfl_kernel_source + sfl_si_kernel_source + sfl_tu_kernel_source + the entry points), checked on any machine: the text is compiled as C++ with
 # the words of the Metal Shading Language mapped to C++. For every kernel the entry point must exist, use no buffer index
 # twice and none above 30, and hand the buffers to the kernel in the order of the reference device (SFL_LAUNCH: f[n], b[n]
 # is buffer n+1). This is not the Metal compiler: it catches a text that does not survive the stringification, a call with
@@ -20,21 +20,24 @@ src = os.path.join(a.reef3d, "src")
 
 metal = open(os.path.join(src, "sflow_device_metal.cpp")).read()
 part = {}
-for w in ("sfl_metal_prelude", "sfl_metal_entries", "sfl_metal_si_entries"):
+for w in ("sfl_metal_prelude", "sfl_metal_entries", "sfl_metal_si_entries", "sfl_metal_tu_entries"):
     m = re.search(w + r' = R"MSL\((.*?)\)MSL"', metal, re.S)
     if not m:
         sys.exit("sflow_device_msl_check: %s of sflow_device_metal.cpp not found" % w)
     part[w] = m.group(1)
-entries = part["sfl_metal_entries"] + "\n" + part["sfl_metal_si_entries"]
+entries = part["sfl_metal_entries"] + "\n" + part["sfl_metal_si_entries"] + "\n" + part["sfl_metal_tu_entries"]
 
 dump = r'''
 #include "sflow_device_si_kernels.h"
+#include "sflow_device_turb_kernels.h"
 #include <cstdio>
 int main()
 {
     fputs(sfl_kernel_source,stdout);
     fputs("\n",stdout);
     fputs(sfl_si_kernel_source,stdout);
+    fputs("\n",stdout);
+    fputs(sfl_tu_kernel_source,stdout);
     fputs("\n@@\n",stdout);
     for(int k=0;k<SIK_N;++k)
     puts(sfl_kernel_names[k]);
@@ -84,7 +87,7 @@ def split(s):
     return out + [cur.strip()]
 
 def calls(s):
-    for m in re.finditer(r"\b(sf[lx]_\w+|sis_\w+|nhx_\w+|shx_\w+)\(\s*P\s*,", s):
+    for m in re.finditer(r"\b(sf[lx]_\w+|sis_\w+|nhx_\w+|shx_\w+|stu_\w+)\(\s*P\s*,", s):
         n, depth = m.end(), 1
         while depth:
             depth += s[n] == "("
@@ -93,7 +96,7 @@ def calls(s):
         yield m.group(1), split(s[m.end():n - 1])
 
 ref = {}
-for h in ("sflow_device_kernels.h", "sflow_device_si_kernels.h"):
+for h in ("sflow_device_kernels.h", "sflow_device_si_kernels.h", "sflow_device_turb_kernels.h"):
     s = open(os.path.join(src, h)).read().replace("\\\n", "\n")
     for f, args in calls(s):
         b = [re.fullmatch(r"[fb]\[(\d+)\]", x) for x in args]

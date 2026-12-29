@@ -1,0 +1,34 @@
+{
+ "base": "cfd_3d_dambreak_amr_pic1_ckpt",
+ "np": 1,
+ "steps": 40,
+ "same_as": "cfd_3d_dambreak_amr_pic1_ckpt",
+ "chain": [
+  {
+   "case": "cfd_3d_dambreak_amr_pic1_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_WSF",
+    "REEF3D_CFD_PIC"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "tags": [
+  "quick",
+  "3d",
+  "dambreak",
+  "pic",
+  "amr",
+  "singlephase",
+  "onestep",
+  "checkpoint"
+ ],
+ "description": "The restart of cfd_3d_dambreak_amr_pic1_ckpt from step 20; regression.py ranks: bitwise the uninterrupted run.",
+ "covers": [
+  "pic_f_amr::ckpt_grids, ckpt_restore"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -33,7 +33,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<iomanip>
 
-sediment_susp2D::sediment_susp2D(lexer *p) : M(p),C(p),Ceq(p),ED(p),hn(p),rate(p),beta(p),Fx(p),Gx(p),Fy(p),Gy(p),clip(0.0)
+sediment_susp2D::sediment_susp2D(lexer *p) : M(p),C(p),Ceq(p),ED(p),hn(p),rate(p),beta(p),area(p),Fx(p),Gx(p),Fy(p),Gy(p),clip(0.0)
 {
     SLICEBASELOOP
     M(i,j)=C(i,j)=Ceq(i,j)=ED(i,j)=hn(i,j)=rate(i,j)=beta(i,j)=0.0;
@@ -211,6 +211,7 @@ void sediment_susp2D::equilibrium(lexer *p, fdm2D *b, ghostcell *pgc, sediment_f
     {
     Ceq(i,j) = 0.0;
     beta(i,j) = 0.0;
+    area(i,j) = 1.0;
     }
     
     SLICELOOP4
@@ -272,9 +273,49 @@ void sediment_susp2D::equilibrium(lexer *p, fdm2D *b, ghostcell *pgc, sediment_f
     ws *= pow(MAX(1.0-C(i,j),0.0),4.7);
     
     beta(i,j) = ws*F;
+    area(i,j) = surface(p,b);
     }
     
     pgc->gcsl_start4(p,Ceq,1);
+}
+
+// Surface of the bed under water over the plan area of the cell. The flow picks the sand up from the surface, the sand
+// settles straight down: on a slope of 35 deg the bed loses 1/cos = 1.22 times the pick-up of a flat one. This is how the
+// side walls of a breach or a channel give sand to a flow that is already full of it. The bed is linear between the cell
+// centres, each cell has the half of it on each side; towards a dry cell it has the wall up to the water level
+double sediment_susp2D::surface(lexer *p, fdm2D *b)
+{
+    const double z = b->bed(i,j);
+    const double zw = z + b->WL(i,j);
+
+    // slope and share of the half cell towards a neighbour
+    auto side = [&](int flag, int wet, double zn, double dist, double &slope, double &len)
+    {
+    slope = (flag>0) ? (zn-z)/dist : 0.0;
+    len = 1.0;
+
+        if(flag>0 && wet==0 && zn>z)
+        len = MAX(2.0*MIN((zw-z)/(zn-z),1.0),1.0);
+    };
+
+    double sx[2],lx[2],sy[2]={0.0,0.0},ly[2]={1.0,1.0};
+
+    side(p->DFBED[Im1J],p->wet[Im1J],b->bed(i-1,j),p->DXP[IM1],sx[0],lx[0]);
+    side(p->DFBED[Ip1J],p->wet[Ip1J],b->bed(i+1,j),p->DXP[IP],sx[1],lx[1]);
+
+    if(p->j_dir==1)
+    {
+    side(p->DFBED[IJm1],p->wet[IJm1],b->bed(i,j-1),p->DYP[JM1],sy[0],ly[0]);
+    side(p->DFBED[IJp1],p->wet[IJp1],b->bed(i,j+1),p->DYP[JP],sy[1],ly[1]);
+    }
+
+    double sum = 0.0;
+
+    for(int m=0; m<2; ++m)
+    for(int n=0; n<2; ++n)
+    sum += 0.25*MAX(lx[m],ly[n])*sqrt(1.0 + sx[m]*sx[m] + sy[n]*sy[n]);
+
+    return sum;
 }
 
 void sediment_susp2D::advection(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)
@@ -514,7 +555,7 @@ void sediment_susp2D::exchange(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm 
         }
     
     const double bt = beta(i,j)*p->dt;
-    const double Mn = (M(i,j) + bt*Ceq(i,j))/(1.0 + bt/h1);
+    const double Mn = (M(i,j) + bt*area(i,j)*Ceq(i,j))/(1.0 + bt/h1);
     
     ED(i,j) += Mn - M(i,j);
     M(i,j) = Mn;

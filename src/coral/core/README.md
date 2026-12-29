@@ -13,7 +13,7 @@ Core of CORAL: the data types and the multibody machinery every other folder bui
 * `coral_constraint.h/.cpp`: constraints and joints: fixed, spherical, revolute, prismatic, cylindrical, planar (joint coordinate and rate, actuator force and torque in the joint)
 * `coral_model.h/.cpp`: bodies, generalized coordinates (scalar degrees of freedom such as modal amplitudes, after the 6 per body), point masses at offsets on bodies, constraints, loads; generalized forces, inertia forces, constraint Jacobian; configuration save/set for the solvers
 * `coral_points.h/.cpp`: material points of the structure (`point_set`: position, velocity, acceleration, forces back to the generalized coordinates) for distributed loads; `body_points` for points on bodies and frame nodes
-* `coral_force.h/.cpp`: constant point force and moment on a body (optional ramp)
+* `coral_force.h/.cpp`: point force and moment on a body, constant (optional ramp) and from a table in time (optional periodic), in global axes or in those of the body
 * `coral_linsolve.h/.cpp`: the Newton systems as triplets: dense LU up to 400 unknowns, sparse LU (COLAMD) above, symbolic analysis kept while the pattern stays
 * `coral_block_lu.h/.cpp`: LU of 3 x 3 blocks for models with nets (their unknowns come in threes): minimum degree order, subtrees
   of the elimination (the pens of a farm) on several threads, the residual checked; where it is not small the sparse LU takes over

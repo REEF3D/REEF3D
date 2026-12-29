@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"sflow_vtp_fsf.h"
 #include"sflow_vtp_bed.h"
 #include"sflow_print_max.h"
+#include"sflow_turb_io.h"
 #include"met_forcing.h"
 #include"met_provider.h"
 #include"lagoon_output.h"
@@ -54,10 +55,10 @@ struct { int pulls=0; double pull=0.0, fsf=0.0, bed=0.0, met=0.0; } dev_out;
 // X 402 2/3 on a device: the fields of the hulls in the layout of the host, filled in their windows
 struct sflow_f::device_hull
 {
-    device_hull(lexer *p) : WL(p), UH(p), VH(p), k(p), zd(p), dr(p), e(p), s(p), sps(p) {}
+    device_hull(lexer *p) : WL(p), UH(p), VH(p), k(p), zd(p), dr(p), e(p), s(p), sps(p), spn(p), en(p) {}
     slice4 WL, UH, VH;          // explicit step: the output of a stage
     slice4 k, zd, dr, e, s;     // semi-implicit step: sflow_momentum_SI::hull_level; s: sis_hull
-    slice4 sps;                 // ... the level of the ship pressure of the step
+    slice4 sps, spn, en;        // ... the level of the ship pressure of the step, at t^n; with e^n
     bool rigid = false;         // X 402 2/3, else the friction A 218 1 only
     std::vector<sflow_device::win> w;
     void windows(sixdof *p6dof)
@@ -158,6 +159,7 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
     device_walls(p,b,pgc);
 
     pdev->push(p,b);
+    device_turb(p,b,pgc,true);
     device_pulled = p->count;
     device_step_t = p->simtime;
 
@@ -428,6 +430,51 @@ void sflow_f::device_fields(lexer *p, fdm2D *b, ghostcell *pgc, bool stag)
     pmom->device_fields(p,b,pgc);
 }
 
+// turbulence (A 260): k, epsilon (omega) and the eddy viscosity to the device (set) or from it, with their ghost cells and
+// the values of t^n of the CPU model: for the outputs, the checkpoints and the bed shear stress from k (S 16 4)
+void sflow_f::device_turb(lexer *p, fdm2D *b, ghostcell *pgc, bool set)
+{
+    if(!pdev->turbulence_on())
+    return;
+
+    SLICELOOP4
+    {
+        double k = 0.0, e = 0.0, nut = 0.0;
+
+        if(set)
+        {
+        pdev->turb_set(IJ,pturb->kinval(i,j),pturb->epsval(i,j),b->eddyv(i,j));
+        continue;
+        }
+
+        pdev->turb_get(IJ,k,e,nut);
+        b->eddyv(i,j) = nut;
+
+        if(p->A260==1 || p->A260==2)
+        {
+        pturb->kinget(i,j,k);
+        pturb->epsget(i,j,e);
+        b->kin(i,j) = k;
+        }
+    }
+
+    if(set)
+    return;
+
+    pgc->gcsl_start4(p,b->eddyv,24);
+
+    sflow_turb_io *pt = (p->A260==1 || p->A260==2) ? dynamic_cast<sflow_turb_io*>(pturb) : nullptr;
+
+    if(pt!=nullptr)
+    {
+    pgc->gcsl_start4(p,pt->kin,pt->gcval_kin);
+    pgc->gcsl_start4(p,pt->eps,pt->gcval_eps);
+    pgc->gcsl_start4(p,b->kin,pt->gcval_kin);
+    pt->ktimesave(p,b,pgc);
+    pt->etimesave(p,b,pgc);
+    }
+}
+
 // the still water depth of the wall faces as the CPU step holds it (sflow_reconstruct_*::reconstruct_WL: the mean of
 // the two cells, the ghost faces from gcsl_start1/2)
 void sflow_f::device_walls(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -474,6 +521,8 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     device_fields(p,b,pgc,pass==0 || !pdev->semi_implicit());
     }
 
+    device_turb(p,b,pgc,false);
+
     // the level of the wet cells of an outflow side that is no open edge (F 50 2/3; sflow_eta::depth_update after the
     // step): the fields of the output as those of the CPU. The step itself takes the water column it kept
     // (sflow_momentum_SI::si_restore), on the CPU as on the device. The explicit step with B 60 sets it on the device
@@ -494,9 +543,9 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
             if((cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1) || (cs==1 && p->open_xm==1))
             continue;
 
-            // a free outfall of the semi-implicit step (the level at or below the bed of the cell): the cell keeps its
-            // water (sflow_eta::depth_update)
-            if(pdev->semi_implicit() && wsfout - b->bed(i,j) <= p->A244)
+            // a free outfall (the level at or below the bed of the cell; the explicit step on a curvilinear grid not yet):
+            // the cell keeps its water (sflow_eta::depth_update)
+            if((pdev->semi_implicit() || p->geo_curv!=1) && wsfout - b->bed(i,j) <= p->A244)
             continue;
 
             if((wout[n]>=0 ? wout[n] : p->wet[IJ])==1)
@@ -756,6 +805,13 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     if(pdev->explicit_nh())
     cout<<"piter (device): "<<pdev->ex_iterations()<<endl;
 
+    // turbulence: the passes and sweeps of the step
+    if(p->A260==1)
+    cout<<"k-epsilon on the device: max ce2 dt eps/k "<<setprecision(3)<<pdev->turb_rate()<<", passes "<<pdev->turb_passes()<<", sweeps "<<pdev->turb_sweeps()<<endl;
+
+    if(p->A260==2)
+    cout<<"k-omega on the device: passes "<<pdev->turb_passes()<<", sweeps "<<pdev->turb_sweeps()<<endl;
+
     // breaking cells of the step (breaking_count)
     if(pdev->breaking_on())
     cout<<"breaking: "<<pdev->breaking_cells()<<endl;
@@ -788,7 +844,13 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     b->met->update(p,pgc);
 
     if(pdmb!=nullptr)
+    {
     device_mb_pull(p,b,pgc);
+
+    // semi-implicit step: the water without the film of the dry cells, which is not on the host
+    if(p->A226==1)
+    device_mb_mass();
+    }
 
     ++dev_out.pulls;
     dev_out.pull+=pgc->timer()-pullstart;
@@ -856,14 +918,14 @@ void sflow_f::device_ship(lexer *p, fdm2D *b, ghostcell *pgc)
 void sflow_f::device_press(lexer *p, fdm2D *b)
 {
     int i0,i1,j0,j1;
-    std::vector<double> v;
+    std::vector<double> v,vn;
 
     pdev->breaking_ships_off();
 
     for(int nb=0; nb<p6dof->sflow_windows(); ++nb)
-    if(p6dof->sflow_press_window(p,nb,i0,i1,j0,j1,v))
+    if(p6dof->sflow_press_window(p,nb,i0,i1,j0,j1,v,vn))
     {
-    pdev->set_ship(p,i0,i1,j0,j1,v);
+    pdev->set_ship(p,i0,i1,j0,j1,v,vn);
     pdev->breaking_ship(p,b,i0,i1,j0,j1);
 
         if(pdhull!=nullptr)
@@ -873,7 +935,10 @@ void sflow_f::device_press(lexer *p, fdm2D *b)
 
         for(int ii=i0; ii<i1; ++ii)
         for(int jj=j0; jj<j1; ++jj)
-        pdhull->sps(ii,jj) = -v[k++]/rg;
+        {
+        pdhull->sps(ii,jj) = -v[k]/rg;
+        pdhull->spn(ii,jj) = -vn[k++]/rg;
+        }
         }
     }
 
@@ -983,9 +1048,10 @@ void sflow_f::device_hull_level(lexer *p, fdm2D *b, bool first)
         {
         h.s(ii,jj) = (h.e(ii,jj) - h.k(ii,jj)*(b->eta(ii,jj) + h.zd(ii,jj)))/(1.0 + h.k(ii,jj));
         h.WL(ii,jj) = h.sps(ii,jj) + h.e(ii,jj);
+        h.en(ii,jj) = h.spn(ii,jj) + h.e(ii,jj);
         }
 
-        pdev->hull_store(w,h.WL.V,h.k.V,h.s.V);
+        pdev->hull_store(w,h.WL.V,h.en.V,h.k.V,h.s.V);
         }
     }
 
@@ -1146,6 +1212,7 @@ void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
     pgc->gcsl_start4(p,b->hp,50 + p->F50);
 
     pflow->device_background(p);
+    b->qoset = false;     // the face discharges of the step stay on the device
     pflow->discharge2D(p,b,pgc);
     pflow->inflow2D(p,b,pgc,b->U,b->V,b->bed,b->eta);
 
@@ -1174,7 +1241,17 @@ void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
         hg = b->eta(i+di,j+dj) + b->depth(i,j);
         }
 
-        pdev->edge_set(side,n,own,own ? hg - b->depth(i,j) : 0.0,b->U(i+di,j+dj),b->V(i+di,j+dj));
+        // ... of a cell that is dry now, for the stages it is wet in (waterlevel2D)
+        else
+        if(kind==3 && (p->F50==2 || p->F50==3) && !pdev->semi_implicit())
+        {
+        own = true;
+        const double ws = p->F62>-1.0e20 ? outflow_level(p,p->F62) : p->phimean;
+        const bool fall = ws - b->bed(i,j) <= p->A244 && p->geo_curv!=1;
+        hg = (fall ? MAX(ws,b->bed(i,j)) : ws) - p->wd + b->depth(i,j);
+        }
+
+        pdev->edge_set(side,n,own ? ((kind==3 && !pdev->semi_implicit()) ? 2 : 1) : 0,own ? hg - b->depth(i,j) : 0.0,b->U(i+di,j+dj),b->V(i+di,j+dj));
         }
     }
 }

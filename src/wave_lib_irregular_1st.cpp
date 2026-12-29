@@ -114,8 +114,24 @@ wave_lib_irregular_1st::wave_lib_irregular_1st(lexer *p, ghostcell *pgc) : wave_
     for(n=0;n<p->wN;++n)
     sinhkd[n] = sinh(ki[n]*wdt);
     
-    // waves on a background (B 530): spectrum based irregular waves only
-    bg_ok = p->B92==31 && p->B85!=4 && p->B85!=5 && p->B85!=6;
+    // waves on a background (B 530): spectrum based irregular (31) and focused waves (41), reconstructed waves (51);
+    // not the wave packets (B 85 4, 5, 6)
+    bg_ok = p->B92==51 || ((p->B92==31 || p->B92==41) && p->B85!=4 && p->B85!=5 && p->B85!=6);
+    
+    // focused waves: the phase is k (x-xF) - omega (t-tF), so ei follows k (wave_comp_set) and the group
+    // focuses at xF, tF on the background too
+    if(bg_ok && p->B92==41)
+    {
+        foc_x.resize(p->wN);
+        foc_e.resize(p->wN);
+        
+        for(n=0;n<p->wN;++n)
+        {
+        foc_x[n] = p->B130>0 ? cosbeta[n]*p->B81_1 + sinbeta[n]*p->B81_3 : p->B81_1;
+        foc_e[n] = ei[n] - ki[n]*foc_x[n];
+        }
+    }
+    
     bg_n = p->wN;
     bg_h = wdt;
     bg_Ai0.assign(Ai,Ai+bg_n);
@@ -803,6 +819,10 @@ void wave_lib_irregular_1st::wave_comp_set(int n, double k, double sigma, double
     bg_si[n] = sigma;
     bg_af[n] = af;
     Ai[n] = bg_Ai0[n]*af;
+    
+    if(!foc_x.empty())
+    ei[n] = k*foc_x[n] + foc_e[n];
+    
     bg_dirty = true;
 }
 
@@ -835,6 +855,9 @@ void wave_lib_irregular_1st::wave_comp_update()
     const int N = int(cache_x.size());
     const int M = bg_n;
     ph_q = -1;   // column phases with the new k
+    
+    if(!foc_x.empty())
+    cache_t = -1.0e300;   // the time phases hold ei, which follows k
     
     for(int q=0;q<N;++q)
     for(int m=0;m<M;++m)

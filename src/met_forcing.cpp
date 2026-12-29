@@ -213,7 +213,7 @@ double met_forcing::charnock(double U) const
     return (1.0-w)*z0c[n] + w*z0c[n+1];
 }
 
-void met_forcing::source_sflow(lexer *p, ghostcell *pgc, slice &F, int dir, slice &WL, slice &UH, slice &VH)
+void met_forcing::source_sflow(lexer *p, ghostcell *pgc, slice &F, int dir, slice &WL, slice &UH, slice &VH, slice *share)
 {
     update(p,pgc);
 
@@ -226,7 +226,7 @@ void met_forcing::source_sflow(lexer *p, ghostcell *pgc, slice &F, int dir, slic
     if(wind)
     SLICELOOP4
     WETDRY
-    F(i,j) += ice!=nullptr ? (1.0-(*ice)(i,j))*T(i,j) : T(i,j);
+    F(i,j) += (ice!=nullptr ? (1.0-(*ice)(i,j))*T(i,j) : T(i,j))*(share!=nullptr ? (*share)(i,j) : 1.0);
 
     if(pressure)
     SLICELOOP4

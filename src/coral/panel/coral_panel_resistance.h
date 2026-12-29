@@ -63,6 +63,7 @@ Architect: Hans Bihs
 //   at them. Michell's integral over a bed (Sretenskii 1937), k from the wave of the elementary direction,
 //     R = 2 rho g/pi int_k1^inf |P|^2 k/(k^2 - k0 k tanh k h)^(1/2) dk,  P = int int f_x cosh k(z + h)/cosh k h exp(i m x) dx dz,
 //   m^2 = k0 k tanh k h, k1 = k0 tanh k1 h the transverse wave; deep water: k = k0 l^2. Not between walls.
+//   The nonlinear free surface: coral_panel_nonlinear.h.
 //   The linear systems (solver): 0 the dense LU of the hull and free-surface sources; 1 iterative: the velocity of the
 //   unit sources as hierarchical matrices (coral_panel_hmatrix.h; hull at hull once, free surface at hull and all
 //   sources at the free-surface points per speed), the upwind difference as a sparse factor, GMRES with the sparse LU
@@ -87,7 +88,8 @@ namespace coral
         double rho = 1025.0;
         double g = 9.81;
         double L = 0.0;                    // reference length (<= 0: the waterline length of the mesh)
-        double depth = 0.0;                // a flat sea bed at z = -depth (<= 0: deep water); U below (g depth)^(1/2)
+        double depth = 0.0;                // a flat sea bed at z = -depth (<= 0: deep water); U below (g depth)^(1/2). The nonlinear method
+                                           //   puts walls at fs_width then, if there is no tank
         double tank = 0.0;                 // the walls of a tank at y = +-tank/2 (<= 0: none); then fs_width is not used, michell must be off
         std::vector<double> U;             // speeds [m/s]
         bool michell = true;
@@ -122,17 +124,23 @@ namespace coral
         double gmres_tol = 1.0e-10;        //   relative residual
         int gmres_restart = 100;
         int gmres_maxit = 3000;
-        // nonlinear > 0: after Dawson's solution the nonlinear steady flow by Raven's iteration (solve_nonlinear), at most
-        // this many steps: the free surface and the hull's waterline on the last elevation, sources raised nl_raise panel
-        // sizes above it, the combined condition linearised about the last flow; until the elevation changes by less than
-        // nl_tol of the transverse wave 2 pi U^2/g; nl_relax the share of each step's change of the elevation. Near the
+        // raven > 0 (input: nonlinear <n>): after Dawson's solution the nonlinear steady flow by Raven's iteration (solve_nonlinear),
+        // at most this many steps: the free surface and the hull's waterline on the last elevation, sources raised raven_raise
+        // panel sizes above it, the combined condition linearised about the last flow; until the elevation changes by less than
+        // raven_tol of the transverse wave 2 pi U^2/g; raven_relax the share of each step's change of the elevation. Near the
         // grid's downstream and outer edges (the last 15 %) the elevation is held at the first step's (Dawson's), where
-        // the truncated grid lets the steps grow. Dense LU, fixed sinkage and trim. nl_raise 1.5: with 1 and 0.6 the
-        // Wigley hull at Fn 0.3 diverged, with 1.5 and 2 it converged
-        int nonlinear = 0;
-        double nl_raise = 1.5;
-        double nl_tol = 1.0e-4;
-        double nl_relax = 1.0;
+        // the truncated grid lets the steps grow. Dense LU, fixed sinkage and trim. raven_raise 1.5: with 1 and 0.6 the
+        // Wigley hull at Fn 0.3 diverged, with 1.5 and 2 it converged. The base flow of the Rankine seakeeping's steady_nonlinear
+        int raven = 0;
+        double raven_raise = 1.5;
+        double raven_tol = 1.0e-4;
+        double raven_relax = 1.0;
+        // the nonlinear free surface (coral_panel_nonlinear.h) beside the linear methods; the hull with its freeboard
+        bool nonlinear = false;
+        int nl_iter = 40;                  //   the most iterations
+        double nl_tol = 2.0e-3;            //   kinematic residual over U; the dynamic one, over the stagnation pressure, twice that
+        double nl_relax = 1.0;             //   share of the change of the surface per iteration
+        double fs_raise = 0.0;             //   height of the source panels above the surface [dx] (0: 0.8, 0.45 at low speed)
         bool verbose = true;
     };
 
@@ -159,14 +167,21 @@ namespace coral
         double dawson_wl_fixed = 0.0;
         double S_run = 0.0;                //   the wetted surface at the running position (cw is per S, at rest)
         double res_fz = 0.0, res_my = 0.0; //   what is left of the balance [N, N m]
+        // the nonlinear method
+        double nl_R = 0.0, nl_S = 0.0;     //   wave resistance [N], wetted surface up to the wave [m^2]
+        double nl_sinkage = 0.0, nl_trim = 0.0;  // [m] (< 0 sinks), [deg] (> 0 bow up): of the balance, or estimated at the fixed position
+        int nl_iterations = 0, nl_hull = 0, nl_fs = 0;
+        double nl_transom = 0.0;           //   half breadth over which the water leaves the edge of a transom [m]
+        bool nl_converged = false;
+        double nl_kin = 0.0, nl_dyn = 0.0; //   the largest residuals
         int n_hull = 0, n_fs = 0;          //   panels (half the hull, half the free surface)
-        // nonlinear: the steps taken, the last change of the elevation [m], converged, the resistance by the pressure
+        // raven: the steps taken, the last change of the elevation [m], converged, the resistance by the pressure
         // (hydrostatic and dynamic) on the hull wetted up to the wave [N], its vertical force [N] and the largest |zeta| at
         // the hull [m]
-        int nl_steps = 0;
-        double nl_eta = 0.0;
-        bool nl_converged = false;
-        double nl_R = 0.0, nl_fz = 0.0, nl_zwl = 0.0;
+        int raven_steps = 0;
+        double raven_eta = 0.0;
+        bool raven_converged = false;
+        double raven_R = 0.0, raven_fz = 0.0, raven_zwl = 0.0;
         double cw(double R, double rho) const {return R/(0.5*rho*U*U*S);}
     };
 
@@ -237,7 +252,7 @@ namespace coral
         // at (x, y), interpolated and faded as fs_wave_velocity (zero upstream of the grid; |y| by symmetry: V_y, H_xy,
         // H_yz, T_xy, T_yz odd in y) [m, m/s, 1/s, 1/(m s)]
         void surface_at(double x, double y, double &zeta, Vec3 &V, double H[6], double T[6]) const;
-        // the nonlinear steady flow after solve and wave_field (resistance_options::nonlinear, validation/27_steady_surface
+        // the nonlinear steady flow after solve and wave_field (resistance_options::raven, validation/27_steady_surface
         // DESIGN.md): fills nl_* of r; then fs_zeta, the wave's fields (wave_velocity, fs_wave_velocity, surface_at,
         // hull_wave) are those of the nonlinear flow less the double body, on its surface (surface_field keeps them)
         void solve_nonlinear(double U, resistance_result &r);

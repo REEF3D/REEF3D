@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_amr_dike_edge_lake",
+ "ctrl_set": {
+  "F 60": "0.8"
+ },
+ "ctrl_add": [
+  "F 72 -24.0 -4.0 -24.0 24.0 2.72"
+ ],
+ "description": "Flood through the notch of the dike of sflow_2d_amr_dike_edge_lake over the polder, thin water across the edges of the patch, closed basin: the water volume to round-off (mass log).",
+ "steps": 400,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_amr::mass_hook with G 7 0, sflow_eta::edge_limit",
+  "sflow_eta::positivity_limit: the water of the coarse cells around a patch (fdm2D::pwl)"
+ ],
+ "architect": "Hans Bihs"
+}

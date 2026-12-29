@@ -1,0 +1,8 @@
+{
+ "description": "REEF3D::CORAL dynamic positioning on an FNPF body (Z 40 1, fluid_body, dp, thruster): the box of fnpf_2d_6dof_box in regular waves is brought to a set point 5 cm ahead by two azimuth thrusters, wave filter on, one thruster fails at 1.2 s; REEF3D_FNPF_6DOF and REEF3D_CORAL (forces asked for and given, power, each thruster) compared.",
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_add": ["Z 40 1"],
+ "files": ["coral.txt"],
+ "tags": ["2d", "fnpf", "6dof", "floating", "coral"],
+ "covers": ["CORAL dynamic positioning: observer, reference model, thrust allocation, thruster lag and failure"]
+}

@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_amr_dike_edge_lake",
+ "ctrl_set": {
+  "F 60": "0.8",
+  "G 7": "1"
+ },
+ "ctrl_add": [
+  "F 72 -24.0 -4.0 -24.0 24.0 2.72"
+ ],
+ "description": "sflow_2d_amr_dike_edge_flood subcycled (G 7 1).",
+ "steps": 250,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "wetdry",
+  "subcycling"
+ ],
+ "covers": [
+  "fdm2D::pwlf: the share of a patch step in the water of the coarse cells"
+ ],
+ "architect": "Hans Bihs"
+}

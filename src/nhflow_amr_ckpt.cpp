@@ -59,6 +59,11 @@ void patch_fields(nhflow_amr_patch *c, const reefamr::ckpt_visit &v)
     c->pturb->ckpt_fields([&](const char *n, char k, double *V){ v(n,k,V,nullptr); },
                           [&](const char *n, char k, int *V){ v(n,k,nullptr,V); });
 
+    // S 12: the depth of the stored concentration (level 0: driver_ckpt.cpp); before the registry, whose list can have
+    // grown during the run that wrote the checkpoint (objects made at their first call), the arrays go by their order
+    if(c->sed!=nullptr && c->sed->ckpt_wln()!=nullptr)
+    v("sed_WLN",'S',c->sed->ckpt_wln(),nullptr);
+
     // S 10: the slices and fields of the registry of the patch (the sediment objects; the arrays of the
     // flow among them once more), in the order of their construction; raw arrays are not grid arrays
     if(c->sed!=nullptr)

@@ -88,7 +88,7 @@ public:
     void update(lexer*, ghostcell*);
 
     // momentum sources, dir 0: x, 1: y; WL, UH, VH of the stage
-    void source_sflow(lexer*, ghostcell*, slice &F, int dir, slice &WL, slice &UH, slice &VH);
+    void source_sflow(lexer*, ghostcell*, slice &F, int dir, slice &WL, slice &UH, slice &VH, slice *share=nullptr);
     void source_nhflow(lexer*, ghostcell*, double *F, int dir, slice &WL, double *UH, double *VH);
 
     // free surface VTP output (W 200 > 0)

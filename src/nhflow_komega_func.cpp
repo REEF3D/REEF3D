@@ -216,6 +216,27 @@ void nhflow_komega_func::kinsource(lexer *p, fdm_nhf *d, vrans_nhflow* pvrans)
 	++count;
     }
     
+    // stratification (A 623): G_b = -(nu_t/sigma_t) N^2, a sink implicitly, a source explicitly
+    if(GBS!=nullptr)
+    {
+    count=0;
+    LOOP
+    {
+        const double gb = GBS[IJK];
+
+        if(WALLF[IJK]==0)
+        {
+        if(gb<0.0)
+        d->M.p[count] += -gb/MAX(KIN[IJK],1.0e-10);
+
+        if(gb>0.0)
+        d->rhsvec.V[count] += gb;
+        }
+
+    ++count;
+    }
+    }
+
     // VRANS turbulence source (B 295 1)
     pvrans->kw_source(p,d,KIN,EPS);
 }
@@ -241,6 +262,42 @@ void nhflow_komega_func::epssource(lexer *p, fdm_nhf *d, vrans_nhflow* pvrans)
         }
 
     
+    // stratification (A 623): c3w omega/k G_b, G_b of nu_t0 with the bound of the production (omega/k nu_t0 <= 1).
+    // Unstable (G_b > 0): c3w = alpha, as the shear production. Stable: the c3w that gives the steady state of
+    // homogeneous stratified shear the flux Richardson number of the k-epsilon model with A 624,
+    //   Rf = (c2e - c1e)/(c2e - c1e c3e) = 0.25 for c3e = 0,  c3w = beta/beta* - (beta/beta* - alpha)/Rf = -0.28
+    // (from alpha P + c3w G_b = beta/beta* eps and P + G_b = eps). A negative c3w raises omega: a source; a positive
+    // one is a sink, taken implicitly
+    if(GBS0!=nullptr)
+    {
+    const double bb = kw_beta/p->cmu;
+    const double rf = (ke_c_2e - ke_c_1e)/(ke_c_2e - ke_c_1e*p->A624);
+    const double c3s = bb - (bb - kw_alpha)/rf;
+
+    count=0;
+    LOOP
+    {
+        const double gb = GBS0[IJK];
+        const double c3 = gb>0.0 ? kw_alpha : c3s;
+        const double ratio = MAX(EPS[IJK],0.0)/(KIN[IJK]>(1.0e-10)?(fabs(KIN[IJK])):(1.0e20));
+        double src;
+
+        if(ratio*d->EV0[IJK]<=1.0 || d->EV0[IJK]<=1.0e-20)
+        src = c3*ratio*gb;
+
+        else
+        src = c3*gb/d->EV0[IJK];
+
+        if(src>0.0)
+        d->rhsvec.V[count] += src;
+
+        if(src<0.0)
+        d->M.p[count] += -src/MAX(EPS[IJK],1.0e-20);
+
+    ++count;
+    }
+    }
+
     // VRANS turbulence source (B 295 1)
     pvrans->omega_source(p,d,KIN,EPS,kw_beta);
 }

@@ -36,6 +36,7 @@ Author: Hans Bihs
 #include"bedshear_reduction.h"
 #include"bedload_direction.h"
 #include"sediment_roughness.h"
+#include"nhflow_suspended.h"
 
 // The sediment step of one grid of the mesh refinement or of a block, in the parts that the grids run
 // before and after their shared Exner step (nhflow_amr_sed.cpp, sflow_amr_sed.cpp). The parts are those of
@@ -64,7 +65,14 @@ void sediment_f::amr_physics_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // thin water (S 131, S 132), as sediment_algorithm_nhflow (it was left out on refined and multi-block grids)
     thin_water(p,pgc,1);
 
+    // suspended load: no pick-up from a bed that is not erodible (S 74, S 134)
+    if(p->S12>0)
+    no_pickup(p);
+
 	prelax->start(p,pgc,s);
+
+    // suspended load: the mean exchange rate of several flow steps since the last bed update (S 62 1)
+    pnhfsusp->bed_rate(p,pgc,s);
 
     exner()->amr_qb(p,pgc,s);
 }
@@ -89,8 +97,25 @@ void sediment_f::amr_physics_sflow(lexer *p, fdm2D *b, ghostcell *pgc)
     exner()->amr_qb(p,pgc,s);
 }
 
+void sediment_f::amr_susp_part(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow, solver *psolv, int part)
+{
+    pnhfsusp->start_part(p,d,pgc,pnhfsuspdisc,pnhfsuspdiff,psolv,pflow,s,part);
+}
+
+void sediment_f::amr_susp_balance(lexer *p, fdm_nhf *d, const std::function<bool(int,int)> &own, double *v)
+{
+    pnhfsusp->balance_sum(p,d,s,own,v);
+}
+
+void sediment_f::amr_susp_print(lexer *p, ghostcell *pgc, const double *v)
+{
+    pnhfsusp->balance_print(p,pgc,v);
+}
+
 void sediment_f::amr_finish_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow)
 {
+    pnhfsusp->bed_done(p,s);
+
 	prelax->start(p,pgc,s);
 
     update_nhflow(p,d,pgc,pflow);

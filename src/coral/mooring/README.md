@@ -28,6 +28,11 @@ Mooring lines and cables.
 * a cable beside a monopile: the flow around the pile (`pile_flow`, `hydro/coral_pile_flow.h`), the lift and the missing vortex shedding near the bed (`near_bed`), the path slid on the bed and the contact force times it, for the wear (`outputs s`)
 * bodies that a line lies on, slides along and pushes away (`coral_obstacles.h`, `coral_mooring_obstacles.cpp`): the rocks of `rock/`; contact of nodes, segments and free points (anchors, clump weights) with their surfaces, stick and slip, the static start laid on top of them (without current)
 * line failure (`mooring_break`: at a time or a tension of an end segment; the end lets go of its body or point and moves free, checkpoints replay the failures)
+* lines that touch each other and lines in the wake of each other (`coral_mooring_contact.cpp`, keyword `line_contact`): contact of the straight
+  segments of two lines where they are nearest (crossing or side by side, without jumps from segment to segment), damping, friction, number and speed of the hits; the
+  current behind a line upstream (Huse 1993) and the pull into its wake; both also in the static start. A line does not touch itself. CORAL/validation/128
+* flow inside of a line (`coral_mooring_flow.cpp`; `contents`, `d_i`, `flow`, `slugs`): the turning force m U^2 in bends, the Coriolis force of a pipe that
+  turns, a jet at a free end, slugs of another density that travel through the line. The stretch by the pressure inside is left out. CORAL/validation/129
 * the seabed of a line (`default_seabed`): at its ground end (the lower of two); lines between two bodies (shared lines, bridles) have none unless given
 * `coral_mooring.h/.cpp`: quasi-static line (`mooring_qs`) and the mooring system (`mooring_system`: dynamic lumped-mass lines whose ends sit on bodies or on free points — bridle nodes, clump weights, buoys — advanced together; `mooring_line`: a system of one line; dynamics in `coral_mooring.cpp`, set-up, outputs and checkpoints in `coral_mooring_setup.cpp`) with the dynamic lines (axial stiffness and damping: only while a segment is taut, or with `BA_slack` in every segment as MoorDyn, normal and tangential drag and added mass, waves and current (kinematics at the converged nodes at both ends of a step, linear in between; `exact_kinematics` at every stage), smooth free-surface crossing (submerged fraction per node), seabed contact and friction (across and along the line, elliptic limit; stick-slip: anchors on shear springs up to the static limit, sliding at the kinetic one, a line on a slope stays put; or the regularized Coulomb law with `v_eps`; the anchors in `coral_mooring_friction.cpp`), cross-flow vortex-induced vibration with `Cl` > 0 (Thorsen's synchronization model as MoorDyn v2: lift at the inner nodes, the shedding phases advanced with the RK4 stages; `coral_mooring_viv.cpp`), explicit RK4 sub-steps inside the multibody step with the ends on Hermite curves, the end nodes' mass and added mass carried by the bodies, start from the catenary, settling in the water at rest, stop with the line's name when unstable)
 * `coral_mooring_friction.cpp`: seabed friction of the dynamic lines and points (`seabed_friction`, `stick_friction`: anchors on shear springs, stick up to `mu_static` times the kinetic limit, slide on the closest point of the kinetic ellipse; the regularized law with `v_eps` > 0), in its own file for the compiler's inlining of the sub-step loop
@@ -35,9 +40,13 @@ Mooring lines and cables.
   Thorsen, Ulveseter, Kim and co-workers (NTNU, VIVANA-TD) with, in CORAL: the lift growing with the amplitude of the
   vibration up to 0.4 d, the in-line force at twice the locked cross-flow shedding, the Strouhal number from the local
   Reynolds number, the mean drag of a vibrating cylinder (Vandiver 1983) without damping the vibration, and the slow
-  motion of the line (waves, its floater) filtered out of the vibration. Coefficients (built in: Cl 1.15, cF 0.19, dF
-  0.07, Cl_il 0.6, for Cdn 1.2) from VIVANA's excitation tables of rigid cylinders, none from the riser tests it is
-  validated with (CORAL/validation: Chaplin's stepped current, the NDP 38 m pipe); amplitudes with `outputs v`.
+  motion of the line (waves, its floater) filtered out of the vibration. Coefficients (built in: Cl 1.15, cF 0.171, dF
+  0.063, Cl_il 0.6, for Cdn 1.2) from VIVANA's excitation tables of rigid cylinders that move across the flow, with the
+  frequencies times 0.9: a line that also moves along the flow sheds more slowly (cF 0.19 dF 0.07: the rigid cylinder).
+  The added mass across the flow follows VIVANA's curve over the frequency of the vibration (`viv_added_mass`). Validated
+  with Chaplin's riser in a stepped current, the NDP 38 m pipe and the lazy-wave cable of FloWave (CORAL/validation; the
+  factor 0.9 is chosen with these three, nothing else); the frequency of a light cable stays up to 1.5 times too high.
+  Amplitudes with `outputs v`.
   And the older model: cross-flow VIV of the dynamic lines (`viv_lift`: the lift 1/2 rho d |v| Cl cos(phi) (q x v) and the phase rate 2 pi |v| / d (cF + dF sin(phi_yd - phi)); the RK4 stages of the phases; the start phases 2 pi j / N as MoorDyn), in its own file like the friction
 * MoorDyn v2 options of the dynamic lines: `BA` < 0 as the damping ratio of a segment's axial mode (`BA/-zeta`),
   nonlinear elasticity from a stress-strain table (`mooring_props::EA_strain`, `EA_tension`; input `EA_curve`), a

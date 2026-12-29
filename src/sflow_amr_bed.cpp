@@ -130,10 +130,11 @@ namespace
     }
 }
 
-// the fine bed applies: G 60 1 or 2 on a Cartesian grid (not G 50, not multi-block) without S 10
+// the fine bed applies: G 60 1 or 2 on a Cartesian grid (not G 50, not multi-block).  With sediment transport (S 10 1)
+// G 60 1 only: the samples are the initial erodible bed (sed_bed_regrid); those of G 60 2 hold the solids as well
 bool sflow_amr::fbed_on(lexer *p)
 {
-    return (p->G60==1 || p->G60==2) && p->geo_curv==0 && p->geo_mb==0 && p->S10==0;
+    return (p->G60==1 || p->G60==2) && p->geo_curv==0 && p->geo_mb==0 && (p->S10==0 || (p->S10==1 && p->G60==1));
 }
 
 void sflow_amr::fbed_read(lexer *p, ghostcell *pgc)
@@ -143,7 +144,7 @@ void sflow_amr::fbed_read(lexer *p, ghostcell *pgc)
     if(!fbed_on(p) || nblk>0 || p->G1==0)
     {
         if(p->mpirank==0)
-        cout<<"!!! SFLOW AMR fine bed (G 60 "<<p->G60<<"): only on a Cartesian grid (not G 50, not multi-block) without S 10 -- fine bed off !!!"<<endl;
+        cout<<"!!! SFLOW AMR fine bed (G 60 "<<p->G60<<"): only on a Cartesian grid (not G 50, not multi-block), with S 10 only G 60 1 and S 10 1 -- fine bed off !!!"<<endl;
         return;
     }
 
@@ -334,11 +335,19 @@ void sflow_amr::fbed_level0(lexer *p, fdm2D *b, ghostcell *pgc)
     if(fbed_box(p,fb,p->XN[IP],p->XN[IP1],p->YN[JP],p->YN[JP1],z))
     {
         b->bed(i,j) = b->bed0(i,j) = z;
+
+        // S 10: the samples are the erodible bed (the solids on top of it in sflow_f::ini)
+        if(p->S10>0)
+        b->topobed(i,j) = z;
+
         ++n;
     }
 
     pgc->gcsl_start4(p,b->bed,50);
     pgc->gcsl_start4(p,b->bed0,50);
+
+    if(p->S10>0)
+    pgc->gcsl_start4(p,b->topobed,50);
 
     n = pgc->globalisum(n);
 

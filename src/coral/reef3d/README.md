@@ -112,7 +112,8 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
 * fish (`coral_cages.h/.cpp`, `fish_cage.h` in `src/`): the forces (X 340) and the oxygen (C 30) of a school inside a net named by
   `fish <net>` move and deform with it; a fish with a brain (X 193) sees the nets
 * `coral_sixdof_mooring.h/.cpp`, `coral_sixdof_net.h/.cpp`: the mooring lines (X 310) and nets (X 320) of ctrl.txt on CORAL's
-  elements: catenary, implicit dynamic line, spring; rigid and flexible nets
+  elements: catenary, implicit dynamic line, spring; rigid and flexible nets. Semi-implicit NHFLOW (A 510 11/12/13): the nets
+  and the floating body are solved together within the time step (`sixdof_obj_nhflow::net_onestep`)
 * record and replay: `fluid_coupling record <file>` writes every fluid input into
   `REEF3D_CORAL/<file>`; the standalone `CORAL` replays it without the fluid (a changed structure
   with the same fluid points and strips: a tower, an RNA, a controller study on the same loads)

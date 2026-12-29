@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"reefmg_core.h"
 #include"reefmg2D.h"
 #include"si_eta2D.h"
+#include"sflow_subgrid.h"
 #include"matrix2D.h"
 #include"vec2D.h"
 #include"lexer.h"
@@ -1821,6 +1822,12 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
 
     const double tp0 = rprof().on ? rsi_prof::now() : 0.0;
 
+    // SFLOW with subgrid bathymetry (A 237 1): the Newton iteration of sflow_subgrid::solve over the cells of all grids
+    const bool subgrid = rsg[0]->R.sg!=nullptr;
+
+    if(subgrid && itmax>1)
+    itmax = sflow_subgrid::ITMAX;
+
     for(int it=0; it<itmax; ++it)
     {
         // the rows of every grid, the right-hand side and the initial guess (the grids in threads)
@@ -1830,7 +1837,12 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
             lexer *q = c->q;
             si_eta2D *e = c->R.e;
 
+            if(subgrid)
+            c->R.sg->rows(q,*c->R.rhsW,*c->R.bdiag,*c->R.etaI,e->wd_rhs(),e->wd_react());
+
+            else
             e->wd_rows(q,*c->R.rhsW,*c->R.depth,*c->R.bdiag);
+
             e->build(q,*c->R.ax,*c->R.ay,e->wd_rhs(),*c->R.etaI,e->wd_react());
 
             const vec2D &b = e->rhsv();
@@ -1893,6 +1905,22 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
         if(itmax==1)
         break;
 
+        if(subgrid)
+        {
+            double err = 0.0, ea = 0.0;
+
+            for(auto c : rsg)
+            for(size_t k=0; k<c->leaf.size(); k+=3)
+            err = std::max(err,c->R.sg->change(c->leaf[k],c->leaf[k+1],(*c->R.etaI)(c->leaf[k],c->leaf[k+1])));
+
+            MPI_Allreduce(&err,&ea,1,MPI_DOUBLE,MPI_MAX,pgc->mpi_comm);
+
+            if(ea<sflow_subgrid::TOL)
+            break;
+
+            continue;
+        }
+
         // new wet pattern (dry islands with water and without an exit wet again, si_eta2D::wd_islands; multi-block
         // grids without patches).  Only the changes of the leaf cells count: the covered rows are not in the system,
         // and their pattern follows the covered eta of the fill (the cells of an island under a patch, dry with the mean
@@ -1942,7 +1970,7 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
         si_eta2D *e = c->R.e;
         const vector<int> &w = c->leaf;
         for(size_t k=0; k<w.size(); k+=3)
-        if(e->wd_pattern(w[k],w[k+1])<0.5)
+        if(subgrid ? (*c->R.etaI)(w[k],w[k+1])<=c->R.sg->low(w[k],w[k+1]) : e->wd_pattern(w[k],w[k+1])<0.5)
         ++dry;
     }
     MPI_Allreduce(&dry,&alldry,1,MPI_INT,MPI_SUM,pgc->mpi_comm);
@@ -2002,6 +2030,10 @@ void reefamr::rsm_begin(int nv)
     rsm_val.resize(rmatch.size());
     for(size_t t=0; t<rmatch.size(); ++t)
     rsm_val[t].assign(rmatch[t].size()*nv,0.0);
+
+    rsm_xval.resize(xrmatch.size());
+    for(size_t t=0; t<xrmatch.size(); ++t)
+    rsm_xval[t].assign(xrmatch[t].size()*nv,0.0);
 }
 
 double* reefamr::rsm_slot(int id, int side, int r)
@@ -2024,25 +2056,36 @@ void reefamr::rsm_send(int l, int tag)
 {
     const int nv = rsm_nv;
 
-    face_run_at(l,nv,tag+l,
-                [&](reefamr_patch *q, int side, int r, double *sb)
-                {
-                    int id = -1;
-                    for(int n : lev[l])
-                    if(P[n]==q)
-                    {
-                        id = n;
-                        break;
-                    }
-                    const double *a = rsm_slot(id,side,r);
-                    const double *b = rsm_slot(id,side,r+fr1(side));
-                    for(int v=0; v<nv; ++v)
-                    sb[v] = 0.5*(a[v]+b[v]);
-                },
+    auto pack = [&](reefamr_patch *q, int side, int r, double *sb)
+    {
+        int id = -1;
+        for(int n : lev[l])
+        if(P[n]==q)
+        {
+            id = n;
+            break;
+        }
+        const double *a = rsm_slot(id,side,r);
+        const double *b = rsm_slot(id,side,r+fr1(side));
+        for(int v=0; v<nv; ++v)
+        sb[v] = 0.5*(a[v]+b[v]);
+    };
+
+    face_run_at(l,nv,tag+l,pack,
                 [&](int tgt, int idx, const double *w)
                 {
                     for(int v=0; v<nv; ++v)
                     rsm_val[tgt][(size_t)idx*nv+v] = w[v];
+                });
+
+    // the other grids that compute these faces (reefamr_param::ring)
+    face_run_ring(l,nv,tag+l,pack,
+                [&](reefamr_match &m, const double *w)
+                {
+                    for(size_t t=0; t<xrmatch.size(); ++t)
+                    if(!xrmatch[t].empty() && &m>=&xrmatch[t].front() && &m<=&xrmatch[t].back())
+                    for(int v=0; v<nv; ++v)
+                    rsm_xval[t][(size_t)(&m-&xrmatch[t].front())*nv+v] = w[v];
                 });
 }
 
@@ -2055,18 +2098,35 @@ void reefamr::rsm_take(int g, const std::function<void(int, int, int, const doub
     const int nv = rsm_nv;
     vector<double> m(nv);
 
-    for(auto &e : match[t])
+    auto near = [&](const reefamr_match &e)
     {
         const double *a = rsm_slot(e.child,e.side,e.r);
         const double *b = rsm_slot(e.child,e.side,e.r+fr1(e.side));
         for(int v=0; v<nv; ++v)
         m[v] = 0.5*(a[v]+b[v]);
         f(e.dir+1,e.fi,e.fj,m.data(),e.sgn);
-    }
+    };
+
+    for(const reefamr_match &e : match[t])
+    near(e);
 
     for(size_t k=0; k<rmatch[t].size(); ++k)
     {
         reefamr_match &e = rmatch[t][k];
         f(e.dir+1,e.fi,e.fj,&rsm_val[t][k*nv],e.sgn);
+    }
+
+    // the same faces where the grid holds the covered cell or computes them around its box (reefamr_param::ring): the
+    // coarse cell under the edge of a patch otherwise had the flux of its own grid when the cell outside is on another rank,
+    // and the faces and the interpolation that read it depended on the partition
+    if(t<(int)xmatch.size())
+    for(const reefamr_match &e : xmatch[t])
+    near(e);
+
+    if(t<(int)xrmatch.size() && t<(int)rsm_xval.size())
+    for(size_t k=0; k<xrmatch[t].size(); ++k)
+    {
+        const reefamr_match &e = xrmatch[t][k];
+        f(e.dir+1,e.fi,e.fj,&rsm_xval[t][k*nv],e.sgn);
     }
 }

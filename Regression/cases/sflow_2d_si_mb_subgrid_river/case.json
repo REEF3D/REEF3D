@@ -1,0 +1,24 @@
+{
+ "steps": 100,
+ "description": "subgrid bathymetry on a multi-block grid: the river of sflow_2d_si_mb_subgrid_tide with a discharge at the first block, the level at the last one (G 54), rain and infiltration (R 10 1, R 30 1) on the flood plains.",
+ "tags": [
+  "multiblock",
+  "river",
+  "hydro",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "in- and outflow of the subgrid on blocks (G 54)",
+  "hydro_sflow on the blocks: the wet share of a cell"
+ ],
+ "files": [
+  "blocks.dat",
+  "subgrid-topo.asc"
+ ],
+ "solver": "sflow",
+ "np": 1,
+ "architect": "Hans Bihs"
+}

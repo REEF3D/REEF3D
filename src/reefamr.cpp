@@ -324,6 +324,11 @@ int reefamr::flag0(int I, int J)
     return fl0[(size_t)ii*(NY0+2*FH)+jj];
 }
 
+int reefamr::flag_ghost(int ii, int jj) const
+{
+    return p0->flagslice4[lij(p0,ii,jj)];
+}
+
 void reefamr::build_flags(lexer *p)
 {
     const int me = p->mpirank;
@@ -614,7 +619,9 @@ void reefamr::setup(lexer *p, ghostcell *pgc)
             vector<double> all(tot);
             MPI_Allgatherv(XN,na,MPI_DOUBLE,&all[0],&cnt[0],&off[0],MPI_DOUBLE,reef3d_comm());
 
-            // global node K at index K+m, K in [-m, gn+m]; a rank's interior nodes take precedence
+            // global node K at index K+m, K in [-m, gn+m]; a rank's interior nodes take precedence.  The node arrays are
+            // filled for m ghost nodes on both sides; the entries behind them are 0 and are not taken: on ranks of
+            // a few cells they reached beyond the edge of the domain, and a patch at that edge had wrong spacings there
             g.assign(gn+1+2*m,0.0);
             vector<char> set(g.size(),0);
             for(int pass=0; pass<2; ++pass)
@@ -625,7 +632,8 @@ void reefamr::setup(lexer *p, ghostcell *pgc)
                 if(K<-m || K>gn+m)
                 continue;
                 const bool interior = (a>=m && a<=cnt[r]-1-3*m);
-                if((pass==0 && interior) || (pass==1 && !set[K+m]))
+                const bool filled = (a<=cnt[r]-1-2*m);
+                if((pass==0 && interior) || (pass==1 && filled && !set[K+m]))
                 {
                     g[K+m] = all[off[r]+a];
                     set[K+m] = 1;

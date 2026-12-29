@@ -244,6 +244,7 @@
             <File Name="komega_IM1.h"/>
             <File Name="komega_func.h"/>
             <File Name="komega_bc.h"/>
+            <File Name="komega_device.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Kepsilon">
             <File Name="kepsilon_void.h"/>
@@ -450,6 +451,7 @@
             <File Name="iweno_hj_df_nug.h"/>
             <File Name="ifou.h"/>
             <File Name="hires.h"/>
+            <File Name="host_threads.h"/>
             <File Name="hcds6.h"/>
             <File Name="fou.h"/>
             <File Name="godunov.h"/>
@@ -554,6 +556,7 @@
           <File Name="sflow_device_kernels.h"/>
           <File Name="sflow_device_waves.h"/>
           <File Name="sflow_device_si_kernels.h"/>
+          <File Name="sflow_device_turb_kernels.h"/>
           <File Name="sflow.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FSF">
@@ -736,6 +739,7 @@
             <File Name="nhflow_device.h"/>
             <File Name="nhflow_device_kernels.h"/>
             <File Name="nhflow_device_kernels_turb.h"/>
+            <File Name="nhflow_device_kernels_brk.h"/>
             <File Name="nhflow_device_kernels_edge.h"/>
             <File Name="nhflow_device_kernels_si.h"/>
             <File Name="nhflow_device_kernels_tr.h"/>
@@ -1025,6 +1029,8 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Control">
           <File Name="coral/control/README.md"/>
+          <File Name="coral/control/coral_dp.h"/>
+          <File Name="coral/control/coral_thrusters.h"/>
           <File Name="coral/control/coral_turbine_controller.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Hydro">
@@ -1066,6 +1072,7 @@
           <File Name="coral/panel/coral_panel_hmatrix.h"/>
           <File Name="coral/panel/coral_panel_mesh.h"/>
           <File Name="coral/panel/coral_panel_modes.h"/>
+          <File Name="coral/panel/coral_panel_nonlinear.h"/>
           <File Name="coral/panel/coral_panel_rankine.h"/>
           <File Name="coral/panel/coral_panel_resistance.h"/>
           <File Name="coral/panel/coral_panel_solver.h"/>
@@ -1108,6 +1115,7 @@
           <File Name="coral/pto/coral_pto_elements.h"/>
           <File Name="coral/pto/coral_pto_joint.h"/>
           <File Name="coral/pto/coral_joint_drive.h"/>
+          <File Name="coral/pto/coral_flywheel.h"/>
           <File Name="coral/pto/coral_joint_force.h"/>
           <File Name="coral/pto/coral_pto_hydraulic.h"/>
           <File Name="coral/pto/coral_generator.h"/>
@@ -1128,6 +1136,7 @@
           <File Name="coral/io/coral_fmu_export.h"/>
           <File Name="coral/io/coral_input.h"/>
           <File Name="coral/io/coral_input_farm.h"/>
+          <File Name="coral/io/coral_input_dp.h"/>
           <File Name="coral/io/coral_input_heli.h"/>
           <File Name="coral/io/coral_input_plan.h"/>
           <File Name="coral/io/coral_input_prop.h"/>
@@ -1220,6 +1229,7 @@
         <File Name="pic_gfm.h"/>
         <File Name="cfd_singlephase.h"/>
         <File Name="cfd_pocket.h"/>
+        <File Name="cfd_press_time.h"/>
         <File Name="cfd_ghost_device.h"/>
         <File Name="cfd_rowloop.h"/>
       </VirtualDirectory>
@@ -1252,6 +1262,7 @@
         <File Name="hydro_sewer_lu.h"/>
         <File Name="hydro_sewer_section.h"/>
         <File Name="hydro_sflow_leaves.h"/>
+        <File Name="hydro_sflow_ground.h"/>
         <File Name="hydro_sflow_sewer.h"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Multiphase">
@@ -1422,6 +1433,7 @@
           <File Name="nhflow_thinbody.h"/>
         </VirtualDirectory>
         <File Name="6DOF_output_dir.h"/>
+        <File Name="6DOF_output.h"/>
         <File Name="fnpf_6DOF.h"/>
         <VirtualDirectory Name="Net Interface">
           <File Name="net_interface.h"/>
@@ -1764,6 +1776,7 @@
         <File Name="nhflow_amr_press.cpp"/>
         <File Name="nhflow_amr_diff.cpp"/>
         <File Name="nhflow_amr_sub.cpp"/>
+        <File Name="nhflow_amr_susp.cpp"/>
         <File Name="nhflow_amr_turb.cpp"/>
         <File Name="nhflow_amr.cpp"/>
         <File Name="nhflow_amr_ckpt.cpp"/>
@@ -2123,6 +2136,7 @@
             <File Name="iweno_hj_df_nug.cpp"/>
             <File Name="ifou.cpp"/>
             <File Name="hires.cpp"/>
+            <File Name="host_threads.cpp"/>
             <File Name="hcds6.cpp"/>
             <File Name="fou.cpp"/>
             <File Name="godunov.cpp"/>
@@ -2178,6 +2192,7 @@
             <File Name="komega_IM1.cpp"/>
             <File Name="komega_func.cpp"/>
             <File Name="komega_bc.cpp"/>
+            <File Name="komega_device.cpp"/>
           </VirtualDirectory>
           <VirtualDirectory Name="Kepsilon">
             <File Name="kepsilon_void.cpp"/>
@@ -2315,6 +2330,7 @@
         <File Name="sflow_f_device_sed.cpp"/>
         <File Name="sflow_device.cpp"/>
         <File Name="sflow_device_seastate.cpp"/>
+        <File Name="sflow_device_turb.cpp"/>
         <File Name="sflow_device_si.cpp"/>
         <File Name="sflow_device_brk.cpp"/>
         <File Name="sflow_device_ex.cpp"/>
@@ -2629,6 +2645,7 @@
           <VirtualDirectory Name="Device">
             <File Name="nhflow_device.cpp"/>
             <File Name="nhflow_device_runner.cpp"/>
+            <File Name="nhflow_device_brk.cpp"/>
             <File Name="nhflow_device_si.cpp"/>
             <File Name="nhflow_device_tr.cpp"/>
             <File Name="nhflow_device_mb.cpp"/>
@@ -2954,6 +2971,8 @@
           <File Name="coral/aero/coral_unsteady_aero.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Control">
+          <File Name="coral/control/coral_dp.cpp"/>
+          <File Name="coral/control/coral_thrusters.cpp"/>
           <File Name="coral/control/coral_turbine_controller.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Hydro">
@@ -2990,6 +3009,7 @@
           <File Name="coral/panel/coral_panel_hmatrix.cpp"/>
           <File Name="coral/panel/coral_panel_mesh.cpp"/>
           <File Name="coral/panel/coral_panel_modes.cpp"/>
+          <File Name="coral/panel/coral_panel_nonlinear.cpp"/>
           <File Name="coral/panel/coral_panel_rankine.cpp"/>
           <File Name="coral/panel/coral_panel_resistance.cpp"/>
           <File Name="coral/panel/coral_panel_control.cpp"/>
@@ -3020,6 +3040,8 @@
           <File Name="coral/mooring/coral_mooring.cpp"/>
           <File Name="coral/mooring/coral_mooring_armour.cpp"/>
           <File Name="coral/mooring/coral_mooring_cable.cpp"/>
+          <File Name="coral/mooring/coral_mooring_contact.cpp"/>
+          <File Name="coral/mooring/coral_mooring_flow.cpp"/>
           <File Name="coral/mooring/coral_mooring_friction.cpp"/>
           <File Name="coral/mooring/coral_mooring_obstacles.cpp"/>
           <File Name="coral/mooring/coral_mooring_setup.cpp"/>
@@ -3038,6 +3060,7 @@
           <File Name="coral/pto/coral_pto_elements.cpp"/>
           <File Name="coral/pto/coral_pto_joint.cpp"/>
           <File Name="coral/pto/coral_joint_drive.cpp"/>
+          <File Name="coral/pto/coral_flywheel.cpp"/>
           <File Name="coral/pto/coral_joint_force.cpp"/>
           <File Name="coral/pto/coral_pto_hydraulic.cpp"/>
           <File Name="coral/pto/coral_generator.cpp"/>
@@ -3062,6 +3085,7 @@
           <File Name="coral/io/coral_input.cpp"/>
           <File Name="coral/io/coral_input_expand.cpp"/>
           <File Name="coral/io/coral_input_farm.cpp"/>
+          <File Name="coral/io/coral_input_dp.cpp"/>
           <File Name="coral/io/coral_input_heli.cpp"/>
           <File Name="coral/io/coral_input_plan.cpp"/>
           <File Name="coral/io/coral_input_prop.cpp"/>
@@ -3161,6 +3185,7 @@
         <File Name="pic_f_phi.cpp"/>
         <File Name="pic_f_pocket.cpp"/>
         <File Name="pic_f_reseed.cpp"/>
+        <File Name="pic_f_ckpt.cpp"/>
         <File Name="pic_f_extend.cpp"/>
         <VirtualDirectory Name="Human">
           <File Name="human_body.cpp"/>
@@ -3182,6 +3207,7 @@
         <File Name="pic_gfm.cpp"/>
         <File Name="cfd_singlephase.cpp"/>
         <File Name="cfd_pocket.cpp"/>
+        <File Name="cfd_press_time.cpp"/>
         <File Name="pic_f_flip.cpp"/>
         <File Name="pic_f_redist.cpp"/>
         <File Name="pic_f_redistribute.cpp"/>
@@ -3300,6 +3326,7 @@
         <File Name="hydro_sewer_rules.cpp"/>
         <File Name="hydro_sewer_section.cpp"/>
         <File Name="hydro_sflow_leaves.cpp"/>
+        <File Name="hydro_sflow_ground.cpp"/>
         <File Name="hydro_sflow_sewer.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Multiphase">
@@ -3560,6 +3587,7 @@
             <File Name="6DOF_obj_fnpf.cpp"/>
             <File Name="6DOF_obj_fnpf_faces.cpp"/>
             <File Name="6DOF_obj_fnpf_forces.cpp"/>
+            <File Name="6DOF_obj_fnpf_momentum.cpp"/>
           </VirtualDirectory>
           <File Name="6DOF_obj.cpp"/>
           <VirtualDirectory Name="6DOF Equations">
@@ -3605,6 +3633,7 @@
           <VirtualDirectory Name="Print">
             <File Name="6DOF_obj_print_parameters.cpp"/>
             <File Name="6DOF_obj_print_vtp.cpp"/>
+            <File Name="6DOF_output.cpp"/>
             <File Name="6DOF_obj_print_stl.cpp"/>
             <File Name="6DOF_obj_print_normals_vtp.cpp"/>
             <File Name="6DOF_obj_print_ini.cpp"/>

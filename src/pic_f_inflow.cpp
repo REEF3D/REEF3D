@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"cell_index.h"
 #include<algorithm>
 #include<cmath>
 #include<mpi.h>
@@ -49,6 +50,15 @@ void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
     if(xloc_s==xglo_s && p->gcin_count>0)
     {
         const double xend = p->XN[marge-nl];
+
+        // the water level of the inflow has fallen (inflow_level): the rows above it end
+        if(inlevel)
+        {
+            const size_t np = P.size();
+            P.erase(std::remove_if(P.begin(), P.end(), [&](const pic_data &q)
+            { return q.x<xglo_s && q.x>=xend && ipol(p,a->phi,4,q.x,q.y,q.z)<-p->DZN[std::max(0,std::min(p->knoz-1,cell(p->ZN,p->knoz,q.z)))+marge]/double(npd); }), P.end());
+            mine -= (long long)(np - P.size());
+        }
 
         // the last (smallest x) particle of each row outside the boundary: (j, k, sub j, sub k)
         const int nj = p->knoy, nk = p->knoz;
@@ -123,4 +133,113 @@ void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
     const long long all = (long long)pgc->globalsum(double(mine));
     added += all;
     added_total += all;
+}
+
+// The water level of a subcritical inflow (B 60, F 50 2 or 4): that of the channel half to one and a half water depths
+// behind it. ioflow::fsfinflow takes it from the first cell behind the inflow, and the particles of the inflow fill that
+// cell up to the level they come in with: a level too high stayed (ogee weir at twice its design head: 0.73 m at the
+// inflow, 0.58 m in the channel, a standing breaker between them). A supercritical inflow brings its own level with it
+void pic_f::inflow_level(lexer *p, fdm *a, ghostcell *pgc)
+{
+    inlevel = false;
+
+    if(wavein || (p->F50!=2 && p->F50!=4))
+    return;
+
+    // the bottom of the inflow
+    double zb = 1.0e30;
+
+    if(xloc_s==xglo_s)
+    for(int n=0; n<p->gcin_count; ++n)
+    {
+        const int g = cell_index(p,p->gcin[n][0],p->gcin[n][1],p->gcin[n][2]);
+
+        if(p->gcin[n][3]==1 && a->topo.V[g]>0.0 && (p->solidread==0 || a->solid.V[g]>0.0))
+        zb = std::min(zb,p->ZN[p->gcin[n][2]+marge]);
+    }
+
+    zb = pgc->globalmin(zb);
+    const double h = p->phimean - zb;
+
+    if(zb>1.0e29 || h<=0.0)
+    return;
+
+    double area = 0.0, sum = 0.0;
+
+    for(int ci=0; ci<p->knox; ++ci)
+    {
+        const double x = p->XP[ci+marge] - xglo_s;
+
+        if(x<0.5*h || x>1.5*h)
+        continue;
+
+        for(int cj=0; cj<p->knoy; ++cj)
+        for(int ck=p->knoz-1; ck>=0; --ck)
+        {
+            const int g = cell_index(p,ci,cj,ck), gt = cell_index(p,ci,cj,ck+1);
+
+            if(p->flag4[g]<0 || (p->solidread>0 && a->solid.V[g]<0.0) || a->phi.V[g]<0.0 || a->phi.V[gt]>=0.0)
+            continue;
+
+            const double z = p->ZP[ck+marge] + a->phi.V[g]/(a->phi.V[g]-a->phi.V[gt])*p->DZP[ck+marge];
+            const double da = p->DXN[ci+marge]*(p->j_dir==1 ? p->DYN[cj+marge] : 1.0);
+
+            area += da;
+            sum += z*da;
+            break;
+        }
+    }
+
+    area = pgc->globalsum(area);
+    sum = pgc->globalsum(sum);
+
+    if(area<=0.0)
+    return;
+
+    const double level = sum/area;
+
+    // subcritical: the depth there above the critical one of the discharge
+    if(level<=zb || pow(p->Ui*h,2.0)>=fabs(p->W22)*pow(level-zb,3.0))
+    return;
+
+    inlevel = true;
+    p->phimean = level;
+
+    if(xloc_s==xglo_s)
+    for(int n=0; n<p->gcin_count; ++n)
+    for(int q=1; q<=3; ++q)
+    a->phi.V[cell_index(p,p->gcin[n][0]-q,p->gcin[n][1],p->gcin[n][2])] = level - p->ZP[p->gcin[n][2]+marge];
+}
+
+// The ghost cells of the inflow next to an inflow cell in the water, but closed themselves (the gate over the opening,
+// a side wall): the velocity along that wall goes on into them, as in pic_f::wall_ghost. The inflow velocity is 0 there,
+// and the particles in the half cell at the wall took up to half of theirs from it: 1/8 of a cell of water less
+// discharge at every such wall (3 % at a gate opening of 4 cells). The 0 went on into the first cells of the channel
+void pic_f::inflow_ghost(lexer *p, fdm *a)
+{
+    if(!inflowsrc || wavein || xloc_s!=xglo_s || p->gcin_count==0)
+    return;
+
+    auto closed = [&](int j, int k)
+    {
+        const int g = cell_index(p,-1,j,k);
+        return (p->solidread>0 && a->solid.V[g]<0.0) || a->topo.V[g]<0.0;
+    };
+
+    const int nd = p->j_dir==1 ? 4 : 2;
+    const int dj[4] = {0,0,-1,1}, dk[4] = {-1,1,0,0};
+
+    for(int n=0; n<p->gcin_count; ++n)
+    {
+        const int j = p->gcin[n][1];
+        const int k = p->gcin[n][2];
+
+        if(closed(j,k) || a->phi.V[cell_index(p,-1,j,k)]<0.0)
+        continue;
+
+        for(int q=0; q<nd; ++q)
+        if(closed(j+dj[q],k+dk[q]))
+        for(int i=-fmarg; i<0; ++i)
+        uw->V[cell_index(p,i,j+dj[q],k+dk[q])] = uw->V[cell_index(p,i,j,k)];
+    }
 }

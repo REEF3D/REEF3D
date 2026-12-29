@@ -31,6 +31,9 @@ Authors: Tobias Martin, Hans Bihs
 #include"6DOF_motionext.h"
 #include"6DOF_prof.h"
 #include"pic.h"
+#include"net_interface.h"
+#include<stdexcept>
+#include<vector>
 
 void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, bool finalize)
 {
@@ -119,15 +122,9 @@ void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int it
     }
 }
 
-void sixdof_obj_nhflow::solve_eqmotion_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, bool finalize)
+// the resultant of the loads of the stage on the body, with the added masses
+void sixdof_obj_nhflow::stage_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter)
 {
-    sixdof_prof::scope ps_(sixdof_prof::motion);
-    externalForces_nhflow(p, d, pgc, alpha[iter], finalize);
-    
-    // power take-off (X 500): load of the stage, as in FNPF
-    if(pto_on_)
-    pto_forces(p,pgc,iter);
-
     // load models (ship module) sample the NHFLOW velocity
     sixdof_fluid_nhflow fluid(p,d,pgc);
     pfluid = &fluid;
@@ -152,12 +149,13 @@ void sixdof_obj_nhflow::solve_eqmotion_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
     // porous floating body: linearly implicit drag
     if(p->X16==1)
     porous_damping_nhflow(p,iter);
-    
-    // the semi-implicit NHFLOW (A 510 11/12/13, nhflow_momentum_SI::fb_step): one step per time step at its start, the
-    // semi-implicit Euler step of the CFD one-step scheme (N 40 5): the momenta with the loads of t^n, the pose with
-    // the new momenta, which the fluid sees over the step
-    if(p->A534==1)
-    {
+}
+
+// the semi-implicit NHFLOW (A 510 11/12/13, nhflow_momentum_SI::fb_step): one step per time step at its start, the
+// semi-implicit Euler step of the CFD one-step scheme (N 40 5): the momenta with the loads of t^n, the pose with
+// the new momenta, which the fluid sees over the step
+void sixdof_obj_nhflow::onestep(lexer *p, ghostcell *pgc)
+{
     motion_stage_begin(p,1.0);
     
     get_trans(p,pgc);    
@@ -166,6 +164,167 @@ void sixdof_obj_nhflow::solve_eqmotion_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
     rb.step_symplectic(p->dt,p->dt);
     
     motion_stage_end(p);
+}
+
+// The one-step scheme with nets (X 320): the loads of the nets are those of the end of the step, with the body where the
+// step takes it, F = F_net(x(F)). With the loads of the step before, the net follows the body and the body the net, each a
+// step late: a spring k with a lag dt has the damping -k dt.
+// Iteration with the secants of the step (interface quasi-Newton, IQN-ILS): the step of the body with the load G, the
+// net with the supports there, the residual R = F - G. The water of the net (t^n) and all other loads stay.
+void sixdof_obj_nhflow::net_onestep(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter)
+{
+    typedef Eigen::Matrix<double,6,1> Vec6;
+    
+    const sixdof_rigidbody rb0 = rb;
+    const Vec6 am0 = am_prev_, acc0 = acc_;
+    const am_history amh0 = am_h_;
+    
+    Vec6 G = Vec6::Zero(), X;
+    X << Xext,Yext,Zext,Kext,Mext,Next;
+    
+    NETLOOP
+    G += (Vec6()<<Xne[n],Yne[n],Zne[n],Kne[n],Mne[n],Nne[n]).finished();
+    
+    // all loads without the nets
+    X -= G;
+    
+    // moments over the radius of gyration, forces and moments in one norm
+    Vec6 w = Vec6::Ones();
+    const double rg = Mass_fb>0.0 ? sqrt(I_.trace()/(3.0*Mass_fb)) : 0.0;
+    
+    if(rg>1.0e-10)
+    w.tail<3>().setConstant(1.0/rg);
+    
+    const int maxiter = 40, depth = 8;
+    std::vector<Vec6> dR, dF;
+    Vec6 F, R, Rl, Fl, Ggood = G;
+    double res = 0.0, tol = 0.0;
+    bool ok = false, any = false;
+    
+    pnetinter->joint_begin(p,pgc,c_,quatRotMat);
+    
+    for(int q=0; q<maxiter && !ok; ++q)
+    {
+        rb = rb0;
+        am_prev_ = am0;
+        acc_ = acc0;
+        am_h_ = amh0;
+        
+        const Vec6 E = X + G;
+        Xext = E(0);
+        Yext = E(1);
+        Zext = E(2);
+        Kext = E(3);
+        Mext = E(4);
+        Next = E(5);
+        
+        stage_loads(p,d,pgc,iter);
+        onestep(p,pgc);
+        rb.quat_matrices();
+        
+        // a load far off can throw the supports so far that the net has no solution: back towards the last one that had
+        try
+        {
+        F = pnetinter->joint_trial(p,rb.c,rb.R);
+        }
+        
+        catch(const std::runtime_error&)
+        {
+        if(!any || q==maxiter-1)
+        throw;
+        
+        G = 0.5*(G + Ggood);
+        continue;
+        }
+        
+        any = true;
+        Ggood = G;
+        R = w.cwiseProduct(F - G);
+        res = R.norm();
+        tol = 1.0e-4*MAX(w.cwiseProduct(F).norm(), 0.0981*Mass_fb);
+        ok = res<=tol;
+        
+        if(ok || q==maxiter-1)
+        break;
+        
+        if(q>0)
+        {
+            dR.insert(dR.begin(),R - Rl);
+            dF.insert(dF.begin(),F - Fl);
+            
+            if(int(dR.size())>depth)
+            {
+            dR.pop_back();
+            dF.pop_back();
+            }
+        }
+        
+        Rl = R;
+        Fl = F;
+        G = F;
+        
+        if(!dR.empty())
+        {
+            // the newest secants first, without those that add nothing
+            Eigen::MatrixXd V(6,dR.size()), W(6,dR.size());
+            int m = 0;
+            
+            for(size_t k=0; k<dR.size() && m<6; ++k)
+            {
+            Vec6 v = dR[k];
+            
+                for(int l=0; l<m; ++l)
+                v -= V.col(l).dot(v)*V.col(l);
+            
+                if(v.norm()<=1.0e-6*dR[k].norm() || v.norm()<=0.0)
+                continue;
+            
+            // W: the secant of F that belongs to the orthogonal direction
+            Vec6 f = dF[k];
+            
+                for(int l=0; l<m; ++l)
+                f -= V.col(l).dot(dR[k])*W.col(l);
+            
+            const double nv = v.norm();
+            V.col(m) = v/nv;
+            W.col(m) = f/nv;
+            ++m;
+            }
+            
+            for(int l=0; l<m; ++l)
+            G -= V.col(l).dot(R)*W.col(l);
+        }
+    }
+    
+    pnetinter->joint_finish(p,Xne,Yne,Zne,Kne,Mne,Nne);
+    
+    if(!ok && p->mpirank==0)
+    cout<<"6DOF body "<<n6DOF<<": net and body not converged within the step, residual "<<res<<" N, limit "<<tol<<" N"<<endl;
+}
+
+void sixdof_obj_nhflow::solve_eqmotion_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, bool finalize)
+{
+    sixdof_prof::scope ps_(sixdof_prof::motion);
+    // the one-step scheme (A 534 1) with nets (X 320): net and body together (net_onestep), here the loads of the last step
+    const bool joint = finalize && p->A534==1 && p->X320>0 && pload.empty();
+    
+    externalForces_nhflow(p, d, pgc, alpha[iter], finalize && !joint);
+    
+    // power take-off (X 500): load of the stage, as in FNPF
+    if(pto_on_)
+    pto_forces(p,pgc,iter);
+    
+    if(joint)
+    {
+    net_onestep(p,d,pgc,iter);
+    return;
+    }
+
+    stage_loads(p,d,pgc,iter);
+    
+    if(p->A534==1)
+    {
+    onestep(p,pgc);
     return;
     }
     

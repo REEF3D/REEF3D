@@ -19,6 +19,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | `coral_panel_rankine` | `rankine_seakeeping`: a ship advancing in regular waves by a Rankine panel method (hull and free-surface sources, double-body or uniform-stream linearisation, Dawson's grid and upwind difference), motions, Maruo's added resistance with the Kochin function by Green's identity, the near-field added resistance by pressure integration |
 | `coral_panel_images` | a Rankine source panel with its images in y = 0, z = 0, a flat sea bed and the two walls of a tank (`panel_images`): the steady flow and the seakeeping |
 | `coral_panel_resistance` | the steady wave resistance of a ship in calm deep water at a fixed position or at its running sinkage and trim (`running_trim`: the hull moved and cut at the water level, solved again until weight, buoyancy and the dynamic force balance); Dawson's solution also gives the dynamic vertical force and trim moment and from them the sinkage and trim by linear hydrostatics (KCS, Fn 0.227 - 0.282: sinkage within 7 %, trim within 15 % of the measured, validation/13_kcs): Michell's thin-ship integral on the panel mesh (each panel integrated exactly) and Dawson's method (double-body flow, Rankine sources on the hull, its images and the still water plane, the free-surface condition linearised about the double-body flow with an upwind 4-point difference along the grid lines); pressure integral, waterline term, elevation |
+| `coral_panel_nonlinear` | `nonlinear_waves` (`resistance ... method nonlinear`): the steady waves of a ship with both conditions on the wave surface itself and the hull wet up to the wave (Raven's raised panels, 1996): 5 to 9 iterations; also free to sink and trim. Needs the hull above the water too. A transom in the mesh runs dry if its edge is less than 0.3 U^2/(2 g) above the still water: the surface behind it starts at the edge (7 to 20 iterations); an iteration that diverges starts again, with lower source panels or smaller steps. `depth` and `tank_width`: a flat bed and vertical walls, for squat (images; a source sheet behind the grid keeps the discharge of the canal). Slender hull in a canal within 4 % of Tuck's theory (unit test). Wigley hull and KCS (Fn 0.195 - 0.282, free to sink and trim) against measurements: CORAL/validation/130; squat of the KCS in two shallow tanks: CORAL/validation/136 |
 | `coral_panel_modes` | generalized modes (`flex_mode`): beam shapes (stations along x with the translation and rotation of the section) from a linear analysis' `mode_shapes.dat`, of a uniform free-free beam, or given; the displacement of a hull point and its gradient |
 | `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces and moments (far field by momentum in surge and sway, control surface in surge, sway and yaw, near field by pressure in all six modes), the body fixed or free; the difference-frequency QTF; the symmetry about y = 0 |
 | `coral_section_waves` | linear waves past the cross-section of a long floating body in 2D (`section_waves`): transmission, reflection, motions, forces, free and held still, oblique waves; see the end of this file |
@@ -356,7 +357,7 @@ resistance of the Wigley hull differs from the dense LU by 1.3e-6, with 1e-8 / 1
 `resistance ... depth <h>` puts a flat sea bed at z = -h, `tank <W>` the walls of a towing tank at y = +-W/2: every source of the hull and
 of the free surface with its images (`coral_panel_images`; rows without end, the ones far away as line sources), so no flow through them. Sinkage,
 trim and `running_trim` (squat) follow from the pressure as before. Michell's integral becomes Sretenskii's,
-R = 2 rho g/pi int |P|^2 k/sqrt(k^2 - k0 k tanh kh) dk; not between walls (`tank` needs `method dawson`). With `tank` the free-surface grid ends at
+R = 2 rho g/pi int |P|^2 k/sqrt(k^2 - k0 k tanh kh) dk; not between walls (`tank` needs `method dawson` or `nonlinear`). With `tank` the free-surface grid ends at
 the walls (no `fs_width`). `seakeeping ... steady_wave` and `steady_surface` take their Dawson flow over the same bed. Without the two words
 nothing changes (deep-water files byte for byte). The speed must be below (g h)^(1/2). Take `fs_points 3`, see the DTC below.
 
@@ -389,7 +390,13 @@ nothing changes (deep-water files byte for byte). The speed must be below (g h)^
   With the default `fs_points 4` the 0.872 m/s case does not converge (trim -0.04, 0.80, 1.39 mm/m on 8, 12, 16 panels per wave);
   with 3 points it does (sinkage 5.96, 5.99, 5.99, 6.02 mm, trim -0.82, -0.89, -0.91, -0.92 on 8 - 24, fixed position).
 
-Not yet: transom sterns (the free-surface grid assumes a waterline closing at bow and stern), the wave-cut analysis.
+Two ways to the nonlinear free surface, both after Raven, share `depth` and `tank`: `nonlinear <n>` goes on from Dawson's solution (same grid, sources
+1.5 panels up; also the base flow of the seakeeping, `steady_nonlinear`), `method nonlinear` (`coral_panel_nonlinear`) starts anew on its own grid and is also
+free to sink and trim. Their columns in the output file follow each other. `nl_iterations`, `nl_tolerance`, `fs_raise` belong to the second,
+`nl_raise`, `nl_tol` to the first, `nl_relax` to both.
+
+Not yet: transom sterns in Dawson's method (its free-surface grid assumes a waterline closing at bow and stern; `method nonlinear` has them), the wave-cut
+analysis.
 
 ## Forward speed in waves: motions and added resistance
 

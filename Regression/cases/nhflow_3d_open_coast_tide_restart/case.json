@@ -1,0 +1,31 @@
+{
+ "base": "nhflow_3d_open_coast_tide_ckpt",
+ "np": 1,
+ "steps": 600,
+ "same_as": "nhflow_3d_open_coast_tide_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_3d_open_coast_tide_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "300"
+ },
+ "description": "the restart of nhflow_3d_open_coast_tide_ckpt at step 300: the level and the current the waves of the sides are carried on; the final state bitwise that of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "zones",
+  "tide",
+  "checkpoint"
+ ],
+ "covers": [
+  "iowave::ckpt_restore version 6, nhflow_lateral_restore"
+ ],
+ "architect": "Hans Bihs"
+}

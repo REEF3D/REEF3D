@@ -1,0 +1,16 @@
+{
+ "base": "nhflow_3d_rough_shore",
+ "np": 5,
+ "same_as": "nhflow_3d_rough_shore",
+ "description": "nhflow_3d_rough_shore on 5 ranks: regression.py ranks: the gauges bitwise those of one rank.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_fsf_f::wetdry_fluxes: the face depths of the wet-dry faces at the low side of a rank"
+ ],
+ "architect": "Hans Bihs"
+}

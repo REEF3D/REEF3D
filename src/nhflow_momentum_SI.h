@@ -620,6 +620,7 @@ private:
     double fb_qface(lexer*, int);
     bool fb_blocked(lexer*, int);
     int fb_wcell(lexer*);
+    bool fb_wtop(lexer*);                               // a water cell on top of a cell of a body
     void fb_walls_set(lexer*, fdm_nhf*, ghostcell*);
     void fb_walls_assemble(lexer*, ghostcell*);
     void fb_walls_faces(lexer*);
@@ -760,6 +761,7 @@ private:
     // wave breaking (A 550 1/3/4): the breaking viscosity vb of the columns from the water level of the step, used in the
     // next step (horizontal diffusion of the predictor, column operator); nbrk_lim: its cap for the explicit diffusion
     nhflow_breaking *pbrk = nullptr;
+    double thin_depth(lexer*);
     double vb_layer(lexer*, fdm_nhf*, int, int, int);
     bool faces_set=false;
 

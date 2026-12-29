@@ -1,0 +1,9 @@
+{
+ "np": 1,
+ "steps": 600,
+ "solver": "nhflow",
+ "description": "NHFLOW semi-implicit non-hydrostatic step (A 510 11), regular waves of 0.078 m and 1.02 s (Visser 1991, case 4) on a plane 1:20 beach, 5 layers, dx 0.05 m, k-omega, wave breaking A 550 4: the laboratory surf zone in less than 0.05 m of water, where the default of A 546 is a tenth of the wave height (nhflow_momentum_SI::thin_depth).",
+ "tags": ["1d", "nhflow", "waves", "semi_implicit", "breaking", "wetdry"],
+ "covers": ["nhflow_momentum_SI::thin_depth"],
+ "architect": "Hans Bihs"
+}

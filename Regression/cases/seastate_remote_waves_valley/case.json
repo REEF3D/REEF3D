@@ -1,0 +1,15 @@
+{
+ "part_of": "seastate_sflow_subgrid_remote",
+ "solver": "seastate",
+ "files": [
+  "geo.dat"
+ ],
+ "description": "the wave model of the cases seastate_sflow_subgrid_remote*: SEASTATE (A 10 7, A 750 2) in the valley, 80 x 16 cells of 10 m.",
+ "tags": [
+  "2d",
+  "seastate",
+  "mpmd"
+ ],
+ "np": 1,
+ "architect": "Hans Bihs"
+}

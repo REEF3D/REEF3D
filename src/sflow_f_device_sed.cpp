@@ -47,6 +47,7 @@ void sflow_f::device_sediment(lexer *p, fdm2D *b, ghostcell *pgc)
 
     pdev->bed_pull(p,b);
     device_fields(p,b,pgc,true);
+    device_turb(p,b,pgc,false);
 
     // a multi-block grid: the blocks, whose step is complete
     if(pdmb!=nullptr)

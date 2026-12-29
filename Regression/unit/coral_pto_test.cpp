@@ -20,6 +20,10 @@
 // Joint force (prescribed force from a table, coral_joint_force): a mass on a spring under a sine force
 // from the table against the exact response from rest, translation and rotation; interpolation, ramp,
 // periodic repetition, the table reader and the keyword.
+// Flywheel on board (coral_flywheel): a tumbling free body keeps the angular momentum of body and wheel with the speed or
+// the torque of the wheel prescribed; the same motion as a wheel of its own in a revolute joint, turned by the same torque
+// (jforce); the roll moment -J W' on a body held; tables, periodic, rpm0, channels, keyword and refused input. Loads in
+// the axes of the body (force ... frame body) and periodic tables.
 // Drive-train losses (loss damper and loss Coulomb friction, X 510 / c_loss, coulomb_loss): the decay
 // with the generator and the loss damping, absorbed + dissipated energy = loss of mechanical energy
 // and their ratio c / c_loss, the friction stop with all energy dissipated, the losses not limited
@@ -37,6 +41,8 @@
 #include"coral/pto/coral_pto_controller.h"
 #include"coral/pto/coral_joint_drive.h"
 #include"coral/pto/coral_joint_force.h"
+#include"coral/pto/coral_flywheel.h"
+#include"coral/core/coral_force.h"
 #include"coral/io/coral_input.h"
 #include"coral/core/coral_rotation.h"
 #include<fstream>
@@ -695,6 +701,154 @@ static void test_jforce()
     }
 }
 
+static void test_flywheel()
+{
+    std::cout<<"flywheel on board"<<std::endl;
+    const Mat3 I = Vec3(2.0, 5.0, 6.0).asDiagonal();     // hull with the wheel at rest on board
+    const Vec3 e = Vec3(1.0, 0.3, 0.2).normalized(), w0(0.4, -0.3, 0.5);
+    // the angular momentum of body and wheel about the common CoG stays: speed and torque, sine and table
+    for(int mode=0; mode<4; ++mode)
+    {
+        flywheel_settings s;
+        s.axis = e;
+        s.J = 0.3;
+        s.torque = mode >= 2;
+        s.W0 = 5.0;
+        if(mode%2 == 0) {s.amp = s.torque ? 4.0 : 20.0; s.period = 1.5; s.phase = 40.0;}
+        else {s.t = {0.0, 0.7, 1.1, 2.0, 3.0}; s.y = {0.0, 6.0, -4.0, 9.0, 0.0}; s.periodic = true;}
+        double err[2], turn = 0.0;
+        for(int n=0; n<2; ++n)
+        {
+            model m;
+            rigid_body b;
+            b.mass = 10.0;
+            b.inertia = I;
+            b.w = w0;
+            m.add_body(b);
+            m.gravity = Vec3::Zero();
+            const flywheel &fw = static_cast<flywheel&>(m.add_load(std::make_unique<flywheel>(0, s)));
+            auto L = [&](double t) {double W, Wd; fw.speed(m, t, W, Wd); return Vec3(m.bodies[0].R*(I*m.bodies[0].w + s.J*W*e));};
+            const Vec3 L0 = L(0.0);
+            timeint ti;
+            ti.initialize(m, 0.0);
+            const double h = n == 0 ? 0.004 : 0.002;
+            err[n] = 0.0;
+            for(int i=0; i<(int)std::lround(5.0/h); ++i)
+            {
+                ti.step(m, i*h, h);
+                err[n] = std::max(err[n], (L((i + 1)*h) - L0).norm()/L0.norm());
+            }
+            turn = std::acos(std::clamp(0.5*(m.bodies[0].R.trace() - 1.0), -1.0, 1.0))*180.0/M_PI;
+        }
+        const std::string what = std::string(s.torque ? "torque, " : "speed, ") + (mode%2 ? "table" : "sine");
+        check(err[1] < 2.0e-3 && err[1] < 0.5*err[0], what + fmt(": angular momentum of a tumbling body and its wheel kept to %.1e, %.1e with half the step (turned %.0f deg)", err[0], err[1], turn));
+    }
+    // a wheel of its own in a revolute joint, turned by the same torque
+    {
+        const double J = 0.3, Jt = 0.17, mw = 1.5, h = 0.001;
+        const Vec3 rw(0.4, -0.2, 0.3);       // the wheel's place on the hull
+        const Vec3 ex(1.0, 0.0, 0.0);
+        rigid_body hull, wheel;
+        hull.mass = 8.0; hull.inertia = I; hull.w = w0;
+        wheel.mass = mw; wheel.inertia = Vec3(J, Jt, Jt).asDiagonal();
+        wheel.x = rw; wheel.w = w0; wheel.v = w0.cross(rw);
+        model two, one;
+        two.gravity = one.gravity = Vec3::Zero();
+        const int a = two.add_body(hull), c = two.add_body(wheel);
+        joint &j = static_cast<joint&>(two.add_constraint(std::make_unique<joint>(two, joint_type::revolute, a, c, rw, ex)));
+        jforce_settings js;
+        flywheel_settings fs;
+        fs.axis = ex; fs.J = J; fs.torque = true; fs.W0 = w0.dot(ex);       // the wheel starts at rest on board
+        for(int i=0; i<=3000; ++i)
+        {
+            js.t.push_back(i*0.001);
+            js.F.push_back(6.0*std::sin(4.0*i*0.001));
+        }
+        fs.t = js.t; fs.y = js.F;
+        two.add_load(std::make_unique<joint_force>(j, true, js));
+        // one body: mass, CoG and inertia of both with the wheel at rest
+        rigid_body all;
+        all.mass = hull.mass + mw;
+        const Vec3 cg = mw*rw/all.mass;
+        auto steiner = [](double M, const Vec3 &d) {return Mat3(M*(d.squaredNorm()*Mat3::Identity() - d*d.transpose()));};
+        all.inertia = hull.inertia + steiner(hull.mass, cg) + wheel.inertia + steiner(mw, rw - cg);
+        all.x = cg; all.w = w0; all.v = w0.cross(cg);
+        one.add_body(all);
+        const flywheel &fw = static_cast<flywheel&>(one.add_load(std::make_unique<flywheel>(0, fs)));
+        timeint t1, t2;
+        t1.initialize(one, 0.0);
+        t2.initialize(two, 0.0);
+        double eR = 0.0, eW = 0.0, Wm = 0.0, turn = 0.0;
+        for(int i=0; i<3000; ++i)
+        {
+            t1.step(one, i*h, h);
+            t2.step(two, i*h, h);
+            double W, Wd;
+            fw.speed(one, (i + 1)*h, W, Wd);
+            const Mat3 D = one.bodies[0].R.transpose()*two.bodies[0].R;
+            eR = std::max(eR, log_so3(D).norm()*180.0/M_PI);
+            eW = std::max(eW, std::fabs(W - j.rotation_rate(two)));
+            Wm = std::max(Wm, std::fabs(W));
+            turn = std::max(turn, log_so3(one.bodies[0].R).norm()*180.0/M_PI);
+        }
+        check(eR < 0.02 && eW < 1.0e-3*Wm, fmt("the same as a wheel with a body and a revolute joint: attitude within %.1e deg (turned %.0f deg), wheel speed within %.1e of %.1f rad/s", eR, turn, eW, Wm));
+    }
+    // keyword, units, channels; the body held: roll moment -J W'
+    {
+        std::ofstream("fly_test.dat")<<"# t rpm\n0 0\n1 60\n2 0\n";
+        const std::string base = "time dt 0.01 end 1\ngravity off\nbody b mass 1 inertia 1 1 1 cog 0 0 0 rpy 0 0 90\n";
+        coral_case cs, ct;
+        cs.read_string(base + "flywheel f body b axis 2 0 0 J 0.5 speed sine 60 2 rpm0 30\n", ".");
+        ct.read_string(base + "flywheel f body b axis 1 0 0 J 0.5 speed file fly_test.dat scale 2 periodic\n", ".");
+        auto wheel = [](const coral_case &c) {const flywheel *f = nullptr;
+            for(const auto &l : c.m.load_list) if(auto p = dynamic_cast<const flywheel*>(l.get())) f = p; return f;};
+        const flywheel *a = wheel(cs), *b = wheel(ct);
+        std::vector<std::string> ch;
+        std::vector<double> v;
+        a->channel_names(ch);
+        a->channel_values(cs.m, 0.0, v);
+        VecX f = VecX::Zero(cs.m.ndof());
+        a->eval(cs.m, 0.0, f);
+        const double M = -0.5*2.0*M_PI*M_PI;       // -J a w, 60 rpm = 2 pi rad/s, T 2 s
+        double W, Wd;
+        b->speed(ct.m, 5.0, W, Wd);
+        check(ch.size() == 6 && ch[0] == "f_rpm" && ch[3] == "f_Mx" && std::fabs(v[0] - 30.0) < 1e-12 && std::fabs(v[1] + M) < 1e-12 && std::fabs(v[3] - M) < 1e-12
+              && std::fabs(f(3) - M) < 1e-12 && std::fabs(f(4)) + std::fabs(f(5)) < 1e-12 && std::fabs(W - 4.0*M_PI) < 1e-12,
+              "keyword flywheel: rpm, scale, periodic, rpm0, channels, the axis in the axes of the body");
+        int refused = 0;
+        for(const char *x : {"flywheel f body b axis 1 0 0 J 0.5", "flywheel f body b axis 1 0 0 J 0 speed sine 1 1", "flywheel f body ground axis 1 0 0 J 1 speed sine 1 1",
+                             "flywheel f body b axis 0 0 0 J 1 speed sine 1 1", "flywheel f body b axis 1 0 0 J 1 torque sine 1 1 ramp 2",
+                             "flywheel f body b axis 1 0 0 J 1 speed sine 1 1 torque sine 1 1", "force f body b M 1 0 0 periodic", "force f body b M 1 0 0 frame ship"})
+        {
+            coral_case c;
+            try {c.read_string(base + x + "\n", ".");}
+            catch(const std::exception&) {++refused;}
+        }
+        check(refused == 8, fmt("input refused: %.0f of 8", refused));
+        std::remove("fly_test.dat");
+    }
+    // force ... frame body: the load turns with the body; a table that repeats
+    {
+        std::ofstream("force_test.dat")<<"0 0 0 0 0 0 0\n1 2 0 0 4 0 0\n2 0 0 0 0 0 0\n";
+        const std::string base = "time dt 0.01 end 1\ngravity off\nbody b mass 1 inertia 1 1 1 cog 0 0 0\nforce f body b M 0 1 0 file force_test.dat periodic";
+        coral_case g, b;
+        g.read_string(base + "\n", ".");
+        b.read_string(base + " frame body\n", ".");
+        double e = 0.0;
+        for(coral_case *c : {&g, &b})
+        {
+            c->m.bodies[0].R = exp_so3(Vec3(0.0, 0.0, 0.5*M_PI));       // 90 deg to port
+            VecX f = VecX::Zero(c->m.ndof());
+            c->m.load_list.back()->eval(c->m, 4.5, f);       // table at 0.5: Fx 1, Mx 2
+            const Vec3 F = f.head<3>(), M = c->m.bodies[0].R*f.segment<3>(3);     // global
+            const Mat3 T = c == &b ? c->m.bodies[0].R : Mat3::Identity();
+            e += (F - T*Vec3(1, 0, 0)).norm() + (M - T*Vec3(2, 1, 0)).norm();
+        }
+        check(e < 1.0e-12, fmt("force: frame body turns with the body, global does not, periodic: error %.1e", e));
+        std::remove("force_test.dat");
+    }
+}
+
 static void test_losses()
 {
     std::cout<<"drive-train losses"<<std::endl;
@@ -840,6 +994,7 @@ int main()
     test_latch_spring();
     test_drive();
     test_jforce();
+    test_flywheel();
     test_losses();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail ? std::to_string(nfail) : "")<<std::endl;
     return nfail ? 1 : 0;

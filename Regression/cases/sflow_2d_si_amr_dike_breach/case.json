@@ -1,0 +1,29 @@
+{
+ "base": "sflow_2d_sed_amr_finebed",
+ "ctrl_set": {
+  "A 210": "13",
+  "S 10": "0",
+  "N 44": "1e-14",
+  "G 10": "-16 16 -12 12"
+ },
+ "description": "Water runs through the notch (2.50 m) of a fixed dike and down its lee slope with the semi-implicit scheme (A 210 13), 4 m level-0 cells and a static patch of 2 m cells: the wet front in thin water inside the patch.",
+ "steps": 28,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "amr",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_amr::si_pdep: the bed of the cells around a patch at a shoreline"
+ ],
+ "architect": "Hans Bihs",
+ "ctrl_add": [
+  "P 51 5.0 1.0",
+  "P 51 7.0 1.0",
+  "P 51 9.0 1.0",
+  "P 51 9.0 3.0",
+  "P 51 11.0 1.0"
+ ]
+}

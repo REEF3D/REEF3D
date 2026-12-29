@@ -66,7 +66,9 @@ Architect: Hans Bihs
 // extrapolation of an oscillation of omega_abs dt ~ 1 over a step. With eta^{n+1} the step is stable there up to the
 // advective limit of the predictor (Courant 0.6 with SSP-RK2 and WENO5, 0.84 with SSP-RK3 tested), for theta 0.55
 // and 0.5. A slope that already exceeds the limit at t^n (tan 30 deg, nh_lim) stays at the limit, without eta^{n+1}, so
-// that the rows stay linear.
+// that the rows stay linear. The limit holds for the magnitude of the slope, not for x and y each: a bank diagonal to the
+// grid kept up to 39 deg otherwise, and the step was unstable there (rockslide into a fjord with 45 deg banks, 50 m cells:
+// velocities on the banks above 1000 m/s after 15 to 80 s at four time steps).
 //
 // Solution (nh_solve): the operator is the residual F(x) of the full step with x = (eta, phi_0 .. phi_{K-1}) per
 // column; A x = F(x) - F(0), A assembled directly from the derivatives of the face discharges (nh_dfaces, nh_assemble;
@@ -458,6 +460,8 @@ void nhflow_momentum_SI::nh_prepare(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double dx = nhcv ? nCL1[(i-p->imin)*p->jmax + (j-p->jmin)] : p->XP[ie+marge] - p->XP[iw+marge];
     const double ze = oe ? zob(ie,j,m) : zif(ie,j,m), zw = ow ? zob(iw,j,m) : zif(iw,j,m);
     NSX[PIJK] = dx>0.0 ? nh_lim(ze - zw,dx)/dx : 0.0;
+    const double sx = dx>0.0 ? (ze - zw)/dx : 0.0;
+    double sy = 0.0;
     NSFx[PIJK] = (dx>0.0 && fabs(ze - zw)<nh_max_slope*dx) ? 1.0 : 0.0;
     NSY[PIJK] = 0.0;
     NSFy[PIJK] = 0.0;
@@ -477,6 +481,7 @@ void nhflow_momentum_SI::nh_prepare(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const double dy = nhcv ? nCL2[(i-p->imin)*p->jmax + (j-p->jmin)] : p->YP[jn+marge] - p->YP[js+marge];
         const double zn = on ? zob(i,jn,m) : zif(i,jn,m), zs = os ? zob(i,js,m) : zif(i,js,m);
         NSY[PIJK] = dy>0.0 ? nh_lim(zn - zs,dy)/dy : 0.0;
+        sy = dy>0.0 ? (zn - zs)/dy : 0.0;
         NSFy[PIJK] = (dy>0.0 && fabs(zn - zs)<nh_max_slope*dy) ? 1.0 : 0.0;
 
             if(m==0)
@@ -486,6 +491,16 @@ void nhflow_momentum_SI::nh_prepare(lexer *p, fdm_nhf *d, ghostcell *pgc)
             nSy[2*q+1] = os ? -9 : js-j;
             nSdy[q] = dy;
             }
+        }
+
+        // the limit for the magnitude of the slope
+        const double sm = sqrt(sx*sx + sy*sy);
+
+        if(p->j_dir==1 && sm>nh_max_slope)
+        {
+        NSX[PIJK] = sx*(nh_max_slope/sm);
+        NSY[PIJK] = sy*(nh_max_slope/sm);
+        NSFx[PIJK] = NSFy[PIJK] = 0.0;
         }
     }
 
@@ -692,6 +707,9 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
 
         // [w]_k, Keller box, with w^{n+1}; 6DOF: in a cell of a body the body velocity (fb_wcell)
         const int fbc = fbon ? fb_wcell(p) : 0;
+        // the water on top of a body starts from the velocity of the hull (fb_wtop)
+        if(fbon && fb_wtop(p))
+        wlo = fbW[IJKm1];
         // A 505 1: the phi term of w damped in a relaxation zone; A 630: divided by the weight of the column (nh_region)
         const double fw = (rzimp ? 1.0/(1.0 + rzSW[PIJK]) : 1.0)*nhvw(IJ);
         const double dtw = vr ? dt*vr_sw(p) : dt;    // VRANS: the inertia factor and the drag of w
@@ -1038,6 +1056,10 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
             const int fbc = fbon ? fb_wcell(p) : 0;
 
             std::fill(wc.begin(),wc.end(),0.0);
+
+            // water on top of a body: w of its lower interface is that of the hull (fb_wtop)
+            if(fbon && fb_wtop(p))
+            std::fill(wl.begin(),wl.end(),0.0);
 
             if(fbc==0)
             {

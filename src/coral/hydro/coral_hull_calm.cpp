@@ -115,6 +115,14 @@ hull_calm::result hull_calm::loads(const model &m, double t) const
     return q;
 }
 
+Vec3 hull_calm::steady(double u, double v) const
+{
+    // the drag of a section does not change along the hull
+    const double l = set_.x1 - set_.x0, Yc = -0.5*set_.rho*set_.Cd*set_.draught*std::max(l, 0.0)*std::fabs(v)*v;
+    const double Ys = -0.5*set_.rho*M_PI*set_.side_T*set_.side_T*std::fabs(u)*v;
+    return Vec3(-resistance(u), Yc + Ys, 0.5*(set_.x0 + set_.x1)*Yc + set_.side_x*Ys - set_.dm*u*v);
+}
+
 Vec3 hull_calm::wind_force(const model &m, double t) const
 {
     if(!set_.wind || (set_.CdAx <= 0.0 && set_.CdAy <= 0.0)) return Vec3::Zero();

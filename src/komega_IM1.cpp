@@ -31,19 +31,56 @@ Author: Hans Bihs
 #include"convection.h"
 #include"turb_single.h"
 #include"air_skip.h"
+#include"komega_device.h"
 
 komega_IM1::komega_IM1(lexer* p, fdm* a, ghostcell *pgc) : komega_func(p,a,pgc),kn(p),en(p)
 {
 	gcval_kin=20;
 	gcval_eps=30;
+
+    if(komega_device::use(p))
+    pdev = new komega_device(p);
 }
 
 komega_IM1::~komega_IM1()
 {
+    delete pdev;
 }
 
 void komega_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff,solver* psolv, ghostcell* pgc, ioflow* pflow, vrans *pvrans)
 {
+    // N 60: the model on the device
+    if(pdev!=nullptr)
+    {
+        starttime=pgc->timer();
+
+        if(pdev->start(p,a,pgc,pflow,this))
+        {
+        saved = false;
+        p->kintime=pgc->timer()-starttime;
+
+        if(p->mpirank==0 && (p->count%p->P12==0))
+        cout<<"kin_iter: "<<p->kiniter<<"  omega_iter: "<<p->epsiter<<"  k-omega_time: "<<setprecision(3)<<p->kintime<<endl;
+
+        return;
+        }
+
+        // the device gave up: the fields are those of the last step, which were not kept
+        if(!saved)
+        {
+        saved = true;
+        ktimesave(p,a,pgc);
+        etimesave(p,a,pgc);
+
+        LOOP
+        eddyv0(i,j,k) = a->eddyv(i,j,k);
+        pgc->start4(p,eddyv0,24);
+        }
+
+        delete pdev;
+        pdev = nullptr;
+    }
+
     // F 41: the terms of the equations in the water only
     const unsigned char *const air = turb_single_air(p,a,airm,true);
 
@@ -126,13 +163,19 @@ void komega_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff,s
 
 void komega_IM1::ktimesave(lexer *p, fdm* a, ghostcell *pgc)
 {
+    // on the device the last step is there
+    if(!saved)
+    return;
+
     LOOP
     kn(i,j,k)=kin(i,j,k);
-
 }
 
 void komega_IM1::etimesave(lexer *p, fdm* a, ghostcell *pgc)
 {
+    if(!saved)
+    return;
+
     LOOP
     en(i,j,k)=eps(i,j,k);
 }

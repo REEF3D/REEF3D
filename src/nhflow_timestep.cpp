@@ -181,7 +181,7 @@ void nhflow_timestep::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     // VRANS (B 206 1): wave speeds of the porous equations, a +- b of nhflow_face::por_speed with the
     // cell porosity (advective speed C u/n^2 up to 3 u in an armour layer, celerity sqrt(C g D/n))
-    if(p->B200==1 && p->B206==1 && d->POR[IJK]<1.0-1.0e-10)
+    if(PORFLOWNH && p->B206==1 && d->POR[IJK]<1.0-1.0e-10)
     {
     const double n = d->POR[IJK];
     const double C = CPORNHval(n);

@@ -322,9 +322,12 @@ static void test_coupled()
     const vib a = string_run(true, 0.0, 1), r = string_run(true, 0.0, 2), n = string_run(false, 0.0, 1), o = string_run(true, 0.0, 1, 0.9);
     check(a.A > 0.6 && a.A < 1.0 && std::fabs(a.f - 1.44) < 0.1*1.44, fmt("lock-in: %.2f D across the flow at %.3f Hz (string 1.44 Hz)", a.A, a.f));
     check(a.B > 0.02 && a.B < 0.35 && std::fabs(a.fx - 2.0*a.f) < 0.01, fmt("in line: %.2f D at %.3f Hz, twice the cross-flow frequency", a.B, a.fx));
-    // the mean deflection against that of the string at rest: 1 + 1.043 (2 Yrms/d)^0.65 = 2.0 at 0.7 D, over the length
-    // with the sine of the mode 1.8
-    check(a.ym/n.ym > 1.5 && a.ym/n.ym < 2.2, fmt("mean drag: deflection %.3f D, %.2f times that without vibration", a.ym, a.ym/n.ym));
+    // the added mass of the vibration from its frequency: VIVANA's curve has about 2 there (0.5 D), 1 at rest
+    const double ma = 1000.0*0.25*M_PI*0.05*0.05, Ca = ((10.0 + ma)*std::pow(1.44/a.f, 2.0) - 10.0)/ma;
+    check(Ca > 1.3 && Ca < 2.2, fmt("added mass coefficient of the vibrating string %.2f", Ca));
+    // the mean deflection against that of the string at rest: 1 + 1.043 (2 Yrms/d)^0.65 = 2.3 at 0.97 D, over the length
+    // with the sine of the mode 2.1
+    check(a.ym/n.ym > 1.7 && a.ym/n.ym < 2.4, fmt("mean drag: deflection %.3f D, %.2f times that without vibration", a.ym, a.ym/n.ym));
     check(o.A < 0.25*a.A, fmt("beyond the synchronization (U 0.9 m/s): %.3f D", o.A));
     // a taut cable carried to and fro across a very weak current by its floater (0.2 m, 8 s): not a vibration, though its
     // velocity over the slow shedding is that of one of many diameters

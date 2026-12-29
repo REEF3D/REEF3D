@@ -62,7 +62,7 @@ public:
     line_set(const char *what, const char *role, const char *folder, const char *cell_field)
         : what(what), role(role), folder(folder), cell_field(cell_field) {}
 
-    bool output(lexer *p, int number, int num, lagoon_line_points &&k)
+    bool output(lexer *p, int number, int num, double t, lagoon_line_points &&k)
     {
         if(p->P18<=0 || off)
             return false;
@@ -71,7 +71,7 @@ public:
         if(off)
             return false;
         num_pending = num;
-        time_pending = p->simtime;
+        time_pending = t;
         pending[number] = std::move(k);  // printed again: its later state
         return true;
     }
@@ -184,9 +184,9 @@ line_set nets("nets", "net", "_6DOF_Net", "net");
 line_set moorings("mooring lines", "mooring", "_6DOF_Mooring", "line");
 }
 
-bool lagoon_nets::output(lexer *p, int net, int num, knots &&k)
+bool lagoon_nets::output(lexer *p, int net, int num, double t, knots &&k)
 {
-    return nets.output(p, net, num, std::move(k));
+    return nets.output(p, net, num, t, std::move(k));
 }
 
 void lagoon_nets::finish(lexer *p)
@@ -194,11 +194,11 @@ void lagoon_nets::finish(lexer *p)
     nets.finish(p);
 }
 
-bool lagoon_moorings::output(lexer *p, int line, int num, lagoon_line_points &&points)
+bool lagoon_moorings::output(lexer *p, int line, int num, double t, lagoon_line_points &&points)
 {
     points.velocity.clear();
     points.acceleration.clear();
-    return moorings.output(p, line, num, std::move(points));
+    return moorings.output(p, line, num, t, std::move(points));
 }
 
 void lagoon_moorings::finish(lexer *p)

@@ -599,7 +599,7 @@ void sflow_reconstruct_weno::prepare(lexer *p, ghostcell *pgc)
     // reconstruction next to a shoreline changed with the partition. The flags of level 0 do not change after the start.
     const int *flag = p->flagslice4;
     
-    if(p->mpi_size>1 && !patch)
+    if((p->mpi_size>1 || p->periodic2==2) && !patch)
     {
         if(int(flag3.size())!=ni*nj)
         {

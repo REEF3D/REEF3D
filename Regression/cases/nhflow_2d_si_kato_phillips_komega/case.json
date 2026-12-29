@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_2d_si_kato_phillips_kepsilon",
+ "description": "nhflow_2d_si_kato_phillips_kepsilon with k-omega (A 560 2): the buoyancy terms of the stratification (A 623 1) in k and omega, c3w = -0.28 for stable stratification (the steady-state flux Richardson number 0.25 of the k-epsilon model with A 624 0), k floor and Galperin length limit A 626. The depth of the largest N^2 follows Price (1979) D = 1.05 u* sqrt(t/N) within 1.6 m over 30 h (13, 19, 24, 27, 31, 34, 37, 39, 42, 44 m against 14, 20, 25, 29, 32, 35, 38, 40, 43, 45 m every 3 h); without A 623 the column is mixed by 9 h.",
+ "ctrl_set": {
+  "A 560": "2"
+ },
+ "tags": [
+  "2d",
+  "nhflow",
+  "semi_implicit",
+  "tracer",
+  "density",
+  "turbulence"
+ ],
+ "covers": [
+  "nhflow_komega_func kinsource/epssource with A 623",
+  "nhflow_rans_io::strat_kmin/strat_limit with omega"
+ ]
+}

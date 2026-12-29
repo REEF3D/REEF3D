@@ -83,6 +83,9 @@ Step (rank 0 holds the network, after the momentum step and the losses of hydro_
 A 244 is part of the implicit system of the pipes, the change comes back to the cells: what leaves takes its momentum
 with it, what comes up has none. No limit on the time step, no cell and no manhole is overdrawn
 
+Subgrid bathymetry (A 237 1): the network sees the level of the cell and its area under water, the rims lie on the mean bed
+of that area
+
 Budget: down and up count as abstraction and sources in REEF3D-SFLOW-Hydro-Budget.dat; the network has its own in
 REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Sewer-Budget.dat (R 90). REEF3D_SFLOW_Sewer/: the network as .vtk at the output
 times of SFLOW (P 181, P 182), the peaks of the nodes and the water that came up there in REEF3D-SFLOW-Sewer-Nodes.dat, the
@@ -137,7 +140,7 @@ private:
     hydro_sewer net;
     std::vector<int> surf;                              // node of the network of every surface node
     std::vector<cell> cells;
-    std::vector<double> buf, dV, avail;
+    std::vector<double> buf, dV, avail, area;
 
     struct inlet
     {

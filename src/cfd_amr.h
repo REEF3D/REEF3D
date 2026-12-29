@@ -336,6 +336,7 @@ public:
     void pr_prec(int kr, int kz);
     void pr_patch_solve(int id, int kt, int kz, int kc);
     void pr_residual(int kr, int kz, int kt, int lmin);
+    void pr_air_zero(int k, int lmin);          // F 41 1, 2, F 81 1: 0 in the covered cells in the air
     double pr_dot(int ka, int kb);
     void pr_start();
     void pr_p(double beta, double om);
@@ -648,6 +649,8 @@ private:
     int sub = 0;                        // G 7 1
     turbulence *pturb0 = nullptr;
     int turb = 0;                       // RANS on the patches (T 10 1, 2)
+    void load_cuts(lexer*, double);     // the cuts of the ranks that share level 0 and the patches evenly
+    bool cuts_done = false;
     int les = 0;                        // LES on the patches (T 10 31, 33): the eddy viscosity of every grid from its own velocities
     int solids = 0;                     // solids or topography (direct forcing) on the patches
     // the solids and the topography of the grid file cast on the patches at their resolution

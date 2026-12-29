@@ -921,7 +921,7 @@ void sflow_momentum_func::velcalc(lexer *p, fdm2D *b, ghostcell *pgc, slice &UH,
 void sflow_momentum_func::mpi4(lexer *p, ghostcell *pgc, slice &f)
 {
     // MPI exchange only, physical ghost cells are set in ghostcells()
-    if(p->mpi_size>1)
+    if(p->mpi_size>1 || p->periodic2==2)
     {
     pgc->gcslparax(p,f,4);
     pgc->gcslparacox(p,f,gcval_u);

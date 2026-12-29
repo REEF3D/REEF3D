@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer",
+ "np": 1,
+ "steps": 150,
+ "ctrl_set": {
+  "P 48": "50",
+  "P 49": "0"
+ },
+ "description": "cfd_2d_cpm_bedload_layer on 1 rank with a checkpoint every 50 steps, all kept (P 48 50, P 49 0): the start of cfd_2d_cpm_bedload_layer_np1_restart_np2.",
+ "tags": [
+  "2d",
+  "cfd",
+  "sediment",
+  "cpm",
+  "checkpoint"
+ ],
+ "covers": [
+  "CPM::ckpt_rank_state on 1 rank"
+ ]
+}

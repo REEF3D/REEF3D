@@ -307,8 +307,8 @@ void nhflow_momentum_SI::elm_departure(lexer *p, fdm_nhf *d)
 
 // the advective time step limit of cell (i,j) as cmin (dt = 2 cfl cmin, nhflow_timestep_SI, nhflow_amr::dt_si_cmin);
 // A 549 0: the Courant number of the flow plus the speed of the first internal mode ci (A 620); A 549 1
-// (semi-Lagrangian advection): the flow alone up to the Courant number A549_c, at most 1 with a turbulence model (its
-// convection is explicit upwind), and the internal speed (the baroclinic term is explicit) with 2 cfl
+// (semi-Lagrangian advection): the flow alone up to the Courant number A549_c, and the internal speed (the baroclinic
+// term is explicit) with 2 cfl. A turbulence model sets no limit: its convection is implicit (nhflow_scalar_ifou)
 double nhflow_momentum_SI::adv_cmin(lexer *p, double u, double v, double ci, int ii, int jj, double cfl)
 {
     double sigma;
@@ -349,7 +349,7 @@ double nhflow_momentum_SI::adv_cmin(lexer *p, double u, double v, double ci, int
     sc = ci*r;
     }
 
-    const double cmax = p->A560>0 ? MIN(elm_c(p),1.0) : elm_c(p);
+    const double cmax = elm_c(p);
     double cm = 1.0e20;
 
     if(sa>1.0e-20)

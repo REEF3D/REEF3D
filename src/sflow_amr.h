@@ -193,6 +193,8 @@ struct sflow_amr_patch : public reefamr_patch
     // restriction) from its mean water level plus mean bed, NaN where no child is dry or the cell is not covered
     // (lij index)
     vector<double> sfc;
+    // the water level of the parent of the cells around the patch, NaN elsewhere (fdm2D::pwl)
+    vector<double> pwl;
 
     // shoreline: water surface of the parent of a ghost cell (prolonged ghost cells), NaN where the parent is dry
     // or the cell is not a prolonged ghost cell (lij index)
@@ -244,10 +246,9 @@ public:
 
     // the cells around the patches that a patch of the same level fills hold its end-of-step state when the
     // outputs read them (step_end, sub_level: fill_level before the wet-dry update; the face velocities at the
-    // end of step_end), so the outputs on the finest grid may interpolate across them (reefamr::finest_point),
-    // as NHFLOW (fill_out).  Not on multi-block grids, and not with the semi-implicit free surface (A 210 12/13:
-    // si_step fills the cells around the patches at the start of the step)
-    bool fills_current() const override { return nblk==0 && si==0; }
+    // end of step_end; semi-implicit free surface: the end of si_step), so the outputs on the finest grid may interpolate
+    // across them (reefamr::finest_point), as NHFLOW (fill_out).  Not on multi-block grids
+    bool fills_current() const override { return nblk==0; }
 
     // SFLOW on a device (N 60, sflow_f_device_mb.cpp): the blocks 1.. of a multi-block grid (lev[0]) with their lexer,
     // fields and in- and outflow (open: open faces or zones of B 522); the cells around the blocks and the ring of the
@@ -309,6 +310,7 @@ public:
     // system over their leaf cells (reefamr_si.cpp)
     void si_attach(sflow_momentum_SI*);
     void si_step(lexer*, fdm2D*, ghostcell*);
+    void sub_finish(lexer*, ghostcell*);        // A 237 1: the depth on the raster at the end of the run
 
     // turbulence k-epsilon / k-omega (A 260 1/2, sflow_amr_turb.cpp): the level-0 model, the step of the patches after
     // the step of level 0 (sflow_f::mainloop)
@@ -421,9 +423,11 @@ private:
     template<class F> void si_level0(ghostcell*, F);
     template<class F> void si_level(ghostcell*, int, F);
     template<class F> void si_all(ghostcell*, F);
+    void si_fillq(ghostcell*);
     void si_fillS(ghostcell*, int, int, const std::function<slice&(int,int)>&);
     double si_interp(lexer*, fdm2D*, slice&, int, int, int, int);
     void si_hooks(bool);
+    void si_subfaces(ghostcell*);       // A 237 1: the discharges and velocities of the faces around the blocks
     void si_match(int);                 // 0: q^E, q^n before the right-hand sides; 1: q after the face update
     // A 220 2/3 (sflow_amr_si.cpp): the coupled eta-P system over the leaf cells of all grids (FGMRES, the
     // preconditioner of every grid on its own cells, the covered cells with the mean residual of their children)
@@ -552,6 +556,7 @@ private:
     sediment_f* gsed(int g) { return (g<0) ? sed0 : SP(g)->sed; }
     void sed_patch_ini(ghostcell*, sflow_amr_patch&);
     void sed_bed_regrid(ghostcell*, int, vector<reefamr_patch*>&);
+    bool sed_fbed(int, int, int, double, double*);   // S 10 with G 60 1: the samples of the children of a cell
     void sed_fill_bed(ghostcell*, int);
     void sed_fill_bed0(ghostcell*);
     double sed_plin(slice&, lexer*, int, int, int, int);
@@ -592,13 +597,13 @@ private:
     void eval_fill(const reefamr_fill&, double*);
     void store_fill(sflow_amr_patch*, int, int, int, const double*);
     void prolong(int, int, int, int, int, double, double*);
-    static const int NPR = 10;      // values of prolong_parts
+    static const int NPR = 11;      // values of prolong_parts
     void prolong_parts(int, int, int, int, int, double*);
     // the parent part of a prolongation and its children (prolong_parts)
     struct pcent
     {
         int g = -2, ic = 0, jc = 0, indep = 1;
-        double r[NPR], q[4], s[8], c0[4], mx[4], my[4];
+        double r[NPR], q[4], s[8], c0[4], mx[4], my[4], hc;
         bool full = false;
     };
     static const int PCN = 1024;
@@ -610,7 +615,7 @@ private:
     {
         int g = -99, imin = 0, jmin = 0, jmax = 0;
         double *WL = nullptr, *UH = nullptr, *VH = nullptr, *WH = nullptr, *eta = nullptr, *U = nullptr, *V = nullptr, *W = nullptr,
-               *hp = nullptr, *UA = nullptr, *VA = nullptr, *MX = nullptr, *MY = nullptr, *gsf = nullptr, *sfcw = nullptr;
+               *hp = nullptr, *UA = nullptr, *VA = nullptr, *MX = nullptr, *MY = nullptr, *gsf = nullptr, *sfcw = nullptr, *pwl = nullptr;
         const double *sfc = nullptr;
         int *wet = nullptr, *deep = nullptr;
     };
@@ -628,7 +633,13 @@ private:
     double *sfc_of(int);
     void sfc_reset(int);
     void sfc_stage(int);
+    void si_pdep(sflow_amr_patch&);
     bool dryfill = false;
+    // the water of a dry cell of the patches in a regrid: the film A 244, in the semi-implicit step none (si_water)
+    double film = 0.0;
+    bool si_water(const vector<reefamr_patch*>&);
+    void si_water_new();
+    double si_mass();
     bool ini_pass = false;          // the initial hierarchy (sflow_amr::ini)
     void apply_bc(ghostcell*, sflow_amr_patch&, int);
     void restrict_levels(lexer*, int);   // all patches into their parents, finest first (block plans)
@@ -652,6 +663,14 @@ private:
     void sub_level(lexer*, ghostcell*, int, int, double, double);
     void sub_sync(lexer*, ghostcell*, int, int, double);
     void sub_reflux(int);
+    double sub_face(lexer*, const reefamr_match&, int&, int&);
+    // the faces next to finer patches per grid ([id+1]), in the order of the cells next to them (mass_hook)
+    struct sflow_amr_subin { int q, side, dir, face; double f; };
+    vector<vector<sflow_amr_subin>> subin;
+    // the water of the cells next to finer patches for the steps of the patches, NaN elsewhere ([id+1]), and their indices
+    vector<vector<double>> sbud;
+    vector<vector<int>> sbudq;
+    void sub_budget(int);
     long sub_steps[8] = {0,0,0,0,0,0,0,0};
     // steps of level l per step of level l-1 (msub[l], l >= 1).  2 on every level, or, where that costs less, as many
     // as the CFL number of the level needs with level 0 at its own step (sflow_amr::timestep, sub_choose)
@@ -726,8 +745,9 @@ private:
     int printcount_amr;
     ofstream logout;
     const double eps;
-    static const int NVMAX = 16;
-    int NV;                         // values per filled cell: WL UH VH eta U V wet deep WH W (+ Boussinesq: UA VA MX MY), the parent surface, the shoreline offset
+    static const int NVMAX = 17;
+    int NV;                         // values per filled cell: WL UH VH eta U V wet deep WH W (+ Boussinesq: UA VA MX MY), the parent water level, the parent surface, the shoreline offset
+    int IPW;                        // index of the water level of the parent in the filled values (NV-3), NaN for a dry one and for copies
     int ISF;                        // index of the parent surface in the filled values (NV-2)
     int ISC;                        // index of the shoreline offset (sfc) of a cell filled from a grid of its level (NV-1)
     int bous;                       // Boussinesq (A 220 4): UH,VH hold V, u_a and M are filled as well

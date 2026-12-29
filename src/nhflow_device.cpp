@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_device.h"
+#include"host_threads.h"
 #include"nhflow_device_kernels.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
@@ -45,6 +46,7 @@ Architect: Hans Bihs
 #include"nhflow_pjm_ho.h"
 #include"nhflow_membrane_beta.h"
 #include"met_forcing.h"
+#include"nhflow_breaking_profile.h"
 #include"nhflow_curv.h"
 #include<cmath>
 #include<cstdlib>
@@ -191,7 +193,12 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->A533!=0,"A 533 1");
     no(p->A532<0 || p->A532>2,"A 532 other than 0, 1, 2");
     no(p->A540!=1,"a wetting and drying scheme other than A 540 1");
-    no(p->A550>0,"wave breaking (A 550)");
+    // wave breaking: A 550 1, 3 (nhflow_device_brk.cpp)
+    {
+    const std::string bw = mb || p->A534==1 ? (p->A550>0 ? "wave breaking (A 550)" : "") : brk_unsupported(p);
+    if(!bw.empty())
+    w.push_back(bw);
+    }
     no(p->A560!=0 && p->A560!=1 && p->A560!=21 && p->A560!=2 && p->A560!=22,"the LES model (A 560 31; the device has k-epsilon 1, 21 and k-omega 2, 22)");
     no(p->A560>0 && p->A623>0,"stratified mixing (A 623)");
     no(p->A570>0,"wind (A 570)");
@@ -237,7 +244,9 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->P160>0,"long-run statistics (P 160)");
     no(p->W150>0,"the landslide (W 150)");
     no(p->W200>0,"atmospheric forcing (W 200)");
-    no(p->periodic1>0 || p->periodic2>0 || p->periodic3>0,"periodic boundaries");
+    no(p->periodic1>0 || p->periodic3>0,"periodic sides in x or z");
+    // periodic in y (C 22): one rank that is its own neighbour (read_grid, periodic_self), the explicit step on one grid
+    no(p->periodic2>0 && (mb || p->A534==1 || p->geo_curv==1),"periodic sides in y in the semi-implicit step, on blocks or on the curvilinear grid");
     no(p->P64>0 || p->P65>0 || p->P66>0,"pressure and velocity probes (P 64, P 65, P 66)");
     no(p->P133>0 || p->P134>0,"run-up output (P 133, P 134)");
     no(p->P186>0,"averaged surface output (P 186)");
@@ -282,6 +291,7 @@ static void nhf_rmg_levels(lexer *p, int nzl, std::vector<rmg_level_desc> &rdesc
                            std::vector<std::vector<double> > &rhy)
 {
         const int gx0 = p->knox, gy0 = p->knoy;
+        const bool per = p->periodic2>0 && p->j_dir==1;      // periodic sides in y (C 22)
         std::vector<double> gx(gx0+2,1.0), gy(gy0+2,1.0);
 
         for(int ii=0; ii<gx0+2; ++ii)
@@ -289,7 +299,7 @@ static void nhf_rmg_levels(lexer *p, int nzl, std::vector<rmg_level_desc> &rdesc
         for(int jj=0; jj<gy0+2; ++jj)
         gy[jj] = p->DYN[p->marge-1+jj];
         gx[0] = gx[1]; gx[gx0+1] = gx[gx0];
-        gy[0] = gy[1]; gy[gy0+1] = gy[gy0];
+        gy[0] = gy[per ? gy0 : 1]; gy[gy0+1] = gy[per ? 1 : gy0];
 
         double Hx=0.0, Hy=0.0;
         for(int ii=0; ii<gx0; ++ii) Hx += gx[ii+1];
@@ -343,7 +353,7 @@ static void nhf_rmg_levels(lexer *p, int nzl, std::vector<rmg_level_desc> &rdesc
             }
 
             cxw[0] = cxw[1]; cxw[bx+1] = cxw[bx];
-            cyw[0] = cyw[1]; cyw[by+1] = cyw[by];
+            cyw[0] = cyw[per ? by : 1]; cyw[by+1] = cyw[per ? 1 : by];
 
             rmg_level_desc dl = {bx,by,nzl,rx,ry,0};
             rdesc.push_back(dl);
@@ -477,6 +487,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     nh = (p->A520==2);
     // the implicit momentum diffusion: A 512 2, or A 512 0 with a turbulence model (nhflow_idiff, driver_logic_nhflow)
     dif = (p->A512==2 || (p->A512==0 && tm>0));
+    brk = p->A550>0;
+    brks = (p->A550==1 && (p->A551==2 || p->A551==3)) || (p->A550==3 && p->A582>0);
 
     for(int g=0; g<NG_N; ++g)
     {
@@ -535,6 +547,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     if(pflow!=nullptr)
     pflow->nhflow_device_edges(p,d,&wv);
     ne = long(wv.ei.size());
+
+    // the open sides of a coast
+    if(pflow!=nullptr)
+    pflow->nhflow_device_lateral(p,lci,lcj,lz);
 
     zbg = false;
     for(long z=0; z<nz; ++z)
@@ -678,6 +694,11 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_TRGV] = 6L*std::max(p->P51,0);
     }
     }
+    len[NA_VB] = brk ? NS : 0;
+    len[NA_VBW] = len[NA_AGE] = len[NA_AGEN] = p->A550==3 ? NS : 0;
+    len[NA_ETF] = len[NA_ETFW] = (p->A550==3 && p->A542>0.0) ? NS : 0;
+    len[NA_EX] = len[NA_EY] = brks ? NS : 0;
+    len[NA_BRR] = brk ? 4L*p->knox : 0;
     len[NA_RED] = 8L*p->knox*NHF_RED;
     len[NA_GC] = 2*ntot;
     len[NA_GT] = gtmax;
@@ -704,6 +725,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     lb[NB_WALLF] = lb[NB_TSOL] = tm>0 ? N : 0;
     lb[NB_WETN] = tm>0 ? NS : 0;
     lb[NB_TFLAG] = tm>0 ? 16 : 0;
+    lb[NB_BRF] = lb[NB_BRD] = lb[NB_BRZ] = brk ? NS : 0;
     lb[NB_IO] = nh ? N : 0;
     lb[NB_SXOK] = (nh || dif) ? NF : 0;
     lb[NB_RMG] = 0;
@@ -847,7 +869,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         if(rmg!=nullptr)
         rmg->use_buffer(be->bytes_buffer(),rmgoff);
 
-        if(rmg!=nullptr && !rmg->build(rdesc,0,0,true,B+rmgoff,e))
+        if(rmg!=nullptr && !rmg->build(rdesc,0,p->periodic2>0 && p->j_dir==1 ? 1 : 0,true,B+rmgoff,e))
         {
         delete rmg;
         rmg = nullptr;
@@ -1054,6 +1076,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     B[offB[NB_SXOK]+FIJK] = (d->SOLID[IJK]>0 && d->SOLID[IJKm1]>0) ? 1 : 0;
     }
 
+    // wave breaking: the relaxation zones
+    if(brk)
+    brk_ini(p);
+
     // the top and bed entries of the columns in the boundary list (nhflow_sigma::omega_update)
     for(n=0; n<p->gcb4_count; ++n)
     if(p->gcb4[n][3]>0)
@@ -1234,6 +1260,21 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
             for(int it=0; it<maxit; ++it)
             {
                 double change = 0.0;
+
+                // periodic sides in y: the columns beyond a side are those at the other one
+                if(p->periodic2>0 && p->j_dir==1)
+                for(i=0; i<p->knox; ++i)
+                for(k=0; k<p->knoz; ++k)
+                {
+                j=0;
+                const double w0 = W[IJK];
+                j=p->knoy;
+                W[IJK] = w0;
+                j=p->knoy-1;
+                const double w1 = W[IJK];
+                j=-1;
+                W[IJK] = w1;
+                }
 
                 LOOP
                 if(p->DF[IJK]>0)
@@ -1731,6 +1772,15 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
         };
     }
 
+    // periodic sides in y: the edge cells of the sides (under the bed, over the surface, beyond x), which the cross terms of
+    // the implicit diffusion read (ghostcell::start4V_edges in nhflow_idiff, nhflow_idiff_scalar)
+    if(p->periodic2>0 && p->j_dir==1
+       && ((dif && (g==NG_UH || g==NG_VH || g==NG_WH)) || g==NG_KIN || g==NG_EPS))
+    {
+        const std::function<void(double*)> cells = run;
+        run = [=](double *f){cells(f); pgc->start4V_edges(p,f);};
+    }
+
     std::vector<double> z(n,0.0), a(n), b(n);
 
     for(long q=0; q<n; ++q)
@@ -2131,6 +2181,20 @@ template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
 
     if(nh)
     get<R>(NA_P,d->P,NF);
+
+    // wave breaking: the viscosity, the flags
+    if(brk)
+    {
+    get<R>(NA_VB,d->vb.V,NS);
+
+    int i,j;
+    SLICELOOP4
+    {
+    d->breaking(i,j) = B[offB[NB_BRF]+IJ];
+    if(p->A550==1)
+    d->breaklog(i,j) = d->breaking(i,j)>0 ? 1 : 0;
+    }
+    }
 
     // the semi-implicit step: the algebraic eddy viscosity (A 547), the tracers and the density
     if(si!=nullptr && tm==0 && (p->A547_c>0.0 || p->A547_nu0>0.0))
@@ -2711,6 +2775,10 @@ void nhflow_device::stage(lexer *p, int s)
     if(nh || dif)
     sigma(p,Ei);
 
+    // the slopes of that level for the breaking model
+    if(brks)
+    brk_slope(p,Ei);
+
     // eta at the faces
     {
     nhf_host_par K = H;
@@ -2790,6 +2858,9 @@ void nhflow_device::stage(lexer *p, int s)
     run(NHK_level,K);
     }
 
+    if(!lci.empty())
+    lateral_level(p,Eo);
+
     // the ghost level of the open edges (fsfinflow_nhflow before gcsl_start4)
     if(ne>0)
     edgewl(Eo);
@@ -2829,6 +2900,10 @@ void nhflow_device::stage(lexer *p, int s)
 
     ghost(NG_OMF,NA_OMF);
 
+    // wave breaking (phase_F after omega)
+    if(brk)
+    breaking(p,s,Eo);
+
     // the vertical fluxes of the momenta
     {
     nhf_host_par K = H;
@@ -2836,7 +2911,7 @@ void nhflow_device::stage(lexer *p, int s)
     int *a = K.a;
     a[0]=offF[NA_U]; a[1]=offF[NA_V]; a[2]=offF[NA_W]; a[3]=offF[NA_OMF]; a[4]=offF[NA_DZN]; a[5]=offF[NA_DZP];
     a[6]=offF[NA_FZU]; a[7]=offF[NA_FZV]; a[8]=offF[NA_FZW];
-    a[9]=offB[NB_F3]; a[10]=offB[NB_F4]; a[11]=offB[NB_WET]; a[12]=offB[NB_DZ0];
+    a[9]=offB[NB_F3]; a[10]=offB[NB_F4]; a[11]=offB[NB_WET]; a[12]=offB[NB_DZ0]; a[13]=offF[NA_WL];
     run(NHK_fz,K);
     }
 
@@ -2931,6 +3006,13 @@ void nhflow_device::stage(lexer *p, int s)
     run(NHK_wrelax,K);
     }
 
+    if(!lci.empty())
+    {
+    lateral_vel(p,UHo,VHo,WHo);
+    ghosts(gvel,avel,3);
+    pair(NA_U,NA_V);
+    }
+
     {
     const int gg[3] = {NG_UH,NG_VH,NG_WH}, ga[3] = {UHo,VHo,WHo};
     ghosts(gg,ga,3);
@@ -2967,6 +3049,11 @@ void nhflow_device::diffuse(lexer *p, const nhf_host_par &H, int UHi, int VHi, i
     a[20]=offB[NB_F4]; a[21]=offB[NB_DF]; a[22]=offB[NB_WET]; a[23]=c;
     a[24] = -1;
     a[40] = int(offF[offF[NA_EVH+1]>offF[NA_EVH] ? NA_EVH : NA_EV]);
+    // the breaking viscosity (A 550)
+    a[41] = brk ? int(offF[NA_VB]) : -1;
+    K.ti[0] = p->A550;
+    K.ti[1] = nhflow_vbsig(p) ? 1 : 0;
+    K.r[0] = nhflow_vbv(p);
 
     if(ondev)
     {
@@ -2999,8 +3086,10 @@ void nhflow_device::diffuse(lexer *p, const nhf_host_par &H, int UHi, int VHi, i
     rmgother = true;
     rmg->set_batch(dbatch);
     double rel = 1.0;
-    const int it = khost ? rmg->krylov(1,0,0,0,dsweeps,1,ptol,pmaxit,rel)
-                         : rmg->krylov_gpu(1,0,0,0,dsweeps,1,ptol,pmaxit,rel);
+    // (with the breaking viscosity the diffusion is a main term of the surf zone: one order closer than the projection)
+    const double dtol = brk ? 0.1*ptol : ptol;
+    const int it = khost ? rmg->krylov(1,0,0,0,dsweeps,1,dtol,pmaxit,rel)
+                         : rmg->krylov_gpu(1,0,0,0,dsweeps,1,dtol,pmaxit,rel);
     dbatch = rmg->batch();
 
     if(!rmg->sync(err))
@@ -3104,6 +3193,9 @@ void nhflow_device::turbulence(lexer *p)
     a[20]=offF[NA_BED]; a[21]=offF[NA_TWD]; a[22]=offF[NA_TWK]; a[23]=offF[NA_TWU];
     a[24]=offB[NB_F4]; a[25]=offB[NB_DF]; a[26]=offB[NB_WALL]; a[27]=offB[NB_TSOL]; a[28]=offB[NB_FS4]; a[29]=offB[NB_WET];
     a[30]=offB[NB_WALLF]; a[31]=offB[NB_TFLAG]; a[32]=offB[NB_WETN];
+    a[33] = (brk && p->A543>0.0 && p->A561!=1) ? int(offF[NA_VB]) : -1;
+    K.ti[0] = p->A550;
+    K.r[0] = p->A543;
     run(NHK_tpk,K);
     }
 
@@ -3243,6 +3335,7 @@ void nhflow_device::tsolve(lexer *p, const nhf_host_par &H, int c)
 
     a[40]=offF[NA_TX0]; a[41]=c; a[42]=offB[NB_F4]; a[43]=offB[NB_DF]; a[44]=offB[NB_WET]; a[45]=offB[NB_WALLF];
     a[46]=offF[NA_TC]; a[47]=offF[NA_TWU];
+    K.ti[1] = (p->periodic2>0 && p->j_dir==1) ? 1 : 0;       // periodic sides in y: no cut-off there
     run(NHK_tmat,K);
 
     std::string err;
@@ -3344,6 +3437,7 @@ void nhflow_device::sigma(lexer *p, int Ei)
     a[6]=offF[NA_WL]; a[7]=offF[NA_SIG]; a[8]=offF[NA_SGX]; a[9]=offF[NA_SGY]; a[10]=offF[NA_SGXX]; a[12]=offF[NA_SGZ];
     a[13]=offF[NA_DXP]; a[14]=offF[NA_DYP]; a[15]=offF[NA_DXN]; a[16]=offF[NA_DYN];
     a[17]=offB[NB_WET]; a[18]=offB[NB_F7]; a[19]=offB[NB_SXOK];
+    a[20] = (p->periodic2>0 && p->j_dir==1) ? 1 : 0;
     run(NHK_sigma,K);
 }
 
@@ -3514,7 +3608,7 @@ std::string nhflow_device::solve_info() const
     {
         std::ostringstream o;
         o<<"the diffusion solved on "<<rmg->name()<<": the fine level, "<<dsweeps<<" zebra sweeps of vertical lines, BiCGStab in single precision to "
-         <<ptol<<", "<<setprecision(3)<<double(diters)/double(dsolves)<<" iterations per solve, the worst "<<dworst<<", "<<dsolves<<" solves";
+         <<(brk ? 0.1*ptol : ptol)<<", "<<setprecision(3)<<double(diters)/double(dsolves)<<" iterations per solve, the worst "<<dworst<<", "<<dsolves<<" solves";
         dline = o.str();
     }
 
@@ -3789,6 +3883,182 @@ void nhflow_device::wave_targets(lexer *p)
     run(NHK_wtarget,K);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// the open sides of a coast (iowave::nhflow_device_lateral): the columns of the zones and of the strips next to them go
+// to the fields of fdm_nhf, the host relaxes the zones and sets the ghost cells of the edges, and they go back
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+    // the time of the host in the sides
+    struct lat_clock
+    {
+        double &t;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        explicit lat_clock(double &q) : t(q) {}
+        ~lat_clock() {t += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();}
+    };
+}
+
+template<class R> void nhflow_device::lateral_columns(lexer *p, int a, double *v, bool in, bool zone)
+{
+    R *f = (R*)F + offF[a];
+    const bool sl = a==NA_WL || (a>=NA_E0 && a<=NA_E2);
+
+    host_par(int(lci.size()),[&](int q0, int q1)
+    {
+        for(int q=q0; q<q1; ++q)
+        if(!zone || lz[q]!=0)
+        {
+            const int i = lci[q], j = lcj[q];
+            const long c = sl ? long(IJ) : (long(i-p->imin)*p->jmax + (j-p->jmin))*p->kmax - p->kmin;
+
+            for(int k=0; k<(sl ? 1 : p->knoz); ++k)
+            if(in)
+            v[c+k] = double(f[c+k]);
+            else
+            f[c+k] = R(v[c+k]);
+        }
+    });
+}
+
+// the launches so far, the wet and deep flags
+void nhflow_device::lateral_sync(lexer *p)
+{
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string err;
+    be->sync(err);
+    ++nsync;
+    twait += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+
+    for(size_t q=0; q<lci.size(); ++q)
+    {
+        const int i = lci[q], j = lcj[q];
+        p->wet[IJ]  = B[offB[NB_WET]+IJ];
+        p->deep[IJ] = B[offB[NB_DEEP]+IJ];
+    }
+}
+
+void nhflow_device::lateral_start(lexer *p)
+{
+    lateral_sync(p);
+    const lat_clock clock(tlat);
+
+    auto col = [&](int a, double *v, bool in, bool zone)
+    {
+        if(bits==64) lateral_columns<double>(p,a,v,in,zone); else lateral_columns<float>(p,a,v,in,zone);
+    };
+
+    // the level is eta (single precision)
+    double *f[6] = {pd->U,pd->V,pd->W,pd->UH,pd->VH,pd->WH};
+    const int g[6] = {NA_U,NA_V,NA_W,NA_UH0,NA_VH0,NA_WH0};
+    for(int m=0; m<6; ++m)
+    col(g[m],f[m],true,false);
+    col(NA_E0,pd->eta.V,true,false);
+
+    for(size_t q=0; q<lci.size(); ++q)
+    {
+        const int i = lci[q], j = lcj[q];
+        pd->WL(i,j) = pd->eta(i,j) + pd->depth(i,j);
+    }
+
+    std::vector<double> eh;
+    pflow->nhflow_device_lateral_start(p,pd,hpgc,wv,eh);
+
+    // the ghost cells of the edges, for all stages (iowave::nhflow_open_edges_rk)
+    auto ghosts3 = [&](auto r)
+    {
+        using R = decltype(r);
+        R *X = (R*)F;
+
+        for(size_t e=0; e<eh.size(); ++e)
+        if(eh[e]>0.0)
+        {
+            const int i = wv.ei[e], j0 = wv.ej[e], dj = wv.es[e]==3 ? -1 : 1;
+
+            X[offF[NA_EDH]+2*e] = R(eh[e]);
+            X[offF[NA_EDH]+2*e+1] = R(eh[e]-pd->depth(i,j0));
+
+            for(int s=1; s<=3; ++s)
+            {
+                const int j = j0+s*dj;
+
+                for(int k=0; k<p->knoz; ++k)
+                for(int m=0; m<6; ++m)
+                {
+                X[offF[g[m]]+IJK] = R(f[m][IJK]);
+
+                if(m>=3)
+                for(int t=1; t<rk; ++t)
+                X[offF[g[m]+3*t]+IJK] = R(f[m][IJK]);
+                }
+            }
+        }
+    };
+
+    if(bits==64) ghosts3(double(0.0)); else ghosts3(float(0.0f));
+}
+
+void nhflow_device::lateral_level(lexer *p, int Eo)
+{
+    lateral_sync(p);
+    const lat_clock clock(tlat);
+
+    auto col = [&](int a, double *v, bool in)
+    {
+        if(bits==64) lateral_columns<double>(p,a,v,in,true); else lateral_columns<float>(p,a,v,in,true);
+    };
+
+    col(Eo,pd->eta.V,true);
+
+    for(size_t q=0; q<lci.size(); ++q)
+    {
+        const int i = lci[q], j = lcj[q];
+        pd->WL(i,j) = pd->eta(i,j) + pd->depth(i,j);
+    }
+
+    pflow->nhflow_device_lateral_level(p,pd);
+
+    // the wet columns: the dry ones keep the level of nhk_level
+    auto put = [&](auto r)
+    {
+        using R = decltype(r);
+        R *X = (R*)F;
+
+        for(size_t q=0; q<lci.size(); ++q)
+        if(lz[q]!=0)
+        {
+            const int i = lci[q], j = lcj[q];
+
+            if(p->wet[IJ]!=1 || p->deep[IJ]!=1)
+            continue;
+
+            X[offF[Eo]+IJ] = R(pd->WL(i,j) - pd->depth(i,j));
+            X[offF[NA_WL]+IJ] = R(pd->WL(i,j));
+        }
+    };
+
+    if(bits==64) put(double(0.0)); else put(float(0.0f));
+}
+
+void nhflow_device::lateral_vel(lexer *p, int UHo, int VHo, int WHo)
+{
+    lateral_sync(p);
+    const lat_clock clock(tlat);
+
+    double *f[6] = {pd->U,pd->V,pd->W,pd->UH,pd->VH,pd->WH};
+    const int g[6] = {NA_U,NA_V,NA_W,UHo,VHo,WHo};
+
+    for(int in=1; in>=0; --in)
+    {
+        for(int m=0; m<6; ++m)
+        if(bits==64) lateral_columns<double>(p,g[m],f[m],in==1,true); else lateral_columns<float>(p,g[m],f[m],in==1,true);
+
+        if(in==1)
+        pflow->nhflow_device_lateral_vel(p,pd);
+    }
+}
+
 void nhflow_device::step(lexer *p)
 {
     // the semi-implicit step (A 510 12/13)
@@ -3811,6 +4081,9 @@ void nhflow_device::step(lexer *p)
     // the open edges at the start of the step (inflow_nhflow, rkinflow_nhflow)
     if(ne>0)
     edges(p);
+
+    if(!lci.empty())
+    lateral_start(p);
 
     for(int s=0; s<rk; ++s)
     stage(p,s);
@@ -4009,6 +4282,8 @@ void nhflow_device::check(lexer *p, fdm_nhf *d, double *UH1, double *VH1, double
     res.push_back(std::make_pair(std::string("deep flags differ"),double(nd)));
     }
     cmp2("detadt",field(NA_DET,NS),d->detadt.V);
+    if(brk)
+    cmp2("vb",field(NA_VB,NS),d->vb.V);
     cmp2("ETAs (last stage)",field(NA_ETS,NS),d->ETAs.V);
     cmp2("Ds (last stage)",field(NA_DS,NS),d->Ds.V);
 
