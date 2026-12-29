@@ -127,6 +127,10 @@ fnpf_amr::fnpf_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc) : reefamr(p,pgc)
     bc_zone_set::from_legacy(p,pgc).norefine_boxes(p,q.fbox);
     q.ioband = 4;
 
+    // nor at a periodic side (DIVEMesh C 21, C 22): the tiles next to it stay on level 0
+    q.perband[0] = p->periodic1>0 ? 2 : 0;
+    q.perband[1] = (p->periodic2>0 && p->j_dir==1) ? 2 : 0;
+
     // refinement around the resolved body (X 10 1): margin G 12 around the wetted hull,
     // rebuilt every G 2 steps so that the zone follows the body (G 2 0: static)
     q.zones = (p->X10==1 && p->G12>0);
@@ -456,6 +460,8 @@ void fnpf_amr::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         cout<<endl;
         if(p->G7==1 && sub==0)
         cout<<"FNPF AMR: G 7 1 (subcycling) with a body needs the zone around the hull (G 12) -- one time step for all levels"<<endl;
+        if(par.perband[0]>0 || par.perband[1]>0)
+        cout<<"FNPF AMR: periodic sides: the tiles next to them are not refined"<<endl;
         if(wd)
         cout<<"FNPF AMR: the patches may cover the "<<(dyn ? "moving" : "static")<<" coastline (A 343 "<<p->A343<<", G 30 1)"<<endl;
         else if(p->A343>=1)

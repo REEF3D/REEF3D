@@ -63,7 +63,9 @@ void fnpf_coastline::fsm(lexer *p, ghostcell *pgc, slice &f)
     // 1. seeds: interface cells get their closest point on the wet/dry
     //    interface through the adjacent face midpoints, and are frozen
     // ------------------------------------------------------------
-    SLICEBASELOOP
+    // all ghost cells as well: a corner that no exchange or wall condition fills would be a coast point at (0,0)
+    for(i=-p->margin; i<p->knox+p->margin; ++i)
+    for(j=-p->margin; j<p->knoy+p->margin; ++j)
     {
     L(i,j) = big;
     cpx(i,j) = big;
@@ -147,6 +149,7 @@ void fnpf_coastline::fsm(lexer *p, ghostcell *pgc, slice &f)
     pgc->gcsl_start4(p,L,50);
     pgc->gcsl_start4(p,cpx,50);
     pgc->gcsl_start4(p,cpy,50);
+    fsm_periodic(p);
     
     // ------------------------------------------------------------
     // 2. sweeping
@@ -196,6 +199,7 @@ void fnpf_coastline::fsm(lexer *p, ghostcell *pgc, slice &f)
             pgc->gcsl_start4(p,L,50);
             pgc->gcsl_start4(p,cpx,50);
             pgc->gcsl_start4(p,cpy,50);
+            fsm_periodic(p);
         }
         
         diff = pgc->globalmax(diff);
@@ -217,6 +221,32 @@ void fnpf_coastline::fsm(lexer *p, ghostcell *pgc, slice &f)
     f(i,j) = frk1(i,j)*MIN(L(i,j),dmax);
     
     pgc->gcsl_start4(p,f,50);
+}
+
+// the coast points in the ghost cells beyond a periodic side: they lie one length of the domain further on
+void fnpf_coastline::fsm_periodic(lexer *p)
+{
+    const int mg = p->margin;
+
+    if(p->periodic1>0)
+    for(i=-mg; i<p->knox+mg; ++i)
+    for(j=-mg; j<p->knoy+mg; ++j)
+    {
+        const int gi = i+p->origin_i;
+
+        if((gi<0 || gi>=p->gknox) && cpx(i,j)<1.0e19)
+        cpx(i,j) += (gi<0 ? -1.0 : 1.0)*(p->global_xmax-p->global_xmin);
+    }
+
+    if(p->periodic2>0 && p->j_dir==1)
+    for(i=-mg; i<p->knox+mg; ++i)
+    for(j=-mg; j<p->knoy+mg; ++j)
+    {
+        const int gj = j+p->origin_j;
+
+        if((gj<0 || gj>=p->gknoy) && cpy(i,j)<1.0e19)
+        cpy(i,j) += (gj<0 ? -1.0 : 1.0)*(p->global_ymax-p->global_ymin);
+    }
 }
 
 // take over the closest interface point of neighbour (in,jn) if it is closer

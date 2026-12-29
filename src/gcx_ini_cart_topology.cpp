@@ -25,8 +25,8 @@ Authors: Hans Bihs, Alexander Hanke
 
 void ghostcell::gcx_cart_topology(lexer* p)
 {
-    // one rank that is its own periodic neighbour in y (NHFLOW, SFLOW, read_grid): the exchanges are on
-    if(p->mpi_size==1 && p->periodic2==2)
+    // one rank that is its own periodic neighbour (FNPF, NHFLOW, SFLOW, read_grid): the exchanges are on
+    if(p->mpi_size==1 && (p->periodic1==2 || p->periodic2==2))
     do_comms = true;
 
     // Topology Setup
@@ -57,7 +57,7 @@ void ghostcell::gcx_cart_topology(lexer* p)
     int cart_neg = MPI_PROC_NULL;
     int cart_pos = MPI_PROC_NULL;
 
-    if (p->mx>1)
+    if (p->mx>1 || p->periodic1==2)
     {
         MPI_Cart_shift(cart_comm, 0, 1, &cart_neg, &cart_pos);
         neighbors[0] = cart_neg;

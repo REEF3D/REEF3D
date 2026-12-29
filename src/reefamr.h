@@ -204,6 +204,7 @@ struct reefamr_param
     vector<double> rbox;        // refinement boxes: xs,xe,ys,ye
     vector<double> fbox;        // no-refinement boxes: xs,xe,ys,ye
     int ioband = 4;             // no refinement within this many level-0 cells of in- and outflow
+    int perband[2] = {0,0};     // no refinement within this many level-0 cells of the periodic sides in x, y (0: off)
     bool zones = false;         // refinement zone around the moving bodies (zone_bodies)
     double zr = 0.0;            // zone: margin around the hull
     double zL = 0.0;            // zone: length of the wake wedge (at most)

@@ -716,7 +716,7 @@ void fnpf_amr::lap_prec_win(int kr, int kz)
             z[fidx(p0,ii,jj,kk)] = L.act[lq] ? L.u[lq] : 0.0;
         }
 
-        if(p0->mpi_size>1)
+        if(p0->mpi_size>1 || p0->periodic1==2 || p0->periodic2==2)
         {
             pgc0->gcparax7(p0,z,7);
             pgc0->gcparax7co(p0,z,7);
