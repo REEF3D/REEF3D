@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pjm_corr_device.h"
+#include"host_threads.h"
 #include"outflow_pressure.h"
 #include"cfd_device_kernels.h"
 #include"reefmg_device.h"
@@ -553,7 +554,7 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     bool same = (long(sf[0].size())==ncell);
 
     for(int m=0; m<4 && same; ++m)
-    same = memcmp(sf[m].data(),fl[m],size_t(ncell)*sizeof(int))==0;
+    same = host_same(sf[m].data(),fl[m],size_t(ncell)*sizeof(int));
 
     std::string err;
 

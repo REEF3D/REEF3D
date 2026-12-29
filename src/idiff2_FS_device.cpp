@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"idiff2_FS_device.h"
+#include"host_threads.h"
 #include"godunov_device.h"
 #include"idiff2_FS.h"
 #include"diff_forced.h"
@@ -585,7 +586,7 @@ void idiff2_FS_device::refresh(lexer *p, fdm *a, int c)
     {
         const size_t nd = size_t(ncell)*sizeof(double);
 
-        if(long(ssol.size())!=ncell || memcmp(ssol.data(),a->solid.V,nd)!=0 || memcmp(stop.data(),a->topo.V,nd)!=0)
+        if(long(ssol.size())!=ncell || !host_same(ssol.data(),a->solid.V,nd) || !host_same(stop.data(),a->topo.V,nd))
         {
         ssol.assign(a->solid.V,a->solid.V+ncell);
         stop.assign(a->topo.V,a->topo.V+ncell);
@@ -593,7 +594,7 @@ void idiff2_FS_device::refresh(lexer *p, fdm *a, int c)
         }
     }
 
-    if(long(sfl[c].size())!=ncell || memcmp(sfl[c].data(),fl,nb)!=0 || memcmp(sdf[c].data(),DF,nb)!=0 || solof[c]!=solgen)
+    if(long(sfl[c].size())!=ncell || !host_same(sfl[c].data(),fl,nb) || !host_same(sdf[c].data(),DF,nb) || solof[c]!=solgen)
     {
     solof[c] = solgen;
     sfl[c].assign(fl,fl+ncell);
@@ -643,7 +644,7 @@ bool idiff2_FS_device::pgrad_send(lexer *p, fdm *a, ghostcell *pgc, int c, const
 
     // the flags of the cells: once per step, with component 0
     const size_t nb = size_t(ncell)*sizeof(int);
-    if(long(sf4.size())!=ncell || ((c==0 || pgcount!=p->count) && memcmp(sf4.data(),p->flag4,nb)!=0))
+    if(long(sf4.size())!=ncell || ((c==0 || pgcount!=p->count) && !host_same(sf4.data(),p->flag4,nb)))
     {
     sf4.assign(p->flag4,p->flag4+ncell);
     allhas[0] = allhas[1] = allhas[2] = -1;

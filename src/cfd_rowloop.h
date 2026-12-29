@@ -24,6 +24,9 @@ Architect: Hans Bihs
 #define CFD_ROWLOOP_H_
 
 #include"lexer.h"
+#include"host_threads.h"
+#include<atomic>
+#include<mutex>
 
 // The loops ULOOP, VLOOP, WLOOP (c 0, 1, 2) and LOOP (c 3) by columns: the cells of a column lie one
 // after the other in k, so that the compiler can work on several cells at once. For the plain loops
@@ -54,10 +57,22 @@ struct cfd_rows
         body(i,j,q0 + i*si + j*sj);
     }
 
+    // the same for a body whose columns do not depend on each other and share nothing: with N 60 on one rank in
+    // the threads of host_threads.h
+    template<class B> inline void columns_par(B &&body) const
+    {
+        host_par_if(ni,long(ni)*nj*nk,[&](int i0, int i1)
+        {
+            for(int i=i0; i<i1; ++i)
+            for(int j=0; j<nj; ++j)
+            body(i,j,q0 + i*si + j*sj);
+        });
+    }
+
     // f = v
     inline void set(double *f, double v) const
     {
-        columns([&](int, int, long q)
+        columns_par([&](int, int, long q)
         {
             double *__restrict x = f + q;
             const int *__restrict m = flag + q;
@@ -70,7 +85,7 @@ struct cfd_rows
     // f = g
     inline void copy(double *f, const double *g) const
     {
-        columns([&](int, int, long q)
+        columns_par([&](int, int, long q)
         {
             double *__restrict x = f + q;
             const double *__restrict y = g + q;
@@ -84,7 +99,7 @@ struct cfd_rows
     // f += s*g
     inline void add(double *f, double s, const double *g) const
     {
-        columns([&](int, int, long q)
+        columns_par([&](int, int, long q)
         {
             double *__restrict x = f + q;
             const double *__restrict y = g + q;
@@ -101,9 +116,9 @@ struct cfd_rows
     // a cell of the loop holds NaN
     inline bool has_nan(const double *f) const
     {
-        long n = 0;
+        std::atomic<long> n{0};
 
-        columns([&](int, int, long q)
+        columns_par([&](int, int, long q)
         {
             const double *__restrict x = f + q;
             const int *__restrict m = flag + q;
@@ -112,44 +127,54 @@ struct cfd_rows
             for(int k=0; k<nk; ++k)
             c += (m[k]>0) & (x[k]!=x[k]);
 
-            n += c;
+            if(c>0)
+            n.fetch_add(c,std::memory_order_relaxed);
         });
 
-        return n>0;
+        return n.load()>0;
     }
 
     // the largest value of val(q,k) over the cells of the loop and v0
     template<class V> inline double largest(double v0, V &&val) const
     {
         constexpr int L = 8;
-        double r[L];
+        double v = v0;
+        std::mutex m0;
 
-        for(int l=0; l<L; ++l)
-        r[l] = v0;
-
-        columns([&](int, int, long q)
+        host_par_if(ni,long(ni)*nj*nk,[&](int i0, int i1)
         {
-            const int *__restrict m = flag + q;
-            int k = 0;
+            double r[L];
 
-            for(; k+L<=nk; k+=L)
             for(int l=0; l<L; ++l)
+            r[l] = v0;
+
+            for(int i=i0; i<i1; ++i)
+            for(int j=0; j<nj; ++j)
             {
-            const double x = m[k+l]>0 ? val(q,k+l) : v0;
-            r[l] = r[l]>x ? r[l] : x;
+                const long q = q0 + i*si + j*sj;
+                const int *__restrict m = flag + q;
+                int k = 0;
+
+                for(; k+L<=nk; k+=L)
+                for(int l=0; l<L; ++l)
+                {
+                const double x = m[k+l]>0 ? val(q,k+l) : v0;
+                r[l] = r[l]>x ? r[l] : x;
+                }
+
+                for(; k<nk; ++k)
+                {
+                const double x = m[k]>0 ? val(q,k) : v0;
+                r[0] = r[0]>x ? r[0] : x;
+                }
             }
 
-            for(; k<nk; ++k)
-            {
-            const double x = m[k]>0 ? val(q,k) : v0;
-            r[0] = r[0]>x ? r[0] : x;
-            }
+            for(int l=1; l<L; ++l)
+            r[0] = r[0]>r[l] ? r[0] : r[l];
+
+            std::lock_guard<std::mutex> lock(m0);
+            v = v>r[0] ? v : r[0];
         });
-
-        double v = r[0];
-
-        for(int l=1; l<L; ++l)
-        v = v>r[l] ? v : r[l];
 
         return v;
     }

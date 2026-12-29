@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include"field4.h"
+#include"host_threads.h"
 #include<array>
 #include<cmath>
 #include<map>
@@ -265,4 +266,78 @@ bool cfd_wall_list::finish(long ncell)
     cells.clear();
     types.clear();
     return true;
+}
+
+namespace
+{
+struct host_ghosts
+{
+    bool ok = false;
+    std::vector<int> flag;
+    int count = -1, step = -1;
+    cfd_ghost_map M;
+};
+}
+
+void cfd_host_start4(lexer *p, ghostcell *pgc, field &f, int gcv)
+{
+    static std::map<int,host_ghosts> maps;
+    static const lexer *owner = nullptr;
+
+    if(!host_par_on() || p->M10>1 || p->G1>0 || p->amr_patch!=0 || p->X10>0 || p->S10>0 || p->Z10>0 || p->Z30>0 || p->Z40>0
+       || p->periodic1>0 || p->periodic2>0 || p->periodic3>0 || (owner!=nullptr && owner!=p))
+    {
+    pgc->start4(p,f,gcv);
+    return;
+    }
+
+    owner = p;
+    host_ghosts &h = maps[gcv];
+    const long ncell = long(p->imax)*p->jmax*p->kmax;
+
+    if(h.step!=p->count || h.count!=p->gcb4_count)
+    {
+        if(h.count!=p->gcb4_count || long(h.flag.size())!=ncell || !host_same(h.flag.data(),p->flag4,size_t(ncell)*sizeof(int)))
+        {
+        h.flag.assign(p->flag4,p->flag4+ncell);
+        h.count = p->gcb4_count;
+        h.ok = h.M.build(p,pgc,3,gcv);
+        }
+
+        h.step = p->count;
+    }
+
+    if(!h.ok)
+    {
+    pgc->start4(p,f,gcv);
+    return;
+    }
+
+    const double t0 = pgc->timer();
+    const unsigned char *B = h.M.item.data();
+    const double *T = h.M.table.data();
+    double *V = f.V;
+
+    host_range(h.M.n,[&](long m0, long m1)
+    {
+        for(long m=m0; m<m1; ++m)
+        {
+        const unsigned char *b = B + 6*m;
+        const long q = long(b[0]) + 256*(long(b[1]) + 256*(long(b[2]) + 256*long(b[3])));
+        const double *t = T + long(cfd_ghost_map::TYPE)*(b[4] + 256*b[5]);
+        const long s = long(t[0]);
+        const int mask = int(t[1]);
+        const double x0 = V[q], x1 = V[q-s], x2 = V[q-2*s];
+
+        for(int g=0; g<3; ++g)
+        if((mask>>g)&1)
+        V[q+(g+1)*s] = t[2+3*g+2]*x2 + t[2+3*g+1]*x1 + t[2+3*g]*x0;
+        }
+    });
+
+    p->gctime += pgc->timer()-t0;
+
+    // the edges between two sides
+    if(p->Y40==1 || p->Y40==3)
+    pgc->dgcpol(p,f,p->dgc4,p->dgc4_count);
 }

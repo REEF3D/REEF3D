@@ -53,6 +53,8 @@ Author: Hans Bihs
 #include"picard_lsm.h"
 #include"picard_void.h"
 #include"fluid_update_fsf.h"
+#include"host_threads.h"
+#include"cfd_ghost_device.h"
 #include"fluid_update_fsf_heat.h"
 #include"fluid_update_fsf_heat_Bouss.h"
 #include"fluid_update_fsf_comp.h"
@@ -105,6 +107,9 @@ momentum_rk::momentum_rk(lexer *p, fdm *a, ghostcell *pgc, convection *pconvecti
                          Dtmp(nullptr),Du(nullptr),Dv(nullptr),Dw(nullptr),
                          pupdate(nullptr),ppicard(nullptr)
 {
+    // N 60 on one rank: the loops of the host next to the device in the threads of the machine
+    host_par_use(p->N60>0 && p->M10==1);
+
     for(int q=0; q<3; ++q)
     {
     Mx[q]=rox[q]=nullptr;
@@ -683,9 +688,9 @@ void momentum_rk::amr_step_begin(lexer *p, fdm *a, ghostcell *pgc)
     if(stages==1)
     {
     const size_t nn = size_t(p->imax)*p->jmax*p->kmax;
-    std::copy(a->u.V, a->u.V + nn, urk1.V);
-    std::copy(a->v.V, a->v.V + nn, vrk1.V);
-    std::copy(a->w.V, a->w.V + nn, wrk1.V);
+    host_range(long(nn),[&](long q0, long q1){std::copy(a->u.V+q0,a->u.V+q1,urk1.V+q0);});
+    host_range(long(nn),[&](long q0, long q1){std::copy(a->v.V+q0,a->v.V+q1,vrk1.V+q0);});
+    host_range(long(nn),[&](long q0, long q1){std::copy(a->w.V+q0,a->w.V+q1,wrk1.V+q0);});
     }
 
     if(stages==3 || twoproj)
@@ -711,7 +716,7 @@ void momentum_rk::amr_ls_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
     // from it
     if(keepold)
     {
-    std::copy(a->phi.V, a->phi.V + size_t(p->imax)*p->jmax*p->kmax, frk1->V);
+    host_range(long(p->imax)*p->jmax*p->kmax,[&](long q0, long q1){std::copy(a->phi.V+q0,a->phi.V+q1,frk1->V+q0);});
     phiold_valid = 1.0;
     }
 
@@ -874,7 +879,7 @@ void momentum_rk::amr_stage_end(lexer *p, fdm *a, ghostcell *pgc, int s)
         cfd_rows(p,3).copy(a->phi.V,fout.V);
         lap(0);
 
-        pgc->start4(p,a->phi,gcval_phi);
+        cfd_host_start4(p,pgc,a->phi,gcval_phi);
         lap(1);
 
         pupdate->start(p,a,pgc,velout(a,0,s),velout(a,1,s),velout(a,2,s));
@@ -949,7 +954,7 @@ void momentum_rk::ls_rk_begin(lexer *p, fdm *a)
     // of the mesh refinement start here and do not pass amr_ls_transport)
     if(keepold)
     {
-    std::copy(a->phi.V, a->phi.V + size_t(p->imax)*p->jmax*p->kmax, frk1->V);
+    host_range(long(p->imax)*p->jmax*p->kmax,[&](long q0, long q1){std::copy(a->phi.V+q0,a->phi.V+q1,frk1->V+q0);});
     phiold_valid = 1.0;
     }
 
@@ -1136,7 +1141,7 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
 
     pflow->phi_relax(p,pgc,fout);
 
-    pgc->start4(p,fout,gcval_phi);
+    cfd_host_start4(p,pgc,fout,gcval_phi);
     pflow->fsfoutflow(p,fout);      // B 77 2: the ghost cells at the outflow at the level there
 
     // the level set inside the solids of the direct forcing from the fluid around (X 48 2)
@@ -1679,7 +1684,7 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     double *D = DC(c).V;
     const cfd_rows R(p,3);
 
-    R.columns([&](int, int, long q){std::fill(D+q,D+q+R.nk,0.0);});
+    R.columns_par([&](int, int, long q){std::fill(D+q,D+q+R.nk,0.0);});
     }
 
     if(!devpred)
@@ -2076,16 +2081,23 @@ void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c
 // every entry is 0 (either sign)
 static bool momrk_all_zero(const double *v, long nv)
 {
-    unsigned long long acc = 0;
+    std::atomic<unsigned long long> all{0};
 
-    for(long q=0; q<nv; ++q)
+    host_range(nv,[&](long q0, long q1)
     {
-    unsigned long long b;
-    memcpy(&b,v+q,sizeof(b));
-    acc |= b;
-    }
+        unsigned long long acc = 0;
 
-    return (acc<<1)==0;
+        for(long q=q0; q<q1; ++q)
+        {
+        unsigned long long b;
+        memcpy(&b,v+q,sizeof(b));
+        acc |= b;
+        }
+
+        all.fetch_or(acc,std::memory_order_relaxed);
+    });
+
+    return (all.load()<<1)==0;
 }
 
 // N 60, velocities held on the device (idiff2_FS_device::hold): component c has no source but the wall law, and the

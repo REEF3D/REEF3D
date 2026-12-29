@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include<cstdlib>
 #include<vector>
 #include"ghostcell.h"
+#include"host_threads.h"
 #include"lexer.h"
 #include"fdm.h"
 
@@ -52,7 +53,7 @@ bool ghostcell::geometry_changed(lexer *p, fdm *a)
     const size_t nb = size_t(size)*sizeof(double);
 
     if(keepon && kowner==a && (int)geo_sig.size()==size && (int)ks.size()==size
-       && memcmp(ks.data(),a->solid.V,nb)==0 && memcmp(kt.data(),a->topo.V,nb)==0 && memcmp(kf.data(),a->fb.V,nb)==0)
+       && host_same(ks.data(),a->solid.V,nb) && host_same(kt.data(),a->topo.V,nb) && host_same(kf.data(),a->fb.V,nb))
     return globalimax(changed)>0;
 
     if((int)geo_sig.size()!=size)

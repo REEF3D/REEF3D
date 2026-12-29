@@ -40,6 +40,7 @@ Architect: Hans Bihs
 //  late (SFLOW patch 0034, REEFMG).
 
 #include "cfd_device.h"
+#include "host_threads.h"
 
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
 
@@ -321,8 +322,11 @@ CFK_KERNELS(CFK_NAME)
             if(!F)
             return;
             float *d=F+off;
-            for(long m=0;m<n;++m)
-            d[m]=float(src[m]);
+            host_range(n,[=](long m0,long m1)
+            {
+                for(long m=m0;m<m1;++m)
+                d[m]=float(src[m]);
+            });
         }
 
         void get(long off,double *dst,long n) override
@@ -332,8 +336,11 @@ CFK_KERNELS(CFK_NAME)
             if(!F)
             return;
             const float *s=F+off;
-            for(long m=0;m<n;++m)
-            dst[m]=double(s[m]);
+            host_range(n,[=](long m0,long m1)
+            {
+                for(long m=m0;m<m1;++m)
+                dst[m]=double(s[m]);
+            });
         }
 
         void put_list(long off,const int *idx,long n,const double *base) override
@@ -343,8 +350,11 @@ CFK_KERNELS(CFK_NAME)
             if(!F)
             return;
             float *d=F+off;
-            for(long m=0;m<n;++m)
-            d[idx[m]]=float(base[idx[m]]);
+            host_range(n,[=](long m0,long m1)
+            {
+                for(long m=m0;m<m1;++m)
+                d[idx[m]]=float(base[idx[m]]);
+            });
         }
 
         void get_list(long off,const int *idx,long n,double *base) override
@@ -354,8 +364,11 @@ CFK_KERNELS(CFK_NAME)
             if(!F)
             return;
             const float *s=F+off;
-            for(long m=0;m<n;++m)
-            base[idx[m]]=double(s[idx[m]]);
+            host_range(n,[=](long m0,long m1)
+            {
+                for(long m=m0;m<m1;++m)
+                base[idx[m]]=double(s[idx[m]]);
+            });
         }
 
         void get_where(long off,const unsigned char *in,long n,double *base) override
@@ -365,9 +378,12 @@ CFK_KERNELS(CFK_NAME)
             if(!F)
             return;
             const float *s=F+off;
-            for(long m=0;m<n;++m)
-            if(in[m])
-            base[m]=double(s[m]);
+            host_range(n,[=](long m0,long m1)
+            {
+                for(long m=m0;m<m1;++m)
+                if(in[m])
+                base[m]=double(s[m]);
+            });
         }
 
         double sum(long off,long n) override
