@@ -351,12 +351,20 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     for(int l=0; l<n; ++l)
     crad2[l] = crad[l]>0.0 ? crad[l]*crad[l] : 1.0e-300;
 
+    std::vector<double> H;
+    halo(p,pgc,H);
+
+    const int fm = fmarg;
+
+    auto clampc = [&](int c, int nc) { return std::max(-fm,std::min(c,nc+fm-1)); };
+
     // the particles of this rank and the halo: their kernel weights at the cell centres around
     auto deposit = [&](double x, double y, double z, double vol)
     {
-        const int ci = cell(p->XN,p->knox,x);
-        const int cj = p->j_dir==1 ? cell(p->YN,p->knoy,y) : 0;
-        const int ck = cell(p->ZN,p->knoz,z);
+        const int ci = clampc(cellat(p,0,x),p->knox);
+        const int cj = p->j_dir==1 ? clampc(cellat(p,1,y),p->knoy) : 0;
+        const int ck = clampc(cellat(p,2,z),p->knoz);
+
 
         // the cells within the largest radius
         int k0 = std::max(ck-3,0), k1 = std::min(ck+3,p->knoz-1);
@@ -459,9 +467,6 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     if(!beyond(q.x))
     images(q.x,q.y,q.z,q.vol);
 
-    std::vector<double> H;
-    halo(p,pgc,H);
-
     for(size_t m=0; m+NH<=H.size(); m+=NH)
     if(!beyond(H[m]))
     images(H[m],H[m+1],H[m+2],H[m+3]);
@@ -562,11 +567,14 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage)
 
 void pic_f::phi_water(lexer *p, fdm *a)
 {
-    const int size = p->imax*p->jmax*p->kmax;
-
-    for(int n=0; n<size; ++n)
+    auto water = [&](int s, int e)
     {
-    a->ro.V[n] = p->W1;
-    a->visc.V[n] = p->W2;
-    }
+        std::fill(a->ro.V+s,a->ro.V+e,p->W1);
+        std::fill(a->visc.V+s,a->visc.V+e,p->W2);
+    };
+
+    if(p->count==0)
+    water(0,p->imax*p->jmax*p->kmax);
+    else
+    rows(p,water);
 }

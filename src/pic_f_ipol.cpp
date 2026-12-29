@@ -175,23 +175,130 @@ double pic_f::ipol(lexer *p, field &f, int type, double xp, double yp, double zp
 // ipol of the three components of a velocity: they share the places among the cell centres
 void pic_f::ipol3(lexer *p, field &fu, field &fv, field &fw, double xp, double yp, double zp, double &up, double &vp, double &wp) const
 {
-    int ic,jc=0,kc,in,jn=0,kn;
-    double sx,sy=0.0,sz,tx,ty=0.0,tz;
+    value3(p,fu,fv,fw,locate(p,xp,yp,zp),up,vp,wp);
+}
 
-    bracket(p->XP, marge, -fmarg, p->knox+fmarg-1, xp, ic, sx);
-    bracket(p->XN, 1+marge, -fmarg, p->knox+fmarg-2, xp, in, tx);
-    bracket(p->ZP, marge, -fmarg, p->knoz+fmarg-1, zp, kc, sz);
-    bracket(p->ZN, 1+marge, -fmarg, p->knoz+fmarg-2, zp, kn, tz);
+// the spacing of the nodes, if it were equal
+void pic_f::grid_ini(lexer *p)
+{
+    const double *N[3] = {p->XN,p->YN,p->ZN};
+    const int nc[3] = {p->knox,p->knoy,p->knoz};
 
-    if(p->j_dir==1)
+    for(int d=0; d<3; ++d)
     {
-    bracket(p->YP, marge, -fmarg, p->knoy+fmarg-1, yp, jc, sy);
-    bracket(p->YN, 1+marge, -fmarg, p->knoy+fmarg-2, yp, jn, ty);
+        const int n = nc[d]+2*marge+1;
+        const double L = N[d][n-1]-N[d][0];
+
+        gorg[d] = N[d][0];
+        ginv[d] = L>0.0 ? double(n-1)/L : 0.0;
+    }
+}
+
+// the last of the nodes of axis d that is <= x, as find on all of them, less the margin
+int pic_f::cellat(lexer *p, int d, double x) const
+{
+    const double *A = d==0 ? p->XN : (d==1 ? p->YN : p->ZN);
+    const int n = (d==0 ? p->knox : (d==1 ? p->knoy : p->knoz)) + 2*marge + 1;
+
+    const double s = (x-gorg[d])*ginv[d];
+    int q = s>0.0 ? (s<double(n-2) ? int(s) : n-2) : 0;
+
+    for(int m=0; m<4; ++m)
+    {
+        if(q<n-2 && A[q+1]<=x)
+        ++q;
+        else
+        if(q>0 && A[q]>x)
+        --q;
+        else
+        return q-marge;
     }
 
-    up = ipol_at(p,fu,in,jc,kc,tx,sy,sz);
-    vp = p->j_dir==1 ? ipol_at(p,fv,ic,jn,kc,sx,ty,sz) : 0.0;
-    wp = ipol_at(p,fw,ic,jc,kn,sx,sy,tz);
+    return find(A,n,x)-marge;
+}
+
+// the intervals of x on axis d, as bracket gives them: ic, sc among the cell centres, in, tn among the faces; the cell (pic_f::cell)
+int pic_f::place(lexer *p, int d, double x, int &ic, double &sc, int &in, double &tn) const
+{
+    const double *N = d==0 ? p->XN : (d==1 ? p->YN : p->ZN);
+    const double *C = d==0 ? p->XP : (d==1 ? p->YP : p->ZP);
+    const int nc = d==0 ? p->knox : (d==1 ? p->knoy : p->knoz);
+    const int c = cellat(p,d,x);
+
+    ic = std::max(-fmarg,std::min(C[c+marge]<=x ? c : c-1,nc+fmarg-2));
+    in = std::max(-fmarg,std::min(c-1,nc+fmarg-3));
+
+    sc = std::max(0.0, std::min(1.0, (x-C[ic+marge])/(C[ic+1+marge]-C[ic+marge])));
+    tn = std::max(0.0, std::min(1.0, (x-N[in+1+marge])/(N[in+2+marge]-N[in+1+marge])));
+
+    return std::max(-fmarg,std::min(c,nc+fmarg-1));
+}
+
+pic_f::places pic_f::locate(lexer *p, double xp, double yp, double zp) const
+{
+    places q;
+    q.j = q.jc = q.jn = 0;
+    q.sy = q.ty = 0.0;
+
+    q.i = place(p,0,xp,q.ic,q.sx,q.in,q.tx);
+    q.k = place(p,2,zp,q.kc,q.sz,q.kn,q.tz);
+
+    if(p->j_dir==1)
+    q.j = place(p,1,yp,q.jc,q.sy,q.jn,q.ty);
+
+    return q;
+}
+
+// ipol at a place, type 1, 2, 3 the components of the velocity, 4 the cell values
+double pic_f::value(lexer *p, field &f, int type, const places &q) const
+{
+    return ipol_at(p,f, type==1 ? q.in : q.ic, type==2 ? q.jn : q.jc, type==3 ? q.kn : q.kc,
+                        type==1 ? q.tx : q.sx, type==2 ? q.ty : q.sy, type==3 ? q.tz : q.sz);
+}
+
+void pic_f::value3(lexer *p, field &fu, field &fv, field &fw, const places &q, double &up, double &vp, double &wp) const
+{
+    up = ipol_at(p,fu,q.in,q.jc,q.kc,q.tx,q.sy,q.sz);
+    vp = p->j_dir==1 ? ipol_at(p,fv,q.ic,q.jn,q.kc,q.sx,q.ty,q.sz) : 0.0;
+    wp = ipol_at(p,fw,q.ic,q.jc,q.kn,q.sx,q.sy,q.tz);
+}
+
+// the gradient of ipol_grad at a place
+void pic_f::gradient(lexer *p, field &f, int type, const places &q, double *g) const
+{
+    const int i0 = type==1 ? q.in : q.ic, j0 = type==2 ? q.jn : q.jc, k0 = type==3 ? q.kn : q.kc;
+    const double tx = type==1 ? q.tx : q.sx, ty = type==2 ? q.ty : q.sy, tz = type==3 ? q.tz : q.sz;
+    const bool d3 = p->j_dir==1;
+
+    const double hx = type==1 ? p->XN[i0+2+marge]-p->XN[i0+1+marge] : p->XP[i0+1+marge]-p->XP[i0+marge];
+    const double hy = !d3 ? 1.0 : (type==2 ? p->YN[j0+2+marge]-p->YN[j0+1+marge] : p->YP[j0+1+marge]-p->YP[j0+marge]);
+    const double hz = type==3 ? p->ZN[k0+2+marge]-p->ZN[k0+1+marge] : p->ZP[k0+1+marge]-p->ZP[k0+marge];
+
+    const double wx[2] = {1.0-tx, tx}, dx[2] = {-1.0/hx, 1.0/hx};
+    const double wy[2] = {1.0-ty, ty}, dy[2] = {-1.0/hy, 1.0/hy};
+    const double wz[2] = {1.0-tz, tz}, dz[2] = {-1.0/hz, 1.0/hz};
+    const int sx = p->jmax*p->kmax, sy = p->kmax, ny = d3 ? 2 : 1;
+    const double *V = f.V + cell_index(p,i0,j0,k0);
+    double g0=0.0, g1=0.0, g2=0.0;
+
+    for(int a=0; a<2; ++a)
+    for(int b=0; b<ny; ++b)
+    {
+        const double wyb = d3 ? wy[b] : 1.0;
+        const double *r = V + a*sx + b*sy;
+
+        for(int c=0; c<2; ++c)
+        {
+        g0 += dx[a]*wyb*wz[c]*r[c];
+        if(d3)
+        g1 += wx[a]*dy[b]*wz[c]*r[c];
+        g2 += wx[a]*wyb*dz[c]*r[c];
+        }
+    }
+
+    g[0] = g0;
+    g[1] = g1;
+    g[2] = g2;
 }
 
 // the trilinear weights as pic_f::stencil and their gradient (gw: 3 per node); for the affine

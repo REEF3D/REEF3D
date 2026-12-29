@@ -49,6 +49,7 @@ void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
 void pic_f::move_all(lexer *p, fdm *a)
 {
     const double dt = p->dt;
+    const double far = -2.0*p->DXM;
     lost = 0;
 
     size_t n=0;
@@ -58,9 +59,10 @@ void pic_f::move_all(lexer *p, fdm *a)
 
         const double x0=q.x, y0=q.y, z0=q.z;
         double u1,v1,w1, u2,v2,w2, u3,v3,w3;
+        const places at = single ? locate(p,x0,y0,z0) : places();
 
         // spray away from the water with its own velocity (pic_f::ballistic, g2p)
-        if(flipmode && ballistic(p,a,q))
+        if(single ? value(p,a->phi,4,at)<far : (flipmode && ballistic(p,a,q)))
         {
         q.x = x0 + dt*q.u;
         q.y = y0 + dt*q.v;
@@ -84,7 +86,11 @@ void pic_f::move_all(lexer *p, fdm *a)
         // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
         const bool xonly = beyond_waves(x0);
 
+        if(single && !porous)
+        value3(p,*uw,*vw,*ww,at,u1,v1,w1);
+        else
         speed(x0,y0,z0,u1,v1,w1);
+
         speed(x0+0.5*dt*u1, y0+0.5*dt*v1, z0+0.5*dt*w1, u2,v2,w2);
         speed(x0+0.75*dt*u2, y0+0.75*dt*v2, z0+0.75*dt*w2, u3,v3,w3);
 
@@ -345,12 +351,17 @@ double pic_f::facedarcy(lexer *p, fdm *a, int c, int i, int j, int k) const
 // (at the start of every step, the bed may move)
 void pic_f::solids(lexer *p, fdm *a)
 {
-    const int size = p->imax*p->jmax*p->kmax;
-    auto below = [&](const double *V) { return std::any_of(V,V+size,[](double v) { return v<0.0; }); };
+    auto any = [&](const double *V, double lim)
+    {
+        bool found = false;
+        rows(p,[&](int s, int e) { found = found || std::any_of(V+s,V+e,[lim](double v) { return v<lim; }); });
+        return found;
+    };
+    auto below = [&](const double *V) { return any(V,0.0); };
 
     insolid = p->solidread>0 && below(a->solid.V);
     intopo = below(a->topo.V);
-    porous = p->B200==1 && std::any_of(a->porosity.V,a->porosity.V+size,[](double v) { return v<1.0; });
+    porous = p->B200==1 && any(a->porosity.V,1.0);
 }
 
 // a solid at the position: a blocked cell (flag4 < 0: topography, solid, object of the grid;
@@ -359,31 +370,36 @@ void pic_f::solids(lexer *p, fdm *a)
 // alone (seed calls it in LOOP).
 bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp)
 {
+    return blocked(p,a,xp,yp,zp,locate(p,xp,yp,zp));
+}
+
+bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp, const places &here)
+{
     // beyond a periodic side with one rank between the two: the cell on the other side (the flags of its ghost cells
     // are those of a wall)
+    const double x0=xp, y0=yp;
+
     if(perself[0])
     xp += xp<per_s[0] ? per_e[0]-per_s[0] : (xp>=per_e[0] ? per_s[0]-per_e[0] : 0.0);
     if(perself[1])
     yp += yp<per_s[1] ? per_e[1]-per_s[1] : (yp>=per_e[1] ? per_s[1]-per_e[1] : 0.0);
 
+    const places at = (xp==x0 && yp==y0) ? here : locate(p,xp,yp,zp);
+
     // B 60: the ghost cells of the inflow (pic_f_inflow.cpp)
     if((inflowsrc && xp<xglo_s) || (outflowsrc && xp>=xglo_e))
-    return ipol(p,a->topo,4,xp,yp,zp)<0.0;
+    return value(p,a->topo,4,at)<0.0;
 
-    const int ii = cell(p->XN,p->knox,xp);
-    const int jj = p->j_dir==1 ? cell(p->YN,p->knoy,yp) : 0;
-    const int kk = cell(p->ZN,p->knoz,zp);
-
-    if(p->flag4[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin]<0)
+    if(p->flag4[(at.i-p->imin)*p->jmax*p->kmax + (at.j-p->jmin)*p->kmax + at.k-p->kmin]<0)
     return true;
 
-    if(insolid && ipol(p,a->solid,4,xp,yp,zp)<0.0)
+    if(insolid && value(p,a->solid,4,at)<0.0)
     return true;
 
-    if(intopo && ipol(p,a->topo,4,xp,yp,zp)<0.0)
+    if(intopo && value(p,a->topo,4,at)<0.0)
     return true;
 
-    if((p->X10==1 || pic_dem_bodies(p)) && ipol(p,a->fb,4,xp,yp,zp)<0.0)
+    if((p->X10==1 || pic_dem_bodies(p)) && value(p,a->fb,4,at)<0.0)
     return true;
 
     return false;

@@ -64,6 +64,7 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
     periodic_ini(p,pgc);
 
     fmarg = p->margin;
+    grid_ini(p);
     npd = p->F83>=1 ? p->F83 : 1;
     npc = npd*npd*(p->j_dir==1 ? npd : 1);
 
@@ -207,7 +208,7 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     {
     velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
     if(apic)
-    affine(p,q);
+    affine(p,q,locate(p,q.x,q.y,q.z));
     }
 
     // the first output (on a restart, I 45 1: the particles come from the checkpoint, which was printed)
