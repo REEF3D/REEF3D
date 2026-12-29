@@ -323,6 +323,8 @@ private:
 
     // fill and restriction of slices and Fi-layout arrays
     template<class SEL> void fill_sl(int, int, int, SEL);
+    template<class SEL> void corners_sl(int, SEL);
+    void corners_col(double*);
     template<class SEL> void fill_col(int, int, SEL, bool d1=false);
     template<class SEL> void restrict_sl(int, SEL);
     bool rcubic(lexer*, int, int);

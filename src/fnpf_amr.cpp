@@ -791,7 +791,8 @@ void fnpf_amr::tag(int l, vector<unsigned char> &M)
 void fnpf_amr::pweights(lexer *q, int ic, int jc, int ox, int oy, double *w)
 {
     // wfill (coastline in the patches): dry cells of the coarse grid as solids
-    auto fl = [&](int a, int b) { const int n = lij(q,a,b); return q->flagslice4[n]>0 && (!wfill || q->wet[n]==1); };
+    // (level 0: the flags of the grid reach one cell over a partition boundary, the 4 x 4 stencil two: flag00)
+    auto fl = [&](int a, int b) { const int n = lij(q,a,b); return (q==p0 ? flag00(a,b) : q->flagslice4[n])>0 && (!wfill || q->wet[n]==1); };
 
     for(int m=0; m<25; ++m)
     w[m] = 0.0;

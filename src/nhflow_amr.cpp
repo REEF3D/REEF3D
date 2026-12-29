@@ -1293,10 +1293,11 @@ bool nhflow_amr::cell_unfit_patch(reefamr_patch *c, int ii, int jj)
 
 // --------------------------------------------------------------------- wetting and drying
 // coarse cell (a,b) of lexer q usable in a stencil: mode 0 fluid, 1 wet, 2 wet and deep
-bool nhflow_amr::wet_at(lexer *q, int a, int b, int mode) const
+// (level 0: the flags of the grid reach one cell over a partition boundary, the 4 x 4 stencil two: flag00)
+bool nhflow_amr::wet_at(lexer *q, int a, int b, int mode)
 {
     const int n = lij(q,a,b);
-    if(q->flagslice4[n]<=0)
+    if((q==p0 ? flag00(a,b) : q->flagslice4[n])<=0)
     return false;
     if(mode>=1 && q->wet[n]!=1)
     return false;
@@ -1687,6 +1688,51 @@ void nhflow_amr::fill_out(ghostcell *pgc)
     }
 }
 
+// the ghost cells of level 0 behind the corners of the rank box, two deep, for the fills and the new patches of level 1
+// (reefamr::corners0): without them the result depended on the ranks where such a corner is near the edge of a patch
+void nhflow_amr::fill_corners0(int s)
+{
+    const int K = klev(0);
+    const bool brk = (p0->A550==1);
+    const int nv = 5 + 3*K + K+1 + (brk ? 1 : 0);
+    slice &WLs = *stage_in(-1,s).WL;
+    double *u[3] = {d0->U,d0->V,d0->W};
+
+    corners0(2,nv,7460,
+             [&](int ii, int jj, double *v)
+             {
+                 const int n = lij(p0,ii,jj);
+                 v[0] = d0->eta(ii,jj);
+                 v[1] = d0->detadt(ii,jj);
+                 v[2] = WLs(ii,jj);
+                 v[3] = p0->wet[n];
+                 v[4] = p0->deep[n];
+                 for(int m=0; m<3; ++m)
+                 for(int k=0; k<K; ++k)
+                 v[5+m*K+k] = u[m][cidx(p0,ii,jj,k)];
+                 for(int k=0; k<=K; ++k)
+                 v[5+3*K+k] = d0->P[fidx(p0,ii,jj,k)];
+                 if(brk)
+                 v[nv-1] = d0->vb(ii,jj);
+             },
+             [&](int ii, int jj, const double *v)
+             {
+                 const int n = lij(p0,ii,jj);
+                 d0->eta(ii,jj) = v[0];
+                 d0->detadt(ii,jj) = v[1];
+                 WLs(ii,jj) = v[2];
+                 p0->wet[n] = (int)v[3];
+                 p0->deep[n] = (int)v[4];
+                 for(int m=0; m<3; ++m)
+                 for(int k=0; k<K; ++k)
+                 u[m][cidx(p0,ii,jj,k)] = v[5+m*K+k];
+                 for(int k=0; k<=K; ++k)
+                 d0->P[fidx(p0,ii,jj,k)] = v[5+3*K+k];
+                 if(brk)
+                 d0->vb(ii,jj) = v[nv-1];
+             });
+}
+
 void nhflow_amr::fill_stage(ghostcell *pgc, int l, int s)
 {
     const int K = klev(l);
@@ -1701,6 +1747,9 @@ void nhflow_amr::fill_stage(ghostcell *pgc, int l, int s)
     const int nwl = nb + (brk ? 1 : 0);          // position of the water level and its kind
     const int nv = nwl + (sedw ? 2 : 0);
     vector<double> uc(3*Kc);
+
+    if(l==1)
+    fill_corners0(s);
 
     fill_run(l,nv,7100+l,
              [&](const reefamr_fill &f, double *v)
@@ -2360,6 +2409,8 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
             pgc->gcsl_start4(pp,d->depth,50);
         }
 
+        if(l==1)
+        fill_corners0(-1);
         prolong_patch(pgc,l);
 
         // G 30: the flags from the prolonged water level

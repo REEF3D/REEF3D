@@ -322,6 +322,18 @@ protected:
     // of the step when the outputs read them (the module fills them then)
     virtual bool fills_current() const {return false;}
     int flag0(int, int);                    // level-0 flagslice4 of the global cell (I,J), from the rank box + halo
+    // the solid flag of the cell (ii,jj) of level 0 (lexer indices), also two and three cells outside the rank box
+    int flag00(int ii, int jj)
+    {
+        const int I = ii+O0i, J = jj+O0j;
+        if(I<0 || I>=GNX || J<0 || J>=GNY)
+        return flag_ghost(ii,jj);
+        return flag0(I,J);
+    }
+    int flag_ghost(int,int) const;
+    // a cell of level 0 whose 4 x 4 stencil reaches behind a corner of the rank box
+    bool at_corner0(int ii, int jj) const { return (ii<2 || ii>=NX0-2) && (jj<2 || jj>=NY0-2); }
+    bool need_c0 = true;                    // corners0 has work on a rank (build_plans)
     // flagslice4 of cell (I,J) of level l: that of its level-0 cell; a module may take it from a finer geometry
     // (sflow_amr, G 60 2: the solids that reach the top of the domain at the cell centre of the level)
     virtual int flagl(int, int, int);
@@ -725,6 +737,63 @@ protected:
                 v += nv;
             }
         }
+    }
+
+    // the w x w cells of level 0 behind the four corners of the rank box, as the ranks that hold them have them: the
+    // exchange of the slices and of the 3D fields gives one corner cell only, the 4 x 4 stencil of the bicubic
+    // interpolation reaches two.  Only where such a corner is next to a patch of any rank (need_c0).  pack(int ii, int jj, double*) gives nv values of a cell of this rank,
+    // store(int ii, int jj, const double*) puts them into the ghost cell (lexer indices)
+    template<class PK, class ST>
+    void corners0(int w, int nv, int tag, PK &&pack, ST &&store)
+    {
+        const int me = my_rank();
+        const int np = n_ranks();
+        if(np<2 || !need_c0)
+        return;
+
+        // the cells (I,J) of rank b behind the corners of the box of rank a
+        auto cells = [&](int a, int b, vector<int> &c)
+        {
+            c.clear();
+            for(int I=std::max(rbx0[a]-w,rbx0[b]); I<=std::min(rbx1[a]+w,rbx1[b]); ++I)
+            if(I<rbx0[a] || I>rbx1[a])
+            for(int J=std::max(rby0[a]-w,rby0[b]); J<=std::min(rby1[a]+w,rby1[b]); ++J)
+            if(J<rby0[a] || J>rby1[a])
+            {
+                c.push_back(I); c.push_back(J);
+            }
+        };
+
+        reefamr_xplan X;
+        vector<vector<int>> rc;
+        vector<int> c;
+        for(int r=0; r<np; ++r)
+        if(r!=me)
+        {
+            cells(r,me,c);
+            if(!c.empty())
+            {
+                vector<double> sb(c.size()/2*nv);
+                for(size_t k=0; k<c.size(); k+=2)
+                pack(c[k]-O0i,c[k+1]-O0j,&sb[k/2*nv]);
+                X.speer.push_back(r);
+                X.sitem.push_back(vector<int>());
+                X.sbuf.push_back(sb);
+            }
+            cells(me,r,c);
+            if(!c.empty())
+            {
+                X.rpeer.push_back(r);
+                X.rcount.push_back((int)c.size()/2);
+                rc.push_back(c);
+            }
+        }
+
+        xrun(X,nv,tag);
+
+        for(size_t m=0; m<X.rpeer.size(); ++m)
+        for(size_t k=0; k<rc[m].size(); k+=2)
+        store(rc[m][k]-O0i,rc[m][k+1]-O0j,&X.rbuf[m][k/2*nv]);
     }
 
     // the cells of the fresh level-l patches that an old patch of the same level held (regrid_state,

@@ -39,10 +39,49 @@ inline int fnpf_amr::fidx(lexer *q, int ii, int jj, int kk) const
 }
 
 // --------------------------------------------------------------------- fill, restriction
+// the ghost cells of level 0 behind the corners of the rank box, two deep (reefamr::corners0): ns slices with the wet
+// flags, a field of columns
+template<class SEL>
+inline void fnpf_amr::corners_sl(int ns, SEL sel)
+{
+    corners0(2,ns+1,7462,
+             [&](int ii, int jj, double *v)
+             {
+                 for(int m=0; m<ns; ++m)
+                 v[m] = sel(-1,m)(ii,jj);
+                 v[ns] = p0->wet[(ii-p0->imin)*p0->jmax + (jj-p0->jmin)];
+             },
+             [&](int ii, int jj, const double *v)
+             {
+                 for(int m=0; m<ns; ++m)
+                 sel(-1,m)(ii,jj) = v[m];
+                 p0->wet[(ii-p0->imin)*p0->jmax + (jj-p0->jmin)] = (int)v[ns];
+             });
+}
+
+inline void fnpf_amr::corners_col(double *f)
+{
+    const int K = p0->knoz;
+    corners0(2,K+1,7464,
+             [&](int ii, int jj, double *v)
+             {
+                 for(int kk=0; kk<=K; ++kk)
+                 v[kk] = f[fidx(p0,ii,jj,kk)];
+             },
+             [&](int ii, int jj, const double *v)
+             {
+                 for(int kk=0; kk<=K; ++kk)
+                 f[fidx(p0,ii,jj,kk)] = v[kk];
+             });
+}
+
 // cells around the level-l patches; sel(g,m) gives the slice m of grid g
 template<class SEL>
 inline void fnpf_amr::fill_sl(int l, int ns, int tag, SEL sel)
 {
+    if(l==1)
+    corners_sl(ns,sel);
+
     fill_run(l,ns,tag,
              [&](const reefamr_fill &f, double *v)
              {
@@ -74,6 +113,9 @@ inline void fnpf_amr::fill_col(int l, int tag, SEL sel, bool d1)
     // G 7 1, the lowest level of a window above level 0: its parent columns are fixed (the parent
     // at the time of the stage output in the unknowns, 0 in the Krylov vectors)
     const bool edge = (lap_edge && l==wlo);
+
+    if(l==1 && !edge)
+    corners_col(sel(-1));
 
     auto ev = [&](const reefamr_fill &f, double *v)
              {
@@ -273,6 +315,8 @@ inline void fnpf_amr::prolong_interior_sl(int l, ND need, int ns, SEL sel)
 {
     // (the children of a block: 2x2, on a 2D grid 2x1 with no offset in y)
     const int ncy = 1<<sy;
+    if(l==1)
+    corners_sl(ns,sel);
     block_down_if(l,2*ncy*ns,7570+l,need,
                   [&](const reefamr_block &B, int key, double *v)
                   {
@@ -301,6 +345,8 @@ inline void fnpf_amr::prolong_interior_col(int l, ND need, SRC src, DST dst)
     const int nc = knf+1;
 
     const int ncy = 1<<sy;
+    if(l==1)
+    corners_col(src(-1));
     block_down_if(l,2*ncy*nc,7580+l,need,
                   [&](const reefamr_block &B, int key, double *v)
                   {

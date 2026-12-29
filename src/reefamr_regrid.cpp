@@ -1275,6 +1275,27 @@ void reefamr::build_plans(ghostcell *pgc)
         }
     }
 
+    // corners0: does a patch take values from a cell of level 0 next to a corner of a rank box
+    if(np>1 && maxlev>=1)
+    {
+        int need = 0;
+        auto src0 = [&](const reefamr_fill &f) { if(f.kind==1 && f.g==-1 && at_corner0(f.si,f.sj)) need = 1; };
+        for(const reefamr_fill &f : gserve[1])
+        src0(f);
+        for(const reefamr_block &b : bsrv[1])
+        if(b.g==-1 && at_corner0(b.ic,b.jc))
+        need = 1;
+        for(int id : lev[1])
+        {
+            for(const reefamr_fill &f : P[id]->fill)
+            src0(f);
+            for(size_t k=0; k<P[id]->rgrid.size(); ++k)
+            if(P[id]->rgrid[k]==-1 && at_corner0(P[id]->ric[k],P[id]->rjc[k]))
+            need = 1;
+        }
+        need_c0 = pgc->globalimax(need)>0;
+    }
+
     violations = pgc->globalisum(violations);
     if(violations>0 && p0->mpirank==0)
     cout<<par.name<<": "<<violations<<" cells without a coarser grid (nesting)"<<endl;

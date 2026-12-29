@@ -393,6 +393,7 @@ private:
 
     // fill, restriction
     void fill_stage(ghostcell*, int, int);
+    void fill_corners0(int);
     // the end of the step: the cells around the patches that a patch of the same level fills take its
     // end-of-step eta, U, V, W, P (the outputs on the finest grid read them, fills_current)
     void fill_out(ghostcell*);
@@ -556,7 +557,7 @@ private:
     bool shore = false;
     int nshore = 0;
     bool flagbreak = false;         // breaking flag (G 23): cells with breaking viscosity                 // shoreline flag (G 22): cells within nshore cells of the other wet state
-    bool wet_at(lexer*, int, int, int) const;
+    bool wet_at(lexer*, int, int, int);
     void dry_cell(lexer*, fdm_nhf*, slice&, double*, double*, double*, int, int);
     void patch_flags(nhflow_amr_patch&);
     void restrict_flags(ghostcell*, int);
