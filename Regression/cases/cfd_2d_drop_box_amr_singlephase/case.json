@@ -1,0 +1,25 @@
+{
+ "base": "cfd_2d_drop_box_singlephase",
+ "np": 1,
+ "steps": 130,
+ "ctrl_set": {
+  "N 40": "3",
+  "G 1": "1"
+ },
+ "ctrl_add": [
+  "G 15 0.6 1.4 0.0 0.02 0.25 0.85"
+ ],
+ "description": "the box of cfd_2d_drop_box_singlephase dropped onto the water on a refined patch with SSP-RK3 (N 40 3): the coupling with the added mass X 197 1 by itself. With half the displaced water, the default before patch CFD AMR speed/0217, the load changed its sign from step to step and grew until the box was thrown out (validation CFD AMR speed/48).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "amr"
+ ],
+ "covers": [
+  "driver_logic_cfd: X 197 1 with G 1 and N 40 3"
+ ]
+}
