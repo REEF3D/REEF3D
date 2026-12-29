@@ -21,7 +21,9 @@ run-up. State files: P 40 1, P 44 3, P 45 2, P 41 for about 1.5 s or less, P 46 
 The shore: with the coast band (A 342, in metres) it takes nearly all of the wave, as a shore on which the waves break does.
 Without it (A 341 0 and no A 342) it reflects all of it: cliffs, and long waves on a steep slope, which do not break. For the
 solitary wave of H/d 0.045 at the conical island of Briggs et al. (1995), slope 1:4, only the reflecting shore gives the
-measured heights around and behind the island. For waves between the two: one run of each kind shows how much depends on it.
+measured heights around and behind the island. A 418 Hs Tp (with A 342) chooses between the two: every part of the shore reflects
+0.1 xi^2 of the height (Battjes 1974), xi = slope/sqrt(Hs/L0), from the bed of the run, Hs and Tp of the sea in the scale of the
+FNPF run. The log gives the mean over the shore. K then holds for seas about as high and as long: another sea, another run.
 The time step (N 48 0, N 49): RK4 takes height from the shortest waves; about 1/16 of the shortest period or less, also on coarse
 grids. analyse warns when they lose more than 5 % of their height over the length of the box.
 With A 320 2 over a steep bed (slope about 1:4) add the Picard passes, A 324 3 and A 325 1e-2: without
