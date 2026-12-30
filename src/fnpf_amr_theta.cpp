@@ -58,7 +58,7 @@ typedef reefamr_comms_off comms_off;
 struct fnpf_amr_theta
 {
     explicit fnpf_amr_theta(lexer *pp) : wn(pp),Ne(pp),Nf(pp),Neo(pp),Nfo(pp),eko(pp),fko(pp),nEm(pp),nFm(pp),R0(pp),Rs(pp),
-                                         fnew(pp),wnew(pp),colA(pp),colB(pp),colD(pp),fsold(pp),szw(pp)
+                                         fnew(pp),wnew(pp),colA(pp),colB(pp),colD(pp),fsold(pp),hist(pp),szw(pp)
     {
         int np = 3;
         if(pp->A311==2 || pp->A311==4 || pp->A311==5) np = 5;
@@ -69,6 +69,7 @@ struct fnpf_amr_theta
     }
 
     slice4 wn, Ne, Nf, Neo, Nfo, eko, fko, nEm, nFm, R0, Rs, fnew, wnew, colA, colB, colD, fsold;
+    slice4 hist;                    // checkpoints: dt_prev, 0 without a step before
     vector<double> mts, fiold;
     fnpf_sz_weights szw;            // the sz stencil of the patch's sigma grid (G 6 1: more layers)
     const double *wsz = nullptr;
@@ -81,6 +82,45 @@ void fnpf_amr::theta_delete(fnpf_amr_patch &c)
 {
     delete c.th;
     c.th = nullptr;
+}
+
+void fnpf_amr::theta_ckpt_fields(fnpf_amr_patch &c, const std::function<void(const char*, char, double*)> &fd)
+{
+    if(c.th==nullptr)
+    c.th = new fnpf_amr_theta(c.pp);
+
+    fnpf_amr_theta &T = *c.th;
+    fd("th_Neo",'S',T.Neo.V); fd("th_Nfo",'S',T.Nfo.V); fd("th_eko",'S',T.eko.V); fd("th_fko",'S',T.fko.V);
+    fd("th_hist",'S',T.hist.V);
+}
+
+void fnpf_amr::theta_ckpt_hist(bool write)
+{
+    for(auto q : P)
+    {
+        if(FP(q)->th==nullptr)
+        continue;
+
+        lexer *p = q->pp;
+        fnpf_amr_theta &T = *FP(q)->th;
+
+        if(write)
+        {
+            const double h = T.nstep>0 ? T.dt_prev : 0.0;
+            SLICELOOP4
+            T.hist(i,j) = h;
+            continue;
+        }
+
+        // (another decomposition can join a patch that has made a step with a new one: no step before)
+        double h = 1.0e20;
+        for(int ii=EXT; ii<EXT+q->nx; ++ii)
+        for(int jj=EY; jj<EY+q->ny; ++jj)
+        h = MIN(h,T.hist(ii,jj));
+
+        T.nstep = (h>0.0) ? 1 : 0;
+        T.dt_prev = MAX(h,0.0);
+    }
 }
 
 // tendencies at t^n, N, the predictor (erk1, frk1) and R of pass 0 of every patch

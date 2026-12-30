@@ -137,6 +137,44 @@ void nhflow_breaking::crest_paint(lexer *p, nhflow_breaking *b0, bc3_grid &G, do
     b0->bt->paint(p,G,shift,true);
 }
 
+void nhflow_breaking::bt_ini(lexer *p)
+{
+    bt = new breaking_crest3d(p);
+    bt->Bon = p->A359;
+    bt->slope_end = tan(p->A360*PI/180.0);
+    bt->deep = p->A367;
+    bt->Tdom = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
+
+    // regular waves (periodic wave theories): the crest wavelength is at least the linear one of the period
+    // (breaking_crest3d: a ripple on the back face is no trough)
+    const bool regular = p->B90>0 && ((p->B92>=1 && p->B92<=8) || p->B92==11 || p->B92==70);
+    bt->Treg = regular ? bt->Tdom : 0.0;
+
+    // A 550 5: the deep-water breakers of FNPF A 350 5 (fnpf_breaking_barthelemy.cpp, breaking_crest3d.h) with the
+    // same keys: onset A 359 - A 369/sqrt(N), b(S) of Romero et al. (2012) (A 367 1) or b(Gamma) of D18 (A 367 2),
+    // b <= A 407, duration A 408 T_b, energy <= A 409 of the breaker, limiting slope A 404, window A 411. The
+    // strength eps is dissipated by the breaking viscosity alone (A 412 is not used): NHFLOW has the velocity
+    // gradients of the roller, so the viscosity is matched to eps directly
+    if(p->A550==5)
+    {
+        bt->model = 5;
+        bt->BonN = MAX(p->A369,0.0);
+        bt->deep = (p->A367==1) ? 2 : ((p->A367==2) ? 1 : 0);
+        bt->bmax = MAX(p->A407,0.0);
+        bt->tau = MAX(p->A408,0.0);
+        bt->win = MAX(p->A411,1.0e-6);
+        bt->Slim = (p->A404>0.0) ? p->A404 : 1.0e20;
+        bt->fvisc = 1.0;
+
+        // candidates (rays, log) below the lowest onset threshold (N = 30) and its B window
+        bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0) - bt->win));
+
+        if(p->mpirank==0)
+        cout<<"A 550 5: deep-water breakers of A 350 5 (b <= "<<bt->bmax<<", duration "<<bt->tau<<" T_b, energy <= "
+            <<p->A409<<"), dissipated by the breaking viscosity; bores as A 550 4"<<endl;
+    }
+}
+
 void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &eta_n)
 {
     // mesh refinement: a patch is painted from the tracking of level 0 (crest_paint)
@@ -152,42 +190,7 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
     const double t = p->simtime;
 
     if(bt==nullptr)
-    {
-        bt = new breaking_crest3d(p);
-        bt->Bon = p->A359;
-        bt->slope_end = tan(p->A360*PI/180.0);
-        bt->deep = p->A367;
-        bt->Tdom = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
-        
-        // regular waves (periodic wave theories): the crest wavelength is at least the linear one of the period
-        // (breaking_crest3d: a ripple on the back face is no trough)
-        const bool regular = p->B90>0 && ((p->B92>=1 && p->B92<=8) || p->B92==11 || p->B92==70);
-        bt->Treg = regular ? bt->Tdom : 0.0;
-        
-        // A 550 5: the deep-water breakers of FNPF A 350 5 (fnpf_breaking_barthelemy.cpp, breaking_crest3d.h) with the
-        // same keys: onset A 359 - A 369/sqrt(N), b(S) of Romero et al. (2012) (A 367 1) or b(Gamma) of D18 (A 367 2),
-        // b <= A 407, duration A 408 T_b, energy <= A 409 of the breaker, limiting slope A 404, window A 411. The
-        // strength eps is dissipated by the breaking viscosity alone (A 412 is not used): NHFLOW has the velocity
-        // gradients of the roller, so the viscosity is matched to eps directly
-        if(p->A550==5)
-        {
-            bt->model = 5;
-            bt->BonN = MAX(p->A369,0.0);
-            bt->deep = (p->A367==1) ? 2 : ((p->A367==2) ? 1 : 0);
-            bt->bmax = MAX(p->A407,0.0);
-            bt->tau = MAX(p->A408,0.0);
-            bt->win = MAX(p->A411,1.0e-6);
-            bt->Slim = (p->A404>0.0) ? p->A404 : 1.0e20;
-            bt->fvisc = 1.0;
-            
-            // candidates (rays, log) below the lowest onset threshold (N = 30) and its B window
-            bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0) - bt->win));
-            
-            if(p->mpirank==0)
-            cout<<"A 550 5: deep-water breakers of A 350 5 (b <= "<<bt->bmax<<", duration "<<bt->tau<<" T_b, energy <= "
-                <<p->A409<<"), dissipated by the breaking viscosity; bores as A 550 4"<<endl;
-        }
-    }
+    bt_ini(p);
 
     bt->Hmin = 2.0*p->A544;
 
@@ -341,4 +344,66 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
 
     if(p->mpirank==0 && (p->count%p->P12==0))
     cout<<"breaking crest points: "<<bt->nbreak<<endl;
+}
+
+// checkpoints (P 48, I 45): the events (age, wavenumber, threshold, breaker height, plunging flag, onset column) at the end
+// of the step, the crests of the last wave (S 143), the impact turbulence (S 137) and the wavenumber of vb
+void nhflow_breaking::ckpt_fields(lexer *p, fdm_nhf *d, const std::function<void(const char*, char, double*)> &fd)
+{
+    if(p->A550<3)
+    return;
+
+    fd("brk_age",'S',brkage.V); fd("brk_k",'S',brkk.V); fd("brk_r",'S',brkr.V); fd("brk_h",'S',brkh.V);
+    fd("brk_p",'S',brkp.V); fd("brk_x",'S',brkx.V); fd("brk_y",'S',brky.V);
+    fd("brk_vbk",'S',d->vbk.V);
+
+    if(p->S137>0.0)
+    {
+        fd("brk_plk",'S',d->plk.V); fd("brk_plh",'S',d->plh.V); fd("brk_crc",'S',crc.V); fd("brk_crp",'S',crp.V);
+    }
+}
+
+// the crest tracking (A 550 4, 5), empty: there is none yet
+void nhflow_breaking::ckpt_state(std::vector<double> &v) const
+{
+    v.clear();
+
+    if(bt==nullptr)
+    return;
+
+    bt->ckpt_state(v);
+    v.push_back(bt_time);
+}
+
+void nhflow_breaking::ckpt_restore(lexer *p, const std::vector<std::vector<double>> &blobs, bool same)
+{
+    if(p->A550!=4 && p->A550!=5)
+    return;
+
+    std::vector<std::vector<double>> b = blobs;
+    double t = 0.0;
+
+    for(std::vector<double> &v : b)
+    {
+        // a checkpoint without the tracking (another breaking model, an earlier version): it starts anew
+        if(v.size()<10)
+        return;
+
+        t = v.back();
+        v.pop_back();
+    }
+
+    if(b.empty())
+    return;
+
+    bt_ini(p);
+
+    if(bt->ckpt_restore(p,b,same))
+    {
+        bt_time = t;
+        return;
+    }
+
+    delete bt;
+    bt = nullptr;
 }

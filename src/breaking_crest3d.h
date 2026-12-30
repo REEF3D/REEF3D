@@ -108,6 +108,15 @@ struct bc3_grid
     bool paint = true;                     // painted by rays (otherwise by the caller with paint)
 };
 
+// the state of the tracking between two steps (a repeated time step, checkpoints)
+struct bc3_state
+{
+    std::vector<bc3_point> pts, halo, cand;
+    long long nextid = 0;
+    double tprev = -1.0e20, deepest_onset = -1.0e20;
+    int nbreak = 0;
+};
+
 typedef std::function<double(const bc3_point&, int, double, double)> bc3_fn;   // integrand (point, grid of the list, x, y)
 
 class breaking_crest3d : public increment
@@ -182,6 +191,14 @@ public:
 
     // crest log (P 59 1): rank 0 writes the candidates
     void log(lexer*, double t, const char *file);
+
+    // the state between two steps: a copy (a time step that is repeated, FNPF A 406) and a list of doubles for every
+    // rank (checkpoints P 48, I 45). blobs: the list of this rank (same decomposition), else those of all ranks of the
+    // checkpoint: every rank keeps the crest points of its subdomain, the others are candidates of the next matching
+    void save(bc3_state&) const;
+    void restore(const bc3_state&);
+    void ckpt_state(std::vector<double>&) const;
+    bool ckpt_restore(lexer*, const std::vector<std::vector<double>> &blobs, bool same);
 
     // bilinear value of a slice at (x, y); valid within one cell outside the own subdomain
     double ip(lexer*, slice&, double x, double y);

@@ -23,6 +23,9 @@ Author: Hans Bihs
 #ifndef FNPF_H_
 #define FNPF_H_
 
+#include<functional>
+#include<vector>
+
 class lexer;
 class fdm_fnpf;
 class ghostcell;
@@ -32,6 +35,7 @@ class ioflow;
 class reini;
 class fnpf_amr;
 class fnpf_body;
+class fnpf_fsf;
 
 using namespace std;
 
@@ -48,6 +52,14 @@ public:
     virtual void attach_amr(fnpf_amr*) {}
     // the resolved bodies (X 10), nullptr without (checkpoints)
     virtual fnpf_body* body() {return nullptr;}
+    // checkpoints (P 48, I 45): what the time scheme takes from the step before; before writing the arrays (ckpt_pull:
+    // from the device), its numbers
+    virtual void ckpt_pull() {}
+    virtual void ckpt_fields(const std::function<void(const char*, char, double*)>&) {}
+    virtual void ckpt_state(std::vector<double>&) const {}
+    virtual void ckpt_restore(const std::vector<double>&) {}
+    // the free surface conditions with the breaking model of level 0 (checkpoints)
+    virtual fnpf_fsf* fsf() {return nullptr;}
 
 };
 

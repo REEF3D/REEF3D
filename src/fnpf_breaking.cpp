@@ -92,6 +92,10 @@ fnpf_breaking::fnpf_breaking(lexer *p, fdm_fnpf *c, ghostcell *pgc) : bx(p), by(
 fnpf_breaking::~fnpf_breaking()
 {
     delete bt;
+    delete bt_sv;
+    delete sv_pa;
+    delete sv_tb;
+    delete sv_br;
     delete hj;
 }
 

@@ -311,6 +311,7 @@ public:
         }
         tracer_ckpt_fields(fd);
     }
+    nhflow_breaking* breaker() override final { return pbrk; }
     double* wd_ckpt();
     void ckpt_restored() override;                   // the face discharges of the checkpoint, the levels of the pressure
     double* stage_UH(fdm_nhf*,int,int) override final;

@@ -136,7 +136,12 @@ public:
     void inidisc_step2(lexer*, fdm_fnpf*, ghostcell*, ioflow*, solver*) override final;
     void ini_wetdry(lexer*, fdm_fnpf*, ghostcell*) override final;
     fnpf_body* body() override final {return pbody;}
+    fnpf_fsf* fsf() override final {return pf;}
     void attach_amr(fnpf_amr*) override final;
+    void ckpt_pull() override final;
+    void ckpt_fields(const std::function<void(const char*, char, double*)>&) override final;
+    void ckpt_state(std::vector<double>&) const override final;
+    void ckpt_restore(const std::vector<double>&) override final;
     
 private:
     // one theta step; false when a Laplace solve of it failed (diverged, NaN, iteration limit N 46), the largest

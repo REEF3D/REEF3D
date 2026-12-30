@@ -222,6 +222,36 @@ void fnpf_breaking::crest_paint(lexer *p, fdm_fnpf *c, ghostcell *pgc, fnpf_brea
     c->breaklog(i,j) = c->breaking(i,j);
 }
 
+void fnpf_breaking::bt_ini(lexer *p)
+{
+    bt = new breaking_crest3d(p);
+    bt->Bon = p->A359;
+    bt->slope_end = tan(p->A360*PI/180.0);
+    bt->deep = p->A367;
+    bt->Tdom = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
+    bt->BonN = MAX(p->A369,0.0);
+
+    // candidates (rays, log) below the lowest onset threshold, that of N = 30 cells per wavelength
+    if(bt->BonN>0.0)
+    bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0)));
+
+    // A 350 5: Derakhti et al. (2018) strength and duration, absorbing pressure (breaking_crest3d.h)
+    if(p->A350==5)
+    {
+        bt->model = 5;
+        // A 367: 1 the slope law of Romero et al. (2012) (default), 2 the Gamma law of D18, 0 off
+        bt->deep = (p->A367==1) ? 2 : ((p->A367==2) ? 1 : 0);
+        bt->bmax = MAX(p->A407,0.0);
+        bt->tau = MAX(p->A408,0.0);
+        bt->win = MAX(p->A411,1.0e-6);
+        bt->Slim = (p->A404>0.0) ? p->A404 : 1.0e20;
+        // A 412: dissipation of the deep-water breakers, 1 viscosity, 2 absorbing pressure, 3 half each (default)
+        bt->fvisc = (p->A412==1) ? 1.0 : ((p->A412==2) ? 0.0 : 0.5);
+        // the window below the lowest onset threshold is sampled as well
+        bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0) - bt->win));
+    }
+}
+
 void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &eta_n, slice &Fifsf, double alpha)
 {
     // A352 > 0: the breaking filter of A350 1 on the stage values in the breaking zones (every stage)
@@ -237,34 +267,7 @@ void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, s
     const double t = p->simtime;
 
     if(bt==nullptr)
-    {
-        bt = new breaking_crest3d(p);
-        bt->Bon = p->A359;
-        bt->slope_end = tan(p->A360*PI/180.0);
-        bt->deep = p->A367;
-        bt->Tdom = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
-        bt->BonN = MAX(p->A369,0.0);
-
-        // candidates (rays, log) below the lowest onset threshold, that of N = 30 cells per wavelength
-        if(bt->BonN>0.0)
-        bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0)));
-
-        // A 350 5: Derakhti et al. (2018) strength and duration, absorbing pressure (breaking_crest3d.h)
-        if(p->A350==5)
-        {
-            bt->model = 5;
-            // A 367: 1 the slope law of Romero et al. (2012) (default), 2 the Gamma law of D18, 0 off
-            bt->deep = (p->A367==1) ? 2 : ((p->A367==2) ? 1 : 0);
-            bt->bmax = MAX(p->A407,0.0);
-            bt->tau = MAX(p->A408,0.0);
-            bt->win = MAX(p->A411,1.0e-6);
-            bt->Slim = (p->A404>0.0) ? p->A404 : 1.0e20;
-            // A 412: dissipation of the deep-water breakers, 1 viscosity, 2 absorbing pressure, 3 half each (default)
-            bt->fvisc = (p->A412==1) ? 1.0 : ((p->A412==2) ? 0.0 : 0.5);
-            // the window below the lowest onset threshold is sampled as well
-            bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0) - bt->win));
-        }
-    }
+    bt_ini(p);
 
     // A 350 5: eta_t of the step (the absorbing pressure is matched to eps with it), the explicit limit of the pressure
     if(p->A350==5)
@@ -463,4 +466,116 @@ void fnpf_breaking::absorb(lexer *p, fdm_fnpf *c, slice &ek, slice &fk)
 
     SLICELOOP4
     fk(i,j) -= bt_pa(i,j)*ek(i,j);
+}
+
+// a time step that may be repeated with a smaller dt (A 310 5, A 406): the breaking comes at the end of a step, so the
+// rejected step has moved the crests, their speeds and onsets and the pressure of the breakers on
+void fnpf_breaking::breaking_save(lexer *p, fdm_fnpf *c)
+{
+    if(p->A350<=0)
+    return;
+
+    if(bt_sv==nullptr)
+    {
+        bt_sv = new bc3_state;
+        sv_pa = new slice4(p);
+        sv_tb = new slice4(p);
+        sv_br = new sliceint4(p);
+    }
+
+    if(bt!=nullptr)
+    bt->save(*bt_sv);
+
+    SLICELOOP4
+    {
+        (*sv_pa)(i,j) = bt_pa(i,j);
+        (*sv_tb)(i,j) = t_break(i,j);
+        (*sv_br)(i,j) = c->breaking(i,j);
+    }
+
+    sv_count = bt_count;
+    sv_time = bt_time;
+    sv_db = bt_db;
+}
+
+void fnpf_breaking::breaking_restore(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    if(p->A350<=0 || bt_sv==nullptr)
+    return;
+
+    // (a tracking made in the rejected step itself: bt_sv is empty, as a new one)
+    if(bt!=nullptr)
+    bt->restore(*bt_sv);
+
+    SLICELOOP4
+    {
+        bt_pa(i,j) = (*sv_pa)(i,j);
+        t_break(i,j) = (*sv_tb)(i,j);
+        c->breaking(i,j) = (*sv_br)(i,j);
+    }
+
+    pgc->gcsl_start4int(p,c->breaking,50);
+
+    bt_count = sv_count;
+    bt_time = sv_time;
+    bt_db = sv_db;
+}
+
+// checkpoints (P 48, I 45): the pressure of the breakers, which the first stage of the next step takes, and the onset times
+// of A 350 2, 3
+void fnpf_breaking::ckpt_fields(lexer *p, const std::function<void(const char*, char, double*)> &fd)
+{
+    if(p->A350==2 || p->A350==3)
+    fd("brk_t",'S',t_break.V);
+
+    if(p->A350==5)
+    fd("brk_pa",'S',bt_pa.V);
+}
+
+// the crest tracking (A 350 4, 5), empty: there is none yet
+void fnpf_breaking::ckpt_state(std::vector<double> &v) const
+{
+    v.clear();
+
+    if(bt==nullptr)
+    return;
+
+    bt->ckpt_state(v);
+    v.insert(v.end(),{bt_time,bt_db});
+}
+
+void fnpf_breaking::ckpt_restore(lexer *p, const std::vector<std::vector<double>> &blobs, bool same)
+{
+    if(p->A350!=4 && p->A350!=5)
+    return;
+
+    std::vector<std::vector<double>> b = blobs;
+    double t = -1.0e20, db = -1.0e20;
+
+    for(std::vector<double> &v : b)
+    {
+        // a checkpoint without the tracking (another breaking model, an earlier version): it starts anew
+        if(v.size()<11)
+        return;
+
+        db = v.back();
+        v.pop_back();
+        t = v.back();
+        v.pop_back();
+    }
+
+    if(b.empty())
+    return;
+
+    bt_ini(p);
+
+    if(bt->ckpt_restore(p,b,same))
+    {
+        bt_time = t;
+        bt_db = db;
+        return;
+    }
+
+    delete bt;
+    bt = nullptr;
 }

@@ -122,6 +122,12 @@ public:
     // a patch: the seed and the deep-water breakers from the rays of the last tracking on level 0 (b0), moved on by shift
     void crest_paint(lexer*,nhflow_breaking *b0,bc3_grid&,double shift);
     double crest_time() const { return bt_time; }
+
+    // checkpoints (P 48, I 45): the events of A 550 3, 4, 5 (level 0, every block and patch), the crest tracking of
+    // A 550 4, 5 on level 0 as a list per rank
+    void ckpt_fields(lexer*,fdm_nhf*,const std::function<void(const char*, char, double*)>&);
+    void ckpt_state(std::vector<double>&) const;
+    void ckpt_restore(lexer*,const std::vector<std::vector<double>>&,bool same);
     
     // no detection in the relaxation zones of the wave generation and the numerical beach (ioflow::relax_boxes);
     // called by the momentum schemes before breaking(), builds the mask once
@@ -143,6 +149,7 @@ private:
     slice4 brkage,brkage_n;     // A 550 3: age of the breaking event, at the end of the stage and of the last time step
     slice4 brkvb;               // A 550 3: work array of the band
     breaking_crest3d *bt = nullptr;   // A 550 4
+    void bt_ini(lexer*);              // ... with the keys of the run
     slice4 bt_us, bt_vs;        // A 550 4: horizontal velocity at the surface
     slice4 bt_vbs;              // A 550 4: viscosity of the tracking (not used)
     sliceint4 brkseed;          // A 550 4: seeded columns

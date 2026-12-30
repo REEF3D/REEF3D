@@ -221,6 +221,32 @@ void fnpf_theta::solve_check(lexer *p)
     }
 }
 
+// checkpoints (P 48, I 45): the time level before (predictor and Adams-Bashforth 2), without it the first step of a
+// restart was an Euler step; theta of the columns next to the coastline of the start (A 379)
+void fnpf_theta::ckpt_fields(const std::function<void(const char*, char, double*)> &fd)
+{
+    fd("th_Neo",'S',Neo.V); fd("th_Nfo",'S',Nfo.V); fd("th_eko",'S',eko.V); fd("th_fko",'S',fko.V);
+
+    if(thloc)
+    fd("th_thl",'S',thl.V);
+}
+
+void fnpf_theta::ckpt_state(std::vector<double> &v) const
+{
+    v = {double(nstep),dt_prev,double(retry_steps),double(thset)};
+}
+
+void fnpf_theta::ckpt_restore(const std::vector<double> &v)
+{
+    if(v.size()<4)
+    return;
+
+    nstep = int(v[0]);
+    dt_prev = v[1];
+    retry_steps = int(v[2]);
+    thset = thloc && v[3]>0.5;
+}
+
 void fnpf_theta::state_save(lexer *p, fdm_fnpf *c)
 {
     const int nf = p->imax*p->jmax*(p->kmax+2);
@@ -245,6 +271,8 @@ void fnpf_theta::state_save(lexer *p, fdm_fnpf *c)
     
     sv_dtprev = dt_prev;
     sv_nstep = nstep;
+
+    pf->breaking_save(p,c);
 }
 
 // the state at t^n and the fields derived from it as at the end of the last step
@@ -269,6 +297,8 @@ void fnpf_theta::state_restore(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pf
     dt_prev = sv_dtprev;
     nstep = sv_nstep;
     
+    pf->breaking_restore(p,c,pgc);
+
     pgc->gcsl_start4(p,c->eta,gcval_eta);
     pgc->gcsl_start4(p,c->Fifsf,gcval_fifsf);
     pgc->gcsl_start4(p,c->vb,1);

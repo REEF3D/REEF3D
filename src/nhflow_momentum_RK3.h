@@ -56,6 +56,7 @@ public:
     slice& stage_WLi(fdm_nhf*,int) override final;
     double* stage_UH(fdm_nhf*,int,int) override final;
 
+    nhflow_breaking* breaker() override final { return this; }
     void ckpt_fields(const std::function<void(const char*, char, double*)> &fd, const std::function<void(const char*, char, int*)> &fi) override
     {
         fd("mom_UHDIFF",'C',UHDIFF); fd("mom_VHDIFF",'C',VHDIFF); fd("mom_WHDIFF",'C',WHDIFF);

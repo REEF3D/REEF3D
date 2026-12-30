@@ -516,6 +516,10 @@ private:
 
     // theta-Robin (A 310 5): the state of a patch
     void theta_delete(fnpf_amr_patch&);
+    // checkpoints: the time level before of a patch; its step size in the slice hist (0: none yet), set before writing and
+    // taken over after reading
+    void theta_ckpt_fields(fnpf_amr_patch&, const std::function<void(const char*, char, double*)>&);
+    void theta_ckpt_hist(bool write);
     void theta_rows(fnpf_amr_patch&, slice&, double);
 
     fdm_fnpf *c0;

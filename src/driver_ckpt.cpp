@@ -48,6 +48,8 @@ Author: Hans Bihs
 #include"fnpf_amr.h"
 #include"fnpf.h"
 #include"fnpf_body.h"
+#include"fnpf_breaking.h"
+#include"nhflow_breaking.h"
 #include"fnpf_ice.h"
 #include"reefckpt.h"
 #include"reefrun_ckpt.h"
@@ -131,6 +133,20 @@ reefrun_ckpt& driver::ckpt()
             ppfsg->body()->ckpt_fields(wd,wi);
             if(pfamr!=nullptr)
             pfamr->ckpt_write(ck);
+            // the time scheme (A 310 5: the time level before)
+            ppfsg->ckpt_pull();
+            ppfsg->ckpt_fields([&](const char *n, char k, double *V){ wd(n,k,V); });
+            vector<double> ts;
+            ppfsg->ckpt_state(ts);
+            ck.blob("fnpf_time",ts);
+            // the breaking model: its slices, the crest tracking (A 350 4, 5)
+            if(fnpf_breaking *b = dynamic_cast<fnpf_breaking*>(ppfsg->fsf()))
+            {
+                b->ckpt_fields(p,wd);
+                vector<double> bs;
+                b->ckpt_state(bs);
+                ck.rank_blob("fnpf_crests",bs);
+            }
         }
         if(p->A10==5)
         {
@@ -141,6 +157,14 @@ reefrun_ckpt& driver::ckpt()
             nhflow_ckpt_fields(p,d,wd,wi);
             pnhfturb->ckpt_fields(wd,wi);
             pnhfmom->ckpt_fields(wd,wi);
+            // the breaking model: its events, the crest tracking (A 550 4, 5)
+            if(nhflow_breaking *b = pnhfmom->breaker())
+            {
+                b->ckpt_fields(p,d,wd);
+                vector<double> bs;
+                b->ckpt_state(bs);
+                ck.rank_blob("nhflow_crests",bs);
+            }
             if(d->slide!=nullptr)
             d->slide->ckpt_fields(wd,wi);
             wd("dem_ALPHAV",'C',pdem->ckpt_alpha());
@@ -271,12 +295,18 @@ reefrun_ckpt& driver::ckpt()
             fnpf_ckpt_fields(p,c,rd,ri);
             if(ppfsg->body()!=nullptr)
             ppfsg->body()->ckpt_fields(rd,ri);
+            if(fnpf_breaking *b = dynamic_cast<fnpf_breaking*>(ppfsg->fsf()))
+            b->ckpt_fields(p,rd);
+            ppfsg->ckpt_fields([&](const char *n, char k, double *V){ rd(n,k,V); });
+            ppfsg->ckpt_restore(ck.get_blob("fnpf_time"));
             }
             if(p->A10==5)
             {
                 nhflow_ckpt_fields(p,d,rd,ri);
                 pnhfturb->ckpt_fields(rd,ri);
                 pnhfmom->ckpt_fields(rd,ri);
+                if(nhflow_breaking *b = pnhfmom->breaker())
+                b->ckpt_fields(p,d,rd);
                 if(d->slide!=nullptr)
                 d->slide->ckpt_fields(rd,ri);
                 rd("dem_ALPHAV",'C',pdem->ckpt_alpha());
@@ -338,6 +368,17 @@ reefrun_ckpt& driver::ckpt()
             return false;
             level0();
         }
+
+        // the crest tracking of the breaking models A 350 4, 5 and A 550 4, 5 (a checkpoint without it: it starts anew)
+        auto crests = [&](const char *n)
+        {
+            return ck.same_decomposition() ? vector<vector<double>>{ck.get_rank_blob(n,p->mpirank)} : ck.get_rank_blobs(n);
+        };
+        if(p->A10==3)
+        if(fnpf_breaking *b = dynamic_cast<fnpf_breaking*>(ppfsg->fsf()))
+        b->ckpt_restore(p,crests("fnpf_crests"),ck.same_decomposition());
+        if(p->A10==5 && pnhfmom->breaker()!=nullptr)
+        pnhfmom->breaker()->ckpt_restore(p,crests("nhflow_crests"),ck.same_decomposition());
 
         // NHFLOW long-run statistics (P 160): after the patches (the blocks are grids of the record)
         if(p->A10==5 && plongrun!=nullptr && !plongrun->ckpt_read(p,d,ck,pnhfamr,msg))

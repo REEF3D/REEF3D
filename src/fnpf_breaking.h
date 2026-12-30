@@ -27,11 +27,13 @@ Author: Hans Bihs
 #include"sliceint4.h"
 #include"slice4.h"
 #include<vector>
+#include<functional>
 #include<deque>
 #include<fstream>
 
 class breaking_crest3d;
 struct bc3_grid;
+struct bc3_state;
 class fnpf_breaking;
 class ioflow;
 
@@ -82,6 +84,14 @@ public:
     void absorb(lexer*,fdm_fnpf*,slice&,slice&) override;
     const double* absorb_pa() override {return bt_pa.V;}
     void coast_floor(lexer*,fdm_fnpf*,ghostcell*,slice&) override;
+    // the state that a time step takes from the one before, besides the viscosity and the flags of fdm_fnpf: a step that is
+    // repeated (A 406)
+    void breaking_save(lexer*,fdm_fnpf*) override;
+    void breaking_restore(lexer*,fdm_fnpf*,ghostcell*) override;
+    // checkpoints (P 48, I 45): the slices (level 0 and every patch), the crest tracking of level 0 as a list per rank
+    void ckpt_fields(lexer*,const std::function<void(const char*, char, double*)>&);
+    void ckpt_state(std::vector<double>&) const;
+    void ckpt_restore(lexer*,const std::vector<std::vector<double>>&,bool same);
 
     void filter(lexer*, fdm_fnpf*,ghostcell*, slice&, int, int);
     
@@ -152,6 +162,12 @@ private:
     sliceint4 bt_zone;
     bool bt_zone_built=false;
     std::vector<double> bt_box;     // the boxes of bt_zone (xs, xe, ys, ye)
+    void bt_ini(lexer*);            // the tracking with the keys of the run
+    bc3_state *bt_sv=nullptr;       // breaking_save
+    slice4 *sv_pa=nullptr, *sv_tb=nullptr;
+    sliceint4 *sv_br=nullptr;
+    int sv_count=0;
+    double sv_time=0.0, sv_db=0.0;
     int bt_count=0;
     double bt_time=-1.0e20;
     double bt_db=-1.0e20;   // still-water depth of the deepest breaking onset (surf zone of the A352 filter)

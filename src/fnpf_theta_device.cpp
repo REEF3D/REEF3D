@@ -62,6 +62,18 @@ void fnpf_theta::device_free()
     pdev = nullptr;
 }
 
+// the time level before, for a checkpoint
+void fnpf_theta::ckpt_pull()
+{
+    if(pdev==nullptr)
+    return;
+
+    pdev->slice_to_host(FA_TNEO,false,Neo);
+    pdev->slice_to_host(FA_TNFO,false,Nfo);
+    pdev->slice_to_host(FA_TEKO,false,eko);
+    pdev->slice_to_host(FA_TFKO,false,fko);
+}
+
 // false: the CPU step takes this time step
 bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, ioflow *pflow)
 {

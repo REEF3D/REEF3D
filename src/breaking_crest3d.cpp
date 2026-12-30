@@ -25,11 +25,13 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"slice.h"
 #include<cmath>
+#include<cstring>
 #include<algorithm>
 #include<unordered_map>
 #include<sys/stat.h>
 #include<mpi.h>
 #include"reef3d_mpmd.h"
+#include"reefckpt.h"
 
 namespace
 {
@@ -140,6 +142,115 @@ breaking_crest3d::breaking_crest3d(lexer *p)
 
 breaking_crest3d::~breaking_crest3d()
 {
+}
+
+void breaking_crest3d::save(bc3_state &S) const
+{
+    S.pts = pts;
+    S.halo = halo;
+    S.cand = cand;
+    S.nextid = nextid;
+    S.tprev = tprev;
+    S.deepest_onset = deepest_onset;
+    S.nbreak = nbreak;
+}
+
+void breaking_crest3d::restore(const bc3_state &S)
+{
+    pts = S.pts;
+    halo = S.halo;
+    cand = S.cand;
+    nextid = S.nextid;
+    tprev = S.tprev;
+    deepest_onset = S.deepest_onset;
+    nbreak = S.nbreak;
+}
+
+// a header of 9 numbers, then the points as they are in memory (own, halo, rays), sizeof(bc3_point) in the header
+void breaking_crest3d::ckpt_state(std::vector<double> &v) const
+{
+    static_assert(sizeof(bc3_point)%sizeof(double)==0,"bc3_point: whole doubles");
+    const size_t w = sizeof(bc3_point)/sizeof(double);
+
+    v.assign({1.0,(double)sizeof(bc3_point),(double)nextid,tprev,deepest_onset,(double)nbreak,
+              (double)pts.size(),(double)halo.size(),(double)cand.size()});
+
+    for(const std::vector<bc3_point> *L : {&pts,&halo,&cand})
+    {
+        const size_t n0 = v.size();
+        v.resize(n0+L->size()*w);
+
+        if(!L->empty())
+        memcpy(&v[n0],L->data(),L->size()*sizeof(bc3_point));
+    }
+}
+
+bool breaking_crest3d::ckpt_restore(lexer *p, const std::vector<std::vector<double>> &blobs, bool same)
+{
+    const size_t w = sizeof(bc3_point)/sizeof(double);
+    bc3_state S;
+    bool first = true;
+
+    for(const std::vector<double> &v : blobs)
+    {
+        // a rank without the state, or of another version of the points: the tracking starts anew
+        if(v.size()<9 || v[0]!=1.0 || v[1]!=(double)sizeof(bc3_point))
+        return false;
+
+        const size_t n[3] = {(size_t)v[6],(size_t)v[7],(size_t)v[8]};
+
+        if(v.size()!=9+(n[0]+n[1]+n[2])*w)
+        return false;
+
+        std::vector<bc3_point> L[3];
+        size_t q = 9;
+
+        for(int m=0; m<3; ++m)
+        {
+            L[m].resize(n[m]);
+
+            if(n[m]>0)
+            memcpy(L[m].data(),&v[q],n[m]*sizeof(bc3_point));
+
+            q += n[m]*w;
+        }
+
+        S.nextid = MAX(S.nextid,(long long)v[2]);
+        S.tprev = v[3];
+        S.deepest_onset = MAX(S.deepest_onset,v[4]);
+
+        // the rays: the same on all ranks
+        if(first)
+        {
+            S.cand = L[2];
+            S.nbreak = (int)v[5];
+        }
+        first = false;
+
+        if(same)
+        {
+            S.pts = L[0];
+            S.halo = L[1];
+            continue;
+        }
+
+        for(bc3_point &P : L[0])
+        if(own(p,P.x,P.y))
+        {
+            P.rank = rank;
+            P.ser = (int)S.pts.size();
+            S.pts.push_back(P);
+        }
+        else
+        S.halo.push_back(P);
+    }
+
+    if(first)
+    return false;
+
+    restore(S);
+
+    return true;
 }
 
 // cell index containing x (cell centres XP, own cells and ghost cells)
@@ -1816,7 +1927,8 @@ void breaking_crest3d::log(lexer *p, double t, const char *file)
 
     if(!logf.is_open())
     {
-        logf.open(file);
+        // a restart (I 45 1) goes on with the log of the checkpoint
+        if(reefckpt_open(logf,file,p->I45))
         logf<<"# t id x y nx ny eta C us B state H h_c h_t b eps nu L dpn"
             <<((model==5) ? " Gamma nwin c_b T_b L_b H_b mech nua dpa" : "")<<endl;
     }
@@ -1831,4 +1943,7 @@ void breaking_crest3d::log(lexer *p, double t, const char *file)
 
     logf<<"\n";
     }
+
+    // (on disk at a checkpoint)
+    logf.flush();
 }

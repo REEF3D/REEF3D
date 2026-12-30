@@ -76,6 +76,11 @@ void patch_fields(nhflow_amr_patch *c, const reefamr::ckpt_visit &v)
         else
         v("reg",e.kind,(double*)e.V,nullptr);
     });
+    // the events of the breaking model, at the end: the arrays go by their order (checkpoints without them); with the
+    // sediment they are in the registry above
+    else
+    if(c->pmom!=nullptr && c->pmom->breaker()!=nullptr)
+    c->pmom->breaker()->ckpt_fields(c->pp,c->d,[&](const char *n, char k, double *V){ v(n,k,V,nullptr); });
 }
 
 // S 10: the scalars of the sediment of every patch of this rank (lev, I0, I1, J0, J1, n, state)
