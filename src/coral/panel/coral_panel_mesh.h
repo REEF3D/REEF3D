@@ -73,6 +73,8 @@ namespace coral
     {
     public:
         // a panel from 3 or 4 vertices; degenerate panels (area < 1e-12 of the size squared) are skipped
+        // (a quadrilateral is laid flat on its mean plane; a warped one with an edge at the waterline becomes two triangles, so
+        // that the edge stays at z = 0)
         void add(const std::vector<Vec3> &v, int body, bool lid=false);
         // all panels of m, scaled, rotated about z by rotz [rad] and moved by shift, for body
         void append(const panel_mesh &m, int body, double scale=1.0, double rotz=0.0, const Vec3 &shift=Vec3::Zero());
