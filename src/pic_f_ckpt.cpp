@@ -80,7 +80,7 @@ const double KEY0[4] = {0.0,0.0,0.0,0.0};
 void pic_f::ckpt_counters(lexer *p, std::vector<double> &g) const
 {
     ckpt_put c{g};
-    c.i(1);                     // version
+    c.i(2);                     // version (2: the crest of the water balance)
     c.i(NPD);
     c.i(npd);
     c.i(p->F81);
@@ -102,6 +102,8 @@ void pic_f::ckpt_counters(lexer *p, std::vector<double> &g) const
     if(pflow!=nullptr)
     pflow->water_balance_state(w,false);
     c.vd(w);
+    c.i(crest_i);
+    c.d(crest_x);
 }
 
 bool pic_f::ckpt_counters_restore(lexer *p, const std::vector<double> &g, size_t &k)
@@ -115,7 +117,7 @@ bool pic_f::ckpt_counters_restore(lexer *p, const std::vector<double> &g, size_t
     c.i(np);
     c.i(mode);
 
-    if(!c.ok || version!=1 || nf!=NPD || np!=npd || mode!=p->F81)
+    if(!c.ok || version<1 || version>2 || nf!=NPD || np!=npd || mode!=p->F81)
     return false;
 
     c.d(redist_clock);
@@ -131,6 +133,12 @@ bool pic_f::ckpt_counters_restore(lexer *p, const std::vector<double> &g, size_t
 
     std::vector<double> w;
     c.vd(w);
+
+    if(version>1)
+    {
+    c.i(crest_i);
+    c.d(crest_x);
+    }
 
     if(!c.ok)
     return false;

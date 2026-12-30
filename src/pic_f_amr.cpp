@@ -520,7 +520,15 @@ void pic_f_amr::start(lexer *p, fdm *a, ghostcell *pgc)
 
     // the waves in a closed flume (B 98 2): its water stays the same
     if(g0->relaxzones)
-    g0->water_balance(p,a,pgc);
+    {
+        double behind = 0.0;
+
+        if(g0->crest_x<1.0e29)
+        for(int g=0; g<pamr->npat; ++g)
+        behind += F(g).water_behind(g0->crest_x);
+
+        g0->water_balance(p,a,pgc,behind);
+    }
 
     log();
 

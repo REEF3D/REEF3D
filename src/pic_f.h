@@ -216,8 +216,14 @@ private:
     bool inzone(lexer*, double, double);
     void zone_surface(lexer*, fdm*, ghostcell*, std::vector<double>&, const std::vector<double>&);
     void zone_stretch(lexer*, fdm*);
-    void water_balance(lexer*, fdm*, ghostcell*);           // the water of the flume kept by the wave generation
+    void water_balance(lexer*, fdm*, ghostcell*, double=0.0); // the water of the flume kept by the wave generation
     double water_start = -1.0, area_start = 0.0;            // at the start: water, area of its surface
+    void water_crest(lexer*, fdm*, ghostcell*);             // the crest over which water leaves the flume
+    int crest_i = 2147483647;                               // its last column: the water behind it does not count
+    double crest_x = 1.0e30;                                // its rear edge
+    double water_behind(double) const;                      // the particles behind it
+    void water_over(lexer*, ghostcell*, double);
+    std::ofstream overout;
     std::vector<double> etap, etar, zbot;   // per column of the domain: surface of the particles, relaxed, bottom
 
     // the particles of the inflow in the ghost cells (pic_f_inflow.cpp; B 60)
