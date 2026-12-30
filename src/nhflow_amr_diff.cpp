@@ -178,6 +178,31 @@ solver* nhflow_amr::df_capsolver()
     return dcap;
 }
 
+// G 7 1: the implicit diffusion of stage s on the patches of level l, all of them in one solve as with G 31 1, the cells
+// of the coarser grid around them held at their stage values. Every patch on its own took the cells of the patch
+// next to it as they were before the diffusion, and diffused the cells around it with zeros beyond them, so with the
+// viscosity of a breaker the result depended on where a rank boundary or a tile cuts the refined region. False: off,
+// or no patch on the level
+bool nhflow_amr::diff_level(lexer *p, ghostcell *pgc, int l, int s)
+{
+    if(!cdiff_sub)
+    return false;
+
+    bool any = false;
+    for(const reefamr_gpatch &g : GP)
+    if(g.lev==l)
+    any = true;
+
+    if(!any)
+    return false;
+
+    df_lev = l;
+    diff_solve(p,pgc,s);
+    df_lev = -1;
+
+    return true;
+}
+
 // the implicit diffusion of stage s on all grids: per component the rows of every grid (phase_D),
 // one composite solve, the result into UHDIFF/VHDIFF/WHDIFF of every grid with its ghost cells
 void nhflow_amr::diff_solve(lexer *p, ghostcell *pgc, int s)
@@ -192,9 +217,15 @@ void nhflow_amr::diff_solve(lexer *p, ghostcell *pgc, int s)
     df_fs.clear();
     df_stage = s;
 
+    // the grids of the system: all, or the patches of level df_lev (diff_level), then with their covered cells
+    auto in = [&](int g) { return df_lev<0 || (g>=0 && P[g]->lev==df_lev); };
+
     // vectors and leaf lists (the layout and the solid flags do not change during the step)
     for(int g=-1; g<(int)P.size(); ++g)
     {
+        if(!in(g))
+        continue;
+
         lexer *q = glex(g);
         const size_t n = (size_t)q->imax*q->jmax*(q->kmax+2);
         vector<vector<double>> &V = (g<0) ? dkv0 : NP(g)->dkv;
@@ -214,7 +245,7 @@ void nhflow_amr::diff_solve(lexer *p, ghostcell *pgc, int s)
             // multi-block: the ring of the native grid stands for cells of the other blocks
             const bool box = (ii>=i0 && ii<=i1 && jj>=j0 && jj<=j1) && !(g<0 && ring0(ii,jj));
             bool cov = false;
-            if(box && l<maxlev)
+            if(box && l<maxlev && df_lev<0)
             {
                 const int I = (g<0) ? ii+O0i : ii-EXT+P[g]->I0;
                 const int J = (g<0) ? jj+O0j : jj-EY+P[g]->J0;
@@ -251,6 +282,8 @@ void nhflow_amr::diff_solve(lexer *p, ghostcell *pgc, int s)
         comms_off guard(pgc);
         for(int n=0; n<(int)P.size(); ++n)
         {
+            if(!in(n))
+            continue;
             nhflow_amr_patch *c = NP(n);
             pscope ps(pgc,c->d,d0);
             nhflow_stage_obj S = c->S;
@@ -262,6 +295,7 @@ void nhflow_amr::diff_solve(lexer *p, ghostcell *pgc, int s)
             c->pmom->phase_D(c->pp,c->d,pgc,S,s,m);
         }
         }
+        if(in(-1))
         {
         nhflow_stage_obj S = *S0p;
         S.psolv = dcap;
@@ -295,11 +329,14 @@ void nhflow_amr::diff_solve(lexer *p, ghostcell *pgc, int s)
         comms_off guard(pgc);
         for(int n=0; n<(int)P.size(); ++n)
         {
+            if(!in(n))
+            continue;
             nhflow_amr_patch *c = NP(n);
             pscope ps(pgc,c->d,d0);
             pgc->start4V(c->pp,dg[n+1].x,14+m);
         }
         }
+        if(in(-1))
         pgc->start4V(p,dg[0].x,14+m);
     }
 }
@@ -316,9 +353,12 @@ void nhflow_amr::df_core(lexer *p)
         for(int qq : D.aq)
         x[qq] = D.x[qq];
     }
+    if(df_lev<0)
+    {
     if(p0->mpi_size>1)
     pgc0->gcparaxijk_single(p0,dvec(-1,DX),dg[0].var);
     pgc0->gc_periodic_ijk(p0,dvec(-1,DX));
+    }
 
     // the increment d = X - X0 solves A d = b - A X0 (A X0 with the grid's own neighbours): the
     // cells around the patches and the covered cells keep their stage values plus the
@@ -407,6 +447,29 @@ void nhflow_amr::df_core(lexer *p)
 // covered cells, level-0 halo, cells around the patches of vector k
 void nhflow_amr::df_sync(int k)
 {
+    // the patches of one level alone (diff_level): the cells around them from the patches next to them, 0 from the
+    // coarser grid
+    if(df_lev>=0)
+    {
+        const int K = klev(df_lev);
+
+        fill_run(df_lev,K,7820+df_lev,
+                 [&](const reefamr_fill &f, double *v)
+                 {
+                     const double *src = (f.kind==0) ? dvec(f.g,k) : nullptr;
+                     lexer *q = glex(f.g);
+                     for(int kk=0; kk<K; ++kk)
+                     v[kk] = (src!=nullptr) ? src[cidx(q,f.si,f.sj,kk)] : 0.0;
+                 },
+                 [&](reefamr_patch *q, int id, const reefamr_fill &f, const double *w)
+                 {
+                     double *dst = dvec(id,k);
+                     for(int kk=0; kk<K; ++kk)
+                     dst[cidx(q->pp,f.di,f.dj,kk)] = w[kk];
+                 });
+        return;
+    }
+
     // covered cells: 2x2 mean per layer (with G 6 of both fine layers), finest first (not in a system of level 0
     // alone: df_l0)
     for(int l=(df_l0 ? 0 : maxlev); l>=1; --l)
@@ -718,7 +781,8 @@ void nhflow_amr::df_free()
 // and its flags (after part 1) of this stage, and its breaking viscosity at the end, so that the
 // cells of a patch next to the cut see what the whole patch would; the cells filled from the
 // coarser grid keep the breaking of their source (lexer::amrvb, the stage fill).
-void nhflow_amr::breaking_patches(ghostcell *pgc)
+// lb: the patches of this level alone (G 7 1), 0: all levels
+void nhflow_amr::breaking_patches(ghostcell *pgc, int lb)
 {
     for(int part=0; part<3; ++part)
     {
@@ -731,7 +795,7 @@ void nhflow_amr::breaking_patches(ghostcell *pgc)
         for(int n=0; n<(int)P.size(); ++n)
         {
             nhflow_amr_patch *c = NP(n);
-            if(brk0 && c->lev==0)
+            if((brk0 && c->lev==0) || (lb>0 && c->lev!=lb))
             continue;
             nhflow_breaking *b = dynamic_cast<nhflow_breaking*>(c->pmom);
             if(b==nullptr)
@@ -741,7 +805,7 @@ void nhflow_amr::breaking_patches(ghostcell *pgc)
         }
         }
 
-        for(int l=1; l<=maxlev; ++l)
+        for(int l=(lb>0 ? lb : 1); l<=(lb>0 ? lb : maxlev); ++l)
         brk_exchange(l,part);
     }
 }
@@ -1459,7 +1523,8 @@ void nhflow_amr::df_fix(int kx, int ky, double sg)
 {
     // (multi-block grids: the coarse faces of a patch at a block face may lie in a turned block, where the
     // velocity components of both sides differ: not matched there)
-    if(maxlev<1 || nblk>0)
+    // (the patches of one level alone: no other grid in the system)
+    if(maxlev<1 || nblk>0 || df_lev>=0)
     return;
 
     // the fine sums of the coarse faces whose patch is on another rank

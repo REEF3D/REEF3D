@@ -707,9 +707,16 @@ void nhflow_amr::sub_level(lexer *p, ghostcell *pgc, int l, int k, double t, dou
         }
         sync_wet(pgc,l,s);
 
+        // A 550 1: the breaking of the level in its parts, the cells around the patches from the patches next to them
+        if(brk_sub)
+        breaking_patches(pgc,l);
+
         // A 550 3, 4, 5: the breaking of the level (the parent has made its step)
         if(brk_ken)
         kennedy_patches(pgc,l,0.5*(double(k)+rkc(s)));
+
+        // the implicit diffusion of the patches of the level in one solve
+        const bool dlev = diff_level(p,pgc,l,s);
 
         {
         comms_off guard(pgc);
@@ -717,7 +724,10 @@ void nhflow_amr::sub_level(lexer *p, ghostcell *pgc, int l, int k, double t, dou
         {
             nhflow_amr_patch *c = NP(n);
             pscope ps(pgc,c->d,d0);
-            c->pmom->phase_M(c->pp,c->d,pgc,c->S,s);
+            nhflow_stage_obj S = c->S;
+            if(dlev)
+            S.pdiff = dkeep;
+            c->pmom->phase_M(c->pp,c->d,pgc,S,s);
             c->pmom->phase_P1(c->pp,c->d,pgc,c->S,s);
         }
         }

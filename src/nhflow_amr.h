@@ -507,7 +507,8 @@ private:
     // a patch that come from a sibling patch take its detection and flags of this stage (a patch
     // split in pieces breaks as the whole patch)
     bool brk_split = false;
-    void breaking_patches(ghostcell*);
+    bool brk_sub = false;           // G 7 1: the same, level by level
+    void breaking_patches(ghostcell*, int lb=0);
     void brk_exchange(int, int);
 
     // breaking with the eddy viscosity of Kennedy et al. (A 550 3, 4, 5) on the patches: the parts
@@ -541,6 +542,9 @@ private:
     void df_core(lexer*);
     void df_sync(int);
     solver* df_capsolver();
+    int df_lev = -1;                // G 7 1: the system of the patches of this level alone (diff_level), -1: all grids
+    bool cdiff_sub = false;         // ... on
+    bool diff_level(lexer*, ghostcell*, int l, int s);
     bool df_l0 = false;             // the system of level 0 alone (the turbulence of the blocks, turb_composite0)
     bool own0(int g, int ii, int jj);       // a column of the blocks that grid g (-1: the native grid) holds itself
     void df_grids0();               // the system of level 0 and the blocks: vectors, cell lists

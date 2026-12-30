@@ -221,8 +221,8 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
     brk0 = (p->geo_mb>0 && (p->A550==1 || p->A550==3));
 
     // subcycling (G 7 1, nhflow_amr_sub.cpp): floating bodies with the zone around the hull (G 12, for
-    // X 15 8 also without it: the finest level advances the body); every grid solves its own implicit diffusion (G 31 1
-    // needs all grids at the same time)
+    // X 15 8 also without it: the finest level advances the body); the implicit diffusion level by level (G 31 1
+    // over all levels needs them at the same time)
     sub = (p->G7==1 && (b6==nullptr || q.zones)) ? 1 : 0;
 
     // the hull as a sharp thin body (X 15 8, nhflow_hullbody): every grid holds the hull (blocked links, wall
@@ -238,6 +238,10 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
     hb = (b6!=nullptr && (p->X15==8 || p->X15==10));
     if(hb)
     q.place_whole_zones = true;
+
+    // G 7 1: the patches of a level in one solve, the cells of the coarser grid around them held (diff_level)
+    cdiff_sub = (sub==1 && cdiff && p->geo_mb==0);
+    brk_sub = (cdiff_sub && p->A550==1);
 
     if(sub==1)
     cdiff = brk_split = false;
@@ -665,7 +669,7 @@ void nhflow_amr::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         <<" m for the added-mass flow around the hull"<<((p->j_dir==0) ? ", 2D: min(depth, 3 B)" : ", the narrower extent B")
         <<"; G 12 "<<zr_user<<")"<<endl;
     if(p->G7==1 && sub==1 && p->A512==2 && p->G31==1)
-    cout<<"NHFLOW AMR: G 7 1: every grid solves its own implicit diffusion (G 31 1 needs all grids at the same time)"<<endl;
+    cout<<"NHFLOW AMR: G 7 1: the implicit diffusion level by level, "<<(cdiff_sub ? "the patches of a level in one solve" : "every grid its own")<<" (G 31 1 over all levels needs them at the same time)"<<endl;
     }
     }
 }
@@ -1083,7 +1087,7 @@ void nhflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
 
     // breaking with G 31 1: the stage runner runs the parts of the breaking (breaking_patches); on a
     // multi-block grid the blocks 1.. with block 0 (breaking_level0)
-    if(brk_split || (brk0 && c->blk>0 && c->lev==0))
+    if(brk_split || brk_sub || (brk0 && c->blk>0 && c->lev==0))
     if(nhflow_breaking *b = dynamic_cast<nhflow_breaking*>(c->pmom))
     b->brk_defer = true;
 
