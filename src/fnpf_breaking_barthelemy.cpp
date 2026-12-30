@@ -133,8 +133,19 @@ void fnpf_breaking::breaking_zones(lexer *p, ioflow *pflow)
         const double fr = MAX(p->A405,0.0);
         const double tol = 1.0e-6*(p->global_xmax-p->global_xmin);
         
+        // (the box of a zone reaches as far beyond the boundary as into the domain: its part in the domain counts, before
+        // A 405 0.5 left no part of the zone free of crest points)
         for(size_t q=0; q+3<b.size(); q+=4)
         {
+            b[q] = MAX(b[q],p->global_xmin);
+            b[q+1] = MIN(b[q+1],p->global_xmax);
+
+            if(p->j_dir==1)
+            {
+            b[q+2] = MAX(b[q+2],p->global_ymin);
+            b[q+3] = MIN(b[q+3],p->global_ymax);
+            }
+
             const bool atxs = b[q]<=p->global_xmin+tol, atxe = b[q+1]>=p->global_xmax-tol;
             const double lx = b[q+1]-b[q];
             
