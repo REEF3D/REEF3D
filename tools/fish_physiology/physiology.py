@@ -47,6 +47,15 @@
 # o2_lim and o2_crit are of the order of the limiting oxygen saturation and the critical saturation measured for
 # Atlantic salmon (e.g. Remen et al. 2016); they are set, not fitted. Without O2 nothing changes.
 #
+# By temperature (for the oxygen in a cage, cage_oxygen.py; the agents with "o2_limits": "T"):
+#  * o2_limits(T): the oxygen saturation below which the feed intake falls (DOmaxFI: 0.42, 0.53, 0.66, 0.76 at 7, 11, 15,
+#    19 C, post-smolts of 0.3-0.5 kg; Remen et al. 2016, Aquaculture 464, 582-592) and the limiting one of the routine
+#    uptake (LOS: 0.24 to 0.40 from 7 to 19 C, the ends of the range they report, linear between them here); held
+#    beyond 7-19 C. As o2_lim and o2_crit the defaults are those of 18.6 and 15.3 C.
+#  * mo2_cage(W, T, U): what a swimming salmon takes [mg O2/kg/h], 79.7 W^-0.14 1.04^T 1.63^U (W [kg], U [body
+#    lengths/s]; Morin et al. 2026, Sci. Rep. 16, 16299: 0.2-3.4 kg, 3-18 C, 0.3-2.8 BL/s, 80 % of the variation).
+#  * o2_sat(T, S): the oxygen of saturated sea water [mg/l] (Garcia & Gordon 1992, the constants of Benson & Krause).
+#
 #   import physiology as ph
 #   p = ph.Physiology(n=100, ucrit=ph.ucrit(W=800, T=9) , seed=1)   # or ucrit=[...] per fish
 #   for each step:  st = p.step(U, dt)        # U: the speed through the water of each fish [m/s]
@@ -94,6 +103,31 @@ def mmr(W, T, model="size", r_s=None):
     b = m1 * q1 ** ((T - t1) / 10.0)
     x = np.clip(np.log(W / w0) / math.log(w1 / w0), 0.0, 1.0)
     return (a * (b / a) ** x)[()]
+
+
+# the feed intake falls below DOmaxFI, the routine uptake below LOS (Remen et al. 2016), over T [C]
+DO_FEED = ([7.0, 11.0, 15.0, 19.0], [0.42, 0.53, 0.66, 0.76])
+DO_LOS = ([7.0, 19.0], [0.24, 0.40])
+
+
+def o2_limits(T):
+    """(LOS, DOmaxFI) of a salmon at T C, the oxygen over its saturation (see the header)"""
+    return np.interp(T, *DO_LOS)[()], np.interp(T, *DO_FEED)[()]
+
+
+def mo2_cage(W, T, U=0.8):
+    """the oxygen uptake [mg/kg/h] of a salmon of W grams swimming at U body lengths/s at T C (Morin et al. 2026)"""
+    return (79.7 * (np.asarray(W, float) / 1000.0) ** -0.14 * 1.04 ** np.asarray(T, float) * 1.63 ** np.asarray(U, float))[()]
+
+
+def o2_sat(T, S=33.0):
+    """the oxygen [mg/l] of sea water of T C and the salinity S in equilibrium with the air (Garcia & Gordon 1992)"""
+    T, S = np.asarray(T, float), np.asarray(S, float)
+    x = np.log((298.15 - T) / (273.15 + T))
+    a = (2.00907, 3.22014, 4.05010, 4.94457, -0.256847, 3.88767)
+    b = (-6.24523e-3, -7.37614e-3, -1.03410e-2, -8.17083e-3)
+    ln = sum(c * x ** i for i, c in enumerate(a)) + S * sum(c * x ** i for i, c in enumerate(b)) - 4.88682e-7 * S ** 2
+    return (np.exp(ln) * 1.42903)[()]                      # ml/l to mg/l
 
 
 class Physiology:

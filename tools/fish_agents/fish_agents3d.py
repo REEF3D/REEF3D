@@ -54,7 +54,8 @@
 #         stocked cage, Hvas et al. 2021; 40 cm/s inside against 70 cm/s outside, Johansson et al. 2014)
 #    "physiology": {"W": 2500, "T": 12} or {"ucrit": 1.0}, and the constants of tools/fish_physiology/physiology.py;
 #         with W and T the maximum metabolic rate MMR, and so the oxygen the fish take, by their size and temperature
-#         ("mmr_model": "size", the default; "gs" Groettum & Sigholt 1998; "fixed" 520, before patch 0057; or "MMR")
+#         ("mmr_model": "size", the default; "gs" Groettum & Sigholt 1998; "fixed" 520, before patch 0057; or "MMR");
+#         "o2_limits": "T": the limits of the oxygen, o2_crit and o2_lim, by the temperature (physiology.py, o2_limits)
 #         (optional): the oxygen debt and the fatigue of each fish from its speed through the water; an exhausted fish
 #         swims no faster than its aerobic limit until it has recovered
 #    "stages": {"U_pref": [0.30, 0.08], "h": 0.1, "lead": 1.0, "burst_glide": 1, "u_bg": 0, "delta": 0.05,
@@ -800,6 +801,11 @@ def run(case):
         uc = pc.pop("ucrit", None)
         Wp, Tp = pc.pop("W", None), pc.pop("T", None)
         mm = pc.pop("mmr_model", "size")
+        if pc.pop("o2_limits", None) == "T":                       # the limits of the oxygen by the temperature (patch 0067)
+            if Tp is None:
+                raise SystemExit("physiology: \"o2_limits\": \"T\" needs the temperature \"T\"")
+            lo, hi = phy.o2_limits(Tp)
+            pc.setdefault("o2_crit", float(lo)); pc.setdefault("o2_lim", float(hi))
         if uc is None:
             uc = float(phy.ucrit(1000.0 if Wp is None else Wp, 10.0 if Tp is None else Tp))
         if "MMR" not in pc and Wp is not None and Tp is not None:   # the level of the oxygen uptake by size (patch 0057)
