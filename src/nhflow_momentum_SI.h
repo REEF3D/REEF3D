@@ -629,6 +629,23 @@ private:
     std::vector<double> dfU, dfV, dfW, dfSU, dfSV, dfSW;
     slice4 dfWL, dfEta, dfC;
 
+    // cut columns of fixed solids over the whole water depth (nhflow_momentum_SI_cut.cpp): the open part of the columns
+    // (dfB) and of their faces (dfAx, dfAy), the distance of the columns to the solid (dfS)
+    bool dfcut = false, cutsaid = false;
+    slice4 dfB, dfS, dfCs;
+    slice1 dfAx;
+    slice2 dfAy;
+    void cut_geometry(lexer*, fdm_nhf*, ghostcell*);
+    void cut_flags(lexer*, ghostcell*);
+    void cut_faces(lexer*, ghostcell*);
+    void cut_forcing(lexer*, ghostcell*, double*, double*, double*, slice&);
+    void cut_omega(lexer*, fdm_nhf*, ghostcell*);
+    void cut_advection(lexer*, fdm_nhf*, double*, const double*);
+    // the open part of a face with water in it, 1 without cut columns; of the volume of a column
+    double cutx(int ii, int jj) { return dfcut && dfAx(ii,jj)>0.0 ? dfAx(ii,jj) : 1.0; }
+    double cuty(int ii, int jj) { return dfcut && dfAy(ii,jj)>0.0 ? dfAy(ii,jj) : 1.0; }
+    double cutb(int ii, int jj) { return dfcut && dfB(ii,jj)>0.0 ? dfB(ii,jj) : 1.0; }
+
     // 6DOF bodies (X 10 1 floating, 2 prescribed motion, 4 wavemaker; nhflow_momentum_SI_6dof.cpp) with the direct
     // forcing of the cells (X 15 0-5) as the fixed solids: the body moves once per step at its start with the loads of
     // t^n (sixdof_obj_nhflow::solve_eqmotion_nhflow: the semi-implicit Euler step, momenta first), the cells of the

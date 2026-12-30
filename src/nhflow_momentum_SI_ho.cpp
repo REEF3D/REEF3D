@@ -87,7 +87,7 @@ void nhflow_momentum_SI::ho_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     {
     const int q = (ii-p->imin)*p->jmax + (jj-p->jmin);
-    hoC(ii,jj) = (p->flagslice4[q]>0 && p->wet[q]==1 && p->deep[q]==1 && !df_col(p,ii,jj)) ? 1.0 : 0.0;
+    hoC(ii,jj) = (p->flagslice4[q]>0 && p->wet[q]==1 && p->deep[q]==1 && !df_col(p,ii,jj) && !(dfcut && dfB(ii,jj)<1.0)) ? 1.0 : 0.0;
 
     // VRANS: no fourth-order stencil over a column with a porous cell
     if(vr && vrPc[q])

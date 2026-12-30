@@ -687,6 +687,11 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
     if(vr)
     y[(size_t)B*n] += (d->PORS(i,j) - 1.0)*(nPw[IJ]*(etaI(i,j) + d->depth(i,j)) - WL0(i,j));
 
+    // cut columns at fixed solids: the storage of the open part
+    const double cb = cutb(i,j);
+    if(dfcut)
+    y[(size_t)B*n] += (cb - 1.0)*(nPw[IJ]*(etaI(i,j) + d->depth(i,j)) - WL0(i,j));
+
         if(!nAct[IJ])
         {
         for(k=0;k<K;++k)
@@ -734,7 +739,7 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
         uz -= um*SX(kc) + (yd ? vm*SY(kc) : 0.0);
         k=kc;
 
-        D -= uz;
+        D -= cb*uz;
 
         // [w]_k, Keller box, with w^{n+1}; 6DOF: in a cell of a body the body velocity (fb_wcell)
         const int fbc = fbon ? fb_wcell(p) : 0;
@@ -746,7 +751,7 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
         const double dtw = vr ? dt*vr_sw(p) : dt;    // VRANS: the inertia factor and the drag of w
         const double wk = fbc>0 ? fbW[IJK] : WHS[PIJK]*iH0 - fw*dtw*(ph_up - PHI[PIJK])/h;
         const double wup = 2.0*wk - wlo;
-        D += wup - wlo;
+        D += cb*(wup - wlo);
         wlo = wup;
 
         // the scaling of the row (2 h/(theta dt) with theta 1, as Popinet 2020); 6DOF: a cell of a body above another
@@ -1027,6 +1032,11 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
 
     if(vr)
     at(0,0,0) += ((*psi->stor)(i,j) - 1.0)*nPw[IJ];    // VRANS: the storage n_s (d->PORS)
+
+    const double cb = cutb(i,j);
+    if(dfcut)
+    at(0,0,0) += (cb - 1.0)*nPw[IJ];
+
     for(int kk=0;kk<K;++kk)
     adddiv(0,dt*theta*p->DZN[kk+marge],kk);
 
@@ -1066,7 +1076,7 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
                     {
                     k=kk+1; const double fu = NSFx[PIJK];
                     k=kk;   const double fl = NSFx[PIJK];
-                    const double cx = (uk*su*fu - um*sl*fl)/nSdx[qc];
+                    const double cx = cb*(uk*su*fu - um*sl*fl)/nSdx[qc];
                     if(nSx[2*qc]>-9)   at(blk(1,nSx[2*qc]),1+kk,0)   -= sc*cx;
                     if(nSx[2*qc+1]>-9) at(blk(1,nSx[2*qc+1]),1+kk,0) += sc*cx;
                     }
@@ -1075,7 +1085,7 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
                     {
                     k=kk+1; const double fu = NSFy[PIJK];
                     k=kk;   const double fl = NSFy[PIJK];
-                    const double cy = (vk*su*fu - vm*sl*fl)/nSdy[qc];
+                    const double cy = cb*(vk*su*fu - vm*sl*fl)/nSdy[qc];
                     if(nSy[2*qc]>-9)   at(blk(2,nSy[2*qc]),1+kk,0)   -= sc*cy;
                     if(nSy[2*qc+1]>-9) at(blk(2,nSy[2*qc+1]),1+kk,0) += sc*cy;
                     }
@@ -1104,7 +1114,7 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
 
                 for(int m=0;m<K;++m)
                 {
-                at(0,1+kk,1+m) += sc*(2.0*wc[m] - 2.0*wl[m]);
+                at(0,1+kk,1+m) += sc*cb*(2.0*wc[m] - 2.0*wl[m]);
                 wl[m] = 2.0*wc[m] - wl[m];
                 }
 
@@ -1539,7 +1549,7 @@ void nhflow_momentum_SI::nh_cell_faces(lexer *p, fdm_nhf *d, double *cx, double 
 
     for(k=0;k<K;++k)
     {
-    cx[k] = h4x ? (9.0*(NQx[PIm1JK] + NQx[PIJK]) - NQx[PIm2JK] - NQx[PIp1JK])/16.0 : (ww*NQx[PIm1JK] + we*NQx[PIJK])/wsx;
+    cx[k] = h4x ? (9.0*(NQx[PIm1JK] + NQx[PIJK]) - NQx[PIm2JK] - NQx[PIp1JK])/16.0 : (ww*NQx[PIm1JK]/cutx(i-1,j) + we*NQx[PIJK]/cutx(i,j))/wsx;
 
     cy[k] = 0.0;
 
@@ -1548,7 +1558,7 @@ void nhflow_momentum_SI::nh_cell_faces(lexer *p, fdm_nhf *d, double *cx, double 
 
     else
     if(p->j_dir==1)
-    cy[k] = (vw*NQy[PIJm1K] + ve*NQy[PIJK])/wsy;
+    cy[k] = (vw*NQy[PIJm1K]/cuty(i,j-1) + ve*NQy[PIJK]/cuty(i,j))/wsy;
     }
 }
 
