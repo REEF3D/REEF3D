@@ -821,11 +821,10 @@ void driver::logic_cfd()
     const bool porous = p->B200==1 || p->S10==2;
     const bool closed = pgc->globalisum(p->gcin_count+p->gcout_count)==0 && p->B60==0 && p->B90==0 && p->B180==0
                      && p->B440==0 && p->B441==0 && p->B442==0;
-    p->F69 = (closed && !porous && p->F30>0 && p->F80==0 && p->F81==0 && p->F300==0 && p->F46==0 && !(p->G1>0 && p->G7==0 && p->G40>0) && !(p->G1>0 && p->X10>0)) ? 1 : 0;
+    p->F69 = (closed && !porous && p->F30>0 && p->F80==0 && p->F81==0 && p->F300==0 && p->F46==0 && !(p->G1>0 && p->X10>0)) ? 1 : 0;
     }
     removed_option(p,pgc,p->F69<0 || p->F69>1,"F 69: the local volume correction of the level set is 0 or 1.");
     removed_option(p,pgc,p->F69>0 && (p->F30<=0 || p->F80>0 || p->F81>0 || p->F300>0),"F 69 1: the local volume correction needs the level set (F 30), without VOF (F 80), PIC (F 81) or multiphase (F 300).");
-    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G40>0 && p->G7==0,"F 69 1: the local volume correction with the mesh refinement and one time step for all levels (G 7 0) works with the patches on the rank of the level-0 cells below (G 40 0), not with the placed patches (G 40 1, 2, 3) yet.");
     removed_option(p,pgc,p->F69>0 && p->F46>0,"F 69 1: one volume correction at a time (F 46 or F 69).");
 
 // F 41 1: the keys the single phase needs are on by themselves; a value in ctrl.txt counts (0: off). Without them

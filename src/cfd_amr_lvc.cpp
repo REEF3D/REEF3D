@@ -45,7 +45,8 @@ Architect: Hans Bihs
 //  each grid (ls_vel), summed over the leaf cells.  A face between two cells of the same grid takes
 //  the flux of that grid.  At a patch edge the coarse leaf cell takes the fluxes of the fine faces
 //  (the list cf, as a flux register): its own face to the covered parent is left out, so what leaves
-//  the patch enters the coarse cell and the composite transport is conservative.  The difference to
+//  the patch enters the coarse cell and the composite transport is conservative (G 40: over the
+//  shadows to the rank of the coarse cell).  The difference to
 //  the volume of the level set over the leaf cells is the water the step lost; it is put back where
 //  the surface is curved, phi += lambda w h with w = min(|kappa| h, 1) of each grid, lambda by three
 //  Newton steps on the composite volume, no correction with |lambda| > 0.5.  The cells next to an
@@ -486,14 +487,28 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
 
     // the coarse leaf cells at the patch edges: the flux of the fine faces (the coarse cell at +dir of
     // the face: its outward flux -dir u H A)
+    // (G 40: the coarse cells of the shadows collect them for the ranks that hold the cells, as sc_reflux)
+    vector<vector<double>> fc;
+    if(place)
+    {
+        fc.resize(P.size()+1);
+        for(int g=-1; g<(int)P.size(); ++g)
+        if(g<0 || is_shadow(g))
+        fc[g+1].assign(lvc_asize(glex(g)),0.0);
+    }
+
     for(size_t n=0; n<cf.size(); ++n)
     {
         const cfd_amr_cf &F = cf[n];
-        lexer *qc = glex(F.gc);
-        if(F.ci[0]<0 || F.ci[0]>=qc->knox || F.ci[1]<0 || F.ci[1]>=qc->knoy || F.ci[2]<0 || F.ci[2]>=qc->knoz)
-        continue;
-        if(!leaf[F.gc+1][F.qc] || ex[F.gc+1][F.qc])
-        continue;
+        const bool sh = is_shadow(F.gc);
+        if(!sh)
+        {
+            lexer *qc = glex(F.gc);
+            if(F.ci[0]<0 || F.ci[0]>=qc->knox || F.ci[1]<0 || F.ci[1]>=qc->knoy || F.ci[2]<0 || F.ci[2]>=qc->knoz)
+            continue;
+            if(!leaf[F.gc+1][F.qc] || ex[F.gc+1][F.qc])
+            continue;
+        }
 
         lexer *qf = CP(F.pid)->pp;
         fdm *af = CP(F.pid)->a;
@@ -508,8 +523,25 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
         const vector<double> &Hf = lvc_hn[F.pid+1];
         const double hup = (vf*double(F.dir)>0.0) ? Hf[F.qf] : Hf[F.qm];
         const double fl = double(F.dir)*vf*hup*A*p->dt;
+        if(sh)
+        {
+            fc[F.gc+1][F.qc] += fl;
+            continue;
+        }
         s[0] += fl;
         s[3] += fl;
+    }
+
+    if(place)
+    {
+        auto tab = [&fc](int, int g) -> double* { return fc[g+1].data(); };
+        cplan_run(pu_cc,1,tab,tab,true);
+        for(int qq : lq[0])
+        if(leaf[0][qq] && !ex[0][qq])
+        {
+            s[0] += fc[0][qq];
+            s[3] += fc[0][qq];
+        }
     }
     MPI_Allreduce(MPI_IN_PLACE,s,5,MPI_DOUBLE,MPI_SUM,reef3d_comm());
 
