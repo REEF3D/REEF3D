@@ -51,6 +51,12 @@ Author: Ahmet Soydan
 //        _flux [m^3/s] (net source strength of the blades and the hub, 0 but for the size of the panels))
 //   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> [nu <..>] [panels <nc> <ns> <nh>] [save <file>]
 //        (KT, KQ and efficiency in uniform inflow, computed while the input is read; written to save (<name>_open_water.dat))
+//   slipstream <foil> <propeller> [thickness <t/c>] [core <0.1>] [no_contraction] [no_width] [one_way]
+//        (after the lines of both: a rudder behind the propeller, both solved in turn: the rudder in the mean velocities of the propeller over a blade passage, the
+//        propeller in those of the rudder, coral/io/coral_slipstream.h. thickness: of the rudder, NACA four-digit sections: it slows the water at the propeller and feels
+//        the falling pressure in the stream; without it neither. core: of the vortices behind the blades, over the radius. no_contraction, no_width, one_way: without the
+//        contraction of the stream, without its edge, without the rudder's effect on the propeller: to see how much they are.
+//        Channels <foil>_slip_u _slip_radius _slip_drag _slip_back; the forces of the foil and the propeller have the interaction in them. Accuracy: coral/io/README.md)
 //   acoustics [c0 <1500>] [surface] [from <t>] [every <s>] [pref <1e-6>] [sampling <Hz>]
 //        (the sound of all propellers at the observers, Ffowcs Williams and Hawkings' thickness, loading and cavity noise in unbounded water;
 //        surface: with the mirror image in a free surface at z = 0; from: of the tones, default two revolutions after the start; every: the

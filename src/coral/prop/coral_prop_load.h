@@ -107,6 +107,16 @@ namespace coral
         std::vector<prop_strip> strips(bool layers=false, double trip=-1.0) const;      // of the blades, likewise
         // called after every step of the propeller with its surface in global axes
         std::function<void(double t, const std::vector<prop_surface>&)> listener;
+        // more water that comes to the propeller, from a body near it (a rudder, io/coral_slipstream.h): global velocity at a global point, steady over
+        // a blade passage, free of divergence, called from several threads. Not in the start, the wake and the channel _J
+        std::function<Vec3(const Vec3&)> outside;
+        std::vector<std::function<void()>> after;                       // called after every step of the propeller
+        // between global axes and those of the propeller at its last step
+        Vec3 inside(const Vec3 &x) const {return S_*(A_.transpose()*(now_.R.transpose()*(x - now_.x) - sh_));}
+        Vec3 there(const Vec3 &X) const {return now_.x + now_.R*(sh_ + A_*(S_*X));}
+        Vec3 turned(const Vec3 &v) const {return now_.R*(A_*(S_*v));}
+        double advance() const;                                         // of the water along the shaft without the wake field, relative to the propeller
+        double through() const {return speed_;}                         // with it, mean over the disc, at the last step
         // permeable surfaces around it (coral_prop_permeable.h), before the start; they move with the body. Returns the number
         int add_permeable(const prop_permeable_settings &s) {around_.push_back({s, nullptr}); return (int)around_.size() - 1;}
         const prop_permeable *permeable(int i) const {return around_[i].s.get();}       // after the start
@@ -120,7 +130,6 @@ namespace coral
         Vec3 water_at(const Vec3 &X) const;                             // relative to the propeller at now_, in its frame
         std::vector<prop_surface> global(const std::vector<prop_surface>&) const;       // of the propeller's axes into global ones, now_
         void make_turbulence();
-        double advance() const;                                         // Ua, of the water along the shaft without the wake field
 
         std::string name_;
         prop_load_settings s_;

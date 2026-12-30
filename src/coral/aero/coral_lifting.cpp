@@ -647,6 +647,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
     r.has_cm.assign(N, 0);
     r.v.assign(N, result::vortex{Vec3::Zero(), Vec3::Zero(), Vec3::UnitX(), Vec3::UnitX(), 0.0, 0.0, 1.0, 1.0});
     r.gamma = VecX::Zero(N);
+    r.plane.assign(S, zp_);
     r.iterations = 0;
     r.residual = 0.0;
     r.converged = true;
@@ -666,6 +667,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
             const double z = flow_->surface_at(this, s.i0 + j, m.body(s.d.body).point(s.mid[j]), t);
             if(std::isfinite(z)) zp[k] += z;
         }
+    r.plane = zp;
     double side = 0.0;      // the side of the plane the surfaces are on: that of the largest part of their area; foils in waves: below
     if(plane_ != image_plane::none && !waves)
         for(const surf &s : sf_)
@@ -760,6 +762,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
             if(!s.vq.empty()) e.V0 -= s.vq[j];
             // at the three-quarter chord point: with the body's rotation about the span (the lift of a surface in a turn)
             e.V0Q = e.V0 - b.omega_global().cross(e.Q - e.P);
+            if(!s.jet.empty()) {e.V0 += s.jet.p[j]; e.V0Q += s.jet.q[j];}
             Vmax = std::max(Vmax, e.V0.norm());
         }
         if(plane_ != image_plane::none)
@@ -890,6 +893,15 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
                 const Vec3 u = 0.5*(E[i].ua + E[i].ub);
                 const Vec3 p = E[i].P + 0.5*E[i].c/std::max((u - u.dot(E[i].s)*E[i].s).norm(), 0.5)*u;
                 C[i*N+j] = w(p, E[j], E[j].ro, 0.0, 0.0);
+                if(!sf_[E[i].is].jet.edge_q.empty())
+                {
+                    const surf &sf = sf_[E[i].is];
+                    const slipstream_effect &e = sf.jet;
+                    const int k = i - sf.i0, l = j - sf.i0;
+                    const double f = e.speed[l]/e.speed[k];
+                    A[i*N+j] = f*(A[i*N+j] + e.edge_p[k*sf.d.n + l]);
+                    C[i*N+j] = f*(C[i*N+j] + e.edge_q[k*sf.d.n + l]);
+                }
                 if(i==j) C[i*N+j] -= bound_2d(p, E[i].a, E[i].b);
             }
         }
@@ -1163,6 +1175,7 @@ void lifting_system::solve(const model &m, double t, result &r, bool wakes) cons
         r.has_cm[i] = !e.rotor && !e.sec->af.tables.empty() && !e.sec->af.tables.front().cm.empty();
         r.P[i] = e.P;
         r.F[i] = rho_*(e.f > 0.0 ? Gs[i]/e.f : 0.0)*l*e.s.cross(V) + 0.5*rho_*e.c*l*cf.cd*q*V;
+        if(const surf &s = sf_[e.is]; !s.jet.empty()) r.F[i] += s.jet.F[i - s.i0];
         surface_result &sr = r.s[e.is];
         if(e.rotor)
         {
@@ -1465,6 +1478,13 @@ lifting_system::planform lifting_system::shape(const model &m, int i) const
         p.node.push_back(b.point(quarter(s, s.node[j], s.cn[j], a)));
         p.chord.push_back(chord_dir(s, b.R, a));
         p.c.push_back(s.cn[j]);
+    }
+    for(size_t j=0; j<s.mid.size(); ++j)
+    {
+        const double a = p.rotor ? 0.0 : u_[i] + s.side*s.tw[j];
+        p.mid.push_back(b.point(quarter(s, s.mid[j], s.c[j], a)));
+        p.mid_chord.push_back(chord_dir(s, b.R, a));
+        p.mid_c.push_back(s.c[j]);
     }
     return p;
 }

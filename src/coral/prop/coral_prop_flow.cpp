@@ -733,10 +733,10 @@ std::vector<prop_surface> propeller::surface(bool with_hub) const
 
 double propeller::potential(const Vec3 &X) const {return bem_.potential(turn(angle()).transpose()*X);}
 
-Vec3 propeller::velocity(const Vec3 &X) const
+Vec3 propeller::velocity(const Vec3 &X, double core, double turned) const
 {
-    const Mat3 R = turn(angle());
-    return R*bem_.gradient(R.transpose()*X);
+    const Mat3 R = turn(angle() + turned);
+    return R*bem_.gradient(R.transpose()*X, core);
 }
 
 }

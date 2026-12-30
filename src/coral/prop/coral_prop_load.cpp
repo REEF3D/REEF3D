@@ -77,6 +77,7 @@ Vec3 prop_load::water_at(const Vec3 &X) const
 {
     const Mat3 A = now_.R*A_*S_;
     Vec3 u = A.transpose()*(water() - now_.v - now_.R*now_.w.cross(sh_ + A_*(S_*X)));
+    if(outside) u += A.transpose()*outside(now_.x + now_.R*(sh_ + A_*(S_*X)));
     if(!s_.wake) return u;
     // a left-handed propeller is computed as its mirror image
     u += advance()*(S_*s_.wake->at(S_*X, R_) - Vec3::UnitX());
@@ -184,6 +185,7 @@ void prop_load::commit(const model &m, double t, double dt)
         blade_ = -p_->blade(0).F(0);
         ++n;
         if(listener) listener(time(), global(p_->surface()));
+        for(const auto &a : after) a();
         for(size_t i = 0; i < around_.size(); ++i)
             if(around_[i].s->step(*p_) && permeable_listener) permeable_listener((int)i, time(), global(around_[i].s->surface(*p_)));
     }

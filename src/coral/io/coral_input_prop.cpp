@@ -23,6 +23,7 @@ Author: Ahmet Soydan
 
 #include"coral/io/coral_input_prop.h"
 #include"coral/core/coral_model.h"
+#include"coral/io/coral_slipstream.h"
 #include"coral/prop/coral_prop_cavity.h"
 #include"coral/prop/coral_prop_flow.h"
 #include"coral/prop/coral_prop_inflow.h"
@@ -35,7 +36,7 @@ namespace coral
 
 const std::set<std::string> &prop_keywords()
 {
-    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_arc", "acoustic_permeable", "acoustic_broadband"};
+    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_arc", "acoustic_permeable", "acoustic_broadband", "slipstream"};
     return k;
 }
 
@@ -138,6 +139,27 @@ namespace
         m.add_load(std::make_unique<prop_load>(m, g, s, name));
     }
 
+    void add_slipstream(model &m, const input_item &it, double rho, bool check_only)
+    {
+        const std::string foil = it.word(1), prop = it.word(2);
+        slipstream_settings s;
+        s.thickness = it.get("thickness", 0.0);
+        s.core = it.get("core", s.core);
+        s.contraction = !it.has("no_contraction");
+        s.width = !it.has("no_width");
+        s.one_way = it.has("one_way");
+        it.finish();
+        if(check_only) return;                          // no propellers then
+        prop_load &p = propeller_named(m, it, prop);
+        for(const auto &l : m.load_list)
+            if(const auto *q = dynamic_cast<const slipstream*>(l.get()); q && q->name() == "slipstream " + foil) it.fail("the foil '" + foil + "' is in a slipstream already");
+        for(const auto &l : m.load_list)
+            if(auto *q = dynamic_cast<lifting_system*>(l.get()); q && q->name() == "foils")
+                for(int i = 0; i < q->size(); ++i)
+                    if(q->surface(i).name == foil) {m.add_load(std::make_unique<slipstream>(*q, i, p, rho, s)); return;}
+        it.fail("no foil '" + foil + "' before this line");
+    }
+
     void open_water(const input_item &it, double rho, const std::string &dir, bool check_only, std::ostream &out)
     {
         const std::string name = it.word(1), save = it.has("save") ? it.word("save") : name + "_open_water.dat";
@@ -209,6 +231,7 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
             if(check_only) return;                      // no propellers then
             sound->add_permeable(it.word(1), propeller_named(m, it, of), s);
         }
+        else if(k=="slipstream") add_slipstream(m, it, rho, check_only);
         else if(k=="acoustic_broadband")
         {
             if(!sound) it.fail("a line 'acoustics' is needed before it");

@@ -8,7 +8,8 @@ Input and output.
   and the structure: shells and plates (`shell`) and shells on the water (`fluid_sheet`), cross-sections (`section`, tube or properties), beam members (`member`), superelements (`superelement`), point masses (on the body or at a point), soil profiles and pile springs (`soil`, `soil_layer`, `pile`), Morison loads on frame and superelement members (`morison ... member`), strip theory with nonlinear hydrostatics for floaters (`strip_member`), point forces (`force`, ending at `until`), full 6x6 foundation matrices (`linear6 ... K`), static equilibrium (`static`), linear analysis (`modes`), structural modes as generalized coordinates (`modal`) and the generalized modes of the panel solver (`hydro ... mode`, `seakeeping ... mode`), of `fk` and of the slamming of the hull's sections (`hull_slam`), VTP output (`output vtp`)
 * `coral_input_dp.h/.cpp`: the keywords of dynamic positioning (`dp`, `thruster`, `dp_capability`; documented in the header)
 * `coral_input_heli.h/.cpp`: the keywords of a helicopter that lands on a deck (`heli_rotor`, `oleo`, `deck_pilot`; documented in the header)
-* `coral_input_prop.h/.cpp`: the keywords of propellers and their sound (`propeller`, `propeller_open_water`, `acoustics`, `acoustic_permeable`, `acoustic_broadband`, `acoustic_observer`, `acoustic_arc`; documented in the header); `coral_sound.h/.cpp`: the panels of the propellers (`prop/`) and the permeable surfaces around them into the sound kernel (`acoustic/`), with a cavity, given (`propeller ... cavity`) or computed (`cavitation`), as sources and, beside it, as volumes; in turbulence (`propeller ... turbulence`) what the signal has between the tones, as a column of `sound_broadband.dat`; its files `sound_<observer>.dat`, `sound_tones.dat`, `sound_directivity.dat` for observers on arcs and, for each permeable surface on its own, `sound_permeable.dat`; the strips of the blades into the models of broadband sound (turbulence; trailing edges, with the boundary layers of `prop/`; sheet cavitation, empirical), `sound_broadband.dat` and `sound_broadband_density.dat`, with the sum of tones and broadband
+* `coral_input_prop.h/.cpp`: the keywords of propellers and their sound (`propeller`, `propeller_open_water`, `acoustics`, `acoustic_permeable`, `acoustic_broadband`, `acoustic_observer`, `acoustic_arc`, `slipstream`; documented in the header); `coral_sound.h/.cpp`: the panels of the propellers (`prop/`) and the permeable surfaces around them into the sound kernel (`acoustic/`), with a cavity, given (`propeller ... cavity`) or computed (`cavitation`), as sources and, beside it, as volumes; in turbulence (`propeller ... turbulence`) what the signal has between the tones, as a column of `sound_broadband.dat`; its files `sound_<observer>.dat`, `sound_tones.dat`, `sound_directivity.dat` for observers on arcs and, for each permeable surface on its own, `sound_permeable.dat`; the strips of the blades into the models of broadband sound (turbulence; trailing edges, with the boundary layers of `prop/`; sheet cavitation, empirical), `sound_broadband.dat` and `sound_broadband_density.dat`, with the sum of tones and broadband
+* `coral_slipstream.h/.cpp`: a rudder in the slipstream of a propeller, both ways (keyword `slipstream`; method in the header, numbers below)
 * `coral_input_plan.h/.cpp`: the keywords of linear waves at breakwaters and in harbours (`section_waves`, `plan_waves`; documented in the header)
 * `coral_input_farm.h/.cpp`: the keywords of fish farms and other aquaculture structures (nets, ropes, fabric, collars, frame moorings, longlines, ...; documented in the header); `coral_input_expand.cpp`: those that stand for many lines written out in the others (`CORAL <file> expand` prints them); `coral_input_item.h`: one input line
 * `coral_coupling.h/.cpp`: the coupling of a CORAL case with a resolved fluid without REEF3D headers or MPI (`coral_reef3d` is a thin wrapper around it): the mapping of the 6DOF bodies to `fluid_body` and `fluid_member` loads, the fluid frame (`origin`), the kinematics points and samples, the one-way step (CORAL trails the fluid to the time of its last loads), the two-way advance with the predictor and the stage poses; every input from the fluid can go into a binary journal (`record`), and `coupling::replay` runs the same CORAL case, or a changed one with the same fluid points, from the journal alone (`CORAL coral.txt replay <journal>`)
@@ -48,6 +49,51 @@ for many others (`collar`, `mooring_grid`, `longline`, ...) are checked in `expa
 passes its words on, a wrong one is reported for the line `fronds` with the number of the `seaweed` line. The 55 inputs of
 `Regression/cases` read as on hans_dev, `fnpf_3d_coral_line` now with its seven points. `coral_operations_test` had `pos` instead of `cog`
 on two bodies, so a ship and an underwater vehicle had stood in the origin.
+
+## Rudder behind a propeller: `slipstream` (2026-12-30)
+
+    foil R ...
+    propeller P ...
+    slipstream R P thickness 0.2
+
+The rudder (nonlinear lifting line) gets the mean velocities of the propeller (panel method) over a blade passage, the propeller those of the rudder; solved in turn, step by step. Nothing is fitted. The
+method and what is left out: `coral_slipstream.h`; the edge of the stream: `aero/coral_stream_edge.h`.
+
+Compared with the wind tunnel tests of Molland and Turnock (propeller 0.8 m, rudder NACA 0020, chord 0.667 m, span 1 m). The offsets of that propeller are not published in what we have, so its blades are a
+**stand-in** (standard chord of the B-series, simple sections).
+
+| | J 0.94 | J 0.51 | J 0.36 | limit |
+|---|---|---|---|---|
+| slope of the rudder's lift, +-10 deg | +7.5 % | -4.5 % | -9.4 % | 10 % |
+| thrust with the rudder behind it | **+19 %** | +6.7 % | -14.7 % | 15 % |
+| drag of the rudder at 10 deg | - | -12 % | - | 15 % |
+
+**Use it for:** the lift of a rudder up to about 10 deg behind a working propeller, and what changes from one design to another.
+
+**Do not use it for:**
+
+* the change with load: from J 0.94 to J 0.36 the slope grows 2.1 times, measured 2.5 times. All three slopes are inside the limit, but the error goes steadily from + to -;
+* large angles: at J 0.51 the lift is 21 and 11 % too small at 20 deg to the two sides, 23 and 18 % at 30 deg; the largest lift is 19 % too small and comes at a larger angle;
+* the lift at zero angle, from the swirl: 1.5 times the measured one with the shaft near the tip of the rudder; a quarter of it with the propeller 0.25 D to the side;
+* how much a rudder raises the thrust: +3 % computed at J 0.51 (measured +4.5 %), but only +2.5 % at J 0.36 where the experiment has +23 %. Not explained;
+* forces at the blade rate and the sound of the rudder: only the mean force is computed.
+
+**What each part does** (slope at J 0.51 if it is left out):
+
+| left out | slope |
+|---|---|
+| edge of the stream (`no_width`) | +40 % |
+| contraction (`no_contraction`) | +10 % |
+| thickness of the rudder | -3 %, and no rise of the thrust |
+| rudder's effect on the propeller (`one_way`) | -0.6 % |
+
+**The edge of the stream was changed after a first result.** First it was in the method strip by strip, by two-dimensional images: slope 22 % too large at J 0.51. A separate linear solution with the edge in three
+dimensions showed that the strips themselves are 24 % off (U/V 1.7), so they were replaced by that solution. The reason is that calculation, but the comparison with the experiment had been seen.
+
+Numerics (slope, J 0.51): finer blades 48 x 20 -1.5 %, 80 steps a turn +0.1 %, 40 elements -0.9 %, core of the vortices 0.05 R -1.0 %. After four turns the lift still changes by 0.3 % a turn at J 0.36.
+Cost: 23 s for 160 steps on 2 threads, the propeller alone 6 s; 0.57 GB, the propeller alone 0.55 GB. Without the word nothing changes, to the last digit.
+
+Unit test: `coral_slipstream_test` (28 of 28 planted errors found). Validation: `acoustics/validation/07_propeller_rudder` in the working folder of the acoustics (not in this repository).
 
 ## Planned
 

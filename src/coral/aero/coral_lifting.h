@@ -87,6 +87,9 @@ Architect: Hans Bihs
 // along the span spread by the same Gaussian; the mean over the width of the element in it. It leaves the rear of a rotor, the trailing
 // edge of a sail (stalled: the middle of the chord), along the undisturbed flow, moved sideways by the velocities of all
 // horseshoes. A steady wake that follows the loads with the time of its way, taken from the last converged step.
+// Behind a propeller (set_slipstream, from io/coral_slipstream.h): its velocities at the quarter-chord line and at three quarters of the chord come to the
+// undisturbed flow, a force on the thickness to the forces. The stream is not wide: what its edge does to the velocities that the elements of the surface
+// induce on each other (coral_stream_edge.h) comes to them, and where the water runs with Ui at an element and Uj at the vortex, Uj/Ui times as large.
 // The medium is a wind_inflow: CORAL's wind for sails; for foils a current and the orbital velocity of the waves at the
 // elements (CORAL's waves, or the resolved fluid of REEF3D sampled there); later the resolved air of REEF3D.
 
@@ -171,6 +174,16 @@ namespace coral
     // exactly along the span
     Vec3 lifting_leg(const Vec3 &u, const Vec3 &s, bool level, const Vec3 &x);
 
+    // what a propeller ahead does to a surface (global axes)
+    struct slipstream_effect
+    {
+        std::vector<Vec3> p, q;                              // per element: velocity added at the quarter-chord line and at three quarters of the chord
+        std::vector<double> speed;                           // of the water along the stream over that outside, with which the edge is computed
+        std::vector<Vec3> F;                                 // force on the thickness
+        std::vector<Vec3> edge_p, edge_q;                    // n x n: velocity at element i from the edge for the vortex j of strength 1; empty: no edge
+        bool empty() const {return p.empty();}
+    };
+
     class lifting_system : public load
     {
     public:
@@ -219,17 +232,23 @@ namespace coral
             std::vector<char> has_cm;
             struct vortex {Vec3 a, b, ua, ub; double rc, rb, wa, wb;};
             std::vector<vortex> v;
+            std::vector<double> plane;                       // height of the plane of each surface
             int iterations = 0;
             double residual = 0.0;                           // largest |residual| / largest |Gamma|
             bool converged = true;
         };
         void solve(const model&, double t, result&, bool wakes=false) const;
 
+        // of surface i, held until it is given again (also over initialize; not in the saved state)
+        void set_slipstream(int i, const slipstream_effect &e) {sf_[i].jet = e;}
+        double mirror() const {return plane_==image_plane::none ? 0.0 : plane_==image_plane::wall ? 1.0 : -1.0;}     // sign of the images in the plane
+
         double control(int i) const {return u_[i];}
         void set_control(int i, double u) {u_[i] = u;}
         const lifting_surface &surface(int i) const {return sf_[i].d;}
         // elements for the output (coral_shape.h): the quarter-chord nodes, chord direction (leading edge) and chord
-        struct planform {std::vector<Vec3> node, chord; std::vector<double> c; int body; bool rotor;};
+        // node: ends of the elements, mid: their control points, on the quarter-chord line
+        struct planform {std::vector<Vec3> node, chord, mid, mid_chord; std::vector<double> c, mid_c; int body; bool rotor;};
         planform shape(const model&, int i) const;
         // the sails with a shape: the grid of the cloth at the angle u, and the pressure over it from the last converged step
         // on (friction false: the vortex lattice alone, without the sections)
@@ -262,6 +281,7 @@ namespace coral
             std::shared_ptr<flexible_sail> flex;
             std::vector<Vec3> vel, vq;
             sail_sections last;                  // the rows of the last update
+            slipstream_effect jet;               // behind a propeller
         };
         void build(const model&, surf&) const;                       // everything that follows from d
         void follow(const model&);                                   // the shapes of the sails of cloth
