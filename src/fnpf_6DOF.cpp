@@ -1632,6 +1632,66 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     for(int nb=0; nb<nbody; ++nb)
     fb_obj[nb]->face_data_fnpf(p,c,pgc,-1,c->FBF,c->FBu,c->FBv,c->FBw,geo_full ? -1 : band_geo,G.box(nb));
     exchange_face(G,pgc);
+    
+    waterline_speed(G,pgc);
+}
+
+// The speed at which the hull moves its waterline over still water, per column: a hull whose surface has the normal n
+// and the velocity V cuts a level surface along a line that moves over it with
+//     C = |V.n| / |(n_x,n_y)|,
+// V/tan(b) for a wedge with the deadrise angle b that falls with V, the speed of the hull itself for an upright side. The
+// area and the flux of the hull are the sums over the cut cells of the column within two cells of the surface (the closed
+// parts of opposite faces, FBx, FBy, FBz, differ by the projected area of the hull in the cell). The slope is
+// taken as at least 0.1: a flat bottom has no such line. Read by fnpf_breaking::hull_jet
+void fnpf_6DOF::waterline_speed(fnpf_6DOF_grid &G, ghostcell *pgc)
+{
+    lexer *p = G.p;
+    fdm_fnpf *c = G.c;
+    const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
+    const bool d3 = p->j_dir==1;
+    
+    if(!c->hullq)
+    {
+    c->hullq = std::make_unique<slice4>(p);
+    c->hulls = std::make_unique<slice4>(p);
+    }
+    
+    SLICELOOP4
+    {
+        const double dx = p->DXN[IP], dy = d3 ? p->DYN[JP] : 1.0;
+        const double reach = 2.0*(d3 ? MAX(dx,dy) : dx);
+        double Sx=0.0, Sy=0.0, Sz=0.0, F=0.0;
+        
+        k = p->knoz;
+        const double ztop = p->ZSN[FIJK];
+        
+        for(k=p->knoz-1; k>0 && ztop-p->ZSN[FIJK]<=reach; --k)
+        {
+            const int q = FIJK;
+            
+            if(c->FBF[q]>-0.5)
+            continue;
+            
+            const double dz = 0.5*(p->ZSN[q+1]-p->ZSN[q-1]);
+            const double ax = (c->FBx[q]-c->FBx[q-sI])*dy*dz;
+            const double ay = d3 ? (c->FBy[q]-c->FBy[q-sJ])*dx*dz : 0.0;
+            const double az = (c->FBz[q]-c->FBz[q-1])*dx*dy;
+            
+            Sx += ax;
+            Sy += ay;
+            Sz += az;
+            F += ax*c->FBu[q] + ay*c->FBv[q] + az*c->FBw[q];
+        }
+        
+        (*c->hullq)(i,j) = fabs(F);
+        (*c->hulls)(i,j) = MAX(sqrt(Sx*Sx+Sy*Sy),0.1*sqrt(Sx*Sx+Sy*Sy+Sz*Sz));
+    }
+    
+    if(G.l0)
+    {
+    pgc->gcsl_start4(p,*c->hullq,1);
+    pgc->gcsl_start4(p,*c->hulls,1);
+    }
 }
 
 // The faces to body nodes count as closed (fnpf_body_bc): a node next to the hull whose other faces are open to less

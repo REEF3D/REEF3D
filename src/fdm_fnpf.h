@@ -36,6 +36,7 @@ Author: Hans Bihs
 #include"matrix_diag.h"
 #include"matrix2D.h"
 #include<functional>
+#include<memory>
 #include<vector>
 
 class lexer;
@@ -93,6 +94,9 @@ public:
     // the part of the face between a node and the next one in x, y and sigma that the hull closes (0 .. 1),
     // sixdof_obj_fnpf::face_cuts_fnpf
     double *FBx=nullptr,*FBy=nullptr,*FBz=nullptr;
+    // the hull next to the surface, per column: its flux |V.S| and the area |(S_x,S_y)| seen from the side; the ratio is
+    // the speed of its waterline over still water (fnpf_6DOF::waterline_speed), read by fnpf_breaking::hull_jet
+    std::unique_ptr<slice4> hullq, hulls;
 
     matrix2D N;
 	matrix_diag M;    
