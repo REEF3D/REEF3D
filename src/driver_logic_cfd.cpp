@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"driver.h"
 #include"cfd_amr.h"
 #include"lexer.h"
+#include"turb_single.h"
 #include"ghostcell.h"
 #include"freesurface_header.h"
 #include"turbulence_header.h"
@@ -111,6 +112,19 @@ void driver::logic_cfd()
 
         if(p->mpirank==0 && p->T41==1)
         cout<<"turbulence: stabilization for waves (Larsen & Fuhrman 2018), T 41 1"<<(given ? "" : ", the default with waves; T 41 0 switches it off")<<endl;
+
+        // T 45: buoyancy. With waves of two phases the shear between water and air at the free surface makes turbulence that takes the
+        // height from the waves, also with T 41 1; the stable stratification there takes it away. The air of the single phase
+        // (F 41 1, 2, F 81 1) has no part in the models
+        removed_option(p,pgc,rans && (p->T45<-1 || p->T45>2),"T 45: 1 the buoyancy term of k-epsilon and k-omega, 2 its sink only, 0 off.");
+
+        const bool given45 = (p->T45!=-1);
+
+        if(!given45 || !rans)
+        p->T45 = (rans && p->B90>0 && !turb_single(p)) ? 2 : 0;
+
+        if(p->mpirank==0 && p->T45>0)
+        cout<<"turbulence: buoyancy term"<<(p->T45==2 ? ", sink only (free surface)" : "")<<", T 45 "<<p->T45<<(given45 ? "" : ", the default with waves; T 45 0 switches it off")<<endl;
     }
 
 

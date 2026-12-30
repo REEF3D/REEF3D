@@ -86,7 +86,7 @@ private:
 
     // k and omega, the field the sweeps go through, nu_t0, nu_t with the zone factor
     long oA[2]={}, oX=0, oE0=0, oE=0;
-    long oU=0, oV=0, oW=0, oVI=0, oPH=0, oWD=0, oRW=0, oOUT=0, oRS=0, oFC=0, oDP=0;
+    long oU=0, oV=0, oW=0, oVI=0, oPH=0, oWD=0, oRO=0, oRW=0, oOUT=0, oRS=0, oFC=0, oDP=0;
     long oDN[3]={}, oDX[3]={}, oQ[3]={}, oC[3]={}, oI[3]={};
 
     // the bytes of the cells, the ghost cells (k, omega, nu_t, the inflow), the copies into the solids, the walls (those of

@@ -210,9 +210,11 @@ void komega_func_PLIC::kinsource(lexer *p, fdm* a, vrans* pvrans)
     
     count=0;
     
-    // buoyancy (T 45 1), G_b = -pk_b: a sink (stable stratification) is taken implicitly as (-G_b/k) k, so it
+    // buoyancy (T 45 1, 2), G_b = -pk_b: a sink (stable stratification) is taken implicitly as (-G_b/k) k, so it
     // cannot drive k negative (Patankar); a source goes to the right-hand side
-    if(p->T45==1)
+    // T 45 2: the sink only. In a breaking wave, water above air, N^2 = g/ro d(ro)/dz of the thin interface reaches 1e5 1/s^2, and the
+    // source made k up to 11 m2/s2 (spilling breaker, 12.5 mm). There the flow resolves the overturning itself
+    if(p->T45>0)
     LOOP
     {
         const double gb = -pk_b(p,a,a->eddyv);
@@ -220,7 +222,7 @@ void komega_func_PLIC::kinsource(lexer *p, fdm* a, vrans* pvrans)
         if(gb<0.0)
         a->M.p[count] += -gb/MAX(kin(i,j,k),1.0e-10);
         
-        if(gb>0.0)
+        if(gb>0.0 && p->T45==1)
         a->rhsvec.V[count] += gb;
         
 	++count;

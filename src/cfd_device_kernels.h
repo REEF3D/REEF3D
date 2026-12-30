@@ -148,7 +148,7 @@ Architect: Hans Bihs
 //    cfk_kwall    one cell of the list of the walls (four bytes per cell at bM, three numbers from aX0): the wall
 //                 law of k added to its row, or the row of omega replaced by the value at the wall
 //    cfk_kjac     one Jacobi sweep of the rows, aXI to aYO; aOUT: the square of the change over that of the value
-//    cfk_kdamp    one cell: the lower bound of omega at the free surface (T 36)
+//    cfk_kdamp    one cell: the lower bound of omega at the free surface (T 36); first 9: k not below 0 (T 45)
 //    cfk_kedv     one cell: the eddy viscosity (T 34) into aED, and with the factor of its column into aYO
 //    cfk_kcopy    one pair of a list (eight bytes at bM): the value of one cell of the field aU into another
 //
@@ -1732,6 +1732,22 @@ CFK_INL void cfk_krow(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     r = r + s;
     }
 
+    // T 45, k: the buoyancy term (strain::pk_b), a sink implicit, a source on the right-hand side (not with T 45 2);
+    // aPGR the density, q4, gacc, q3 the gravity of the directions over 0.85, bk the lower limit of k
+    if(P.pgr>0)
+    {
+    const device sfr *ro = F + P.aPGR + q;
+    const sfr gb = -(F[P.aPG + q]/ro[0])*(P.q4*(ro[P.si] - ro[-P.si])/(Dx[0] + Dx[-1])
+                                        + P.gacc*(ro[P.sj] - ro[-P.sj])/(Dy[0] + Dy[-1])
+                                        + P.q3*(ro[1] - ro[-1])/(Dz[0] + Dz[-1]));
+
+    if(gb<0)
+    p = p - gb/cfk_max(f[0],P.bk);
+
+    if(gb>0 && P.pgr==1)
+    r = r + gb;
+    }
+
     if((A[0]/4)%2==1)
     {
     r = r - c[0]*f[-P.si];
@@ -1814,6 +1830,13 @@ CFK_INL void cfk_kdamp(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 
     if(B[P.bM + q]<128)
     return;
+
+    // T 45: k not below 0
+    if(P.first==9)
+    {
+    F[P.aF + q] = cfk_max(F[P.aF + q],0);
+    return;
+    }
 
     const sfr dz = F[P.aN2 + k+P.mg];
     const sfr e = P.q0*(F[P.aN0 + i+P.mg] + F[P.aN1 + j+P.mg] + dz);

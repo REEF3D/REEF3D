@@ -1602,7 +1602,7 @@ void control::ini_default()
     T41=-1;             // int CFD k-omega, k-epsilon (T 10 1, 2, 21, 22): 1 stabilization of Larsen & Fuhrman (2018) for waves, the eddy viscosity does not grow in the flow under waves that do not break; 0 off; not given (-1): 1 with waves (B 90 > 0), 0 without (driver_logic_cfd.cpp)
     T42=0.05;           // double lambda2 factor (Larsen & Fuhrman stabilization)
     T44=1.0;            // double komega_func wall BC velocity factor for DF
-    T45=0;              // int buoyancy term
+    T45=-1;             // int CFD k-omega, k-epsilon: buoyancy term in the equation of k. 1 sink in stable and source in unstable stratification, 2 the sink only (no turbulence from the shear between water and air at the free surface), 0 off; not given (-1): 2 with waves (B 90 > 0) and two phases (level set, VOF), else 0 (driver_logic_cfd.cpp)
     T46_I=0.0;          // double inflow turbulence intensity I (k = 1.5 (I U)^2); 0: open-channel profile
     T46_L=0.0;          // double inflow turbulence length scale L [m] (omega = sqrt(k)/(cmu^0.25 L))
 

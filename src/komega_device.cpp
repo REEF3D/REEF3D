@@ -84,8 +84,8 @@ bool komega_device::use(lexer *p)
     why = "the URANS form T 10 22 is";
     else if(p->T12!=5 && p->T12!=55)
     why = "a convection of k and omega other than T 12 5 is";
-    else if(p->T39!=0 || p->T45!=0)
-    why = "the options T 39 and T 45 are";
+    else if(p->T39!=0)
+    why = "the option T 39 is";
     else if(p->D20!=2)
     why = "a diffusion other than D 20 2 is";
     else if(p->F41>0 || p->F81>0 || p->F80>0)
@@ -146,6 +146,7 @@ void komega_device::build(lexer *p, fdm *a, komega_IM1 *m)
     oPH = add(ncell);
     if(p->T36==2)
     oWD = add(ncell);
+    oRO = p->T45>0 ? add(ncell) : 0;
 
     oRW = add(8*ncell);
     oOUT = add(ncell);
@@ -683,6 +684,8 @@ bool komega_device::start(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
     dev->put(oV,a->v.V,ncell);
     dev->put(oW,a->w.V,ncell);
     dev->put(oVI,a->visc.V,ncell);
+    if(p->T45>0)
+    dev->put(oRO,a->ro.V,ncell);
 
     if(p->T36>0)
     dev->put(oPH,a->phi.V,ncell);
@@ -740,7 +743,14 @@ bool komega_device::start(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
         H.q0=1.0/(eq==0 ? m->kw_sigma_k : m->kw_sigma_w);
         H.q1=(eq==0) ? p->cmu : m->kw_beta;
         H.q2=(eq==0) ? 1.0 : m->kw_alpha;
+
+        // the buoyancy term in the equation of k (T 45)
+        H.pgr=(eq==0 && p->T45>0) ? p->T45 : 0;
+        H.aPGR=int(oRO);
+        H.q4=p->W20/0.85; H.gacc=p->W21/0.85; H.q3=p->W22/0.85;
+        H.bk=1.0e-10;
         dev->launch(CFK_krow,H);
+        H.pgr=0;
 
         if(nW>0)
         {
@@ -753,6 +763,15 @@ bool komega_device::start(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
 
         if(!sweeps(p,H,eq,small[eq],oA[eq]))
         return false;
+
+        if(eq==0 && p->T45>0)
+        {
+        cfd_host_par D;
+        par(p,D);
+        D.first=9;
+        D.aF=int(oA[0]);
+        dev->launch(CFK_kdamp,D);
+        }
 
         if(eq==1 && p->T36>0)
         {
