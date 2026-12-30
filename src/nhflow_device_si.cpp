@@ -1309,7 +1309,7 @@ void nhflow_device::si_asm_rhs(lexer *p)
 }
 
 // the face discharges of t^{n+1}, the transport of the step (the estimate) or of the step (the second pass: si_end_faces)
-void nhflow_device::si_faces(lexer *p)
+void nhflow_device::si_faces(lexer *p, bool last)
 {
     nhf_host_par H = si_par(p);
     H.si |= 1;
@@ -1342,6 +1342,7 @@ void nhflow_device::si_faces(lexer *p)
     k[6]=offF[NA_SGX0]; k[7]=offF[NA_SGY0]; k[8]=offF[NA_SQAX]; k[9]=offF[NA_SQAY]; k[10]=offF[NA_SRX]; k[11]=offF[NA_SRY];
     k[12]=offF[NA_SQX]; k[13]=offF[NA_SQY]; k[14]=offF[NA_SQXS]; k[15]=offF[NA_SQYS]; k[16]=offF[NA_SETI]; k[17]=offF[NA_DZN];
     k[18]=offF[NA_SE0];
+    K.form = last ? 1 : 0;
     if(cnh && sipass>0)
     K.si |= 128;
     run(NHK_sfupbc,K);

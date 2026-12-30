@@ -1058,8 +1058,8 @@ NHF_INL void nhk_sfupbc(const nhf_par P, int e, device sfr *F, device nhf_u8 *B,
     if(type==3 || type==4)
     {
     const sfr qv = s*(fd[2] - fd[3]*eI[qi]);
-    // (the coupled system: inflow or outflow as at eta^n, a[18], so that it is linear)
-    const bool inw = (P.si&128)!=0 ? fd[2] - fd[3]*F[P.a[18]+qi]>0.0f : s*qv>0.0f;
+    // (the coupled system: inflow or outflow as at eta^n, a[18], so that it is linear; after the solve, P.form 1, from this q)
+    const bool inw = (P.si&128)!=0 && P.form==0 ? fd[2] - fd[3]*F[P.a[18]+qi]>0.0f : s*qv>0.0f;
 
         for(int k=0; k<K; ++k)
         {

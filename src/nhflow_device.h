@@ -670,7 +670,7 @@ public:
     void si_assemble(lexer*);
     void si_asm_faces(lexer*);              // si_assemble in two: the faces ...
     void si_asm_rhs(lexer*);                // ... the right-hand side (the refined patches between them)
-    void si_faces(lexer*);
+    void si_faces(lexer*,bool last=false);  // last: after the coupled solve (inflow or outflow of the open faces from q^{n+1})
     void si_end(lexer*);
     void si_reduce(lexer*);
     int si_stages() const {return srk;}

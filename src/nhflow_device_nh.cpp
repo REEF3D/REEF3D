@@ -822,7 +822,7 @@ void nhflow_device::nh_solve(lexer *p)
 
     // the solution: the face discharges and the transport of the step
     nh_faces(H);
-    si_faces(p);
+    si_faces(p,true);
 
     siters_nh += its;
     ++csolves;
