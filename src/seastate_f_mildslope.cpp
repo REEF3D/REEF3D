@@ -70,6 +70,7 @@ Diffraction by SEASTATE itself (A 718 4)
     shore          reflects by its slope under water, the frequency and Hs
                    in front of it (seastate_mildslope): a flat one
                    absorbs, a quay or a breakwater reflects
+    speed          of the waves by their height (Kirby and Dalrymple 1986)
     losses         breaking (A 740 1, Battjes and Janssen with A 741) of the
                    whole sea and friction at the bed (A 742 1, A 743) in the
                    solutions themselves. The sea comes from the solutions:

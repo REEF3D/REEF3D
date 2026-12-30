@@ -1,0 +1,26 @@
+{
+ "base": "nhflow_3d_membrane_sharp_collar",
+ "np": 2,
+ "steps": 60,
+ "ctrl_set": {
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "description": "nhflow_3d_membrane_sharp_collar with a checkpoint every 10 steps: the uninterrupted run of nhflow_3d_membrane_sharp_collar_restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "membrane",
+  "flexible",
+  "waves",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "coral_membranes::ckpt_state",
+  "coral_iqn_ils::save_state",
+  "coral_fabric_step::save_state",
+  "nhflow_thinbody::ckpt_fields"
+ ],
+ "architect": "Hans Bihs"
+}

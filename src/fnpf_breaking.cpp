@@ -107,10 +107,11 @@ fnpf_breaking::~fnpf_breaking()
 //     w_1 = max( sqrt(2 g 4 dx), 2 |w| three cells away ),
 // a jet that rises by four cells above the surface around it, or a run-up that the grid resolves, and to
 //     w_2 = 2.8 C
-// where that is more than the first term: the jet of a hull that enters the water. C is the speed of its waterline over
-// still water (fnpf_6DOF::waterline_speed). The root of the spray runs 1.4 times faster than that (similarity solution of
-// a wedge of 30 deg, Zhao & Faltinsen 1993), and the water leaves the root with twice its speed. w_1 alone took half of the
-// load of such a slam. The water three cells away does not count then: the jet would feed itself through it
+// around the vertical velocity of the water ahead where that is more than the first term of w_1: the jet of a hull that
+// enters the water, or of a wave that rises against it. C is the speed of its waterline over the water ahead
+// (fnpf_6DOF::waterline_speed). The root of the spray runs 1.4 times faster than that (similarity solution of a wedge of
+// 30 deg, Zhao & Faltinsen 1993), and the water leaves the root with twice its speed. w_1 alone took half of the load of
+// such a slam. The water three cells away does not count then: the jet would feed itself through it
 void fnpf_breaking::hull_jet(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 {
     if(p->X10<=0 || c->FBF==nullptr)
@@ -147,19 +148,22 @@ void fnpf_breaking::hull_jet(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         continue;
         
         // the hull within two columns (it may cut the next one above the last whole cell)
-        double q=0.0, s=0.0;
+        double q=0.0, s=0.0, u=0.0;
         if(c->hullq)
         for(int m=-2; m<=2; ++m)
         for(int n=-2*nj; n<=2*nj; ++n)
         {
             q += (*c->hullq)(i+m,j+n);
             s += (*c->hulls)(i+m,j+n);
+            u += (*c->hullw)(i+m,j+n);
         }
         
         if(2.8*q>wmax*s)
-        wmax = 2.8*q/s;
+        {
+        c->Fz(i,j) = MAX(MIN(w(i,j),(u+2.8*q)/s),(u-2.8*q)/s);
+        continue;
+        }
         
-        else
         for(int m=-3; m<=3; ++m)
         for(int n=-3*nj; n<=3*nj; ++n)
         if((abs(m)==3 || abs(n)==3) && p->flagslice4[(i+m-p->imin)*p->jmax + (j+n-p->jmin)]>0 && !hull(i+m,j+n))

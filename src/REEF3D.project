@@ -654,6 +654,7 @@
           <File Name="nhflow_turbulence.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Convect">
+          <File Name="nhflow_solid_columns.h"/>
           <File Name="nhflow_solid_flux.h"/>
           <File Name="nhflow_flux_face.h"/>
           <VirtualDirectory Name="Scalar">
@@ -976,6 +977,7 @@
           <File Name="coral/structure/coral_shell_mesh.h"/>
           <File Name="coral/structure/coral_hawser.h"/>
           <File Name="coral/structure/coral_fender.h"/>
+          <File Name="coral/structure/coral_fabric_step.h"/>
           <File Name="coral/structure/coral_superelement.h"/>
           <File Name="coral/structure/coral_blade_table.h"/>
           <File Name="coral/structure/coral_drivetrain.h"/>
@@ -1113,6 +1115,8 @@
           <File Name="coral/soil/README.md"/>
           <File Name="coral/soil/coral_soil.h"/>
           <File Name="coral/solid/coral_fem_solid.h"/>
+          <File Name="coral/solid/coral_solid_mesh.h"/>
+          <File Name="coral/solid/coral_solid_part.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Ice">
           <File Name="coral/ice/README.md"/>
@@ -2485,6 +2489,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Forcing">
           <File Name="nhflow_forcing_reforce.cpp"/>
+          <File Name="nhflow_forcing_open.cpp"/>
           <File Name="nhflow_forcing_projection.cpp"/>
           <File Name="nhflow_forcing_ini.cpp"/>
           <VirtualDirectory Name="DLM">
@@ -2909,6 +2914,7 @@
           <File Name="coral/structure/coral_shell_mesh.cpp"/>
           <File Name="coral/structure/coral_hawser.cpp"/>
           <File Name="coral/structure/coral_fender.cpp"/>
+          <File Name="coral/structure/coral_fabric_step.cpp"/>
           <File Name="coral/structure/coral_superelement.cpp"/>
           <File Name="coral/structure/coral_blade_table.cpp"/>
           <File Name="coral/structure/coral_drivetrain.cpp"/>
@@ -3056,6 +3062,8 @@
           <File Name="coral/solid/coral_fem_solid_print.cpp"/>
           <File Name="coral/solid/coral_fem_solid_read.cpp"/>
           <File Name="coral/solid/coral_fem_solid_tools.cpp"/>
+          <File Name="coral/solid/coral_solid_mesh.cpp"/>
+          <File Name="coral/solid/coral_solid_part.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Ice"/>
         <VirtualDirectory Name="IO">
@@ -3081,6 +3089,7 @@
           <File Name="coral/reef3d/coral_fluid_sampler.cpp"/>
           <File Name="coral/reef3d/coral_iqn_ils.cpp"/>
           <File Name="coral/reef3d/coral_membrane.cpp"/>
+          <File Name="coral/reef3d/coral_membrane_ckpt.cpp"/>
           <File Name="coral/reef3d/coral_membrane_collar.cpp"/>
           <File Name="coral/reef3d/coral_membrane_coupling.cpp"/>
           <File Name="coral/reef3d/coral_membrane_print.cpp"/>

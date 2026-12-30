@@ -48,6 +48,8 @@ Architect: Hans Bihs
 //    nhk_stx     the layer transport of the step, theta Q^{n+1} + (1 - theta) Q^n
 //    nhk_seta    eta_update: WL^{n+1} from the divergence of the layer transport, eta, deta/dt
 //    nhk_scell   cell_update: the cell momenta (gravity term from the open faces, column operator)
+//    nhk_srz     rz_targets: the rates and targets of the relaxation zones (A 505 1); relax: the zones after the solve (A 505 0)
+//    nhk_srzf    relax: the layer face discharges follow the cells
 //    nhk_tlf     nh_begin: the face depths at t^{n+1/2} (the second-order time levels of one Cartesian grid, tl2)
 //    nhk_tlo     nh_begin: omega at t^{n+1/2}
 //    nhk_tlc     ho_begin: the cells of the fourth-order stencils
@@ -1058,8 +1060,8 @@ NHF_INL void nhk_sfupbc(const nhf_par P, int e, device sfr *F, device nhf_u8 *B,
     if(type==3 || type==4)
     {
     const sfr qv = s*(fd[2] - fd[3]*eI[qi]);
-    // (the coupled system: inflow or outflow as at eta^n, a[18], so that it is linear)
-    const bool inw = (P.si&128)!=0 ? fd[2] - fd[3]*F[P.a[18]+qi]>0.0f : s*qv>0.0f;
+    // (the coupled system: inflow or outflow as at eta^n, a[18], so that it is linear; after the solve, P.form 1, from this q)
+    const bool inw = (P.si&128)!=0 && P.form==0 ? fd[2] - fd[3]*F[P.a[18]+qi]>0.0f : s*qv>0.0f;
 
         for(int k=0; k<K; ++k)
         {
@@ -1802,7 +1804,8 @@ NHF_INL void nhk_spend(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 //  one face (SLICELOOP1 / SLICELOOP2): i 0..knox-1, j 0..knoy-1; P.form 1 the x-faces, 2 the y-faces
 //  a: [0] H, [1] gm, [2] eta, [3] WL0, [4] UHD, [5] VHD, [6] omegaF, [7] VISC, [8] EV, [9] QA, [10] R, [11] al, [12] g0
 //  (the face gradient of eta^n), [13] c0 (its non-orthogonal part), [14] qE, [15] k (dissipation), [16] a (the coefficient),
-//  [17] q^n, [18] Q^n, [19] DZN, [20] DZP, [21] the geometry; b: [22] flagslice1 / 2 > 0, [23] flagslice4 > 0, [24] wet
+//  [17] q^n, [18] Q^n, [19] DZN, [20] DZP, [21] the geometry; b: [22] flagslice1 / 2 > 0, [23] flagslice4 > 0, [24] wet;
+//  P.si 256 (A 505 1): [31] the rates of the relaxation zones, [32], [33] their targets UH, VH
 NHF_INL void nhk_sasm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -1930,6 +1933,21 @@ NHF_INL void nhk_sasm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     for(int k=0; k<K; ++k)
     b[k] -= P.dt*H*F[P.a[25]+c+k];
 
+    // the damping of the relaxation zones (A 505 1): sigma dt on the diagonal, sigma dt Q_T on the right-hand side
+    if((P.si&256)!=0)
+    {
+    const sfr sf = 0.5f*(F[P.a[31]+4*q+(xf ? 0 : 1)] + F[P.a[31]+4*(q+st)+(xf ? 0 : 1)]);
+    const device sfr *TU = F + P.a[32];
+    const device sfr *TV = F + P.a[33];
+
+        if(sf>0.0f)
+        for(int k=0; k<K; ++k)
+        {
+        cd[k] += sf;
+        b[k] += sf*0.5f*((TU[c+k] + TU[c+k+sc])*nx + (TV[c+k] + TV[c+k+sc])*ny);
+        }
+    }
+
     const sfr dtg = P.dt*F[P.a[1]+q];
     nhf_ssolve(K,cu,cl,cd,dtg,b,r,cp);
 
@@ -2024,6 +2042,14 @@ NHF_INL void nhk_srhsw(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     else
     F[P.a[0]+q] = F[P.a[1]+q] - d;
 
+    // the damping of the level in the relaxation zones (A 505 1; [13] the rates and targets, [14] bdiag)
+    if((P.si&256)!=0)
+    {
+    const sfr sl = F[P.a[13]+4*q+2];
+    F[P.a[14]+q] += sl;
+    F[P.a[0]+q] += sl*F[P.a[13]+4*q+3];
+    }
+
     // the start of the solve: eta^n; the second pass (ti[11] 1) the level of the estimate, already there
     if(P.ti[11]==0)
     F[P.a[6]+q] = F[P.a[7]+q];
@@ -2041,7 +2067,7 @@ NHF_INL sfr nhf_sde(const nhf_par P, const device sfr *F, const device sfr *eI, 
 //  ------------------------------------------------------------------------------------------------------ face_update
 //  one face as nhk_sasm (P.form 1 x, 2 y): Q_k = QA_k - dt g H (theta G^{n+1} + (1-theta) G^n) R_k - K G^{n+1}, q
 //  a: [0] H, [1] etaI, [2] c0, [3] g0, [4] QA, [5] R, [6] k, [7] Q, [8] q, [9] DZN, [10] the geometry; b: [11] flagslice1 / 2;
-//  a: [12] the discharges of phi (-1 none), [13] eta^n, [14] the change of eta
+//  a: [12] the discharges of phi (-1 none), [13] eta^n, [14] the change of eta, [15] the rates of the relaxation zones (P.si 256)
 NHF_INL void nhk_sfup(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -2070,10 +2096,12 @@ NHF_INL void nhk_sfup(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const sfr G1 = nhf_sde(P,F,eI,P.a[13],P.a[14],q,q+st)/nhf_sg(F,P.a[10],q,xf ? 0 : 1) + F[P.a[2]+q];
     const sfr G = P.dt*P.g*H*(P.th*G1 + (1.0f-P.th)*F[P.a[3]+q]);
     const sfr kk = F[P.a[6]+q];
+    const int rs = P.a[15] + (xf ? 0 : 1);
+    const sfr fz = (P.si&256)!=0 ? 1.0f/(1.0f + 0.5f*(F[rs+4*q] + F[rs+4*(q+st)])) : 1.0f;
 
         for(int k=0; k<K; ++k)
         {
-        const sfr Q = F[P.a[4]+c+k] - G*F[P.a[5]+c+k] - kk*G1 + (P.a[12]>=0 ? F[P.a[12]+c+k] : 0.0f);
+        const sfr Q = F[P.a[4]+c+k] - G*F[P.a[5]+c+k] - kk*G1 + (P.a[12]>=0 ? fz*F[P.a[12]+c+k] : 0.0f);
         F[P.a[7]+c+k] = Q;
         s += dzn[k+P.mg]*Q;
         }
@@ -2089,7 +2117,8 @@ NHF_INL void nhk_sfup(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 //  ------------------------------------------------------------------------------------------------------- eta_update
 //  SLICELOOP4: a: [0] Tx, [1] Ty, [2] WL0, [3] WL, [4] eta, [5] detadt, [6] depth, [7] DZN, [8] DXN, [9] DYN, [10] the
 //  geometry; b: [11] flagslice4 > 0; [12] eta^n (ti[10] 1, single precision: eta from eta^n where WL0 = eta^n + depth, so
-//  that a deep column keeps the digits of eta: WL = 650 m holds it to 6e-5 m in float)
+//  that a deep column keeps the digits of eta: WL = 650 m holds it to 6e-5 m in float); P.si 256 (A 505 1): [13] the rates and
+//  targets of the relaxation zones, [14] etaI, [15] the change of eta of the coupled system, [16] deta/dt without the damping
 NHF_INL void nhk_seta(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -2108,7 +2137,18 @@ NHF_INL void nhk_seta(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     s += F[P.a[7]+k+P.mg]*nhf_sdiv(P,F,P.a[10],F+P.a[0],F+P.a[1],c+k,q,dxn,dyn);
 
     const sfr wl0 = F[P.a[2]+q];
-    const sfr w = wl0 - P.dt*s;
+
+    // the damping of the level in the relaxation zones, as in the rows of the solve
+    sfr dv = 0.0f;
+
+    if((P.si&256)!=0)
+    {
+    const device sfr *S = F + P.a[13] + 4*q;
+    const sfr e1 = (P.si&128)!=0 ? F[P.a[12]+q] + F[P.a[15]+q] : F[P.a[14]+q];
+    dv = S[2]*(S[3] - e1);
+    }
+
+    const sfr w = wl0 - P.dt*s + dv;
     const sfr wl = nhf_max(w,0.0f);
 
     const sfr dep = F[P.a[6]+q];
@@ -2118,18 +2158,22 @@ NHF_INL void nhk_seta(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     {
     const sfr e0 = F[P.a[12]+q];
     if(nhf_abs(e0 + dep - wl0) <= P.r[54]*(wl0 + 1.0f))
-    eta = e0 - P.dt*s;
+    eta = e0 - P.dt*s + dv;
     }
 
     F[P.a[3]+q] = wl;
     F[P.a[4]+q] = eta;
     F[P.a[5]+q] = (wl - wl0)/P.dt;
+
+    if((P.si&256)!=0)
+    F[P.a[16]+q] = (wl - wl0)/P.dt - dv/P.dt;
 }
 
 //  ------------------------------------------------------------------------------------------------------ cell_update
 //  SLICELOOP4: a: [0] Hx, [1] Hy, [2] etaI, [3] depth, [4] gx0, [5] gy0, [6] cx0, [7] cy0, [8] WL0, [9] gmc, [10] UHD,
 //  [11] VHD, [12] UHp (WH of the predictor in [12] + 2 N), [13] UH, [14] VH, [15] WH, [16] omegaF, [17] VISC, [18] EV,
-//  [19] DXP, [20] DYP, [21] DZN, [22] DZP, [23] the geometry, [24] WHp; b: [25] flagslice4 > 0, [26] wet
+//  [19] DXP, [20] DYP, [21] DZN, [22] DZP, [23] the geometry, [24] WHp; b: [25] flagslice4 > 0, [26] wet; P.si 256: [44] the
+//  rates of the relaxation zones, [45], [46] their targets UH, VH
 NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -2384,6 +2428,13 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     nhf_snu(P,F+P.a[17],F+P.a[18],c,c,nu);
     nhf_scoef(P,F+P.a[16],f1,f1,hc,nu,F+P.a[21],F+P.a[22],cu,cl,cd,va);
 
+    // the damping of the relaxation zones (A 505 1), of u and v with the rate of u
+    const sfr su = (P.si&256)!=0 ? F[P.a[44]+4*q] : 0.0f;
+
+    if(su>0.0f)
+    for(int k=0; k<K; ++k)
+    cd[k] += su;
+
     for(int k=0; k<K; ++k)
     b[k] = 1.0f;
 
@@ -2392,6 +2443,10 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     // the baroclinic pressure gradient of the cell (A 620; a[27] Bx, a[28] By, -1 none)
     for(int k=0; k<K; ++k)
     b[k] = F[P.a[10]+c+k] - (P.a[27]>=0 ? dt*h0*F[P.a[27]+c+k] : 0.0f) + (nhc ? px[k] : 0.0f);
+
+    if(su>0.0f)
+    for(int k=0; k<K; ++k)
+    b[k] += su*F[P.a[45]+c+k];
 
     // (UH, VH, WH hold the state of t^n until they are written below)
     if((P.si&16)!=0)
@@ -2416,6 +2471,10 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     {
     for(int k=0; k<K; ++k)
     b[k] = F[P.a[11]+c+k] - (P.a[28]>=0 ? dt*h0*F[P.a[28]+c+k] : 0.0f) + (nhc ? py[k] : 0.0f);
+
+    if(su>0.0f)
+    for(int k=0; k<K; ++k)
+    b[k] += su*F[P.a[46]+c+k];
 
     if((P.si&16)!=0)
     {
@@ -2471,6 +2530,163 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     }
 }
 
+
+//  ------------------------------------------------------------------------------------- the relaxation zones of the step
+//  one column of the zones (a list): the targets of the wave (nhk_wtarget) and of the background.
+//  P.form 0, A 505 1 (rz_targets): the rates sigma dt of the column [15] (4 per column: u, v, the level; the target of eta) and
+//  the targets of UH, VH [16], [17]; the factors of the zones r are exp(-sigma dt) (iowave: (1-r) target + r state)
+//  P.form 1, A 505 0 (relax, after the solve): the level, the momenta of the cells relaxed; [16], [17] the change of UH, VH
+//  i: [0] i, [1] j of the columns; b: [2] their flags; a: [3] relax4_wg, [4] relax4_nb, [5] eta of the wave, [6] u, [7] v,
+//  [8] w of the wave (z knoz + k), [9] depth, [10] UH, [11] VH, [12] WH; b: [13] wet, [14] deep; a: [18] the background
+//  levels (2 z), [19] its velocities (4 (z knoz + k)), [20] -ln relax4_wg, [21] -ln relax4_nb, [22] eta, [23] WL
+NHF_INL void nhk_srz(const nhf_par P, int z, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int fl = B[P.a[2]+z];
+    const int i = I[P.a[0]+z];
+    const int j = I[P.a[1]+z];
+    const int q = nhf_s(P,i,j);
+    const int c = nhf_c(P,i,j,0);
+    const int K = P.knoz;
+    const sfr dep = F[P.a[9]+q];
+    const bool wet = B[P.a[13]+q]==1;
+    const bool gen = (fl&1)!=0 && wet && B[P.a[14]+q]==1;
+    const bool gu = gen && (P.wsw&2)!=0;
+    const bool gv = gen && (P.wsw&4)!=0 && P.jdir==1;
+    const bool gw = gen && (P.wsw&8)!=0;
+    const bool ge = gen && (P.wsw&1)!=0;
+    const bool bu = (fl&4)!=0;
+    const bool be = (fl&2)!=0 && wet;
+    const bool bgg = (fl&8)!=0;
+    const bool bgb = (fl&16)!=0;
+    const sfr rg = F[P.a[3]+z];
+    const sfr rb = F[P.a[4]+z];
+
+    // the levels of the targets (from still water), the depths
+    const sfr tg = (bgg ? F[P.a[18]+2*z] : 0.0f) + P.wrp*F[P.a[5]+z];
+    const sfr tb = bgb ? F[P.a[18]+2*z+1] : 0.0f;
+    const sfr hg = dep + (bgg ? tg : F[P.a[5]+z]);
+    const sfr hb = dep + tb;
+
+    device sfr *S = F + P.a[15] + 4*q;
+    device sfr *TU = F + P.a[16] + c;
+    device sfr *TV = F + P.a[17] + c;
+
+    if(P.form==0)
+    {
+    const sfr sg = F[P.a[20]+z];
+    const sfr sb = F[P.a[21]+z];
+    const sfr mx = 690.775527898213682f;
+
+    S[0] = nhf_min((gu ? sg : 0.0f) + (bu ? sb : 0.0f),mx);
+    S[1] = P.jdir==1 ? nhf_min((gv ? sg : 0.0f) + (bu ? sb : 0.0f),mx) : 0.0f;
+    S[2] = nhf_min((ge ? sg : 0.0f) + (be ? sb : 0.0f),mx);
+    S[3] = 0.0f;
+
+    // the target of one zone, or of the generation zone and then the beach: ((1-rg) rb Tg + (1-rb) Tb)/(1 - rg rb)
+    const sfr both = 1.0f/nhf_max(1.0f - rg*rb,1.0e-30f);
+    const sfr cg = both*(1.0f-rg)*rb;
+    const sfr cb = both*(1.0f-rb);
+
+    if(S[2]>0.0f)
+    S[3] = (ge && be) ? cg*tg + cb*tb : (ge ? tg : tb);
+
+        for(int k=0; k<K; ++k)
+        {
+        const int t = z*K + k;
+        const sfr ug = bgg ? hg*(F[P.a[19]+4*t] + P.wrp*F[P.a[6]+t]) : P.wrp*(hg*F[P.a[6]+t]);
+        const sfr vg = bgg ? hg*(F[P.a[19]+4*t+1] + P.wrp*F[P.a[7]+t]) : P.wrp*(hg*F[P.a[7]+t]);
+        const sfr ub = bgb ? F[P.a[19]+4*t+2]*hb : 0.0f;
+        const sfr vb = bgb ? F[P.a[19]+4*t+3]*hb : 0.0f;
+
+        TU[k] = S[0]>0.0f ? ((gu && bu) ? cg*ug + cb*ub : (gu ? ug : ub)) : 0.0f;
+        TV[k] = S[1]>0.0f ? ((gv && bu) ? cg*vg + cb*vb : (gv ? vg : vb)) : 0.0f;
+        }
+
+    return;
+    }
+
+    // the level
+    if(ge || be)
+    {
+    sfr e = F[P.a[22]+q];
+
+        if(ge)
+        e = (1.0f-rg)*tg + rg*e;
+
+        if(be)
+        e = (1.0f-rb)*tb + rb*e;
+
+    const sfr wl = nhf_max(e + dep,0.0f);
+    F[P.a[22]+q] = e + dep>0.0f ? e : -dep;
+    F[P.a[23]+q] = wl;
+    }
+
+    device sfr *UH = F + P.a[10] + c;
+    device sfr *VH = F + P.a[11] + c;
+    device sfr *WH = F + P.a[12] + c;
+    S[0] = 1.0f;
+
+    for(int k=0; k<K; ++k)
+    {
+    const int t = z*K + k;
+    const sfr u0 = UH[k];
+    const sfr v0 = VH[k];
+
+        if(gu)
+        UH[k] = (1.0f-rg)*(bgg ? hg*(F[P.a[19]+4*t] + P.wrp*F[P.a[6]+t]) : P.wrp*(hg*F[P.a[6]+t])) + rg*UH[k];
+
+        if(gv)
+        VH[k] = (1.0f-rg)*(bgg ? hg*(F[P.a[19]+4*t+1] + P.wrp*F[P.a[7]+t]) : P.wrp*(hg*F[P.a[7]+t])) + rg*VH[k];
+
+        if(gw)
+        WH[k] = (1.0f-rg)*(P.wrp*(hg*F[P.a[8]+t])) + rg*WH[k];
+
+        if(bu)
+        {
+        UH[k] = (1.0f-rb)*(bgb ? F[P.a[19]+4*t+2]*hb : 0.0f) + rb*UH[k];
+
+            if(P.jdir==1)
+            VH[k] = (1.0f-rb)*(bgb ? F[P.a[19]+4*t+3]*hb : 0.0f) + rb*VH[k];
+
+        WH[k] = rb*WH[k];
+        }
+
+    TU[k] = UH[k] - u0;
+    TV[k] = P.jdir==1 ? VH[k] - v0 : 0.0f;
+    }
+}
+
+//  relax: the layer face discharges follow the change of the cell discharges in the zones (P.form 1 the x-faces, 2 the y-faces)
+//  a: [0] H, [1] the marks of nhk_srz, [2] the change of UH or VH, [3] Q, [4] q, [5] DZN; b: [6] flagslice1 / 2
+NHF_INL void nhk_srzf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const bool xf = P.form==1;
+
+    if(xf ? i>=P.knox-P.ulast : (P.jdir!=1 || j>=P.knoy-P.vlast))
+    return;
+
+    const int q = nhf_s(P,i,j);
+    const int st = xf ? P.jmax : 1;
+
+    if(B[P.a[6]+q]==0 || !(F[P.a[0]+q]>0.0f) || !(F[P.a[1]+4*q]>0.0f || F[P.a[1]+4*(q+st)]>0.0f))
+    return;
+
+    const int c = nhf_c(P,i,j,0);
+    const int sc = xf ? P.sjk : P.kmax;
+    const device sfr *D = F + P.a[2] + c;
+    device sfr *Q = F + P.a[3] + c;
+    sfr s = 0.0f;
+
+    for(int k=0; k<P.knoz; ++k)
+    {
+    Q[k] += 0.5f*(D[k] + D[k+sc]);
+    s += F[P.a[5]+k+P.mg]*Q[k];
+    }
+
+    F[P.a[4]+q] = s;
+}
 
 //  ------------------------------------------------------------------------------------------------------- time step
 //  nhflow_timestep_SI::limit per part of a row (as nhk_reduce): the largest |U|, |V|, |W| of the wet cells, the largest

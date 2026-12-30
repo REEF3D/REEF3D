@@ -1,0 +1,35 @@
+{
+ "base": "nhflow_2d_6dof_membrane_collar_ckpt",
+ "np": 2,
+ "steps": 100,
+ "same_as": "nhflow_2d_6dof_membrane_collar_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_2d_6dof_membrane_collar_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_Membrane",
+    "REEF3D_NHFLOW_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "description": "the restart of nhflow_2d_6dof_membrane_collar_ckpt from step 20 (I 45 20): a rigid bag on a floating body: its pose, its loads and the velocity and acceleration of the last step in the stabilised coupling; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "membrane",
+  "6dof",
+  "floating",
+  "waves",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "coral_membranes::ckpt_restore",
+  "sixdof_obj_nhflow::membrane_ckpt_memory (in)"
+ ],
+ "architect": "Hans Bihs"
+}

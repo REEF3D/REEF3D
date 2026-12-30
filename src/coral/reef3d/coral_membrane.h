@@ -220,6 +220,11 @@ public:
     void reforce_nhflow(lexer*, fdm_nhf*, ghostcell*, double, double*, double*, double*, slice&);
     bool couple_nhflow(lexer*, fdm_nhf*, ghostcell*, int, double, slice&, int);
 
+    // checkpoints (coral_membrane_ckpt.cpp): the state, the same on all ranks (false: of another bag), and its fields on the grid
+    void ckpt_state(vector<double>&);
+    bool ckpt_restore(lexer*, const vector<double>&);
+    void ckpt_fields(lexer*, const ckpt_field&, bool restore);
+
     const coral_membrane_param& param() const {return prm;}
 
 private:
@@ -367,6 +372,8 @@ private:
     bool pending_=false;                    // converged stage result waiting for reaction_nhflow
     int citstep_=0, citmax_=0, cwarn_=0;
     double cres_=0.0, rbest_=0.0;
+
+    template<class Q> void ckpt(Q&);
 
     // print
     double printtime;

@@ -206,6 +206,9 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     wd_iter = 0;
     wd_cells = 0;
     Qin = Qout = vrelax = 0.0;
+
+    if(p->A505==1 && p->B95==0.0)
+    rzB95.assign((size_t)p->imax*p->jmax,0.0);
     gcval_eta = (p->F50>=1 && p->F50<=4) ? 50+p->F50 : 50;
 
     // vertical diffusion in the column operator: as nhflow_idiff (A 512 2, or A 560 > 0)
@@ -4997,8 +5000,22 @@ void nhflow_momentum_SI::rz_auto(lexer *p, ghostcell *pgc, fdm_nhf *d)
 
     p->B95 = 0.2*dx/sqrt(g*h);
 
+    // a restart: the value of the run it goes on (h_max of the restart is another one, so were the zones)
+    double b=0.0;
+
+    SLICELOOP4
+    if(!rzB95.empty())
+    b = MAX(b,rzB95[IJ]);
+
+    b = pgc->globalmax(b);
+
+    if(b>0.0)
+    p->B95 = b;
+
+    std::fill(rzB95.begin(),rzB95.end(),p->B95);
+
     if(p->mpirank==0)
-    cout<<"NHFLOW SI relaxation zones in the step (A 505 1): B 95 "<<p->B95<<" s from the grid, 0.2 dx/sqrt(g h_max) with dx "
+    cout<<"NHFLOW SI relaxation zones in the step (A 505 1): B 95 "<<p->B95<<" s"<<(b>0.0 ? " from the checkpoint" : " from the grid")<<", 0.2 dx/sqrt(g h_max) with dx "
         <<dx<<" m, h_max "<<h<<" m: the zones relax per unit time, as strongly as in the explicit step, whatever the time step"<<endl;
 }
 

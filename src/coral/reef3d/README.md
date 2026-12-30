@@ -101,12 +101,14 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   * `coral_cage_wall.h/.cpp`: `bag` and `skirt ... wall` of `coral.txt`, through the interface `src/nhflow_moving_wall.h`: the projection
     of every stage is repeated until water and CORAL agree on the velocities of the fabric (`coral_iqn_ils`), no added mass, no
     drag coefficients; output `REEF3D_CORAL/coral_wall_<name>.dat`. Explicit schemes (A 510 2, 3), A 520 1 (2 is switched), 3D, one
-    Cartesian grid; without `fluid_body`, X 330, sharp hulls and checkpoints. Panels about as large as the cells, the bag at least about
+    Cartesian grid; without `fluid_body`, X 330 and sharp hulls. Checkpoints: bitwise on the same ranks. Panels about as large as the cells, the bag at least about
     8 cells wide; the drag in a current comes out too low on such grids (validation 75)
   * `coral_membranes.h/.cpp`, `coral_membrane.h`, `coral_membrane*.cpp`: the membranes of ctrl.txt (`X 330 1`, `membrane.dat`): box, cylinder,
     cylinder on a cone; fixed, on a floating body, or flexible with their own collar; a porous layer, porous links or sharp walls.
     The flexible fabric is a tension-only spring network, solved to the end in every step (`structure/coral_fabric_step`); it lies
-    on the bed where it reaches it. `membrane.dat` is checked against itself and the grid; a run whose loads are no numbers stops
+    on the bed where it reaches it. `membrane.dat` is checked against itself and the grid; a run whose loads are no numbers stops.
+    Checkpoints (P 48, I 45; `coral_membrane_ckpt.cpp`): bitwise on the same ranks; `membrane.dat` has to give the same mesh and
+    structure, stiffness and moorings may change; the time series goes on in the same file
 * fish (`coral_cages.h/.cpp`, `fish_cage.h` in `src/`): the forces (X 340) and the oxygen (C 30) of a school inside a net named by
   `fish <net>` move and deform with it; a fish with a brain (X 193) sees the nets
 * `coral_sixdof_mooring.h/.cpp`, `coral_sixdof_net.h/.cpp`: the mooring lines (X 310) and nets (X 320) of ctrl.txt on CORAL's

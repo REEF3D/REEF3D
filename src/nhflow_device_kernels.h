@@ -3253,6 +3253,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(edge,1) X(edgewl,1) X(oflux,1) X(pair,1) \
     X(sfdep,2) X(sqini,2) X(sfric,2) X(smlf,2) X(sbc,1) X(scopy,1) X(svel,3) X(sadvx,3) X(sadvy,3) X(srhs,3) X(spend,3) \
     X(sasm,2) X(srhsw,2) X(sfup,2) X(seta,2) X(scell,2) X(sred,1) X(swet,2) X(sev,3) X(sadvbc,1) X(sasmbc,1) X(sbcd,1) X(sfupbc,1) X(slg,1) \
+    X(srz,1) X(srzf,2) \
     X(tw,3) X(tq1,1) X(tw1,2) X(tom,2) X(tbv,1) X(tred,1) X(tco,1) X(tfl,2) X(trg,3) X(tfvk,3) X(tsub,2) X(trho,3) \
     X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1) X(mbfill,1) X(rivout,1) X(lvfill,1) X(lvmatch,1) X(lvrest,1) \
     X(krows,1) X(kupd,1) X(kbcl,1) X(kbz,1) X(kwd,1) X(kseed,1) X(kreach,1) X(kcnt,1) X(ksum,1) \
@@ -3306,7 +3307,7 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
 {
     if(kernel==NHK_ghost || kernel==NHK_ghostm || kernel==NHK_ghost_a || kernel==NHK_ghost_b || kernel==NHK_wallp || kernel==NHK_ghostb || kernel==NHK_twet
        || kernel==NHK_edge || kernel==NHK_edgewl || kernel==NHK_oflux || kernel==NHK_pair || kernel==NHK_sbc || kernel==NHK_scopy
-       || kernel==NHK_sadvbc || kernel==NHK_sasmbc || kernel==NHK_sbcd || kernel==NHK_sfupbc || kernel==NHK_slg
+       || kernel==NHK_sadvbc || kernel==NHK_sasmbc || kernel==NHK_sbcd || kernel==NHK_sfupbc || kernel==NHK_slg || kernel==NHK_srz
        || kernel==NHK_tq1 || kernel==NHK_tbv || kernel==NHK_tco || kernel==NHK_tgv || kernel==NHK_mbfill || kernel==NHK_rivout
        || kernel==NHK_lvfill || kernel==NHK_lvmatch || kernel==NHK_lvrest || kernel==NHK_krows || kernel==NHK_kupd
        || kernel==NHK_kbcl || kernel==NHK_kbz || kernel==NHK_kwd || kernel==NHK_kseed
@@ -3324,7 +3325,7 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_tw1 || kernel==NHK_tom || kernel==NHK_tfl || kernel==NHK_tsub || kernel==NHK_tbcf || kernel==NHK_tbcc
        || kernel==NHK_tsold || kernel==NHK_brslope || kernel==NHK_brflt || kernel==NHK_brken || kernel==NHK_brband
        || kernel==NHK_brdet || kernel==NHK_brflag || kernel==NHK_brvb || kernel==NHK_brlim
-       || kernel==NHK_tlf || kernel==NHK_tlc || kernel==NHK_tld
+       || kernel==NHK_tlf || kernel==NHK_tlc || kernel==NHK_tld || kernel==NHK_srzf
        || kernel==NHK_cprep || kernel==NHK_cguess || kernel==NHK_cnq)
     return long(H.ni)*H.nj;
     return long(H.ni)*H.nj*H.nk;
@@ -3411,6 +3412,8 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_sfup: for(long g=g0;g<g1;++g) nhk_sfup(P,int(g),F,B,I); break; \
     case NHK_seta: for(long g=g0;g<g1;++g) nhk_seta(P,int(g),F,B,I); break; \
     case NHK_scell: for(long g=g0;g<g1;++g) nhk_scell(P,int(g),F,B,I); break; \
+    case NHK_srz:   for(long g=g0;g<g1;++g) nhk_srz(P,int(g),F,B,I); break; \
+    case NHK_srzf:  for(long g=g0;g<g1;++g) nhk_srzf(P,int(g),F,B,I); break; \
     case NHK_sred: for(long g=g0;g<g1;++g) nhk_sred(P,int(g),F,B,I); break; \
     case NHK_swet: for(long g=g0;g<g1;++g) nhk_swet(P,int(g),F,B,I); break; \
     case NHK_sev: for(long g=g0;g<g1;++g) nhk_sev(P,int(g),F,B,I); break; \

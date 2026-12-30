@@ -66,7 +66,7 @@ void kepsilon_IM1::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff
 	psolv->start(p,a,pgc,kin,a->rhsvec,4);
     // buoyancy sink (T 45): keep k >= 0 also against the explicit convection; the single phase (F 41) against
     // the undershoots of the WENO convection (T 12 5)
-    if(p->T45==1 || turb_single(p))
+    if(p->T45>0 || turb_single(p))
     LOOP
     kin(i,j,k) = MAX(kin(i,j,k),0.0);
 	pgc->start4(p,kin,gcval_kin);

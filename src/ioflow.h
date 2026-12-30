@@ -172,7 +172,7 @@ public:
     virtual std::string nhflow_device_zones(lexer*,nhflow_device_waves *w) {return std::string();}
     // ... the time of the targets of the step: the phase - omega t + phase0 in [0, 2 pi), the ramp (B 101), on: the
     // wave is inside its time window (wts, wte)
-    virtual void nhflow_device_zones_time(lexer*,double &phase,double &ramp,int &on) {phase=0.0; ramp=0.0; on=0;}
+    virtual void nhflow_device_zones_time(lexer*,double t,double &phase,double &ramp,int &on) {phase=0.0; ramp=0.0; on=0;}
     // ... the device computes the targets: the host skips nhflow_precalc_relax
     virtual void nhflow_device_targets(bool) {}
 

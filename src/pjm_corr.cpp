@@ -252,6 +252,8 @@ bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, fi
     p->solveriter = it;
     p->final_res = rel;
 
+    // (the single phase: the pressure is 0 at the free surface, as in amr_finish)
+    if(!gfm_single(p))
     reference_start(p,a,pgc);
 	pgc->start4(p,a->press,gcval_press);
     prj_lap(PT_PRESS);
@@ -669,7 +671,7 @@ bool pjm_corr::device_projection(lexer *p)
 
 bool pjm_corr::pgrad_level_set(lexer *p)
 {
-    return !gfm_single(p) && p->j_dir==1 && p->G1==0 && dynamic_cast<density_f*>(pd)!=nullptr;
+    return p->F81!=1 && p->F41!=2 && p->j_dir==1 && p->G1==0 && dynamic_cast<density_f*>(pd)!=nullptr;
 }
 
 void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)

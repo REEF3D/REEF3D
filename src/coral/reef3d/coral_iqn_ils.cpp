@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/reef3d/coral_iqn_ils.h"
+#include"ckpt_pack.h"
 #include<algorithm>
 #include<cmath>
 
@@ -289,4 +290,59 @@ void coral_iqn_ils::end_imvj()
     xt_.clear();
     r_.clear();
     mr_.clear();
+}
+
+void coral_iqn_ils::save_state(std::vector<double> &v) const
+{
+    v.clear();
+    ckpt_put q{v};
+    q.i((int)hist_.size());
+    
+    for(size_t s=0; s<hist_.size(); ++s)
+    {
+        q.i((int)hist_[s].size());
+        for(const auto &b : hist_[s])
+        {
+            q.md(b.V);
+            q.md(b.W);
+        }
+        q.i(mset_[s]);
+        q.md(M_[s]);
+    }
+}
+
+bool coral_iqn_ils::load_state(const std::vector<double> &v)
+{
+    ckpt_get q{v};
+    int n=0;
+    q.i(n);
+    
+    if(n!=(int)hist_.size())
+    return false;
+    
+    for(size_t s=0; s<hist_.size() && q.ok; ++s)
+    {
+        int m=0;
+        q.i(m);
+        hist_[s].clear();
+        
+        for(int r=0; r<m && q.ok; ++r)
+        {
+            block b;
+            q.md(b.V);
+            q.md(b.W);
+            hist_[s].push_back(b);
+        }
+        
+        int set=0;
+        q.i(set);
+        mset_[s] = set;
+        q.md(M_[s]);
+    }
+    
+    xt_.clear();
+    r_.clear();
+    mr_.clear();
+    
+    return q.ok && q.k==v.size();
 }

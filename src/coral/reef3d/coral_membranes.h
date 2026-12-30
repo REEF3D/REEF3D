@@ -30,6 +30,7 @@ Architect: Hans Bihs
 
 #include"increment.h"
 #include<Eigen/Dense>
+#include<functional>
 #include<memory>
 #include<vector>
 
@@ -63,6 +64,12 @@ public:
     double addedmass(lexer*);
     Eigen::Matrix3d addedinertia(lexer*);
     Eigen::Matrix3d stiffness(lexer*);
+    
+    // checkpoints (P 48, I 45; coral_membrane_ckpt.cpp): the fabric, the same on all ranks (restore false: of other
+    // membranes), and its fields on the grid by name and kind
+    void ckpt_state(std::vector<double>&);
+    bool ckpt_restore(lexer*, const std::vector<double>&);
+    void ckpt_fields(lexer*, const std::function<void(const char*,char,double*)>&, bool restore);
 
 private:
     void links(lexer*, fdm_nhf*, ghostcell*, double);

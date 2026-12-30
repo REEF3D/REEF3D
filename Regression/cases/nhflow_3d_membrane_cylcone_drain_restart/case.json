@@ -1,0 +1,33 @@
+{
+ "base": "nhflow_3d_membrane_cylcone_drain_ckpt",
+ "np": 2,
+ "steps": 60,
+ "same_as": "nhflow_3d_membrane_cylcone_drain_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_3d_membrane_cylcone_drain_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_Membrane"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "description": "the restart of nhflow_3d_membrane_cylcone_drain_ckpt from step 20 (I 45 20): layer mode with the staggered coupling: fabric, reaction of the last step, mobilities of the last projection, the volume pumped out; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "membrane",
+  "flexible",
+  "mpi",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "coral_membranes::ckpt_restore",
+  "driver::ckpt_walls (read)"
+ ],
+ "architect": "Hans Bihs"
+}

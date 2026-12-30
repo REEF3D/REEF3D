@@ -1,0 +1,36 @@
+{
+ "base": "nhflow_3d_membrane_sharp_collar_ckpt",
+ "np": 2,
+ "steps": 60,
+ "same_as": "nhflow_3d_membrane_sharp_collar_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_3d_membrane_sharp_collar_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_Membrane"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "description": "the restart of nhflow_3d_membrane_sharp_collar_ckpt from step 20 (I 45 20): fabric, collar, moorings, the history of the iterated coupling, the last matrix of the fabric step, the sides of the cells and the fields of the thin body from the checkpoint; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "membrane",
+  "flexible",
+  "waves",
+  "mpi",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "coral_membranes::ckpt_restore",
+  "coral_iqn_ils::load_state",
+  "coral_fabric_step::load_state",
+  "nhflow_thinbody::ckpt_restored"
+ ],
+ "architect": "Hans Bihs"
+}

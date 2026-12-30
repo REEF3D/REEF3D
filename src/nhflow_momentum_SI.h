@@ -309,6 +309,10 @@ public:
         fd("si_nEtaP",'S',nEtaP.data()); fd("si_nPhiP",'C',nPhiP.data());
         nh_lagc = 1000;
         }
+        // A 505 1 with B 95 0: the reference step of the zones (rz_auto) is that of the start of the run
+        if(!rzB95.empty())
+        fd("si_B95",'S',rzB95.data());
+
         tracer_ckpt_fields(fd);
     }
     nhflow_breaking* breaker() override final { return pbrk; }
@@ -400,6 +404,7 @@ private:
     void rz_targets(lexer*, fdm_nhf*, ghostcell*);
     void rz_auto(lexer*, ghostcell*, fdm_nhf*);   // B 95 0 with A 505 1: the reference step of the zones from the grid
     bool rz_auto_done = false;
+    std::vector<double> rzB95;                    // B 95 of rz_auto for the checkpoints (A 505 1 with B 95 0; one value in a slice, 0: not set)
     void finish(lexer*, fdm_nhf*, ghostcell*);
     void level_ghosts(lexer*, fdm_nhf*, ghostcell*);
     void log(lexer*, fdm_nhf*, ghostcell*);

@@ -5,7 +5,8 @@
 // Tests: a slack edge that is pulled tight within one step (the linearised step overshoots, this one stops at the length of
 // the edge); a hanging net against its static equilibrium; random slack nets under random loads, with the
 // guess and the old matrix of another load as in the iterations with the water; no energy made without load; a floor; the
-// two-dimensional net without motion across; a load that is not a number is reported.
+// two-dimensional net without motion across; a load that is not a number is reported; a checkpoint: the object read back goes on
+// with the same factors and the same bits.
 // Architect: Hans Bihs
 #include"coral/structure/coral_fabric_step.h"
 #include<cmath>
@@ -283,6 +284,42 @@ int main()
         b(2) = -1.0;
         const bool ok = s.solve(diag(3,1.0),b,VectorXd::Zero(3),0.01,v,false);
         check(ok && s.converged() && v(1)==0.0 && v(0)<0.0, fmt("v %.3f %.3f %.3f",v(0),v(1),v(2)));
+    }
+    
+    std::cout<<"checkpoint"<<std::endl;
+    {
+        std::mt19937 gen(5);
+        std::normal_distribution<double> nd;
+        net w(8,0.3,2.0e5,0.1);
+        for(size_t q=0; q<w.x.size(); ++q)
+        if(w.id[q]>=0)
+        w.v[q] = Vector3d(nd(gen),nd(gen),nd(gen));
+        coral_fabric_step s, r;
+        const double h = 0.01;
+        bool ok=true, same=true, read=false;
+        for(int t=0; t<60; ++t)
+        {
+            VectorXd v, u;
+            w.springs(s);
+            ok = s.solve(diag(3*w.nf,w.m),w.m*w.get(),w.get(),h,v,false) && ok;
+            if(t>=30)
+            {
+                w.springs(r);
+                ok = r.solve(diag(3*w.nf,w.m),w.m*w.get(),w.get(),h,u,false) && ok;
+                same = same && u==v && r.factorisations()==s.factorisations();
+            }
+            w.move(v,h);
+            if(t==29)
+            {
+                std::vector<double> c;
+                s.save_state(c);
+                read = r.load_state(c);
+                c.pop_back();
+                coral_fabric_step q;
+                ok = ok && !q.load_state(c);
+            }
+        }
+        check(ok && read && same, fmt("30 steps bit by bit after the restart, %.0f matrices made",s.factorisations()));
     }
     
     std::cout<<"not a number"<<std::endl;

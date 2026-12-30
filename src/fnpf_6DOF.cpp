@@ -1636,13 +1636,170 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     waterline_speed(G,pgc);
 }
 
-// The speed at which the hull moves its waterline over still water, per column: a hull whose surface has the normal n
-// and the velocity V cuts a level surface along a line that moves over it with
-//     C = |V.n| / |(n_x,n_y)|,
-// V/tan(b) for a wedge with the deadrise angle b that falls with V, the speed of the hull itself for an upright side. The
-// area and the flux of the hull are the sums over the cut cells of the column within two cells of the surface (the closed
-// parts of opposite faces, FBx, FBy, FBz, differ by the projected area of the hull in the cell). The slope is
-// taken as at least 0.1: a flat bottom has no such line. Read by fnpf_breaking::hull_jet
+// The velocity of the surface ahead of the waterline of the bodies: the water that the hull meets. By stations along the
+// body, at twice its wetted half width from the middle of it, on both sides (2D: ahead and behind); there the flow of a slam
+// itself adds at most 0.15 of the speed of the hull (flat plate). Over all ranks on level 0, for the patches as well;
+// Fz, Fx, Fy of the stage before. A curvilinear grid (G 50) and a device (the host holds the surface near the hull only):
+// the water at rest
+void fnpf_6DOF::water_ahead(fnpf_6DOF_grid &G, ghostcell *pgc)
+{
+    lexer *p = G.p;
+    fdm_fnpf *c = G.c;
+    const bool d3 = p->j_dir==1;
+    
+    ahead.assign(nbody,wl_water());
+    
+    if(p->geo_curv==1 || band(G)!=nullptr)
+    return;
+    
+    std::vector<int> off(nbody+1,0);
+    for(int nb=0; nb<nbody; ++nb)
+    {
+        wl_water &A = ahead[nb];
+        double z[6];
+        if(fb_obj[nb]->hull_frame(p,z))
+        {
+        A.x0 = z[0]; A.y0 = z[1]; A.c = z[2]; A.s = z[3]; A.a = z[4]; A.b = z[5];
+        A.n = d3 ? MIN(MAX(int(A.a/p->DXM),1),200) : 1;
+        }
+        off[nb+1] = off[nb] + A.n;
+    }
+    
+    const int nst = off[nbody];
+    if(nst==0)
+    return;
+    
+    auto station = [&](const wl_water &A, double l) {return MIN(MAX(int((l-A.x0+A.a)/(2.0*A.a)*double(A.n)),0),A.n-1);};
+    const double big = 1.0e20;
+    
+    // the wetted width: the columns whose surface node is a body node
+    std::vector<double> w(2*size_t(nst),-big);
+    SLICELOOP4
+    {
+        k = p->knoz;
+        const double f = c->FBF[FIJK];
+        const int nb = int(f+0.5)-1;
+        if(f<0.5 || nb>=nbody || ahead[nb].n==0)
+        continue;
+        
+        const wl_water &A = ahead[nb];
+        const double x = p->XP[IP], y = p->YP[JP];
+        const double l = d3 ? A.c*x + A.s*y : A.x0, t = d3 ? -A.s*x + A.c*y : x;
+        const double h = 0.5*(d3 ? MAX(p->DXN[IP],p->DYN[JP]) : p->DXN[IP]);
+        double *const e = &w[2*size_t(off[nb]+station(A,l))];
+        e[0] = MAX(e[0],t+h);
+        e[1] = MAX(e[1],h-t);
+    }
+    pgc->globalmax(w.data(),2*nst);
+    
+    // the points and the surface there
+    std::vector<double> v(8*size_t(nst),0.0), at(2*size_t(nst),0.0);
+    const double *const X = &p->XN[marge], *const Y = &p->YN[marge];
+    
+    for(int nb=0; nb<nbody; ++nb)
+    for(int m=0; m<ahead[nb].n; ++m)
+    {
+        const wl_water &A = ahead[nb];
+        const int q = off[nb]+m;
+        if(w[2*q]<-0.5*big)
+        continue;
+        
+        const double mid = 0.5*(w[2*q]-w[2*q+1]), half = 0.5*(w[2*q]+w[2*q+1]);
+        const double dist = MAX(2.0*half,half+3.0*p->DXM);
+        const double l = A.x0 - A.a + (double(m)+0.5)/double(A.n)*2.0*A.a;
+        
+        for(int side=0; side<2; ++side)
+        {
+            const double t = mid + (side==0 ? -dist : dist);
+            at[2*q+side] = t;
+            
+            const double x = d3 ? A.c*l - A.s*t : t, y = d3 ? A.s*l + A.c*t : 0.0;
+            i = int(std::upper_bound(X,X+p->knox+1,x)-X)-1;
+            j = d3 ? int(std::upper_bound(Y,Y+p->knoy+1,y)-Y)-1 : 0;
+            
+            if(i<0 || i>=p->knox || j<0 || j>=p->knoy || p->flagslice4[IJ]<=0 || p->wet[IJ]==0)
+            continue;
+            
+            k = p->knoz;
+            if(c->FBF[FIJK]>0.5)
+            continue;
+            
+            double *const e = &v[8*size_t(q)+4*side];
+            e[0] = 1.0;
+            e[1] = c->Fx(i,j) - c->Ex(i,j)*c->Fz(i,j);
+            e[2] = d3 ? c->Fy(i,j) - c->Ey(i,j)*c->Fz(i,j) : 0.0;
+            e[3] = c->Fz(i,j);
+        }
+    }
+    pgc->globalsum(v.data(),8*nst);
+    
+    // a side without water takes that of the other, a station out of the water the next one in it
+    for(int nb=0; nb<nbody; ++nb)
+    {
+        wl_water &A = ahead[nb];
+        std::vector<int> ok;
+        A.st.assign(8*size_t(A.n),0.0);
+        
+        for(int m=0; m<A.n; ++m)
+        {
+            const int q = off[nb]+m;
+            double *const e = &v[8*size_t(q)], *const s = &A.st[8*size_t(m)];
+            if(e[0]<0.5 && e[4]<0.5)
+            continue;
+            
+            ok.push_back(m);
+            for(int side=0; side<2; ++side)
+            {
+                const double *const o = e[4*side]>0.5 ? e+4*side : e+4*(1-side);
+                s[4*side] = at[2*size_t(q)+side];
+                for(int d=1; d<4; ++d)
+                s[4*side+d] = o[d]/o[0];
+            }
+        }
+        
+        if(ok.empty())
+        {
+        A.n = 0;
+        continue;
+        }
+        
+        for(int m=0; m<A.n; ++m)
+        {
+            int o = ok[0];
+            for(int r : ok)
+            if(abs(r-m)<abs(o-m))
+            o = r;
+            
+            if(o!=m)
+            std::copy_n(&A.st[8*size_t(o)],8,&A.st[8*size_t(m)]);
+        }
+    }
+}
+
+// linear between the two sides
+void fnpf_6DOF::wl_water::at(double x, double y, bool d3, double *u) const
+{
+    u[0] = u[1] = u[2] = 0.0;
+    
+    if(n==0)
+    return;
+    
+    const double l = d3 ? c*x + s*y : x0, t = d3 ? -s*x + c*y : x;
+    const double *const e = &st[8*size_t(MIN(MAX(int((l-x0+a)/(2.0*a)*double(n)),0),n-1))];
+    const double f = MIN(MAX((t-e[0])/(e[4]-e[0]),0.0),1.0);
+    
+    for(int d=0; d<3; ++d)
+    u[d] = (1.0-f)*e[1+d] + f*e[5+d];
+}
+
+// The speed at which the hull moves its waterline over the water ahead, per column: a hull whose surface has the normal n
+// and the velocity V cuts the surface of water with the velocity U along a line that moves over it with
+//     C = |(V-U).n| / |(n_x,n_y)|,
+// V/tan(b) for a wedge with the deadrise angle b that falls with V into still water or stands in water that rises with V,
+// the speed of the hull itself for an upright side. The area and the flux of the hull are the sums over the cut cells of
+// the column within two cells of the surface (the closed parts of opposite faces, FBx, FBy, FBz, differ by the projected
+// area of the hull in the cell). The slope is taken as at least 0.1: a flat bottom has no such line. Read by
+// fnpf_breaking::hull_jet
 void fnpf_6DOF::waterline_speed(fnpf_6DOF_grid &G, ghostcell *pgc)
 {
     lexer *p = G.p;
@@ -1654,13 +1811,19 @@ void fnpf_6DOF::waterline_speed(fnpf_6DOF_grid &G, ghostcell *pgc)
     {
     c->hullq = std::make_unique<slice4>(p);
     c->hulls = std::make_unique<slice4>(p);
+    c->hullw = std::make_unique<slice4>(p);
     }
+    
+    if(G.l0)
+    water_ahead(G,pgc);
     
     SLICELOOP4
     {
         const double dx = p->DXN[IP], dy = d3 ? p->DYN[JP] : 1.0;
         const double reach = 2.0*(d3 ? MAX(dx,dy) : dx);
         double Sx=0.0, Sy=0.0, Sz=0.0, F=0.0;
+        double U[3] = {0.0,0.0,0.0};
+        bool cut = false;
         
         k = p->knoz;
         const double ztop = p->ZSN[FIJK];
@@ -1672,6 +1835,14 @@ void fnpf_6DOF::waterline_speed(fnpf_6DOF_grid &G, ghostcell *pgc)
             if(c->FBF[q]>-0.5)
             continue;
             
+            if(!cut)
+            {
+                const int nb = int(0.5-c->FBF[q])-1;
+                if(nb<(int)ahead.size())
+                ahead[nb].at(p->XP[IP],p->YP[JP],d3,U);
+                cut = true;
+            }
+            
             const double dz = 0.5*(p->ZSN[q+1]-p->ZSN[q-1]);
             const double ax = (c->FBx[q]-c->FBx[q-sI])*dy*dz;
             const double ay = d3 ? (c->FBy[q]-c->FBy[q-sJ])*dx*dz : 0.0;
@@ -1680,17 +1851,20 @@ void fnpf_6DOF::waterline_speed(fnpf_6DOF_grid &G, ghostcell *pgc)
             Sx += ax;
             Sy += ay;
             Sz += az;
-            F += ax*c->FBu[q] + ay*c->FBv[q] + az*c->FBw[q];
+            F += ax*(c->FBu[q]-U[0]) + ay*(c->FBv[q]-U[1]) + az*(c->FBw[q]-U[2]);
         }
         
+        const double S = MAX(sqrt(Sx*Sx+Sy*Sy),0.1*sqrt(Sx*Sx+Sy*Sy+Sz*Sz));
         (*c->hullq)(i,j) = fabs(F);
-        (*c->hulls)(i,j) = MAX(sqrt(Sx*Sx+Sy*Sy),0.1*sqrt(Sx*Sx+Sy*Sy+Sz*Sz));
+        (*c->hulls)(i,j) = S;
+        (*c->hullw)(i,j) = S*U[2];
     }
     
     if(G.l0)
     {
     pgc->gcsl_start4(p,*c->hullq,1);
     pgc->gcsl_start4(p,*c->hulls,1);
+    pgc->gcsl_start4(p,*c->hullw,1);
     }
 }
 

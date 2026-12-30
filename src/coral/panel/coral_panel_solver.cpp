@@ -767,7 +767,7 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
         drift(omega, kw, fg.get(), sigma, phi, phiI, db, k);
     // the elevation in the gap: eta = i w/g phi
     if(!gap.empty())
-        for(int h = 0; h < nh; ++h)
+        for(int h = 0; h < (o.gap_pairs ? nh/2 : nh); ++h)
         {
             gap_elevation e;
             e.w = omega; e.beta = o.beta[h];
@@ -778,6 +778,11 @@ void panel_solver::solve_frequency(double omega, hydro_db &db, int k)
                 {
                     cplx p = phiI(i, h) + phi(i, nr + h);
                     if(s == 1) p -= I*omega*(phi.row(i).head(6*nb)*rao.col(h))(0);
+                    if(o.gap_pairs)
+                    {
+                        p += phiI(i, h + nh/2) + phi(i, nr + h + nh/2);
+                        if(s == 1) p -= I*omega*(phi.row(i).head(6*nb)*rao.col(h + nh/2))(0);
+                    }
                     return I*omega/o.g*p;
                 };
                 double A = 0.0;

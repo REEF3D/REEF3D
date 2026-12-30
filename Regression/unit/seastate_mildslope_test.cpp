@@ -147,6 +147,51 @@ int main()
         check(std::fabs(q/e-1.0)<0.03,"K squared over cg0/cg on the shallow part",q/e);
     }
 
+    std::cout<<"high waves run faster: the refraction where Hs grows over a flat bed"<<std::endl;
+    {
+        const int nx = 96, ny = 240;
+        const double om = 2.0*pi*f, th = 0.6, Hm = 0.35*h, A = 0.5*Hm;
+        std::vector<float> Hs(nx*ny);
+        for(int i=0; i<nx; ++i)
+        for(int j=0; j<ny; ++j)
+        Hs[i*ny+j] = float(Hm*0.5*(1.0-std::cos(pi*std::min(1.0,std::max(0.0,(i-6)/50.0)))));
+        seastate_mildslope s(nx,ny,L/12.0,std::vector<double>(nx*ny,h),h);
+        s.shore(Hs);
+        s.solve(f,{th},K,X,Y);
+
+        // Kirby and Dalrymple (1986): the wave number by bisection
+        double lo = 0.5*k, hi = k;
+        for(int it=0; it<60; ++it)
+        {
+        const double q = 0.5*(lo+hi), t = std::tanh(q*h), D = (std::cosh(4.0*q*h)+8.0-2.0*t*t)/(8.0*std::pow(std::sinh(q*h),4.0));
+        const double w2 = 9.81*q*(1.0+std::pow(t,5.0)*q*q*A*A*D)*std::tanh(q*h+std::pow(q*h/std::sinh(q*h),4.0)*q*A);
+        (w2>om*om ? hi : lo) = q;
+        }
+        const double e = std::asin(k/lo*std::sin(th))-th;
+        auto turn = [&]()
+        {
+        double x = 0.0, y = 0.0;
+            for(int i=66; i<82; ++i)
+            for(int j=ny/2-10; j<ny/2+10; ++j)
+            {
+            x += X[0][i*ny+j];
+            y += Y[0][i*ny+j];
+            }
+        return std::atan2(y,x);
+        };
+        const double q = turn();
+        double E = 0.0;
+        for(int i=66; i<82; ++i)
+        for(int j=ny/2-10; j<ny/2+10; ++j)
+        E += K[0][i*ny+j]/320.0;
+        const double es = std::cos(th)/std::sqrt(1.0-std::pow(k/lo*std::sin(th),2));
+        check(std::fabs(E/es-1.0)<0.03,"the energy flux of linear waves: K squared by the turn alone, "+std::to_string(es),E);
+        s.shore(0.0);
+        s.solve(f,{th},K,X,Y);
+        const double d = q-turn();
+        check(k/lo>1.04 && std::fabs(d/e-1.0)<0.1,"turn by Snell with the speed of Kirby and Dalrymple (1986), "+std::to_string(e)+" rad",d);
+    }
+
     std::cout<<"round island: symmetry, vertical sides and a beach"<<std::endl;
     {
         const int n = 80;

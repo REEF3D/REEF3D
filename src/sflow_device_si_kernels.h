@@ -1517,7 +1517,7 @@ SFL_INL void sfx_rows(const sfl_par P, int j, int i, const device sfl_u8 *act, c
         {
             const int c = qa[f];
 
-            if(int(fl[c])==0 || int(act[c])==0)
+            if(int(fl[c])==0 || int(act[c])!=1)     // a breaking cell (2) has no pressure: not in the flux
             continue;
 
             const sis_v2 ga = sis_g5(c,pn[c+nj],pn[c-nj],pn[c+1],pn[c-1],cg);

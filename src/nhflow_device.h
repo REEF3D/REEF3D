@@ -152,6 +152,9 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_TLMX, NA_TLMY, NA_TLHX, NA_TLHY,     // ... the face depths of the mass flux, of the step before (slices) ...
                 NA_TLHC, NA_TLHE, NA_TLDT,      // ... the cells of the fourth-order stencils, eta of the estimate, deta/dt ...
                 NA_TLWD,                        // ... the wall sides of the cells (4 per column) ...
+                // the relaxation zones in the semi-implicit step (nhk_srz): the rates and the target of eta (4 per column), the
+                // targets or the changes of UH, VH (cells), deta/dt without the damping (slice); per zone column -ln of the factors
+                NA_RZS, NA_RZU, NA_RZV, NA_RZD, NA_RZG, NA_RZB,
                 // the non-hydrostatic pressure in the semi-implicit step (A 520 > 0, nhflow_device_nh.cpp): slices ...
                 NA_CWH, NA_CWO, NA_CAC, NA_CPW, NA_CDE, NA_CEP, // ... the depth at t^{n+1/2}, of t^{n-1}, the non-hydrostatic
                                                 // columns, the wet area of the mass rows, eta^{n+1} - eta^n, eta^{n-1} ...
@@ -391,7 +394,7 @@ public:
 
 private:
     void stage(lexer*,int s);
-    void wave_targets(lexer*);
+    void wave_targets(lexer*, double t);  // at the time t
     void ghost(int g,int a,bool rest=false,long off=0);   // off: a sub-array of a (the extra stresses)
     void ghosts(const int *g,const int *a,int m);         // the lists g[] on the arrays a[], up to six in one launch
     //  a byte slice (NB_WET, NB_DEEP) with the list NG_WET
@@ -596,6 +599,14 @@ private:
     bool tlini=false;            // ... omega of the step before exists ...
     bool houx=false, houy=false; // ... uniform spacing in x, y: the fourth-order operators
     void si_omega(const nhf_host_par &H, int det);
+    // the relaxation zones of the step (nhflow_momentum_SI::rz_targets, relax): szon 0 none, 1 after the solve (A 505 0), 2 in
+    // the step (A 505 1); szg, szb the factors of the zones of one reference step, szf the exponent they are on the device for
+    int szon=0;
+    double szf=-1.0;
+    std::vector<double> szg, szb;
+    void si_zones(lexer*);
+    void si_zone_run(const nhf_host_par &H, int form);
+    void si_relax(lexer*, const nhf_host_par &H);
 
     // the non-hydrostatic pressure in the semi-implicit step (nhflow_device_nh.cpp)
     struct nh_level {int nx=0, ny=0, rx=1, ry=1; long D=0, O=0, V=0, b=0, x=0;};
@@ -670,7 +681,7 @@ public:
     void si_assemble(lexer*);
     void si_asm_faces(lexer*);              // si_assemble in two: the faces ...
     void si_asm_rhs(lexer*);                // ... the right-hand side (the refined patches between them)
-    void si_faces(lexer*);
+    void si_faces(lexer*,bool last=false);  // last: after the coupled solve (inflow or outflow of the open faces from q^{n+1})
     void si_end(lexer*);
     void si_reduce(lexer*);
     int si_stages() const {return srk;}

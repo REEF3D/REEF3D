@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_membrane_cylcone_drain",
+ "np": 2,
+ "steps": 60,
+ "ctrl_set": {
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "description": "nhflow_3d_membrane_cylcone_drain with a checkpoint every 10 steps: the uninterrupted run of nhflow_3d_membrane_cylcone_drain_restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "membrane",
+  "flexible",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "coral_membranes::ckpt_state",
+  "driver::ckpt_walls (write)"
+ ],
+ "architect": "Hans Bihs"
+}

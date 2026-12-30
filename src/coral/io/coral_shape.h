@@ -80,8 +80,8 @@ namespace coral
         using writer = std::function<bool(int body, int points, const double *x0, const double *x, const double R[9],
                                           const double c[3], double time, long long step)>;
 
-        // the bodies of c.body_shapes at their current state, CORAL's time t0 (the start), in the frame of the fluid
-        // (fluid_coupling origin)
+        // the bodies of c.body_shapes at their current state, CORAL's time t0 (the start or a restart), in the frame of
+        // the fluid (fluid_coupling origin)
         body_motion_output(const coral_case &c, writer w, double t0);
 
         // an output of the fluid at time t: written now, or once CORAL is shift past it (after_step); t_now: CORAL's time
@@ -90,6 +90,8 @@ namespace coral
         void after_step(double t);
         bool on() const {return on_;}
         size_t waiting() const {return queue_.size();}
+        // the outputs that wait for the shift (time, step), the oldest first (they go with a checkpoint)
+        const std::deque<std::pair<double, long long>> &queue() const {return queue_;}
 
     private:
         const coral_case &c_;

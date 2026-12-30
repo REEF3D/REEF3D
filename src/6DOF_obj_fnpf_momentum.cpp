@@ -43,33 +43,51 @@ namespace
     const double mz_gap = 1.5, mz_width = 5.0;    // cells: from the hull to the strip, the strip
 }
 
-void sixdof_obj_fnpf::momentum_zone(lexer *p, double h)
+bool sixdof_obj_fnpf::hull_frame(lexer *p, double *z) const
 {
-    mz_h = 0.0;
+    if(tricount==0)
+    return false;
     
-    // curvilinear grid (G 50): the pressure on the hull
-    if(tricount==0 || p->geo_curv==1)
-    return;
-    
-    mz_c = p->j_dir==1 ? R_(0,0) : 1.0;
-    mz_s = p->j_dir==1 ? R_(1,0) : 0.0;
-    const double l = sqrt(mz_c*mz_c + mz_s*mz_s);
-    if(l>1.0e-6) {mz_c/=l; mz_s/=l;} else {mz_c=1.0; mz_s=0.0;}
+    double c = p->j_dir==1 ? R_(0,0) : 1.0;
+    double s = p->j_dir==1 ? R_(1,0) : 0.0;
+    const double l = sqrt(c*c + s*s);
+    if(l>1.0e-6) {c/=l; s/=l;} else {c=1.0; s=0.0;}
     
     double a0=1.0e20, a1=-1.0e20, b0=1.0e20, b1=-1.0e20;
     for(int n=0; n<tricount; ++n)
     for(int q=0; q<3; ++q)
     {
-        const double a =  mz_c*tri_x[n][q] + mz_s*tri_y[n][q];
-        const double b = -mz_s*tri_x[n][q] + mz_c*tri_y[n][q];
+        const double a =  c*tri_x[n][q] + s*tri_y[n][q];
+        const double b = -s*tri_x[n][q] + c*tri_y[n][q];
         a0 = MIN(a0,a); a1 = MAX(a1,a);
         b0 = MIN(b0,b); b1 = MAX(b1,b);
     }
     
-    mz_x0 = 0.5*(a0+a1);
-    mz_y0 = 0.5*(b0+b1);
-    mz_a = 0.5*(a1-a0) + mz_gap*h;
-    mz_b = 0.5*(b1-b0) + mz_gap*h;
+    z[0] = 0.5*(a0+a1);
+    z[1] = 0.5*(b0+b1);
+    z[2] = c;
+    z[3] = s;
+    z[4] = 0.5*(a1-a0);
+    z[5] = 0.5*(b1-b0);
+    
+    return true;
+}
+
+void sixdof_obj_fnpf::momentum_zone(lexer *p, double h)
+{
+    mz_h = 0.0;
+    double z[6];
+    
+    // curvilinear grid (G 50): the pressure on the hull
+    if(p->geo_curv==1 || !hull_frame(p,z))
+    return;
+    
+    mz_x0 = z[0];
+    mz_y0 = z[1];
+    mz_c = z[2];
+    mz_s = z[3];
+    mz_a = z[4] + mz_gap*h;
+    mz_b = z[5] + mz_gap*h;
     mz_h = h;
 }
 

@@ -83,7 +83,8 @@ NHF_INL sfr nhf_clim(sfr dz, sfr dx, sfr mx)
 
 //  ------------------------------------------------------------------------------------------------------ nh_prepare
 //  a: [0] WL0, [1] WLh, [2] WLo, [3] the non-hydrostatic columns (0, 1), [4] w* (WH), [5] omegaF, [6] WH0, [7] WHp, [8] VISC,
-//  [9] EV, [10] DZN, [11] DZP; b: [12] flagslice4 > 0, [13] wet, [14] deep; r: [45] dt/dt_old
+//  [9] EV, [10] DZN, [11] DZP; b: [12] flagslice4 > 0, [13] wet, [14] deep; r: [45] dt/dt_old; P.si 256 (A 505 1): a: [15] the
+//  rates of the relaxation zones, the inner part of a zone (sigma dt > 3, rz_nhcut) is hydrostatic
 NHF_INL void nhk_cprep(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -109,6 +110,9 @@ NHF_INL void nhk_cprep(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     const int jm = P.jmax;
     const bool dry = (fs[q-jm]>0 && wt[q-jm]!=1) || (fs[q+jm]>0 && wt[q+jm]!=1) || (fs[q-1]>0 && wt[q-1]!=1) || (fs[q+1]>0 && wt[q+1]!=1);
     F[P.a[3]+q] = (wt[q]==1 && h0>10.0f*P.a544 && B[P.a[14]+q]==1 && !dry) ? 1.0f : 0.0f;
+
+    if((P.si&256)!=0 && nhf_max(F[P.a[15]+4*q],F[P.a[15]+4*q+2])>3.0f)
+    F[P.a[3]+q] = 0.0f;
 
     if(wt[q]!=1)
     {
@@ -328,7 +332,8 @@ NHF_INL void nhf_cslope(const nhf_par P, const device sfr *F, const device nhf_u
 //  [18] VHD, [19] accU, [20] accV, [21] the walls (4 per column), [22] WL of the boundary state, [23] D, [24] O, [26] eta^n,
 //  [27] de, [28] Tx, [29] Ty, [30] Qx, [31] Qy, [32] phi, [33] w*, [34] b, [35] the still water depth, [37] the numbers of the
 //  step of the boundary faces, [38] their static numbers, [39] their layers; b: [25] flagslice4 > 0; i: [36] per column the
-//  boundary faces of its sides +x, -x, +y, -y (-1 none), [40] the boundary faces (nhk_sbc)
+//  boundary faces of its sides +x, -x, +y, -y (-1 none), [40] the boundary faces (nhk_sbc); P.si 256 (A 505 1): a: [41] the
+//  rates and targets of the relaxation zones
 //  b = -F(de, phi): the mass row, the constraint rows of a non-hydrostatic column in metres
 NHF_INL void nhk_cres(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
@@ -365,6 +370,9 @@ NHF_INL void nhk_cres(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     b[0] = -(de[q] + P.dt*s);
     else
     b[0] = -(pw*(e0 + de[q] + dep) - wl0 + P.dt*s);
+
+    if((P.si&256)!=0)
+    b[0] -= F[P.a[41]+4*q+2]*(e0 + de[q] - F[P.a[41]+4*q+3]);
 
     if(F[P.a[9]+q]<0.5f)
     return;
@@ -441,7 +449,9 @@ NHF_INL void nhk_casm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const bool fl = B[P.a[25]+q]>0;
     const bool act = fl && F[P.a[9]+q]>0.5f;
 
-    D[0] = fl ? F[P.a[10]+q] : 1.0f;
+    const bool rz = (P.si&256)!=0;
+
+    D[0] = fl ? F[P.a[10]+q] + (rz ? F[P.a[41]+4*q+2] : 0.0f) : 1.0f;
 
     if(!act)
     for(int r=1; r<NB; ++r)
@@ -511,7 +521,8 @@ NHF_INL void nhk_casm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
         const sfr zR = F[P.a[6]+Q];
         const sfr aL = F[P.a[9]+L]>0.5f ? 1.0f : 0.0f;
         const sfr aR = F[P.a[9]+Q]>0.5f ? 1.0f : 0.0f;
-        const sfr cc = (hL+hR)>0.0f ? H/(dn*(hL + hR)) : 0.0f;
+        const sfr fz = rz ? 1.0f/(1.0f + 0.5f*(F[P.a[41]+4*L+(xf ? 0 : 1)] + F[P.a[41]+4*Q+(xf ? 0 : 1)])) : 1.0f;
+        const sfr cc = (hL+hR)>0.0f ? fz*H/(dn*(hL + hR)) : 0.0f;
         sfr sl = nhf_clim((zR + zn[0]*hR) - (zL + zn[0]*hL),dn,P.r[46]);
 
             for(int k=0; k<K; ++k)

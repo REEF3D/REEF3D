@@ -1598,6 +1598,8 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
 
     if(!conservative)
     {
+        convection_div(p,a,c,uin,U,V,W);
+
         // the sweeps of the diffusion read the velocities the convection holds on the device
         if(c==0)
         if(idiff2_FS_device *dp = dynamic_cast<idiff2_FS_device*>(pdiff))
@@ -2004,6 +2006,7 @@ void momentum_rk::component_lowstorage(lexer *p, fdm *a, ghostcell *pgc, vrans *
     MOMRK_LOOP(c, F(i,j,k) = 0.0; )
 
     convection_start(p,a,c,un,a->u,a->v,a->w);
+    convection_div(p,a,c,un,a->u,a->v,a->w);
 
     MOMRK_LOOP(c, uk(i,j,k) += gs*p->dt*cpor*F(i,j,k) + zs*p->dt*cpor*C(i,j,k); )
 
@@ -2260,6 +2263,57 @@ void momentum_rk::convection_start(lexer *p, fdm *a, int c, field &f, field &U, 
     pconvec->start(p,a,f,c+1,U,V,W);
 }
 
+// the single-phase level set with a scheme in flux form: all but D 10 5 and 8, and the Godunov convection of the
+// one-step schemes (N 40 5, 6)
+bool momentum_rk::convection_div_on(lexer *p)
+{
+    return psingle!=nullptr && !conservative && p->D10!=0 && p->D10!=5 && p->D10!=8 && p->N40!=5 && p->N40!=6;
+}
+
+// The convection in flux form gives -div(f u) = -u grad f - f div u. The cells of the water are free of
+// divergence and the last term is 0, but not the cells of the air next to it where cfd_singlephase::band has no
+// solution (a pocket of air closed by water) or keeps the extension as it is. Where such a pocket fills, the
+// water runs together in it, div u is negative, and -f div u makes the jets into it faster from step to step.
+// The control volume of a face lies half in either cell: f div u of the half in the air is taken out again,
+// and the convection there is u grad f. The other cells keep the flux form.
+void momentum_rk::convection_div(lexer *p, fdm *a, int c, field &f, field &U, field &V, field &W)
+{
+    if(!convection_div_on(p) || (c==1 && p->j_dir==0))
+    return;
+
+    field &F = FGH(a,c);
+
+    const bool y = p->j_dir==1;
+    const int M = p->margin;
+    const long sJ = p->kmax, sI = (long)p->jmax*p->kmax;
+    const long st = c==0 ? sI : (c==1 ? sJ : 1);
+    const double wl = pic_gfm_wet41_level(p);
+    const double *const ph = a->phi.V;
+    const double *const u = U.V, *const v = V.V, *const w = W.V;
+
+    MOMRK_LOOP(c,
+        const long q0 = IJK;
+        const bool w0 = ph[q0]>=wl;
+        const bool w1 = ph[q0+st]>=wl;
+
+        // (a face between two cells in the air takes the velocity of the water after the projection)
+        if(w0!=w1)
+        {
+            // the cell of the air
+            const long q = w0 ? q0+st : q0;
+            const int ii = i+((w0 && c==0) ? 1 : 0);
+            const int jj = j+((w0 && c==1) ? 1 : 0);
+            const int kk = k+((w0 && c==2) ? 1 : 0);
+
+            double d = (u[q]-u[q-sI])/p->DXN[ii+M] + (w[q]-w[q-1])/p->DZN[kk+M];
+            if(y)
+            d += (v[q]-v[q-sJ])/p->DYN[jj+M];
+
+            F(i,j,k) += 0.5*f(i,j,k)*d;
+        }
+    )
+}
+
 void momentum_rk::diffusion_start(lexer *p, fdm *a, ghostcell *pgc, int c, field &f, field &U, field &V, field &W, double weight)
 {
     if(c==0)
@@ -2341,9 +2395,10 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
         {
             const double s = double(apn);
             cout<<"N 60 time after the projection: per step relaxation on the device "<<apt[0]/s<<" + read of the velocities "<<apt[1]/s
-                <<" + relaxation of the velocities "<<apt[2]/s<<" + relaxation of the pressure "<<apt[3]/s<<" + ghost cells "<<apt[4]/s<<" s"<<endl;
+                <<" + relaxation of the velocities "<<apt[2]/s<<" + relaxation of the pressure "<<apt[3]/s<<" + ghost cells "<<apt[4]/s
+                <<" + velocity into the air "<<apt[5]/s<<" s"<<endl;
 
-            for(int q=0; q<5; ++q)
+            for(int q=0; q<6; ++q)
             apt[q] = 0.0;
             apn = 0;
         }
@@ -2360,6 +2415,9 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
     // the single-phase level set (F 41 1): the faces in the air from the water
     if(psingle!=nullptr)
     psingle->air_velocity(p,a,pgc,u,v,w);
+
+    // (in the line above from the next step on)
+    lap(5);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 340,
+ "description": "The dam break on a box of Kleefsman et al. on 8 cm cells, single-phase level set (F 41 1), the box as cut cells (D 1 2). Its sides cut the cells in part and half open cells have their centre in the box. Before PICFSF patch 0072 the vertical convection flux was 0 next to these cells: the velocity grew at the edge of the box and the run stopped after 326 steps (1.23 s).",
+ "tags": [
+  "quick",
+  "3d",
+  "levelset",
+  "solid",
+  "singlephase"
+ ],
+ "covers": [
+  "flux_face_CDS2::closed",
+  "momentum_rk::convection_div",
+  "solid_aperture.h D 1 2"
+ ]
+}

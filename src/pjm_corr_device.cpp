@@ -42,8 +42,12 @@ Architect: Hans Bihs
 #include<cmath>
 #include<unistd.h>
 
+pjm_corr_device *pjm_corr_device::self = nullptr;
+
 pjm_corr_device::pjm_corr_device(lexer *p)
 {
+    self = this;
+
     if(const char *e=getenv("REEF3D_CFD_DEVICE_PCHECK"))
     chk = (e[0]=='1');
 
@@ -61,6 +65,9 @@ pjm_corr_device::pjm_corr_device(lexer *p)
 
 pjm_corr_device::~pjm_corr_device()
 {
+    if(self==this)
+    self = nullptr;
+
     delete rmg;
     delete dev;
 }
@@ -93,8 +100,10 @@ bool pjm_corr_device::use(lexer *p, density *pd)
     why = "another density than the two-phase density of the level set";
     else if(p->W30>0 || p->W32>0)
     why = "compressible air (W 30, W 32)";
-    else if(gfm_single(p))
-    why = "the single phase of PIC (F 81)";
+    else if(p->F41==2)
+    why = "the pressure of closed air pockets (F 41 2)";
+    else if(gfm_single(p) && p->X10>0)
+    why = "the single phase (F 41 1, F 81 1) with floating bodies";
     else if(p->X49>0)
     why = "the share of the direct forcing in the faces (X 49)";
     else if(solid_walls(p))
@@ -463,8 +472,11 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
         in[0][IJK] = 1;
     }
 
-    // a closed domain: one face keeps the fixed value as the level of the pressure
-    if(ndirichlet==0)
+    noopen = (ndirichlet==0);
+
+    // a closed domain: one face keeps the fixed value as the level of the pressure (the single phase has it at
+    // the free surface)
+    if(ndirichlet==0 && !gfm_single(p))
     {
         if(pin_g<0)
         why = "a domain without a boundary face";
@@ -555,6 +567,13 @@ void pjm_corr_device::par(lexer *p, cfd_host_par &H, double alpha) const
     H.dtu=alpha*p->dt;
     H.rdt=1.0/(alpha*p->dt);
 
+    if(gfm_single(p))
+    {
+    H.pgr = 3;
+    H.q0 = pic_gfm_wet_level(p);
+    H.q1 = pic_gfm_theta(p,0.0,-1.0);      // its lower limit
+    }
+
     H.bM=int(bM);
     H.rP=int(rP); H.rD=int(rD); H.rF=int(rF); H.rU=int(rU); H.rA=int(rA);
     H.rsk=int(rsk); H.rsi=int(rsi); H.rhh=int(rhh);
@@ -587,6 +606,28 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
 
         if(!masks(p,a))
         return false;
+    }
+
+    // the single phase in a closed domain full of water: nothing holds the level of the pressure
+    // (the host sets it in a cell, poisson_regions.h)
+    if(gfm_single(p) && noopen)
+    {
+        const double wet = pic_gfm_wet_level(p);
+        bool air = false;
+
+        for(int ci=0; ci<p->knox && !air; ++ci)
+        for(int cj=0; cj<p->knoy && !air; ++cj)
+        for(int ck=p->knoz-1; ck>=0 && !air; --ck)
+        {
+        const long q = (long(ci-p->imin)*p->jmax + cj-p->jmin)*p->kmax + ck-p->kmin;
+        air = (p->flag4[q]>0 && a->phi.V[q]<wet);
+        }
+
+        if(!air)
+        {
+        off(p,"a closed domain full of water is not in the projection of the device");
+        return false;
+        }
     }
 
     const double t1 = tm ? cfd_device_clock::now() : 0.0;
@@ -718,6 +759,106 @@ void pjm_corr_device::compare(lexer *p, fdm *a)
     }
 }
 
+// the coarse levels and the solve of what lies on level 0
+int pjm_corr_device::krylov(lexer *p, double tol, int &bt, double &rel)
+{
+    rmg->coarsen(nlev);
+    rmg->set_batch(bt);
+    rel = 1.0;
+    rmg->set_method(minres ? 1 : 0);
+    int it = rmg->krylov_gpu(nlev,sweeps,sweeps,0,minres ? 2 : 16,1,tol,MIN(MAX(p->N46,1),PMAXIT),rel);
+    bt = rmg->batch();
+
+    // it did not get on: BiCGStab from the start, on the same levels
+    if(minres && !(rel<=1.0001*tol))
+    {
+    ++nbicg;
+    rmg->set_method(0);
+    it += rmg->krylov_gpu(nlev,sweeps,sweeps,0,2,1,tol,MIN(MAX(p->N46,1),PMAXIT),rel);
+    }
+
+    return it;
+}
+
+// The volume correction of PIC (pic_f::volume_correct, F 81 1): the matrix of the projection with the current level set
+// and the right-hand side a->rhsvec, solved to tol; the solution in the cells of the water into q, 0 in the air
+bool pjm_corr_device::volume(lexer *p, fdm *a, field &q, double tol)
+{
+    return takes_volume(p) && self->volume_solve(p,a,q,tol);
+}
+
+bool pjm_corr_device::takes_volume(lexer *p)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_PICVOL"); return !(e!=nullptr && e[0]=='0');}();
+
+    // the projection of this run has made the levels and the bytes of the cells
+    return on && self!=nullptr && !self->failed && !self->chk && self->rmg!=nullptr && gfm_single(p);
+}
+
+bool pjm_corr_device::volume_solve(lexer *p, fdm *a, field &q, double tol)
+{
+    const int *fl[4] = {p->flag4, p->flag1, p->flag2, p->flag3};
+
+    for(int m=0; m<4; ++m)
+    if(!host_same(sf[m].data(),fl[m],size_t(ncell)*sizeof(int)))
+    return false;
+
+    volrhs.assign(size_t(ncell),0.0);
+    n=0;
+    LOOP
+    {
+    volrhs[IJK] = a->rhsvec.V[n];
+    ++n;
+    }
+
+    // the right-hand side where the projection has the velocity u, sent again by every projection
+    abs = false;
+    dev->put(oPHI,a->phi.V,ncell);
+    dev->put(oU,volrhs.data(),ncell);
+
+    cfd_host_par H;
+    par(p,H,1.0);
+    H.first = 1;
+    H.aX0 = H.aU;
+    dev->launch_fixed(CFK_prow,H);
+
+    std::string err;
+    double rel = 1.0;
+
+    if(sidesnew)
+    {
+    rmg->set_sides(minres ? sides : -1);
+    sidesnew = false;
+    }
+
+    // (a device that failed: the projection says so)
+    if(!dev->sync(err))
+    return false;
+
+    krylov(p,tol,vbatch,rel);
+
+    if(!rmg->sync(err))
+    return false;
+
+    const double bn = rmg->krylov_start();
+
+    if(!(rel<=0.1) || !(bn==bn))
+    return false;
+
+    const float *G = (const float*)fx;
+    const double wet = pic_gfm_wet_level(p);
+
+    LOOP
+    q(i,j,k) = a->phi(i,j,k)<wet ? 0.0 : double(G[rU + long(k)*rsk + long(i+1)*rsi + ((i+j)&1)*rhh + ((j+1)>>1)]);
+
+    static bool said = false;
+    if(p->mpirank==0 && !said)
+    cout<<"N 60 "<<p->N60<<": the volume correction of PIC with the solve of the projection on the device"<<endl;
+    said = true;
+
+    return true;
+}
+
 bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w, double alpha, int &iter, double &relres)
 {
     const bool tm = cfd_device_clock::on();
@@ -732,20 +873,8 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
     sidesnew = false;
     }
 
-    rmg->coarsen(nlev);
-    rmg->set_batch(batch);
     double rel = 1.0;
-    rmg->set_method(minres ? 1 : 0);
-    int it = rmg->krylov_gpu(nlev,sweeps,sweeps,0,minres ? 2 : 16,1,ptol,MIN(MAX(p->N46,1),PMAXIT),rel);
-    batch = rmg->batch();
-
-    // it did not get on: BiCGStab from the start, on the same levels
-    if(minres && !(rel<=1.0001*ptol))
-    {
-    ++nbicg;
-    rmg->set_method(0);
-    it += rmg->krylov_gpu(nlev,sweeps,sweeps,0,2,1,ptol,MIN(MAX(p->N46,1),PMAXIT),rel);
-    }
+    int it = krylov(p,ptol,batch,rel);
 
     if(!rmg->sync(err))
     {

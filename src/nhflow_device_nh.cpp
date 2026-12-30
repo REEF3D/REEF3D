@@ -437,7 +437,7 @@ void nhflow_device::nh_rows(const nhf_host_par &H, int kernel)
     k[23]=int(offF[NA_CMG]+cl[0].D); k[24]=int(offF[NA_CMG]+cl[0].O); k[25]=offB[NB_FS4]; k[26]=offF[NA_SE0]; k[27]=offF[NA_CDE];
     k[28]=offF[NA_STX]; k[29]=offF[NA_STY]; k[30]=offF[NA_SQX]; k[31]=offF[NA_SQY]; k[32]=offF[NA_CPH]; k[33]=offF[NA_CWS];
     k[34]=int(offF[NA_CMG]+cl[0].b); k[35]=offF[NA_DEP]; k[36]=offI[NI_CNB]; k[37]=offF[NA_SBN]; k[38]=offF[NA_SBF];
-    k[39]=offF[NA_SBQ]; k[40]=offI[NI_SBW];
+    k[39]=offF[NA_SBQ]; k[40]=offI[NI_SBW]; k[41]=offF[NA_RZS];
     run(kernel,K);
 }
 
@@ -627,6 +627,7 @@ void nhflow_device::nh_solve(lexer *p)
     k[0]=offF[NA_SWL0]; k[1]=offF[NA_CWH]; k[2]=offF[NA_CWO]; k[3]=offF[NA_CAC]; k[4]=offF[NA_CWS]; k[5]=offF[NA_OMF];
     k[6]=offF[NA_WH0]; k[7]=offF[NA_SWP]; k[8]=offF[NA_VISC]; k[9]=offF[NA_EV]; k[10]=offF[NA_DZN]; k[11]=offF[NA_DZP];
     k[12]=offB[NB_FS4]; k[13]=offB[NB_WET]; k[14]=offB[NB_DEEP];
+    k[15]=offF[NA_RZS];
     run(NHK_cprep,K);
     }
 
@@ -822,7 +823,7 @@ void nhflow_device::nh_solve(lexer *p)
 
     // the solution: the face discharges and the transport of the step
     nh_faces(H);
-    si_faces(p);
+    si_faces(p,true);
 
     siters_nh += its;
     ++csolves;

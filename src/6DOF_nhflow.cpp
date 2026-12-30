@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"6DOF_nhflow.h"
+#include"coral/reef3d/coral_membranes.h"
 #include"6DOF_obj.h"
 #include"6DOF_external.h"
 #include"lexer.h"
@@ -510,6 +511,51 @@ bool sixdof_nhflow::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<dou
         adv_count = int(v[k++]); adv_iter = int(v[k++]); adv_time = v[k++];
     }
     return true;
+}
+
+// the membranes X 330, those of every body with their length and the number of the body in the names of their fields
+void sixdof_nhflow::membrane_ckpt_state(std::vector<double> &v)
+{
+    for(int nb=0; nb<number6DOF; ++nb)
+    {
+        std::vector<double> s;
+        fb_obj[nb]->membranes()->ckpt_state(s);
+        v.push_back(double(s.size()));
+        v.insert(v.end(),s.begin(),s.end());
+        fb_obj[nb]->membrane_ckpt_memory(v,nullptr);
+    }
+}
+
+bool sixdof_nhflow::membrane_ckpt_restore(lexer *p, const std::vector<double> &v)
+{
+    size_t k=0;
+    
+    for(int nb=0; nb<number6DOF; ++nb)
+    {
+        const size_t n = (k<v.size()) ? size_t(v[k++]) : 0;
+        
+        if(n==0 || k+n>v.size() || !fb_obj[nb]->membranes()->ckpt_restore(p,std::vector<double>(v.begin()+k,v.begin()+k+n)))
+        return false;
+        
+        k += n;
+        
+        std::vector<double> none;
+        if(!fb_obj[nb]->membrane_ckpt_memory(none,&v[0]+k,v.size()-k))
+        return false;
+        
+        k += 13;
+    }
+    
+    return k==v.size();
+}
+
+void sixdof_nhflow::membrane_ckpt_fields(lexer *p, const std::function<void(const char*,char,double*)> &field, bool restore)
+{
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->membranes()->ckpt_fields(p,[&](const char *n, char kind, double *f)
+    {
+        field((number6DOF>1 ? "body"+std::to_string(nb)+"_"+n : std::string(n)).c_str(),kind,f);
+    },restore);
 }
 
 // runtime coupling (reefcouple, I 243): CoG, velocity, angular velocity (inertial), rotation of body n

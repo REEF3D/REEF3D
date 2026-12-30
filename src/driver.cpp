@@ -431,6 +431,24 @@ void driver::coral_ini()
         if(p->A10==5 && d->wall!=nullptr)
         pnhfconvec->set_hook(d->thinbody,0);
         
+        // restart: the fields of the walls on the grid, now that they are there
+        if(p->I45==1 && p->A10==5 && d->wall!=nullptr)
+        {
+            reefckpt ck;
+            std::string msg;
+            bool ok = ck.read_open(p,"",msg);
+            if(ok)
+            ckpt_walls([&](const char *n, char k, double *V)
+            { ok = ck.has(n) && (k=='S' ? ck.get_S(n,V) : (k=='F' ? ck.get_F(n,V) : ck.get_C(n,V))) && ok; },true);
+            if(!ok)
+            {
+                if(p->mpirank==0)
+                cout<<endl<<"!!! I 45: the checkpoint has no fields of the walls of coral.txt "<<msg<<" !!!"<<endl<<endl;
+                pgc->final(true);
+                exit(1);
+            }
+        }
+        
         if(pcoral->walls_changed())
         pnhfmom->inidisc(p,d,pgc,pnhfsf);
 

@@ -83,7 +83,7 @@ void nhflow_momentum_func::reconstruct(lexer *p, fdm_nhf *d, ghostcell *pgc, nhf
     slice4 &E = d->zeta!=nullptr ? *d->zeta : d->eta;
     
     // X 15 11: the level is part of the pressure in the Rhie-Chow velocities (nhflow_bodyflux::rc_gravity)
-    if(p->X15==11 && p->X10>0)
+    if(nhflow_bodyflux::on(p,d))
     nhflow_bodyflux::rc_level(p,d,E);
     
     precon->reconstruct_2D_x(p, pgc, d, E, d->ETAs, d->ETAn);

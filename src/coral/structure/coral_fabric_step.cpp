@@ -168,10 +168,16 @@ bool coral_fabric_step::factorise(const Eigen::SparseMatrix<double> &A0)
     t.push_back(trip(3*(int)q+2,3*(int)q+2,kf_[q]));
     
     ++nfac_;
-    ill_ = false;
     n_ = A0.rows();
     
-    return lu_.compute((int)n_,t) || factorise_ldlt();
+    return factorise_entries();
+}
+
+bool coral_fabric_step::factorise_entries()
+{
+    ill_ = false;
+    
+    return lu_.compute((int)n_,t_) || factorise_ldlt();
 }
 
 void coral_fabric_step::weak_couplings(const Eigen::SparseMatrix<double> &A0)
@@ -368,4 +374,43 @@ bool coral_fabric_step::solve(const Eigen::SparseMatrix<double> &A0, const Eigen
     }
     
     return v.allFinite();
+}
+
+void coral_fabric_step::save_state(std::vector<double> &s) const
+{
+    s.assign({(double)nfac_, (double)its_, conv_ ? 1.0 : 0.0, ill_ ? 1.0 : 0.0, (double)n_, (double)nspr_, (double)t_.size(), (double)weak_.size()});
+    
+    for(const auto &e : t_)
+    {
+        s.push_back(e.row());
+        s.push_back(e.col());
+        s.push_back(e.value());
+    }
+    
+    s.insert(s.end(),weak_.begin(),weak_.end());
+}
+
+bool coral_fabric_step::load_state(const std::vector<double> &s)
+{
+    if(s.size()<8 || s.size()!=8 + 3*(size_t)s[6] + (size_t)s[7])
+    return false;
+    
+    nfac_ = (int)s[0];
+    its_ = (int)s[1];
+    conv_ = s[2]>0.5;
+    n_ = (Eigen::Index)s[4];
+    nspr_ = (size_t)s[5];
+    
+    size_t k=8;
+    t_.clear();
+    
+    for(size_t q=0; q<(size_t)s[6]; ++q, k+=3)
+    t_.push_back(Eigen::Triplet<double>((int)s[k],(int)s[k+1],s[k+2]));
+    
+    weak_.assign(s.begin()+k,s.end());
+    
+    if(nfac_==0 || t_.empty())
+    return true;
+    
+    return factorise_entries() && (s[3]<0.5 || ill_ || factorise_ldlt());
 }
