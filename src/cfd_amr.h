@@ -56,6 +56,7 @@ class sixdof;
 class wave_interface;
 class bc_zone_set;
 class sixdof_cfd;
+class sixdof_obj_cfd;
 class cfd_amr_6dof;
 class momentum;
 class momentum_rk;
@@ -706,6 +707,7 @@ private:
     void body_end();
     bool hull_share_on() const;
     void hull_share(int l);                     // the shares of the bodies on the patches of level l, for level 0
+    void body_out();
     int patch_forcing() const { return bodies ? 1 : (solids ? 2 : 0); }
     // the nets and fish (momentum_sink): their forces on the fluid on every patch, G 7 0
     void net_forces();

@@ -20,7 +20,6 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"momentum_sink.h"
 #include"cfd_amr.h"
 #include"reef3d_mpmd.h"
 #include"lexer.h"
@@ -774,8 +773,8 @@ void cfd_amr::sub_check(lexer *p)
     sub_dis = 0.0;
     MPI_Allreduce(MPI_IN_PLACE,&q,1,MPI_DOUBLE,MPI_MAX,reef3d_comm());
 
-    // (floating bodies, nets and rod trees: level 0 advances them with one time step, the finest level here)
-    if(q<=sub_limit || bodies || rods || momentum_sink::any())
+    // (X 198: the bodies need the predicted velocity of the patches, step_comp advances them before)
+    if(q<=sub_limit || (bodies && p->X198>0))
     return;
 
     sub_hold = sub_steps;
@@ -783,6 +782,27 @@ void cfd_amr::sub_check(lexer *p)
     if(p->mpirank==0)
     cout<<"CFD AMR: the fluxes at a patch edge disagree ("<<q<<" cells): one time step for all levels in the steps "
         <<p->count+1<<" to "<<p->count+sub_steps<<endl;
+}
+
+// the output of the bodies once per step, after its small steps (body_end: with the hull on level 0 at the final pose)
+void cfd_amr::body_out()
+{
+    for(int nb=0; nb<b6->objects(); ++nb)
+    {
+        sixdof_obj_cfd *o = b6->object(nb);
+
+        // the position and the velocity of this body
+        o->update_fbvel(p0,pgc0);
+
+        if(p0->X50==1)
+        o->print_vtp(p0,pgc0);
+
+        if(p0->X50==2)
+        o->print_stl(p0,pgc0);
+
+        o->print_parameter(p0,pgc0);
+        o->lateral_line(p0,a0,pgc0);
+    }
 }
 
 void cfd_amr::step_small(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
@@ -801,6 +821,10 @@ void cfd_amr::step_small(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof
     q->pp->G7 = 0;
     in_group = true;
     p->dt = dt/double(n);
+
+    // the bodies: a step as long as that of the finest level (the force file as there), the output at the end
+    if(bodies)
+    b6->amr_quiet = true;
 
     for(int m=0; m<n; ++m)
     {
@@ -824,6 +848,29 @@ void cfd_amr::step_small(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof
     }
 
     lvc_step_end();
+
+    // the loads for the next step of the finest level, as after its own
+    if(bodies)
+    {
+        b6->amr_quiet = false;
+        body_loads(mom0->amr_stages()-1,t+dt,false);
+
+        // ... and the shares of the hull for the next step of level 0 (hull_share), or it would take those before these steps
+        if(hull_share_on())
+        {
+            for(int l=1; l<=maxlev; ++l)
+            hull_share(l);
+            for(field *f : {&a->fbf1,&a->fbf2,&a->fbf3})
+            std::fill(f->V,f->V+asize(p),0.0);
+
+            const vector<std::function<field&(int)>> shares = {[this](int g) -> field& { return gfd(g)->fbf1; },
+                [this](int g) -> field& { return gfd(g)->fbf2; }, [this](int g) -> field& { return gfd(g)->fbf3; }};
+            for(int l=maxlev; l>=1; --l)
+            restrict_level(l,shares,{});
+        }
+
+        body_out();
+    }
 
     if(adapt && p->G2>0 && p->count%p->G2==0)
     regrid(p,pgc);

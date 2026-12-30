@@ -77,6 +77,8 @@ public:
     // ... G 7 1: level 0 steps with a predicted copy of the bodies (the loads of the last stage of
     // the finest level, no output); the finest level advances them (sixdof_obj_cfd::amr_stage_cfd)
     bool amr_predict = false;
+    // several steps of all levels in one step (cfd_amr::step_small): the output of the bodies after the last one
+    bool amr_quiet = false;
 
 private:
    void setup(lexer*,fdm*,ghostcell*);

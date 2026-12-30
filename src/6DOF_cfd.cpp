@@ -158,6 +158,9 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
         {
             fb_obj[nb]->saveTimeStep(p,iter);
             
+            if(amr_quiet)
+            continue;
+
             if(p->X50==1)
             fb_obj[nb]->print_vtp(p,pgc);
             
