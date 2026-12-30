@@ -85,8 +85,8 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     no(p->A560>0 && mb,"a turbulence model (A 560) on blocks or patches");
     no(p->A560>0 && p->A627_c>0.0,"the floor of the eddy viscosity of a turbulence model (A 627)");
     no(p->A519!=0 && p->A519!=1,"the wall friction A 519 2");
-    no(p->A505==1,"the implicit relaxation zones (A 505 1)");
-    no(p->B98==2 || p->B99==1 || p->B99==2 || p->B95!=0.0,"relaxation zones in the semi-implicit step");
+    no((p->B98==2 || p->B99==1 || p->B99==2) && (mb || p->geo_mb>0 || p->G1>0 || p->geo_curv==1 || nhflow_momentum_SI::blockform()),
+       "relaxation zones in the semi-implicit step on other than one Cartesian grid");
     no(p->A620>0 && p->A600==0,"the density (A 620) without tracers (A 600)");
     no(p->A623>0 && p->A600==0,"the stratified mixing (A 623) without tracers (A 600)");
     no(p->A550>0,"wave breaking (A 550)");
@@ -115,7 +115,7 @@ nhf_host_par nhflow_device::si_par(lexer *p)
     H.a546 = si!=nullptr ? si->thin_depth(p) : p->A546;
     H.a548 = p->A548;
     H.si = (sqini ? 1 : 0) | (svisc ? 2 : 0) | (p->A539>=1 ? 4 : 0) | ((p->A519==1 || p->A519==2) ? 8 : 0)
-         | (stl ? 16 : 0) | ((stl && houx) ? 32 : 0) | ((stl && houy) ? 64 : 0);
+         | (stl ? 16 : 0) | ((stl && houx) ? 32 : 0) | ((stl && houy) ? 64 : 0) | (szon==2 ? 256 : 0);
     return H;
 }
 
@@ -191,9 +191,9 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
     return false;
     }
 
-    // relaxation zones (the zones of B 520 1, 2): not in the semi-implicit step of the device (relax() of the CPU has nothing to
-    // do with the open edges alone)
-    if(nz>0)
+    // relaxation zones (also those of B 520 1, 2): on one Cartesian grid (relax() of the CPU has nothing to do with the open
+    // edges alone)
+    if(nz>0 && szon==0)
     {
     err = "relaxation zones in the semi-implicit step";
     return false;
@@ -738,8 +738,93 @@ void nhflow_device::si_begin(lexer *p)
         run(NHK_smlf,K);
     }
 
+    // the relaxation zones: the targets of the step, their rates (A 505 1: rz_targets)
+    if(szon>0)
+    si_zones(p);
+
     if(stl)
     si_tlbegin(p);
+}
+
+// the relaxation zones of the step: the factors (iowave::relax_stage_factor) and the targets, with B 95 those of t^{n+1}
+// (wavegen_stage_nhflow), else those of t^n (wavegen_precalc_nhflow); the levels of the targets are those of t^n
+void nhflow_device::si_zones(lexer *p)
+{
+    // B 95 0 with A 505 1: the reference step of the zones from the grid
+    if(szon==2)
+    si->rz_auto(p,spgc,sd);
+
+    // the exponent of the factors: dt/B 95 (B 95 -1: 1), with a generation zone only (wavegen_stage_nhflow)
+    const double f = (p->B95>0.0 && p->B98==2) ? p->dt/std::max(p->B95,1.0e-20) : 1.0;
+
+    if(f!=szf)
+    {
+        std::vector<double> g(nz), b(nz), lg(nz), lb(nz);
+
+        auto fac = [&](double r){ return (r>0.0 && r<1.0) ? pow(r,f) : r; };
+        auto rate = [&](double r){ return r>=1.0 ? 0.0 : -log(std::max(fac(r),1.0e-300)); };
+
+        for(long z=0; z<nz; ++z)
+        {
+        g[z] = fac(szg[z]);
+        b[z] = fac(szb[z]);
+        lg[z] = rate(szg[z]);
+        lb[z] = rate(szb[z]);
+        }
+
+        // (the queued launches of the step before read the factors)
+        std::string err;
+        be->sync(err);
+        ++nsync;
+
+        const std::pair<int,const std::vector<double>*> v[4] = {{NA_ZRG,&g},{NA_ZRB,&b},{NA_RZG,&lg},{NA_RZB,&lb}};
+        for(const auto &q : v)
+        { if(bits==64) put<double>(q.first,q.second->data(),nz); else put<float>(q.first,q.second->data(),nz); }
+
+        szf = f;
+    }
+
+    wave_targets(p,p->B95!=0.0 && p->B98==2 ? p->simtime + p->dt : p->simtime);
+
+    if(szon==2)
+    si_zone_run(si_par(p),0);
+}
+
+void nhflow_device::si_zone_run(const nhf_host_par &H, int form)
+{
+    nhf_host_par K = H;
+    K.wph = H0->wph;
+    K.wrp = H0->wrp;
+    K.wsw = H0->wsw;
+    K.n = int(nz);
+    K.form = form;
+    int *a = K.a;
+    a[0]=offI[NI_ZCI]; a[1]=offI[NI_ZCJ]; a[2]=offB[NB_ZFL]; a[3]=offF[NA_ZRG]; a[4]=offF[NA_ZRB]; a[5]=offF[NA_ZET];
+    a[6]=offF[NA_TU]; a[7]=offF[NA_TV]; a[8]=offF[NA_TW]; a[9]=offF[NA_DEP]; a[10]=offF[NA_UH0]; a[11]=offF[NA_VH0];
+    a[12]=offF[NA_WH0]; a[13]=offB[NB_WET]; a[14]=offB[NB_DEEP]; a[15]=offF[NA_RZS]; a[16]=offF[NA_RZU]; a[17]=offF[NA_RZV];
+    a[18]=offF[NA_ZBE]; a[19]=offF[NA_ZBU]; a[20]=offF[NA_RZG]; a[21]=offF[NA_RZB]; a[22]=offF[NA_E0]; a[23]=offF[NA_WL];
+    run(NHK_srz,K);
+}
+
+// A 505 0: the relaxation zones blended after the solve (nhflow_momentum_SI::relax): the level, the cells, the face discharges
+void nhflow_device::si_relax(lexer *p, const nhf_host_par &H)
+{
+    si_zone_run(H,1);
+
+    for(int dir=1; dir<=2; ++dir)
+    {
+    nhf_host_par K = H;
+    columns(K);
+    K.form = dir;
+    const bool x = dir==1;
+    int *a = K.a;
+    a[0]=offF[x ? NA_SHX : NA_SHY]; a[1]=offF[NA_RZS]; a[2]=offF[x ? NA_RZU : NA_RZV]; a[3]=offF[x ? NA_SQX : NA_SQY];
+    a[4]=offF[x ? NA_SQXS : NA_SQYS]; a[5]=offF[NA_DZN]; a[6]=offB[x ? NB_FS1 : NB_FS2];
+    run(NHK_srzf,K);
+    }
+
+    ghost(NG_ETA,NA_E0);
+    ghost(NG_ETA,NA_WL);
 }
 
 // the walls of the cells (nhflow_momentum_SI::wall): 1 at a side towards a solid or the outside of the domain; the open
@@ -865,6 +950,9 @@ void nhflow_device::si_end(lexer *p)
         a[0]=offF[NA_STX]; a[1]=offF[NA_STY]; a[2]=offF[NA_SWL0]; a[3]=offF[NA_WL]; a[4]=offF[NA_E0]; a[5]=offF[NA_DET];
         a[6]=offF[NA_DEP]; a[7]=offF[NA_DZN]; a[8]=offF[NA_DXN]; a[9]=offF[NA_DYN]; a[10]=offF[NA_SGE]; a[11]=offB[NB_FS4];
         a[12]=offF[NA_SE0];
+        a[13]=offF[NA_RZS]; a[14]=offF[NA_SETI]; a[15]=offF[NA_CDE]; a[16]=offF[NA_RZD];
+        if(cnh)
+        K.si |= 128;
         K.ti[10] = bits==32 ? 1 : 0;
         K.r[54] = 1.0e-6;
         run(NHK_seta,K);
@@ -912,12 +1000,16 @@ void nhflow_device::si_end(lexer *p)
         a[27]=p->A620>0 ? int(offF[NA_TRBX]) : -1; a[28]=p->A620>0 ? int(offF[NA_TRBY]) : -1;
         a[29]=offF[NA_WL]; a[33]=offF[NA_TLWD]; a[34]=offF[NA_TLFX]; a[35]=offF[NA_TLFY]; a[36]=offF[NA_TLHC];
         a[37]=offF[NA_SE0]; a[38]=offF[NA_CDE]; a[39]=offF[NA_CWH]; a[40]=offF[NA_CNX]; a[41]=offF[NA_CNY]; a[42]=offF[NA_CPH];
-        a[43]=offF[NA_CAC];
+        a[43]=offF[NA_CAC]; a[44]=offF[NA_RZS]; a[45]=offF[NA_RZU]; a[46]=offF[NA_RZV];
         K.r[49] = p->A558;
         if(cnh)
         K.si |= 128;
         run(NHK_scell,K);
     }
+
+    // A 505 0: the relaxation zones after the solve
+    if(szon==1)
+    si_relax(p,H);
 
     // finish: the acceleration of the implicit part of the step
     if(stl)
@@ -954,7 +1046,11 @@ void nhflow_device::si_end(lexer *p)
     pair(NA_UH0,NA_VH0);
     ghost(NG_WH,NA_WH0);
 
-    si_omega(H,NA_DET);
+    // (A 505 1: deta/dt without the damping of the zones, a source spread over the layers)
+    if(szon==2)
+    ghost(NG_DET,NA_RZD);
+
+    si_omega(H,szon==2 ? NA_RZD : NA_DET);
 
     // the tracers (A 600) with the transport of the step (the multi-block grid: nhflow_device_mb::tr_run, after the fills)
     if(tnt>0 && !tr_mb)
@@ -1260,6 +1356,7 @@ void nhflow_device::si_asm_faces(lexer *p)
     k[25]=p->A620>0 ? int(offF[x ? NA_TRBFX : NA_TRBFY]) : -1;
     k[26]=offF[x ? NA_TLMX : NA_TLMY]; k[27]=offF[NA_UH0]; k[28]=offF[NA_VH0]; k[29]=offF[NA_TLHC];
     k[30]=offF[sipass>0 ? NA_TLHE : NA_E0];
+    k[31]=offF[NA_RZS]; k[32]=offF[NA_RZU]; k[33]=offF[NA_RZV];
     run(NHK_sasm,K);
     }
 
@@ -1276,6 +1373,10 @@ void nhflow_device::si_asm_faces(lexer *p)
     k[24]=offF[NA_EV]; k[25]=offF[NA_DZN]; k[26]=offF[NA_DZP]; k[27]=offF[NA_UH0]; k[28]=offF[NA_VH0];
     run(NHK_sasmbc,K);
     }
+
+    // (the zones add to bdiag in nhk_srhsw)
+    if(szon==2)
+    si_copy(p,NS,{NA_SBD,-1});
 
     if(sbc>0)
     {
@@ -1300,7 +1401,7 @@ void nhflow_device::si_asm_rhs(lexer *p)
     int *k = K.a;
     k[0]=offF[NA_SRW]; k[1]=offF[NA_SWL0]; k[2]=offF[NA_SQXE]; k[3]=offF[NA_SQYE]; k[4]=offF[NA_SQXNS]; k[5]=offF[NA_SQYNS];
     k[6]=offF[NA_SETI]; k[7]=offF[NA_SE0]; k[8]=offF[NA_DXN]; k[9]=offF[NA_DYN]; k[10]=offF[NA_SGE]; k[11]=offB[NB_FS4];
-    k[12]=offF[NA_DEP];
+    k[12]=offF[NA_DEP]; k[13]=offF[NA_RZS]; k[14]=offF[NA_SBD];
     K.ti[10] = bits==32 ? 1 : 0;
     K.ti[11] = (sipass>0 && si->eta_warm) ? 1 : 0;
     K.r[54] = 1.0e-6;
@@ -1328,6 +1429,7 @@ void nhflow_device::si_faces(lexer *p, bool last)
     k[11]=offB[x ? NB_FS1 : NB_FS2];
     // the discharges of phi (the estimate: those of the step before), the change of eta of the coupled system
     k[12]=cnh ? int(offF[x ? NA_CNX : NA_CNY]) : -1; k[13]=offF[NA_SE0]; k[14]=offF[NA_CDE];
+    k[15]=offF[NA_RZS];
     if(cnh && sipass>0)
     K.si |= 128;
     run(NHK_sfup,K);
@@ -2037,11 +2139,20 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     std::vector<double> v(NF);
     if(bits==64) get<double>(NA_OMF,v.data(),NF); else get<float>(NA_OMF,v.data(),NF);
     double m=0.0;
+    int mi=0, mj=0, mk=0;
     for(i=0; i<p->knox; ++i)
     for(j=0; j<p->knoy; ++j)
     for(k=0; k<=p->knoz; ++k)
-    if(p->flag7[FIJK]>0)
-    m = MAX(m,nhf_cdiff(v[FIJK],d->omegaF[FIJK]));
+    if(p->flag7[FIJK]>0 && nhf_cdiff(v[FIJK],d->omegaF[FIJK])>m)
+    {
+    m = nhf_cdiff(v[FIJK],d->omegaF[FIJK]);
+    mi=i; mj=j; mk=k;
+    }
+    if(where && m>0.0)
+    {
+    i=mi; j=mj; k=mk;
+    cout<<"   omega at "<<i<<" "<<j<<" "<<k<<": device "<<v[FIJK]<<" CPU "<<d->omegaF[FIJK]<<endl;
+    }
     res.push_back(std::make_pair(std::string("omega"),m));
     }
 

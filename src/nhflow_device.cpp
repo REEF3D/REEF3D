@@ -649,6 +649,15 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a : {NA_TLMX,NA_TLMY,NA_TLHX,NA_TLHY,NA_TLHC,NA_TLHE,NA_TLDT})
     len[a] = stl ? NS : 0;
     len[NA_TLWD] = stl ? 4*NS : 0;
+    // the relaxation zones of the step
+    szon = (stl && nz>0) ? (p->A505==1 ? 2 : 1) : 0;
+    szf = -1.0;
+    szg = zw.rg;
+    szb = zw.rb;
+    len[NA_RZS] = szon>0 ? 4*NS : 0;
+    len[NA_RZU] = len[NA_RZV] = szon>0 ? N : 0;
+    len[NA_RZD] = szon>0 ? NS : 0;
+    len[NA_RZG] = len[NA_RZB] = szon>0 ? nz : 0;
     // the coupled system of eta and the non-hydrostatic pressure (A 520 > 0)
     cnh = stl && p->A520>0;
     for(int a : {NA_CWH,NA_CWO,NA_CAC,NA_CPW,NA_CDE,NA_CEP})
@@ -3883,24 +3892,24 @@ void nhflow_device::balance(lexer *p, fdm_nhf *d)
     }
 }
 
-void nhflow_device::wave_targets(lexer *p)
+void nhflow_device::wave_targets(lexer *p, double t)
 {
     double ph=0.0, rp=0.0;
     int on=0;
-    pflow->nhflow_device_zones_time(p,ph,rp,on);
+    pflow->nhflow_device_zones_time(p,t,ph,rp,on);
 
     H0->wph = ph;
     H0->wrp = rp;
     H0->wsw = wsw | (on ? 16 : 0);
 
-    // an irregular wave: cos and sin of - w t - e of the components at simtime (wave_lib_irregular_1st::cache_time)
+    // an irregular wave: cos and sin of - w t - e of the components at t (wave_lib_irregular_1st::cache_time)
     if(!irrwe.empty())
     {
     const long M = long(irrwe.size()/2);
     std::vector<double> tm(2*M);
     for(long m=0; m<M; ++m)
     {
-    const double b = -irrwe[2*m]*p->simtime - irrwe[2*m+1];
+    const double b = -irrwe[2*m]*t - irrwe[2*m+1];
     tm[2*m] = cos(b);
     tm[2*m+1] = sin(b);
     }
@@ -4112,7 +4121,7 @@ void nhflow_device::step(lexer *p)
     background(p);
 
     if(nz>0)
-    wave_targets(p);
+    wave_targets(p,p->simtime);
 
     // the open edges at the start of the step (inflow_nhflow, rkinflow_nhflow)
     if(ne>0)
