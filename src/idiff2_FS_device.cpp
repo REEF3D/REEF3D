@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"idiff2_FS_device.h"
+#include"pic_gfm.h"
 #include"host_threads.h"
 #include"godunov_device.h"
 #include"idiff2_FS.h"
@@ -822,6 +823,14 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     if(pg)
     {
     H.pgr=pgls ? 2 : 1;
+
+    // the single phase: the gradient with p = 0 at the free surface (pic_gfm_grad)
+    if(pgls && gfm_single(p))
+    {
+    H.pgr = 3;
+    H.q0 = pic_gfm_wet_level(p);
+    H.q1 = pic_gfm_theta(p,0.0,-1.0);
+    }
     H.aPG=int(db+oPR); H.aPGR=int(db+oRF[c]);
     H.aP0=int(db+oDP[0]); H.aP1=int(db+oDP[1]); H.aP2=int(db+oDP[2]);
 

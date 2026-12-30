@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"pic_f.h"
 #include"pic_gfm.h"
+#include"pjm_corr_device.h"
 #include"solid_closed.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -178,6 +179,20 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
 
     pgc->start4(p,q,40);
 
+    const double N44 = p->N44;
+    const double tol = std::max(N44,1.0e-3);
+
+    // N 60: the solve with the levels of the projection on the device; the sources need no matrix there
+    bool ondev = false;
+
+    if(pjm_corr_device::takes_volume(p))
+    {
+    volume_source(p,a,r,false);
+    ondev = pjm_corr_device::volume(p,a,q,tol);
+    }
+
+    if(!ondev)
+    {
     int n=0;
     LOOP
     {
@@ -195,12 +210,12 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
 
     volume_source(p,a,r);
 
-    const double N44 = p->N44;
     const int iter = p->solveriter;
-    p->N44 = std::max(N44,1.0e-3);
+    p->N44 = tol;
     psolv->start(p,a,pgc,q,a->rhsvec,5);
     p->N44 = N44;
     p->solveriter = iter;
+    }
 
     pgc->start4(p,q,40);
 
@@ -239,7 +254,7 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
 }
 
 // the right-hand side, r - 1 in the cells of the water (rhsvec in the order of LOOP), with the matrix in a->M
-void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r)
+void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r, bool matrix)
 {
     // within 3 cells of the inflow with particles (B 60) or of an outflow
     auto open_end = [&](int ci, int cj, int ck)
@@ -251,13 +266,26 @@ void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r)
             && p->flag1[(p->knox-p->imin)*p->jmax*p->kmax + (cj-p->jmin)*p->kmax + ck-p->kmin]==OUTFLOW_FLAG;
     };
 
+    // without the matrix (the solve on a device, no closed faces there): a cell of the water next to it
+    auto wet_next = [&](int ci, int cj, int ck)
+    {
+        const int d[6][3] = {{1,0,0},{-1,0,0},{0,0,1},{0,0,-1},{0,1,0},{0,-1,0}};
+
+        for(int m=0; m<(p->j_dir==1 ? 6 : 4); ++m)
+        if(p->flag4[(ci+d[m][0]-p->imin)*p->jmax*p->kmax + (cj+d[m][1]-p->jmin)*p->kmax + ck+d[m][2]-p->kmin]>0
+           && pic_gfm_water(p,a,ci+d[m][0],cj+d[m][1],ck+d[m][2]))
+        return true;
+
+        return false;
+    };
+
     int n=0;
     LOOP
     {
         double s = 0.0;
 
-        const bool open = a->M.n[n]!=0.0 || a->M.s[n]!=0.0 || a->M.w[n]!=0.0 || a->M.e[n]!=0.0
-                       || a->M.t[n]!=0.0 || a->M.b[n]!=0.0;
+        const bool open = matrix ? (a->M.n[n]!=0.0 || a->M.s[n]!=0.0 || a->M.w[n]!=0.0 || a->M.e[n]!=0.0
+                       || a->M.t[n]!=0.0 || a->M.b[n]!=0.0) : wet_next(i,j,k);
 
         if(open && pic_gfm_water(p,a,i,j,k) && !inzone(p,p->XP[IP],p->YP[JP]) && !open_end(i,j,k))
         {

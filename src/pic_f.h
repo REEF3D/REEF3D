@@ -219,7 +219,7 @@ private:
     void volume_support(lexer*, fdm*);
     void volume_density(lexer*, fdm*, ghostcell*, std::vector<double>&);
     void volume_correct(lexer*, fdm*, ghostcell*);
-    void volume_source(lexer*, fdm*, const std::vector<double>&);    // its parts
+    void volume_source(lexer*, fdm*, const std::vector<double>&, bool matrix=true);    // its parts
     void volume_move(lexer*, fdm*);
     std::vector<double> vnorm;            // per cell: the water of the seeding around its centre (weights x volume)
     static constexpr double VRATE = 0.5;  // largest density error taken out in a step
