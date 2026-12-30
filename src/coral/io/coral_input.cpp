@@ -2045,7 +2045,6 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(check_only) continue;  // the mesh read; no database solved, no hydro load
                 // beside a solid quay along x at y = quay (coral_panel_quay.h)
                 const bool quay = it.has("quay");
-                if(quay && !gaps.empty()) it.fail("quay and gap_lid: not together");
                 try
                 {
                     if(it.has("lid") && !quay) pm.add_lid();
@@ -2054,7 +2053,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             throw std::runtime_error("gap_lid: no free surface in this rectangle");
                     if(it.has("vtk")) pm.write_vtk(path(it.word("vtk")));
                     if(quay)
-                        *db = solve_beside_quay(pm, po, it.need("quay"), it.has("lid"));
+                        *db = solve_beside_quay(pm, po, it.need("quay"), it.has("lid"), it.has("gap_elevation") ? path(it.word("gap_elevation")) : "");
                     else
                     {
                         panel_solver ps(pm, po);

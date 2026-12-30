@@ -29,7 +29,7 @@ Architect: Hans Bihs
 namespace coral
 {
 
-hydro_db solve_beside_quay(const panel_mesh &mesh, const panel_options &opt, double y0, bool lid)
+hydro_db solve_beside_quay(const panel_mesh &mesh, const panel_options &opt, double y0, bool lid, const std::string &gap_file)
 {
     if(opt.interaction || !opt.modes.empty() || opt.qtf_potential || opt.qtf_sum > 0.0)
         throw std::runtime_error("coral: a quay with the panel solver goes with the first-order database, the near-field mean drift and "
@@ -39,6 +39,12 @@ hydro_db solve_beside_quay(const panel_mesh &mesh, const panel_options &opt, dou
     // the bodies with the wall at y = 0, and their images
     double lo = 1.0e300, hi = -1.0e300;
     panel_mesh pm;
+    auto add = [&](const std::vector<Vec3> &v, const panel &q, int body)
+    {
+        const size_t n0 = pm.p.size();
+        pm.add(v, body, q.lid);
+        for(size_t k=n0; k<pm.p.size(); ++k) pm.p[k].gap = q.gap;       // a damping lid in the gap
+    };
     for(const panel &q : mesh.p)
     {
         std::vector<Vec3> v;
@@ -48,17 +54,17 @@ hydro_db solve_beside_quay(const panel_mesh &mesh, const panel_options &opt, dou
             lo = std::min(lo, v.back()(1));
             hi = std::max(hi, v.back()(1));
         }
-        pm.add(v, q.body);
+        add(v, q, q.body);
     }
     if(lo < 0.0 && hi > 0.0)
-        throw std::runtime_error("coral: the hull reaches through the quay (y = " + std::to_string(y0) + ")");
+        throw std::runtime_error("coral: the hull (or its gap_lid) reaches through the quay (y = " + std::to_string(y0) + ")");
     for(const panel &q : mesh.p)
     {
         // mirrored: the order of the vertices reversed, the normal stays outward
         std::vector<Vec3> v;
         for(int i=q.nv-1; i>=0; --i)
             v.push_back(Vec3(q.v[i](0), y0 - q.v[i](1), q.v[i](2)));
-        pm.add(v, N + q.body);
+        add(v, q, N + q.body);
     }
     if(lid) pm.add_lid();
 
@@ -112,7 +118,10 @@ hydro_db solve_beside_quay(const panel_mesh &mesh, const panel_options &opt, dou
     o.beta = beta;
     for(double b : beta)
         o.beta.push_back(-b);
-    const hydro_db d = panel_solver(pm, o).solve();
+    o.gap_pairs = true;                     // the elevation on a damping lid: of the incident and the reflected wave together
+    panel_solver ps(pm, o);
+    const hydro_db d = ps.solve();
+    if(!gap_file.empty()) ps.write_gap(gap_file);
 
     const int nh = (int)beta.size(), n = 6*N;
     hydro_db r;

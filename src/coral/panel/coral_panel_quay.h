@@ -32,7 +32,7 @@ Architect: Hans Bihs
 //                T(w1, w2, b1, b2) = p1 conj(p2) sum_(s1, s2 = +-1) T'(w1, w2, s1 b1, s2 b2), p = exp(-i k y0 sin beta);
 //                the body held or free (the image then has the mirrored mass properties and moves as the mirror image)
 // The narrow gap between the hull and the quay needs panels about as small as the gap there; its water column resonates
-// (short waves) with nothing but radiation to damp it, as in every potential-flow model.
+// (short waves) with nothing but radiation to damp it, as in every potential-flow model: a damping lid (gap_lid) takes the losses in.
 
 #ifndef CORAL_PANEL_QUAY_H_
 #define CORAL_PANEL_QUAY_H_
@@ -46,8 +46,9 @@ namespace coral
     // the mesh (all its bodies on one side of the wall, without lids) and the options as for panel_solver; lid: panels
     // inside the waterlines against irregular frequencies. The mean drift is the near field's on every opt.drift_method (the momentum
     // in the plan is not the hull's alone: the wall takes its part); not with qtf_potential, qtf_sum, interaction or generalized modes
-    // (throws)
-    hydro_db solve_beside_quay(const panel_mesh &mesh, const panel_options &opt, double y0, bool lid);
+    // (throws). A damping lid (panel_mesh::add_gap_lid before the call, between the hull and the wall or wider) is mirrored with the
+    // hull; gap_file: the elevation on it (panel_solver::write_gap), the reflected wave included, per unit incident wave
+    hydro_db solve_beside_quay(const panel_mesh &mesh, const panel_options &opt, double y0, bool lid, const std::string &gap_file = "");
 }
 
 #endif
