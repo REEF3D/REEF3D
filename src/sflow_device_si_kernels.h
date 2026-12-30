@@ -136,8 +136,9 @@ SFL_INL void sis_face_a(const sfl_par P, int q, int st,
     const sfr dlt = sis_de(eta,el,qr,q);
     const sfr qo = qf[q];
 
-    //  face depth: the level upwind of the discharge, the higher one without flow
-    const int su = (P.first==0 && qo>1.0e-12f) ? 0 : ((P.first==0 && qo<-1.0e-12f) ? 1 : (dlt>0.0f ? 1 : 0));
+    //  face depth: the level upwind of the discharge, the higher one without flow (qs: sflow_momentum_SI::face_depth)
+    const sfr qs = 1.0e-3f*P.a244*sfl_sqrt(P.g*P.a244);
+    const int su = (P.first==0 && qo>qs) ? 0 : ((P.first==0 && qo<-qs) ? 1 : (dlt>0.0f ? 1 : 0));
     const int qu = su==1 ? qr : q;
     const sfr h = (eta[qu] + df) + el[qu];
     const sfr hs = (eta[qu] + dep[qu]) + el[qu];
@@ -2661,11 +2662,11 @@ SFL_INL sfr sis_jump_pair(const sfl_par P, int q, int qn, sfr s, sfr nx, sfr ny,
     if(dh*de<=0.0f || d<=sfr(2.0f)/sfr(10.0f)*hm)
     return 0.0f;
 
-    //  fast flow in one of the two cells that slows down from the one to the other
+    //  fast flow in one of the two cells that slows down from the one to the other (by more than the round-off)
     if(sfl_max((uh[q]*uh[q] + vh[q]*vh[q])/(h*h*h),(uh[qn]*uh[qn] + vh[qn]*vh[qn])/(hn*hn*hn))<=P.g)
     return 0.0f;
 
-    if(s*((uh[qn]*nx + vh[qn]*ny)/hn - (uh[q]*nx + vh[q]*ny)/h)>=0.0f)
+    if(s*((uh[qn]*nx + vh[qn]*ny)/hn - (uh[q]*nx + vh[q]*ny)/h)>=-1.0e-6f*sfl_sqrt(P.g*hm))
     return 0.0f;
 
     return sfl_min((d/hm - sfr(2.0f)/sfr(10.0f))/(sfr(3.0f)/sfr(10.0f)),1.0f);

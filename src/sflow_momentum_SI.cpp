@@ -845,11 +845,13 @@ double sflow_momentum_SI::jump_cell(lexer *p, fdm2D *b, int dir, int a, int c)
         if(MAX(u2/(h*h*h),(UH0(an,cn)*UH0(an,cn) + VH0(an,cn)*VH0(an,cn))/(hn*hn*hn))<=g)
         continue;
 
-        // that slows down from the one to the other
+        // that slows down from the one to the other, by more than the round-off: two cells with one velocity (the cells of
+        // a patch interpolated from one coarse cell) got the exchange or not with the sign of 1e-17, on every number of
+        // ranks another one
         double nx,ny;
         fnorm(p,dir,s>0 ? a : an,s>0 ? c : cn,nx,ny);
 
-        if(double(s)*((UH0(an,cn)*nx + VH0(an,cn)*ny)/hn - (UH0(a,c)*nx + VH0(a,c)*ny)/h)>=0.0)
+        if(double(s)*((UH0(an,cn)*nx + VH0(an,cn)*ny)/hn - (UH0(a,c)*nx + VH0(a,c)*ny)/h)>=-1.0e-6*sqrt(g*hm))
         continue;
 
         w = MAX(w,MIN((MIN(fabs(dh),fabs(de))/hm - 0.2)/0.3,1.0));
@@ -1262,6 +1264,14 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
     const double *const pd = b->pdep.empty() ? nullptr : b->pdep.data();
     auto dry_bed = [&](int q) { if(pd!=nullptr && p->wet[q]==0 && !std::isnan(pd[q])) df = MIN(df,pd[q]); };
 
+    // the upwind side of a face: from the sign of its discharge, below qs the side with the higher level.  qs is 1e-3 of the
+    // critical flow in the film of the wetting criterion (0.1 mm/s in 1 mm).  At the face between a wet and a dry cell the
+    // solver leaves 1e-12 to 1e-8 m2/s of any sign: with a limit of 1e-12 the wet cell found the face open or closed by
+    // chance, another one with every solver tolerance and number of ranks (bowl with a rough bed: millimetres after 50
+    // steps).  (The higher level wherever the discharge comes out of a cell without water, of any size: the
+    // non-hydrostatic step became unstable).  Not with REEF3D::HYDRO rain and point sources: the runoff of the films is small
+    const double qs = hydro_sflow::wetting(p) ? 1.0e-12 : 1.0e-3*p->A244*sqrt(g*p->A244);
+
     // subgrid bathymetry (A 237 1): the flow area of the face from the raster (face_depth_sub)
     if(b->sg!=nullptr)
     {
@@ -1286,17 +1296,17 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
         }
 
         int su;
-        if(qini && qx(i,j)>1.0e-12)
+        if(qini && qx(i,j)>qs)
         su = 0;
 
         else
-        if(qini && qx(i,j)<-1.0e-12)
+        if(qini && qx(i,j)<-qs)
         su = 1;
 
         else
         su = (b->eta(i+1,j)>b->eta(i,j)) ? 1 : 0;
 
-        eu = (qini && fabs(qx(i,j))>1.0e-12) ? b->eta(i+su,j) : MAX(b->eta(i,j),b->eta(i+1,j));
+        eu = b->eta(i+su,j);
 
         h = eu + df;
 
@@ -1326,17 +1336,17 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
         }
 
         int su;
-        if(qini && qy(i,j)>1.0e-12)
+        if(qini && qy(i,j)>qs)
         su = 0;
 
         else
-        if(qini && qy(i,j)<-1.0e-12)
+        if(qini && qy(i,j)<-qs)
         su = 1;
 
         else
         su = (b->eta(i,j+1)>b->eta(i,j)) ? 1 : 0;
 
-        eu = (qini && fabs(qy(i,j))>1.0e-12) ? b->eta(i,j+su) : MAX(b->eta(i,j),b->eta(i,j+1));
+        eu = b->eta(i,j+su);
 
         h = eu + df;
 
