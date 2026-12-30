@@ -276,7 +276,7 @@ void edge_open(lexer *p, const std::vector<double> &sd, std::vector<edge_face> &
 
     // the points of the faces, the centre next to them the way starts from, a little off it (not through the edges
     // of the triangles)
-    std::vector<double> pt(F.size()*np*3), from(F.size()*3), dmin(F.size()*np,std::numeric_limits<double>::max());
+    std::vector<double> pt(F.size()*np*3), from(F.size()*3), dmin(F.size()*np);
     std::vector<char> odd(F.size()*np,0), solid(F.size(),0);
     std::vector<int> t2(F.size());
 
@@ -319,6 +319,9 @@ void edge_open(lexer *p, const std::vector<double> &sd, std::vector<edge_face> &
         from[3*q+e] = X[e][C[e]+(e==c ? b : 0)+m] + off[e]*D[e][C[e]+m];
     }
 
+    // farther than half a cell: this value
+    std::fill(dmin.begin(),dmin.end(),0.25*h*h);
+
     // the faces of a cell
     const int ny = hi[1]-lo[1]+1, nz = hi[2]-lo[2]+1;
     std::vector<int> at(size_t(hi[0]-lo[0]+1)*ny*nz*3,-1);
@@ -352,10 +355,12 @@ void edge_open(lexer *p, const std::vector<double> &sd, std::vector<edge_face> &
         }
 
         int is,ie,js = 0,je = 1,ks,ke;
-        cell_range(p->XP,lo[0],hi[0]+1,MIN3(tx[0],tx[1],tx[2])-3.0*h,MAX3(tx[0],tx[1],tx[2])+3.0*h,is,ie);
-        cell_range(p->ZP,lo[2],hi[2]+1,MIN3(tz[0],tz[1],tz[2])-3.0*h,MAX3(tz[0],tz[1],tz[2])+3.0*h,ks,ke);
+        const double b0[3] = {MIN3(tx[0],tx[1],tx[2]),d2 ? 0.0 : MIN3(ty[0],ty[1],ty[2]),MIN3(tz[0],tz[1],tz[2])};
+        const double b1[3] = {MAX3(tx[0],tx[1],tx[2]),d2 ? 0.0 : MAX3(ty[0],ty[1],ty[2]),MAX3(tz[0],tz[1],tz[2])};
+        cell_range(p->XP,lo[0],hi[0]+1,b0[0]-1.5*h,b1[0]+1.5*h,is,ie);
+        cell_range(p->ZP,lo[2],hi[2]+1,b0[2]-1.5*h,b1[2]+1.5*h,ks,ke);
         if(!d2)
-        cell_range(p->YP,lo[1],hi[1]+1,MIN3(ty[0],ty[1],ty[2])-3.0*h,MAX3(ty[0],ty[1],ty[2])+3.0*h,js,je);
+        cell_range(p->YP,lo[1],hi[1]+1,b0[1]-1.5*h,b1[1]+1.5*h,js,je);
 
         for(int i=is; i<ie; ++i)
         for(int j=js; j<je; ++j)
@@ -373,10 +378,21 @@ void edge_open(lexer *p, const std::vector<double> &sd, std::vector<edge_face> &
                 const size_t g = size_t(q)*np + s;
                 const double *P = &pt[3*g];
 
+                // not where the box around the triangle is farther away than the surface found so far, or beside the way
+                double db = 0.0;
+                bool beside = false;
+                for(int e=0; e<3; ++e)
+                {
+                    const double o = std::max(0.0,std::max(b0[e]-P[e],P[e]-b1[e]));
+                    db += o*o;
+                    beside = beside || std::max(C[e],P[e])<b0[e] || std::min(C[e],P[e])>b1[e];
+                }
+
+                if(db<dmin[g])
                 dmin[g] = std::min(dmin[g], d2 ? seg_dist2(P[0],P[2],sx[0],sz[0],sx[1],sz[1])
                                                : geo_raycast::dist2_tri(P[0],P[1],P[2],tx[0],ty[0],tz[0],tx[1],ty[1],tz[1],tx[2],ty[2],tz[2]));
 
-                if(d2 ? seg_cross(C[0],C[2],P[0],P[2],sx,sz) : tri_cross(C,P,tx,ty,tz))
+                if(!beside && (d2 ? seg_cross(C[0],C[2],P[0],P[2],sx,sz) : tri_cross(C,P,tx,ty,tz)))
                 odd[g] = !odd[g];
             }
         }
@@ -396,7 +412,7 @@ void edge_open(lexer *p, const std::vector<double> &sd, std::vector<edge_face> &
             for(int s=0; s<ns; ++s)
             {
                 const size_t g = q*np + l*ns + s;
-                d[s] = std::min(sqrt(dmin[g]),3.0*h);
+                d[s] = sqrt(dmin[g]);
                 d[s] = d[s]<tol ? 0.0 : (((solid[q]!=0)!=(odd[g]!=0)) ? -d[s] : d[s]);
             }
 
