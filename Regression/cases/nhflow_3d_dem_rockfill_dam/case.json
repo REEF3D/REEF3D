@@ -1,0 +1,18 @@
+{
+ "np": 2,
+ "steps": 300,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Dam of 560 spheres (0.05 m, porosity 0.5) between two planes that water passes, water level 0.40 m against 0.20 m, on 2 ranks, with the volume of the spheres as porosity of the flow (E 28 1). The water seeps through; the horizontal force of all spheres is the pressure difference between the two sides, 1/2 rho g b (h1^2 - h2^2), within 3 % (0.48 of it before the pressure gradient of the resistance was part of the drag).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "dem",
+  "mpi"
+ ],
+ "covers": [
+  "dem_f::drag",
+  "dem_f::feedback_nhflow"
+ ]
+}
