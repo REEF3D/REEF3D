@@ -38,6 +38,9 @@ Architect: Hans Bihs
 #include"coral/structure/coral_linear6.h"
 #include"coral/structure/coral_frame.h"
 #include"coral/structure/coral_superelement.h"
+#include"coral/solid/coral_fem_solid.h"
+#include"coral/solid/coral_solid_mesh.h"
+#include"coral/solid/coral_solid_part.h"
 #include"coral/structure/coral_modal.h"
 #include"coral/soil/coral_soil.h"
 #include"coral/hydro/coral_hydro_db.h"
@@ -201,7 +204,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "flywheel", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "skirt_loss", "roll_damping", "fk", "modal",
-        "mooring", "morison", "section", "member", "superelement", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
+        "mooring", "morison", "section", "member", "superelement", "solid", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "line_contact", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam", "hull_strips",
         "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag", "sheet_wind", "modal_damping"};
     for(const auto &l : lines)
@@ -655,6 +658,87 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 m.add_load(std::move(se));
             }
             catch(const std::exception &e) {it.fail(e.what());}
+        }
+        // elastic solids: the mesh of the solid solver, reduced to its interfaces and modes (coral_solid_part.h)
+        for(const item &it : items)
+        {
+            if(it.t[0] != "solid") continue;
+            if(!it.has("file")) it.fail("'file <mesh.dat>' is required");
+            const std::string file = it.word(it.find("file") + 1);
+            std::ifstream in(path(file));
+            if(!in) it.fail("cannot open '" + path(file) + "'");
+            // STL files: from the folder of the case, as the file itself
+            std::stringstream text;
+            for(std::string line; std::getline(in, line);)
+            {
+                std::istringstream w(line);
+                std::string k, stl, rest;
+                if(w>>k && (k=="stl" || k=="remove_stl") && w>>stl)
+                {
+                    std::getline(w, rest);
+                    line = k + " " + path(stl) + rest;
+                }
+                text<<line<<"\n";
+            }
+            std::vector<solid_interface> si;
+            for(int i=it.find("interface"); i>=0; i=it.find("interface", i+1))
+            {
+                solid_interface s;
+                s.body = body_of(it, it.word(i+1));
+                for(int q=0; q<3; ++q)
+                {
+                    if(it.word(i+2+2*q) != "*") s.lo(q) = it.num(i+2+2*q);
+                    if(it.word(i+3+2*q) != "*") s.hi(q) = it.num(i+3+2*q);
+                }
+                si.push_back(s);
+            }
+            if(si.empty()) it.fail("'interface <body> <x0> <x1> <y0> <y1> <z0> <z1>' is required");
+            try
+            {
+                solid_mesh mesh;
+                if(file.size() > 4 && file.substr(file.size() - 4)==".msh")
+                {
+                    // Gmsh: one material, named as in fem.dat (steel S355, concrete C30, ...) or by its numbers
+                    const int k = it.find("material");
+                    if(k < 0) it.fail("with a Gmsh file: 'material <type> <grade>' or 'material elastic <rho> <E> <nu> [fy <yield stress>]'");
+                    solid_mesh::material mt;
+                    mt.name = it.word(k+1);
+                    if(mt.name=="elastic") {mt.rho = it.num(k+2); mt.E = it.num(k+3); mt.nu = it.num(k+4);}
+                    else
+                    {
+                        fem_solid::material p;
+                        if(!fem_solid::preset(it.word(k+1), it.word(k+2), p))
+                            it.fail("unknown material '" + it.word(k+1) + " " + it.word(k+2) + "'; there are " + fem_solid::preset_list());
+                        mt = {it.word(k+1) + " " + it.word(k+2), p.rho, p.E, p.nu, p.type==fem_solid::MAT_J2 ? p.sigy : 0.0};
+                    }
+                    mt.fy = it.get("fy", mt.fy);
+                    mesh = solid_mesh::read_gmsh(text, mt, it.get("scale", 1.0));
+                }
+                else
+                {
+                    fem_solid f;
+                    f.read(text);
+                    if(!f.lattice_given()) it.fail("'" + file + "' needs the size of the elements: lattice <hx> <hy> <hz> [<x0> <y0> <z0>]");
+                    f.build();
+                    mesh = solid_mesh::from(f);
+                }
+                auto sp = std::make_unique<solid_part>(m, it.word(1), mesh, si, (int)it.get("modes", 10), it.get("zeta", 0.0),
+                                                       it.get("beta", 0.0), gravity_on ? m.gravity : Vec3::Zero());
+                for(int i=it.find("stress"); i>=0; i=it.find("stress", i+1)) sp->stress_point(it.word(i+1), it.vec(i+2));
+                if(m.msg)
+                {
+                    (*m.msg) << "solid " << it.word(1) << ": " << sp->nelem() << " elements, " << sp->nnode() << " nodes, mass " << sp->mass()
+                             << " kg, centre " << sp->cog().transpose() << " m";
+                    for(int k=0; k<std::min(3, sp->nmode()); ++k) (*m.msg) << (k ? ", " : "; interfaces held ") << sp->frequencies()(k);
+                    (*m.msg) << (sp->nmode() ? " Hz" : "") << std::endl;
+                }
+                m.add_load(std::move(sp));
+            }
+            catch(const std::exception &e)
+            {
+                if(std::string(e.what()).rfind("CORAL input", 0)==0) throw;
+                it.fail(e.what());
+            }
         }
         // shells and plates (their nodes are bodies), and the water under them
         for(const item &it : items)
@@ -5237,7 +5321,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         }
         else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="cable_fatigue" && k!="cable_fatigue_output" && k!="waves" && k!="body" && k!="joint"
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
-                && k!="superelement" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
+                && k!="superelement" && k!="solid" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
                 && k!="point" && k!="line_type" && k!="line_contact" && k!="bathymetry" && k!="pile_flow" && k!="rocks" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
                 && k!="shell" && k!="fluid_sheet" && k!="passing_ship" && k!="flow_wall" && !farm_keywords().count(k))
             it.fail("unknown keyword");

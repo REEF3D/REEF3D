@@ -1113,6 +1113,8 @@
           <File Name="coral/soil/README.md"/>
           <File Name="coral/soil/coral_soil.h"/>
           <File Name="coral/solid/coral_fem_solid.h"/>
+          <File Name="coral/solid/coral_solid_mesh.h"/>
+          <File Name="coral/solid/coral_solid_part.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Ice">
           <File Name="coral/ice/README.md"/>
@@ -3056,6 +3058,8 @@
           <File Name="coral/solid/coral_fem_solid_print.cpp"/>
           <File Name="coral/solid/coral_fem_solid_read.cpp"/>
           <File Name="coral/solid/coral_fem_solid_tools.cpp"/>
+          <File Name="coral/solid/coral_solid_mesh.cpp"/>
+          <File Name="coral/solid/coral_solid_part.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Ice"/>
         <VirtualDirectory Name="IO">

@@ -12,13 +12,26 @@ through `reef3d/coral_fem_link`. Slender and thin structures belong to `structur
     reinforcement; `_contact`: ground, walls, fragments and debris; `_dist`: the solid shared by the ranks; `_tools`: material
     presets, settling, natural frequencies, checks; `_print`: VTU
   * OpenMP threads when the build has them, the same result with any number of threads and ranks
+* `coral_solid_part.h/.cpp`: an elastic solid as a part of a CORAL model (`solid` in `coral.txt`: tower section, joint, padeye, bracket,
+  concrete column): the linear stiffness and the mass of the mesh reduced before the run to the motion of its interfaces with bodies and
+  a few vibration modes (Craig-Bampton), in a frame that moves with the part, so on floating structures too; stresses at the surface
+  (largest von Mises, points), surface in the VTP output. Small deformation, no failure, no change of the stiffness by the stresses
+* `coral_solid_mesh.h/.cpp`: its mesh, from the keywords of `fem.dat` (hexahedra from boxes and STL) or from Gmsh (tetrahedra with 10
+  nodes). Hexahedra from STL leave small steps on curved surfaces: the stress at the edge of a hole in a plate 20 % off, with a Gmsh
+  mesh 1 to 4 %
+
+Unit test `Regression/unit/coral_solid_part_test.cpp`: stiffness, stresses and vibration against beam theory, a bar that flies and turns
+(momentum, energy), weight at any attitude, tangent, Gmsh files. Validation 148: the lowest 19 m of the tower of the floating IEA 15 MW
+turbine as a solid and as beams, the plate with a hole.
 
 Unit test `Regression/unit/coral_fem_test.cpp`: cantilever, objectivity, plasticity, crack energy, contact, collapse, debris,
 reinforced column, threads and ranks.
 
 ## Planned
 
-* solids on CORAL bodies (`coral.txt`), e.g. a concrete foundation or a float with stresses in a model of the whole structure
+* solids that fail on CORAL bodies (collisions, dropped objects, breaking waves on a wall): `fem_solid` with its own small steps against
+  the implicit steps of the model
+* water pressure on the surface of a `solid_part`
 
 ## May include from
 

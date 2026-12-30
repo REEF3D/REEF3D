@@ -27,7 +27,7 @@ Architect: Hans Bihs
 | `pto/` | power take-offs in joints or between two points: linear, Coulomb, end stops, losses, hydraulic (cylinder, valves, accumulators, motor), electrical generator (gear, efficiency map, permanent-magnet machine), wave energy controllers (latching, declutching, tuned, gain schedule, user library, MPC), prescribed joint motion and force |
 | `soil/` | foundations: p-y, t-z and Q-z springs, apparent fixity, 6x6 foundation matrices |
 | `ice/` | ice loads on structures |
-| `solid/` | solids as volumes: elastic, plastic, concrete damage, failure and debris |
+| `solid/` | solids as volumes: elastic, plastic, concrete damage, failure and debris; elastic solids as parts of a model (tower section, joint, padeye) |
 | `heli/` | a helicopter that lands on a deck that moves: rotor in ground effect and its jet on the deck, oleo struts, pilot |
 | `sail/` | sails of cloth: the fabric of `aqua/` under the pressure of the sails in `aero/`, on mast or stay, with sheets, boom and battens |
 | `aqua/` | aquaculture: nets, ropes, fabric of closed cages and skirts, floating collars, enclosed water, wakes between nets, contact, biofouling, wind on what is above the water, a ship alongside, crowding, feeding, vehicles |

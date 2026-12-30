@@ -704,6 +704,23 @@ Architect: Hans Bihs
 //        (the listed members form a Craig-Bampton superelement instead of frame members: ends on the
 //        ground clamped, ends on bodies are the interface; n fixed-interface modes (10), modal damping
 //        ratio, stiffness-proportional damping of the interface part)
+//   solid <name> file <mesh.dat> interface <body>|ground <x0> <x1> <y0> <y1> <z0> <z1> [interface ...] [modes <n>] [zeta <z>]
+//        [beta <b>] [stress <point> <x> <y> <z>] ... [material <type> <grade>|elastic <rho> <E> <nu>] [fy <fy>] [scale <s>]
+//        (an elastic solid between bodies: tower section, joint, padeye, concrete column; coral/solid/coral_solid_part.h.
+//        The mesh file has the keywords of fem.dat that describe a solid: material, lattice <hx> <hy> <hz> [<x0> <y0> <z0>] (two
+//        elements or more through a curved wall), box, remove, stl,
+//        remove_stl, snap; in the coordinates of this input, STL files from the folder of the case. A file <mesh.msh> is a
+//        Gmsh mesh (text, format 2.2 or 4.1; tetrahedra of second order, gmsh -3 -order 2, or 8-node hexahedra), all of it of
+//        the 'material' of this line (steel S355, concrete C30, ..., or its numbers), coordinates times scale (0.001: mm):
+//        the one for peak stresses at holes, fillets and welds, where hexahedra from STL are rough. Every interface: the
+//        nodes in its box (* : open) are rigidly tied to the body, two different interfaces share no node. n modes (10) with
+//        the interfaces held, damping as for the superelement; follows its first interface through motions of any size,
+//        small deformation in it, no failure (steel and concrete with their elastic stiffness). Its mass and weight are its
+//        own: give the bodies only what is there besides it, mass 0 for a plain connection. Channels <name>_svm_max (largest
+//        von Mises stress at the surface, without the elements at the interfaces), <name>_util (over the smallest yield
+//        stress), <name>_<body>_Fx .. _Mz (on the interfaces, global axes), <name>_<point>_svm _sxx _syy _szz _sxy _syz _szx
+//        (surface node next to the point, axes that turn with the part); surface with displacement and stress in the VTP
+//        output)
 //   soil <name> mudline <z>
 //   soil_layer <soil> sand top <d> bottom <d> phi <deg> k <N/m3> [gamma <N/m3>] [delta <deg>] [K <K>] [Nq <Nq>] [cyclic]
 //   soil_layer <soil> clay top <d> bottom <d> su <Pa> [su_bottom <Pa>] [gamma <N/m3>] [eps50 <e>] [J <J>]
