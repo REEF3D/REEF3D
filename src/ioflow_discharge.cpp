@@ -60,6 +60,11 @@ void ioflow_f::Qin(lexer *p, fdm* a, ghostcell* pgc)
     // F 30 > 0 or VOF F 80 > 0); in single phase (F 30 0, F 80 0) phi is no distance (1.0 everywhere): full cells
     const bool fsf = (p->F30>0 || p->F80>0);
 
+    // PIC (F 81 1, 2): the water of the inflow is that of its ghost cells, their particles bring the discharge in
+    // (pic_f::inflow_seed). The first cell behind it is dry when the water comes into a dry chute, and the level of the
+    // start (F 60) lies in the solid under a raised floor: a wrong area, and with it a wrong velocity (8.6 for 3.5 m/s)
+    const bool pic = (fsf && (p->F81==1 || p->F81==2));
+
     // in
     for(n=0;n<p->gcin_count;n++)
     if(p->gcin[n][3]>0)
@@ -69,16 +74,21 @@ void ioflow_f::Qin(lexer *p, fdm* a, ghostcell* pgc)
     j=p->gcin[n][1];
     k=p->gcin[n][2];
 
-        if((!fsf || a->phi(i,j,k)>-0.5*p->DZN[KP]-1.0e-20) && a->topo(i,j,k)>0.0)
+        if(pic && p->solidread>0 && a->solid(i-1,j,k)<0.0)
+        continue;
+
+        const double phi = pic ? a->phi(i-1,j,k) : a->phi(i,j,k);
+
+        if((!fsf || phi>-0.5*p->DZN[KP]-1.0e-20) && a->topo(i,j,k)>0.0)
         {
-            if(!fsf || a->phi(i,j,k)>=0.5*p->DZN[KP])
+            if(!fsf || phi>=0.5*p->DZN[KP])
             area=p->DYN[JP]*p->DZN[KP];
 
-            if(fsf && a->phi(i,j,k)<0.5*p->DZN[KP] && a->phi(i,j,k)>0.0)
-            area=p->DYN[JP]*(p->DZN[KP]*0.5 + a->phi(i,j,k));
+            if(fsf && phi<0.5*p->DZN[KP] && phi>0.0)
+            area=p->DYN[JP]*(p->DZN[KP]*0.5 + phi);
 			
-			if(fsf && a->phi(i,j,k)>=-0.5*p->DZN[KP]-1.0e-20 && a->phi(i,j,k)<=0.0)
-            area=p->DYN[JP]*(p->DZN[KP]*0.5 - fabs(a->phi(i,j,k)));
+			if(fsf && phi>=-0.5*p->DZN[KP]-1.0e-20 && phi<=0.0)
+            area=p->DYN[JP]*(p->DZN[KP]*0.5 - fabs(phi));
 
 
             Ai+=area;
