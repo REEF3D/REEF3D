@@ -159,7 +159,19 @@ void pic_f::inflow_level(lexer *p, fdm *a, ghostcell *pgc)
     }
 
     zb = pgc->globalmin(zb);
-    const double h = p->phimean - zb;
+
+    // the water at the inflow up to the lid (the surge at the start of a run): fsfinflow finds no surface there and falls
+    // back to the level of the start (F 60). That can lie under a raised floor, so the inflow stayed full to the lid for
+    // the rest of the run. The depth is then that up to the lid
+    double lid = -1.0e30;
+
+    if(xloc_s==xglo_s && p->nb6<0)
+    for(int n=0; n<p->gcin_count; ++n)
+    if(p->gcin[n][3]==1 && p->gcin[n][2]==p->knoz-1 && a->phi.V[cell_index(p,p->gcin[n][0]-1,p->gcin[n][1],p->gcin[n][2])]>=0.0)
+    lid = p->ZN[p->knoz+marge];
+
+    lid = pgc->globalmax(lid);
+    const double h = (lid>-1.0e29 ? lid : p->phimean) - zb;
 
     if(zb>1.0e29 || h<=0.0)
     return;
