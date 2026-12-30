@@ -33,13 +33,14 @@ Architect: Hans Bihs
 //  - cells: the gravity and pressure terms with the full depth; no velocity through the wall (cut_forcing), the
 //    velocity along it is left to the flow (A 517 0: no slip, the whole velocity of the cut columns); columns with less
 //    than half of their water follow the open water next to them
-//  - columns with less than cutmin water are solid (df_columns: walls of the solve)
+//  - columns with less than nhflow_solid_cutmin water are solid (df_columns: walls of the solve)
 // One Cartesian grid without 6DOF bodies and VRANS. Solids that cover a part of the depth only: as before (df_faces).
 // Environment NHCUT=0: off, whole columns as before (comparisons).
 // ---------------------------------------------------------------------------
 
 #include"nhflow_momentum_SI.h"
 #include"nhflow_forcing.h"
+#include"nhflow_solid_columns.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -48,57 +49,7 @@ Architect: Hans Bihs
 #include<iostream>
 #include<iomanip>
 
-namespace
-{
-const double cutmin = 0.05;
-
-// open length of an edge with the distances a, b at its ends
-inline double open1(double a, double b)
-{
-    if(a>=0.0 && b>=0.0)
-    return 1.0;
-
-    if(a<=0.0 && b<=0.0)
-    return 0.0;
-
-    return a>0.0 ? a/(a-b) : b/(b-a);
-}
-
-// open part of the unit square with the distances c0 (0,0), c1 (1,0), c2 (1,1), c3 (0,1) at its corners
-double open2(const double *c)
-{
-    const double X[4] = {0.0,1.0,1.0,0.0}, Y[4] = {0.0,0.0,1.0,1.0};
-    double px[8],py[8];
-    int n=0;
-
-    for(int q=0;q<4;++q)
-    {
-    const int r=(q+1)%4;
-
-        if(c[q]>=0.0)
-        {
-        px[n]=X[q]; py[n]=Y[q]; ++n;
-        }
-
-        if((c[q]>=0.0)!=(c[r]>=0.0))
-        {
-        const double t=c[q]/(c[q]-c[r]);
-        px[n]=X[q]+t*(X[r]-X[q]); py[n]=Y[q]+t*(Y[r]-Y[q]); ++n;
-        }
-    }
-
-    double s=0.0;
-    for(int q=0;q<n;++q)
-    {
-    const int r=(q+1)%n;
-    s += px[q]*py[r]-px[r]*py[q];
-    }
-
-    return n>2 ? 0.5*fabs(s) : 0.0;
-}
-}
-
-// the open parts from d->SOLID (df_cast, forcing_ini); dfcut: cut columns in this step
+// the open parts from d->SOLID (df_cast, forcing_ini), nhflow_solid_columns.h; dfcut: cut columns in this step
 void nhflow_momentum_SI::cut_geometry(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     static const char *env = getenv("NHCUT");
@@ -111,59 +62,14 @@ void nhflow_momentum_SI::cut_geometry(lexer *p, fdm_nhf *d, ghostcell *pgc)
     || p->G1>0 || p->j_dir==0 || p->knoz<1)
     return;
 
-    // the distance of a column: over the depth the same outside of a vertical wall; inside, the lower and upper end of the
-    // solid are nearer than the wall in the end layers, the largest distance counts. A solid that covers a part of the
-    // depth changes its distance over the depth by more than the wall of a battered pier: then no cut columns
-    int part=0;
-
-    SLICELOOP4
-    {
-    double s=0.0, mn=1.0e20, mx=-1.0e20;
-
-        for(k=0;k<p->knoz;++k)
-        {
-        const double f = d->SOLID[IJK];
-        s += p->DZN[KP]*f;
-        mn = MIN(mn,f);
-        mx = MAX(mx,f);
-        }
-
-    const double dx = 0.5*(p->DXN[IP]+p->DYN[JP]);
-    dfS(i,j) = mn<0.0 && mx<=0.0 ? mn : s;
-
-        // water above or below a solid in one column, or a distance that runs with the depth next to a solid
-        if((mn<-0.75*dx && mx>0.25*dx) || (mn<0.0 && mx>1.5*dx) || (mn>=0.0 && mn<0.75*dx && mx-mn>1.5*dx))
-        part = 1;
-    }
-
-    if(pgc->globalisum(part)>0)
+    // the distance of the columns to the solid; a solid that covers a part of the depth: no cut columns
+    if(!nhflow_solid_columns(p,d,pgc,dfS))
     return;
-
-    // the ghost columns: a wall of the domain mirrors
-    SLICELOOP4
-    {
-        if(p->flagslice4[Im1J]<0) { dfS(i-1,j)=dfS(i,j); dfS(i-2,j)=dfS(i,j); }
-        if(p->flagslice4[Ip1J]<0) { dfS(i+1,j)=dfS(i,j); dfS(i+2,j)=dfS(i,j); }
-    }
-
-    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
-    {
-    dfS(ii,-1)=dfS(ii,-2)=dfS(ii,0);
-    dfS(ii,p->knoy)=dfS(ii,p->knoy+1)=dfS(ii,p->knoy-1);
-    }
 
     exchange4(p,pgc,dfS);
 
-    // distance of the corner i+1/2, j+1/2: the mean of the four columns without the part of the curvature of the level set
-    // (h^2/8 of the Laplacian) and with the mean distance between a curved wall and its chord in a cell (h^2/12): the plan
-    // area of a pile is then that of the circle, not of the polygon in it
-    auto cv = [&](int a, int b)
-    {
-        const double dx = 0.5*(p->DXN[a+marge]+p->DYN[b+marge]);
-        const double c = (1.0/8.0 + 1.0/12.0)*((dfS(a+1,b)-2.0*dfS(a,b)+dfS(a-1,b)) + (dfS(a,b+1)-2.0*dfS(a,b)+dfS(a,b-1)));
-        return dfS(a,b) - MAX(MIN(c,0.1*dx),-0.1*dx);
-    };
-
+    // distance of the corner i+1/2, j+1/2
+    auto cv = [&](int a, int b) { return nhflow_solid_column_wall(p,dfS,a,b); };
     auto corner = [&](int a, int b) { return 0.25*(cv(a,b)+cv(a+1,b)+cv(a,b+1)+cv(a+1,b+1)); };
 
     int nc=0;
@@ -175,9 +81,9 @@ void nhflow_momentum_SI::cut_geometry(lexer *p, fdm_nhf *d, ghostcell *pgc)
     SLICELOOP4
     {
     const double c[4] = {corner(i-1,j-1),corner(i,j-1),corner(i,j),corner(i-1,j)};
-    dfB(i,j) = open2(c);
+    dfB(i,j) = nhflow_solid_open2(c);
 
-        if(dfB(i,j)<cutmin)
+        if(dfB(i,j)<nhflow_solid_cutmin)
         dfB(i,j) = 0.0;
 
         if(dfB(i,j)<1.0)
@@ -197,15 +103,15 @@ void nhflow_momentum_SI::cut_geometry(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     SLICELOOP1
     {
-    dfAx(i,j) = open1(corner(i,j-1),corner(i,j));
-        if(dfB(i,j)<=0.0 || dfB(i+1,j)<=0.0 || dfAx(i,j)<0.02)
+    dfAx(i,j) = nhflow_solid_open1(corner(i,j-1),corner(i,j));
+        if(dfB(i,j)<=0.0 || dfB(i+1,j)<=0.0 || dfAx(i,j)<nhflow_solid_facemin)
         dfAx(i,j) = 0.0;
     }
 
     SLICELOOP2
     {
-    dfAy(i,j) = open1(corner(i-1,j),corner(i,j));
-        if(dfB(i,j)<=0.0 || dfB(i,j+1)<=0.0 || dfAy(i,j)<0.02)
+    dfAy(i,j) = nhflow_solid_open1(corner(i-1,j),corner(i,j));
+        if(dfB(i,j)<=0.0 || dfB(i,j+1)<=0.0 || dfAy(i,j)<nhflow_solid_facemin)
         dfAy(i,j) = 0.0;
     }
 

@@ -167,7 +167,7 @@ void nhflow_pjm::amr_finish(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, dou
 void nhflow_pjm::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *P, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // cut faces (X 15 10): the horizontal pressure force of the cells as finite volumes (nhflow_cut_gx)
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
@@ -191,14 +191,14 @@ void nhflow_pjm::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *P, d
                 ((p->A541>0.0 ? nhflow_drywall::gradx(p,d->P,i,j,k) : (0.5*(d->P[FIp1JKp1]+d->P[FIp1JK])-0.5*(d->P[FIm1JKp1]+d->P[FIm1JK]))/(p->DXP[IP]+p->DXP[IM1]))))
                 
                 + MBETAVAL*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP])
-                + (cons ? nhflow_pjm_cons::x(p,WL,d->P,i,j,k) : 0.0));
+                + (cons && nhflow_bodyflux::cons(d,IJ) ? nhflow_pjm_cons::x(p,WL,d->P,i,j,k) : 0.0));
     }
 }
 
 void nhflow_pjm::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double *P, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // cut faces (X 15 10): the horizontal pressure force of the cells as finite volumes (nhflow_cut_gx)
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
@@ -220,7 +220,7 @@ void nhflow_pjm::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double *P, d
                 ((p->A541>0.0 ? nhflow_drywall::grady(p,d->P,i,j,k) : (0.5*(d->P[FIJp1Kp1]+d->P[FIJp1K])-0.5*(d->P[FIJm1Kp1]+d->P[FIJm1K]))/(p->DYP[JP]+p->DYP[JM1]))))
                 
                 + MBETAVAL*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP])
-                + (cons ? nhflow_pjm_cons::y(p,WL,d->P,i,j,k) : 0.0));
+                + (cons && nhflow_bodyflux::cons(d,IJ) ? nhflow_pjm_cons::y(p,WL,d->P,i,j,k) : 0.0));
     }
 }
 

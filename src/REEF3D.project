@@ -654,6 +654,7 @@
           <File Name="nhflow_turbulence.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Convect">
+          <File Name="nhflow_solid_columns.h"/>
           <File Name="nhflow_solid_flux.h"/>
           <File Name="nhflow_flux_face.h"/>
           <VirtualDirectory Name="Scalar">
@@ -2488,6 +2489,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Forcing">
           <File Name="nhflow_forcing_reforce.cpp"/>
+          <File Name="nhflow_forcing_open.cpp"/>
           <File Name="nhflow_forcing_projection.cpp"/>
           <File Name="nhflow_forcing_ini.cpp"/>
           <VirtualDirectory Name="DLM">

@@ -133,9 +133,27 @@ namespace nhflow_bodyflux
     const double bopen = 2.0e-4;   // links with less are closed (inside the body)
     const double bshare = 0.2;     // least open part of a column in the water level (time step)
     
+    // X 15 11, or the open faces of the fixed solids (d->openfix, nhflow_forcing_open.cpp)
+    inline bool on(lexer *p, const fdm_nhf *d)
+    {
+        return (p->X15==11 && p->X10>0) || d->openfix;
+    }
+    
     inline bool active(lexer *p, const fdm_nhf *d)
     {
-        return p->X15==11 && p->X10>0 && d->FBUX!=nullptr && d->MBX!=nullptr;
+        return on(p,d) && d->FBUX!=nullptr && d->MBX!=nullptr;
+    }
+    
+    // the level set of the body
+    inline const double* level_set(const fdm_nhf *d)
+    {
+        return d->openfix ? d->LSFIX : d->FB;
+    }
+    
+    // the conservative form of the pressure force (nhflow_pjm_cons.h) beside a fixed solid: not in the columns near it
+    inline bool cons(const fdm_nhf *d, int q)
+    {
+        return !d->openfix || d->FBNEAR[q]==0;
     }
     
     // the columns with the fluxes at the faces of the body in their divergence (rhs)
@@ -409,6 +427,62 @@ namespace nhflow_bodyflux
         }
     }
     
+    // beside a fixed solid (d->openfix): the outflow of a cut column in the time step is no more than its water above the
+    // dry depth A 544. The faces take the mean velocity of their two cells and the depth between them, a column with a small
+    // open part at the end of a pier ran dry and was set back to A 544 in every step, which added water
+    inline void dry_limit(lexer *p, fdm_nhf *d, ghostcell *pgc)
+    {
+        if(!d->openfix || d->ETAH==nullptr)
+        return;
+        
+        if(d->DRYLIM==nullptr)
+        d->DRYLIM = new slice4(p);
+        
+        int i,j,k;
+        const int marge = increment::marge;
+        slice4 &R = *d->DRYLIM;
+        int n=0;
+        
+        SLICELOOP4
+        {
+        R(i,j) = 1.0;
+        
+        k = p->knoz-1;
+        const double b = d->MBZ[IJK];
+        
+            if(b<1.0 && b>bopen && p->wet[IJ]==1)
+            {
+            double Q=0.0;
+            
+                for(k=0;k<p->knoz;++k)
+                Q += p->DZN[KP]*((MAX(d->FEx[IJK],0.0) - MIN(d->FEx[Im1JK],0.0))/p->DXN[IP]
+                              +  (MAX(d->FEy[IJK],0.0) - MIN(d->FEy[IJm1K],0.0))/p->DYN[JP]);
+            
+            const double V = MAX(b,bshare)*MAX(d->ETAH[IJ] + d->depth(i,j) - p->A544,0.0);
+            
+                if(Q*p->dt>V)
+                {
+                R(i,j) = V/(Q*p->dt);
+                ++n;
+                }
+            }
+        }
+        
+        if(pgc->globalisum(n)==0)
+        return;
+        
+        pgc->gcslparax(p,R,4);
+        
+        LOOP
+        {
+        if(p->flag4[Ip1JK]>0)
+        d->FEx[IJK] *= d->FEx[IJK]>0.0 ? R(i,j) : R(i+1,j);
+        
+        if(p->flag4[IJp1K]>0)
+        d->FEy[IJK] *= d->FEy[IJK]>0.0 ? R(i,j) : R(i,j+1);
+        }
+    }
+    
     // continuity flux of the layers at the x and y faces near the body (after the HLL flux): the face velocity of
     // the projection on the open part, the body on the closed part
     inline void continuity_flux(lexer *p, fdm_nhf *d)
@@ -438,8 +512,13 @@ namespace nhflow_bodyflux
             return sqrt(tanh(kh)/kh);
         };
         
+        // Beside a fixed solid over the whole depth (d->openfix) the cut columns have a water surface as all others: the term as
+        // everywhere else, on the open part of the face. Without it round-off grew in the columns with little water until the
+        // water levels on the two sides of a pile differed by 5 % of the wave (A 520 2)
+        const double bopn = d->openfix ? bopen : 1.0;
+        
         auto open = [&](int ii, int jj)
-        {return d->MBETA[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + p->knoz-1-p->kmin]>=1.0;};
+        {return d->MBETA[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + p->knoz-1-p->kmin]>=bopn;};
         
         ULOOP
         if((d->FBNEAR[IJ]==1 || d->FBNEAR[Ip1J]==1) && open(i,j) && open(i+1,j))
@@ -448,7 +527,7 @@ namespace nhflow_bodyflux
             const double SR = d->Sn[IJK];
             
             if(SL<0.0 && SR>0.0)
-            d->FEx[IJK] += deepw(0.5*(d->Ds(i,j) + d->Dn(i,j)),p->DXP[IP])*SR*SL/(SR-SL)*(d->Dn(i,j) - d->Ds(i,j));
+            d->FEx[IJK] += (d->openfix ? d->MBX[IJK] : deepw(0.5*(d->Ds(i,j) + d->Dn(i,j)),p->DXP[IP]))*SR*SL/(SR-SL)*(d->Dn(i,j) - d->Ds(i,j));
         }
         
         if(p->j_dir==1)
@@ -459,7 +538,7 @@ namespace nhflow_bodyflux
             const double SR = d->Sw[IJK];
             
             if(SL<0.0 && SR>0.0)
-            d->FEy[IJK] += deepw(0.5*(d->De(i,j) + d->Dw(i,j)),p->DYP[JP])*SR*SL/(SR-SL)*(d->Dw(i,j) - d->De(i,j));
+            d->FEy[IJK] += (d->openfix ? d->MBY[IJK] : deepw(0.5*(d->De(i,j) + d->Dw(i,j)),p->DYP[JP]))*SR*SL/(SR-SL)*(d->Dw(i,j) - d->De(i,j));
         }
     }
 }

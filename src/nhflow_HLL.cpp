@@ -472,8 +472,8 @@ void nhflow_HLL::aij_U(lexer *&p,fdm_nhf *&d, int ipol, slice &WL)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
-    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0) ? d->FB : nullptr;
-    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0 && p->geo_curv==0;
+    const double *fbm = (((p->X15==3 || p->X15==6 || p->X15==7) && p->X10>0) || nhflow_bodyflux::active(p,d)) ? nhflow_bodyflux::level_set(d) : nullptr;
+    const bool mir = (((p->X15==6 || p->X15==7) && p->X10>0) || nhflow_bodyflux::active(p,d)) && p->geo_curv==0;
     const int kn = mir ? 1 : -1;
     const int kt = mir ? 2 : -1;
 
@@ -552,8 +552,8 @@ void nhflow_HLL::aij_V(lexer *&p, fdm_nhf *&d, int ipol, slice &WL)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
-    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0) ? d->FB : nullptr;
-    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0 && p->geo_curv==0;
+    const double *fbm = (((p->X15==3 || p->X15==6 || p->X15==7) && p->X10>0) || nhflow_bodyflux::active(p,d)) ? nhflow_bodyflux::level_set(d) : nullptr;
+    const bool mir = (((p->X15==6 || p->X15==7) && p->X10>0) || nhflow_bodyflux::active(p,d)) && p->geo_curv==0;
     const int kn = mir ? 1 : -1;
     const int kt = mir ? 2 : -1;
 
@@ -632,8 +632,8 @@ void nhflow_HLL::aij_W(lexer *&p,fdm_nhf *&d, int ipol, slice &WL)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
-    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0) ? d->FB : nullptr;
-    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0 && p->geo_curv==0;
+    const double *fbm = (((p->X15==3 || p->X15==6 || p->X15==7) && p->X10>0) || nhflow_bodyflux::active(p,d)) ? nhflow_bodyflux::level_set(d) : nullptr;
+    const bool mir = (((p->X15==6 || p->X15==7) && p->X10>0) || nhflow_bodyflux::active(p,d)) && p->geo_curv==0;
     const int kt = mir ? 2 : -1;
 
     // HLL flux 
@@ -738,7 +738,7 @@ void nhflow_HLL::aij_E(lexer *&p, fdm_nhf *&d, int ipol)
     else
     {
     // X 15 6, 7: no continuity flux through the faces between body and fluid cells (reflective wall)
-    const double *fbe = ((p->X15==6 || p->X15==7 || nhflow_bodyflux::active(p,d)) && p->X10>0) ? d->FB : nullptr;
+    const double *fbe = (((p->X15==6 || p->X15==7) && p->X10>0) || nhflow_bodyflux::active(p,d)) ? nhflow_bodyflux::level_set(d) : nullptr;
     
     hll_sweep_x(p, d, d->FEx,
                 [p,d](int i, int j, int k){return d->UHs[IJK];},
@@ -782,7 +782,16 @@ void nhflow_HLL::aij_E(lexer *&p, fdm_nhf *&d, int ipol)
     nhflow_solid_flux(p,d);
     
     pgc->start1V(p,d->FEx,14);
-    pgc->start2V(p,d->FEy,14); 
+    pgc->start2V(p,d->FEy,14);
+    
+    // open cell faces of the fixed solids
+    if(d->openfix)
+    {
+    nhflow_bodyflux::dry_limit(p,d,pgc);
+    
+    pgc->start1V(p,d->FEx,14);
+    pgc->start2V(p,d->FEy,14);
+    }
     
     if(p->geo_curv==1)
     nhflow_curv::bc_fluxes(p,d,4,d->FEx,d->FEy);
