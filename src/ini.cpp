@@ -1809,7 +1809,7 @@ void control::ini_default()
     X47=-1.0;       // double FNPF: weight of the 5-point sawtooth filter (Longuet-Higgins and Cokelet) of eta and Fifsf in the free-surface columns within X47_n columns of the footprint of a body, once per stage (0: off; 1: the filtered value; not given (-1): 1.0 when the top sigma layer at the bodies is more than 2.5 times the finest cell, otherwise off, fnpf_6DOF::sigma_aspect)
     X47_n=2;        // int FNPF: width of the filtered band at the footprint in columns (X 47)
     X19=1;        // int print out interval 6DOF log files
-    X20=1;        // int number of floating body
+    X20=1;        // int number of floating body; with X 20 > 1 one shape (X 110, X 131-133, X 153, X 163, X 164) or one STL file (X 180 1) for each
     X21=1;        // int presribe homogeneous density floating body
     X21_d=900.0;  // double presribe homogeneous density floating body
     X22=0;        // int prescribe mass floating body

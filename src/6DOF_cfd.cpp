@@ -72,6 +72,12 @@ sixdof_cfd::sixdof_cfd(lexer *p, fdm *a, ghostcell *pgc)
     if(number6DOF>1)
     fball = new field4a(p);
     
+    if(number6DOF>1 && p->G1>0 && p->G7>0)
+    {
+    fbown = new field4a(p);
+    std::fill(fbown->V, fbown->V+p->imax*p->jmax*p->kmax, 0.0);
+    }
+    
     if(p->solidread>0 || p->topoforcing>0)
     {
     sf[0] = new field1(p);
@@ -83,6 +89,7 @@ sixdof_cfd::sixdof_cfd(lexer *p, fdm *a, ghostcell *pgc)
 sixdof_cfd::~sixdof_cfd()
 {
     delete fball;
+    delete fbown;
     
     for(int q=0; q<3; ++q)
     delete sf[q];
@@ -132,6 +139,8 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
         // Update forcing terms
         for(int q=0; q<3; ++q)
         fb_obj[nb]->sfh[q] = sf[q];
+        
+        fb_obj[nb]->amr_own = (fbown!=nullptr) ? fbown->V : nullptr;
         
         fb_obj[nb]->update_forcing(p,a,pgc,uvel,vvel,wvel,fx,fy,fz,iter);
         
@@ -252,6 +261,17 @@ void sixdof_cfd::fb_combine(lexer *p, fdm *a, int nb)
     if(nb==0)
     std::copy(a->fb.V, a->fb.V+n, fball->V);
     
+    if(fbown!=nullptr)
+    {
+        if(nb==0)
+        own_new.assign(n,0.0);
+        
+        else
+        for(int q=0; q<n; ++q)
+        if(a->fb.V[q]<fball->V[q])
+        own_new[q] = double(nb);
+    }
+    
     if(nb>0)
     for(int q=0; q<n; ++q)
     fball->V[q] = MIN(fball->V[q], a->fb.V[q]);
@@ -263,6 +283,9 @@ void sixdof_cfd::fb_finish(lexer *p, fdm *a, ghostcell *pgc)
     return;
     
     std::copy(fball->V, fball->V+p->imax*p->jmax*p->kmax, a->fb.V);
+    
+    if(fbown!=nullptr)
+    std::copy(own_new.begin(), own_new.end(), fbown->V);
     
     pgc->start4a(p,a->fb,50);
 }

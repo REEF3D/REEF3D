@@ -119,6 +119,7 @@ public:
     // ... G 7 1: the level-0 cells under the patches (1, per cell of the level-0 arrays): the
     // predicted copy of level 0 does not force the body there (set by cfd_amr for its step)
     const char *amr_cover = nullptr;
+    const double *amr_own = nullptr;    // several bodies: the number of the nearest body of the level-0 cells (sixdof_cfd::fbown)
     // ... G 7 1: stage iter of the body with the step of a level (p->dt): the loads of its last
     // stage, the pose and the body velocities (the hull is cast on the patches, not on level 0)
     void amr_stage_cfd(lexer*, fdm*, ghostcell*, int);

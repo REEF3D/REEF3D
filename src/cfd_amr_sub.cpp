@@ -1140,6 +1140,9 @@ void cfd_amr::body_end()
     {
         sixdof_obj_cfd *o = b6->object(nb);
         o->update_position_3D(p0,a0,pgc0,true);
+        
+        // the position and the velocity for the output (of the last body for all of them otherwise)
+        o->update_fbvel(p0,pgc0);
 
         if(p0->X50==1)
         o->print_vtp(p0,pgc0);

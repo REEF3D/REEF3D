@@ -99,6 +99,10 @@ private:
     void fb_combine(lexer*, fdm*, int);
     void fb_finish(lexer*, fdm*, ghostcell*);
     field4a *fball = nullptr;
+    // mesh refinement with subcycling: the body whose hull is the nearest to a cell of level 0 (sixdof_obj_cfd::cover_share),
+    // of the last stage; own_new: of the running one
+    field4a *fbown = nullptr;
+    std::vector<double> own_new;
     
     // the forcing weights of the solids and the topography of the stage (a->fbh1-3 before setup resets
     // them), for the limit of the body weights (sixdof_obj_cfd::sfh)

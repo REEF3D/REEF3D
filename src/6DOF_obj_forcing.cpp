@@ -53,7 +53,7 @@ void sixdof_obj_cfd::face_normal(lexer *p, fdm *a, int d, double &nx, double &ny
 }
 
 // mesh refinement with subcycling: the share of face d (0 u, 1 v, 2 w) of level 0 that the hull of the patches takes, the
-// mean of its two cells (cfd_amr::hull_share); several bodies: of the body whose hull is within three cells.  A body with a
+// mean of its two cells (cfd_amr::hull_share); several bodies: the cells next to this one.  A body with a
 // prescribed motion alone needs no reaction of the water, and its loads are smoother without (a box towed at 1 m/s).
 // hs: the share of the solids
 double sixdof_obj_cfd::cover_share(lexer *p, fdm *a, int d, double hs)
@@ -71,9 +71,14 @@ double sixdof_obj_cfd::cover_share(lexer *p, fdm *a, int d, double hs)
     const int ii = i + (d==0), jj = j + (d==1), kk = k + (d==2);
     field &fbf = (d==0) ? (field&)a->fbf1 : (d==1 ? (field&)a->fbf2 : (field&)a->fbf3);
     field &fbw = (d==0) ? (field&)a->fbw1 : (d==1 ? (field&)a->fbw2 : (field&)a->fbw3);
-    const double w = 0.5*(fbf(i,j,k) + fbf(ii,jj,kk));
+    // several bodies: a cell belongs to the nearest one
+    auto mine = [&](int i0, int j0, int k0)
+    {
+        return amr_own==nullptr || int(amr_own[(i0-p->imin)*p->jmax*p->kmax + (j0-p->jmin)*p->kmax + k0-p->kmin])==n6DOF;
+    };
+    const double w = 0.5*((mine(i,j,k) ? fbf(i,j,k) : 0.0) + (mine(ii,jj,kk) ? fbf(ii,jj,kk) : 0.0));
     
-    if(w<=0.0 || 0.5*(a->fb(i,j,k) + a->fb(ii,jj,kk))>3.0*MAX(p->DXN[IP],p->DZN[KP]))
+    if(w<=0.0)
     return 0.0;
     
     return Hlimit(w,fbw(i,j,k),hs);
