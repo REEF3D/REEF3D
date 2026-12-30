@@ -311,6 +311,8 @@ private:
     vector<double> etab_;                   // averaged free surface (floorpressure 3)
     double erefb=0.0, dhb=0.0;
     double dVdrain_=0.0, Vdrained_=0.0;     // volume to pump out of the bag, pumped so far
+    bool nodrain_=false;                    // no column to pump from (reported once)
+    void check(lexer*, fdm_nhf*, ghostcell*);
 
     // moving floor: footprint offset (floor edge centroid), floor height per column
     vector<int> ring_;                      // nodes on the floor edge

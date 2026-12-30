@@ -42,7 +42,7 @@ Architect: Hans Bihs
 //   membrane cylinder  xc yc R z_bottom z_top
 //   membrane cylcone   xc yc R z_tip z_cone z_top  cylinder (z_cone to z_top) on a cone bottom (z_tip to z_cone), as the
 //                                      closed flexible cage of Strand et al. (2013); the cone is the bag floor
-//   name        text                   optional label
+//   name        text                   optional label (the rest of the line)
 //   resistance  R_n [R_t]              hydraulic resistance [m/s], leakage u_n = (dp/rho)/R_n; default 1e4;
 //                                      R_t default 0 (fixed membrane), R_n (moving membrane: the layer moves with it)
 //   thickness   delta                  half width of the smeared layer [m]; default 1.5 max(dx,dy,dz)
@@ -53,7 +53,7 @@ Architect: Hans Bihs
 //                                      level starts lower by (1 - lambda) V_bag / A_waterplane, the flexible bag
 //                                      then deflates to the inner volume; overrides fill
 //   drain       T                      with filling: the bag starts full and the missing water is pumped out of its
-//                                      interior over T [s] (quasi-static deflation instead of the sudden inner level drop)
+//                                      interior (mobility sharp: the columns whose free surface is inside) over T [s] (quasi-static deflation instead of the sudden inner level drop)
 //   print       dt                     vtp output interval [s] (REEF3D_NHFLOW_Membrane_VTP, with a .pvd
 //                                      collection); default: NHFLOW print control P 30 / P 20; 0: off
 //   floorpressure 0|1|3                static pressure below the floor: 0 uniform head difference,
@@ -146,7 +146,8 @@ Architect: Hans Bihs
 //                                      IQN-IMVJ with the inverse Jacobian carried over (n x n per RK stage)
 //   couplinglog 0|1                    iterated: residual of every coupling iteration on screen (default 0)
 //
-// Parameter lines apply to the most recent 'membrane' line.
+// Parameter lines apply to the most recent 'membrane' line. A word that is not read stops the run (comments start with #), as
+// do a bag outside of the grid or below the bed, one that nothing holds, a mooring without a collar.
 //
 // The bed: the nodes of a flexible membrane do not go below it (a floating collar over shallow water).
 
@@ -241,7 +242,13 @@ void coral_membranes::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         error=true;
         else if(key=="name")
         {
-            if(!(ls>>mp.back().name))
+            // the rest of the line
+            string w;
+            mp.back().name.clear();
+            while(ls>>w)
+            mp.back().name += (mp.back().name.empty() ? "" : " ") + w;
+            
+            if(mp.back().name.empty())
             error=true;
         }
         else if(key=="resistance")
@@ -498,6 +505,12 @@ void coral_membranes::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
             error=true;
         }
         else
+        error=true;
+
+        // words that nobody reads (a value that is no number, a comment without #)
+        string rest;
+        ls.clear();
+        if(ls>>rest)
         error=true;
 
         if(error)
