@@ -4326,13 +4326,68 @@ void cfd_amr::pr_components()
     CP(id)->comp = num[root(P[id]->gid)];
 }
 
+// the level set of the coarser level inside the bodies under the patches of level l at the time of the stage
+// (tsf): the mean of the fine cells (on), its own again (off)
+void cfd_amr::pr_columns(int l, vector<double> &own, bool on)
+{
+    if(!bodies)
+    return;
+
+    const double wc = 1.0/double(rr[0]*rr[1]*rr[2]);
+    size_t m = 0;
+
+    for(int id : lev[l])
+    {
+        cfd_amr_patch *c = CP(id);
+        const lexer *qf = c->pp;
+        const double *src = c->a->phi.V, *fb = c->a->fb.V;
+        const long s0 = (long)qf->jmax*qf->kmax, s1 = qf->kmax;
+
+        for(const r3patch::pblock &B : c->par)
+        {
+            int og[3];
+            goff(B.g,og);
+            const lexer *qc = glex(B.g);
+            double *dst = tsf(B.g,tl_phi).V;
+
+            for(int I=B.lo[0]; I<=B.hi[0]; ++I)
+            for(int J=B.lo[1]; J<=B.hi[1]; ++J)
+            for(int K=B.lo[2]; K<=B.hi[2]; ++K)
+            {
+                const long qp = cell_index(qc,I-og[0],J-og[1],K-og[2]);
+
+                if(!on)
+                {
+                    dst[qp] = own[m++];
+                    continue;
+                }
+
+                own.push_back(dst[qp]);
+                const long q0 = cell_index(qf,I*rr[0]-c->lo[0],J*rr[1]-c->lo[1],K*rr[2]-c->lo[2]);
+                double v = 0.0;
+                bool in = false;
+                for(int a=0; a<rr[0]; ++a)
+                for(int b=0; b<rr[1]; ++b)
+                for(int e=0; e<rr[2]; ++e)
+                {
+                    const long q = q0 + a*s0 + b*s1 + e;
+                    v += src[q];
+                    in = in || fb[q]<0.0;
+                }
+                if(in)
+                dst[qp] = wc*v;
+            }
+        }
+    }
+}
+
 // the projection of stage s on the patches of level l alone: the faces at the patch edges keep the
 // face velocity of the coarser level at the time of the stage output (in tsf, the transverse
 // distribution linear as the prolongation), so the patches of a level take the flux of the coarser
 // level and the composite field stays divergence free.  Neumann at the patch edges: a component of
 // the patches without a boundary of fixed pressure has a singular problem, the right-hand side is
 // made compatible (the round-off of the coarser solve) and the correction gets the mean 0.
-void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
+void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s, double thv, double thp, double thl)
 {
     PRS ps_(prc,PR_ASSEMBLY,true);
     const double alpha = mom0->amr_alpha(s);
@@ -4354,10 +4409,20 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
     // fine cell and the coarse pressure at its position, each without the discrete hydrostatic
     // pressure of its grid (the free surface across a patch edge; the coarse one with its level set
     // at the time of the stage), the face density of the stage.
+    // The pressure and the surface of the coarser level at the time of the input of the stage (thp, thl; one-step
+    // scheme: the pressure in the middle of the step, the surface at its start), as the stage has its own.  Over the
+    // two steps of the patch that is in the mean the pressure with which the coarser level made its velocity.  At the
+    // time of the output (thv, that of the coarse velocity) it was 0.2 of the coarse step ahead.  W 32: the pressure
+    // is the state of the compressible air at the end of the step, at the time of the velocity
     // The correction of the coarser level is final (Dirichlet 0): the fine pressure answers the
     // coarse one across the edge, the patch takes its own flux there (the coarser level takes it
     // in the synchronisation at the end of the level-0 step)
     // G 40: the coarse data of the level-1 edges in the shadows (level 0 at the time of the stage)
+    if(p0->W32>0)
+    thp = thl = thv;
+    interp(l-1,thp,tl_press);
+    interp(l-1,thl,tl_phi);
+
     if(place && l==1)
     {
         vector<std::function<field&(int)>> f;
@@ -4372,7 +4437,13 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
 
     pr_apertures();
     pr_weights();
+    // the hydrostatic columns of the two grids go up through the bodies, where the surface is what every grid makes
+    // of the fluid around (levelset_solid_extend.cpp): 3 mm between the two in a heaving box, which the edge below
+    // it took for a pressure.  The surface of the patches there on both
+    vector<double> own;
+    pr_columns(l,own,true);
     pr_hydro(l);
+    pr_columns(l,own,false);
     for(cfd_amr_cf &F : cf)
     {
         cfd_amr_patch *c = CP(F.pid);
@@ -4443,6 +4514,10 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
         // velocity (pr_predict)
         if(!bodies && Hf>Hcs)
         v *= (1.0-Hf)/(1.0-Hcs);
+        F.ucs = v;
+        // the coarser level made its step without the patch: what the pressure of the patch did to the
+        // face in the stages before is not in the coarse velocity
+        v += (1.0-Hf)*((1.0-alpha)*F.un + alpha*F.us);
         v += (1.0-Hf)*alpha*pp->dt*(Gc-Gf);
         if(hyd && F.d==2)
         v -= (1.0-Hf)*alpha*pp->dt*p0->W22*fpc;
@@ -4456,6 +4531,9 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
     }
 
     pr_shares(l);
+
+    interp(l-1,thv,tl_press);
+    interp(l-1,thv,tl_phi);
 
     for(int id : lev[l])
     {
@@ -4659,6 +4737,13 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
         // D 1 2: a closed face is not corrected
         if(p0->D1==2 && F.ap==0.0)
         F.ufin = F.ustar;
+        F.us = (p0->D1==2 && F.ap==0.0) ? 0.0 : F.ufin - F.ucs;
+        // the share of the water at the face: in the air a few Pa between the two grids are a velocity (the
+        // free surface across the edge), which is not carried on
+        if(edge_zone(F))
+        F.us = 0.0;
+        if(p0->F30>0 && p0->W1>p0->W3)
+        F.us *= MAX(0.0,MIN(1.0,(F.rog-p0->W3)/(p0->W1-p0->W3)));
     }
     vel_after();
     for(const cfd_amr_cf &F : cf)
@@ -4717,10 +4802,15 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
     pr_apertures();
     pr_weights();
 
-    // the predictor at the faces of the patch edges: their own value; the coarse faces their mean
+    // the predictor at the faces of the patch edges: their own value; the coarse faces their mean.
+    // The faces at the low sides of a patch lie in the cells around it, where the fills have put the
+    // coarse velocity: the value of the last level projection (not in a relaxation zone, edge_zone)
     for(cfd_amr_cf &F : cf)
     {
         F.hok = false;
+        if(F.dir<0 && !edge_zone(F))
+        F.ustar = F.ufin;
+        else
         F.ustar = CP(F.pid)->pmom->amr_velout(CP(F.pid)->a,F.d,s)(F.ff[0],F.ff[1],F.ff[2]);
     }
     for(cfd_amr_cf &F : cf)

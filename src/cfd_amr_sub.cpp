@@ -301,6 +301,18 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
 
     const int stages = mom0->amr_stages();
 
+    // the edges of the patches: the coarse faces are the mean of the fine ones at the start of the step
+    // of the coarser level (restriction, synchronisation), its second half goes on from the first.  The
+    // one-step scheme keeps the coarse faces until the synchronisation (restrict_sub), and with them the
+    // share of the patches until the next level-0 step (step_sub)
+    for(cfd_amr_cf &F : cf)
+    if(CP(F.pid)->lev==l)
+    {
+        if(th0==0.0 && stages>1)
+        F.us = 0.0;
+        F.un = F.us;
+    }
+
     // the one-step scheme (N 40 5): floating bodies as in the stages below, a level coarser than the
     // finest with a predicted copy, the finest advances them (one stage)
     if(stages==1)
@@ -454,7 +466,7 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
         }
 
         // the projection of the level with the coarse flux at the patch edges
-        pr_level(p0,pgc,l,s);
+        pr_level(p0,pgc,l,s,tho,thi,thi);
         
         // X 198 2: the bodies refitted to the projected velocity of the patches, the patches forced
         // again, a second projection of the level
@@ -471,7 +483,7 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
             }
             }
             
-            pr_level(p0,pgc,l,s);
+            pr_level(p0,pgc,l,s,tho,thi,thi);
         }
 
         {
@@ -584,7 +596,7 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
 
     // the projection of the level with the coarse flux at the patch edges (at the end of the step);
     // it leaves the coarse u(n+1) in the cells around the patches
-    pr_level(p0,pgc,l,s);
+    pr_level(p0,pgc,l,s,tho,th0+0.25,thi);
 
     // the level set with the projected u(n+1); N 63 2, 3: its SSP-RK stages, the cells around the
     // patches of every stage from the coarser level at the time of the stage (SSP-RK2: 0, 1, SSP-RK3:
@@ -709,6 +721,16 @@ void cfd_amr::advance(int l, double dtc, double tc)
         advance(l+1,0.5*dtc,tc+th0*dtc);
     }
 
+    // the faces at the low sides of the patches (filled with the coarse velocity): their own value,
+    // for the mean on the coarse faces
+    for(cfd_amr_cf &F : cf)
+    if(F.dir<0 && CP(F.pid)->lev==l && !edge_zone(F))
+    {
+        fdm *f = gfd(F.pid);
+        field *vel[3] = {&f->u,&f->v,&f->w};
+        (*vel[F.d])(F.ff[0],F.ff[1],F.ff[2]) = F.ufin;
+    }
+
     restrict_sub(l);
     lvc_edge(l);
 }
@@ -735,6 +757,11 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
 
     // level 0: its step as step_ssp (the volume correction over all levels at the end)
     save_old(0);
+
+    // the coarse faces at the patch edges are the mean of the fine ones (the synchronisation): no share of
+    // the patches of their own yet (patch_step, pr_level)
+    for(cfd_amr_cf &F : cf)
+    F.us = F.un = 0.0;
 
     // W 32: the volume registers of the patch edges (the synchronisation)
     vr_reset();

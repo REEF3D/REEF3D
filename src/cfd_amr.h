@@ -283,6 +283,11 @@ struct cfd_amr_cf
     double sh[5];       // (the linear weights, before G 18: the hydrostatic columns of pr_hydro)
     int sc[5][3];       // (their local cell indices)
     double ufin;        // G 7 1 level projection: the corrected face velocity
+    double ucs = 0.0;   // (the coarse velocity of the stage at the face)
+    int zone = -1;      // in a relaxation zone of the waves (edge_zone; -1: not asked yet)
+    double un = 0.0, us = 0.0;  // G 7 1: the part of the face velocity that the pressure of the patch made since the
+                        // coarser level started its step (the face velocity less the coarse one at the same time):
+                        // at the start of the step of the patch, at the end of its last stage (pr_level)
     double hf, hs;      // hydrostatic pressure of the fine cell and at its position on the coarse side
     bool hok;           // (computed)
     int tq[3][2];       // transverse neighbours of the coarse cell (index, -1: not a leaf cell)
@@ -629,7 +634,9 @@ private:
     // multigrid (four adaptive levels with G 7 1: the level projections 13.6 iterations, 6.8 with it)
     bool pr_ras() const { return true; }
     bool pr_ovl = false;            // some patch multigrid of some rank has overlap cells (the fills of their rows, right-hand sides)
-    void pr_level(lexer*, ghostcell*, int l, int s);
+    void pr_level(lexer*, ghostcell*, int l, int s, double thv, double thp, double thl);
+    void pr_columns(int l, vector<double>&, bool);
+    bool edge_zone(cfd_amr_cf&);
     void pr_sync_project(lexer*, ghostcell*);   // G 7 1: the synchronisation projection at the end of the level-0 step
     // W 32 with G 7 1: the volume registers of the faces at the patch edges (per entry of cf, the face
     // velocity at the end of every step of the level times its step and the area weight F.area, on
