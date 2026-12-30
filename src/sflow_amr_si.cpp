@@ -235,31 +235,94 @@ void sflow_amr::si_fillS(ghostcell *pgc, int nf, int tag, const std::function<sl
 // (sflow_momentum_SI::face_depth, nh_levels): where they differed, next to a patch new at a regrid, the face had two
 // depths and two discharges, open for one patch and closed for the other, and the water one of them gave was not what the
 // other got (bowl with a rough bed: +1.7e-3 of the volume in 280 steps)
+// A 210 11: the transverse terms of the BCG face values take the faces between two cells around a patch as well. Next to
+// a coarser cell they take the discharges of the coarse faces: a patch that was kept had values of its own there, a patch
+// new at the regrid none, and which patches are kept depends on the ranks
 void sflow_amr::si_fillq(ghostcell *pgc)
 {
     const int nv = sflow_momentum_SI::NTL-1;    // (the last one, WL^{n-1}, is a cell value)
+    const bool cfaces = psim0->onestep && nblk==0;
+
+    if(cfaces && p0->mpi_size>1)
+    {
+    const std::array<slice*,sflow_momentum_SI::NTL> h = psim0->levels();
+
+        for(int k=0; k<nv; ++k)
+        if(k%2==0)
+        psim0->exchange1(p0,pgc,*h[k]);
+
+        else
+        psim0->exchange2(p0,pgc,*h[k]);
+    }
 
     for(int l=1; l<=maxlev; ++l)
-    fill_run(l,nv,8740+l,
+    {
+        // the cells of the coarser level (coarse cell: its face at the high side of the child, or the mean of its two faces)
+        if(cfaces)
+        fill_run(l,nv,8750+l,
+                 [&](const reefamr_fill &f, double *v)
+                 {
+                     for(int k=0; k<nv; ++k)
+                     v[k] = 0.0;
+                     if(f.kind!=1)
+                     return;
+                     const std::array<slice*,sflow_momentum_SI::NTL> h = gsi(f.g)->levels();
+                     for(int k=0; k<nv; ++k)
+                     if(k%2==0 ? f.ox<0 : f.oy<0)
+                     v[k] = 0.5*((*h[k])(f.si,f.sj) + (k%2==0 ? (*h[k])(f.si-1,f.sj) : (*h[k])(f.si,f.sj-1)));
+
+                     else
+                     v[k] = (*h[k])(f.si,f.sj);
+                 },
+                 [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w)
+                 {
+                     if(covered(c->lev,f.di-EXT+c->I0,f.dj-EY+c->J0))
+                     return;
+                     // (not the faces of the patch itself)
+                     const bool own1 = f.di==EXT-1 && f.dj>=EY && f.dj<EY+c->ny;
+                     const bool own2 = f.dj==EY-1 && f.di>=EXT && f.di<EXT+c->nx;
+                     const std::array<slice*,sflow_momentum_SI::NTL> h = gsi(id)->levels();
+                     for(int k=0; k<nv; ++k)
+                     if(!(k%2==0 ? own1 : own2))
+                     (*h[k])(f.di,f.dj) = w[k];
+                 });
+
+    // the cells of the other patches; with A 210 11 also their faces next to a cell of the coarser level at the low side,
+    // which has the mean of two fine faces only
+    const int nlo = cfaces ? nv : 0;
+
+    fill_run(l,nv+nlo,8740+l,
              [&](const reefamr_fill &f, double *v)
              {
-                 for(int k=0; k<nv; ++k)
+                 for(int k=0; k<nv+nlo; ++k)
                  v[k] = 0.0;
                  if(f.kind!=0)
                  return;
                  const std::array<slice*,sflow_momentum_SI::NTL> h = gsi(f.g)->levels();
                  for(int k=0; k<nv; ++k)
                  v[k] = (*h[k])(f.si,f.sj);
+                 for(int k=0; k<nlo; ++k)
+                 v[nv+k] = (k%2==0) ? (*h[k])(f.si-1,f.sj) : (*h[k])(f.si,f.sj-1);
              },
              [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w)
              {
                  // (cells of the coarser level: their faces keep the values of the patch)
-                 if(!covered(c->lev,f.di-EXT+c->I0,f.dj-EY+c->J0))
+                 const int I = f.di-EXT+c->I0, J = f.dj-EY+c->J0;
+                 if(!covered(c->lev,I,J))
                  return;
                  const std::array<slice*,sflow_momentum_SI::NTL> h = gsi(id)->levels();
                  for(int k=0; k<nv; ++k)
                  (*h[k])(f.di,f.dj) = w[k];
+
+                 if(nlo>0 && !covered(c->lev,I-1,J))
+                 for(int k=0; k<nlo; k+=2)
+                 (*h[k])(f.di-1,f.dj) = w[nv+k];
+
+                 if(nlo>0 && sy==1 && !covered(c->lev,I,J-1))
+                 for(int k=1; k<nlo; k+=2)
+                 (*h[k])(f.di,f.dj-1) = w[nv+k];
              });
+    }
 }
 
 // Subgrid bathymetry (A 237 1): the momentum lives on the faces. The faces around the blocks (and of the ring of the native
