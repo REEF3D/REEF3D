@@ -500,6 +500,7 @@ private:
     std::vector<std::vector<double>> fgV, fgZ;   // FGMRES of the coupled system: the Krylov vectors (kept, allocated as needed)
     std::vector<std::vector<double>> fgVe, fgZe, fgVp, fgZp;   // the same for the eta and phi systems (A 507 1)
     std::vector<double> nEtaP, nPhiP;            // eta and phi of the step before (the initial guess)
+    std::vector<double> nPhiG;                   // phi at the start of the solve (nh_load overwrites PHI with the state of x)
     std::vector<double> nsx, nsF0, nsy, nmb, nmx, nmw, nmv;     // work vectors of nh_solve and nh_solve_mg (kept)
     // zero: x = 0 (F(0); no phi faces)
     void nh_residual(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero=false, bool rows=true);
