@@ -5,7 +5,7 @@ Mooring lines and cables.
 ## Content
 
 * `coral_catenary.h/.cpp`: elastic catenary with a seabed portion and friction (fairlead forces from the fairlead position, profile, anchor forces)
-* lines of several sections (chain-wire-chain, lazy-wave buoyancy sections): junction points without mass (`mooring_junctions`: their start on the catenary of the whole line); a floating line's catenary is the catenary of its net buoyancy upside down
+* lines of several sections (chain-wire-chain, lazy-wave buoyancy sections): junction points without mass (`mooring_junctions`: their start on the catenary of the whole line; a run of three and more short sections, buoyancy modules with bare cable between them, is one section of their mean weight on the way to the static start); a floating line's catenary is the catenary of its net buoyancy upside down
 * bending stiffness of cables and risers (`EI`: energy EI/l (1 - cos phi) at each inner node, clamped ends on bodies with their moment, pinned otherwise)
 * cables of several sections, bend stiffeners, curvature (`coral_mooring_cable.cpp`): the bending goes on through the
   points where the sections of one line with `EI` meet (`set_bend_joint`: a spring of the two half segments' flexibility in
