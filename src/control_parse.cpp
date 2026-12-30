@@ -159,6 +159,12 @@ void control::parse(lexer* p)
         }
     }
 
+    // X 28 not given: the added mass of the bodies in every step. CFD in two phases (X 14 11): in every fifth, which gave the
+    // same motion as every step, also for a light box dropped onto the water (validation CFD AMR speed/52); the single
+    // phase, where the water meets a hull without air in between, and the particles (F 81) in every step
+    if(X28<0)
+    X28 = (A10==6 && F41!=1 && F81==0) ? 5 : 1;
+
     // floating bodies: low-storage RK3; with the CFD mesh refinement (G 1 > 0, SSP stages only)
     // the SSP-RK3 of the input (the bodies have its stage weights). So with the free surface from the particles
     // (F 81 1, 2): they move in the stages of SSP-RK3 (F 76 1), and their convection is a source of its

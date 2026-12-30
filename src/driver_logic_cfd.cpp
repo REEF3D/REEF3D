@@ -715,8 +715,14 @@ void driver::logic_cfd()
     // X 14 not set: 11 with the single phase (F 41 1) where it is possible, else 1. Without air the water meets a falling
     // hull at once, there is no cushion of air in between: the loads of the step before are then too small, the body
     // went 7 % too deep (a box dropped 5 cm onto the water; validation CFD AMR speed/43)
+    // In two phases as well: the added mass of X 197 1 is that of an ellipse or ellipsoid in deep, open water. A small gap
+    // under the keel or walls beside the hull make it larger (a barge of 0.8 m with 0.07 m of water below: 9.9 kg on the
+    // grid, 5.8 kg with the estimate): the load of the barge at rest jumped by half its weight from step to step, in
+    // a slice of two cells between walls (19.8 and 1.8 kg) it grew 2.3 times per step to 1e7 N. And a box of density 100
+    // dropped onto the water bounced off at -41 mm (now -74 mm, single phase -77) (validation CFD AMR speed/52)
     if(p->X14<0)
-    p->X14 = (p->F41==1 && p->F30>0 && p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0) ? 11 : 1;
+    p->X14 = (p->F30>0 && p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0
+              && (p->F41==1 || (p->X197<=0.0 && p->X195==0 && p->F81==0))) ? 11 : 1;
 
     if(p->X14==11 && !(p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0))
     {
