@@ -93,6 +93,11 @@ void iowave::relax_boxes(lexer *p, std::vector<double> &b) const
     for(const bc_zone &z : zones.relax)
     if(z.d>0.0)
     {
+        // the open side of a coast (iowave_nhflow_lateral.cpp): the waves break in it as in the domain, the longshore
+        // current has the same wave force there. Without breaking the up-wave side fed too little current into the domain
+        if(z.user && (z.edge==3 || z.edge==4) && open_coast(z.edge))
+        continue;
+
         z.box(xs,xe,ys,ye);
         b.push_back(xs); b.push_back(xe);
         b.push_back(ys); b.push_back(ye);

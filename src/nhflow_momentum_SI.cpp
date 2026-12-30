@@ -2148,6 +2148,9 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
         continue;
         }
 
+        // the open side of a coast (B 520 1, edges 3 and 4)
+        auto coast = [&](int cs) { return open_side[cs]==1 && ((cs==3 && pflow->open_coast(3)) || (cs==2 && pflow->open_coast(4))); };
+
         // interior and ghost state of t^n
         const double hi = WL0(i,j);
         const double etai = eta0(i,j);
@@ -2246,6 +2249,19 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
             f.B = MAX(3.0*ci - R, 0.0);
             f.A = hi*(R - 2.0*ci) + f.B*etai;
+            }
+
+            // the open side of a coast (iowave_nhflow_lateral.cpp): the ghost column holds the waves of the edge cell, moved
+            // on by one cell, and its mean flow. The mean of the two transports and half of the long-wave speed times the
+            // difference in level, as the fluxes of the explicit step: without a mean of its own. The invariant of the
+            // ghost column with the level inside, h_i (u_g + 2 c_g - 2 c_i), has a mean outflow of about
+            // sqrt(g/h) (var(eta) - cov(eta_i,eta_g)) at both sides, which took the undertow with it
+            if(f.type==bc_riemann && coast(f.cs))
+            {
+            const double cm = 0.5*sqrt(g*0.5*(hi+hg));
+
+            f.B = cm;
+            f.A = 0.5*(hi*uni + hg*ung) + cm*(hg - hi + etai);
             }
 
             if(f.type==bc_flather)
