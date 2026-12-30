@@ -190,7 +190,7 @@ bool coral_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int ite
     // Newton's method short of it
     const double tight = 1.0e-4;
     const double loose = sharp ? 0.06*prm.crtol : tight;
-    const bool last = it+1>=prm.citer;
+    const bool last = lastpass_ || it+1>=prm.citer;
     
     structure(last ? tight : loose);
     
@@ -203,6 +203,21 @@ bool coral_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int ite
     cout<<"Membrane "<<nMem<<" coupling: t "<<p->simtime<<" stage "<<iter<<" it "<<it<<"  |r|/|v| "<<rn/MAX(on,1.0e-20)
         <<"  |v|rms "<<on/sn<<"  columns "<<pqn_->columns()<<"  fabric "<<fstep_->iterations()<<" iterations, "<<fstep_->factorisations()<<" matrices so far"<<endl;
 
+    // best iterate of the stage. When the iterations end without agreement the last one can be any of them: one more
+    // projection with the velocities of the best one, and the stage takes that
+    if(it==0 || rn<rbest_)
+    {
+        rbest_ = rn;
+        xbest_ = xin;
+    }
+    
+    if(!conv && !lastpass_ && it+1>=prm.citer && rn>1.01*rbest_)
+    {
+        lastpass_ = true;
+        group_take(xbest_,sharp);
+        return false;
+    }
+    
     if(conv || it+1>=prm.citer)
     {
         cres_ = MAX(cres_, rn/MAX(on, atol*sn));
@@ -228,9 +243,6 @@ bool coral_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int ite
 
     // safeguard: a residual far above the best one of this stage means the secant model (columns of earlier stages,
     // noise of the fluid solution) misleads the update: drop the history and continue with relaxed steps
-    if(it==0 || rn<rbest_)
-    rbest_ = rn;
-    
     if(it>0 && rn>10.0*rbest_ && rn>atol*sn)
     pqn_->restart();
     
@@ -300,6 +312,7 @@ void coral_membrane::stage_begin(lexer *p, ghostcell *pgc, int iter, double alph
     
     // new base geometry, step and Robin matrix: the step of the fabric starts afresh in the first iteration
     fstep_ok_ = false;
+    lastpass_ = false;
 
     pqn_->begin(iter);
 }

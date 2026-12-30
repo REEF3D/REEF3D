@@ -126,6 +126,8 @@ private:
     double cs_=0.0, cs1_=0.0;               // c of the last and of the present stage
     Eigen::VectorXd x0_;                    // the velocities at the start of the stage
     double rbest_=0.0, res_=0.0;
+    Eigen::VectorXd xbest_;                 // iterate with the smallest residual of the stage
+    bool last_=false;                       // the projection with xbest_ after the last iteration
     int its_=0, open_=0;
     long steps_=0, passes_=0;
 };

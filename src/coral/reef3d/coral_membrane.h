@@ -353,6 +353,8 @@ private:
     void group_vector(const vector<Eigen::Vector3d>&, Eigen::VectorXd&, bool) const;
     void group_scatter(const Eigen::VectorXd&, vector<Eigen::Vector3d>&) const;
     void group_take(const Eigen::VectorXd&, bool);
+    Eigen::VectorXd xbest_;                 // iterate with the smallest residual of the stage
+    bool lastpass_=false;                   // the projection with xbest_ after the last iteration
     vector<Eigen::Vector3d> xn_, vsn_;      // structure at the start of the time step
     vector<Eigen::Vector3d> xk_, vsk_;      // structure after the last converged stage
     vector<Eigen::Vector3d> xbase_, vbase_; // base state of the current stage, (1-alpha) n + alpha k

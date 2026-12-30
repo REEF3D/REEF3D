@@ -133,7 +133,8 @@ Architect: Hans Bihs
 //   couplingtol rtol [atol]            iterated: relative tolerance, absolute tolerance [m/s] (default 1e-5, rms).
 //                                      Mobility sharp: against the change of the velocities in the stage (5e-2),
 //                                      atol as a pressure on the fabric [Pa] (1e-2)
-//   couplingiter n                     iterated: maximum iterations per stage (default 50)
+//   couplingiter n                     iterated: maximum iterations per stage (default 50); without agreement after them the
+//                                      stage takes the best iterate (one more projection)
 //   couplingreuse n                    iterated: converged stages whose secant information is reused (default 8)
 //   couplingrelax w                    iterated: relaxation of the first iteration without history (default 0.5)
 //   couplingrobin f                    iterated: scale of the Robin preconditioner (default 16); the converged

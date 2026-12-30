@@ -376,6 +376,7 @@ bool coral_cage_walls::couple(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, do
     
     if(it==0)
     {
+        last_ = false;
         cs1_ = alpha*(cs_ + 1.0);
         
         for(auto &w : w_)
@@ -417,6 +418,30 @@ bool coral_cage_walls::couple(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, do
     if(!std::isfinite(rn))
     throw std::runtime_error("the velocities of the walls are not finite");
     
+    // no agreement at the end: one more projection with the velocities of the best iterate, and the stage takes that
+    if(it==0 || rn<rbest_)
+    {
+        rbest_ = rn;
+        xbest_ = xin;
+    }
+    
+    auto take = [&](const Eigen::VectorXd &x)
+    {
+        int m=0;
+        for(auto &w : w_)
+        {
+            w->set(x.data()+m);
+            m += 3*w->n();
+        }
+    };
+    
+    if(conv==0 && !last_ && it+1>=itmax && rn>1.01*rbest_)
+    {
+        last_ = true;
+        take(xbest_);
+        return false;
+    }
+    
     if(conv==1 || it+1>=itmax)
     {
         res_ = MAX(res_, rn/MAX(on,atol*sn));
@@ -440,19 +465,10 @@ bool coral_cage_walls::couple(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, do
     }
     
     // a residual far above the best one of this stage: the columns of earlier steps mislead, without them
-    if(it==0 || rn<rbest_)
-    rbest_ = rn;
-    
     if(it>0 && rn>10.0*rbest_ && rn>atol*sn)
     qn_.restart();
     
-    const Eigen::VectorXd x = qn_.next(xin,xout);
-    n=0;
-    for(auto &w : w_)
-    {
-        w->set(x.data()+n);
-        n += 3*w->n();
-    }
+    take(qn_.next(xin,xout));
     
     return false;
 }
