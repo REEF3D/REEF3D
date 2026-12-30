@@ -924,7 +924,7 @@ void control::ini_default()
     G4=8;       // int SFLOW, FNPF, NHFLOW and CFD mesh refinement: tile size in cells of the refined level
     G5=4;       // int SFLOW, FNPF, NHFLOW and CFD mesh refinement: regrids a refined tile is kept after its last flag (hysteresis)
     G6=0;       // int FNPF and NHFLOW mesh refinement: 1 doubles the sigma layers on every refined level
-    G7=0;       // int SFLOW, NHFLOW and CFD mesh refinement: 0 one time step for all levels, 1 subcycling (every level two steps per step of the next coarser one)
+    G7=0;       // int SFLOW, NHFLOW and CFD mesh refinement: 0 one time step for all levels, 1 subcycling (every level two steps per step of the next coarser one; CFD: one time step for all levels by itself while the fluxes at a patch edge disagree, cfd_amr_sub.cpp)
     G8=1;      // int CFD mesh refinement, the free surface at a patch edge: not a key, set by logic_cfd (driver_logic_cfd.cpp)
     G10=0;      // int SFLOW, FNPF and NHFLOW mesh refinement: number of static refinement boxes
     G60=0;      // int SFLOW mesh refinement: 1 the bed from the fine bed file amr-bed.dat: level-0 cells inside a tile take the mean of its samples, the refined levels the samples (sflow_amr_bed.cpp; without G 1 the grid takes the means; with S 10 1 the initial erodible bed); DIVEMesh G 70 r writes the file from geo.dat; 2 the samples from the geometry of the grid file (solids and topography, S and T keys: the highest crossing of the vertical ray at the cell centres of the finest level, over the geodat bed of amr-bed.dat or bilinear between the level-0 cells), whole domain, uniform grids

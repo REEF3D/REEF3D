@@ -2481,8 +2481,13 @@ void cfd_amr::step(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6do
     if(ref)
     p->B30 = 0;
 
-    if(sub)
-    step_sub(p,a,pgc,pvrans,p6dof);
+    if(sub && sub_hold>0)
+    step_small(p,a,pgc,pvrans,p6dof);
+    else if(sub)
+    {
+        step_sub(p,a,pgc,pvrans,p6dof);
+        sub_check(p);
+    }
     else
     step_comp(p,a,pgc,pvrans,p6dof);
 
@@ -2904,7 +2909,8 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     // REEF3D_AMR_VOLEDGE=1: the volume through the patch edges as the two levels see it (a diagnostic)
     volume_edge(p);
 
-    // the local volume correction over the leaf cells of all grids (F 69)
+    // the local volume correction over the leaf cells of all grids (F 69; step_small: at its end)
+    if(!in_group)
     lvc_correct(p,pgc);
 
     // the volume correction over the leaf cells of all grids (F 46 2, 3)
@@ -2919,8 +2925,8 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
         CP(id)->pturb->etimesave(CP(id)->pp,CP(id)->a,pgc);
     }
 
-    // adaptive refinement: regrid every G 2 steps
-    if(pic==nullptr)
+    // adaptive refinement: regrid every G 2 steps (step_small: after its last step)
+    if(pic==nullptr && !in_group)
     {
     if(adapt && p->G2>0 && p->count%p->G2==0)
     regrid(p,pgc);

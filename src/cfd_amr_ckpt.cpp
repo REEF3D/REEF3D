@@ -158,6 +158,8 @@ void cfd_amr::ckpt_write(reefckpt &ck)
         L.push_back(bz_x0[nb]);
         L.push_back(bz_y0[nb]);
     }
+    // G 7 1: the steps left with one time step for all levels (step_small)
+    L.push_back(double(sub_hold));
     ck.blob("cfd_amr_layout",L);
 
     // ---- the arrays of the patches of this rank
@@ -293,6 +295,8 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
         for(int q=0; q<2*nz; ++q)
         ckz.push_back(nx());
     }
+    // (not in older checkpoints)
+    const int ck_hold = (k<L.size()) ? int(nx()) : 0;
     if(k>L.size())
     {
         msg = "the mesh refinement in the checkpoint is incomplete";
@@ -320,6 +324,7 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
     wpatch = ck_wpatch;
     if(ck_pstep>=0.0)
     press_step = ck_pstep>0.5;
+    sub_hold = ck_hold;
     if(!ckz.empty())
     {
         bz_x0.resize(ckz.size()/2);

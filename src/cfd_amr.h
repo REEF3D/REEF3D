@@ -352,6 +352,13 @@ public:
 
     // subcycling (cfd_amr_sub.cpp)
     void step_sub(lexer*, fdm*, ghostcell*, vrans*, sixdof*);
+    // G 7 1: the step of level 0 as 2^maxlev steps of all levels together (step_comp), while the fluxes of the two
+    // sides of a patch edge disagree (sub_check)
+    void step_small(lexer*, fdm*, ghostcell*, vrans*, sixdof*);
+    void sub_check(lexer*);
+    double sub_dis = 0.0;               // the largest disagreement in the last step (pr_level)
+    int sub_hold = 0;                   // the steps left to take that way
+    bool in_group = false;              // in step_small
     void patch_step_onestep(int l, double th0, double t, double dt);
 
     // CPM on the refinement (cfd_amr_cpm.cpp): the sediment step on the grid of CPM, before the fluid step;

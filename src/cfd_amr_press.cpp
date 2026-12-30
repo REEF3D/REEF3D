@@ -4750,6 +4750,16 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s, double thv, doubl
     if(CP(F.pid)->lev==l)
     CP(F.pid)->pmom->amr_velout(CP(F.pid)->a,F.d,s)(F.ff[0],F.ff[1],F.ff[2]) = F.ufin;
 
+    // the flux of the fine face less that of its coarse face, in cells per step of the patch (sub_check; F 41 1:
+    // faces in the water, the velocity of the others is not one of the flow)
+    if(s==mom0->amr_stages()-1)
+    for(const cfd_amr_cf &F : cf)
+    if(CP(F.pid)->lev==l && (!gfm_single(p0) || (F.fw && F.cw)))
+    {
+        const double uc = tsf(F.gface,F.d)(F.cf[0],F.cf[1],F.cf[2]);
+        sub_dis = MAX(sub_dis,fabs(F.ufin-uc)*CP(F.pid)->pp->dt/F.dxnf);
+    }
+
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);

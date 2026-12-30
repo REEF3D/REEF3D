@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"momentum_sink.h"
 #include"cfd_amr.h"
 #include"reef3d_mpmd.h"
 #include"lexer.h"
@@ -61,7 +62,8 @@ Architect: Hans Bihs
 //  (velocities, level set, density, viscosity) and the synchronisation.  Floating bodies (X 10 1):
 //  the finest level advances them, the coarser levels step with a predicted copy (the loads of the
 //  last finest stage).  The one-step scheme (N 40 5) takes the same steps with the order of
-//  momentum_rk::step_ssp (patch_step_onestep).
+//  momentum_rk::step_ssp (patch_step_onestep).  While the fluxes of the two sides of a patch edge
+//  disagree (sub_check), the step is taken as 2^G1 steps of all levels together (step_small).
 
 namespace
 {
@@ -733,6 +735,88 @@ void cfd_amr::advance(int l, double dtc, double tc)
 
     restrict_sub(l);
     lvc_edge(l);
+}
+
+// The two sides of a patch edge disagree.  A level projection takes the pressure of the coarser level at the
+// patch edges as given (pr_level).  Next to a pocket of air that a falling front closes, the coarser level has
+// the gap the air leaves through as a mixture, the patch as air, 800 times lighter: the pressure of its step is
+// several times that of all levels together, and the patch answers with its air at 60 m/s.  The
+// synchronisation takes that back, but the level set and the momentum of the patch went with it, and the pressure
+// grew 1.3 to 2.5 times per step, with the sign changing or not: a dam break over a block, two levels, 540 m/s and
+// stopped at 0.94 s with N 47 0.20, 61 m/s with 0.25.  Other values of that pressure only moved the blow-up (the
+// last synchronised one, a synchronisation after every step of level 1, the density of the edge face along the
+// path between the two centres).
+//
+// One time step for all levels has no such pressure.  The disagreement, the flux of a fine face less that of its
+// coarse face in cells per step of the patch, shows it some ten steps ahead: 0.02 in a sloshing tank, 0.03 to
+// 0.1 in violent flow, 0.3 to 1 in the steps before the blow-up.  Above sub_limit the next sub_steps steps are
+// taken as 2^maxlev steps of all levels together.
+namespace
+{
+const double sub_limit = 0.25;
+const int sub_steps = 20;
+}
+
+void cfd_amr::sub_check(lexer *p)
+{
+    double q = sub_dis;
+    sub_dis = 0.0;
+    MPI_Allreduce(MPI_IN_PLACE,&q,1,MPI_DOUBLE,MPI_MAX,reef3d_comm());
+
+    // (floating bodies, nets and rod trees: level 0 advances them with one time step, the finest level here)
+    if(q<=sub_limit || bodies || rods || momentum_sink::any())
+    return;
+
+    sub_hold = sub_steps;
+
+    if(p->mpirank==0)
+    cout<<"CFD AMR: the fluxes at a patch edge disagree ("<<q<<" cells): one time step for all levels in the steps "
+        <<p->count+1<<" to "<<p->count+sub_steps<<endl;
+}
+
+void cfd_amr::step_small(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
+{
+    const int n = 1<<maxlev;
+    const double dt = p->dt, dt_old = p->dt_old, t = p->simtime;
+
+    --sub_hold;
+
+    // F 69: the water of all levels over the whole step
+    lvc_step_begin();
+
+    sub = 0;
+    p->G7 = 0;
+    for(auto q : P)
+    q->pp->G7 = 0;
+    in_group = true;
+    p->dt = dt/double(n);
+
+    for(int m=0; m<n; ++m)
+    {
+        p->simtime = t + double(m)*p->dt;
+        step_comp(p,a,pgc,pvrans,p6dof);
+        p->dt_old = p->dt;
+    }
+
+    sub = 1;
+    p->G7 = 1;
+    in_group = false;
+    p->dt = dt;
+    p->dt_old = dt_old;
+    p->simtime = t;
+    press_step = true;
+
+    for(auto q : P)
+    {
+        q->pp->G7 = 1;
+        q->pp->simtime = t;
+    }
+
+    lvc_step_end();
+
+    if(adapt && p->G2>0 && p->count%p->G2==0)
+    regrid(p,pgc);
+    replace_static(p,pgc);
 }
 
 void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
