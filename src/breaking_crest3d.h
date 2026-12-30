@@ -223,6 +223,7 @@ private:
     bool clampxy(lexer*, double &x, double &y);
     double celld(lexer*, int, int, double, double);
     void range(lexer*, const bc3_grid&, bool all, const bc3_point&, double dir, double ds, int &m0, int &m1, double mg);
+    void fetch_halo(lexer*, const std::vector<bc3_grid>&);
     void exchange_halo(lexer*, const std::vector<bc3_grid>&, bool multi, bool gall);
     // (x, y) in an own cell of the grid that no finer patch covers
     bool leaf(const bc3_grid&, double x, double y, bool multi);

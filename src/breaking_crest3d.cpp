@@ -475,15 +475,7 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
 
     // patches on any rank: of the points of the other ranks those within reach of the grids of this step
     if(gall)
-    {
-        std::vector<bc3_point> keep;
-
-        for(const bc3_point &Q : halo)
-        if(reach(GL,Q,reach0(pg)))
-        keep.push_back(Q);
-
-        halo.swap(keep);
-    }
+    fetch_halo(pg,GL);
 
     const double dtp = (tprev>-1.0e19) ? t-tprev : 0.0;
     tprev = t;
@@ -1014,13 +1006,24 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
         std::vector<char> drop(pts.size(),0);
         bool any = false;
 
-        // position, normal and cell width of the points of all ranks
-        std::vector<double> loc, all;
+        // position, normal and cell width of the points of all ranks next to the edges of the patches, along x
+        struct epoint { double x, y, nx, ny, d; };
+        std::vector<epoint> loc, all;
+        const double re = reach0(pg);
 
         for(const bc3_point &P : pts)
-        loc.insert(loc.end(),{P.x,P.y,P.nx,P.ny,P.d});
+        {
+            const bc3_grid &G = GL[P.grid];
+            lexer *q = G.p;
+
+            if(P.grid>0)
+            if(P.x-q->XN[G.i0+marge]<re || q->XN[G.i1+marge]-P.x<re
+            || (q->j_dir==1 && (P.y-q->YN[G.j0+marge]<re || q->YN[G.j1+marge]-P.y<re)))
+            loc.push_back({P.x,P.y,P.nx,P.ny,P.d});
+        }
 
         bc3_allgather(loc,all,nproc);
+        std::sort(all.begin(),all.end(),[](const epoint &a, const epoint &b) { return a.x<b.x; });
 
         for(size_t k=0; k<pts.size(); ++k)
         {
@@ -1040,9 +1043,11 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
             if(!nb)
             continue;
 
-            for(size_t q=0; q+4<all.size(); q+=5)
-            if(all[q+4]<0.75*P.d && (all[q]-P.x)*(all[q]-P.x)+(all[q+1]-P.y)*(all[q+1]-P.y)<P.d*P.d
-               && fabs(all[q+2]*P.nx+all[q+3]*P.ny)>0.7)
+            auto it = std::lower_bound(all.begin(),all.end(),P.x-P.d,[](const epoint &a, double x) { return a.x<x; });
+
+            for(; it!=all.end() && it->x<=P.x+P.d; ++it)
+            if(it->d<0.75*P.d && (it->x-P.x)*(it->x-P.x)+(it->y-P.y)*(it->y-P.y)<P.d*P.d
+               && fabs(it->nx*P.nx+it->ny*P.ny)>0.7)
             {
                 drop[k] = 1;
                 any = true;
@@ -1105,17 +1110,17 @@ void breaking_crest3d::exchange_halo(lexer *p, const std::vector<bc3_grid> &GL, 
 {
     std::vector<bc3_point> loc;
 
-    // mesh refinement: within reach of the matching on level 0; patches on any rank: all points
+    // patches on any rank: the next step may have other patches, it takes its points then (fetch_halo)
+    halo.clear();
+
+    if(gall)
+    return;
+
+    // mesh refinement: within reach of the matching on level 0
     const double r0 = multi ? reach0(p) : 0.0;
 
     for(const bc3_point &P : pts)
     {
-        if(gall)
-        {
-            loc.push_back(P);
-            continue;
-        }
-
         const double r = multi ? r0 : 3.0*MAX(p->DXN[P.i+marge], (p->j_dir==1) ? p->DYN[P.j+marge] : 0.0);
 
         if(P.x-r<p->XN[marge] || P.x+r>p->XN[p->knox+marge]
@@ -1126,15 +1131,85 @@ void breaking_crest3d::exchange_halo(lexer *p, const std::vector<bc3_grid> &GL, 
     std::vector<bc3_point> all;
     bc3_allgather(loc,all,nproc);
 
-    // keep the ones of the other ranks within reach of the own subdomain (patches on any rank: all, the next step
-    // may have other patches; detect takes those within reach)
-    halo.clear();
-
+    // keep the ones of the other ranks within reach of the own subdomain
     const std::vector<bc3_grid> G0(1,GL[0]);
 
     for(const bc3_point &Q : all)
-    if(Q.rank!=rank && (gall || reach(G0,Q,(multi ? r0 : 3.0*Q.d)+1.0e-12)))
+    if(Q.rank!=rank && reach(G0,Q,(multi ? r0 : 3.0*Q.d)+1.0e-12))
     halo.push_back(Q);
+}
+
+// patches on any rank (G 40 1): the crest points of the last step (prev) of the other ranks within reach of the grids of
+// this rank. Every rank tells the boxes of its grids and gets its points from the ranks that have them; not all points
+// to all ranks, which grows with the crests of the whole sea
+void breaking_crest3d::fetch_halo(lexer *p, const std::vector<bc3_grid> &GL)
+{
+    halo.clear();
+
+    if(nproc==1)
+    return;
+
+    struct bbox { double xa, xb, ya, yb; int rank, pad; };
+    const double r = reach0(p);
+    std::vector<bbox> loc, all;
+
+    for(const bc3_grid &G : GL)
+    {
+        lexer *q = G.p;
+        loc.push_back({q->XN[G.i0+marge]-r, q->XN[G.i1+marge]+r, (q->j_dir==1) ? q->YN[G.j0+marge]-r : -1.0e20,
+                       (q->j_dir==1) ? q->YN[G.j1+marge]+r : 1.0e20, rank, 0});
+    }
+
+    bc3_allgather(loc,all,nproc);
+
+    const int sz = (int)sizeof(bc3_point);
+    std::vector<bc3_point> snd;
+    std::vector<int> sc(nproc,0), sd(nproc,0), rc(nproc,0), rd(nproc,0);
+
+    for(size_t a=0; a<all.size();)
+    {
+        size_t e = a;
+        bbox B = all[a];
+
+        // the boxes of a rank follow each other, B holds them all
+        for(; e<all.size() && all[e].rank==all[a].rank; ++e)
+        {
+            B.xa = MIN(B.xa,all[e].xa);
+            B.xb = MAX(B.xb,all[e].xb);
+            B.ya = MIN(B.ya,all[e].ya);
+            B.yb = MAX(B.yb,all[e].yb);
+        }
+
+        auto in = [](const bbox &b, const bc3_point &Q) { return Q.x>b.xa && Q.x<b.xb && Q.y>b.ya && Q.y<b.yb; };
+        const size_t n0 = snd.size();
+
+        if(B.rank!=rank)
+        for(const bc3_point &Q : prev)
+        if(in(B,Q))
+        for(size_t k=a; k<e; ++k)
+        if(in(all[k],Q))
+        {
+            snd.push_back(Q);
+            break;
+        }
+
+        sd[B.rank] = (int)n0*sz;
+        sc[B.rank] = (int)(snd.size()-n0)*sz;
+        a = e;
+    }
+
+    MPI_Alltoall(sc.data(),1,MPI_INT,rc.data(),1,MPI_INT,reef3d_comm());
+
+    int n = 0;
+
+    for(int q=0; q<nproc; ++q)
+    {
+        rd[q] = n;
+        n += rc[q];
+    }
+
+    halo.resize(n/sz);
+    MPI_Alltoallv(snd.data(),sc.data(),sd.data(),MPI_BYTE,halo.data(),rc.data(),rd.data(),MPI_BYTE,reef3d_comm());
 }
 
 void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, double t,
