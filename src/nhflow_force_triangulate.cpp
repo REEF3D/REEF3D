@@ -50,10 +50,20 @@ void nhflow_force::triangulation(lexer *p, fdm_nhf *d, ghostcell *pgc)
     nodeflag[IJK]=0;
 	
 
-    BASELOOP
-    if(i>=is && i<=ie && j>=js && j<=je && k>=ks && k<=ke)
+    // the box P 81: cell indices; curvilinear grid (G 50): the physical cell centres
+    auto inbox = [&]()
     {
-        epsi = interfac*(1.0/3.0)*(p->DXN[IP] + p->DYN[JP] + p->DZN[KP]*d->WL(i,j));
+        if(p->geo_curv==1)
+        return p->XC2D[IJ]>=p->P81_xs[ID] && p->XC2D[IJ]<=p->P81_xe[ID] && p->YC2D[IJ]>=p->P81_ys[ID] && p->YC2D[IJ]<=p->P81_ye[ID]
+            && p->ZSP[IJK]>=p->P81_zs[ID] && p->ZSP[IJK]<=p->P81_ze[ID];
+
+        return i>=is && i<=ie && j>=js && j<=je && k>=ks && k<=ke;
+    };
+
+    BASELOOP
+    if(inbox())
+    {
+        epsi = interfac*(1.0/3.0)*((p->geo_curv==1 ? 2.0*p->geo_width(i,j) : p->DXN[IP] + p->DYN[JP]) + p->DZN[KP]*d->WL(i,j));
         
         if(fabs(d->SOLID[IJK])<epsi)
         {

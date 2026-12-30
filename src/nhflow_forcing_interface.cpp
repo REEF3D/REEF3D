@@ -36,6 +36,10 @@ double nhflow_forcing::Hsolidface(lexer *p, fdm_nhf *d, int aa, int bb, int cc)
     psi = p->A526*(1.0/2.0)*(p->DXN[IP] + p->DYN[JP] + 0.0*p->DZN[KP]*p->WL[IJ]);
 
 
+    // curvilinear grid (G 50): the physical mean width of the cell
+    if(p->geo_curv==1)
+    psi = p->A526*p->geo_width(i,j);
+
     // Construct solid heaviside function
     phival_sf = d->SOLID[IJK];
     
