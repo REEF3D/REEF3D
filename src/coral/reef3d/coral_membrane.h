@@ -24,7 +24,7 @@ Architect: Hans Bihs
 #define CORAL_MEMBRANE_H_
 
 // Impermeable membrane (closed flexible fish cage) for REEF3D::NHFLOW.   ctrl.txt: X 330 1, A 520 1 or 2
-// Geometry and parameters in membrane.dat (see net_interface_membrane_nhflow.cpp).
+// Geometry and parameters in membrane.dat (see coral_membranes.cpp).
 //
 // 1. Porous jump. The membrane is a triangulated surface. On the fluid side it is a thin, anisotropic
 //    porous layer of half width delta around the surface:
@@ -101,10 +101,12 @@ Architect: Hans Bihs
 //    Shapes: box, cylinder, cylcone (cylinder on a cone; the cone is the floor, sloped floor in the static pressure).
 
 #include"coral/reef3d/coral_thin_wall.h"
+#include"coral/structure/coral_fabric_step.h"
 #include"vtp3D.h"
 #include<vector>
 #include<array>
 #include<string>
+#include<memory>
 #include<Eigen/Dense>
 
 class lexer;
@@ -249,10 +251,17 @@ private:
     void ini_structure(lexer*, ghostcell*);
     void advance_structure(lexer*, double);
     void structure_solve(lexer*, double, int, const vector<Eigen::Matrix3d>&, const vector<Eigen::Vector3d>&,
-                         const vector<Eigen::Vector3d>&, const vector<Eigen::Vector3d>&, bool=false);
-    void free_factor();
-    struct structure_factor *sfac_=nullptr;   // factorised structure matrix, reused in the coupling iterations of a stage
-    bool sfac_ok_=false;
+                         const vector<Eigen::Vector3d>&, const vector<Eigen::Vector3d>&, bool=false, double=1.0e-4);
+    std::unique_ptr<coral_fabric_step> fstep_;  // the step of the springs, with its matrix for the coupling iterations of a stage
+    Eigen::VectorXd vfab_;                      // its last solution in this stage
+    Eigen::SparseMatrix<double> Afab_;          // the part of its matrix that is linear in the velocities
+    bool fstep_ok_=false;
+    int fabopen_=0;                             // steps of the springs that were not solved to the end
+    void stop(lexer*, const string&) const;
+    void sample_bed(lexer*, fdm_nhf*, ghostcell*);
+    vector<double> zbed_;                       // height of the bed below the nodes
+    bool outside_=false;                        // nodes outside of the grid
+    ghostcell *pg_=nullptr;
     void internal_forces(lexer*, const vector<Eigen::Vector3d>&, const vector<Eigen::Vector3d>&, vector<Eigen::Vector3d>&) const;
     void external_forces(lexer*, vector<Eigen::Vector3d>&) const;
     void update_body_load(lexer*);
@@ -343,6 +352,7 @@ private:
     void stage_commit(lexer*);
     void group_vector(const vector<Eigen::Vector3d>&, Eigen::VectorXd&, bool) const;
     void group_scatter(const Eigen::VectorXd&, vector<Eigen::Vector3d>&) const;
+    void group_take(const Eigen::VectorXd&, bool);
     vector<Eigen::Vector3d> xn_, vsn_;      // structure at the start of the time step
     vector<Eigen::Vector3d> xk_, vsk_;      // structure after the last converged stage
     vector<Eigen::Vector3d> xbase_, vbase_; // base state of the current stage, (1-alpha) n + alpha k

@@ -104,7 +104,10 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
     Cartesian grid; without `fluid_body`, X 330, sharp hulls and checkpoints. Panels about as large as the cells, the bag at least about
     8 cells wide; the drag in a current comes out too low on such grids (validation 75)
   * `coral_membranes.h/.cpp`, `coral_membrane.h`, `coral_membrane*.cpp`: the membranes of ctrl.txt (`X 330 1`, `membrane.dat`): box, cylinder,
-    cylinder on a cone; fixed, on a floating body, or flexible with their own collar; a porous layer, porous links or sharp walls
+    cylinder on a cone; fixed, on a floating body, or flexible with their own collar; a porous layer, porous links or sharp walls.
+    The flexible fabric is a tension-only spring network, solved to the end in every step (`structure/coral_fabric_step`); it lies
+    on the bed where it reaches it. A run whose loads are no
+    numbers stops
 * fish (`coral_cages.h/.cpp`, `fish_cage.h` in `src/`): the forces (X 340) and the oxygen (C 30) of a school inside a net named by
   `fish <net>` move and deform with it; a fish with a brain (X 193) sees the nets
 * `coral_sixdof_mooring.h/.cpp`, `coral_sixdof_net.h/.cpp`: the mooring lines (X 310) and nets (X 320) of ctrl.txt on CORAL's

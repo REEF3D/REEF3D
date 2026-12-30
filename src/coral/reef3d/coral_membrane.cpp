@@ -44,11 +44,12 @@ coral_membrane::coral_membrane(int num, const coral_membrane_param &mp) : nMem(n
 coral_membrane::~coral_membrane()
 {
     delete pqn_;
-    free_factor();
 }
 
 void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
+    pg_ = pgc;
+    
     if(p->A520!=1 && p->A520!=2)
     {
         if(p->mpirank==0)
@@ -800,6 +801,7 @@ void coral_membrane::reaction_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, doubl
         restore_geometry();
         
         sample_collar(p,d,pgc);
+        sample_bed(p,d,pgc);
         advance_structure(p,p->dt);
         update_geometry();
         update_body_load(p);

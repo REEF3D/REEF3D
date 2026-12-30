@@ -146,6 +146,8 @@ Architect: Hans Bihs
 //   couplinglog 0|1                    iterated: residual of every coupling iteration on screen (default 0)
 //
 // Parameter lines apply to the most recent 'membrane' line.
+//
+// The bed: the nodes of a flexible membrane do not go below it (a floating collar over shallow water).
 
 coral_membranes::coral_membranes() = default;
 coral_membranes::~coral_membranes() = default;
