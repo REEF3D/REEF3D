@@ -224,6 +224,9 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     //  (the rows of the pressure divided by the depth are symmetric), closed edges
     if(!sim && p->A220!=0)
     {
+        //  A 221 0: off within two cells of a dry cell (sflow_eta::wetdrydeep); the device has the rule of A 221 1 and 2
+        if(p->A221!=1 && p->A221!=2)
+        return "A 221 "+std::to_string(p->A221)+" with the explicit step and the non-hydrostatic pressure: A 221 1 and 2 only";
         if(p->A214!=1)
         return "the non-hydrostatic pressure with the explicit step and A 214 "+std::to_string(p->A214)+" (A 214 1 only)";
         const int mg=increment::marge;
