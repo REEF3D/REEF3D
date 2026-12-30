@@ -604,8 +604,37 @@ void sflow_momentum_SI::q_fresh(lexer *p, fdm2D *b, ghostcell *pgc)
 
     qini = true;
 
-    // (with the non-hydrostatic pressure the terms of nh_predictor still start anew)
-    if(!nh)
+    // the non-hydrostatic pressure: the cells the patch has taken from old ones go on (a patch that is kept does, and which
+    // patches are kept depends on the ranks), the new ones start with the values of t^n for those of t^{n-1}; no
+    // increment, and AWo NaN: W advection with a forward step (nh_predictor)
+    if(nh)
+    {
+        SLICELOOP4
+        {
+        const bool w = (p->wet[IJ]==1 && b->WL(i,j)>p->A244);
+
+            if(std::isnan(Unm1(i,j)) || std::isnan(Vnm1(i,j)))
+            {
+            Unm1(i,j) = w ? b->UH(i,j)/b->WL(i,j) : 0.0;
+            Vnm1(i,j) = (w && p->j_dir==1) ? b->VH(i,j)/b->WL(i,j) : 0.0;
+            }
+
+            if(std::isnan(nEb(i,j)))
+            nEb(i,j) = b->eta(i,j);
+
+            if(std::isnan(nEo(i,j)) || std::isnan(nPo(i,j)))
+            {
+            nEo(i,j) = b->eta(i,j);
+            nPo(i,j) = b->press(i,j)/p->W1;
+            }
+
+            if(std::isnan(dNx(i,j)) || std::isnan(dNy(i,j)))
+            dNx(i,j) = dNy(i,j) = 0.0;
+        }
+
+    nh_x0 = true;
+    }
+
     nh_first = false;
 }
 

@@ -1434,6 +1434,11 @@ void sflow_amr::ini_patch_defaults(sflow_amr_patch &c)
         const std::array<slice*,sflow_momentum_SI::NTL> h = c.psim->levels();
         for(slice *s : h)
         (*s)(ii,jj) = NAN;
+
+        // and the state of the non-hydrostatic pressure
+        if(c.psim->nh_on())
+        for(slice *s : c.psim->nh_state())
+        (*s)(ii,jj) = NAN;
     }
 }
 
@@ -1469,7 +1474,8 @@ void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
 {
     const int ntl = (si==1 && b0->sg==nullptr) ? sflow_momentum_SI::NTL : 0;
     const int nlo = (ntl>0) ? 8 : 0;        // (the faces at the low sides)
-    old_run(l,17+ntl+nlo,7140+l,oldP,
+    const int ntn = (ntl>0 && psim0->nh_on()) ? sflow_momentum_SI::NTN : 0;     // A 220 2/3
+    old_run(l,17+ntl+nlo+ntn,7140+l,oldP,
             [&](reefamr_patch *q, int io, int jo, double *v)
             {
                 sflow_amr_patch *o = SP(q);
@@ -1495,6 +1501,12 @@ void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
                 // and those at its low sides, for the cells at the low edges of the new patch
                 for(int k=0; k<nlo; ++k)
                 v[17+ntl+k] = o->psim->qini ? ((k%2==0) ? (*h[k])(io-1,jo) : (*h[k])(io,jo-1)) : NAN;
+                }
+                if(ntn>0)
+                {
+                const std::array<slice*,sflow_momentum_SI::NTN> h = o->psim->nh_state();
+                for(int k=0; k<ntn; ++k)
+                v[17+ntl+nlo+k] = o->psim->qini ? (*h[k])(io,jo) : NAN;
                 }
             },
             [&](reefamr_patch *q, int id, int ii, int jj, const double *v)
@@ -1529,6 +1541,12 @@ void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
                 if(k%2==1 && jj==EY)
                 (*h[k])(ii,jj-1) = v[17+ntl+k];
                 }
+                }
+                if(ntn>0)
+                {
+                const std::array<slice*,sflow_momentum_SI::NTN> h = c.psim->nh_state();
+                for(int k=0; k<ntn; ++k)
+                (*h[k])(ii,jj) = v[17+ntl+nlo+k];
                 }
                 c.blkold[(size_t)bi*(c.ny>>sy)+bj] = 1;
             });
