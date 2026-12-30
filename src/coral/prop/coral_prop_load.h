@@ -108,7 +108,7 @@ namespace coral
         std::vector<prop_strip> strips(bool layers=false, double trip=-1.0) const;      // of the blades, likewise
         // called after every step of the propeller with its surface in global axes
         std::function<void(double t, const std::vector<prop_surface>&)> listener;
-        // more water that comes to the propeller, from a body near it (a rudder, io/coral_slipstream.h): global velocity at a global point, steady over
+        // more water that comes to the propeller, from a body near it (a rudder, io/coral_slipstream.h; the hull, io/coral_hull_propeller.h): global velocity at a global point, steady over
         // a blade passage, free of divergence, called from several threads. Not in the start, the wake and the channel _J
         std::function<Vec3(const Vec3&)> outside;
         std::vector<std::function<void()>> after;                       // called after every step of the propeller

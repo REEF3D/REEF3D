@@ -762,9 +762,9 @@ double prop_bem::potential(const Vec3 &X) const
     return f/(4.0*M_PI);
 }
 
-Vec3 prop_bem::gradient(const Vec3 &X, double core) const
+Vec3 prop_bem::gradient(const Vec3 &X, double core, int most) const
 {
-    const int N = panels();
+    const int N = most < 0 ? panels() : std::min(most, panels());
     Vec3 f = Vec3::Zero();
     for(int k = 0; k < Z_; ++k)
     {

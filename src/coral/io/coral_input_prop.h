@@ -57,6 +57,13 @@ Author: Ahmet Soydan
 //        the falling pressure in the stream; without it neither. core: of the vortices behind the blades, over the radius. no_contraction, no_width, one_way: without the
 //        contraction of the stream, without its edge, without the rudder's effect on the propeller: to see how much they are.
 //        Channels <foil>_slip_u _slip_radius _slip_drag _slip_back; the forces of the foil and the propeller have the interaction in them. Accuracy: coral/io/README.md)
+//   hull_propeller <propeller> hull <mesh> [at <x y z>] [scale <1>] [core <0.1>] [looks <4>] [no_interaction] [no_contraction] [save_wake <file>] [save_effective <file>]
+//        (after the line of the propeller: the ship it is behind, a panel mesh below the water, .gdf .dat or .stl, moved by 'at' and scaled, where it is at the start and
+//        z = 0 the water. Potential flow: the propeller draws on the hull (thrust deduction, added to the forces on the body: no thrust_deduction then), the hull changes
+//        the water that comes to the propeller, and the propeller draws the sheared water of the wake_field together (nominal to effective wake), once per revolution.
+//        no_interaction, no_contraction: the propeller does not get the one or the other. save_wake: the hull's potential wake, save_effective: the effective wake, both
+//        as a file for wake_field. looks: positions of the blades in a blade passage. Channels <p>_hull_force [N] _hull_force_p (from the pressures) _t (thrust deduction)
+//        _wake_interaction _wake_contraction _wake_change; method: coral/io/coral_hull_propeller.h, accuracy: coral/io/README.md. 8 n^2 bytes for n panels)
 //   acoustics [c0 <1500>] [surface] [from <t>] [every <s>] [pref <1e-6>] [sampling <Hz>]
 //        (the sound of all propellers at the observers, Ffowcs Williams and Hawkings' thickness, loading and cavity noise in unbounded water;
 //        surface: with the mirror image in a free surface at z = 0; from: of the tones, default two revolutions after the start; every: the

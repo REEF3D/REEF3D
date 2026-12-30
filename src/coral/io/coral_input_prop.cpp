@@ -23,6 +23,7 @@ Author: Ahmet Soydan
 
 #include"coral/io/coral_input_prop.h"
 #include"coral/core/coral_model.h"
+#include"coral/io/coral_hull_propeller.h"
 #include"coral/io/coral_slipstream.h"
 #include"coral/prop/coral_prop_cavity.h"
 #include"coral/prop/coral_prop_flow.h"
@@ -36,7 +37,7 @@ namespace coral
 
 const std::set<std::string> &prop_keywords()
 {
-    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_arc", "acoustic_permeable", "acoustic_broadband", "slipstream"};
+    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_arc", "acoustic_permeable", "acoustic_broadband", "slipstream", "hull_propeller"};
     return k;
 }
 
@@ -160,6 +161,28 @@ namespace
         it.fail("no foil '" + foil + "' before this line");
     }
 
+    void add_hull(model &m, const input_item &it, double rho, const std::string &dir, bool check_only)
+    {
+        const std::string prop = it.word(1), file = in_folder(it.word("hull"), dir);
+        hull_propeller_settings s;
+        s.core = it.get("core", s.core);
+        s.looks = (int)it.get("looks", s.looks);
+        s.interaction = !it.has("no_interaction");
+        s.contraction = !it.has("no_contraction");
+        if(it.has("save_wake")) s.save_wake = in_folder(it.word("save_wake"), dir);
+        if(it.has("save_effective")) s.save_effective = in_folder(it.word("save_effective"), dir);
+        const double scale = it.get("scale", 1.0);
+        const Vec3 at = it.vec("at", Vec3::Zero());
+        if(!(scale > 0.0)) it.fail("scale > 0");
+        it.finish();
+        if(check_only) return;                          // no propellers then
+        prop_load &p = propeller_named(m, it, prop);
+        for(const auto &l : m.load_list) if(l->name() == "hull_propeller " + prop) it.fail("the propeller '" + prop + "' has a hull already");
+        panel_mesh hull;
+        hull.append(panel_mesh::read(file), 0, scale, 0.0, at);
+        m.add_load(std::make_unique<hull_propeller>(hull, p, rho, s));
+    }
+
     void open_water(const input_item &it, double rho, const std::string &dir, bool check_only, std::ostream &out)
     {
         const std::string name = it.word(1), save = it.has("save") ? it.word("save") : name + "_open_water.dat";
@@ -232,6 +255,7 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
             sound->add_permeable(it.word(1), propeller_named(m, it, of), s);
         }
         else if(k=="slipstream") add_slipstream(m, it, rho, check_only);
+        else if(k=="hull_propeller") add_hull(m, it, rho, dir, check_only);
         else if(k=="acoustic_broadband")
         {
             if(!sound) it.fail("a line 'acoustics' is needed before it");

@@ -169,8 +169,9 @@ namespace coral
         std::vector<prop_strip> strips(bool layers=false, double trip=-1.0) const;
         // perturbation potential and velocity at a point that does not turn
         double potential(const Vec3 &X) const;
-        // core: of the vortices behind the blades [m]; turned: with the blades turned further by this angle, the solution as it is
-        Vec3 velocity(const Vec3 &X, double core=0.0, double turned=0.0) const;
+        // core: of the vortices behind the blades [m]; turned: with the blades turned further by this angle, the solution as it is; hub false: of the blades
+        // and their wakes alone
+        Vec3 velocity(const Vec3 &X, double core=0.0, double turned=0.0, bool hub=true) const;
 
         const prop_geometry &geometry() const {return geo_;}
         const prop_settings &settings() const {return set_;}

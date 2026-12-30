@@ -124,7 +124,8 @@ namespace coral
         int repeats() const {return repeat_;}                   // of the last step, for the sources
         // perturbation potential and velocity at a point in the fluid, from all sectors and wakes; in the axes of sector 0
         double potential(const Vec3 &P) const;
-        Vec3 gradient(const Vec3 &P, double core=0.0) const;
+        // most: of the first panels only (the blade is before the hub), and the wakes
+        Vec3 gradient(const Vec3 &P, double core=0.0, int most=-1) const;
         int newton_steps() const {return newton_;}
         // the same as a linear function of the strengths of a sector: phi, dphi/dn of the panels, then dphi at the trailing edge and per
         // row and strip of the wake, the far wake last. influence: per unit strength of sector 0 at P (its axes), phi and grad phi

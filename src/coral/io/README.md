@@ -8,8 +8,9 @@ Input and output.
   and the structure: shells and plates (`shell`) and shells on the water (`fluid_sheet`), cross-sections (`section`, tube or properties), beam members (`member`), superelements (`superelement`), point masses (on the body or at a point), soil profiles and pile springs (`soil`, `soil_layer`, `pile`), Morison loads on frame and superelement members (`morison ... member`), strip theory with nonlinear hydrostatics for floaters (`strip_member`), point forces (`force`, ending at `until`), full 6x6 foundation matrices (`linear6 ... K`), static equilibrium (`static`), linear analysis (`modes`), structural modes as generalized coordinates (`modal`) and the generalized modes of the panel solver (`hydro ... mode`, `seakeeping ... mode`), of `fk` and of the slamming of the hull's sections (`hull_slam`), VTP output (`output vtp`)
 * `coral_input_dp.h/.cpp`: the keywords of dynamic positioning (`dp`, `thruster`, `dp_capability`; documented in the header)
 * `coral_input_heli.h/.cpp`: the keywords of a helicopter that lands on a deck (`heli_rotor`, `oleo`, `deck_pilot`; documented in the header)
-* `coral_input_prop.h/.cpp`: the keywords of propellers and their sound (`propeller`, `propeller_open_water`, `acoustics`, `acoustic_permeable`, `acoustic_broadband`, `acoustic_observer`, `acoustic_arc`, `slipstream`; documented in the header); `coral_sound.h/.cpp`: the panels of the propellers (`prop/`) and the permeable surfaces around them into the sound kernel (`acoustic/`), with a cavity, given (`propeller ... cavity`) or computed (`cavitation`), as sources and, beside it, as volumes; in turbulence (`propeller ... turbulence`) what the signal has between the tones, as a column of `sound_broadband.dat`; its files `sound_<observer>.dat`, `sound_tones.dat`, `sound_directivity.dat` for observers on arcs and, for each permeable surface on its own, `sound_permeable.dat`; the strips of the blades into the models of broadband sound (turbulence; trailing edges, with the boundary layers of `prop/`; sheet cavitation, empirical), `sound_broadband.dat` and `sound_broadband_density.dat`, with the sum of tones and broadband
+* `coral_input_prop.h/.cpp`: the keywords of propellers and their sound (`propeller`, `propeller_open_water`, `acoustics`, `acoustic_permeable`, `acoustic_broadband`, `acoustic_observer`, `acoustic_arc`, `slipstream`, `hull_propeller`; documented in the header); `coral_sound.h/.cpp`: the panels of the propellers (`prop/`) and the permeable surfaces around them into the sound kernel (`acoustic/`), with a cavity, given (`propeller ... cavity`) or computed (`cavitation`), as sources and, beside it, as volumes; in turbulence (`propeller ... turbulence`) what the signal has between the tones, as a column of `sound_broadband.dat`; its files `sound_<observer>.dat`, `sound_tones.dat`, `sound_directivity.dat` for observers on arcs and, for each permeable surface on its own, `sound_permeable.dat`; the strips of the blades into the models of broadband sound (turbulence; trailing edges, with the boundary layers of `prop/`; sheet cavitation, empirical), `sound_broadband.dat` and `sound_broadband_density.dat`, with the sum of tones and broadband
 * `coral_slipstream.h/.cpp`: a rudder in the slipstream of a propeller, both ways (keyword `slipstream`; method in the header, numbers below)
+* `coral_hull_propeller.h/.cpp`: a propeller behind its ship, both ways: effective wake and thrust deduction in potential flow (keyword `hull_propeller`; method in the header, numbers below)
 * `coral_input_plan.h/.cpp`: the keywords of linear waves at breakwaters and in harbours (`section_waves`, `plan_waves`; documented in the header)
 * `coral_input_farm.h/.cpp`: the keywords of fish farms and other aquaculture structures (nets, ropes, fabric, collars, frame moorings, longlines, ...; documented in the header); `coral_input_expand.cpp`: those that stand for many lines written out in the others (`CORAL <file> expand` prints them); `coral_input_item.h`: one input line
 * `coral_coupling.h/.cpp`: the coupling of a CORAL case with a resolved fluid without REEF3D headers or MPI (`coral_reef3d` is a thin wrapper around it): the mapping of the 6DOF bodies to `fluid_body` and `fluid_member` loads, the fluid frame (`origin`), the kinematics points and samples, the one-way step (CORAL trails the fluid to the time of its last loads), the two-way advance with the predictor and the stage poses; every input from the fluid can go into a binary journal (`record`), and `coupling::replay` runs the same CORAL case, or a changed one with the same fluid points, from the journal alone (`CORAL coral.txt replay <journal>`)
@@ -94,6 +95,38 @@ Numerics (slope, J 0.51): finer blades 48 x 20 -1.5 %, 80 steps a turn +0.1 %, 4
 Cost: 23 s for 160 steps on 2 threads, the propeller alone 6 s; 0.57 GB, the propeller alone 0.55 GB. Without the word nothing changes, to the last digit.
 
 Unit test: `coral_slipstream_test` (28 of 28 planted errors found). Validation: `acoustics/validation/07_propeller_rudder` in the working folder of the acoustics (not in this repository).
+
+## Propeller behind its ship: `hull_propeller` (2026-12-30)
+
+    propeller P body ship file kp505.txt ... wake_field nominal.txt
+    hull_propeller P hull kcs.gdf
+
+From a nominal wake (measured, or from a flow solver) to the effective one, and the thrust deduction. The hull is a potential flow with the water plane as a mirror; hull and propeller are solved in turn, once per revolution, and settle in about six. Nothing is fitted. Method and what is left out: `coral_hull_propeller.h`; the contraction of the wake: `prop/coral_prop_effective.h`.
+
+KCS with KP505, nominal wake of a 3.2 m model:
+
+| | computed | measured |
+|---|---|---|
+| effective wake fraction, 3.2 m model | 0.287 (nominal wake alone 0.426) | 0.325, with a rudder |
+| effective wake fraction, 7.28 m model, same nominal wake | 0.298 | 0.208 |
+| thrust deduction, 7.28 m model | 0.107 | 0.147 |
+
+All three miss the limit of 0.03 set before.
+
+**Use it for:** the step from a nominal to an effective wake of the *same* model, about 0.04 off here; the potential part of the thrust deduction, and what a change of the stern does to it.
+
+**Do not use it for:**
+
+* the thrust deduction of a ship as such: friction, boundary layer and waves are missing, 0.04 of 0.147 here. If it is known, give it (`thrust_deduction` on the propeller, not together with this word);
+* a model of another size with the same wake file: the boundary layer is another one;
+* a wake without a wake_field: the hull's potential part (`save_wake`) is 0.12 at 0.7 R where the whole is 0.29.
+
+**The mesh:** closed, below z = 0, panels at the end of the boss of about 0.06 R (`acoustics/validation/08_kcs_wake/mesh.py` in the working folder). A coarse cone over the end of the boss that reaches into the disc is refused. The part of the boss between the roots of the blades is in the hub and carries no force. `_hull_force_p` far from `_hull_force` means too coarse; here they are 1 to 3 % apart.
+
+Numerics (KCS): hull panels 0.003 in t, 0.001 in w; propeller panels 0.001. The uneven loading of the blades changes t by -0.007 here where linear theory has about +0.01: the potential part may be up to 0.02 higher. Harmonics of the thrust need 120 steps a turn.
+Cost: 116 s for 7 turns with 2112 half panels on the hull, 28 x 14 on a blade and 3 threads, up to 1.9 GB with 3696. Without the word nothing changes, to the last digit.
+
+Unit test: `coral_hull_propeller_test` (45 of 45 planted errors found). Validation: `acoustics/validation/08_kcs_wake` in the working folder of the acoustics (not in this repository).
 
 ## Planned
 

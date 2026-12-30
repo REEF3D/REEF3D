@@ -19,6 +19,7 @@ two-dimensional solutions and with themselves. **No tone is compared with a meas
   the others by symmetry (steady) or as unknowns of their own (unsteady).
 * `coral_prop_flow.h/.cpp`, `propeller`: the wake's shape, friction, forces, `steady` and `start`/`step`; restart.
 * `coral_prop_inflow.h/.cpp`, `prop_inflow`: a wake field from a file (format in the header), continued ahead and behind free of divergence.
+* `coral_prop_effective.h/.cpp`, `prop_effective`: how a sheared wake is drawn together by the propeller: vorticity over radius stays on a stream surface (Huang & Groves 1980), mean over the circles; for `hull_propeller`.
 * `coral_prop_permeable.h/.cpp`, `prop_permeable`: pressure and velocity of the same flow on a closed cylinder around the propeller.
 * `coral_prop_cavity.h/.cpp`, `prop_cavity`: the file of a given sheet cavity (format in the header); `prop_sheet`: its sources and volumes on
   the grid of a blade.
@@ -26,7 +27,7 @@ two-dimensional solutions and with themselves. **No tone is compared with a meas
 * `coral_prop_turbulence.h/.cpp`, `prop_turbulence`: synthetic turbulence, frozen waves without divergence (method in the header).
 * `coral_prop_boundary.h/.cpp`, `boundary_layer`: the layer on one side of a section up to its trailing edge, laminar (Thwaites) and turbulent (Head), for the sound of the edges and for `smooth` (method in the header).
 * `coral_prop_load.h/.cpp`, `prop_load`: on a body or at rest; steps of a fixed angle whatever the time step of the run. `outside`: more water that comes to it, from a rudder
-  (`io/coral_slipstream`, keyword `slipstream`; numbers in `io/README.md`).
+  (`io/coral_slipstream`, keyword `slipstream`; numbers in `io/README.md`) or from the ship (`io/coral_hull_propeller`, keyword `hull_propeller`; likewise).
 
 ## Use
 
