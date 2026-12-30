@@ -327,6 +327,8 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
     bem_.set_wake(wake(set_.steps), true);
     bem_.steady(V, true, Q);
     bem_.start(dt(), set_.steps);
+    wet_.reset();
+    if(keep_ && cavitates()) wet_ = bem_.now();
     if(sheet_) set_cavity();
     if(!set_.vapour) return;
     make_vapour();
@@ -365,6 +367,12 @@ void propeller::step()
     if(!inflow_) throw std::runtime_error("propeller: step without start");
     t_ += dt();
     relative(inflow_);
+    if(wet_)
+    {
+        bem_.swap(*wet_);
+        bem_.step(vin_, flux_);
+        bem_.swap(*wet_);
+    }
     if(vapour_)
     {
         // the start is a blow, from the mean inflow to that of every blade: it dies out without cavities, over a twentieth of a revolution
@@ -544,14 +552,16 @@ void propeller::hold_vapour()
         }
 }
 
-double propeller::circulation(double r, int blade) const
+double propeller::circulation(double r, int blade, bool wetted) const
 {
+    if(wetted && cavitates() && !wet_) throw std::runtime_error("propeller: circulation without a cavity: keep_wetted before the start");
+    const MatX &jump = wetted && wet_ ? wet_->jump : bem_.jump();
     const int c = unsteady_ ? blade : 0;
     auto mid = [&](int j) {return 0.5*(edge(j) + edge(j + 1));};
     int j = 0;
     while(j + 2 < set_.ns && mid(j + 1) < r) ++j;
     const double a = mid(j), w = std::clamp((r - a)/(mid(j + 1) - a), 0.0, 1.0);
-    return (1.0 - w)*bem_.jump()(j, c) + w*bem_.jump()(j + 1, c);
+    return (1.0 - w)*jump(j, c) + w*jump(j + 1, c);
 }
 
 std::vector<prop_strip> propeller::strips(bool layers, double trip) const
@@ -624,6 +634,10 @@ void propeller::save(state_out &o) const
         vapour_->save(o);
         if(set_.vapour->smooth) o.m(vapour_->start);
     }
+    if(!wet_) return;
+    // the rest of it follows from these in the next step
+    for(const MatX *q : {&wet_->jump, &wet_->phi1, &wet_->phi2}) o.m(*q);
+    for(const MatX &q : wet_->hist) o.m(q);
 }
 
 bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow)
@@ -650,6 +664,13 @@ bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow
         MatX &a = vapour_->start;
         if(set_.vapour->smooth) {o.m(a); if(a.rows() != lines() || a.cols() != geo_.blades) o.ok = false;}
     }
+    wet_.reset();
+    if(!o.ok || !keep_) return o.ok;
+    wet_ = bem_.now();
+    wet_->q.resize(0, 0);
+    auto read = [&](MatX &q) {const Eigen::Index r = q.rows(), c = q.cols(); o.m(q); if(q.rows() != r || q.cols() != c) o.ok = false;};
+    for(MatX *q : {&wet_->jump, &wet_->phi1, &wet_->phi2}) read(*q);
+    for(MatX &q : wet_->hist) read(q);
     return o.ok;
 }
 

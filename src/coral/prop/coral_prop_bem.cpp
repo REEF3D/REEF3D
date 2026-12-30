@@ -705,6 +705,16 @@ double prop_bem::flux() const
     return f;
 }
 
+void prop_bem::swap(moment &a)
+{
+    phi_.swap(a.phi); sig_.swap(a.sig); jump_.swap(a.jump); p_.swap(a.p); q_.swap(a.q); phi1_.swap(a.phi1); phi2_.swap(a.phi2); mu_.swap(a.mu); mu1_.swap(a.mu1);
+    hist_.swap(a.hist);
+    v_.swap(a.v);
+    std::swap(repeat_, a.repeat);
+    std::swap(nstep_, a.nstep);
+    std::swap(newton_, a.newton);
+}
+
 void prop_bem::save(state_out &o, bool sources) const
 {
     o.d(dt_); o.i(period_); o.i(nstep_);

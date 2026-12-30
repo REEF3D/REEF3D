@@ -262,7 +262,7 @@ double vortex_noise::shape(double x)
     return 0.8*q*q + 0.6*x2*x2/(1.0 + 2.0*x2*x2*x2);
 }
 
-vortex_noise::cavity vortex_noise::of(const sound_vortex &q) const
+vortex_noise::cavity vortex_noise::of(const sound_vortex &q, double times) const
 {
     cavity a;
     const double G = std::fabs(q.circulation);
@@ -276,6 +276,7 @@ vortex_noise::cavity vortex_noise::of(const sound_vortex &q) const
         if(!(Re > 10.0)) throw std::runtime_error("tip_vortex: the Reynolds number at 0.95 R is too small for the core of the vortex");
         a.core = 1.7*0.003/0.2775*q.chord*std::pow(std::log10(Re)/std::log10(ref), -2.58);
     }
+    a.core /= std::sqrt(times);
     const double k = 0.5*s_*a.core*a.core/(g*g);
     a.inception = s_*K0/k;
     if(!(k < K0)) return a;
@@ -284,7 +285,7 @@ vortex_noise::cavity vortex_noise::of(const sound_vortex &q) const
     a.radius = a.core*0.5*(lo + hi);
     const double x = a.radius/D_;
     a.f = B*n_*std::sqrt(s_)/x;
-    a.level = A + 20.0*std::log10(rho_*n_*n_*D_*D_*D_*x*x*x*std::sqrt(Z_)) - 10.0*std::log10(n_*Z_);
+    a.level = A + 20.0*std::log10(rho_*n_*D_*D_*D_*x*x) + 10.0*std::log10(n_*Z_*s_);
     return a;
 }
 
@@ -296,13 +297,14 @@ double vortex_noise::source(const sound_strip &q, double f) const
 
 std::string vortex_noise::note(const sound_strip &q, double, double, double) const
 {
-    const cavity a = of(q.vortex);
-    char s[1000], h[200];
-    if(a.radius > 0.0) std::snprintf(h, sizeof(h), "radius of the cavity %.3g %% of R, hump at %.4g Hz", 200.0*a.radius/D_, a.f);
+    const cavity a = of(q.vortex), lo = of(q.vortex, 0.9), hi = of(q.vortex, 1.1);
+    char s[1200], h[300], m[60];
+    std::snprintf(m, sizeof(m), lo.radius > 0.0 ? "%+.1f dB" : "none", lo.level - a.level);
+    if(a.radius > 0.0) std::snprintf(h, sizeof(h), "radius of the cavity %.3g %% of R, hump at %.4g Hz; if it begins at a sigma_n 10 %% lower or higher: %s or %+.1f dB", 200.0*a.radius/D_, a.f, m, hi.level - a.level);
     else std::snprintf(h, sizeof(h), "no cavity in it, no sound");
-    std::snprintf(s, sizeof(s), "EMPIRICAL: hump of the cavity in the vortex from the tip after Bosschers; circulation at 0.95 R %.4g n D^2, core %.3g %% of R %s: it begins at sigma_n %.3g, here %.3g: %s; "
-                  "level and frequency are fitted to two conditions of one model propeller (Princess Royal) and NOT confirmed by its three others: 9 to 13 dB too loud where the cavity is larger, "
-                  "9 dB too weak and 0.6 octaves too low, or no cavity at all, where it has just begun; near sigma_n of the beginning the level is arbitrary",
+    std::snprintf(s, sizeof(s), "EMPIRICAL: hump of the cavity in the vortex from the tip after Bosschers; circulation at 0.95 R %.4g n D^2 (without sheets), core %.3g %% of R %s: it begins at sigma_n %.3g, here %.3g: %s; "
+                  "level and frequency are fitted to four conditions of one model propeller (Princess Royal, five tunnels, 5 dB and 0.4 octaves rms). Test behind wake screens in one of these tunnels: level 1 dB too low, 4 dB rms, "
+                  "but its growth from sigma_n 3.7 to 1.9 7 to 9 dB too small and the frequency up to an octave off: NOT confirmed; no other propeller was tested",
                   q.vortex.circulation/(n_*D_*D_), 200.0*a.core/D_, begin_ > 0.0 ? "from the given inception" : "of other propellers (1.4 to 1.5 instead of 1.7 times Jessup's would fit this one)", a.inception, s_, h);
     return s;
 }

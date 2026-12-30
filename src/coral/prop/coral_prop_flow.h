@@ -148,7 +148,10 @@ namespace coral
         // blade); empty without
         std::vector<int> cavity_panels(bool with_hub=true) const;
         std::vector<prop_volume> cavities() const;
-        double circulation(double r, int blade=0) const;        // bound to the blade at the radius r [m^2/s]
+        // bound to the blade at the radius r [m^2/s]. wetted: with a cavity, in the same flow without one, if keep_wetted() was called before the
+        // start: a second run in time beside the first one, with the same matrices. It changes nothing in the first one
+        double circulation(double r, int blade=0, bool wetted=false) const;
+        void keep_wetted() {keep_ = true;}
         double cavity_volume(int blade) const {return sheet_ ? sheet_->volume(blade) : vapour_ ? vapour_->volume(blade) : 0.0;}
         double cavity_rate(int blade) const {return sheet_ ? sheet_->rate(blade) : vapour_ ? vapour_->rate(blade) : 0.0;}
         double cavity_area(int blade) const {return vapour_ ? vapour_->area(blade) : 0.0;}     // of the blade under a computed cavity [m^2]
@@ -216,6 +219,8 @@ namespace coral
         std::vector<gauss> gp_;                                 // through its corners: neighbours have the same edges, so the body is closed
         std::optional<prop_sheet> sheet_;
         std::optional<prop_vapour> vapour_;
+        bool keep_ = false;
+        std::optional<prop_bem::moment> wet_;                   // the run without a cavity
         double above_ = 0.0;                                    // of the start: static pressure minus that of vapour with no cavity
         MatX mom_[3], cf6_;                                     // 6 x blades*strips: momentum in the cavities and its moment, [0] the last step;
                                                                 // force on the water and its moment; axes that do not turn

@@ -65,16 +65,19 @@ Author: Ahmet Soydan
 //    The formula is linear in a: every strip with a cavity gets its share, where and when it has it. So the sound knows how deep the
 //    cavities are (the image in a free surface); the sum is that of the formula.
 //
-//    vortex_noise: the hump at low frequencies from the vortex that leaves the tip of a blade with a cavity in it. EMPIRICAL (J. Bosschers, J. Mar.
-//    Sci. Eng. 6(2), 49, 2018, and his thesis, Twente 2018, chapter 7), from the radius a of that cavity. The pressure at a is that of vapour in a
-//    vortex of the circulation G bound at 0.95 R (largest one of a revolution) with a core of radius c after Lamb and Oseen, u = r/c, z = 1.2564:
+//    vortex_noise: the hump at low frequencies from the vortex that leaves the tip of a blade with a cavity in it. EMPIRICAL (J. Bosschers, thesis,
+//    Twente 2018, chapters 7 and 8; J. Mar. Sci. Eng. 6(2), 49, 2018), from the radius a of that cavity. The pressure at a is that of vapour in a
+//    vortex of the circulation G bound at 0.95 R (largest one of a revolution, of the flow without sheets) with a core of radius c after Lamb and
+//    Oseen, u = r/c, z = 1.2564:
 //        s/2 (n D)^2 = (G/(2 pi c))^2 K(a/c),   K(u) = int_u^oo (1 - exp(-z x^2))^2/x^3 dx,   s = (static pressure - vapour)/(rho/2 n^2 D^2)
 //    No cavity and no sound for s above that with K(0) = z ln 2. The core: 1.7 (Bosschers) times 0.6 % of R, measured close to the tip of P4119 (S.
 //    Jessup 1989, after Bosschers), scaled with the chord C at 0.95 R and the Reynolds number Re there, c/C ~ (log Re)^-2.58 (Y. Shen et al. 2009); or
 //    from the s at which the vortex of this propeller at this loading was seen to begin or to end. Density of p r, blades not correlated:
-//        largest: 20 log10[rho n^2 D^3 (a/D)^3 Z^0.5] - 10 log10(n Z) + A  dB re 1 uPa^2 m^2/Hz    at    fc = B n s^0.5/(a/D)
+//        largest: 10 log10[rho^2 n^3 D^6 Z (a/D)^4 s] + A  dB re 1 uPa^2 m^2/Hz    at    fc = B n s^0.5/(a/D)
 //        over fc: 0.8 sinc^2((x - 1)/0.664) for |x - 1| < 0.664, + 0.2 3 x^4/(1 + 2 x^6),   x = f/fc    (read from his figure 7.7)
-//    His A and B are not published. Here: fitted to two conditions of one propeller in five facilities; not confirmed by the others (note, README.md).
+//    The level is that of his section 8.3: the energy a^2 L s rho n^2 D^2 of a cavity of the length L ~ a, Z n times in a second, of which the part
+//    n D s^0.5/c0 is heard, over a band as wide as fc. His other form, (a/D)^6 without s, was here first: it grows too fast (acoustics/validation/06b).
+//    A and B are not published. Here: fitted to four conditions of one propeller in five facilities (README.md: what else they were compared with).
 //    Brown's formula is that of whole propellers with their vortices: where both are given, the larger one counts, not the sum (io/coral_sound.h).
 //
 // 2) strip_sound: from the strips to the observer. Every strip is a point force at its leading edge that moves straight on while the sound
@@ -121,7 +124,7 @@ namespace coral
     // what leaves the tip of a blade
     struct sound_vortex
     {
-        double circulation = 0.0;                               // bound to the blade at 0.95 R [m^2/s]
+        double circulation = 0.0;                               // bound to the blade at 0.95 R [m^2/s], of the flow without sheet cavities
         double chord = 0.0, U = 0.0;                            // there [m], velocity of the water over it [m/s]
     };
 
@@ -237,13 +240,13 @@ namespace coral
         std::string note(const sound_strip&, double blade_rate, double along, double swept) const override;
 
         struct cavity {double core = 0.0, inception = 0.0, radius = 0.0, f = 0.0, level = 0.0;};    // radius 0: none; f, level: of the hump
-        cavity of(const sound_vortex&) const;
+        cavity of(const sound_vortex&, double inception=1.0) const;     // inception: times this one
         double number() const {return s_;}                      // s
 
         static double deficit(double u);                        // K
         static double shape(double x);
 
-        static constexpr double A = 205.7, B = 0.0493;
+        static constexpr double A = 144.8, B = 0.0496;
 
     private:
         double Z_, D_, n_, rho_, nu_, s_, begin_;

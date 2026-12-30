@@ -80,10 +80,11 @@ Author: Ahmet Soydan
 //        cavitation: EMPIRICAL, Brown's formula, a level through measurements, for the part of the disc that the blades sweep with a sheet
 //        cavity: the propeller needs 'cavity' or 'cavitation'. 163 + 10 log(Z D^4 n^3/f^2 a), below 10 kHz, from 50 rps on; thruster: 133 + 10
 //        log(Z D^4 n^3/f a), ducted thrusters above 10 kHz, an upper limit; from: another lowest frequency [Hz], to its third octave.
-//        tip_vortex: EMPIRICAL, Bosschers' hump of the cavity in the vortices from the tips, at low frequencies, from their circulation; pressure: static
+//        tip_vortex: EMPIRICAL, Bosschers' hump of the cavity in the vortices from the tips, at low frequencies, from their circulation in the flow without
+//        sheets (with 'cavitation' or 'cavity' a second flow is computed beside the first one); pressure: static
 //        one at the shaft minus that of vapour, only if the line of the propeller has no 'cavitation <Pa>'; inception: the sigma_n (over rho/2 n^2 D^2)
 //        at which the vortex of this propeller begins at this loading, from a test; else its core is that of other propellers ('nu'). Its two
-//        constants are fitted to one propeller and not confirmed: 9 to 13 dB off. In the total only the larger one of cavitation and tip_vortex.
+//        constants are fitted to one propeller; behind wake screens and at sea 4 dB off (rms), the growth with the cavity not confirmed. In the total only the larger one of cavitation and tip_vortex.
 //        One line per mechanism. Accuracy and limits: coral/acoustic/README.md; files: coral_sound.h)
 //   acoustic_observer <name> <x y z> [moving <body>]
 //        (global at t = 0; it stays there, or goes on with the velocity that the body has in the input)

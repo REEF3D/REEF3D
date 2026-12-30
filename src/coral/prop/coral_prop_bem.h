@@ -136,6 +136,17 @@ namespace coral
         // the last strips (at the tip) that keep Morino's condition
         void set_tip(int strips) {tip_ = strips;}
 
+        // what a step changes. Two runs in time with the same matrices: keep one in 'moment', swap before and after its step
+        struct moment
+        {
+            MatX phi, sig, jump, p, q, phi1, phi2, mu, mu1;
+            std::vector<MatX> hist;
+            std::vector<Vec3> v;
+            int repeat = 0, nstep = 0, newton = 0;
+        };
+        moment now() const {return {phi_, sig_, jump_, p_, q_, phi1_, phi2_, mu_, mu1_, hist_, v_, repeat_, nstep_, newton_};}
+        void swap(moment&);
+
         // the history of a run in time; load: after set_body and set_wake with the same grids
         void save(state_out&, bool sources=false) const;        // sources: the run has some
         void load(state_in&, bool sources=false);

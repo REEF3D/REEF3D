@@ -701,6 +701,8 @@ run coupled to REEF3D every rank computes the propeller, with that memory.
 
 * **A given cavity** is where the file says, whether or not the pressure there is that of vapour, and its sound is as good as the
   file: a level follows the second derivative of the volume. Only on the back of the blades, ending on the blade.
+* **The flow without sheets beside the one with them** (`propeller::keep_wetted`, switched on by `acoustic_broadband <p> tip_vortex`): the vortex from the tip needs the circulation that the
+  sheets do not change. Both are solved in each step with the same matrices: 6.2 s against 6.5 s for one turn and a half with 24 x 10 panels, no measurable cost. In a restart file too.
 * **A computed cavity** is a sheet, per strip on the back or on the face. No cavity of the tip or hub vortex, no clouds that separate from the sheet, no bubbles, no foam at the root; no effect
   of gas or nuclei, of the boundary layer only with `smooth`. On its surface dphi/dt is that on the blade, its slope and curvature are those along the strip. Expect the errors of the sections above: trends at the first and
   second harmonic of the blade rate, no levels; harmonics above are not to be used. A step without a full solution is counted (`_cavity_unsolved`) and goes on; a run stops where there is none at all (residual 0.05).

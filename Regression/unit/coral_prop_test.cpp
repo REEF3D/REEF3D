@@ -2776,6 +2776,51 @@ static void test_tip_vortex()
     }
     check(e < 1e-12 && T > 1.0*q.KT() && T < 1.35*q.KT(), fmt("circulation of the strips %.0e; thrust of vortices with it without the velocity they make: %.2f of that of the panels", e, T/q.KT()));
 
+    // of a run with sheets: the circulation of the flow without them, the same as in a run that has none; the first one does not see it; restart
+    {
+        prop_settings::vapour_settings v;
+        v.pressure = 0.5*1000.0*0.9*rps*rps*D*D;
+        v.gravity.setZero();
+        prop_settings u;
+        u.nc = 8; u.ns = 6; u.nh = 4; u.steps = 24; u.revs = 1.0; u.far = 1.0; u.rho = 1000.0;
+        prop_settings c = u;
+        c.vapour = v;
+        std::string m;
+        prop_inflow wf;
+        if(!wf.read("coral_prop_test_wake.txt", m)) throw std::runtime_error(m);
+        auto in = [&](const Vec3 &X) {return Vec3(wf.at(X, 0.5*D)*Va);};
+        propeller dry(g, u, true), a(g, c, true), b(g, c, true), r(g, c, true);
+        a.keep_wetted();
+        r.keep_wetted();
+        dry.start(in, rps);
+        a.start(in, rps);
+        b.start(in, rps);
+        double same = 0.0, other = 0.0, first = 0.0, again = 0.0;
+        std::vector<double> state;
+        for(int i = 0; i < 40; ++i)
+        {
+            for(propeller *x : {&dry, &a, &b}) x->step();
+            if(i >= 30) r.step();
+            for(int k = 0; k < 4; ++k)
+            {
+                const double w = a.circulation(tip, k, true);
+                same = std::max(same, std::fabs(w - dry.circulation(tip, k)));
+                other = std::max(other, std::fabs(w/a.circulation(tip, k) - 1.0));
+                first = std::max({first, std::fabs(a.circulation(tip, k) - b.circulation(tip, k)), (a.blade(k).F - b.blade(k).F).norm(), std::fabs(a.cavity_volume(k) - b.cavity_volume(k))});
+                if(i >= 30) again = std::max({again, std::fabs(r.circulation(tip, k, true) - w), std::fabs(r.circulation(tip, k) - a.circulation(tip, k))});
+            }
+            if(i == 29)
+            {
+                state_out o{state};
+                a.save(o);
+                state_in q{state};
+                if(!r.load(q, in)) throw std::runtime_error("restart");
+            }
+        }
+        check(same == 0.0 && other > 0.02 && first == 0.0 && again == 0.0 && dry.circulation(tip, 1, true) == dry.circulation(tip, 1) && throws([&] {b.circulation(tip, 0, true);}),
+              fmt("a run with sheets: circulation without them %.0e from that of a run that has none, up to %.0f %% from its own; its forces and sheets %.0e, after a restart %.0e", same, 100.0*other, first, again));
+    }
+
     auto text = [&](const std::string &cavity, const std::string &lines, const std::string &wake=" wake_field coral_prop_test_wake.txt")
     {
         std::ostringstream o;
@@ -2785,7 +2830,7 @@ static void test_tip_vortex()
         return o.str();
     };
     using row = std::map<std::string, double>;
-    struct heard {std::vector<row> rows; sound_vortex v; double largest, mean, own, apart; bool last; std::string head, log;};
+    struct heard {std::vector<row> rows; sound_vortex v; double largest, mean, own, apart, sheets; bool last; std::string head, log;};
     auto hear = [&](const std::string &t)
     {
         std::ostringstream out;
@@ -2808,14 +2853,15 @@ static void test_tip_vortex()
         // at the last time: on the last strip of every blade its own circulation
         const sound_strips &z = r.sound->strips(0).back();
         h.own = std::fabs(z.t - 48*r.run.dt);
-        h.apart = 0.0;
+        h.apart = h.sheets = 0.0;
         h.last = z.s.size() == 24;
         for(int i = 0; i < 24 && h.last; ++i)
         {
             const sound_strip &x = z.s[i];
             h.last = (x.vortex.chord > 0.0) == (i > 19) && x.place <= z.s[20].place;
             if(i < 20) continue;
-            h.own = std::max(h.own, std::fabs(x.vortex.circulation - l->flow().circulation(tip, i - 20)));
+            h.own = std::max(h.own, std::fabs(x.vortex.circulation - l->flow().circulation(tip, i - 20, true)));
+            h.sheets = std::max(h.sheets, std::fabs(x.vortex.circulation/l->flow().circulation(tip, i - 20) - 1.0));
             h.apart = std::max(h.apart, std::fabs(x.vortex.circulation/z.s[20].vortex.circulation - 1.0));
         }
         r.sound->write(".", 48*r.run.dt, &out);
@@ -2866,8 +2912,8 @@ static void test_tip_vortex()
 
     // with a sheet: the larger one in every cell, in both orders of the lines
     // a small sheet at the tip, for this formula is far above the vortex of so slow a propeller
-    std::ofstream(cavity_file) << "angles -60 -30 0 30 60\nsection 0.8\n  length 0 0 0 0 0\nsection 1.0\n  length 0 0.2 0.3 0.2 0\nvolume 0 1e-9 2e-9 1e-9 0\n";
-    const std::string small = std::string(" cavity ") + cavity_file, half = " pressure " + std::to_string(0.5*Pa) + " inception 15";
+    std::ofstream(cavity_file) << "angles -60 -30 0 30 60\nsection 0.99\n  length 0 0 0 0 0\nsection 1.0\n  length 0 0.2 0.3 0.2 0\nvolume 0 1e-9 2e-9 1e-9 0\n";
+    const std::string small = std::string(" cavity ") + cavity_file, half = " pressure " + std::to_string(0.9375*Pa) + " inception 15";
     const heard x = hear(text(small, line + half + " to 9000\n" + sheet)), y = hear(text(small, sheet + " to 9000\n" + line + half)), z = hear(text(vapour, line + " inception 4"));
     double both = 0.0, order = 0.0;
     int above = 0, under = 0, mixed = 0;
@@ -2883,8 +2929,9 @@ static void test_tip_vortex()
     }
     const double part = std::stod(x.head.substr(x.head.find(", a = ") + 6));
     check(above > 2 && under > 3 && part > 0.0 && mixed <= 2 && both < 1e-5 && order < 1e-6 && x.rows.size() == y.rows.size() && x.head.find("only the larger one") != std::string::npos && h.head.find("only the larger one") == std::string::npos
-          && z.head.find("here 1.6:") != std::string::npos && x.head.find("here 0.8:") != std::string::npos,
+          && z.head.find("here 1.6:") != std::string::npos && x.head.find("here 1.5:") != std::string::npos,
           fmt("with a sheet on %.4f of the disc: the vortex is above it in %.0f bands, below it in %.0f; the total is the larger one, %.0e; the other order of the lines %.0e", part, above, under, both, order));
+    check(z.last && z.own < 1e-12 && z.sheets > 0.01 && h.sheets == 0.0 && z.head.find("(without sheets)") != std::string::npos, fmt("with computed sheets the sound gets the circulation without them, %.0e; that with them is up to %.0f %% away", z.own, 100.0*z.sheets));
 
     // without a measured inception: by the Reynolds number; no cavity at a high pressure
     const heard n = hear(text("", line + given + "0", "")), o = hear(text("", line + given, ""));

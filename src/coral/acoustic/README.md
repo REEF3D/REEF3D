@@ -226,28 +226,33 @@ part of the disc around the shaft. 39 deliberate errors here and in `prop/` and 
 
 ### Broadband sound: the cavity in the vortex from the tip, EMPIRICAL AND NOT CONFIRMED
 
-`vortex_noise` (`acoustic_broadband <P> tip_vortex`, off unless asked for) is Bosschers' model (J. Mar. Sci. Eng. 6(2), 49, 2018; thesis, Twente 2018): the radius of the cavity from the circulation at 0.95 R and a viscous core, then a hump
-whose level goes with the radius cubed and whose frequency with 1/radius. **His two constants are not published. The ones here are fitted to two conditions of one model propeller (Princess Royal, C1 and C5, five facilities)**, then tested on
-three others that the fit did not see (`fnpf-coral/acoustics/validation/06b_tip_vortex`, 2026-12-30; the core from the measured end of the vortex, `inception`):
+`vortex_noise` (`acoustic_broadband <P> tip_vortex`, off unless asked for) follows Bosschers (thesis, Twente 2018; J. Mar. Sci. Eng. 6(2), 49, 2018): the radius a of the cavity from the circulation at 0.95 R and a viscous core, then a hump at a frequency
+~ n sigma_n^0.5/(a/D) with the shape of his figure 7.7. Changed on 2026-12-30, after the first version had failed its test (targets 5 dB and a third of an octave; it was +12.8, -9.1, +8.5 dB off):
 
-| condition | | frequency | level |
-|---|---|---|---|
-| C1, C5 | fitted | +0.14, -0.14 octaves | +2.1, -1.6 dB |
-| C2, C6: larger cavity | test | -0.13, -0.21 octaves | **+12.8, +8.5 dB** |
-| C4: the vortex has just begun | test, 3 of 5 facilities | -0.60 octaves | **-9.1 dB** |
-| C4, the other 2 | test | no cavity, no sound: missed | |
+* **Level from the energy of the cavity** (his section 8.3): rho^2 n^3 D^6 Z (a/D)^4 sigma_n. Before: his empirical (a/D)^6.
+* **Circulation of the flow without sheets,** as he does. Before, computed sheets raised it by up to 15 %. With `cavitation` or `cavity` on the propeller's line a second flow without cavities runs beside the first one, with the same matrices; it does not touch the first one.
+* **The two constants** are not published. Here: means over C1, C2, C5, C6 of the Princess Royal in five facilities.
 
-* **The test failed:** targets were 5 dB and a third of an octave. Of the third octaves from 100 to 800 Hz 5 of 26 lie between the lowest and the highest facility. **Do not use the level as a prediction.** The frequency of a developed vortex is right to
-  a quarter of an octave on average; the direction of every step between the conditions is right.
-* **Why:** the level rises too steeply. Measured levels go with the radius to a power of about 0.7 to 1.4 (computed radii), the model has 3. The exponent was not changed.
-* **Give `inception`.** Without it the core is that of other propellers: the vortex begins at 0.79 times the measured cavitation number (mean of 11, 0.58 to 0.97), and 6 of 24 tests have no cavity where there was one.
-* **Near its beginning the level is arbitrary:** the radius goes to 0 there.
-* The constant of the level depends on the facility by 11 dB. That of the frequency is 0.67 times the one of the theory of waves on a vortex.
+Tested on data that had not been looked at: the same propeller behind wake screens (UNIGE) and at sea (`fnpf-coral/acoustics/validation/06c_tip_vortex_wake`; `inception` given; predictions stored first).
+
+| | level | frequency |
+|---|---|---|
+| **test: wake screens, 6 conditions** | mean **-1.0 dB**, rms **3.6 dB** | mean -0.03, rms **0.70 octaves** (target 0.5: not met) |
+| growth from sigma_n 3.7 to 1.9 | **7 and 9 dB too small** (target 5: not met) | computed 0.8 and 1.1 octaves down, measured 1.2 and 0.2 up |
+| **test: sea, 3 speeds** | mean **+3.0 dB**, rms 4.4 dB | mean **+0.96 octaves** (target 0.333: not met); +0.14 where the measured hump is clear |
+| round robin, 21 and 22 values, seen before | rms 5.2 dB (first version 8.8 dB) | rms 0.40 octaves |
+
+* **Is it better than the first version?** Over the round robin yes, 5.2 instead of 8.8 dB. **On the new test no:** the old formula with the right circulation is 1.4 dB off there and its growth is right. All 27 tunnel values together: 4.9 against 7.8 dB. How the level grows with the cavity is open:
+  the model has (a/D)^4 in the power, the round robin asks for ^3.5 (2.0 to 4.7 from facility to facility), the wake screens for ^6.8. The overall levels of a submarine (Strasberg, after Bosschers) do not decide it.
+* **The measured frequency** behind the screens is in the third octave of 800 Hz of the model in five of six conditions, whatever sigma_n was. The authors name a vibration of a hydrophone's support at 730 Hz, weaker in the other hydrophones. Whether it makes the hump there is not known.
+* **Use it for** the order of the level (5 dB) of a developed vortex of a propeller like this one, not for differences between conditions. Another propeller was never tested.
+* **Give `inception`.** Without it the core is that of other propellers: the vortex begins at 0.79 times the measured cavitation number in uniform inflow (mean of 11), 1.04 times behind the wake screens (5 values), and some tests have no cavity where there was one.
+* **Near its beginning the level is arbitrary:** the radius goes to 0 there. The file gives the change of the level for a beginning 10 % higher and lower.
 * **Never added to Brown's formula,** which is through levels of whole propellers with their vortices: in every cell of the total the larger one counts.
-* **Panels:** 64 x 16 is within 1.1 dB of 64 x 24 and 0.14 dB of 96 x 16; 28 x 14 within 1.4 dB of 64 x 16; twice the steps change 0.5 dB.
-* A vortex that breaks up (C3) is 21 dB too loud. Two propellers, a wake field and full scale were not tested.
+* **Panels and steps:** 64 x 16 panels are within 0.4 dB of 64 x 24 and 0.1 dB of 96 x 16; twice the steps change 0.2 dB.
+* A vortex that breaks up: C3 7 dB too loud, V4 behind the screens 1.5 and 4 dB too weak. Two propellers were not tested.
 
-19 deliberate errors in this model, its input and its sum were each found by the tests.
+16 deliberate errors in the new parts were each found by the tests, and 19 in the first version.
 
 ## Cost
 

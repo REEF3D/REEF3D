@@ -80,6 +80,8 @@ void sound_output::add_propeller(prop_load &p)
     q->nh = std::max(1, std::min(q->nh, (int)std::floor(angles_per_period(p)/8.0 + 1e-9)));
     q->U = p.water();
     for(const auto &b : broad_) if(b.first == &p) q->model.push_back(b.second);
+    // the vortex from the tip: its circulation without sheets
+    for(const auto &x : q->model) if(x->of_vortex()) p.keep_wetted();
     {
         // at least 24 angles of a blade in a revolution; 90 for a cavity, that begins and ends at an angle
         int na = 24;
@@ -206,6 +208,8 @@ void sound_output::keep_strips(source &s, double t)
     for(const auto &x : s.model) if(x->of_layer()) strips = s.p->strips(true, x->trip());
     const prop_geometry &g = s.p->flow().geometry();
     const double turns = s.p->flow().rate(), tip = 0.95*0.5*g.D;
+    bool has_vortex = false;
+    for(const auto &x : s.model) has_vortex = has_vortex || x->of_vortex();
     for(const prop_strip &q : strips)
     {
         sound_strip b;
@@ -227,7 +231,7 @@ void sound_output::keep_strips(source &s, double t)
             y.separated = l.separated;
         }
         const int j = (int)(&q - strips.data()) - ((int)strips.size() - g.blades);
-        if(j >= 0) b.vortex = {s.p->flow().circulation(tip, j), g.section(tip).chord, std::hypot(s.p->flow().J()*turns*g.D, 2.0*M_PI*turns*tip)};
+        if(j >= 0) b.vortex = {s.p->flow().circulation(tip, j, has_vortex), g.section(tip).chord, std::hypot(s.p->flow().J()*turns*g.D, 2.0*M_PI*turns*tip)};
         a.s.push_back(b);
     }
     if(s.first < 0) s.first = i;

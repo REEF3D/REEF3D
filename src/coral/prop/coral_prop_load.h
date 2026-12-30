@@ -94,6 +94,7 @@ namespace coral
         bool load_state(const std::vector<double>&, size_t &k) override;
 
         const propeller &flow() const {return *p_;}
+        void keep_wetted() {p_->keep_wetted();}                         // before the start (coral_prop_flow.h)
         int unsolved() const {return unsolved_;}                        // steps
         const prop_load_settings &settings() const {return s_;}
         double dt() const {return 1.0/(s_.n*s_.flow.steps);}            // of the propeller

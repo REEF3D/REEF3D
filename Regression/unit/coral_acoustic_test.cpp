@@ -1802,17 +1802,35 @@ static void test_vortex()
     const Vec3 far(1000.0, 0.0, 0.0);
     const vortex_noise w5(Z, D, n, rho, nu, pascal(2.22), 5.25);
     const vortex_noise::cavity a = w5.of(tip(0.0434, 0.4));
-    const double x = a.radius/D, f = vortex_noise::B*n*std::sqrt(2.22)/x, L = 20.0*std::log10(rho*n*n*D*D*D*x*x*x*std::sqrt(5.0)) - 10.0*std::log10(n*5.0) + vortex_noise::A;
+    const double x = a.radius/D, f = vortex_noise::B*n*std::sqrt(2.22)/x, L = 10.0*std::log10(rho*rho*n*n*n*std::pow(D, 6)*5.0*std::pow(x, 4)*2.22) + vortex_noise::A;
     double worst = std::max(std::fabs(a.f/f - 1.0), std::fabs(a.level - L));
     for(double g : {0.3, 1.0, 1.3, 4.0})
         worst = std::max(worst, std::fabs(10.0*std::log10(strip_sound(w5, m, blades(tip(0.0434, 0.4), 0.0), far, Vec3::Zero(), -1.0, 9.0, {f*g*0.9999, f*g*1.0001})[0]) + 180.0 - L - below(g)));
-    // the same propeller six times as large at a sixth of the speed of rotation: p r with rho n^2 D^3/(n Z)^0.5, frequency with n
+    // the same propeller six times as large at a sixth of the speed of rotation: p r with rho n^1.5 D^3, frequency with n
     const double k = 6.0;
     sound_vortex big = tip(0.0434, 0.4);
     big.circulation *= k;
     const vortex_noise::cavity b = vortex_noise(Z, k*D, n/k, rho, nu, 0.5*2.22*rho*n*n*D*D, 5.25).of(big);
     check(worst < 1e-3 && std::fabs(b.level - a.level - 20.0*std::log10(k) - 10.0*std::log10(k)) < 1e-9 && std::fabs(b.f*k/a.f - 1.0) < 1e-12 && std::fabs(b.radius/a.radius/k - 1.0) < 1e-12,
           fmt("hump by hand: %.1e dB; a propeller 6 times as large with the same speed of the tips: %.2f dB more", worst, b.level - a.level));
+    // Z blades of the energy a^2 L s rho n^2 D^2 with L ~ a, n times in a second, n D s^0.5/c0 of it heard, over a band fc: the same law (s and radius apart)
+    {
+        double lo = 1e9, hi = -1e9, freq = 0.0, turn = 0.0;
+        for(double s0 : {0.8, 1.5, 3.0}) for(double g : {0.03, 0.045}) for(double c : {1.0, 1.7}) for(int z : {3, 6})
+        {
+            const double k0 = c*n, d = D/c;
+            sound_vortex v = tip(g, 0.4);
+            v.circulation *= k0*d*d/one;
+            const vortex_noise::cavity q = vortex_noise(z, d, k0, rho, nu, 0.5*s0*rho*k0*k0*d*d, 5.25).of(v);
+            const double E = q.radius*q.radius*q.radius*s0*rho*k0*k0*d*d*z*k0*rho*k0*d*std::sqrt(s0)/q.f, r = q.level - 10.0*std::log10(E);
+            lo = std::min(lo, r);
+            hi = std::max(hi, r);
+            freq = std::max(freq, std::fabs(q.f*q.radius/d/(k0*std::sqrt(s0))/vortex_noise::B - 1.0));
+        }
+        // the beginning of the cavity moved: as with another inception
+        for(double c : {0.9, 1.1}) {const auto q = w5.of(tip(0.0434, 0.4), c), r = vortex_noise(Z, D, n, rho, nu, pascal(2.22), 5.25*c).of(tip(0.0434, 0.4)); turn = std::max({turn, std::fabs(q.level - r.level), std::fabs(q.inception/r.inception - 1.0)});}
+        check(hi - lo < 1e-9 && freq < 1e-12 && turn < 1e-9, fmt("the level is that of the energy of the cavity: %.0e dB over 24 propellers and pressures; another beginning %.0e", hi - lo, turn));
+    }
 
     // below a free surface: with both paths by hand, nothing on it
     m.weight = -1.0;
