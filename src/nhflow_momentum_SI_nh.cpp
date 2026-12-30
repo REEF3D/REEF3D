@@ -125,6 +125,7 @@ void nhflow_momentum_SI::nh_ini(lexer *p)
 
     nhreg = (p->A630>0);
 
+    nh_NC = (size_t)p->imax*p->jmax*(p->kmax+2);
     nWLh.assign((size_t)p->imax*p->jmax,0.0);
     nWLo.assign((size_t)p->imax*p->jmax,-1.0);
     nAct.assign((size_t)p->imax*p->jmax,0);
@@ -140,6 +141,37 @@ void nhflow_momentum_SI::nh_ini(lexer *p)
     nCL2.assign((size_t)p->imax*p->jmax,0.0);
     nCT.assign((size_t)4*p->imax*p->jmax,0.0);
     }
+}
+
+double* nhflow_momentum_SI::wd_ckpt()
+{
+    return psi!=nullptr ? psi->wd_state() : nullptr;
+}
+
+// after a restart: the face discharges are there; without the levels of the pressure (a checkpoint of an earlier version, or
+// written before the first step) the initial guess has no step before
+void nhflow_momentum_SI::ckpt_restored()
+{
+    qini = true;
+
+    if(psi!=nullptr)
+    psi->wd_back = true;
+
+    if(!nh)
+    return;
+
+    bool have = false;
+    for(double v : nEtaP)
+    if(v<1.0e29 && v!=0.0)
+    have = true;
+
+    if(!have)
+    {
+    nEtaP.clear();
+    nPhiP.clear();
+    }
+
+    ho_phi = have;
 }
 
 void nhflow_momentum_SI::nh_free()

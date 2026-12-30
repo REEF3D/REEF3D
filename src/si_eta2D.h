@@ -106,6 +106,10 @@ public:
     slice& wd_react() { return react; }
     slice& wd_rhs() { return rhs; }
     double wd_pattern(int ii, int jj) { return pw(ii,jj); }
+    //  the pattern for the checkpoints (slice layout); wd_back after a restart: the next solve starts from it (all 0: a
+    //  checkpoint without it)
+    double* wd_state() { return pw.V; }
+    bool wd_back = false;
 
     int iter;
     double time;
