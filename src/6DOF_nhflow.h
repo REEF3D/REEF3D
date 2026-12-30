@@ -60,6 +60,9 @@ public:
     void membrane_forcing_nhflow(lexer*,fdm_nhf*,ghostcell*,double,double*,double*,double*,slice&) override final;
     void membrane_reaction_nhflow(lexer*,fdm_nhf*,ghostcell*,double,slice&,bool) override final;
     bool membrane_iterated() override final;
+    void membrane_ckpt_state(std::vector<double>&) override final;
+    bool membrane_ckpt_restore(lexer*, const std::vector<double>&) override final;
+    void membrane_ckpt_fields(lexer*, const std::function<void(const char*,char,double*)>&, bool) override final;
     void membrane_reforce_nhflow(lexer*,fdm_nhf*,ghostcell*,double,double*,double*,double*,slice&) override final;
     bool membrane_couple_nhflow(lexer*,fdm_nhf*,ghostcell*,int,double,slice&,int) override final;
     

@@ -315,6 +315,23 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         }
         if(!ok)
             fail("I 45: the CORAL state of the checkpoint does not fit coral.txt");
+        // whose samples of the water are whose: with walls and shells the next step uses them before new ones are taken
+        if(cp_->has_kinematics())
+        {
+            std::vector<coral::Vec3> pts;
+            cp_->kinematics_points(pts, p->simtime);
+        }
+        // the walls of the water at the positions of the checkpoint; their fields on the grid follow (driver::coral_ini)
+        if(walls_)
+        {
+            try
+            {
+                walls_->ini(p, dn_, pgc_, true);
+                if(!walls_->ckpt_restore(walls_state_))
+                    fail("I 45: the walls of the checkpoint (bag or skirt ... wall) do not fit coral.txt");
+            }
+            catch(const std::exception &e) {fail(e.what());}
+        }
         if(sheet_)
         {
             try {sheet_->ini(p, cf_, pgc_, true);}
@@ -448,13 +465,20 @@ void coral_reef3d::step_to(lexer *p, double t1)
 
 void coral_reef3d::ckpt_state(std::vector<double> &v) const
 {
-    v.push_back(1.0);   // version
+    v.push_back(walls_ ? 2.0 : 1.0);   // version; 2: with the walls of the water
     v.push_back(sampler_told_ ? 1.0 : 0.0);
     v.push_back(rank_diff_told_ ? 1.0 : 0.0);
     if(farm_)
         farm_->ckpt_state(v);
     if(stones_)
         stones_->ckpt_state(v);
+    if(walls_)
+    {
+        std::vector<double> w;
+        walls_->ckpt_state(w);
+        v.push_back((double)w.size());
+        v.insert(v.end(), w.begin(), w.end());
+    }
     cp_->save_state(v);
 }
 
@@ -466,7 +490,7 @@ void coral_reef3d::restart(const std::vector<double> &v)
 
 bool coral_reef3d::load_state(const std::vector<double> &v)
 {
-    if(v.size() < 3 || int(v[0]) != 1)
+    if(v.size() < 3 || int(v[0]) != (walls_ ? 2 : 1))
         return false;
     sampler_told_ = v[1] > 0.5;
     rank_diff_told_ = v[2] > 0.5;
@@ -475,6 +499,14 @@ bool coral_reef3d::load_state(const std::vector<double> &v)
         return false;
     if(stones_ && !stones_->restart(v, k))
         return false;
+    if(walls_)
+    {
+        const size_t n = k < v.size() ? (size_t)v[k++] : 0;
+        if(k + n > v.size())
+            return false;
+        walls_state_.assign(v.begin() + k, v.begin() + k + n);
+        k += n;
+    }
     return cp_->load_state(std::vector<double>(v.begin() + k, v.end()));
 }
 

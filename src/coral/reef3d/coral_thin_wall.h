@@ -41,6 +41,7 @@ Architect: Hans Bihs
 #include<Eigen/Dense>
 #include<array>
 #include<functional>
+#include<string>
 #include<vector>
 
 class lexer;
@@ -72,6 +73,9 @@ public:
     static void grid_fields(lexer*, fdm_nhf*, bool links);
     // all walls of a stage: the mobilities to 1, then every wall its own (wall), then the neighbours and the service
     static void grid_links(lexer*, fdm_nhf*, ghostcell*, const function<void()> &walls);
+    
+    // checkpoints (coral_membrane_ckpt.cpp): a field on the grid by name and kind (S slice, F nodes, C cells), written or read
+    typedef std::function<void(const char*,char,double*)> ckpt_field;
 
 protected:
     coral_thin_wall() = default;
@@ -152,6 +156,7 @@ protected:
     vector<signed char> hC_, hN_;           // moving sharp membrane: sides of the last stage (hysteresis)
     vector<int> hCq_, hNq_;
     double hyst_=0.0;                       // hysteresis distance of a side change [m]
+    void ckpt_sides(lexer*, const string &name, const ckpt_field&, bool restore);
     struct blockedlink {int i,j,k,dir,t; double w[3]; double s, g=0.0, a=1.0;};  // s: +1 when dir points out; g, a: sharp_weights
     vector<blockedlink> blocked_;           // links crossing the membrane in this stage
     

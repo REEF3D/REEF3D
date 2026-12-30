@@ -30,6 +30,8 @@ Architect: Hans Bihs
 //   couple     after each projection: the loads to the structure; true when both agree (nhflow_forcing::projection)
 //   reaction   after the stage (nhflow_forcing::reforcing); finalize: the last stage of the step
 
+#include<functional>
+
 class lexer;
 class fdm_nhf;
 class ghostcell;
@@ -44,6 +46,9 @@ public:
     virtual void reforce(lexer*, fdm_nhf*, ghostcell*, double alpha, double *UH, double *VH, double *WH, slice &WL) = 0;
     virtual bool couple(lexer*, fdm_nhf*, ghostcell*, int iter, double alpha, slice &WL, int it) = 0;
     virtual void reaction(lexer*, fdm_nhf*, ghostcell*, double alpha, slice &WL, bool finalize) = 0;
+    
+    // checkpoints: the fields of the walls on the grid, by name and kind, written or (restore) read
+    virtual void ckpt_fields(lexer*, const std::function<void(const char*,char,double*)>&, bool restore) = 0;
 };
 
 #endif

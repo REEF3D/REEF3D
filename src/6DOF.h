@@ -93,6 +93,10 @@ public:
     // checkpoint does not fit the bodies of this run
     virtual void ckpt_state(lexer*, std::vector<double>&) {}
     virtual bool ckpt_restore(lexer*, ghostcell*, const std::vector<double>&) {return true;}
+    // the membranes X 330 (NHFLOW): their state, the same on all ranks, and their fields on the grid (written or, with true, read)
+    virtual void membrane_ckpt_state(std::vector<double>&) {}
+    virtual bool membrane_ckpt_restore(lexer*, const std::vector<double>&) {return true;}
+    virtual void membrane_ckpt_fields(lexer*, const std::function<void(const char*,char,double*)>&, bool) {}
     virtual double* ckpt_slice() {return nullptr;}     // a slice of the grid kept over the steps (NHFLOW ship-wave pressure patch)
     // the slices of the bodies on a horizontal grid (SFLOW): name, kind S, pointer
     virtual void ckpt_fields(const std::function<void(const char*,char,double*)>&, const std::function<void(const char*,char,int*)>&) {}

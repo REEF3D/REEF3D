@@ -56,6 +56,10 @@ public:
     void end();                                                             // sequence finished: keep its columns
     void restart();                                                         // drop the columns of earlier sequences
 
+    // checkpoints (P 48): the history of the finished sequences
+    void save_state(std::vector<double>&) const;
+    bool load_state(const std::vector<double>&);
+
     int columns() const {return ncols_;}                                    // columns used in the last update
 
 private:

@@ -3087,6 +3087,7 @@
           <File Name="coral/reef3d/coral_fluid_sampler.cpp"/>
           <File Name="coral/reef3d/coral_iqn_ils.cpp"/>
           <File Name="coral/reef3d/coral_membrane.cpp"/>
+          <File Name="coral/reef3d/coral_membrane_ckpt.cpp"/>
           <File Name="coral/reef3d/coral_membrane_collar.cpp"/>
           <File Name="coral/reef3d/coral_membrane_coupling.cpp"/>
           <File Name="coral/reef3d/coral_membrane_print.cpp"/>

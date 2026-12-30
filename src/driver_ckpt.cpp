@@ -31,13 +31,14 @@ Author: Hans Bihs
 //  on the patches of the mesh refinement with the patches.  REEF3D::CORAL (Z 40): its state as a blob
 //  (coral_reef3d::ckpt_state), set into the model after its set-up (coral_ini).
 //  The nets (X 320) are in the blob of their body; without a floating body (X 10 0) the fixed nets and
-//  mooring lines are the blob of sixdof_void.  DEM (E 10): its scalars, the particles of every rank.
+//  mooring lines are the blob of sixdof_void.  The membranes (X 330): a blob, and with the walls of coral.txt
+//  their fields on the grid (ckpt_walls).  DEM (E 10): its scalars, the particles of every rank.
 //  Sediment (S 10): its slices and fields with those of the grid (the registry, ckpt_registry.h; NHFLOW
 //  under the tag "reg"), its scalars, those of the rank (CPM: the parcels), the sediment cell flags; the
 //  sediment of the patches and blocks of the NHFLOW mesh refinement with them (nhflow_amr_ckpt.cpp).
 //  NHFLOW long-run statistics (P 160): the record and the sums of its grids (nhflow_longrun::ckpt_write).
 //  Not there yet (refused with a message): 6DOF wavemaker objects; FEM structures, SEASTATE; NHFLOW with
-//  Lagrangian particles, membranes; CFD with FSI.
+//  Lagrangian particles; CFD with FSI.
 
 #include"driver.h"
 #include"lexer.h"
@@ -58,6 +59,8 @@ Author: Hans Bihs
 #include"slide2D.h"
 #include"fdm_nhf.h"
 #include"nhflow_amr.h"
+#include"nhflow_thinbody.h"
+#include"nhflow_moving_wall.h"
 #include"nhflow_turbulence.h"
 #include"nhflow_momentum.h"
 #include"nhflow_longrun.h"
@@ -98,9 +101,32 @@ string driver::ckpt_unsupported()
         if(p->L10>0) return "NHFLOW Lagrangian particles are not in the checkpoints yet";
         if(p->Z30>0) return "FEM structures are not in the checkpoints yet";
         if(p->A750>0) return "SEASTATE is not in the checkpoints yet";
-        if(p->X330>0 || (d!=nullptr && d->wall!=nullptr)) return "membranes are not in the checkpoints yet";
     }
     return "";
+}
+
+void driver::ckpt_walls(const std::function<void(const char*,char,double*)> &field, bool restore)
+{
+    if(p->A10!=5 || (p->X330==0 && d->wall==nullptr))
+    return;
+
+    // the mobilities of the last stage and the correction of the face velocities of its projection (nhflow_membrane_beta.h)
+    struct {const char *n; double *f;} cells[] = {{"MBETA",d->MBETA},{"MCHI",d->MCHI},{"MRCX",d->MRCX},{"MRCY",d->MRCY},{"MBX",d->MBX},{"MBY",d->MBY},{"MBZ",d->MBZ}};
+    for(auto &c : cells)
+    if(c.f!=nullptr)
+    field(c.n,'C',c.f);
+
+    if(d->thinbody!=nullptr)
+    {
+        d->thinbody->ckpt_fields(p,field);
+        if(restore)
+        d->thinbody->ckpt_restored(p);
+    }
+
+    if(p->X330>0)
+    p6dof->membrane_ckpt_fields(p,field,restore);
+    if(d->wall!=nullptr)
+    d->wall->ckpt_fields(p,field,restore);
 }
 
 reefrun_ckpt& driver::ckpt()
@@ -168,6 +194,7 @@ reefrun_ckpt& driver::ckpt()
             if(d->slide!=nullptr)
             d->slide->ckpt_fields(wd,wi);
             wd("dem_ALPHAV",'C',pdem->ckpt_alpha());
+            ckpt_walls([&](const char *n, char k, double *V){ wd(n,k,V); },false);
             if(pnhfamr!=nullptr)
             pnhfamr->ckpt_write(ck);
             if(plongrun!=nullptr)
@@ -196,6 +223,14 @@ reefrun_ckpt& driver::ckpt()
             p6dof->ckpt_state(p,sd);
             ck.blob("sixdof",sd);
             wd("sixdof_slice",'S',p6dof->ckpt_slice());
+        }
+
+        // the membranes (X 330)
+        if(p->A10==5 && p->X330>0)
+        {
+            vector<double> sm;
+            p6dof->membrane_ckpt_state(sm);
+            ck.blob("membranes",sm);
         }
 
         // without a floating body: the fixed nets (X 320) and mooring lines (X 310) of sixdof_void
@@ -416,6 +451,17 @@ reefrun_ckpt& driver::ckpt()
             // NHFLOW: the ghost cells of the water level at the bodies (nhflow_forcing, from DF)
             if(p->A10==5 && (p->A516==2 || p->A516==4 || p->X240==21 || p->X10==4))
             pgc->gcsldf_update(p);
+        }
+
+        // the membranes (X 330): the fabric, then its fields and those of the water at it (the walls of coral.txt: coral_ini)
+        if(p->A10==5 && p->X330>0)
+        {
+            if(!ck.has("membranes") || !p6dof->membrane_ckpt_restore(p,ck.get_blob("membranes")))
+            {
+                msg = "the membranes of the checkpoint do not fit membrane.dat (X 330): number, shape, mesh, structure or mobility";
+                return false;
+            }
+            ckpt_walls([&](const char *n, char k, double *V){ rd(n,k,V); },true);
         }
 
         // without a floating body: the fixed nets and mooring lines

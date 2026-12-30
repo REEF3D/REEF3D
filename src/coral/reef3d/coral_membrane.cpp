@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"slice.h"
 #include"coral/reef3d/coral_iqn_ils.h"
 #include"nhflow_thinbody.h"
+#include"reefckpt.h"
 #include<mpi.h>
 #include<sys/stat.h>
 #include<fstream>
@@ -272,7 +273,10 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         cout<<"Membrane "<<nMem<<": mobility sharp (blocked links with wall fluxes, no layer forcing, R_n = "<<prm.Rn<<" m/s)"
             <<", map radius "<<rmap_<<" m"<<endl;
 
-        ofstream ts((outdir+"/REEF3D_NHFLOW_Membrane_"+to_string(nMem)+".dat").c_str());
+        // a restart (I 45 1) goes on behind the checkpoint
+        ofstream ts;
+        if(reefckpt_open(ts,(outdir+"/REEF3D_NHFLOW_Membrane_"+to_string(nMem)+".dat").c_str(),p->I45))
+        {
         ts<<"# membrane "<<nMem<<" "<<prm.name<<"  delta "<<delta<<"  Rn "<<prm.Rn<<"  Rt "<<prm.Rt<<"  Afloor "<<Afloor<<"\n";
         ts<<"# time  eta_in  eta_out  dh  Q_leak[m3/s]  Fx  Fy  Fz  Fz_floor  Fz_floor_hydrostatic(-rho g dh A)  max|u_n,rel|_layer  max|U|  water_volume"
             <<"  Fx_body  Fy_body  Fz_body  floor_z_mean  floor_z_min  max|u_node|  max_tension[N/m]"
@@ -287,6 +291,7 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             ts<<"  T_mooring"<<m;
         }
         ts<<"\n";
+        }
         ts.close();
     }
 }

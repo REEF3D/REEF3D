@@ -174,6 +174,7 @@ private:
     fdm_nhf *dn_ = nullptr;
     bool walls_changed_ = false;
     std::vector<double> restart_state_;
+    std::vector<double> walls_state_;       // of the walls of the water, until they are set up
     bool restart_ = false;
     std::unique_ptr<lagoon_particles> lagoon_mooring_;
     bool lagoon_mooring_off_ = false;   // no mooring lines, or the store could not be written

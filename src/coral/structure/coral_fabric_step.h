@@ -82,6 +82,10 @@ public:
     int factorisations() const {return nfac_;}      // since the object was made
     bool converged() const {return conv_;}
     
+    // checkpoints: the factors serve for many steps, a restart goes on with the same ones (made again from their matrix)
+    void save_state(std::vector<double> &s) const;
+    bool load_state(const std::vector<double> &s);
+    
     // the residual g(v), for tests
     Eigen::VectorXd residual(const Eigen::SparseMatrix<double> &A0, const Eigen::VectorXd &b0, double h, const Eigen::VectorXd &v) const;
     
@@ -92,6 +96,7 @@ private:
     bool factorise(const Eigen::SparseMatrix<double> &A0);
     void weak_couplings(const Eigen::SparseMatrix<double> &A0);
     bool factorise_ldlt();
+    bool factorise_entries();
     bool back(const Eigen::VectorXd &g, Eigen::VectorXd &dv);
     
     std::vector<Eigen::Matrix3d> B_;                                // h^2 K of the springs

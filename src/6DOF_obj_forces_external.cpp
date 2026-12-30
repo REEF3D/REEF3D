@@ -207,6 +207,28 @@ bool sixdof_obj_nhflow::membrane_iterated()
     return pmembranes->iterated();
 }
 
+bool sixdof_obj_nhflow::membrane_ckpt_memory(std::vector<double> &out, const double *in, size_t n)
+{
+    if(in!=nullptr && n<13)
+    return false;
+    
+    int k=0;
+    
+    for(Eigen::Vector3d *a : {&umem_n_,&wmem_n_,&amem_n_,&almem_n_})
+    for(int r=0; r<3; ++r)
+    if(in!=nullptr)
+    (*a)(r) = in[k++];
+    else
+    out.push_back((*a)(r));
+    
+    if(in!=nullptr)
+    tmem_n_ = in[k];
+    else
+    out.push_back(tmem_n_);
+    
+    return true;
+}
+
 void sixdof_obj_nhflow::membrane_reforce_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double alpha, double *UH, double *VH, double *WH, slice &WL)
 {
     pmembranes->reforce(p,d,pgc,alpha,UH,VH,WH,WL);
