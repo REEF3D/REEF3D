@@ -434,14 +434,26 @@ void fnpf_amr::theta_corrector(lexer *p0p, ghostcell *pgc, slice &Se, slice &Sf,
 
         pc->pf->fsfdisc(p,c,pgc,erk2,frk2);
 
+        slice4 &ek = *pc->ek, &fk = *pc->fk;
+
         pc->pf->kfsfbc(p,c,pgc);
         SLICELOOP4
-        T.nEm(i,j) = 0.5*(T.Ne(i,j) + c->K(i,j) - T.wnew(i,j));
+        {
+            ek(i,j) = c->K(i,j);
+            T.nEm(i,j) = 0.5*(T.Ne(i,j) + c->K(i,j) - T.wnew(i,j));
+        }
 
         pc->pf->dfsfbc(p,c,pgc,erk2);
         SLICELOOP4
+        fk(i,j) = c->K(i,j);
+
+        // A 350 5: the absorbing surface pressure at t^n+1, as on level 0
+        if(p->A350==5)
+        pc->pf->absorb(p,c,ek,fk);
+
+        SLICELOOP4
         {
-            T.nFm(i,j) = 0.5*(T.Nf(i,j) + c->K(i,j) + g*erk2(i,j));
+            T.nFm(i,j) = 0.5*(T.Nf(i,j) + fk(i,j) + g*erk2(i,j));
             T.Rs(i,j) = T.R0(i,j) - g*theta*dt*dt*T.nEm(i,j) + dt*T.nFm(i,j);
         }
     }

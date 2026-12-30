@@ -690,10 +690,15 @@ void fnpf_theta::corrector_state(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *
     
     {fnpf_prof::scope ps_(fnpf_prof::fsfbc); pf->dfsfbc(p,c,pgc,erk2);}
     SLICELOOP4
-    {
-    nFm(i,j) = 0.5*(Nf(i,j) + c->K(i,j) + g*erk2(i,j));
     kF1(i,j) = c->K(i,j);
-    }
+
+    // A 350 5: the absorbing surface pressure at t^n+1 as at t^n (Nf); without it here the corrector passes took it with
+    // half its weight only
+    if(p->A350==5)
+    pf->absorb(p,c,kE1,kF1);
+
+    SLICELOOP4
+    nFm(i,j) = 0.5*(Nf(i,j) + kF1(i,j) + g*erk2(i,j));
     
     // the change of N of this pass through (I + dt/2 (Fx Dx + Fy Dy))^-1, Dx, Dy upwind: Newton for the advection
     // of the free-surface conditions (eta_t + Fx Ex, Fifsf_t + Fx^2/2: both advect with Fx), so that the passes
