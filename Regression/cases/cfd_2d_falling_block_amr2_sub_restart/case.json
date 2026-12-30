@@ -1,0 +1,27 @@
+{
+ "base": "cfd_2d_falling_block_amr2_sub_ckpt",
+ "same_as": "cfd_2d_falling_block_amr2_sub_ckpt",
+ "chain": [
+  {
+   "case": "cfd_2d_falling_block_amr2_sub_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "90"
+ },
+ "description": "The restart of cfd_2d_falling_block_amr2_sub_ckpt at step 90 (I 45 90), inside the steps with one time step for all levels: regression.py ranks: the final state bitwise that of the uninterrupted run.",
+ "tags": [
+  "2d",
+  "levelset",
+  "closed",
+  "amr",
+  "checkpoint"
+ ],
+ "covers": [
+  "cfd_amr::ckpt_read: the steps left of sub_hold"
+ ],
+ "architect": "Hans Bihs"
+}
