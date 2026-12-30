@@ -976,6 +976,7 @@
           <File Name="coral/structure/coral_shell_mesh.h"/>
           <File Name="coral/structure/coral_hawser.h"/>
           <File Name="coral/structure/coral_fender.h"/>
+          <File Name="coral/structure/coral_fabric_step.h"/>
           <File Name="coral/structure/coral_superelement.h"/>
           <File Name="coral/structure/coral_blade_table.h"/>
           <File Name="coral/structure/coral_drivetrain.h"/>
@@ -2911,6 +2912,7 @@
           <File Name="coral/structure/coral_shell_mesh.cpp"/>
           <File Name="coral/structure/coral_hawser.cpp"/>
           <File Name="coral/structure/coral_fender.cpp"/>
+          <File Name="coral/structure/coral_fabric_step.cpp"/>
           <File Name="coral/structure/coral_superelement.cpp"/>
           <File Name="coral/structure/coral_blade_table.cpp"/>
           <File Name="coral/structure/coral_drivetrain.cpp"/>
