@@ -112,9 +112,10 @@ namespace
     }
 
     // all points of all ranks
-    void bc3_allgather(const std::vector<bc3_point> &loc, std::vector<bc3_point> &all, int nproc)
+    template<class T>
+    void bc3_allgather(const std::vector<T> &loc, std::vector<T> &all, int nproc)
     {
-        const int sz = (int)sizeof(bc3_point);
+        const int sz = (int)sizeof(T);
         int nb = (int)loc.size()*sz;
         std::vector<int> cnt(nproc), dsp(nproc);
         MPI_Allgather(&nb,1,MPI_INT,cnt.data(),1,MPI_INT,reef3d_comm());
@@ -297,12 +298,81 @@ static double bc3_linear_length(double T, double h)
     return 2.0*M_PI/kk;
 }
 
+// level 0 alone: the whole subdomain
+bc3_grid breaking_crest3d::grid0(lexer *p)
+{
+    bc3_grid G;
+    G.p = p;
+    G.i1 = p->knox;
+    G.j1 = p->knoy;
+    return G;
+}
+
+bool breaking_crest3d::leaf(const bc3_grid &G, double x, double y, bool multi)
+{
+    lexer *p = G.p;
+
+    if(!multi)
+    return own(p,x,y);
+
+    if(x<p->XN[G.i0+marge] || x>=p->XN[G.i1+marge])
+    return false;
+
+    if(p->j_dir==1 && (y<p->YN[G.j0+marge] || y>=p->YN[G.j1+marge]))
+    return false;
+
+    if(G.cov==nullptr)
+    return true;
+
+    int ii = cell_i(p,x), jj = cell_j(p,y);
+
+    if(ii<-marge || jj<-marge)
+    return false;
+
+    if(x>=p->XN[ii+1+marge])
+    ++ii;
+
+    if(p->j_dir==1 && y>=p->YN[jj+1+marge])
+    ++jj;
+
+    return G.cov[(ii-p->imin)*p->jmax + (jj-p->jmin)]!=1;
+}
+
+// distance across the cell of the grid at (x, y) along n
+double breaking_crest3d::gcell(const bc3_grid &G, double x, double y, double nx, double ny)
+{
+    const int ii = MIN(MAX(cell_i(G.p,x),0),G.p->knox-1), jj = MIN(MAX(cell_j(G.p,y),0),G.p->knoy-1);
+
+    return celld(G.p,ii,jj,nx,ny);
+}
+
 void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, slice &vs, slice &WL, int *zone, double t, slice *phi)
 {
-    const double g = fabs(p->W22);
+    std::vector<bc3_grid> GL(1,grid0(p));
+    GL[0].eta=&eta; GL[0].us=&us; GL[0].vs=&vs; GL[0].WL=&WL; GL[0].phi=phi;
+    GL[0].zone = zone;
+
+    detect(p,pgc,GL,t,false,false);
+}
+
+void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_grid> &GL, double t, bool multi, bool gall)
+{
+    const double g = fabs(pg->W22);
 
     prev.swap(pts);
     pts.clear();
+
+    // patches on any rank: of the points of the other ranks those within reach of the grids of this step
+    if(gall)
+    {
+        std::vector<bc3_point> keep;
+
+        for(const bc3_point &Q : halo)
+        if(reach(GL,Q,reach0(pg)))
+        keep.push_back(Q);
+
+        halo.swap(keep);
+    }
 
     const double dtp = (tprev>-1.0e19) ? t-tprev : 0.0;
     tprev = t;
@@ -312,15 +382,28 @@ void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, s
     // point lie in its bin and the 8 around it. The candidates of a point are tested in the order of the lists, so
     // the matching is the same as testing all of them (which made the step O(n^2) in the crest points: 48 % of the
     // step on a 1210 x 840 harbour grid, A 310 5)
-    const bool bigstep = (p->A310==5);
+    const bool bigstep = (pg->A310==5);
     double rmx = 0.0;
 
-    for(int ii=0; ii<p->knox; ++ii)
-    rmx = MAX(rmx, p->DXN[ii+marge]);
+    for(const bc3_grid &G : GL)
+    {
+        for(int ii=0; ii<G.p->knox; ++ii)
+        rmx = MAX(rmx, G.p->DXN[ii+marge]);
 
-    if(p->j_dir==1)
-    for(int jj=0; jj<p->knoy; ++jj)
-    rmx = MAX(rmx, p->DYN[jj+marge]);
+        if(G.p->j_dir==1)
+        for(int jj=0; jj<G.p->knoy; ++jj)
+        rmx = MAX(rmx, G.p->DYN[jj+marge]);
+    }
+
+    // mesh refinement: a crest point of a coarser grid within two of its cells
+    if(multi)
+    {
+        for(const bc3_point &Q : prev)
+        rmx = MAX(rmx, Q.d);
+
+        for(const bc3_point &Q : halo)
+        rmx = MAX(rmx, Q.d);
+    }
 
     rmx *= 2.0*(1.0+1.0e-9);
 
@@ -403,10 +486,27 @@ void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, s
     // ------------------------------------------------------------
     // 1. crest points
     // ------------------------------------------------------------
-    for(i=0; i<p->knox; ++i)
-    for(j=0; j<p->knoy; ++j)
+    for(size_t ig=0; ig<GL.size(); ++ig)
+    {
+    const bc3_grid &G = GL[ig];
+    lexer *p = G.p;
+    slice &eta=*G.eta, &us=*G.us, &vs=*G.vs, &WL=*G.WL, *phi=G.phi;
+    const int *zone = G.zone;
+
+    // a patch: also the first cells around it that the coarser grid fills
+    const int edge = (ig>0) ? 1 : 0;
+
+    for(i=G.i0-edge; i<G.i1+edge; ++i)
+    for(j=G.j0-edge*p->j_dir; j<G.j1+edge*p->j_dir; ++j)
     {
         if(p->flagslice4[IJ]<=0 || p->wet[IJ]==0 || (zone!=nullptr && zone[IJ]==1))
+        continue;
+
+        if(G.cov!=nullptr && G.cov[IJ]==1)
+        continue;
+
+        // around a patch: not where another patch of its level is (it looks there itself)
+        if(edge==1 && (i<G.i0 || i>=G.i1 || j<G.j0 || j>=G.j1) && G.cov[IJ]!=2)
         continue;
 
 
@@ -486,7 +586,7 @@ void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, s
         // the points along n within the domain (not beyond the outer boundaries, e.g. into the ghost cells of the
         // wave generation)
         {
-            const double gx0 = p->global_xmin, gx1 = p->global_xmax;
+            const double gx0 = pg->global_xmin, gx1 = pg->global_xmax;
             const double xm = xc0-d*nx, xp = xc0+d*nx;
 
             if(xm<gx0 || xp<gx0 || xm>gx1 || xp>gx1)
@@ -494,7 +594,7 @@ void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, s
 
             if(p->j_dir==1)
             {
-                const double gy0 = p->global_ymin, gy1 = p->global_ymax;
+                const double gy0 = pg->global_ymin, gy1 = pg->global_ymax;
                 const double ym = yc0-d*ny, yp = yc0+d*ny;
 
                 if(ym<gy0-1.0e-12 || yp<gy0-1.0e-12 || ym>gy1+1.0e-12 || yp>gy1+1.0e-12)
@@ -504,6 +604,19 @@ void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, s
 
         if(!((e0>em && e0>=ep) || (e0>=em && e0>ep)))
         continue;
+
+        if(G.box!=nullptr)
+        {
+            const std::vector<double> &b = *G.box;
+            bool inbox = false;
+
+            for(size_t q=0; q+3<b.size(); q+=4)
+            if(xc0>=b[q] && xc0<=b[q+1] && (p->j_dir==0 || (yc0>=b[q+2] && yc0<=b[q+3])))
+            inbox = true;
+
+            if(inbox)
+            continue;
+        }
 
         const double cv = em-2.0*e0+ep;
         double sc = 0.0, ec = e0;
@@ -527,6 +640,7 @@ void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, s
         P.i = i;
         P.j = j;
         P.rank = rank;
+        P.grid = (int)ig;
 
         // continue the nearest crest point of the last step within two cells (same orientation)
         const double rm = 2.0*MAX(p->DXN[IP], (p->j_dir==1) ? p->DYN[JP] : 0.0);
@@ -537,7 +651,7 @@ void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, s
         // speed yet may have moved up to sqrt(g h) dt, one with a speed by the error of the prediction (a quarter
         // of C dt); with two cells only, the crests were never continued and never got a speed (no onset at 4x
         // the RK3 step, Tian TP1)
-        if(bigstep)
+        if(bigstep || multi)
         bd = 1.0e300;
 
         // the candidates in the bin of P and the 8 around it, in list order
@@ -566,9 +680,13 @@ void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, s
             const double dd = dx*dx+dy*dy;
 
             double lim = bd;
-            if(bigstep)
+            if(bigstep || multi)
             {
-            const double ra = rm + ((Q.hasC==1) ? 0.25*fabs(Q.C)*dtp : sqrt(g*MAX(Q.wl,1.0e-3))*dtp);
+            double ra = multi ? MAX(rm,2.0*Q.d) : rm;
+
+            if(bigstep)
+            ra += ((Q.hasC==1) ? 0.25*fabs(Q.C)*dtp : sqrt(g*MAX(Q.wl,1.0e-3))*dtp);
+
             lim = MIN(bd, ra*ra);
             }
 
@@ -628,7 +746,7 @@ void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, s
             {
                 const bc3_point &Q = cq(k);
                 const double mv = (Q.hasC==1) ? Q.C*dtp : 0.0;
-                const double wl = wl0 + ((p->A310==5) ? 0.25*fabs(mv) : 0.0);
+                const double wl = (multi ? MAX(wl0,1.5*Q.d) : wl0) + ((p->A310==5) ? 0.25*fabs(mv) : 0.0);
                 const double dx = P.x-(Q.x+mv*Q.nx);
                 const double dy = P.y-(Q.y+mv*Q.ny);
                 const double s = dx*Q.nx + dy*Q.ny;
@@ -774,20 +892,120 @@ void breaking_crest3d::detect(lexer *p, ghostcell *pgc, slice &eta, slice &us, s
         if(P.hasC==1 && sample)
         bc3_push(P.tb,P.bh,nullptr,P.nbh,t,P.B,0.0);
 
+        P.ser = (int)pts.size();
         pts.push_back(P);
     }
+    }
 
-    exchange_halo(p);
+    // a crest at the edge of a patch found on both grids: the point of the finer grid stays
+    if(multi)
+    {
+        std::vector<char> drop(pts.size(),0);
+        bool any = false;
+
+        // position, normal and cell width of the points of all ranks
+        std::vector<double> loc, all;
+
+        for(const bc3_point &P : pts)
+        loc.insert(loc.end(),{P.x,P.y,P.nx,P.ny,P.d});
+
+        bc3_allgather(loc,all,nproc);
+
+        for(size_t k=0; k<pts.size(); ++k)
+        {
+            const bc3_point &P = pts[k];
+            const bc3_grid &G = GL[P.grid];
+            lexer *p = G.p;
+
+            if(G.cov==nullptr)
+            continue;
+
+            bool nb = false;
+            for(int qi=-1; qi<=1; ++qi)
+            for(int qj=-p->j_dir; qj<=p->j_dir; ++qj)
+            if(G.cov[(P.i+qi-p->imin)*p->jmax + (P.j+qj-p->jmin)]==1)
+            nb = true;
+
+            if(!nb)
+            continue;
+
+            for(size_t q=0; q+4<all.size(); q+=5)
+            if(all[q+4]<0.75*P.d && (all[q]-P.x)*(all[q]-P.x)+(all[q+1]-P.y)*(all[q+1]-P.y)<P.d*P.d
+               && fabs(all[q+2]*P.nx+all[q+3]*P.ny)>0.7)
+            {
+                drop[k] = 1;
+                any = true;
+                break;
+            }
+        }
+
+        if(any)
+        {
+            std::vector<bc3_point> keep;
+            keep.reserve(pts.size());
+
+            for(size_t k=0; k<pts.size(); ++k)
+            if(drop[k]==0)
+            {
+                keep.push_back(pts[k]);
+                keep.back().ser = (int)keep.size()-1;
+            }
+
+            pts.swap(keep);
+        }
+    }
+
+    exchange_halo(pg,GL,multi,gall);
+}
+
+// mesh refinement: three cells of level 0, the reach of the matching between the grids
+double breaking_crest3d::reach0(lexer *p)
+{
+    double r = 0.0;
+
+    for(int ii=0; ii<p->knox; ++ii)
+    r = MAX(r, p->DXN[ii+marge]);
+
+    if(p->j_dir==1)
+    for(int jj=0; jj<p->knoy; ++jj)
+    r = MAX(r, p->DYN[jj+marge]);
+
+    return 3.0*r;
+}
+
+// the point lies within r of the own cells of one of the grids
+bool breaking_crest3d::reach(const std::vector<bc3_grid> &GL, const bc3_point &Q, double r)
+{
+    for(const bc3_grid &G : GL)
+    {
+        lexer *q = G.p;
+        const double xa = q->XN[G.i0+marge], xb = q->XN[G.i1+marge];
+        const double ya = (q->j_dir==1) ? q->YN[G.j0+marge] : -1.0e20, yb = (q->j_dir==1) ? q->YN[G.j1+marge] : 1.0e20;
+
+        if(Q.x>xa-r && Q.x<xb+r && Q.y>ya-r && Q.y<yb+r)
+        return true;
+    }
+
+    return false;
 }
 
 // the crest points within reach of a subdomain border, for the matching of the next step on the other ranks
-void breaking_crest3d::exchange_halo(lexer *p)
+void breaking_crest3d::exchange_halo(lexer *p, const std::vector<bc3_grid> &GL, bool multi, bool gall)
 {
     std::vector<bc3_point> loc;
 
+    // mesh refinement: within reach of the matching on level 0; patches on any rank: all points
+    const double r0 = multi ? reach0(p) : 0.0;
+
     for(const bc3_point &P : pts)
     {
-        const double r = 3.0*MAX(p->DXN[P.i+marge], (p->j_dir==1) ? p->DYN[P.j+marge] : 0.0);
+        if(gall)
+        {
+            loc.push_back(P);
+            continue;
+        }
+
+        const double r = multi ? r0 : 3.0*MAX(p->DXN[P.i+marge], (p->j_dir==1) ? p->DYN[P.j+marge] : 0.0);
 
         if(P.x-r<p->XN[marge] || P.x+r>p->XN[p->knox+marge]
         || (p->j_dir==1 && (P.y-r<p->YN[marge] || P.y+r>p->YN[p->knoy+marge])))
@@ -797,20 +1015,15 @@ void breaking_crest3d::exchange_halo(lexer *p)
     std::vector<bc3_point> all;
     bc3_allgather(loc,all,nproc);
 
-    // keep the ones of the other ranks within reach of the own subdomain
+    // keep the ones of the other ranks within reach of the own subdomain (patches on any rank: all, the next step
+    // may have other patches; detect takes those within reach)
     halo.clear();
 
-    const double xa = p->XN[marge], xb = p->XN[p->knox+marge];
-    const double ya = (p->j_dir==1) ? p->YN[marge] : -1.0e20, yb = (p->j_dir==1) ? p->YN[p->knoy+marge] : 1.0e20;
+    const std::vector<bc3_grid> G0(1,GL[0]);
 
     for(const bc3_point &Q : all)
-    if(Q.rank!=rank)
-    {
-        const double r = 3.0*Q.d+1.0e-12;
-
-        if(Q.x>xa-r && Q.x<xb+r && Q.y>ya-r && Q.y<yb+r)
-        halo.push_back(Q);
-    }
+    if(Q.rank!=rank && (gall || reach(G0,Q,(multi ? r0 : 3.0*Q.d)+1.0e-12)))
+    halo.push_back(Q);
 }
 
 void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, double t,
@@ -821,14 +1034,25 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
                             const std::function<double(const bc3_point&, double, double)> *integrand_pa, slice *pa,
                             slice *vbd, slice *kwd)
 {
+    std::vector<bc3_grid> GL(1,grid0(p));
+    bc3_grid &G = GL[0];
+    G.eta=&eta; G.WL=&WL;
+    G.vb=&vb; G.brk=brk; G.kw=kw; G.pa=pa; G.vbd=vbd; G.kwd=kwd; G.Hout=Hout;
+
+    const bc3_fn fi = [&](const bc3_point &R, int, double x, double y) { return integrand(R,x,y); };
+    const bc3_fn fp = [&](const bc3_point &R, int, double x, double y) { return (*integrand_pa)(R,x,y); };
+
+    rays(p,pgc,GL,t,sback,fi,epsf,integrand_pa!=nullptr ? &fp : nullptr,false);
+}
+
+void breaking_crest3d::rays(lexer *p, ghostcell *pgc, const std::vector<bc3_grid> &GL, double t,
+                            const std::function<double(const bc3_point&)> &sback, const bc3_fn &integrand,
+                            const std::function<double(const bc3_point&)> &epsf, const bc3_fn *integrand_pa, bool multi)
+{
     const double g = fabs(p->W22);
 
     if(wallside[0]==-1)
     walls(p,pgc);
-
-    // an axis with a wall side: the ray is not cut there (clampxy), the own subdomain is tested per sample
-    const bool xwall = wallside[1]==1 || wallside[2]==1;
-    const bool ywall = wallside[3]==1 || wallside[4]==1;
 
     // ------------------------------------------------------------
     // candidates of all ranks
@@ -843,52 +1067,6 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
 
     const int nc = (int)cand.size();
 
-    // longest ray: the diagonal of the domain
-    const double Lx = p->global_xmax-p->global_xmin;
-    const double Ly = (p->j_dir==1) ? p->global_ymax-p->global_ymin : 0.0;
-    const double smax_all = sqrt(Lx*Lx+Ly*Ly);
-
-    // parameter interval of a ray in the own subdomain (+ one sample)
-    const double xa0 = p->XN[marge], xb0 = p->XN[p->knox+marge];
-    const double ya0 = (p->j_dir==1) ? p->YN[marge] : -1.0e20, yb0 = (p->j_dir==1) ? p->YN[p->knoy+marge] : 1.0e20;
-
-    auto range = [&](const bc3_point &R, double dir, double ds, int &m0, int &m1, double mg=0.0)
-    {
-        // s in [0, smax_all] with x_c + dir s n inside [xa,xb) x [ya,yb), widened by mg
-        const double xa = xa0-mg, xb = xb0+mg, ya = ya0-mg, yb = yb0+mg;
-        double s0=0.0, s1=smax_all;
-        const double vx = dir*R.nx, vy = dir*R.ny;
-
-        if(!xwall)
-        {
-        if(fabs(vx)>1.0e-14)
-        {
-            const double a = (xa-R.x)/vx, b = (xb-R.x)/vx;
-            s0 = MAX(s0,MIN(a,b));
-            s1 = MIN(s1,MAX(a,b));
-        }
-        else
-        if(R.x<xa || R.x>=xb)
-        s1=-1.0;
-        }
-
-        if(p->j_dir==1 && !ywall)
-        {
-            if(fabs(vy)>1.0e-14)
-            {
-                const double a = (ya-R.y)/vy, b = (yb-R.y)/vy;
-                s0 = MAX(s0,MIN(a,b));
-                s1 = MIN(s1,MAX(a,b));
-            }
-            else
-            if(R.y<ya || R.y>=yb)
-            s1=-1.0;
-        }
-
-        m0 = (int)ceil(s0/ds - 1.0e-9);
-        m1 = (int)floor(s1/ds + 1.0e-9);
-    };
-
     // ------------------------------------------------------------
     // pass 1: first minimum ahead (dir +1) and behind (dir -1); a dry sample ends the ray at the sample before
     // ------------------------------------------------------------
@@ -902,28 +1080,34 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
         for(int side=0; side<2; ++side)
         {
             const double dir = (side==0) ? 1.0 : -1.0;
-            int m0, m1;
-            range(R,dir,ds,m0,m1);
-            m0 = MAX(m0,1);
-
             int found = 1000000000;
 
-            for(int m=m0; m<=m1 && found==1000000000; ++m)
+            for(const bc3_grid &G : GL)
+            {
+            lexer *q = G.p;
+            slice &eta = *G.eta;
+            int m0, m1;
+            range(p,G,false,R,dir,ds,m0,m1,0.0);
+            m0 = MAX(m0,1);
+
+            for(int m=m0; m<=m1 && m<found; ++m)
             {
                 double x = R.x + dir*m*ds*R.nx;
                 double y = R.y + dir*m*ds*R.ny;
-                double xm = x-dir*ds*R.nx, ym = y-dir*ds*R.ny;
-                double xp = x+dir*ds*R.nx, yp = y+dir*ds*R.ny;
+                // a finer grid: its own cells (the point may come from a coarser one, whose step leaves the filled cells)
+                const double dn = multi ? MIN(ds, gcell(G,x,y,R.nx,R.ny)) : ds;
+                double xm = x-dir*dn*R.nx, ym = y-dir*dn*R.ny;
+                double xp = x+dir*dn*R.nx, yp = y+dir*dn*R.ny;
                 clampxy(p,x,y);
                 clampxy(p,xm,ym);
                 clampxy(p,xp,yp);
 
-                if(!own(p,x,y))
+                if(!leaf(G,x,y,multi))
                 continue;
 
-                const int ii = cell_i(p,x), jj = cell_j(p,y);
-                const bool dry = (ii<-marge || jj<-marge || !wetcell(p,ii,jj) || !wetcell(p,ii+1,jj)
-                               || (p->j_dir==1 && (!wetcell(p,ii,jj+1) || !wetcell(p,ii+1,jj+1))));
+                const int ii = cell_i(q,x), jj = cell_j(q,y);
+                const bool dry = (ii<-marge || jj<-marge || !wetcell(q,ii,jj) || !wetcell(q,ii+1,jj)
+                               || (q->j_dir==1 && (!wetcell(q,ii,jj+1) || !wetcell(q,ii+1,jj+1))));
 
                 if(dry)
                 {
@@ -931,12 +1115,16 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
                     break;
                 }
 
-                const double e0 = ip(p,eta,x,y);
-                const double em = ip(p,eta,xm,ym);
-                const double ep = ip(p,eta,xp,yp);
+                const double e0 = ip(q,eta,x,y);
+                const double em = ip(q,eta,xm,ym);
+                const double ep = ip(q,eta,xp,yp);
 
                 if(!std::isnan(ep) && e0<=em && e0<ep)
-                found = m;
+                {
+                    found = m;
+                    break;
+                }
+            }
             }
 
             if(side==0)
@@ -978,7 +1166,7 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
     // ------------------------------------------------------------
     std::vector<double> et(MAX(nc,1),0.0), ht(MAX(nc,1),0.0), sl(MAX(nc,1),0.0), I(MAX(nc,1),0.0);
     std::vector<double> I2(MAX(nc,1),0.0);
-    const bool m5 = (model==5 && integrand_pa!=nullptr && pa!=nullptr);
+    const bool m5 = (model==5 && integrand_pa!=nullptr && GL[0].pa!=nullptr);
 
     for(int k=0; k<nc; ++k)
     {
@@ -992,11 +1180,14 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
         const int mback = (int)floor(R.sback/ds + 1.0e-9);
 
         // ahead (m >= 0) and behind (m < 0)
+        for(int ig=0; ig<(int)GL.size(); ++ig)
         for(int side=0; side<2; ++side)
         {
+            const bc3_grid &G = GL[ig];
+            lexer *q = G.p;
             const double dir = (side==0) ? 1.0 : -1.0;
             int m0, m1;
-            range(R,dir,ds,m0,m1);
+            range(p,G,false,R,dir,ds,m0,m1,0.0);
 
             if(side==0)
             {
@@ -1014,39 +1205,51 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
                 const double s = dir*m*ds;
                 double x = R.x + s*R.nx;
                 double y = R.y + s*R.ny;
-                double xm = x-R.d*R.nx, ym = y-R.d*R.ny;
-                double xp = x+R.d*R.nx, yp = y+R.d*R.ny;
+                // differences over the cells of the grid of the sample
+                const double dc = multi ? gcell(G,x,y,R.nx,R.ny) : R.d;
+                double xm = x-dc*R.nx, ym = y-dc*R.ny;
+                double xp = x+dc*R.nx, yp = y+dc*R.ny;
                 clampxy(p,x,y);
                 clampxy(p,xm,ym);
                 clampxy(p,xp,yp);
 
-                if(!own(p,x,y))
+                if(!leaf(G,x,y,multi))
                 continue;
 
                 if(side==0 && m==mtr)
                 {
-                    et[k] = ip(p,eta,x,y);
-                    ht[k] = ip(p,WL,x,y);
+                    et[k] = ip(q,*G.eta,x,y);
+                    ht[k] = ip(q,*G.WL,x,y);
                 }
 
                 if(side==0)
                 {
-                    const double em = ip(p,eta,xm,ym);
-                    const double ep = ip(p,eta,xp,yp);
+                    const double em = ip(q,*G.eta,xm,ym);
+                    const double ep = ip(q,*G.eta,xp,yp);
 
                     if(!std::isnan(em) && !std::isnan(ep))
-                    sl[k] = MAX(sl[k], fabs(ep-em)/(2.0*R.d));
+                    sl[k] = MAX(sl[k], fabs(ep-em)/(2.0*dc));
                 }
 
                 const double S = bc3_ramp((s+R.sback)/MAX(R.sa+R.sback,1.0e-12));
                 const double w = (m==0 || (side==0 && m==mtr) || (side==1 && m==mback)) ? 0.5 : 1.0;
 
-                if(S>0.0)
+                if(S>0.0 && !multi)
                 {
-                I[k] += w*S*integrand(R,x,y)*ds;
+                I[k] += w*S*integrand(R,ig,x,y)*ds;
 
                 if(m5)
-                I2[k] += w*S*(*integrand_pa)(R,x,y)*ds;
+                I2[k] += w*S*(*integrand_pa)(R,ig,x,y)*ds;
+                }
+
+                if(S>0.0 && multi)
+                {
+                bc3_point Rg = R;
+                Rg.d = dc;
+                I[k] += w*S*integrand(Rg,ig,x,y)*ds;
+
+                if(m5)
+                I2[k] += w*S*(*integrand_pa)(Rg,ig,x,y)*ds;
                 }
             }
         }
@@ -1356,19 +1559,19 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
         ++nbreak;
     }
 
-    // the candidate of each (rank, i, j): the first in cand, as the search through cand found it
+    // the candidate of each crest point (rank, its number there)
     std::unordered_map<long long,int> ck;
     ck.reserve(2*cand.size()+1);
 
-    auto ckey = [](int r, int ii, int jj) { return ((long long)r<<42) ^ ((long long)(ii+(1<<20))<<21) ^ (long long)(jj+(1<<20)); };
+    auto ckey = [](const bc3_point &P) { return ((long long)P.rank<<32) | (long long)P.ser; };
 
     for(int k=0; k<nc; ++k)
-    ck.emplace(ckey(cand[k].rank,cand[k].i,cand[k].j),k);
+    ck.emplace(ckey(cand[k]),k);
 
     // the state goes back to the own crest points
     for(bc3_point &P : pts)
     {
-    auto it = ck.find(ckey(rank,P.i,P.j));
+    auto it = ck.find(ckey(P));
     if(it!=ck.end())
     {
         const bc3_point &R = cand[it->second];
@@ -1385,7 +1588,7 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
     // the halo copies of the points of the other ranks carry the new state as well
     for(bc3_point &Q : halo)
     {
-    auto it = ck.find(ckey(Q.rank,Q.i,Q.j));
+    auto it = ck.find(ckey(Q));
     if(it!=ck.end())
     {
         const bc3_point &R = cand[it->second];
@@ -1400,22 +1603,117 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
     // ------------------------------------------------------------
     // painting
     // ------------------------------------------------------------
-    for(int k=0; k<nc; ++k)
-    {
-        const bc3_point &R = cand[k];
+    for(const bc3_grid &G : GL)
+    if(G.paint)
+    paint(p,G,0.0,multi);
+}
 
-        if(R.state!=1 || R.sa<=0.0)
+// parameter interval of a ray in the own cells of a grid (all: with the cells filled around it), widened by mg
+void breaking_crest3d::range(lexer *pg, const bc3_grid &G, bool all, const bc3_point &R, double dir, double ds, int &m0, int &m1, double mg)
+{
+    lexer *p = G.p;
+
+    // an axis with a wall side: the ray is not cut there (clampxy), the own cells are tested per sample
+    const bool xwall = wallside[1]==1 || wallside[2]==1;
+    const bool ywall = wallside[3]==1 || wallside[4]==1;
+
+    // longest ray: the diagonal of the domain
+    const double Lx = pg->global_xmax-pg->global_xmin;
+    const double Ly = (p->j_dir==1) ? pg->global_ymax-pg->global_ymin : 0.0;
+    const double smax_all = sqrt(Lx*Lx+Ly*Ly);
+
+    const int i0 = all ? 0 : G.i0, i1 = all ? p->knox : G.i1;
+    const int j0 = all ? 0 : G.j0, j1 = all ? p->knoy : G.j1;
+    const double xa0 = p->XN[i0+marge], xb0 = p->XN[i1+marge];
+    const double ya0 = (p->j_dir==1) ? p->YN[j0+marge] : -1.0e20, yb0 = (p->j_dir==1) ? p->YN[j1+marge] : 1.0e20;
+
+    // s in [0, smax_all] with x_c + dir s n inside [xa,xb) x [ya,yb), widened by mg
+    const double xa = xa0-mg, xb = xb0+mg, ya = ya0-mg, yb = yb0+mg;
+    double s0=0.0, s1=smax_all;
+    const double vx = dir*R.nx, vy = dir*R.ny;
+
+    if(!xwall)
+    {
+    if(fabs(vx)>1.0e-14)
+    {
+        const double a = (xa-R.x)/vx, b = (xb-R.x)/vx;
+        s0 = MAX(s0,MIN(a,b));
+        s1 = MIN(s1,MAX(a,b));
+    }
+    else
+    if(R.x<xa || R.x>=xb)
+    s1=-1.0;
+    }
+
+    if(p->j_dir==1 && !ywall)
+    {
+        if(fabs(vy)>1.0e-14)
+        {
+            const double a = (ya-R.y)/vy, b = (yb-R.y)/vy;
+            s0 = MAX(s0,MIN(a,b));
+            s1 = MIN(s1,MAX(a,b));
+        }
+        else
+        if(R.y<ya || R.y>=yb)
+        s1=-1.0;
+    }
+
+    m0 = (int)ceil(s0/ds - 1.0e-9);
+    m1 = (int)floor(s1/ds + 1.0e-9);
+}
+
+void breaking_crest3d::paint(lexer *pg, const bc3_grid &G, double shift, bool multi)
+{
+    lexer *p = G.p;
+    slice *vb = G.vb;       // nullptr (with brk): only the absorbing pressure
+    slice *kw=G.kw, *pa=G.pa, *vbd=G.vbd, *kwd=G.kwd, *Hout=G.Hout;
+    int *brk = G.brk;
+
+    // mesh refinement: the largest and the smallest cell of the grid
+    double dm = 0.0, dmin = 1.0e20;
+
+    if(multi)
+    {
+        for(int ii=0; ii<p->knox; ++ii)
+        {
+            dm = MAX(dm, p->DXN[ii+marge]);
+            dmin = MIN(dmin, p->DXN[ii+marge]);
+        }
+
+        if(p->j_dir==1)
+        for(int jj=0; jj<p->knoy; ++jj)
+        {
+            dm = MAX(dm, p->DYN[jj+marge]);
+            dmin = MIN(dmin, p->DYN[jj+marge]);
+        }
+    }
+
+    for(size_t k=0; k<cand.size(); ++k)
+    {
+        if(cand[k].state!=1 || cand[k].sa<=0.0)
         continue;
+
+        bc3_point R = cand[k];
+
+        // the front has moved on since the rays were cast (a step of a finer level within the step of level 0)
+        if(shift!=0.0)
+        {
+            R.x += MAX(R.C,0.0)*shift*R.nx;
+            R.y += MAX(R.C,0.0)*shift*R.ny;
+        }
+
+        // the cells around a sample within the strip of a crest point of a coarser grid
+        const int nr = multi ? MAX(1,(int)floor(1.5*R.d/dmin+1.0e-9)) : 1;
 
         const double ds = 0.5*R.d;
         const double sf0 = -R.sback-2.0*R.d, sf1 = R.sa+2.0*R.d;
-        const double mg = 2.0*R.d + 2.0*MAX(p->DXM, 1.0e-12);
+        const double mg = 2.0*R.d + 2.0*MAX(multi ? dm : p->DXM, 1.0e-12);
 
         for(int side=0; side<2; ++side)
         {
         const double dir = (side==0) ? 1.0 : -1.0;
         int m0, m1;
-        range(R,dir,ds,m0,m1,mg);
+        range(pg,G,true,R,dir,ds,m0,m1,mg);
         m0 = MAX(m0, side);
         m1 = MIN(m1, (side==0) ? (int)ceil(sf1/ds) : (int)ceil(-sf0/ds));
 
@@ -1424,15 +1722,15 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
             const double s = dir*m*ds;
             double x = R.x + s*R.nx;
             double y = R.y + s*R.ny;
-            const bool slid = clampxy(p,x,y);
+            const bool slid = clampxy(pg,x,y);
 
             const int ic = cell_i(p,x), jc = cell_j(p,y);
 
             if(ic<-marge || jc<-marge)
             continue;
 
-            for(int qi=-1; qi<=2; ++qi)
-            for(int qj=-p->j_dir; qj<=2*p->j_dir; ++qj)
+            for(int qi=-nr; qi<=nr+1; ++qi)
+            for(int qj=-nr*p->j_dir; qj<=(nr+1)*p->j_dir; ++qj)
             {
                 const int ii=ic+qi, jj=jc+qj;
 
@@ -1446,7 +1744,10 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
                 const double pd = fabs(-cx*R.ny + cy*R.nx);
                 // half width of the painted strip: 1.5 cells, so that the strips of neighbouring crest points overlap
                 // and reach the cells next to the side walls
-                const double rr = 1.5*MAX(p->DXN[ii+marge], (p->j_dir==1) ? p->DYN[jj+marge] : 0.0);
+                double rr = 1.5*MAX(p->DXN[ii+marge], (p->j_dir==1) ? p->DYN[jj+marge] : 0.0);
+
+                if(multi)
+                rr = MAX(rr, 1.5*R.d);
 
                 if(pd>rr || sc<sf0 || sc>sf1)
                 continue;
@@ -1476,6 +1777,7 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
                     continue;
                 }
 
+                if(brk!=nullptr)
                 brk[n] = 1;
                 
                 if(Hout!=nullptr)
@@ -1483,19 +1785,19 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, slice &eta, slice &WL, dou
 
                 if(sc>=-R.sback && sc<=R.sa && R.mech==1 && R.nua>0.0)
                 {
-                    const double v = R.nua*bc3_ramp((sc+R.sback)/MAX(R.sa+R.sback,1.0e-12));
+                    const double v = MIN(R.nua,G.pacap)*bc3_ramp((sc+R.sback)/MAX(R.sa+R.sback,1.0e-12));
 
                     if(v>(*pa)(ii,jj))
                     (*pa)(ii,jj) = v;
                 }
 
-                if(sc>=-R.sback && sc<=R.sa && (R.mech==0 || R.nu>0.0))
+                if(vb!=nullptr && sc>=-R.sback && sc<=R.sa && (R.mech==0 || R.nu>0.0))
                 {
                     const double v = R.nu*bc3_ramp((sc+R.sback)/MAX(R.sa+R.sback,1.0e-12));
 
-                    if(v>vb(ii,jj))
+                    if(v>(*vb)(ii,jj))
                     {
-                        vb(ii,jj) = v;
+                        (*vb)(ii,jj) = v;
 
                         if(kw!=nullptr)
                         (*kw)(ii,jj) = R.kw;

@@ -31,7 +31,18 @@ Author: Hans Bihs
 #include<fstream>
 
 class breaking_crest3d;
+struct bc3_grid;
+class fnpf_breaking;
 class ioflow;
+
+// the patches of the mesh refinement for the crest tracking of A 350 4, 5 (fnpf_amr): their grids, fields and breaking
+// objects, appended to those of level 0; gall: the patches may lie on any rank; false: refinement off
+class fnpf_crest_patches
+{
+public:
+    virtual bool crest_patches(lexer*, ghostcell*, double alpha, std::vector<bc3_grid>&, std::vector<fdm_fnpf*>&,
+                               std::vector<fnpf_breaking*>&, bool &gall)=0;
+};
 
 using namespace std;
 
@@ -53,6 +64,19 @@ public:
     // A 350 4: crest tracking, onset B = u_s/C (Barthelemy et al. 2018), bore / D18 strength
     void breaking_barthelemy(lexer*,fdm_fnpf*,ghostcell*,slice&,slice&,slice&,double);
     void bt_filter(lexer*,fdm_fnpf*,ghostcell*,slice&,slice&,slice&,double);
+    // mesh refinement: one crest tracking over level 0 and the patches, run by the object of level 0 (bt_amr set)
+    fnpf_crest_patches *bt_amr = nullptr;
+    // a patch, for the tracking: the surface velocity, eta_t of the step (A 350 5)
+    void crest_velocity(lexer*, fdm_fnpf*, ghostcell*);
+    slice& crest_eta_t() { return bt_et; }
+    slice& crest_us() { return bt_us; }
+    slice& crest_vs() { return bt_vs; }
+    const std::vector<double>* crest_boxes() const { return &bt_box; }
+    // a patch, from the rays of the last tracking on level 0 (b0), moved on by the time shift: the viscosity, the flags
+    // and the absorbing pressure; only_pa: the pressure alone (a new patch)
+    void crest_paint(lexer*, fdm_fnpf*, ghostcell*, fnpf_breaking *b0, bc3_grid&, double shift, bool only_pa);
+    double crest_time() const { return bt_time; }
+    bool crest_ready() const { return bt!=nullptr; }
     void breaking_zones(lexer*,ioflow*) override;
     // A 350 5: Fi_t -= pa, pa = bt_pa eta_t on the front faces of the deep-water breakers
     void absorb(lexer*,fdm_fnpf*,slice&,slice&) override;
@@ -123,6 +147,7 @@ private:
     slice4 bt_pa, bt_et;   // A 350 5: absorbing-pressure coefficient (m/s), eta_t of the step
     sliceint4 bt_zone;
     bool bt_zone_built=false;
+    std::vector<double> bt_box;     // the boxes of bt_zone (xs, xe, ys, ye)
     int bt_count=0;
     double bt_time=-1.0e20;
     double bt_db=-1.0e20;   // still-water depth of the deepest breaking onset (surf zone of the A352 filter)

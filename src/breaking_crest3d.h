@@ -65,6 +65,14 @@ using namespace std;
 //    +- 2 cells.
 //
 // Cartesian grids (geo_curv 0), uniform or stretched.
+//
+// Mesh refinement (FNPF A 350 4/5, NHFLOW A 550 4/5 with G 1): the same steps over a list of grids (bc3_grid), level 0 and
+// the patches of this rank, one crest tracking for the hierarchy. A crest point is found on the finest grid at its
+// position (d, the resolution correction N = L/d and u_s are those of that grid; a patch also looks into the first cells
+// around it that the coarser grid fills, so that no crest is missed while it crosses the edge), and it continues a
+// crest point of any grid of the last step. The rays sample the finest grid at every sample, and every grid is painted
+// in its own cells. paint() paints one grid from the rays of the last call, moved on by C times a time shift for the
+// steps of a finer level within the step of level 0 (G 7 1).
 
 struct bc3_point
 {
@@ -80,7 +88,27 @@ struct bc3_point
     // Gamma = T_b dB/dt (sums of t - g0, B, (t - g0)^2, (t - g0) B), the absorbing pressure and the mechanism
     double Lb=0.0, Hb=0.0, cb=0.0, Tb=0.0, Gam=0.0, g0=0.0, gs[5]={0.0,0.0,0.0,0.0,0.0}, nua=0.0, dpa=0.0, wdeep=0.0;
     int gclosed=0, mech=0;                 // window closed (B above it after onset); 0 viscosity, 1 absorbing pressure
+    int grid=0, ser=0;                     // the grid of the list that found it, its number on its rank in this step
 };
+
+// a grid of the tracking: level 0, or a patch of the mesh refinement
+struct bc3_grid
+{
+    lexer *p = nullptr;
+    int i0=0, i1=0, j0=0, j1=0;            // its own cells (without the cells filled around a patch)
+    const char *cov = nullptr;             // per slice cell: 1 covered by a finer patch, 2 a filled cell around the patch that
+                                           // no patch of its level holds; nullptr: none (level 0 without refinement)
+    slice *eta=nullptr, *us=nullptr, *vs=nullptr, *WL=nullptr, *phi=nullptr;
+    const int *zone = nullptr;             // per slice cell, 1: no crests; nullptr: none
+    const std::vector<double> *box = nullptr;   // boxes xs, xe, ys, ye without crests; nullptr: none
+    // painted fields (rays, paint)
+    slice *vb=nullptr, *kw=nullptr, *pa=nullptr, *vbd=nullptr, *kwd=nullptr, *Hout=nullptr;
+    int *brk = nullptr;
+    double pacap = 1.0e20;                 // largest absorbing-pressure coefficient on this grid
+    bool paint = true;                     // painted by rays (otherwise by the caller with paint)
+};
+
+typedef std::function<double(const bc3_point&, int, double, double)> bc3_fn;   // integrand (point, grid of the list, x, y)
 
 class breaking_crest3d : public increment
 {
@@ -132,6 +160,16 @@ public:
               const std::function<double(const bc3_point&, double, double)> *integrand_pa=nullptr, slice *pa=nullptr,
               slice *vbd=nullptr, slice *kwd=nullptr);
 
+    // the same over a list of grids (level 0 first), multi: with mesh refinement (the same on all ranks), gall: the
+    // patches may lie on any rank (G 40 1)
+    void detect(lexer*, ghostcell*, const std::vector<bc3_grid>&, double t, bool multi, bool gall);
+    void rays(lexer*, ghostcell*, const std::vector<bc3_grid>&, double t,
+              const std::function<double(const bc3_point&)> &sback, const bc3_fn &integrand,
+              const std::function<double(const bc3_point&)> &epsf, const bc3_fn *integrand_pa, bool multi);
+    void paint(lexer*, const bc3_grid&, double shift, bool multi);
+    // level 0 as a grid of the list, its own cells the whole subdomain
+    static bc3_grid grid0(lexer*);
+
     // NHFLOW A 577: crest-to-trough height H of the breaking rays painted with the flags (largest), nullptr: none
     slice *Hout = nullptr;
 
@@ -167,7 +205,13 @@ private:
     void walls(lexer*, ghostcell*);
     bool clampxy(lexer*, double &x, double &y);
     double celld(lexer*, int, int, double, double);
-    void exchange_halo(lexer*);
+    void range(lexer*, const bc3_grid&, bool all, const bc3_point&, double dir, double ds, int &m0, int &m1, double mg);
+    void exchange_halo(lexer*, const std::vector<bc3_grid>&, bool multi, bool gall);
+    // (x, y) in an own cell of the grid that no finer patch covers
+    bool leaf(const bc3_grid&, double x, double y, bool multi);
+    double reach0(lexer*);
+    bool reach(const std::vector<bc3_grid>&, const bc3_point&, double r);
+    double gcell(const bc3_grid&, double x, double y, double nx, double ny);
 };
 
 #endif

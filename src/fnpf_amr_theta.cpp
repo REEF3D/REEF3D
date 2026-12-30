@@ -42,7 +42,7 @@ Architect: Hans Bihs
 //  grid (Euler in the first step of a patch), the Robin rows of the free surface eliminated into the top Laplace
 //  rows, and the corrector passes with N at t^n+1/2 trapezoidal.  The patches have no relaxation zones (B 96),
 //  coastline (fnpf_amr: the patches stay off it) or bodies (refused by fnpf_theta with G 1), so their Robin rows are
-//  those of level 0 with r = 1, T = 0.  Breaking (A 350 1-3) as on level 0: the damping with the
+//  those of level 0 with r = 1, T = 0.  Breaking (A 350 1-5) as on level 0: the damping with the
 //  breaking viscosity at the start of the step, level by level (theta_damping), the detection and the filters at its
 //  end (theta_breaking; an edit there: the consistency solve of fnpf_theta).  The rows of all grids are solved together (lap_core): the
 //  in-column couplings of the sz stencils of 5 and 7 points (xcol) are in the operator (lap_apply) and lumped into
@@ -141,6 +141,9 @@ void fnpf_amr::theta_predict(lexer *p0p, ghostcell *pgc, double theta, double be
         pc->pf->dfsfbc(p,c,pgc,c->eta);
         SLICELOOP4
         fk(i,j) = c->K(i,j);
+
+        if(p->A350==5)
+        pc->pf->absorb(p,c,ek,fk);
 
         double ab0=1.0, ab1=0.0;
         if(T.nstep>0 && T.dt_prev>0.0)
@@ -506,7 +509,7 @@ void fnpf_amr::theta_end(lexer *p0p, ghostcell *pgc)
     tm[0] += MPI_Wtime()-t0;
 }
 
-// A 350 1-3: the damping of eta and Fifsf with the breaking viscosity at the start of the step, as fnpf_theta on level 0
+// A 350 1-5: the damping of eta and Fifsf with the breaking viscosity at the start of the step, as fnpf_theta on level 0
 // (a source of the step, no solve after it), level by level: the cells around the patches of a level hold
 // the damped values of the coarser grid (level_damping), then all grids consistent and the derivatives of the patches
 bool fnpf_amr::theta_damping(lexer *p, ghostcell *pgc)
@@ -562,7 +565,7 @@ bool fnpf_amr::theta_damping(lexer *p, ghostcell *pgc)
     return true;
 }
 
-// A 350 1-3: the breaking detection and the filters (A 352) on the patches at the end of the step, as fnpf_theta on
+// A 350 1-5: the breaking detection and the filters (A 352) on the patches at the end of the step, as fnpf_theta on
 // level 0 (the cells around the patches then take the viscosity of their source grid); true if eta or Fifsf of a patch
 // changed: all grids consistent again, and fnpf_theta makes its consistency solve
 bool fnpf_amr::theta_breaking(lexer *p, ghostcell *pgc)
