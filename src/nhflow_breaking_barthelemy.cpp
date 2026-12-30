@@ -60,6 +60,10 @@ Architect: Hans Bihs
 // Kirby 2016 in brackets): RN 0.2 % (0), RS1 15.7 % (8.0 %, 14.0 %), RP1 27.3 % (26.2 %, 28.9 %), RP2 31.3 % (30.1 %,
 // 31.7 %). The semi-implicit step loses about as much without a breaking model (RS1 10.3 %, RP1 26.5 %, RP2 29.5 %):
 // its crests do not reach the onset on RS1 (B <= 0.48) and the viscosity changes RP1 and RP2 by 1-2 points.
+//
+// Mesh refinement (G 1): one tracking over level 0 and the patches (breaking_crest3d, bc3_grid), a crest on the finest grid
+// at its position; the seed and the deep-water breakers are painted on every grid in its own cells, and every grid makes
+// its viscosity from its own deta/dt (nhflow_amr::kennedy_patches).
 
 #include"nhflow_breaking.h"
 #include"breaking_crest3d.h"
@@ -68,8 +72,77 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include<sys/stat.h>
 
+// horizontal velocity at the surface: the top layer extrapolated linearly from the two top layers
+void nhflow_breaking::crest_velocity(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    const int kt = p->knoz-1;
+
+    auto idx = [&](int ii, int jj, int kk) { return (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin; };
+
+    SLICELOOP4
+    {
+        double u1 = d->U[idx(i,j,kt)];
+        double v1 = d->V[idx(i,j,kt)];
+
+        if(kt>0)
+        {
+            const double z1 = p->ZP[kt+marge], z0 = p->ZP[kt-1+marge];
+            const double f = (1.0-z1)/(z1-z0);
+
+            u1 += (u1 - d->U[idx(i,j,kt-1)])*f;
+            v1 += (v1 - d->V[idx(i,j,kt-1)])*f;
+        }
+
+        bt_us(i,j) = (p->wet[IJ]==1) ? u1 : 0.0;
+        bt_vs(i,j) = (p->wet[IJ]==1 && p->j_dir==1) ? v1 : 0.0;
+    }
+
+    pgc->gcsl_start4(p,bt_us,1);
+    pgc->gcsl_start4(p,bt_vs,1);
+}
+
+// the fields the tracking paints, set to 0
+void nhflow_breaking::crest_fields(lexer *p, bc3_grid &G)
+{
+    SLICELOOP4
+    {
+        bt_vbs(i,j) = 0.0;
+        brkkseed(i,j) = 0.0;
+        brkHseed(i,j) = 0.0;
+        brkseed(i,j) = 0;
+        bt_vbd(i,j) = 0.0;
+        bt_kwd(i,j) = 0.0;
+        bt_pa(i,j) = 0.0;
+    }
+
+    G.vb = &bt_vbs;
+    G.brk = brkseed.V;
+    G.kw = &brkkseed;
+    // A 577: the crest-to-trough height of the breaking crests for the breaker type (nhflow_breaking::kennedy_part)
+    G.Hout = &brkHseed;
+
+    if(p->A550==5)
+    {
+        G.pa = &bt_pa;
+        G.vbd = &bt_vbd;
+        G.kwd = &bt_kwd;
+    }
+}
+
+void nhflow_breaking::crest_paint(lexer *p, nhflow_breaking *b0, bc3_grid &G, double shift)
+{
+    crest_fields(p,G);
+
+    if(b0->bt!=nullptr)
+    b0->bt->paint(p,G,shift,true);
+}
+
 void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &eta_n)
 {
+    // mesh refinement: a patch is painted from the tracking of level 0 (crest_paint)
+    if(brk_defer)
+    return;
+
     // once per time step, at t^n; the RK stages keep vb
     if(p->count<=bt_count)
     return;
@@ -118,58 +191,40 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
 
     bt->Hmin = 2.0*p->A544;
 
-    // horizontal velocity at the surface: the top layer extrapolated linearly from the two top layers
-    const int kt = p->knoz-1;
-
-    auto idx = [&](int ii, int jj, int kk) { return (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin; };
-
-    SLICELOOP4
-    {
-        double u1 = d->U[idx(i,j,kt)];
-        double v1 = d->V[idx(i,j,kt)];
-
-        if(kt>0)
-        {
-            const double z1 = p->ZP[kt+marge], z0 = p->ZP[kt-1+marge];
-            const double f = (1.0-z1)/(z1-z0);
-
-            u1 += (u1 - d->U[idx(i,j,kt-1)])*f;
-            v1 += (v1 - d->V[idx(i,j,kt-1)])*f;
-        }
-
-        bt_us(i,j) = (p->wet[IJ]==1) ? u1 : 0.0;
-        bt_vs(i,j) = (p->wet[IJ]==1 && p->j_dir==1) ? v1 : 0.0;
-    }
-
-    pgc->gcsl_start4(p,bt_us,1);
-    pgc->gcsl_start4(p,bt_vs,1);
+    crest_velocity(p,d,pgc);
     
     // eta_n is copied from eta in the own cells only: without its ghost cells the crests next to a partition boundary
     // were not found (B and the seed depended on the number of ranks) and the curvature across a side wall was wrong
     pgc->gcsl_start4(p,eta_n,1);
 
-    bt->detect(p,pgc,eta_n,bt_us,bt_vs,d->WL,brkzone_built ? brkzone.V : nullptr,t);
+    // the grids of the tracking: level 0, with mesh refinement also the patches of this rank
+    bool multi = false, gall = false;
+    std::vector<bc3_grid> GL(1,breaking_crest3d::grid0(p));
+    std::vector<fdm_nhf*> fd(1,d);
+    std::vector<nhflow_breaking*> fb(1,this);
+
+    GL[0].eta = &eta_n;
+    GL[0].us = &bt_us;
+    GL[0].vs = &bt_vs;
+    GL[0].WL = &d->WL;
+    GL[0].zone = brkzone_built ? brkzone.V : nullptr;
+    crest_fields(p,GL[0]);
+
+    if(bt_amr!=nullptr)
+    multi = bt_amr->crest_patches(p,pgc,GL,fd,fb,gall);
+
+    bt_time = t;
+    bt->detect(p,pgc,GL,t,multi,gall);
 
     // the seed: front faces and bands of the breaking crest points, with their wavenumber
     // painted behind the crest: A 502 L_k, L_k = tanh(k h)/k (h in shallow water; A 502 h reached over the trough
     // behind the crest in deep water)
     auto sback = [&](const bc3_point &R) { return p->A502*((R.kw>0.0) ? tanh(R.kw*R.wl)/R.kw : R.wl); };
-    auto integrand = [&](const bc3_point &R, double x, double y) { return 1.0; };
+    const bc3_fn integrand = [&](const bc3_point &R, int ig, double x, double y) { return 1.0; };
     auto epsf = [&](const bc3_point &R) { return 1.0; };
 
-    SLICELOOP4
-    {
-        bt_vbs(i,j) = 0.0;
-        brkkseed(i,j) = 0.0;
-        brkHseed(i,j) = 0.0;
-        brkseed(i,j) = 0;
-    }
-
-    // A 577: the crest-to-trough height of the breaking crests for the breaker type (nhflow_breaking::kennedy_part)
-    bt->Hout = &brkHseed;
-    
     if(p->A550!=5)
-    bt->rays(p,pgc,eta_n,d->WL,t,sback,integrand,epsf,bt_vbs,brkseed.V,&brkkseed);
+    bt->rays(p,pgc,GL,t,sback,integrand,epsf,nullptr,multi);
     
     // A 550 5: the deep-water breakers (mech 1) get the viscosity nu = eps / (dissipation per unit viscosity) in bt_vbd,
     // with the depth profile of nhflow_vbz (wavenumber k of the crest); the bores (mech 0) seed the Kennedy viscosity as
@@ -187,8 +242,11 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
         const double fn = (si && p->geo_curv==1) ? 1.0 : 2.0;
         const double fz = si ? 1.0 : 2.0;
         
-        auto integrand5 = [&](const bc3_point &R, double x, double y) -> double
+        const bc3_fn integrand5 = [&](const bc3_point &R, int ig, double x, double y) -> double
         {
+            lexer *p = GL[ig].p;
+            fdm_nhf *d = fd[ig];
+            auto idx = [&](int ii, int jj, int kk) { return (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin; };
             int ii = bt->cell_i(p,x), jj = bt->cell_j(p,y);
             
             // the nearest cell centre
@@ -246,7 +304,7 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
         };
         
         // not used (fvisc 1): breaking_crest3d decides the mechanism with a pressure integrand
-        const std::function<double(const bc3_point&, double, double)> integrand_pa = [&](const bc3_point &R, double x, double y) { return 0.0; };
+        const bc3_fn integrand_pa = [&](const bc3_point &R, int ig, double x, double y) { return 0.0; };
         
         // strength per unit crest length and density: a deep-water breaker b c_b^5/g (D18) over A 408 T_b, at most
         // A 409 of its energy g H_b^2 L_b/8; a bore (only its painted interval, the seed, is used) as FNPF
@@ -263,14 +321,7 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
             return 1.0;
         };
         
-        SLICELOOP4
-        {
-            bt_vbd(i,j) = 0.0;
-            bt_kwd(i,j) = 0.0;
-            bt_pa(i,j) = 0.0;
-        }
-        
-        bt->rays(p,pgc,eta_n,d->WL,t,sback,integrand5,epsf5,bt_vbs,brkseed.V,&brkkseed,&integrand_pa,&bt_pa,&bt_vbd,&bt_kwd);
+        bt->rays(p,pgc,GL,t,sback,integrand5,epsf5,&integrand_pa,multi);
         
         pgc->gcsl_start4(p,bt_vbd,1);
         pgc->gcsl_start4(p,bt_kwd,1);
