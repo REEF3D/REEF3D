@@ -2395,9 +2395,10 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
         {
             const double s = double(apn);
             cout<<"N 60 time after the projection: per step relaxation on the device "<<apt[0]/s<<" + read of the velocities "<<apt[1]/s
-                <<" + relaxation of the velocities "<<apt[2]/s<<" + relaxation of the pressure "<<apt[3]/s<<" + ghost cells "<<apt[4]/s<<" s"<<endl;
+                <<" + relaxation of the velocities "<<apt[2]/s<<" + relaxation of the pressure "<<apt[3]/s<<" + ghost cells "<<apt[4]/s
+                <<" + velocity into the air "<<apt[5]/s<<" s"<<endl;
 
-            for(int q=0; q<5; ++q)
+            for(int q=0; q<6; ++q)
             apt[q] = 0.0;
             apn = 0;
         }
@@ -2414,6 +2415,9 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
     // the single-phase level set (F 41 1): the faces in the air from the water
     if(psingle!=nullptr)
     psingle->air_velocity(p,a,pgc,u,v,w);
+
+    // (in the line above from the next step on)
+    lap(5);
 }
 
 // ---------------------------------------------------------------------------------------------
