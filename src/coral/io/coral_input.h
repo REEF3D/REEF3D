@@ -710,7 +710,7 @@ Architect: Hans Bihs
 //        The mesh file has the keywords of fem.dat that describe a solid: material, lattice <hx> <hy> <hz> [<x0> <y0> <z0>] (two
 //        elements or more through a curved wall), box, remove, stl,
 //        remove_stl, snap; in the coordinates of this input, STL files from the folder of the case. A file <mesh.msh> is a
-//        Gmsh mesh (text, format 2.2 or 4.1; tetrahedra of second order, gmsh -3 -order 2, or 8-node hexahedra), all of it of
+//        Gmsh mesh (text, format 2.2, 4.1 or 4.2; tetrahedra of second order, gmsh -3 -order 2, or 8-node hexahedra), all of it of
 //        the 'material' of this line (steel S355, concrete C30, ..., or its numbers), coordinates times scale (0.001: mm):
 //        the one for peak stresses at holes, fillets and welds, where hexahedra from STL are rough. Every interface: the
 //        nodes in its box (* : open) are rigidly tied to the body, two different interfaces share no node. n modes (10) with
@@ -721,6 +721,16 @@ Architect: Hans Bihs
 //        stress), <name>_<body>_Fx .. _Mz (on the interfaces, global axes), <name>_<point>_svm _sxx _syy _szz _sxy _syz _szx
 //        (surface node next to the point, axes that turn with the part); surface with displacement and stress in the VTP
 //        output)
+//   solid_water <name> solid <solid> [Ca <Ca>] [Cd <Cd>] [D <D>] [axis x|y|z] [strips <n>] [flooded] [no_waves] [no_stretching]
+//        [dry <x0> <x1> <y0> <y1> <z0> <z1>] ...
+//        (the water's pressure on the surface of an elastic solid, coral/solid/coral_solid_water.h: hydrostatic and of the undisturbed
+//        waves up to their elevation (Wheeler's stretching; no_stretching: the values of z = 0 above it, as morison .. member); for a round column of diameter D along the axis (z) in waves that are long against it the
+//        added mass Ca and the drag Cd as a pressure around it, together Morison's force with an inertia coefficient 1 + Ca.
+//        With the loads of the whole floater from a database (hydro) these would count twice. The faces at the interfaces are dry,
+//        so are cavities (the inside of a tube between two interfaces) unless flooded, and faces in the 'dry' boxes (* : open).
+//        strips (12): along the axis, of the local deformation under the pressure, for the stresses; the pressure in between is
+//        fitted, so take more for a column with much detail or short waves. Channels <name>_Fx .. _Mz (global, moments about
+//        the centre of the body at the first interface), <name>_area (wet))
 //   soil <name> mudline <z>
 //   soil_layer <soil> sand top <d> bottom <d> phi <deg> k <N/m3> [gamma <N/m3>] [delta <deg>] [K <K>] [Nq <Nq>] [cyclic]
 //   soil_layer <soil> clay top <d> bottom <d> su <Pa> [su_bottom <Pa>] [gamma <N/m3>] [eps50 <e>] [J <J>]

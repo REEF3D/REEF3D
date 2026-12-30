@@ -41,6 +41,7 @@ Architect: Hans Bihs
 #include"coral/solid/coral_fem_solid.h"
 #include"coral/solid/coral_solid_mesh.h"
 #include"coral/solid/coral_solid_part.h"
+#include"coral/solid/coral_solid_water.h"
 #include"coral/structure/coral_modal.h"
 #include"coral/soil/coral_soil.h"
 #include"coral/hydro/coral_hydro_db.h"
@@ -204,7 +205,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::vector<item> items;
     // items whose second word is a name (of a body, joint, load, ...): keys are searched after it
     static const std::set<std::string> named = {"body", "joint", "pto", "drive", "jforce", "flywheel", "spring", "contact", "winch", "lifted", "transfer", "linear6", "force", "drag", "skirt_loss", "roll_damping", "fk", "modal",
-        "mooring", "morison", "section", "member", "superelement", "solid", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
+        "mooring", "morison", "section", "member", "superelement", "solid", "solid_water", "pile", "point_mass", "fluid_body", "fluid_member", "hydro",
         "point", "line_type", "line_contact", "wind_probe", "rotor", "controller", "strip_member", "beam_sensor", "member_sensor", "slam", "resistance", "seakeeping", "hull_slam", "hull_strips",
         "shell", "fluid_sheet", "hawser", "fender", "passing_ship", "hull_flow", "wind_drag", "sheet_wind", "modal_damping"};
     for(const auto &l : lines)
@@ -584,6 +585,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     // members (nodes are bodies: before the joints and loads), superelements, point masses, soil
     std::map<std::string, std::vector<int>> stations;     // frame member -> node bodies
     std::map<std::string, member_spec> frame_specs;
+    std::map<std::string, solid_part*> solids;
     std::map<std::string, superelement*> super_of;        // superelement member -> its superelement
     {
         auto parse_member = [&](const item &it)
@@ -732,6 +734,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     for(int k=0; k<std::min(3, sp->nmode()); ++k) (*m.msg) << (k ? ", " : "; interfaces held ") << sp->frequencies()(k);
                     (*m.msg) << (sp->nmode() ? " Hz" : "") << std::endl;
                 }
+                solids[it.word(1)] = sp.get();
                 m.add_load(std::move(sp));
             }
             catch(const std::exception &e)
@@ -3626,6 +3629,49 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 pf->body_frame = fr=="body";
             }
             m.add_load(std::move(pf));
+        }
+        else if(k=="solid_water")
+        {
+            // the water's pressure on the surface of an elastic solid (coral_solid_water.h)
+            if(!it.has("solid")) it.fail("'solid <name>' is required");
+            const auto sp = solids.find(it.word(it.find("solid") + 1));
+            if(sp==solids.end()) it.fail("unknown solid '" + it.word(it.find("solid") + 1) + "'");
+            solid_water_settings st;
+            st.rho = rho;
+            st.g = std::fabs(m.gravity(2)) > 0.0 ? std::fabs(m.gravity(2)) : 9.81;
+            st.depth = waves ? waves->depth() : -1.0;
+            st.sampled = fluid_kin != nullptr;
+            st.flooded = it.has("flooded");
+            st.wheeler = !it.has("no_stretching");
+            if(it.has("axis"))
+            {
+                const std::string a = it.word(it.find("axis") + 1);
+                if(a!="x" && a!="y" && a!="z") it.fail("axis: x, y or z");
+                st.axis = a[0] - 'x';
+            }
+            st.strips = (int)it.get("strips", 12);
+            st.Ca = it.get("Ca", 0.0);
+            st.Cd = it.get("Cd", 0.0);
+            st.D = it.get("D", 0.0);
+            if(st.strips < 0 || st.strips > 200) it.fail("strips: 0 to 200");
+            if((st.Ca != 0.0 || st.Cd != 0.0) && !(st.D > 0.0)) it.fail("Ca and Cd need the diameter D of the column");
+            for(int i=it.find("dry"); i>=0; i=it.find("dry", i+1))
+            {
+                std::array<Vec3,2> b{Vec3::Constant(-1.0e300), Vec3::Constant(1.0e300)};
+                for(int q=0; q<3; ++q)
+                {
+                    if(it.word(i+1+2*q) != "*") b[0](q) = it.num(i+1+2*q);
+                    if(it.word(i+2+2*q) != "*") b[1](q) = it.num(i+2+2*q);
+                }
+                st.dry.push_back(b);
+            }
+            try
+            {
+                auto sw = std::make_unique<solid_water>(it.word(1), *sp->second, it.has("no_waves") ? nullptr : kin, st);
+                if(m.msg) (*m.msg) << "solid_water " << it.word(1) << ": " << sw->wettable_area() << " m2 of the surface can get wet" << std::endl;
+                m.add_load(std::move(sw));
+            }
+            catch(const std::exception &e) {it.fail(e.what());}
         }
         else if(k=="morison" && it.has("member"))
         {

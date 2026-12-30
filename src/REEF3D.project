@@ -1117,6 +1117,7 @@
           <File Name="coral/solid/coral_fem_solid.h"/>
           <File Name="coral/solid/coral_solid_mesh.h"/>
           <File Name="coral/solid/coral_solid_part.h"/>
+          <File Name="coral/solid/coral_solid_water.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Ice">
           <File Name="coral/ice/README.md"/>
@@ -3064,6 +3065,7 @@
           <File Name="coral/solid/coral_fem_solid_tools.cpp"/>
           <File Name="coral/solid/coral_solid_mesh.cpp"/>
           <File Name="coral/solid/coral_solid_part.cpp"/>
+          <File Name="coral/solid/coral_solid_water.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Ice"/>
         <VirtualDirectory Name="IO">

@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL: the mesh of an elastic solid (coral_solid_part.h): from the solid solver (hexahedra from boxes and STL
-// surfaces, coral_fem_solid.h) or from a Gmsh file (.msh, ASCII, format 2.2 or 4.1): tetrahedra of second order (10 nodes,
+// surfaces, coral_fem_solid.h) or from a Gmsh file (.msh, ASCII, format 2.2, 4.1 or 4.2): tetrahedra of second order (10 nodes,
 // gmsh -3 -order 2) and hexahedra (8 nodes). Curved surfaces with holes, fillets and welds need the Gmsh mesh: the
 // hexahedra of the solid solver keep small steps there, which is enough for the stiffness but not for peak stresses.
 
@@ -53,6 +53,7 @@ namespace coral
         std::vector<element> elements;
         std::vector<material> materials;
         std::vector<std::array<int,4>> faces;   // surface, normal outwards; [3] = -1: a triangle
+        std::vector<std::array<int,3>> middles;  // nodes in the middle of an edge of the surface, and the ends of the edge
         double h = 0.0;                         // size of the smallest element (its shortest edge)
 
         static solid_mesh from(const fem_solid&);

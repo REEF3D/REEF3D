@@ -463,6 +463,13 @@ static void test_gmsh()
         catch(const std::exception &e) {return std::string(e.what()).find(what) != std::string::npos;}
         return false;
     };
+    {
+        // Gmsh 5 writes 4.2: the nodes and elements as in 4.1
+        std::string t = gmsh_bar(4, 1, 1, true, true);
+        t.replace(t.find("4.1"), 3, "4.2");
+        std::istringstream is(t);
+        check(solid_mesh::read_gmsh(is, {"steel", rho, E, 0.0, 0.0}).elements.size()==24, "format 4.2");
+    }
     check(fails("$MeshFormat\n4.1 1 8\n", "binary"), "a binary file");
     check(fails("$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 0 1 0\n4 0 0 1\n$EndNodes\n$Elements\n1\n1 4 0 1 2 3 4\n$EndElements\n", "first order"),
           "tetrahedra of first order");

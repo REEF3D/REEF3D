@@ -51,6 +51,8 @@ Architect: Hans Bihs
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
 #include<array>
+#include<functional>
+#include<memory>
 #include<string>
 #include<vector>
 
@@ -71,6 +73,8 @@ namespace coral
         // mesh: at its place in the model's reference configuration
         solid_part(model&, const std::string &name, const solid_mesh &mesh, const std::vector<solid_interface> &interfaces,
                    int nmode, double zeta, double beta, const Vec3 &g);
+        ~solid_part() override;
+        void initialize(const model&, double t0) override;
         void stress_point(const std::string &name, const Vec3 &p);          // the surface node next to p (global, reference)
 
         std::string name() const override {return name_;}
@@ -107,6 +111,19 @@ namespace coral
         int surface_node(const Vec3 &p) const;                              // next to p in the reference configuration
         const Vec3 &surface_reference(int k) const {return X_[snode_[k]];}
         double max_von_mises(const model&, int *node=nullptr) const;
+
+        // loads on the surface (solid_water): the nodes at the present state (global), from the motion of the interfaces and the
+        // modes; forces on them (global) as generalized forces
+        void surface_motion(const model&, std::vector<Vec3> &x, std::vector<Vec3> *v=nullptr, std::vector<Vec3> *a=nullptr) const;
+        void add_surface_forces(const model&, const std::vector<Vec3> &F, VecX &f) const;
+        Mat3 frame(const model&) const;                                     // rotation of the part since the reference
+        Vec3 frame_origin(const model&) const;                              // centre of the body of the first interface (or of the ground's)
+        // surface nodes in the middle of an edge, and the ends of the edge (second-order elements)
+        const std::vector<std::array<int,3>> &surface_middles() const {return middles_;}
+        bool interface_face(int f) const;                                   // face f is where another part is joined
+        // the local deformation and the stresses under such loads, which the few modes do not have: static shapes for load cases
+        // F (3 per surface node, one per column, reference axes); the load gives their amplitudes. Before the run
+        void load_shapes(const MatX &F, std::function<VecX()> amplitudes);
         static double von_mises(const Eigen::Matrix<double,6,1>&);
 
     private:
@@ -128,11 +145,16 @@ namespace coral
         std::vector<Vec3> X_;
         MatX KR_, Mr_, Gr_[3], Fg_;                      // stiffness; mass, S^T M (e_k x) S; S^T M (1, 1, 1)
         VecX om2_, cm_, fmode_;
-        // surface: nodes, faces; displacement and stress per unit of (d, q, static correction)
+        // surface: nodes, faces; displacement and stress per unit of (d, q, static correction, load_shapes)
         std::vector<int> snode_;
         std::vector<std::array<int,4>> faces_;
         std::vector<char> inner_;                        // not at an interface
+        std::vector<std::array<int,3>> middles_;
+        std::vector<int> stie_;                          // interface of a surface node, -1: none
         MatX Us_, Ss_;
+        std::function<VecX()> shapes_;
+        struct setup;
+        std::unique_ptr<setup> set_;
         struct spoint {std::string name; int k;};
         std::vector<spoint> points_;
         std::vector<std::string> ibname_;
