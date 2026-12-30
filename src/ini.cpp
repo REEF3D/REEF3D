@@ -1599,7 +1599,7 @@ void control::ini_default()
 	T37=0.07;		    // double free-surface length scale y' for T36 / NHFLOW A567
     T38=1.6;            // double epsi fsf turbulence damping
     T39=0;              // blend fsf eddyv with sgs-eddyv
-    T41=0;              // int RANS stabilization
+    T41=-1;             // int CFD k-omega, k-epsilon (T 10 1, 2, 21, 22): 1 stabilization of Larsen & Fuhrman (2018) for waves, the eddy viscosity does not grow in the flow under waves that do not break; 0 off; not given (-1): 1 with waves (B 90 > 0), 0 without (driver_logic_cfd.cpp)
     T42=0.05;           // double lambda2 factor (Larsen & Fuhrman stabilization)
     T44=1.0;            // double komega_func wall BC velocity factor for DF
     T45=0;              // int buoyancy term

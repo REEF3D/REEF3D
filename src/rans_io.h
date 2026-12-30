@@ -51,6 +51,7 @@ public:
     double kinval(int,int,int) override final;
     double epsval(int,int,int) override final;
 	void gcupdate(lexer*, fdm*, ghostcell*) override final;
+    void eddyv0_restore(lexer*, fdm*, ghostcell*);
 	double ccipol_kinval(lexer*,ghostcell*,double,double,double) override final;
 	double ccipol_epsval(lexer*,ghostcell*,double,double,double) override final;
     double ccipol_a_kinval(lexer*,ghostcell*,double,double,double) override final;

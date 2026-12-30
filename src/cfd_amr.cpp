@@ -1606,7 +1606,7 @@ void cfd_amr::turb_step(int l)
 field& cfd_amr::kfield(int g, int m)
 {
     rans_io *r = dynamic_cast<rans_io*>(g<0 ? pturb0 : CP(g)->pturb);
-    return (m==0) ? r->kin : r->eps;
+    return (m==0) ? r->kin : (m==1 ? r->eps : r->eddyv0);
 }
 
 // the fields of patch id before its data: initialize, ioflow, the porous structures; no solids or

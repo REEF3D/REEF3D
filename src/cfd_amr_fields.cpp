@@ -94,6 +94,9 @@ void cfd_amr::register_fields()
     {
         add("kin",CELL,1,AF_STATE|AF_TIME|T,0,0,[](fdm*, turbulence *t) -> field& { return dynamic_cast<rans_io*>(t)->kin; });
         add("eps",CELL,1,AF_STATE|AF_TIME|T,0,0,[](fdm*, turbulence *t) -> field& { return dynamic_cast<rans_io*>(t)->eps; });
+        // k-omega with T 41 1: the unbounded eddy viscosity, which diffuses k and omega, is not eddyv
+        if(p0->T41>0 && (p0->T10==2 || p0->T10==22))
+        add("eddyv0",CELL,1,AF_STATE|AF_TIME|T|TB,4,24,[](fdm*, turbulence *t) -> field& { return dynamic_cast<rans_io*>(t)->eddyv0; });
         add("walld",CELL,0,AF_STATE,0,0,[](fdm *a, turbulence*) -> field& { return a->walld; });
     }
 

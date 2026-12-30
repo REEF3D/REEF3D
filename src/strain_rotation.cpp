@@ -65,6 +65,25 @@ double strain::Qij2(lexer *p, fdm *a)
 	return r;
 }
 
+// T 41 1: stabilization of the two-equation models under waves (Larsen & Fuhrman 2018, J. Fluid Mech. 853). In the nearly
+// irrotational flow under waves that do not break the models are unstable: k and the eddy viscosity grow without bound,
+// as the production follows the strain and there is no rotation. The eddy viscosity gets the upper bound
+//   k-omega:    nu_t <= k/omega      cmu alpha/(lambda2 beta) Omega^2/S^2
+//   k-epsilon:  nu_t <= cmu k^2/eps  c1/(lambda2 c2)          Omega^2/S^2
+// with S^2 = 2 Sij Sij, Omega^2 = 2 Omegaij Omegaij and lambda2 = T 42: k decays where Omega^2/S^2 < lambda2. In a shear flow
+// Omega^2 = S^2 and the bound is 13 (k-omega) and 15 times the value of the model: no effect. The production of omega
+// and epsilon keeps the unbounded value (epssource), which makes k decay.
+// Returns the factor of k/omega, cmu k^2/eps; coeff: cmu alpha/beta, c1/c2. Water at rest: no bound.
+double strain::stab_ratio(lexer *p, fdm *a, double coeff)
+{
+    const double S2 = Sij2(p,a);
+
+    if(S2<=1.0e-20)
+    return 1.0e20;
+
+    return coeff*Qij2(p,a)/(p->T42*S2);
+}
+
 double strain::rotationterm(lexer *p, field &u, field &v, field &w)
 {    
     skewSymmetricStrainRateTensor(p,u,v,w);

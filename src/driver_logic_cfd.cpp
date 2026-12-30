@@ -97,6 +97,22 @@ void driver::logic_cfd()
     removed_option(p,pgc,(p->T10==31 || p->T10==33) && p->T21!=0 && p->T21!=1 && p->T21!=2,"T 21: unknown LES filter; use 0, 1 or 2.");
     removed_option(p,pgc,p->T46_I>0.0 && p->T46_L<=0.0,"T 46 I L: give the turbulence length scale L > 0.");
 
+    // T 41: stabilization of k-epsilon and k-omega for waves (strain::stab_ratio), the default with waves
+    {
+        const bool rans = (p->T10==1 || p->T10==21 || p->T10==2 || p->T10==22);
+
+        removed_option(p,pgc,rans && (p->T41<-1 || p->T41>1),"T 41: 1 the stabilization of k-epsilon and k-omega for waves, 0 off.");
+        removed_option(p,pgc,rans && p->T41!=0 && p->T42<=0.0,"T 42: lambda2 of the stabilization T 41 1 has to be above 0 (0.05); T 41 0 switches it off.");
+
+        const bool given = (p->T41!=-1);
+
+        if(!given || !rans)
+        p->T41 = (rans && p->B90>0) ? 1 : 0;
+
+        if(p->mpirank==0 && p->T41==1)
+        cout<<"turbulence: stabilization for waves (Larsen & Fuhrman 2018), T 41 1"<<(given ? "" : ", the default with waves; T 41 0 switches it off")<<endl;
+    }
+
 
 // time stepping
     if(p->N48==0)
