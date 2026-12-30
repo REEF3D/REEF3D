@@ -1,0 +1,31 @@
+{
+ "base": "cfd_2d_two_boxes_amr_sub_ckpt",
+ "np": 1,
+ "steps": 150,
+ "same_as": "cfd_2d_two_boxes_amr_sub_ckpt",
+ "chain": [
+  {
+   "case": "cfd_2d_two_boxes_amr_sub_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "80"
+ },
+ "description": "the restart of cfd_2d_two_boxes_amr_sub_ckpt from step 80: bitwise the uninterrupted run (regression.py ranks).",
+ "tags": [
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "amr",
+  "subcycling",
+  "checkpoint"
+ ],
+ "covers": [
+  "several bodies with subcycling after a restart"
+ ]
+}

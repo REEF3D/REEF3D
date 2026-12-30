@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 100,
+ "description": "two floating boxes side by side (X 20 2, two X 110), 4 cm apart, the first released 3 cm above its equilibrium: one shape for each body. Before patch CFD AMR speed/0222 both bodies were made of both boxes, in the same place (validation CFD AMR speed/53).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "onestep"
+ ],
+ "covers": [
+  "sixdof_geometry::primitives with X 20 > 1"
+ ]
+}
