@@ -45,6 +45,7 @@ public:
     virtual void assemble(lexer*, fdm2D*, ghostcell*, slice &UH, slice &VH, slice &WL, slice &Un, slice &Vn, double alpha)=0;
     virtual void correct(lexer*, fdm2D*, slice &UH, slice &VH, slice &WH, slice &WL, double alpha)=0;
     int is_active(lexer*, fdm2D*, int, int);
+    int is_nhcell(lexer*, fdm2D*, int, int);
     virtual int gcval() const=0;
     // coefficients of the bed pressure in the u, v correction and of the w correction (G 7 1:
     // the synchronisation projection of sflow_amr)
@@ -53,6 +54,8 @@ public:
 protected:
     // shared by sflow_pjm_lin and sflow_pjm_quad (sflow_pressure_nh.cpp)
     int active(lexer*, fdm2D*);                     // cell (i,j) solves for the pressure: wet, deep, not breaking
+    int nhcell(lexer*, fdm2D*);                     // the same without the breaking flag: a breaking cell has no pressure of its
+                                                    // own, but takes the gradient of the pressure of its neighbours
     void poisson(lexer*, fdm2D*, slice&, double);   // pressure matrix; cbed: bed coefficient (lin cb, quad cw)
 
     // A 221 2 (sflow_drywall.h): the value of the neighbour of cell (i,j) in x (a = -1, 1) or y, mirrored across a wall
