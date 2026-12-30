@@ -180,7 +180,7 @@ private:
     double ipol_water(lexer*, field&, int, double, double, double) const;
     bool drop_at_solid(lexer*, fdm*, const pic_data&, const places&, double&, double*);   // F 81 1: a drop at a solid, more than a cell away from the water
     void drop_stop(lexer*, fdm*, pic_data&);
-    bool solid_distance(lexer*, fdm*, double, double, double, double&, double*);
+    bool solid_distance(lexer*, fdm*, double, double, double, double&, double*, bool edges=false);
 
     // the FLIP / PIC update of the particle velocities (pic_f_flip.cpp; F 81 1, 2)
     void g2p(lexer*, fdm*);

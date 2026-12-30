@@ -289,8 +289,12 @@ double pic_f::ipol_water(lexer *p, field &f, int c, double xp, double yp, double
 }
 
 // the distance to the nearest solid surface (a->solid, a->topo) and its normal out of the solid;
-// false without a solid within a cell
-bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, double &f, double *n)
+// false without a solid within a cell.
+// edges: the normal of the wall up to its edge. The difference across half a cell to both sides rounds the edge of a
+// solid: half a cell in front of the lip of a gate the normal was turned by 22 degrees. Where the differences to the two sides
+// are not the same (by more than 0.15), the smaller one, that of the side on which the wall goes on (0 if they
+// have different signs)
+bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, double &f, double *n, bool edges)
 {
     auto level = [&](double x, double y, double z)
     {
@@ -314,6 +318,18 @@ bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, do
     n[0] = (level(xp+d,yp,zp) - level(xp-d,yp,zp))/(2.0*d);
     n[1] = p->j_dir==1 ? (level(xp,yp+d,zp) - level(xp,yp-d,zp))/(2.0*d) : 0.0;
     n[2] = (level(xp,yp,zp+d) - level(xp,yp,zp-d))/(2.0*d);
+
+    if(edges)
+    for(int c=0; c<3; ++c)
+    if(c!=1 || p->j_dir==1)
+    {
+        const double dx = c==0 ? d : 0.0, dy = c==1 ? d : 0.0, dz = c==2 ? d : 0.0;
+        const double hi = (level(xp+dx,yp+dy,zp+dz) - f)/d, lo = (f - level(xp-dx,yp-dy,zp-dz))/d;
+
+        if(std::fabs(hi-lo)>0.15)
+        n[c] = hi*lo<=0.0 ? 0.0 : (std::fabs(hi)<std::fabs(lo) ? hi : lo);
+    }
+
     const double g = std::sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]);
 
     if(g<1.0e-12)

@@ -786,7 +786,7 @@ void pic_f::wall_release(lexer *p, fdm *a, ghostcell *pgc)
             const int gf = s%2==0 ? gn : g;
             ap[s] = s<2 ? a->apx.V[gf] : (s<4 ? a->apy.V[gf] : a->apz.V[gf]);
 
-            cut = cut || ap[s]<1.0;
+            cut = cut || ap[s]<1.0-1.0e-6;      // (the edge of a solid on a grid node: 1 - 1e-8)
             air = air || (ap[s]>0.0 && a->phi.V[gn]<0.0);
         }
 
