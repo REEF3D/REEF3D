@@ -279,6 +279,8 @@ private:
     bool sources_device(lexer*, fdm*, int, idiff2_FS_device*);
     void rhs(lexer*, fdm*, int);
     void convection_start(lexer*, fdm*, int, field&, field&, field&, field&);
+    void convection_div(lexer*, fdm*, int, field&, field&, field&, field&);
+    bool convection_div_on(lexer*);
     void diffusion_start(lexer*, fdm*, ghostcell*, int, field&, field&, field&, field&, double);
     void projection(lexer*, fdm*, ghostcell*, field&, field&, field&, double);
 
