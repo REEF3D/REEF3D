@@ -1,0 +1,31 @@
+{
+ "base": "fnpf_2d_amr_break_a350_5_ckpt",
+ "same_as": "fnpf_2d_amr_break_a350_5_ckpt",
+ "chain": [
+  {
+   "case": "fnpf_2d_amr_break_a350_5_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_FNPF_AMR",
+    "REEF3D_FNPF_WSF",
+    "REEF3D_FNPF_Breaking_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "300"
+ },
+ "description": "the restart of fnpf_2d_amr_break_a350_5_ckpt from step 300: the crest tracking, the breakers under way, the absorbing pressure and the time level before of the theta-Robin step (level 0 and the patches) from the checkpoint; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "amr",
+  "waves",
+  "breaking",
+  "checkpoint"
+ ],
+ "covers": [
+  "the bitwise restart of A 350 5 and of A 310 5 with mesh refinement"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_3d_amr_breaking_crest_sub",
+ "np": 2,
+ "description": "nhflow_3d_amr_breaking_crest_sub on 2 ranks: the rank boundary cuts the patch, the gauges are those of 1 rank (the implicit diffusion of the patches of a level in one solve).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "amr",
+  "subcycling",
+  "mpi",
+  "breaking"
+ ],
+ "covers": [
+  "nhflow_amr::diff_level"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_amr_breaking_crest_adapt_place_mpi2",
+ "np": 2,
+ "ctrl_add": [
+  "P 59 1",
+  "P 48 40",
+  "P 49 0"
+ ],
+ "description": "nhflow_3d_amr_breaking_crest_adapt_place_mpi2 with a checkpoint at step 40: the uninterrupted run of nhflow_3d_amr_breaking_crest_restart_mpi2.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "amr",
+  "adaptive",
+  "mpi",
+  "breaking",
+  "checkpoint"
+ ],
+ "covers": [
+  "nhflow_breaking::ckpt_state, ckpt_fields on level 0 and the patches"
+ ],
+ "architect": "Hans Bihs"
+}

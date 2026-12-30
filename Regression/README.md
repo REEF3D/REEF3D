@@ -698,9 +698,12 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `fnpf_2d_amr_break_barthelemy_theta_robin` | 1 | as `fnpf_2d_amr_break_barthelemy` with θ-Robin and N 48 1, generation by a 4 m relaxation zone (B 98 2) (needs 0029–0030) |
 | `fnpf_2d_amr_break_barthelemy_theta_robin_mpi2` | 2 | as `fnpf_2d_amr_break_barthelemy_theta_robin` on 2 ranks, the box cut at the partition edge (needs 0029–0030) |
 | `fnpf_2d_amr_break_a350_5_deep` | 1 | `fnpf_2d_break_a350_5_deep` (A 350 5, θ-Robin) with a box at dx/2 from 1000 to 1900 m: the deep-water breakers with mesh refinement, the viscosity and the absorbing surface pressure on the patch |
+| `fnpf_2d_amr_break_a350_5_ckpt` | 1 | as `fnpf_2d_amr_break_a350_5_deep` with a checkpoint at step 300, while a crest breaks |
+| `fnpf_2d_amr_break_a350_5_restart` | 1 | the restart from it (I 45 300): crest tracking, breakers and the time level before of A 310 5; bitwise the uninterrupted run |
 | `fnpf_2d_amr_break_a350_5_sub` | 1 | `fnpf_2d_amr_break_barthelemy` with A 350 5 and subcycling (G 7 1): the patch painted at each of its steps, the fronts moved on by C dt |
 | `fnpf_3d_amr_break_crest_adapt` | 1 | `fnpf_3d_break_crest` with A 350 5, a box from 11 to 13 m and patches that follow the breaking cells (G 23): the crests cross the edges of the patches and go on breaking in new ones |
 | `fnpf_3d_amr_break_crest_adapt_place_mpi2` | 2 | as `fnpf_3d_amr_break_crest_adapt` on 2 ranks with placed patches (G 40 1) |
+| `fnpf_3d_shortcrested_a350_5` | 1 | A 350 5 in a steep short-crested sea (θ-Robin, 120 x 60 x 8): a breaking crest point has one heir per step |
 | `fnpf_2d_regular_n16_3` | 1 | `fnpf_2d_regular` with the REEFMG V-cycle on the reference device (N 16 3): one rank, the whole V-cycle queued on the device; `same_as` the CPU run within 1e-5 (needs patches REEFMG/0002-0003) |
 | `fnpf_2d_regular_n16_4` | 1 | `fnpf_2d_regular` with the Krylov solve on the reference device (N 16 4): GCR in double around a single-precision BiCGStab on the device; `same_as` the CPU run within 1e-5 (patch REEFMG/0011) |
 | `fnpf_2d_regular_mpi2_m40` | 2 | `fnpf_2d_regular_mpi2` decomposed by REEF3D from the global grid (DIVEMesh M 50 1, M 40 1); `ranks`: bitwise `fnpf_2d_regular_mpi2`; the base of the capacity cases |
@@ -1218,7 +1221,10 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `nhflow_3d_amr_breaking_sub` | 1 | G 7 1 with RK2, breaking (A 550 1, per-grid diffusion) and wetting and drying in the patches (G 30 1) |
 | `nhflow_3d_amr_breaking_crest` | 1 | `nhflow_3d_dam_breaking_crest` with A 550 5 and a refined box: one crest tracking over all grids, the breaking events of the bores run on into the patch |
 | `nhflow_3d_amr_breaking_crest_sub` | 1 | as `nhflow_3d_amr_breaking_crest` with subcycling (G 7 1) |
+| `nhflow_3d_amr_breaking_crest_sub_mpi2` | 2 | the same on 2 ranks: the gauges of 1 rank |
 | `nhflow_3d_amr_breaking_crest_adapt_place_mpi2` | 2 | as `nhflow_3d_amr_breaking_crest`, the patches follow the breaking cells (G 23) and the fronts (G 20), placed on 2 ranks (G 40 1) |
+| `nhflow_3d_amr_breaking_crest_ckpt_mpi2` | 2 | the same with a checkpoint at step 40 |
+| `nhflow_3d_amr_breaking_crest_restart_mpi2` | 2 | the restart from it (I 45 40), bitwise the uninterrupted run |
 | `nhflow_3d_amr_breaking_kennedy` | 1 | as `nhflow_3d_amr_breaking_crest` with A 550 3 (no crest tracking) |
 | `nhflow_3d_amr_heave_sub` (+ `heave_place_sub`) | 2 | heave decay with subcycling (G 7 1): the finest level advances the body with its stages and loads, level 0 a predicted copy, the synchronisation leaves the forcing band alone; `heave_place_sub` with placed patches (G 40 1) |
 | `nhflow_3d_amr_tow_zone_sub` | 1 | towed box (X 10 2) with G 7 1: prescribed motion on every level at its own step, the moving zone regridded every level-0 step |

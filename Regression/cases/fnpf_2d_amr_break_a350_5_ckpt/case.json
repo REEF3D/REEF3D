@@ -1,0 +1,23 @@
+{
+ "base": "fnpf_2d_amr_break_a350_5_deep",
+ "steps": 320,
+ "ctrl_add": [
+  "P 59 1",
+  "P 48 300",
+  "P 49 0"
+ ],
+ "description": "fnpf_2d_amr_break_a350_5_deep with a checkpoint at step 300, while a crest breaks: the uninterrupted run of fnpf_2d_amr_break_a350_5_restart.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "amr",
+  "waves",
+  "breaking",
+  "checkpoint"
+ ],
+ "covers": [
+  "fnpf_breaking::ckpt_state, ckpt_fields",
+  "fnpf_theta::ckpt_fields, fnpf_amr::theta_ckpt_fields"
+ ],
+ "architect": "Hans Bihs"
+}
