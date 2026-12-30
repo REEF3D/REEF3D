@@ -964,7 +964,7 @@ void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflo
         }
 
         if(estimate && (ho || cvE))
-        ho_estimate(p,pgc);
+        ho_estimate(p,d,pgc);
     }
 
     si_end(p,d,pgc,S);
@@ -5454,6 +5454,8 @@ void nhflow_momentum_SI::curv_corr_update(lexer *p, fdm_nhf *d, ghostcell *pgc, 
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     hoE(ii,jj) = etaI(ii,jj);
 
+    dry_level(p,d,pgc);
+
     if(rhs)
     SLICELOOP4
     tS(i,j) = div(p,qxE,qyE);
@@ -5482,6 +5484,28 @@ void nhflow_momentum_SI::curv_corr_update(lexer *p, fdm_nhf *d, ghostcell *pgc, 
     if(rhs)
     SLICELOOP4
     rhsW(i,j) -= dt*theta*(div(p,qxE,qyE) - tS(i,j));
+}
+
+// the level hoE of the explicit gradient terms: not below the bed. A column that falls dry in the step (A 537 1) leaves
+// the solve with an eta that only balances its faces, up to many metres below the bed (Casulli 2009); its level is the
+// bed. The explicit cross gradient of the faces next to it took that eta as it was: dam model on a non-orthogonal grid, dx
+// 5 cm, 1e5 m below the bed in a dry column, discharges of 9000 m^2/s in the next solve, the run lost
+void nhflow_momentum_SI::dry_level(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(p->A537!=1)
+    return;
+
+    int n=0;
+
+    SLICELOOP4
+    if(hoE(i,j) + d->depth(i,j)<0.0)
+    {
+    hoE(i,j) = -d->depth(i,j);
+    ++n;
+    }
+
+    if(pgc->globalisum(n)>0)
+    exchange4(p,pgc,hoE);
 }
 
 // one curvilinear grid: true if it is not orthogonal, on all ranks the same. The non-orthogonal vector of a face,

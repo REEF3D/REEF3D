@@ -467,7 +467,8 @@ private:
     int hoT = -1;
     double hon1x = 1.0, hon1y = 0.0, hon2x = 0.0, hon2y = 1.0, hod1 = 0.0, hod2 = 0.0;
     void ho_turned(lexer*,ghostcell*);
-    void ho_estimate(lexer*,ghostcell*);
+    void ho_estimate(lexer*,fdm_nhf*,ghostcell*);
+    void dry_level(lexer*,fdm_nhf*,ghostcell*);     // hoE not below the bed
     bool ho_face(lexer*,int,int,int);
     bool ho_cell(lexer*,fdm_nhf*,int,int,int);
     void ho_gradient(lexer*,fdm_nhf*,int,double&,double&);
