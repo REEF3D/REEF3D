@@ -110,7 +110,21 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     pgc->gcsl_start4(p,b->topobed,50);
 
     
-	for(int qn=0; qn<p->A209;++qn)
+    // multi-block grid: the sweeps over all blocks (sflow_amr::bed_sweeps), below over the native grid
+    const bool mbsweep = (p->geo_mb>0 && p->A209>0 && pamr!=nullptr);
+    const int nsweep = mbsweep ? 0 : p->A209;
+
+    if(mbsweep)
+    {
+    pamr->bed_sweeps(p,b->bed,true);
+
+    SLICELOOP4
+    b->bed0(i,j) = b->bed(i,j);
+
+    pgc->gcsl_start4(p,b->bed,50);
+    }
+
+	for(int qn=0; qn<nsweep;++qn)
     {
     // the sweep from the old values (a copy with the ghost cells): in place the bed depended on the direction of the
     // loops and on the ranks (1 against 2 ranks: eta differed by 1e-4 m after 30 s in a basin with beach and island)
@@ -137,7 +151,13 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     // water surface started with the difference of the two beds.
     if(p->S10>0)
     {
-        for(int qn=0; qn<p->A209;++qn)
+        if(mbsweep)
+        {
+        pamr->bed_sweeps(p,b->topobed,false);
+        pgc->gcsl_start4(p,b->topobed,50);
+        }
+
+        for(int qn=0; qn<nsweep;++qn)
         {
         // the sweep from the old values (Jacobi), as the flow bed above: in place a symmetric bed came out
         // asymmetric, and the bed depended on the number of ranks

@@ -284,6 +284,7 @@ public:
     virtual ~sflow_amr();
 
     void ini(lexer*, fdm2D*, ghostcell*);
+    void bed_sweeps(lexer*, slice&, bool);      // A 209 on a multi-block grid: the sweeps of the bed over all blocks (before ini)
     void step_begin(lexer*, fdm2D*, ghostcell*);
     void stage_begin(lexer*, fdm2D*, ghostcell*, int);
     void stage_end(lexer*, fdm2D*, ghostcell*, int);
@@ -537,6 +538,8 @@ private:
     double bed_at(int, int, int);
     double block_bed(int, int, int);
     double native_bed(int, int);
+    vector<vector<double>> swbed;               // [block]: the swept bed of its cells (A 209), empty without sweeps
+    double swept_bed(int, int, int) const;
     double area_at(int, int, int);
     unordered_map<uint64_t,double> bedmemo;     // the bed is static (S 10 0)
     // fine bed of the refined levels (G 60 1, amr-bed.dat, sflow_amr_bed.cpp)
