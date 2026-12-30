@@ -143,6 +143,7 @@ private:
     void phi_band(lexer*, fdm*, ghostcell*);            // phi in the band of the surface from the water fraction
     void phi_rest(lexer*, fdm*, ghostcell*, bool, bool first=false);      // the signed distance, the relaxation, density and viscosity
     void phi_water(lexer*, fdm*);                       // F 81 1: density and viscosity of the water everywhere
+    void wall_release(lexer*, fdm*, ghostcell*);        // F 81 1, D 1 2: the water lets go of the edges of the solids
     std::vector<char> sband;                            // the cells of the band (phi_band)
     void phi_deep(lexer*, fdm*, const std::vector<double>&);
     std::vector<char> deep,inner;                       // the cells deep in the water, those whose particles only reach such cells
