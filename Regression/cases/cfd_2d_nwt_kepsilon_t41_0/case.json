@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_nwt_kepsilon",
+ "ctrl_set": {
+  "T 41": "0"
+ },
+ "description": "cfd_2d_nwt_kepsilon without the stabilization of Larsen & Fuhrman, which is the default with waves (T 41 1).",
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "turbulence"
+ ],
+ "covers": [
+  "kepsilon_func::eddyvisc, epssource with T 41 0"
+ ],
+ "architect": "Hans Bihs"
+}

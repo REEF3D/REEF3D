@@ -1,0 +1,30 @@
+{
+ "base": "cfd_2d_nwt_amr_pic1_komega_ckpt",
+ "same_as": "cfd_2d_nwt_amr_pic1_komega_ckpt",
+ "chain": [
+  {
+   "case": "cfd_2d_nwt_amr_pic1_komega_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_WSF",
+    "REEF3D_CFD_ProbePoint"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "50"
+ },
+ "description": "the restart of cfd_2d_nwt_amr_pic1_komega_ckpt from step 50 (I 45 50): bitwise the full run, with eddyv0 from the checkpoint.",
+ "tags": [
+  "2d",
+  "waves",
+  "pic",
+  "amr",
+  "turbulence",
+  "checkpoint"
+ ],
+ "covers": [
+  "cfd_amr::ckpt_read with T 41 1"
+ ],
+ "architect": "Hans Bihs"
+}
