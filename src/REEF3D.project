@@ -746,6 +746,7 @@
             <File Name="nhflow_device_kernels_si.h"/>
             <File Name="nhflow_device_kernels_tr.h"/>
             <File Name="nhflow_device_kernels_mb.h"/>
+            <File Name="nhflow_device_kernels_nh.h"/>
             <File Name="nhflow_device_mb.h"/>
             <File Name="nhflow_device_runner.h"/>
             <File Name="nhflow_device_waves.h"/>
@@ -2635,6 +2636,7 @@
             <File Name="nhflow_device.cpp"/>
             <File Name="nhflow_device_runner.cpp"/>
             <File Name="nhflow_device_brk.cpp"/>
+            <File Name="nhflow_device_nh.cpp"/>
             <File Name="nhflow_device_si.cpp"/>
             <File Name="nhflow_device_tr.cpp"/>
             <File Name="nhflow_device_mb.cpp"/>

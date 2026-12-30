@@ -738,7 +738,8 @@ NHF_INL void nhk_sbc(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, de
     {
     fl[2*K+k] = U[cg+k];
     fl[3*K+k] = V[cg+k]*P.ydir;
-    fl[4*K+k] = W[cg+k];
+    // (a fixed discharge: zero gradient, bc_faces)
+    fl[4*K+k] = type==1 ? W[c+k] : W[cg+k];
     fl[k] = 0.0f;
     fl[K+k] = 1.0f;
     ung += dzn[k]*s*(U[cg+k]*nx + V[cg+k]*ny);
@@ -1057,7 +1058,8 @@ NHF_INL void nhk_sfupbc(const nhf_par P, int e, device sfr *F, device nhf_u8 *B,
     if(type==3 || type==4)
     {
     const sfr qv = s*(fd[2] - fd[3]*eI[qi]);
-    const bool inw = s*qv>0.0f;
+    // (the coupled system: inflow or outflow as at eta^n, a[18], so that it is linear)
+    const bool inw = (P.si&128)!=0 ? fd[2] - fd[3]*F[P.a[18]+qi]>0.0f : s*qv>0.0f;
 
         for(int k=0; k<K; ++k)
         {
@@ -2027,9 +2029,19 @@ NHF_INL void nhk_srhsw(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     F[P.a[6]+q] = F[P.a[7]+q];
 }
 
+//  eta^{n+1} of the entry b less that of a; with the coupled system (P.si 128) from eta^n (e0) and its change (de)
+NHF_INL sfr nhf_sde(const nhf_par P, const device sfr *F, const device sfr *eI, int e0, int de, int a, int b)
+{
+    if((P.si&128)!=0)
+    return (F[e0+b] - F[e0+a]) + (F[de+b] - F[de+a]);
+
+    return eI[b] - eI[a];
+}
+
 //  ------------------------------------------------------------------------------------------------------ face_update
 //  one face as nhk_sasm (P.form 1 x, 2 y): Q_k = QA_k - dt g H (theta G^{n+1} + (1-theta) G^n) R_k - K G^{n+1}, q
-//  a: [0] H, [1] etaI, [2] c0, [3] g0, [4] QA, [5] R, [6] k, [7] Q, [8] q, [9] DZN, [10] the geometry; b: [11] flagslice1 / 2
+//  a: [0] H, [1] etaI, [2] c0, [3] g0, [4] QA, [5] R, [6] k, [7] Q, [8] q, [9] DZN, [10] the geometry; b: [11] flagslice1 / 2;
+//  a: [12] the discharges of phi (-1 none), [13] eta^n, [14] the change of eta
 NHF_INL void nhk_sfup(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -2055,13 +2067,13 @@ NHF_INL void nhk_sfup(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     if(H>0.0f)
     {
     const device sfr *eI = F + P.a[1];
-    const sfr G1 = (eI[q+st] - eI[q])/nhf_sg(F,P.a[10],q,xf ? 0 : 1) + F[P.a[2]+q];
+    const sfr G1 = nhf_sde(P,F,eI,P.a[13],P.a[14],q,q+st)/nhf_sg(F,P.a[10],q,xf ? 0 : 1) + F[P.a[2]+q];
     const sfr G = P.dt*P.g*H*(P.th*G1 + (1.0f-P.th)*F[P.a[3]+q]);
     const sfr kk = F[P.a[6]+q];
 
         for(int k=0; k<K; ++k)
         {
-        const sfr Q = F[P.a[4]+c+k] - G*F[P.a[5]+c+k] - kk*G1;
+        const sfr Q = F[P.a[4]+c+k] - G*F[P.a[5]+c+k] - kk*G1 + (P.a[12]>=0 ? F[P.a[12]+c+k] : 0.0f);
         F[P.a[7]+c+k] = Q;
         s += dzn[k+P.mg]*Q;
         }
@@ -2166,6 +2178,41 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
     sfr gu, gv;
 
+    // the non-hydrostatic pressure (P.si 128, nh_cell_faces): the terms of phi of the cell from those of its open faces
+    const bool nhc = (P.si&128)!=0;
+    sfr px[32], py[32];
+
+    if(nhc)
+    for(int d=0; d<2; ++d)
+    {
+    const int st = d==0 ? jm : 1;
+    const int sc = d==0 ? P.sjk : P.kmax;
+    const device sfr *Hf = d==0 ? Hx : Hy;
+    const device sfr *NQ = F + (d==0 ? P.a[40] : P.a[41]) + c;
+    const device sfr *wall = F + P.a[33] + 4*q + 2*d;
+    const device sfr *hoC = F + P.a[36];
+    bool h4 = (P.si&(d==0 ? 32 : 64))!=0;
+
+    if(h4)
+    for(int m=-2; m<=2; ++m)
+    if(hoC[q+m*st]<0.5f || eI[q+m*st] + dep[q+m*st] <= P.a544)
+    h4 = false;
+
+    const sfr wr = (Hf[q]>0.0f && (d==0 ? wnE : wnN)) ? 1.0f : 0.0f;
+    const sfr wl = (Hf[q-st]>0.0f && (d==0 ? wnW : wnS)) ? 1.0f : 0.0f;
+    const sfr ws = nhf_max(wr + wl + wall[0] + wall[1],1.0f);
+
+        for(int k=0; k<K; ++k)
+        {
+        const sfr v = !wn0 ? 0.0f : (h4 ? (9.0f*(NQ[k-sc] + NQ[k]) - NQ[k-2*sc] - NQ[k+sc])/16.0f : (wl*NQ[k-sc] + wr*NQ[k])/ws);
+
+        if(d==0)
+        px[k] = v;
+        else
+        py[k] = v;
+        }
+    }
+
     if(P.cv<0)
     {
     const device sfr *dxp = F + P.a[19];
@@ -2185,8 +2232,8 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
     sfr wsum = nhf_max(we + ww + w1,1.0f);
 
-    gu = (dt*P.g*(ww*Hx[q-jm]*(th*((eI[q] - eI[q-jm])/dxp[i-1+P.mg] + (tl ? cx0[q-jm] : 0.0f)) + (1.0f-th)*gx0[q-jm])
-                + we*Hx[q]*(th*((eI[q+jm] - eI[q])/dxp[i+P.mg] + (tl ? cx0[q] : 0.0f)) + (1.0f-th)*gx0[q])) + w1*fs)/wsum;
+    gu = (dt*P.g*(ww*Hx[q-jm]*(th*(nhf_sde(P,F,eI,P.a[37],P.a[38],q-jm,q)/dxp[i-1+P.mg] + (tl ? cx0[q-jm] : 0.0f)) + (1.0f-th)*gx0[q-jm])
+                + we*Hx[q]*(th*(nhf_sde(P,F,eI,P.a[37],P.a[38],q,q+jm)/dxp[i+P.mg] + (tl ? cx0[q] : 0.0f)) + (1.0f-th)*gx0[q])) + w1*fs)/wsum;
     gv = 0.0f;
 
         if(P.jdir==1)
@@ -2202,8 +2249,8 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
         wsum = nhf_max(we + ww + w1,1.0f);
 
-        gv = (dt*P.g*(ww*Hy[q-1]*(th*((eI[q] - eI[q-1])/dyp[j-1+P.mg] + (tl ? cy0[q-1] : 0.0f)) + (1.0f-th)*gy0[q-1])
-                    + we*Hy[q]*(th*((eI[q+1] - eI[q])/dyp[j+P.mg] + (tl ? cy0[q] : 0.0f)) + (1.0f-th)*gy0[q])) + w1*fs)/wsum;
+        gv = (dt*P.g*(ww*Hy[q-1]*(th*(nhf_sde(P,F,eI,P.a[37],P.a[38],q-1,q)/dyp[j-1+P.mg] + (tl ? cy0[q-1] : 0.0f)) + (1.0f-th)*gy0[q-1])
+                    + we*Hy[q]*(th*(nhf_sde(P,F,eI,P.a[37],P.a[38],q,q+1)/dyp[j+P.mg] + (tl ? cy0[q] : 0.0f)) + (1.0f-th)*gy0[q])) + w1*fs)/wsum;
         }
 
     // ho_cell_gravity: (-1, 9, 9, -1)/16 of the terms of four faces
@@ -2231,7 +2278,7 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
         for(int m=0; m<4; ++m)
         {
         const int f = q + (m-2)*st;
-        af[m] = Hf[f]*(th*((eI[f+st] - eI[f])/dp[m-2] + c0[f]) + (1.0f-th)*g1[f]);
+        af[m] = Hf[f]*(th*(nhf_sde(P,F,eI,P.a[37],P.a[38],f,f+st)/dp[m-2] + c0[f]) + (1.0f-th)*g1[f]);
         }
 
         const sfr gt = dt*P.g*(9.0f*(af[1] + af[2]) - af[0] - af[3])/16.0f;
@@ -2330,6 +2377,10 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     hc = h>10.0f*P.a544 ? h : h0;
     }
 
+    // (with the non-hydrostatic pressure the depth of w* of the constraint, nhk_cprep)
+    if(nhc)
+    hc = (h0>10.0f*P.a544 && F[P.a[39]+q]>10.0f*P.a544) ? F[P.a[39]+q] : h0;
+
     nhf_snu(P,F+P.a[17],F+P.a[18],c,c,nu);
     nhf_scoef(P,F+P.a[16],f1,f1,hc,nu,F+P.a[21],F+P.a[22],cu,cl,cd,va);
 
@@ -2340,7 +2391,7 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
     // the baroclinic pressure gradient of the cell (A 620; a[27] Bx, a[28] By, -1 none)
     for(int k=0; k<K; ++k)
-    b[k] = F[P.a[10]+c+k] - (P.a[27]>=0 ? dt*h0*F[P.a[27]+c+k] : 0.0f);
+    b[k] = F[P.a[10]+c+k] - (P.a[27]>=0 ? dt*h0*F[P.a[27]+c+k] : 0.0f) + (nhc ? px[k] : 0.0f);
 
     // (UH, VH, WH hold the state of t^n until they are written below)
     if((P.si&16)!=0)
@@ -2364,7 +2415,7 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     if(P.jdir==1)
     {
     for(int k=0; k<K; ++k)
-    b[k] = F[P.a[11]+c+k] - (P.a[28]>=0 ? dt*h0*F[P.a[28]+c+k] : 0.0f);
+    b[k] = F[P.a[11]+c+k] - (P.a[28]>=0 ? dt*h0*F[P.a[28]+c+k] : 0.0f) + (nhc ? py[k] : 0.0f);
 
     if((P.si&16)!=0)
     {
@@ -2399,6 +2450,25 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
     for(int k=0; k<K; ++k)
     WH[c+k] = x[k];
+
+    // nh_cell: -dt [phi]_k/dsig_k, the limit of |w| of A 558 (r[49])
+    if(nhc && wn0)
+    {
+    const device sfr *ph = F + P.a[42] + c;
+    const device sfr *ds = F + P.a[21] + P.mg;
+
+    if(F[P.a[43]+q]>0.5f)
+    for(int k=0; k<K; ++k)
+    WH[c+k] -= dt*((k<K-1 ? ph[k+1] : 0.0f) - ph[k])/ds[k];
+
+        if(P.r[49]>0.0f)
+        {
+        const sfr h = nhf_max(eI[q] + dep[q],0.0f);
+        const sfr wm = P.r[49]*nhf_sqrt(P.g*h)*h;
+        for(int k=0; k<K; ++k)
+        WH[c+k] = nhf_max(nhf_min(WH[c+k],wm),-wm);
+        }
+    }
 }
 
 

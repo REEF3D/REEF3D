@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include <cstdlib>
 #include <vector>
 #include <functional>
+#include <initializer_list>
 
 class lexer;
 class fdm_nhf;
@@ -151,6 +152,12 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_TLMX, NA_TLMY, NA_TLHX, NA_TLHY,     // ... the face depths of the mass flux, of the step before (slices) ...
                 NA_TLHC, NA_TLHE, NA_TLDT,      // ... the cells of the fourth-order stencils, eta of the estimate, deta/dt ...
                 NA_TLWD,                        // ... the wall sides of the cells (4 per column) ...
+                // the non-hydrostatic pressure in the semi-implicit step (A 520 > 0, nhflow_device_nh.cpp): slices ...
+                NA_CWH, NA_CWO, NA_CAC, NA_CPW, NA_CDE, NA_CEP, // ... the depth at t^{n+1/2}, of t^{n-1}, the non-hydrostatic
+                                                // columns, the wet area of the mass rows, eta^{n+1} - eta^n, eta^{n-1} ...
+                NA_CWS, NA_CPH, NA_CPO, NA_CPG, // ... cells: w*, phi, phi of the step before, the extrapolated phi ...
+                NA_CNX, NA_CNY,                 // ... the discharges of phi on the faces ...
+                NA_CZN, NA_CMG,                 // ... sigma of the interfaces, the matrix, the levels and the vectors of the solve
                 NA_HDX, NA_HDR, NA_HDP, NA_HDA, // ... the implicit horizontal diffusion of one grid (A 512 2, si_hdiff): the
                 NA_HDF, NA_HDD, NA_HDS, NA_HDPS,    // vectors of the CG, the face coefficients, the diagonal, the scalars, the sums
                 // the tracers and the density of the semi-implicit step (A 600, A 620; nhflow_device_tr.cpp): ...
@@ -214,6 +221,7 @@ enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW,
               NI_TRF,                           // the tracers: the boundary face of an x-, y-face of a slice ...
               NI_TRG,                           // ... the cells of the gauges P 51 ...
               NI_TRC,                           // ... the boundary cells and their faces (5 numbers each)
+              NI_CNB,                           // the coupled system (A 520 > 0): the boundary faces of the columns (4 each)
               NI_SGE,                           // the eta system on the GPU alone (si_gsolve): the cells (nhk_krows), the table
               NI_N};
 
@@ -302,7 +310,8 @@ struct nhf_rec
 
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
 #define REEF3D_NHFLOW_METAL 1
-nhflow_device_backend* nhflow_device_metal_create(std::string &err);
+//  knoz: the layers of the grid (the unknowns per column of the coupled system, a constant of the compilation)
+nhflow_device_backend* nhflow_device_metal_create(std::string &err,int knoz=0);
 #else
 #define REEF3D_NHFLOW_METAL 0
 #endif
@@ -587,6 +596,39 @@ private:
     bool tlini=false;            // ... omega of the step before exists ...
     bool houx=false, houy=false; // ... uniform spacing in x, y: the fourth-order operators
     void si_omega(const nhf_host_par &H, int det);
+
+    // the non-hydrostatic pressure in the semi-implicit step (nhflow_device_nh.cpp)
+    struct nh_level {int nx=0, ny=0, rx=1, ry=1; long D=0, O=0, V=0, b=0, x=0;};
+    bool cnh=false;              // A 520 > 0 with the semi-implicit step of one Cartesian grid ...
+    bool chist=false;            // ... a step before exists (the extrapolation of the start) ...
+    static const int cm=16;      // ... the vectors of FGMRES before a restart ...
+    std::vector<nh_level> cl;
+    std::vector<long> cV, cZ;
+    long czero=0, cpart=0, csc=0, cparts=0;
+    double cy[4]={0.0,0.0,0.0,0.0};
+    std::vector<char> clag;      // ... the kind of the columns when the hierarchy was built
+    bool cfresh=false, cwasfresh=false;
+    int clagc=0, clagit=0, cit1=0;
+    double clagdt=0.0, ctime=0.0, cworst=0.0;
+    long csolves=0, cpasses=0, siters_nh=0, creb=0, cnconv=0;
+    long nh_levels(lexer *p);
+    void nh_attach(lexer *p);
+    void nh_run(int kernel, int l, std::initializer_list<long> a, long n, int form=0, int col=0, int first=0, int slot=0);
+    void nh_build();
+    void nh_vcycle(long b0, long x0);
+    double nh_scalar(int m) const;
+    int nh_krylov(double r0, double beta, double stop, bool refresh, double &res);
+    void nh_faces(const nhf_host_par &H);
+    void nh_rows(const nhf_host_par &H, int kernel);
+    void nh_solve(lexer *p);
+    void nh_pattern0(lexer *p, int itwd);
+    void nh_allwet();
+    void nh_dryrows();
+    void nh_reset();
+    template<class R> int nh_islands(lexer *p);
+    template<class R> int nh_pattern(lexer *p);
+    template<class R> int nh_lagpat(lexer *p, bool set, long &nact);
+    std::string nh_info() const;
     void si_tlbegin(lexer *p);
     void si_tlwalls(lexer *p);
     int hdnc=0, hdns=0, hdnblk=0, hdbatch=2;
