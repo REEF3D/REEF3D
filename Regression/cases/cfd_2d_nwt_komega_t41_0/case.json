@@ -1,9 +1,10 @@
 {
  "base": "cfd_2d_nwt_komega",
  "ctrl_set": {
-  "T 41": "0"
+  "T 41": "0",
+  "T 45": "0"
  },
- "description": "cfd_2d_nwt_komega without the stabilization of Larsen & Fuhrman, which is the default with waves (T 41 1): the eddy viscosity of the model as it is.",
+ "description": "cfd_2d_nwt_komega without the stabilization of Larsen & Fuhrman and the buoyancy sink at the free surface, which are the default with waves (T 41 1, T 45 2): the model as it is.",
  "tags": [
   "quick",
   "2d",
