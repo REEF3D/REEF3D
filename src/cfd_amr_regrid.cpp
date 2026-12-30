@@ -539,7 +539,7 @@ void cfd_amr::regrid(lexer *p, ghostcell *pgc, bool replace)
             cells.push_back([this](int g) -> field& { return gfd(g)->eddyv; });
             cells.push_back([this](int g) -> field& { return kfield(g,0); });
             cells.push_back([this](int g) -> field& { return kfield(g,1); });
-            if(p0->T41>0 && (p0->T10==2 || p0->T10==22))
+            if(p0->T10==2 || p0->T10==22)
             cells.push_back([this](int g) -> field& { return kfield(g,2); });
         }
         faces.push_back([this](int g) -> field& { return gfd(g)->u; });
