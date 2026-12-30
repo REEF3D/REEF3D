@@ -95,8 +95,9 @@ public:
     // sixdof_obj_fnpf::face_cuts_fnpf
     double *FBx=nullptr,*FBy=nullptr,*FBz=nullptr;
     // the hull next to the surface, per column: its flux |V.S| and the area |(S_x,S_y)| seen from the side; the ratio is
-    // the speed of its waterline over still water (fnpf_6DOF::waterline_speed), read by fnpf_breaking::hull_jet
-    std::unique_ptr<slice4> hullq, hulls;
+    // the speed of its waterline over the water ahead (fnpf_6DOF::waterline_speed), read by fnpf_breaking::hull_jet
+    // hullw: the area times the vertical speed of the water ahead
+    std::unique_ptr<slice4> hullq, hulls, hullw;
 
     matrix2D N;
 	matrix_diag M;    

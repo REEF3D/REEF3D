@@ -126,6 +126,8 @@ public:
     void forces_fnpf_part(lexer*, fdm_fnpf*, double *psi0, double **psi, bool computeA, fnpf_force_sum&);
     // the water around the body whose momentum gives the mean loads: h the cell size at the body
     void momentum_zone(lexer*, double h);
+    // the horizontal rectangle of the hull along its heading: centre in that frame, cos, sin, half length, half width
+    bool hull_frame(lexer*, double *z) const;
     bool momentum_box(lexer*, int cells, int *box) const;    // the columns it can reach and cells more, false: none
     double momentum_weight(double x, double y, bool plane) const {const double z[6]={mz_x0,mz_y0,mz_c,mz_s,mz_a,mz_b}; return momentum_weight(z,x,y,plane);}
     double momentum_weight(const double *z, double x, double y, bool plane) const;    // plane: 2D

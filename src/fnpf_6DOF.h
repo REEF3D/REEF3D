@@ -234,6 +234,16 @@ private:
     bool geo_full = false;
     void exchange_face(fnpf_6DOF_grid&, ghostcell*);
     void waterline_speed(fnpf_6DOF_grid&, ghostcell*);
+    // the velocity of the surface ahead of the waterline of a body, by stations along it (water_ahead, from level 0)
+    struct wl_water
+    {
+        double x0=0.0, y0=0.0, c=1.0, s=0.0, a=0.0, b=0.0;  // hull_frame
+        int n = 0;                      // stations, 0: no surface ahead known
+        std::vector<double> st;         // [8*m+..] across the body: the point on the one side, on the other, there u, v, w each
+        void at(double x, double y, bool d3, double *u) const;
+    };
+    std::vector<wl_water> ahead;
+    void water_ahead(fnpf_6DOF_grid&, ghostcell*);
     void free_grid(fnpf_6DOF_grid&);
     void amr_fresh(ghostcell*);
     void grid_fields(fnpf_6DOF_grid*, const ckpt_fd&, const ckpt_fi&);
