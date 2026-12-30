@@ -43,6 +43,8 @@ struct sflow_hull_part
     slice *press;
     int i0, i1, j0, j1;                 // i0 <= i < i1, j0 <= j < j1
     const char *hide = nullptr;          // 1: the cell of another part
+    // the water of NHFLOW (level, still water depth, water depth); none: that of b
+    slice *eta = nullptr, *depth = nullptr, *WL = nullptr;
     const double *H = nullptr;          // the solid heaviside of the hull; none: from the level set of the body
     const double *zeta = nullptr;       // eta + draft with the cells around the part, znone: dry or no cell; none: from eta
     static constexpr double znone = 1.0e20;
@@ -109,6 +111,8 @@ public:
     // ... mass and inertia of the displaced water, uniform over the draft, and the horizontal loads (6DOF_sflow_external.cpp)
     void external_displacement(lexer*, ghostcell*, const std::vector<sflow_hull_part>&, double&, Eigen::Matrix3d&);
     void external_horizontal_load(double, lexer*, Eigen::Matrix<double,6,1>&) const;
+    // ... the pressure of the whole weight of the STL hull (X 400 10), without the ramp of the draft (X 207)
+    void weight_press(lexer*, ghostcell*, slice&);
     // checkpoints (P 48, I 45): the slices of the body on the grid (level set of the waterline
     // section, draft, pressure patch, their stage values), name with the prefix
     void ckpt_2D_fields(const char*, const std::function<void(const char*,char,double*)>&, const std::function<void(const char*,char,int*)>&);

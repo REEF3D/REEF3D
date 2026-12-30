@@ -163,6 +163,8 @@ public:
     // the semi-implicit NHFLOW (A 510 11/12/13): the bodies were advanced for this step (fb_step), so that the level of
     // the pierced columns (X 13 1, top_phi_nhflow) takes the pose without advancing them again
     virtual void nhflow_mark_advanced(lexer*, int) {}
+    // NHFLOW ship waves (X 10 3): the loads on the hulls and their squat at the end of the step, at the new time
+    virtual void nhflow_step_end(lexer*, fdm_nhf*, ghostcell*) {}
     // the semi-implicit NHFLOW: the Darcy-Forchheimer resistance of the porous floating body (X 16) on the velocities
     // U, V, W (the predictor), into FX, FY, FZ (as nhflow_forcing: added as dt CPORNH F WL to the momentum), with the
     // reaction on the body for its loads

@@ -123,7 +123,7 @@ void sixdof_geometry::primitives(lexer *p, ghostcell *pgc)
     // Several bodies (X 20 > 1) without STL files: as many shapes as bodies, one for each, in the order X 110, X 131, X 132,
     // X 133, X 153, X 163, X 164, and the shapes of one kind in the order of the control file. Every body took all of the
     // shapes before (but for the ship waves of SFLOW), so two boxes were two bodies of both boxes in the same place
-    const bool ships = (p->A10==2 && p->X10==3);
+    const bool ships = ((p->A10==2 || p->A10==5) && p->X10==3);
     const int shapes = p->X110 + p->X131 + p->X132 + p->X133 + p->X153 + p->X163 + p->X164;
     const bool several = (p->X20>1 && shapes>0 && p->X180!=1 && !ships);
     
