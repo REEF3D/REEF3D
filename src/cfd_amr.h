@@ -597,6 +597,11 @@ private:
     void lvc_step_begin();              // F 69 with G 7 1 in a closed domain: the water of all levels at the start of the step
     void lvc_step_end();                // of level 0, and its loss put back at the end over the leaf cells of all levels
     double lvc_v0 = 0.0;
+    void lvc_body_end();                // F 69 with floating bodies: against the water after the first step
+    void lvc_covered_rovisc();
+    double lvc_vt = -1.0;               // (< 0: not yet known)
+    vector<vector<double>> lvc_sh;      // [g+1] the share of the cells outside of the hulls; empty: 1
+    double lvc_share(int g, size_t q) const { return lvc_sh.empty() ? 1.0 : lvc_sh[g+1][q]; }
     void lvc_fill();                    // the level set around the patches from the coarser levels
     void lvc_leaf(vector<vector<char>> &leaf);  // the leaf cells of the fluid
     double lvc_vol(const vector<vector<char>> &leaf);   // the water in them

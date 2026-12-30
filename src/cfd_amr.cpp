@@ -405,14 +405,14 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     solids = (p->solidread!=0 || p->toporead!=0) ? 1 : 0;
     geom_setup(p);
 
-    // F 69 with subcycling: what the corrections of the levels left (cfd_amr_lvc.cpp)
-    lvc_restl.assign(maxlev+1,0.0);
-    if(p->F69>0 && p->G7==1)
-    lvc_ckid = ckpt_registry::add_raw(p,lvc_restl.data(),(long long)lvc_restl.size(),false);
-
     // floating bodies: moved on level 0, the hull and its forcing on every grid
     b6 = (p->X10==1) ? dynamic_cast<sixdof_cfd*>(p6dof) : nullptr;
     bodies = (b6!=nullptr && b6->objects()>0) ? 1 : 0;
+
+    // F 69 with subcycling: what the corrections of the levels left (cfd_amr_lvc.cpp; with bodies: lvc_vt)
+    lvc_restl.assign(maxlev+1,0.0);
+    if(p->F69>0 && p->G7==1 && !bodies)
+    lvc_ckid = ckpt_registry::add_raw(p,lvc_restl.data(),(long long)lvc_restl.size(),false);
 
     // rod trees (Z 20): sampled and forced on the patches as well (rod_sample, rod_forces)
     rods = (p->Z20>0) ? 1 : 0;

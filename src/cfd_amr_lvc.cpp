@@ -62,7 +62,7 @@ inline size_t lvc_asize(const lexer *q) { return (size_t)q->imax*q->jmax*q->kmax
 // H(phi) of every grid at the start of the step (the interior and one cell around it)
 void cfd_amr::lvc_begin(lexer *p)
 {
-    if(p->F69<=0)
+    if(p->F69<=0 || bodies)
     return;
 
     const double t0 = MPI_Wtime();
@@ -132,7 +132,7 @@ void cfd_amr::lvc_cover(int l)
 // the step: fine: the faces of the patches of level l; else the coarse faces of level l at the patches of level l+1
 void cfd_amr::lvc_flux(int l, double dt, bool fine)
 {
-    if(p0->F69<=0 || place)
+    if(p0->F69<=0 || place || bodies)
     return;
 
     if((int)lvc_q.size()<=maxlev)
@@ -177,7 +177,7 @@ void cfd_amr::lvc_flux(int l, double dt, bool fine)
 // after the two steps of the patches of level l
 void cfd_amr::lvc_edge(int l)
 {
-    if(p0->F69<=0 || place)
+    if(p0->F69<=0 || place || bodies)
     return;
 
     double v = lvc_q[l];
@@ -193,7 +193,7 @@ void cfd_amr::lvc_edge(int l)
 // F 69 with subcycling in a closed domain: the water of all levels over the step of level 0 (see above)
 void cfd_amr::lvc_step_begin()
 {
-    if(p0->F69<=0)
+    if(p0->F69<=0 || bodies)
     return;
 
     lvc_fill();
@@ -204,8 +204,14 @@ void cfd_amr::lvc_step_begin()
 
 void cfd_amr::lvc_step_end()
 {
-    if(p0->F69<=0 || bodies)
+    if(p0->F69<=0)
     return;
+
+    if(bodies)
+    {
+        lvc_body_end();
+        return;
+    }
 
     lvc_fill();
 
@@ -238,17 +244,72 @@ void cfd_amr::lvc_step_end()
     {
         lvc_fill();
         lvc_restl[0] = Vt - lvc_vol(leaf);
-
-        // density and viscosity of the covered cells: the mean of their children as after every step of the patches
-        // (restrict_sub), not those of the mean level set (lvc_put); the coarser level steps with them
-        vector<std::function<field&(int)>> cells, none;
-        cells.push_back([this](int g) -> field& { return gfd(g)->ro; });
-        cells.push_back([this](int g) -> field& { return gfd(g)->visc; });
-        for(int l=maxlev; l>=1; --l)
-        restrict_level(l,cells,none);
-        pgc0->start4(p0,a0->ro,1);
-        pgc0->start4(p0,a0->visc,1);
+        lvc_covered_rovisc();
     }
+}
+
+// density and viscosity of the covered cells: the mean of their children as after every step of the patches
+// (restrict_sub), not those of the mean level set (lvc_put); the coarser level steps with them
+void cfd_amr::lvc_covered_rovisc()
+{
+    vector<std::function<field&(int)>> cells, none;
+    cells.push_back([this](int g) -> field& { return gfd(g)->ro; });
+    cells.push_back([this](int g) -> field& { return gfd(g)->visc; });
+    for(int l=maxlev; l>=1; --l)
+    restrict_level(l,cells,none);
+    pgc0->start4(p0,a0->ro,1);
+    pgc0->start4(p0,a0->visc,1);
+}
+
+// F 69 with floating bodies in a closed domain (driver_logic_cfd), G 7 0 and G 7 1: the water outside of the hulls,
+// over the leaf cells of all levels, is that after the first step (lvc_vt, in the checkpoints).  What a step lost
+// is put back at its end (lvc_put), not in the cells of a hull; without a tip or with |lambda| > 0.5 the rest later.
+// The volume of the hull on the grid changes by a little as it moves, in both directions: against a fixed volume
+// that does not add up.  No balance per level: the levels hold the hull at different poses during a step
+void cfd_amr::lvc_body_end()
+{
+    lvc_fill();
+
+    vector<vector<char>> leaf, ex(npat+1);
+    lvc_leaf(leaf);
+
+    // the share of the cells outside of the hulls
+    lvc_sh.assign(npat+1,vector<double>());
+    for(int g=-1; g<npat; ++g)
+    {
+        const size_t n = lvc_asize(glex(g));
+        const field &b = gfd(g)->fbh4;
+        ex[g+1].assign(n,0);
+        lvc_sh[g+1].resize(n);
+        for(size_t q=0; q<n; ++q)
+        lvc_sh[g+1][q] = 1.0 - MAX(MIN(b.V[q],1.0),0.0);
+
+        // not at the hull: the surface bends there without a tip, and moved there in calm water with every small
+        // change of the volume of the hull on the grid (a box next to a gate: 0.7 m/s instead of 0.1)
+        const lexer *q = glex(g);
+        const int nh = 3, nj = (q->j_dir==1) ? nh : 0;
+        for(int qq : lq[g+1])
+        {
+            const int jk = q->jmax*q->kmax, r2 = qq%jk;
+            const int i = qq/jk + q->imin, j = r2/q->kmax + q->jmin, k = r2%q->kmax + q->kmin;
+            bool hull = false;
+            for(int ii=MAX(i-nh,-1); ii<=MIN(i+nh,q->knox) && !hull; ++ii)
+            for(int jj=MAX(j-nj,(q->j_dir==1) ? -1 : 0); jj<=MIN(j+nj,(q->j_dir==1) ? q->knoy : q->knoy-1) && !hull; ++jj)
+            for(int kk=MAX(k-nh,-1); kk<=MIN(k+nh,q->knoz) && !hull; ++kk)
+            if(lvc_sh[g+1][cell_index(q,ii,jj,kk)]<1.0)
+            hull = true;
+            ex[g+1][qq] = hull ? 1 : 0;
+        }
+    }
+
+    const double V = lvc_vol(leaf);
+    double lam, V0;
+    if(lvc_vt<0.0)
+    lvc_vt = V;
+    else if(lvc_put(lvc_vt-V,leaf,ex,lam,V0,true) && sub)
+    lvc_covered_rovisc();
+
+    lvc_sh.clear();
 }
 
 double cfd_amr::lvc_vol(const vector<vector<char>> &leaf)
@@ -265,7 +326,7 @@ double cfd_amr::lvc_vol(const vector<vector<char>> &leaf)
             const int jk = q->jmax*q->kmax;
             const int i = qq/jk + q->imin, r2 = qq%jk;
             const int j = r2/q->kmax + q->jmin, k = r2%q->kmax + q->kmin;
-            v += q->DXN[i+marge]*q->DYN[j+marge]*q->DZN[k+marge]*heaviside(f.V[qq],interface_width(q,f,i,j,k));
+            v += q->DXN[i+marge]*q->DYN[j+marge]*q->DZN[k+marge]*heaviside(f.V[qq],interface_width(q,f,i,j,k))*lvc_share(g,qq);
         }
     }
     MPI_Allreduce(MPI_IN_PLACE,&v,1,MPI_DOUBLE,MPI_SUM,reef3d_comm());
@@ -298,7 +359,7 @@ void cfd_amr::lvc_leaf(vector<vector<char>> &leaf)
 
 void cfd_amr::lvc_level_begin(int l)
 {
-    if(p0->F69<=0)
+    if(p0->F69<=0 || bodies)
     return;
 
     lvc_cover(l);
@@ -309,7 +370,7 @@ void cfd_amr::lvc_level_begin(int l)
 // after the reinitialisation of the last stage s of the step
 void cfd_amr::lvc_level(int l, int s)
 {
-    if(p0->F69<=0)
+    if(p0->F69<=0 || bodies)
     return;
 
     // the cells around the patches at the end of the step (the curvature at the edges)
@@ -354,6 +415,12 @@ void cfd_amr::lvc_level(int l, int s)
 // the loss of the step against the conservative transport of H(phi), put back where the surface is curved
 void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
 {
+    if(p->F69>0 && bodies)
+    {
+        lvc_body_end();
+        return;
+    }
+
     if(p->F69<=0 || (int)lvc_hn.size()!=npat+1)
     return;
 
@@ -586,7 +653,7 @@ bool cfd_amr::lvc_put(double dVl, const vector<vector<char>> &leaf, const vector
         w.assign(lvc_asize(q),0.0);
         for(int qq : lq[g+1])
         {
-            if(!leaf[g+1][qq] || ex[g+1][qq])
+            if(!leaf[g+1][qq] || ex[g+1][qq] || lvc_share(g,qq)<1.0)
             continue;
             const int jk = q->jmax*q->kmax;
             const int i = qq/jk + q->imin, r2 = qq%jk;
@@ -636,7 +703,7 @@ bool cfd_amr::lvc_put(double dVl, const vector<vector<char>> &leaf, const vector
                 const int jk = q->jmax*q->kmax;
                 const int i = qq/jk + q->imin, r2 = qq%jk;
                 const int j = r2/q->kmax + q->jmin, k = r2%q->kmax + q->kmin;
-                const double vol = q->DXN[i+marge]*q->DYN[j+marge]*q->DZN[k+marge];
+                const double vol = q->DXN[i+marge]*q->DYN[j+marge]*q->DZN[k+marge]*lvc_share(g,qq);
                 const double eps = interface_width(q,f,i,j,k);
                 const double ph = f.V[qq] + lam*w[qq];
                 t[0] += vol*heaviside(ph,eps);

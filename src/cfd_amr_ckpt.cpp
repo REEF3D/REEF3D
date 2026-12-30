@@ -160,6 +160,8 @@ void cfd_amr::ckpt_write(reefckpt &ck)
     }
     // G 7 1: the steps left with one time step for all levels (step_small)
     L.push_back(double(sub_hold));
+    // F 69 with floating bodies: the water of the start (lvc_body_end)
+    L.push_back(lvc_vt);
     ck.blob("cfd_amr_layout",L);
 
     // ---- the arrays of the patches of this rank
@@ -297,6 +299,7 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
     }
     // (not in older checkpoints)
     const int ck_hold = (k<L.size()) ? int(nx()) : 0;
+    const double ck_vt = (k<L.size()) ? nx() : -1.0;
     if(k>L.size())
     {
         msg = "the mesh refinement in the checkpoint is incomplete";
@@ -325,6 +328,7 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
     if(ck_pstep>=0.0)
     press_step = ck_pstep>0.5;
     sub_hold = ck_hold;
+    lvc_vt = ck_vt;
     if(!ckz.empty())
     {
         bz_x0.resize(ckz.size()/2);
