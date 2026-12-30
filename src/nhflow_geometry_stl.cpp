@@ -78,10 +78,11 @@ void nhflow_geometry::read_stl(lexer *p, ghostcell *pgc)
 	tricount=count;
 	
 	// reopen and read triangles
+    // (behind the triangles of the solids before it: they stay)
     stl.open("solid.stl", ios_base::in);
 
 	
-	count=-1;
+	count=tstart[entity_count]-1;
 	while(!stl.eof())
 	{
 	
@@ -110,7 +111,7 @@ void nhflow_geometry::read_stl(lexer *p, ghostcell *pgc)
 	
 	// scale STL model
 	if (p->A591==1)
-	for(n=0; n<tricount; ++n)
+	for(n=tstart[entity_count]; n<tricount; ++n)
 	for(int q=0; q<3; ++q)
 	{
          tri_x[n][q] *= p->A591_x;
@@ -120,7 +121,7 @@ void nhflow_geometry::read_stl(lexer *p, ghostcell *pgc)
     
     // change orgin
 	if(p->A592==1)
-	for(n=0; n<tricount; ++n)
+	for(n=tstart[entity_count]; n<tricount; ++n)
 	for(int q=0; q<3; ++q)
 	{
 		tri_x[n][q] += p->A592_dx;
@@ -129,15 +130,16 @@ void nhflow_geometry::read_stl(lexer *p, ghostcell *pgc)
 	}
     
     // rotate STL model
-    p->A593_phi *= -(PI/180.0);
-    p->A593_theta *= -(PI/180.0);
-    p->A593_psi *= -(PI/180.0);
+    // (the control values stay as they are: A 590 and B 230 both read them)
+    const double r_phi = -(PI/180.0)*p->A593_phi;
+    const double r_theta = -(PI/180.0)*p->A593_theta;
+    const double r_psi = -(PI/180.0)*p->A593_psi;
 
-    for(int qr=0;qr<tricount;++qr)
+    for(int qr=tstart[entity_count];qr<tricount;++qr)
     {
-        rotation_tri(p,p->A593_phi,p->A593_theta,p->A593_psi,tri_x[qr][0],tri_y[qr][0],tri_z[qr][0],p->A593_x,p->A593_y,p->A593_z);
-        rotation_tri(p,p->A593_phi,p->A593_theta,p->A593_psi,tri_x[qr][1],tri_y[qr][1],tri_z[qr][1],p->A593_x,p->A593_y,p->A593_z);
-        rotation_tri(p,p->A593_phi,p->A593_theta,p->A593_psi,tri_x[qr][2],tri_y[qr][2],tri_z[qr][2],p->A593_x,p->A593_y,p->A593_z);
+        rotation_tri(p,r_phi,r_theta,r_psi,tri_x[qr][0],tri_y[qr][0],tri_z[qr][0],p->A593_x,p->A593_y,p->A593_z);
+        rotation_tri(p,r_phi,r_theta,r_psi,tri_x[qr][1],tri_y[qr][1],tri_z[qr][1],p->A593_x,p->A593_y,p->A593_z);
+        rotation_tri(p,r_phi,r_theta,r_psi,tri_x[qr][2],tri_y[qr][2],tri_z[qr][2],p->A593_x,p->A593_y,p->A593_z);
     }
 }
 
