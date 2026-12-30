@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include<sys/stat.h>
 #include<sys/types.h>
 #include"runlog.h"
+#include"lagoon_store.h"
 
 const coral_rodtree_link* coral_rodtree_link::act = nullptr;
 
@@ -253,6 +254,56 @@ void coral_rodtree_link::finish_step(lexer *p, ghostcell *pgc, bool finalize)
     print(p);
 }
 
+// P 18: the rods of an output in the run's LAGOON store (particle set reef3d_rods, a line per rod), with the arrays of
+// their .vtp file (coral_rodtree::write_vtp); false when the file is needed
+bool coral_rodtree_link::store(lexer *p)
+{
+    if(p->P18<=0)
+    return false;
+
+    using field = lagoon_particles::field;
+    if(!writer)
+    {
+        const std::string solver = p->A10==6 ? "CFD" : (p->A10==3 ? "FNPF" : (p->A10==2 ? "SFLOW" : "NHFLOW"));
+        std::string run;
+        if(p->plog)
+        run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p->plog->id()) + "}";
+        writer = std::make_unique<lagoon_particles>("./REEF3D_" + solver + ".lagoon", solver, "reef3d_rods", "rods", "REEF3D_RodTree", run,
+                                                    std::vector<field>{{"radius",1,false},{"velocity",3,false}}, 1, "lines",
+                                                    std::vector<field>{{"colony",1,true},{"hydro_force",3,false},{"submerged",1,false},
+                                                                       {"polyp_extension",1,false}});
+        writer->chunk_rows(0);
+    }
+
+    std::vector<float> xyz, radius, velocity, force, submerged, extension;
+    std::vector<int32_t> connectivity, offsets, colony;
+    for(int e=0; e<rt.nelem(); ++e)
+    {
+        const auto &el = rt.elem(e);
+        const Eigen::Vector3d end[2] = {rt.end0(e), rt.end1(e)};
+        for(int q=0; q<2; ++q)
+        {
+            const Eigen::Vector3d v = el.v + el.w.cross(end[q]-el.c);
+            for(int d=0; d<3; ++d)
+            {
+                xyz.push_back(float(end[q](d)));
+                velocity.push_back(float(v(d)));
+            }
+            radius.push_back(float(el.r));
+            connectivity.push_back(int32_t(2*e+q));
+        }
+        offsets.push_back(int32_t(2*e+2));
+        colony.push_back(int32_t(el.colony));
+        for(int d=0; d<3; ++d)
+        force.push_back(float(el.Fh(d)));
+        submerged.push_back(float(el.chi));
+        extension.push_back(float(el.ext));
+    }
+
+    return writer->output(rt.time(),printcount,xyz.size()/3,xyz.data(),{radius.data(),velocity.data()},connectivity,offsets,
+                          {colony.data(),force.data(),submerged.data(),extension.data()});
+}
+
 void coral_rodtree_link::print(lexer *p)
 {
     if(p->mpirank!=0)
@@ -272,11 +323,15 @@ void coral_rodtree_link::print(lexer *p)
 
     if(p->Z21>0.0 && rt.time()>=printtime-1.0e-12)
     {
-        char name[256];
-        std::snprintf(name,sizeof(name),"%s/REEF3D-RodTree-%08d.vtp",outdir.c_str(),printcount);
-        rt.write_vtp(name);
-        if(p->plog)
-        p->plog->written(p,printcount,"rods","rod_tree",name,0);
+        // P 18: the rods in the LAGOON store; P 18 1: instead of the .vtp file
+        if(!(store(p) && p->P18==1))
+        {
+            char name[256];
+            std::snprintf(name,sizeof(name),"%s/REEF3D-RodTree-%08d.vtp",outdir.c_str(),printcount);
+            rt.write_vtp(name);
+            if(p->plog)
+            p->plog->written(p,printcount,"rods","rod_tree",name,0);
+        }
         ++printcount;
         printtime += p->Z21;
     }
