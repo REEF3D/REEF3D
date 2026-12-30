@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"slice2.h"
 #include"slice4.h"
 #include"field4a.h"
+#include<vector>
 
 using namespace std;
 
@@ -83,6 +84,10 @@ public:
     // rbu: mean of velocity times concentration over the bottom cell, relative to the product of the two cell means
     slice4 rbe,wsx,rbf,rbz,rbu;
     slice4 ub,vb;   // curvilinear grid (G 50): near-bed velocity of the cells (Cartesian components, sediment_curv)
+    // ... the vectors of its faces and cells while they are stored (sediment_curv::store): u, v of the i-faces, the j-faces
+    // and the cells, with one layer of cells around the grid
+    std::vector<double> cvf[6];
+    bool cvon = false;
     slice4 dryd;    // NHFLOW: suspended sediment volume per area of columns that fell dry, deposited at the next bed update
     
     slice4 waterlevel;

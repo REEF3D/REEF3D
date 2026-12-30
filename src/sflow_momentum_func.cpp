@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"gcsl_yskip.h"
 #include"gcsl_side.h"
 #include"sflow_amr.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"hydro_sflow.h"
@@ -202,7 +203,9 @@ void sflow_momentum_func::device_fields(lexer *p, fdm2D *b, ghostcell *pgc)
     {
         slice4 tU(p), tV(p), tUH(p), tVH(p), tWL(p);
 
-        SLICELOOP4
+        sed_rows(p,[&](int i0, int i1)
+        {
+        SLICEROWS4
         {
         tU(i,j) = b->U(i,j);
         tV(i,j) = b->V(i,j);
@@ -210,10 +213,13 @@ void sflow_momentum_func::device_fields(lexer *p, fdm2D *b, ghostcell *pgc)
         tVH(i,j) = b->VH(i,j);
         tWL(i,j) = b->WL(i,j);
         }
+        });
 
         velcalc(p,b,pgc,b->UH,b->VH,b->WH,b->WL,2);
 
-        SLICELOOP4
+        sed_rows(p,[&](int i0, int i1)
+        {
+        SLICEROWS4
         {
         b->U(i,j) = tU(i,j);
         b->V(i,j) = tV(i,j);
@@ -221,6 +227,7 @@ void sflow_momentum_func::device_fields(lexer *p, fdm2D *b, ghostcell *pgc)
         b->VH(i,j) = tVH(i,j);
         b->WL(i,j) = tWL(i,j);
         }
+        });
 
         face_velocities(p,b,pgc,b->WL);
         return;
@@ -787,7 +794,11 @@ void sflow_momentum_func::velcalc(lexer *p, fdm2D *b, ghostcell *pgc, slice &UH,
     const double a531 = p->A531, a232 = p->A232, a244 = p->A244;
     const bool edge = (p->B60>=1);
     
-    for(int ii=0; ii<p->knox; ++ii)
+    host_par_if(p->knox,8L*p->knox*p->knoy,[=](int i0, int i1)
+    {
+    double lim;
+
+    for(int ii=i0; ii<i1; ++ii)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;
     
@@ -838,10 +849,15 @@ void sflow_momentum_func::velcalc(lexer *p, fdm2D *b, ghostcell *pgc, slice &UH,
         }
         }
     }
+    });
     }
     
     else
-    SLICELOOP4
+    sed_rows(p,[&](int i0, int i1)
+    {
+    double lim,fac;
+
+    SLICEROWS4
     {
         // Froude number limiter
         // curvilinear grid: on the magnitude of the horizontal discharge (independent of the
@@ -910,6 +926,7 @@ void sflow_momentum_func::velcalc(lexer *p, fdm2D *b, ghostcell *pgc, slice &UH,
         b->W(i,j) = 0.0;
         }
     }
+    });
     
     if(mode>=1)
     ghostcells(p,b,pgc,UH,VH,WH,WL);
@@ -1188,7 +1205,9 @@ void sflow_momentum_func::face_velocities(lexer *p, fdm2D *b, ghostcell *pgc, sl
     const int ie = p->knox - p->ulast;
     const int je = p->knoy - p->vlast;
     
-    for(int ii=0; ii<p->knox; ++ii)
+    host_par_if(p->knox,8L*p->knox*p->knoy,[=](int i0, int i1)
+    {
+    for(int ii=i0; ii<i1; ++ii)
     {
     const int q0 = (ii - p->imin)*nj - p->jmin;
     
@@ -1211,6 +1230,7 @@ void sflow_momentum_func::face_velocities(lexer *p, fdm2D *b, ghostcell *pgc, sl
         if(flag4[q]>0)
         ws[q] = W[q];
     }
+    });
     }
     
     pgc->gcsl_start1(p,b->P,gcval_u);

@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sediment_exner.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include"bedconc_VR.h"
@@ -38,19 +39,25 @@ void sediment_exner::topovel1(lexer* p, ghostcell *pgc, sediment_fdm *s)
 
     bend_prep(p,pgc,s);
     
-	double dqx,dqy;
-    double ux1,vx1,ux2,vx2,uy1,vy1,uy2,vy2;
-    double sgx1,sgx2,sgy1,sgy2;
-    double ux1_abs,ux2_abs,uy1_abs,uy2_abs;
 	
 
     // the cells outside the window S 71 - S 72 are not set below: with their old value the bed filter (S 100) added
     // bed change to them in every sediment step
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     s->vz(i,j) = 0.0;
+    });
 
-    SEDSLICELOOP
-	if(p->pos_x()>=p->S71 && p->pos_x()<=p->S72)
+    rate_rows(p,[&](int i0, int i1)
+    {
+	double dqx,dqy;
+    double ux1,vx1,ux2,vx2,uy1,vy1,uy2,vy2;
+    double sgx1,sgx2,sgy1,sgy2;
+    double ux1_abs,ux2_abs,uy1_abs,uy2_abs;
+    
+    SEDROWS
+	if(sed_x(p,i,j)>=p->S71 && sed_x(p,i,j)<=p->S72)
 	{						
         ux1=s->P(i-1,j);
         vx1=0.25*(s->Q(i,j)+s->Q(i-1,j)+s->Q(i,j-1)+s->Q(i-1,j-1)); 
@@ -78,20 +85,21 @@ void sediment_exner::topovel1(lexer* p, ghostcell *pgc, sediment_fdm *s)
         sgy1=bend_turn(vy1,-uy1,uy1_abs,bend_td(p,2,i,j-1));
         sgy2=bend_turn(vy2,-uy2,uy2_abs,bend_td(p,2,i,j));
         
-        face_closure(p,sgx1,sgx2,sgy1,sgy2);
+        face_closure(p,i,j,sgx1,sgx2,sgy1,sgy2);
         
 
         // complete q
-        dqx = pdx->sx(p,s->qb,sgx1,sgx2);
-        dqy = pdx->sy(p,s->qb,sgy1,sgy2);
+        dqx = pdx->sx(p,s->qb,sgx1,sgx2,i,j);
+        dqy = pdx->sy(p,s->qb,sgy1,sgy2,i,j);
         
 
     // Exner equations
-        s->vz(i,j) =  -p->S35*s->guard(i,j)*prelax->rf(p,pgc)*(1.0/(1.0-p->S24))*(dqx + dqy + bend_div(p,s,i,j) + susp_ED(p,pgc,s));
+        s->vz(i,j) =  -p->S35*s->guard(i,j)*rate_factor(p,pgc,i,j)*(1.0/(1.0-p->S24))*(dqx + dqy + bend_div(p,s,i,j) + rate_ED(p,pgc,s,i,j));
         
         if(p->DFBED[IJ]<0)
         s->vz(i,j) = 0.0;
 	}
+    });
     
     pgc->gcsl_start4(p,s->vz,1);
 }
@@ -106,22 +114,23 @@ void sediment_exner::topovel2(lexer* p, ghostcell *pgc, sediment_fdm *s)
 
     bend_prep(p,pgc,s);
     
-	double dqx,dqy;
-    double ux1,vx1,ux2,vx2,uy1,vy1,uy2,vy2;
-    double sgx1,sgx2,sgy1,sgy2;
-    double ux1_abs,ux2_abs,uy1_abs,uy2_abs;
     
     
-    double u_abs,signx,signy;
-    double uvel,vvel;
-    
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     {
     qbx(i,j) = 0.0;
     qby(i,j) = 0.0;
     }
+    });
     
-    SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double u_abs,signx,signy;
+    double uvel,vvel;
+
+    SEDROWS
     {
         uvel=0.5*(s->P(i,j)+s->P(i-1,j));
 
@@ -142,6 +151,7 @@ void sediment_exner::topovel2(lexer* p, ghostcell *pgc, sediment_fdm *s)
         qbx(i,j) = signx*s->qb(i,j);
         qby(i,j) = signy*s->qb(i,j);
     }
+    });
     
     pgc->gcsl_start4(p,qbx,1);
     pgc->gcsl_start4(p,qby,1);
@@ -150,11 +160,21 @@ void sediment_exner::topovel2(lexer* p, ghostcell *pgc, sediment_fdm *s)
     qb_inflow_vec(p,s);
 	
 
-    SLICEBASELOOP
-    s->vz(i,j) = 0.0;   // outside S 71 - S 72, see topovel1
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
+    s->vz(i,j) = 0.0;
+    });   // outside S 71 - S 72, see topovel1
 
-    SEDSLICELOOP
-	if(p->pos_x()>=p->S71 && p->pos_x()<=p->S72)
+    rate_rows(p,[&](int i0, int i1)
+    {
+	double dqx,dqy;
+    double ux1,vx1,ux2,vx2,uy1,vy1,uy2,vy2;
+    double sgx1,sgx2,sgy1,sgy2;
+    double ux1_abs,ux2_abs,uy1_abs,uy2_abs;
+    
+    SEDROWS
+	if(sed_x(p,i,j)>=p->S71 && sed_x(p,i,j)<=p->S72)
 	{						
         ux1=s->P(i-1,j);
         vx1=0.25*(s->Q(i,j)+s->Q(i-1,j)+s->Q(i,j-1)+s->Q(i-1,j-1)); 
@@ -182,19 +202,20 @@ void sediment_exner::topovel2(lexer* p, ghostcell *pgc, sediment_fdm *s)
         sgy1=bend_turn(vy1,-uy1,uy1_abs,bend_td(p,2,i,j-1));
         sgy2=bend_turn(vy2,-uy2,uy2_abs,bend_td(p,2,i,j));
         
-        face_closure(p,sgx1,sgx2,sgy1,sgy2);
+        face_closure(p,i,j,sgx1,sgx2,sgy1,sgy2);
         
         // complete q
-        dqx = pdx->sx(p,qbx,sgx1,sgx2);
-        dqy = pdx->sy(p,qby,sgy1,sgy2);
+        dqx = pdx->sx(p,qbx,sgx1,sgx2,i,j);
+        dqy = pdx->sy(p,qby,sgy1,sgy2,i,j);
         
 
     // Exner equations
-        s->vz(i,j) =  -p->S35*s->guard(i,j)*prelax->rf(p,pgc)*(1.0/(1.0-p->S24))*(dqx + dqy + bend_div(p,s,i,j) + susp_ED(p,pgc,s));
+        s->vz(i,j) =  -p->S35*s->guard(i,j)*rate_factor(p,pgc,i,j)*(1.0/(1.0-p->S24))*(dqx + dqy + bend_div(p,s,i,j) + rate_ED(p,pgc,s,i,j));
         
         if(p->DFBED[IJ]<0)
         s->vz(i,j) = 0.0;
 	}
+    });
 
     
     pgc->gcsl_start4(p,s->vz,1);
@@ -240,7 +261,7 @@ void sediment_exner::topovel3(lexer* p, ghostcell *pgc, sediment_fdm *s)
         sgy1=sqrt(uy1*uy1 + vy1*vy1)>1.0e-10?vy1/sqrt(uy1*uy1 + vy1*vy1):0.0;
         sgy2=sqrt(uy2*uy2 + vy2*vy2)>1.0e-10?vy2/sqrt(uy2*uy2 + vy2*vy2):0.0;
         
-        face_closure(p,sgx1,sgx2,sgy1,sgy2);
+        face_closure(p,i,j,sgx1,sgx2,sgy1,sgy2);
         
         // complete q
         dqx = pdx->sx(p,s->qb,sgx1,sgx2);
@@ -256,7 +277,7 @@ void sediment_exner::topovel3(lexer* p, ghostcell *pgc, sediment_fdm *s)
     pgc->gcsl_start4(p,s->vz,1);
 }
 
-void sediment_exner::face_closure(lexer *p, double &sgx1, double &sgx2, double &sgy1, double &sgy2)
+void sediment_exner::face_closure(lexer *p, int i, int j, double &sgx1, double &sgx2, double &sgy1, double &sgy2)
 {
     // faces to cells without an erodible bed (structures, solids, non-sediment cells) carry no
     // bedload: the face direction is set to zero, and the discretisations (sediment_exnerdisc)
@@ -273,4 +294,30 @@ void sediment_exner::face_closure(lexer *p, double &sgx1, double &sgx2, double &
     
     if(p->DFBED[IJp1]<0)
     sgy2=0.0;
+}
+
+// the scheme (S 32 1, 2) and the factors of the rate without the static i, j
+bool sediment_exner::rate_plain(lexer *p)
+{
+    return p->A10==2 && p->S73==0 && (p->geo_curv==1 || pdx->rows());
+}
+
+double sediment_exner::rate_factor(lexer *p, ghostcell *pgc, int ii, int jj)
+{
+    if(p->S73==0)
+    return 1.0;
+
+    i=ii;
+    j=jj;
+    return prelax->rf(p,pgc);
+}
+
+double sediment_exner::rate_ED(lexer *p, ghostcell *pgc, sediment_fdm *s, int ii, int jj)
+{
+    if(p->A10==2)
+    return susp_ED_sflow(p,s,ii,jj);
+
+    i=ii;
+    j=jj;
+    return susp_ED(p,pgc,s);
 }

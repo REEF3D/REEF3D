@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sediment_roughness.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -55,13 +56,18 @@ void sediment_roughness::start(lexer* p, ghostcell* pgc, sediment_fdm *s, slice 
     }
     
     if(p->S36==0)
-    SLICELOOP4
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double dks = p->S20;
+
+    SLICEROWS4
     {
     if(s->pmix!=nullptr && p->S56>0)
     dks = s->pmix->ks_diameter(p,i,j);
     
     s->ks_eff(i,j) = p->S21*dks;
     }
+    });
     
     // bedform roughness
     if(p->S36==1)

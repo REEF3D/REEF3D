@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"bedload_EH.h"
 #include"sediment_curv.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -51,11 +52,13 @@ void bedload_EH::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
     // Engelund-Hansen (1967), total load:  Phi = 0.1*theta^2.5/f,  f = 2*u*^2/V^2
     // SFLOW: P,Q are depth-averaged -> f from u* and V directly
     // CFD/NHFLOW: P,Q are near-bed -> f from Engelund's resistance law V/u* = 6 + 2.5 ln(h/ks)
-	double qb,Ts,Tb,Rstar,fc,h,ks,uvel,vvel,u_abs,ustar;
-
     d50 = s->dk;
 
-	SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double qb,Ts,Tb,Rstar,fc,h,ks,uvel,vvel,u_abs,ustar,rhowat;
+
+	SEDROWS
     {
         rhowat = p->W1;      // water density (s->ro is the density at the bed cell, air in dry CFD cells)
         Rstar = (rhosed-rhowat)/rhowat;
@@ -100,6 +103,7 @@ void bedload_EH::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
 
         s->qbe(i,j) = qb;
 	}
+    });
 
     pgc->gcsl_start4(p,s->qbe,1);
 }
@@ -111,11 +115,13 @@ void bedload_EH::start_curv(lexer* p, ghostcell* pgc, sediment_fdm *s)
     // Engelund-Hansen (1967), total load:  Phi = 0.1*theta^2.5/f,  f = 2*u*^2/V^2
     // SFLOW: P,Q are depth-averaged -> f from u* and V directly
     // CFD/NHFLOW: P,Q are near-bed -> f from Engelund's resistance law V/u* = 6 + 2.5 ln(h/ks)
-	double qb,Ts,Tb,Rstar,fc,h,ks,uvel,vvel,u_abs,ustar;
-
     d50 = s->dk;
 
-	SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double qb,Ts,Tb,Rstar,fc,h,ks,uvel,vvel,u_abs,ustar,rhowat;
+
+	SEDROWS
     {
         rhowat = p->W1;      // water density (s->ro is the density at the bed cell, air in dry CFD cells)
         Rstar = (rhosed-rhowat)/rhowat;
@@ -165,6 +171,7 @@ void bedload_EH::start_curv(lexer* p, ghostcell* pgc, sediment_fdm *s)
 
         s->qbe(i,j) = qb;
 	}
+    });
 
     pgc->gcsl_start4(p,s->qbe,1);
 }

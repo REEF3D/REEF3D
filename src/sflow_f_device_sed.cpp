@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"sflow_f.h"
 #include"sflow_device.h"
 #include"sediment.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -32,6 +33,7 @@ Architect: Hans Bihs
 // drying sweep at the end of the step: there the CPU step calls sediment::start_sflow too. The host takes the fields,
 // moves the bed, and gives the device the new still water depth; the water column of the cells stays. Then the sweep
 // goes on with the new bed (sflow_eta::depth_update). The steps in between do not touch the host.
+// The cell loops of the update and of the exchange run in the threads of the host (host_threads.h), with the result of one.
 
 void sflow_f::device_sediment_set(lexer *p, fdm2D *b, ghostcell *pgc)
 {
@@ -44,6 +46,10 @@ void sflow_f::device_sediment_set(lexer *p, fdm2D *b, ghostcell *pgc)
 void sflow_f::device_sediment(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     const double t0 = pgc->timer();
+    const bool threads = host_par_on();
+
+    // the bed update in the free cores of the host (sediment_rows.h)
+    host_par_use(true);
 
     pdev->bed_pull(p,b);
     device_fields(p,b,pgc,true);
@@ -55,8 +61,11 @@ void sflow_f::device_sediment(lexer *p, fdm2D *b, ghostcell *pgc)
 
     psed->start_sflow(p,b,pgc,pflow,b->P,b->Q);
 
-    SLICELOOP4
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SLICEROWS4
     b->depth(i,j) = p->wd - b->bed(i,j);
+    });
 
     pgc->gcsl_start4(p,b->depth,50);
 
@@ -65,6 +74,8 @@ void sflow_f::device_sediment(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(pdmb!=nullptr)
     device_mb_sed_set(pgc);
+
+    host_par_use(threads);
 
     ++device_sed_n;
     device_sed_t += pgc->timer()-t0;

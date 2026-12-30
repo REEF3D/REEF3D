@@ -1276,6 +1276,7 @@
           <File Name="sediment_inflow.h"/>
           <File Name="sediment_susp2D.h"/>
           <File Name="sediment_roughness.h"/>
+          <File Name="sediment_rows.h"/>
         </VirtualDirectory>
         <File Name="sediment_RK2.h"/>
         <VirtualDirectory Name="Print">

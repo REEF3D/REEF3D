@@ -23,20 +23,25 @@ Author: Hans Bihs
 #ifndef SEDIMENT_EXNERDISC_H_
 #define SEDIMENT_EXNERDISC_H_
 
+#include"increment.h"
+
 class lexer;
 class slice;
 
 
 using namespace std;
 
-class sediment_exnerdisc
+class sediment_exnerdisc : public increment
 {
 public:
     virtual ~sediment_exnerdisc(){}
     virtual double sx(lexer*, slice&, double, double)=0;
 	virtual double sy(lexer*, slice&, double, double)=0;
 
-
+    // of the cell (ii,jj); rows(): without the static i, j, for the threads of the host (sediment_rows.h)
+    virtual double sx(lexer *p, slice &f, double v1, double v2, int ii, int jj) {i=ii; j=jj; return sx(p,f,v1,v2);}
+    virtual double sy(lexer *p, slice &f, double v1, double v2, int ii, int jj) {i=ii; j=jj; return sy(p,f,v1,v2);}
+    virtual bool rows() const {return false;}
 };
 
 #endif

@@ -112,8 +112,16 @@ public:
     // face vector with the normal component of s->P / s->Q (dir 1: i-face i+1/2, dir 2: j-face j+1/2)
     static void facevec(lexer*, sediment_fdm*, int dir, int ii, int jj, double &u, double &v);
 
+    // the face vectors and the cell velocities of a bed update, stored: the bed slope, the bed shear stress, the
+    // directions of the bed load and of the Exner fluxes took each of them up to eight times. store() after the last
+    // change of s->P, s->Q, s->ub, s->vb; facevec() and cellvel() take the stored values until drop()
+    static void store(lexer*, sediment_fdm*);
+    static void drop(sediment_fdm*);
+
     // velocity of cell (ii,jj): i-part from the mean of its i-faces, j-part from its j-faces
     static void cellvel(lexer*, sediment_fdm*, int ii, int jj, double &u, double &v);
+
+    static void cellmean(lexer*, sediment_fdm*, int ii, int jj, double &u, double &v);
 
     // transport direction u.n/|u| of face i+1/2 (dir 1) or j+1/2 (dir 2) of cell (ii,jj), turned to the
     // left by delta, tan(delta) = td (spiral-flow correction, S 95; td = 0: none)
