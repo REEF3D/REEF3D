@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_si_tl2_nh_zones",
+ "ctrl_set": {
+  "A 505": "1"
+ },
+ "description": "nhflow_3d_si_tl2_nh_zones with the zones inside the step (A 505 1), their strength per unit time from the grid (B 95 0). 30 steps: later single cells at the tip of the run-up differ in single precision.",
+ "covers": [
+  "nhflow_momentum_SI: rz_targets, rz_auto"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "waves",
+  "relaxation_zones"
+ ],
+ "architect": "Hans Bihs",
+ "steps": 30
+}

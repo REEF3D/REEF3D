@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_tl2_nh_zones_a505",
+ "ctrl_set": {
+  "P 48": "30",
+  "P 49": "0"
+ },
+ "steps": 60,
+ "description": "nhflow_3d_si_tl2_nh_zones_a505, 60 steps, a checkpoint every 30 steps: the uninterrupted run of nhflow_3d_si_tl2_nh_zones_a505_restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "waves",
+  "relaxation_zones",
+  "checkpoint"
+ ],
+ "covers": [
+  "the restart of the semi-implicit step with relaxation zones"
+ ],
+ "architect": "Hans Bihs"
+}
