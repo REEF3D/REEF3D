@@ -627,6 +627,8 @@ private:
     void nh_reset();
     template<class R> int nh_islands(lexer *p);
     template<class R> int nh_pattern(lexer *p);
+    template<class R> void nh_wdhyd(lexer *p, bool sw);     // the columns next to a dry one hydrostatic
+    std::vector<char> csw;                                  // the columns that changed in nh_pattern
     template<class R> int nh_lagpat(lexer *p, bool set, long &nact);
     std::string nh_info() const;
     void si_tlbegin(lexer *p);

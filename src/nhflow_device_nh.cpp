@@ -522,6 +522,7 @@ template<class R> int nhflow_device::nh_pattern(lexer *p)
     const R *eta = (const R*)F + offF[NA_SETI], *dep = (const R*)F + offF[NA_DEP];
     const unsigned char *fs = B + offB[NB_FS4];
     int change = 0;
+    csw.assign(NS,0);
 
     for(int a=0; a<p->knox; ++a)
     for(int b=0; b<p->knoy; ++b)
@@ -537,11 +538,41 @@ template<class R> int nhflow_device::nh_pattern(lexer *p)
         if(wet!=(pw[q]>R(0.5)))
         {
         pw[q] = wet ? R(1) : R(0);
+        csw[q] = 1;
         ++change;
         }
     }
 
     return change;
+}
+
+// a column that is dry in the pattern of the pass (wet at t^n), and its neighbours: hydrostatic for the rest of the step
+// (nhflow_momentum_SI::nh_wdhyd); sw: the columns that changed in the pass before as well
+template<class R> void nhflow_device::nh_wdhyd(lexer *p, bool sw)
+{
+    const R *pw = (const R*)F + offF[NA_CPW];
+    R *act = (R*)F + offF[NA_CAC], *ph = (R*)F + offF[NA_CPH];
+    const unsigned char *fs = B + offB[NB_FS4], *wet = B + offB[NB_WET];
+
+    auto dry = [&](long q) { return fs[q]!=0 && ((wet[q]==1 && pw[q]<R(0.5)) || (sw && csw.size()==size_t(NS) && csw[q])); };
+
+    for(int a=0; a<p->knox; ++a)
+    for(int b=0; b<p->knoy; ++b)
+    {
+        const long q = long(a-p->imin)*p->jmax + (b-p->jmin);
+
+        if(fs[q]==0 || !(act[q]>R(0.5)))
+        continue;
+
+        if(dry(q) || dry(q-p->jmax) || dry(q+p->jmax) || (p->j_dir==1 && (dry(q-1) || dry(q+1))))
+        {
+        act[q] = R(0);
+
+        const long c = q*p->kmax - p->kmin;
+            for(int m=0; m<p->knoz; ++m)
+            ph[c+m] = R(0);
+        }
+    }
 }
 
 // the columns whose rows changed their kind since the hierarchy was built (colpat of nh_solve_mg); set: keep the new ones
@@ -615,9 +646,21 @@ void nhflow_device::nh_solve(lexer *p)
     }
 
     const int itwd = p->A537==1 ? 20 : 1;
-    bool dryreg = false, restarted = false;
+    bool dryreg = false, restarted = false, allhyd = false;
     int its = 0, passes = 0, it1 = 0;
     double tabs = 0.0;
+
+    // the last resort of the pattern: the step hydrostatic, from all wet (nh_solve)
+    auto allhydro = [&]()
+    {
+        nh_reset();
+        nh_allwet();
+        const size_t R = bits/8;
+        std::fill((char*)F+R*offF[NA_CAC],(char*)F+R*(offF[NA_CAC]+NS),0);
+        allhyd = restarted = true;
+        dryreg = false;
+        cout<<"NHFLOW semi-implicit non-hydrostatic: wetting and drying not settled in "<<passes<<" passes, hydrostatic step"<<endl;
+    };
 
     // the wet pattern of the start: that of the estimate (its solve on the device or on the host)
     be->sync(err);
@@ -633,6 +676,10 @@ void nhflow_device::nh_solve(lexer *p)
 
         if(dryreg)
         nh_dryrows();
+
+        // hydrostatic next to the columns that are dry in the pattern of this pass
+        if(itwd>1)
+        { if(bits==64) nh_wdhyd<double>(p,itw>3); else nh_wdhyd<float>(p,itw>3); }
 
         // the residual of the state: the face discharges with it, the rows
         nh_faces(H);
@@ -714,10 +761,18 @@ void nhflow_device::nh_solve(lexer *p)
 
         if(!ok)
         {
-            if(itwd==1 || dryreg)
+            if(itwd==1 || allhyd)
             {
             fail = "the coupled eta-phi system (A 520 > 0) has no finite solution";
             break;
+            }
+
+            // singular with the wet area in the dry rows as well: the step hydrostatic
+            if(dryreg)
+            {
+            allhydro();
+            itw = -1;
+            continue;
             }
 
         dryreg = true;
@@ -747,11 +802,19 @@ void nhflow_device::nh_solve(lexer *p)
         if(change==0)
         break;
 
-        // the pattern did not settle: from all wet
+        // the pattern did not settle: from all wet and the start of the step
         if(itw==3 && !restarted)
         {
+        nh_reset();
         nh_allwet();
         restarted = true;
+        }
+
+        // not settled after all passes
+        if(itw==itwd-1 && !allhyd)
+        {
+        allhydro();
+        itw = -1;
         }
     }
 

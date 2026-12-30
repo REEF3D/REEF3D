@@ -1215,6 +1215,38 @@ int nhflow_momentum_SI::nh_islands(lexer *p)
     return nisl;
 }
 
+// A column that falls dry in the step (nPw 0 in the pattern of the pass) is hydrostatic for the rest of the step, and so are
+// its neighbours, as nh_prepare has the columns next to land dry at t^n. The eta of a dry column only balances its faces
+// (Casulli 2009), up to many metres below the bed. The hydrostatic faces take from it no more than the water of the column, but
+// the constraint rows of a non-hydrostatic column next to it took it into their interface slopes ([u . grad z], implicit in
+// eta), and a dry column with its own constraint rows is no longer a row of a monotone system: phi and the levels around it
+// came out by orders wrong, the pattern switched from pass to pass, and after 20 passes the step went on with the last,
+// inconsistent solution (dam model with a 3 cm sheet between piers and banks, dx 5 cm: a column of 2.8 cm fell dry, eta of
+// its neighbour + 15 m in the second pass, 3900 m after 20 passes, the run lost five steps later). sw: columns that still switch
+// after three passes, the same. The non-hydrostatic columns only become fewer from pass to pass. Returns the number of
+// columns that changed on this rank
+int nhflow_momentum_SI::nh_wdhyd(lexer *p, ghostcell *pgc, const std::vector<char> &sw)
+{
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    tS(ii,jj) = 0.0;
+
+    SLICELOOP4
+    tS(i,j) = ((p->wet[IJ]==1 && nPw[IJ]<0.5) || (!sw.empty() && sw[IJ])) ? 1.0 : 0.0;
+
+    exchange4(p,pgc,tS);
+
+    int n=0;
+    SLICELOOP4
+    if(nAct[IJ] && (tS(i,j)>0.5 || tS(i-1,j)>0.5 || tS(i+1,j)>0.5 || (p->j_dir==1 && (tS(i,j-1)>0.5 || tS(i,j+1)>0.5))))
+    {
+    nAct[IJ] = 0;
+    ++n;
+    }
+
+    return n;
+}
+
 void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     const double starttime_nh = pgc->timer();
@@ -1274,6 +1306,20 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     bool restarted = !est;
     bool dryreg = false;
     int wdit = 0;
+    std::vector<char> sw;       // the columns that still switch after three passes (nh_wdhyd)
+
+    // the last resort of the pattern: the step hydrostatic, from all wet (its iteration settles, si_eta2D::solve_wetdry)
+    bool allhyd = false;
+    auto allhydro = [&]()
+    {
+        allhyd = restarted = true;
+        dryreg = false;
+        std::fill(nAct.begin(),nAct.end(),0);
+        std::fill(nPw.begin(),nPw.end(),1.0);
+
+        if(p->mpirank==0)
+        cout<<"NHFLOW semi-implicit non-hydrostatic: wetting and drying not settled in "<<wdit<<" passes, hydrostatic step"<<endl;
+    };
 
     for(int itw=0; itw<itwd; ++itw)
     {
@@ -1287,6 +1333,10 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     SLICELOOP4
     if(nPw[IJ]<0.5)
     nPw[IJ] = 1.0e-6;
+
+    // hydrostatic next to the columns that are dry in the pattern of this pass
+    if(itwd>1)
+    nh_wdhyd(p,pgc,sw);
 
     bool ok = true;
 
@@ -1425,18 +1475,29 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // singular all the same (a group of dry columns over several ranks): once more with the wet area in all dry rows
     if(pgc->globalimin(ok ? 1 : 0)==0)
     {
-        if(itwd==1 || dryreg)
+        if(itwd==1 || allhyd)
         {
         if(p->mpirank==0)
         cout<<"!!! NHFLOW A 510 11/12/13 with A 520 "<<p->A520<<": the coupled eta-phi system is singular !!!"<<endl;
         exit(1);
         }
 
-    // the same pass again
-    dryreg = true;
+    // the same pass again; singular with the wet area as well: the step hydrostatic (below)
     nh_wdpass = true;
     nh_warm = false;
-    --itw;
+
+        if(dryreg)
+        {
+        allhydro();
+        itw = -1;
+        }
+
+        else
+        {
+        dryreg = true;
+        --itw;
+        }
+
     continue;
     }
 
@@ -1445,6 +1506,7 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     // the new wet pattern from eta of x
     int change = 0;
+    sw.assign(itw>=3 ? (size_t)p->imax*p->jmax : 0,0);
     {
     int n=0;
     SLICELOOP4
@@ -1456,6 +1518,8 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
         {
         nPw[IJ] = pn;
         ++change;
+            if(itw>=3)
+            sw[IJ] = 1;
         }
     ++n;
     }
@@ -1467,14 +1531,27 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
         break;
 
         // the pattern of the step before did not settle: from all wet
-        if(itw==3 && !restarted)
+        const bool again = itw==3 && !restarted;
+
+        if(again)
         {
         std::fill(nPw.begin(),nPw.end(),1.0);
         restarted = true;
         }
 
     nh_wdpass = true;
-    nh_warm = est;
+
+    // the restart from the guess of the step, not from the pass before: its levels can be off by many orders (1e12 m), and
+    // the round-off of their residual was then metres, the pattern from it arbitrary
+    nh_warm = est && !again;
+
+        // not settled after all passes
+        if(itw==itwd-1 && !allhyd)
+        {
+        allhydro();
+        nh_warm = false;
+        itw = -1;
+        }
     }
 
     nh_wdpass = false;
