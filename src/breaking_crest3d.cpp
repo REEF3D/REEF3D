@@ -586,8 +586,13 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
     std::vector<int> near;
     near.reserve(64);
 
+    // a crest point with what the second pass needs: the normal as found, the cell centre, the crest offset and the point
+    // of the last step it continues (-1: none)
+    struct found { bc3_point P; double nx, ny, xc, yc, sc, dd; int best; };
+    std::vector<found> fnd;
+
     // ------------------------------------------------------------
-    // 1. crest points
+    // 1. crest points, the points of the last step they continue
     // ------------------------------------------------------------
     for(size_t ig=0; ig<GL.size(); ++ig)
     {
@@ -747,7 +752,7 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
 
         // continue the nearest crest point of the last step within two cells (same orientation)
         const double rm = 2.0*MAX(p->DXN[IP], (p->j_dir==1) ? p->DYN[JP] : 0.0);
-        const bc3_point *best=nullptr;
+        int best=-1;
         double bd = rm*rm;
 
         // large steps (theta-Robin A 310 5, several cells of crest travel per step): a crest point without a
@@ -796,9 +801,134 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
             if(dd<=lim && fabs(Q.nx*nx+Q.ny*ny)>0.7)
             {
                 bd = dd;
-                best = &Q;
+                best = k;
             }
         }
+
+        // the ridge normal within 45 deg of the surface velocity: at a travelling crest u_s points along the direction
+        // of travel; ridges across the direction of travel (on front faces and in troughs, where the curvature along
+        // the direction of travel changes sign) are not crests
+        if(p->j_dir==1)
+        {
+            const double ux = ip(p,us,P.x,P.y), uy = ip(p,vs,P.x,P.y);
+            const double um = sqrt(ux*ux+uy*uy);
+
+            if(um>1.0e-12 && fabs(ux*nx+uy*ny)<0.7071*um)
+            continue;
+        }
+
+        fnd.push_back({P,nx,ny,xc0,yc0,sc,bd,best});
+    }
+    }
+
+    // the breaking of a crest point of the last step goes on in one crest point of this step (on any rank): the one nearest
+    // to its predicted position. The others that continue it are its neighbours along the crest, which have to reach the
+    // onset themselves; when all of them took the breaking over, it crept along the crest by a cell per step
+    struct claim { long long key; double v, x, y, eta; };
+    typedef std::unordered_map<long long,claim> claims;
+    auto qkey = [](const bc3_point &Q) { return ((long long)Q.rank<<32) | (long long)Q.ser; };
+
+    auto heirs = [&](const std::vector<claim> &loc, claims &M)
+    {
+        std::vector<claim> all;
+        bc3_allgather(loc,all,nproc);
+
+        for(const claim &a : all)
+        {
+            auto it = M.emplace(a.key,a);
+            claim &b = it.first->second;
+
+            if(!it.second && (a.v<b.v || (a.v==b.v && (a.x<b.x || (a.x==b.x && a.y<b.y)))))
+            b = a;
+        }
+    };
+
+    auto heir = [](const claims &M, long long key, const bc3_point &P)
+    {
+        auto it = M.find(key);
+        return it!=M.end() && it->second.x==P.x && it->second.y==P.y;
+    };
+
+    claims alive, taken;
+    {
+        std::vector<claim> loc;
+
+        for(const found &F : fnd)
+        if(F.best>=0 && cq(F.best).state==1)
+        loc.push_back({qkey(cq(F.best)),F.dd,F.P.x,F.P.y,F.P.eta});
+
+        heirs(loc,alive);
+    }
+
+    // a crest point on the front face of a breaking crest point Q of the last step takes over its breaking when Q has
+    // vanished and the point is in the upper half of its height (when a breaking crest turns into a bore, the maximum jumps
+    // from the collapsing crest to the top of the bore ahead of it), or when it has become the higher maximum ahead of Q.
+    // Not next to a breaking crest that goes on and not a ripple below it: before, every crest point on the front face took
+    // the breaking over with its onset and scales and handed it on from its own front face. In a short-crested sea
+    // (Hs 6 m, Tp 9 s, dx 2.5 m) one breaker ran through 101 crests, 76 % of all breaking crest points
+    std::vector<int> ahead(fnd.size(),-1);
+    {
+        std::vector<claim> loc;
+
+        for(size_t f=0; f<fnd.size(); ++f)
+        {
+            const found &F = fnd[f];
+            const bc3_point &P = F.P;
+            lexer *p = GL[P.grid].p;
+
+            if(F.best>=0 && cq(F.best).state==1 && heir(alive,qkey(cq(F.best)),P))
+            continue;
+
+            double bs = 1.0e20;
+            i = P.i;
+            j = P.j;
+            const double wl0 = 1.5*MAX(p->DXN[IP], (p->j_dir==1) ? p->DYN[JP] : 0.0);
+
+            // the breaking ones of the candidates (qbrk, in list order)
+            for(int k : qbrk)
+            if(fabs(cq(k).nx*F.nx+cq(k).ny*F.ny)>0.7)
+            {
+                const bc3_point &Q = cq(k);
+                const double mv = (Q.hasC==1) ? Q.C*dtp : 0.0;
+                const double wl = (multi ? MAX(wl0,1.5*Q.d) : wl0) + ((p->A310==5) ? 0.25*fabs(mv) : 0.0);
+                const double dx = P.x-(Q.x+mv*Q.nx);
+                const double dy = P.y-(Q.y+mv*Q.ny);
+                const double s = dx*Q.nx + dy*Q.ny;
+                const double q = fabs(-dx*Q.ny + dy*Q.nx);
+
+                if(s>=-Q.d && s<=Q.sa+Q.d && q<=wl && fabs(s)<bs)
+                {
+                    auto it = alive.find(qkey(Q));
+
+                    if(it!=alive.end() ? (s<Q.d || P.eta<=it->second.eta) : (P.eta<Q.eta-0.5*Q.H))
+                    continue;
+
+                    bs = fabs(s);
+                    ahead[f] = k;
+                }
+            }
+
+            if(ahead[f]>=0)
+            loc.push_back({qkey(cq(ahead[f])),bs,P.x,P.y,P.eta});
+        }
+
+        heirs(loc,taken);
+    }
+
+    // ------------------------------------------------------------
+    // 2. tracking
+    // ------------------------------------------------------------
+    for(size_t f=0; f<fnd.size(); ++f)
+    {
+        found &F = fnd[f];
+        bc3_point &P = F.P;
+        const bc3_grid &G = GL[P.grid];
+        lexer *p = G.p;
+        slice &us=*G.us, &vs=*G.vs, *phi=G.phi;
+        const double nx=F.nx, ny=F.ny, xc0=F.xc, yc0=F.yc, sc=F.sc, d=P.d;
+        const bc3_point *best = (F.best>=0) ? &cq(F.best) : nullptr;
+        i = P.i;
+        j = P.j;
 
         if(best!=nullptr)
         {
@@ -829,6 +959,14 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
                 P.tb[q]=Q.tb[q];
                 P.bh[q]=Q.bh[q];
             }
+
+            // a neighbour of the heir: as a crest that has not broken yet
+            if(P.state==1 && !heir(alive,qkey(Q),P))
+            {
+                P.state = 0;
+                P.b = 0.0;
+                bc3_copy5(P,bc3_point());
+            }
         }
         else
         {
@@ -840,27 +978,9 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
         if(P.state==0)
         {
             const bc3_point *bq=nullptr;
-            double bs = 1.0e20;
-            const double wl0 = 1.5*MAX(p->DXN[IP], (p->j_dir==1) ? p->DYN[JP] : 0.0);
 
-            // the breaking ones of the candidates (qbrk, in list order)
-            for(int k : qbrk)
-            if(fabs(cq(k).nx*nx+cq(k).ny*ny)>0.7)
-            {
-                const bc3_point &Q = cq(k);
-                const double mv = (Q.hasC==1) ? Q.C*dtp : 0.0;
-                const double wl = (multi ? MAX(wl0,1.5*Q.d) : wl0) + ((p->A310==5) ? 0.25*fabs(mv) : 0.0);
-                const double dx = P.x-(Q.x+mv*Q.nx);
-                const double dy = P.y-(Q.y+mv*Q.ny);
-                const double s = dx*Q.nx + dy*Q.ny;
-                const double q = fabs(-dx*Q.ny + dy*Q.nx);
-
-                if(s>=-Q.d && s<=Q.sa+Q.d && q<=wl && fabs(s)<bs)
-                {
-                    bs = fabs(s);
-                    bq = &Q;
-                }
-            }
+            if(ahead[f]>=0 && heir(taken,qkey(cq(ahead[f])),P))
+            bq = &cq(ahead[f]);
 
             if(bq!=nullptr)
             {
@@ -906,18 +1026,6 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
             const double up = un(xc0+d*nx,yc0+d*ny);
 
             usn = u0 + (up-um)/(2.0*d)*sc + 0.5*(up-2.0*u0+um)/(d*d)*sc*sc;
-        }
-
-        // the ridge normal within 45 deg of the surface velocity: at a travelling crest u_s points along the direction
-        // of travel; ridges across the direction of travel (on front faces and in troughs, where the curvature along
-        // the direction of travel changes sign) are not crests
-        if(p->j_dir==1)
-        {
-            const double ux = ip(p,us,P.x,P.y), uy = ip(p,vs,P.x,P.y);
-            const double um = sqrt(ux*ux+uy*uy);
-
-            if(um>1.0e-12 && fabs(ux*nx+uy*ny)<0.7071*um)
-            continue;
         }
 
         // the sign of usn refers to the n of the detection; P.n may have been turned by the matching
@@ -997,7 +1105,6 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
 
         P.ser = (int)pts.size();
         pts.push_back(P);
-    }
     }
 
     // a crest at the edge of a patch found on both grids: the point of the finer grid stays
@@ -1766,6 +1873,7 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, const std::vector<bc3_grid
         P.b = R.b;
         P.nu = R.nu;
         P.sa = R.sa;
+        P.H = R.H;
         bc3_copy5(P,R);
         P.nua = R.nua;
     }
@@ -1782,6 +1890,7 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, const std::vector<bc3_grid
         Q.ton = R.ton;
         Q.b = R.b;
         Q.sa = R.sa;
+        Q.H = R.H;
         bc3_copy5(Q,R);
     }
     }

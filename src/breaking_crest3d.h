@@ -42,10 +42,11 @@ using namespace std;
 //    parabola through eta at -d, 0, +d along n (bilinear values), d the distance across one cell along n.
 //    The sign of n follows the crest point of the last step it continues, a new one takes the sign of u_s.n.
 // 2. tracking: a crest moves less than one cell per step, so every crest point continues the crest point of the
-//    last step nearest to its predicted position (moved by C dt along n) within two cells (same orientation). A crest
-//    point that continues no breaking crest point but lies on the front face of one of the last step takes over its
-//    breaking (and its C until it has its own): when a breaking crest turns into a bore (NHFLOW), the maximum jumps
-//    from the collapsing crest to the top of the bore ahead of it. The crest points within reach of a subdomain border are
+//    last step nearest to its predicted position (moved by C dt along n) within two cells (same orientation). The breaking
+//    of a crest point goes on in one crest point, the nearest to its predicted position; the others are its neighbours
+//    along the crest and have to reach the onset themselves. When no point continues it, or a higher maximum has formed
+//    ahead of it, one point on its front face takes over its breaking (and its C until it has its own): when a breaking
+//    crest turns into a bore (NHFLOW), the maximum jumps from the collapsing crest to the top of the bore ahead of it. The crest points within reach of a subdomain border are
 //    exchanged between the ranks, so the result does not depend on the decomposition. The crest speed C is the
 //    least-squares slope of the positions projected on n (samples every quarter cell of travel, up to 8, C from
 //    at least 4), B = u_s.n / C.
