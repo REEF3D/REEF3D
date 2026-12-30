@@ -295,26 +295,26 @@ void pjm_corr::amr_prepare(lexer *p, fdm *a, poisson *ppois, ghostcell *pgc, fie
     prj_lap(PT_MATRIX);
 }
 
-// X 49: the pressure of the cells inside a body whose faces are all closed (the row 1 x = 0 of poisson_pcorr) from the open
-// cells next to them, with the hydrostatic difference, two layers.  They kept the pressure of the last step in which
-// they were open, or 0, while the pressure of a closed tank moves by a constant: when the hull leaves such a cell, the old
-// value was a jump at its open faces (1e3 Pa in air: 1e5 m/s2 and the end of the run, a box in a tank under one patch, G 7 1)
+// The pressure of the cells with their centre inside a floating body from the cells outside next to them, with the
+// hydrostatic difference, two layers.  It is no pressure of the fluid, but the predictor of the next step takes it, and
+// the fluid gets it when the hull leaves the cell.
+//   A cell with small open shares of its faces (X 49): the correction that takes the rest of its divergence through them
+//   is the larger the smaller they are, and the pressure adds the corrections up from step to step.  A box of density
+//   500 floating in a collapsing column of water (0.3 m): 3e6 Pa in the hull, where the water had 3e3, shocks at every
+//   cell the hull left, 500 m/s after 0.23 s.  Only the cells with small shares, up to 0.5: the same later.  The open
+//   projection (X 49 0) as well: 1200 m/s after 0.23 s.
+//   A cell with all its faces closed (the row 1 x = 0 of poisson_pcorr) kept the pressure of the last step in which it
+//   was open, or 0, while the pressure of a closed tank moves by a constant (a box in a tank under one patch, G 7 1).
 static void body_press_extend(lexer *p, fdm *a, ghostcell *pgc, int gcval)
 {
     int i,j,k;
-    int n=0;
     const double unset = 1.0e30;
     const bool single = gfm_single(p);
 
     std::vector<std::array<int,3>> cell;
     LOOP
-    {
-        const matrix_diag &M = a->M;
-        if(M.n[n]==0.0 && M.s[n]==0.0 && M.w[n]==0.0 && M.e[n]==0.0 && M.t[n]==0.0 && M.b[n]==0.0
-           && a->fb(i,j,k)<0.0 && (!single || pic_gfm_water(p,a,i,j,k)))
-        cell.push_back({i,j,k});
-        ++n;
-    }
+    if(a->fb(i,j,k)<0.0 && (!single || pic_gfm_water(p,a,i,j,k)))
+    cell.push_back({i,j,k});
 
     // (level 0: all ranks together, the halo updates below are collective)
     if((p->amr_patch==0 ? pgc->globalisum((int)cell.size()) : (int)cell.size())==0)
@@ -387,8 +387,10 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
     // D 1 2: the pressure of the cells inside the solids from the fluid
     solid_press_extend(p,a,pgc,a->press,gcval_press);
 
-    // (without refinement it changed nothing in a dropped, a heeled and a drifting box)
-    if(p->X49>0 && p->X10>0 && p->G1>0)
+    // (not with X 198: the bodies take their motion from the predicted velocity inside the hull, and the pressure there
+    // is part of it.  Not with the stages of N 40 2, 3, 4 and the open projection: the light box stopped with them all the
+    // same, later, and a swimming fish was 7 % slower, further from X 198 2)
+    if(p->X10>0 && p->X198==0 && (p->X49>0 || p->N40==5 || p->N40==6))
     body_press_extend(p,a,pgc,gcval_press);
 
     prj_lap(PT_PRESS);
