@@ -646,6 +646,29 @@ double sflow_amr::si_mass()
     return m;
 }
 
+// the outputs after a step, also after the first patches of the adaptive refinement
+void sflow_amr::si_outfill(ghostcell *pgc)
+{
+    // the outputs on the finest grid (gauges, probes, free surface) read the end-of-step state of the patches up to the cells
+    // around them (fills_current), as the explicit step (step_end).  Without it an output within two cells of a rank boundary
+    // through a patch came from level 0: a gauge at a dike gave another level on 4 ranks than on one
+    if(nblk==0 && patches_total>0)
+    {
+    double t0 = MPI_Wtime();
+    cache_stage(0);
+    for(int l=1; l<=maxlev; ++l)
+    fill_level(pgc,l,0);
+    tm[0] += MPI_Wtime()-t0;
+
+    comms_off guard(pgc);
+    for(auto q : P)
+    {
+        sflow_amr_patch *c = SP(q);
+        c->psim->face_velocities(c->pp,c->b,pgc,c->b->WL);
+    }
+    }
+}
+
 // --------------------------------------------------------------------- the step
 void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
 {
@@ -661,7 +684,10 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
         psim0->step_single(p,b,pgc);
 
         if(maxlev>=1 && regrid_int>0 && p->count%regrid_int==0)
+        {
         regrid(p,pgc,false);
+        si_outfill(pgc);
+        }
         load_step(p);
         return;
     }
@@ -969,24 +995,7 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
     fill_level0(pgc,0);
     }
 
-    // the outputs on the finest grid (gauges, probes, free surface) read the end-of-step state of the patches up to the cells
-    // around them (fills_current), as the explicit step (step_end).  Without it an output within two cells of a rank boundary
-    // through a patch came from level 0: a gauge at a dike gave another level on 4 ranks than on one
-    if(nblk==0 && patches_total>0)
-    {
-    double t0 = MPI_Wtime();
-    cache_stage(0);
-    for(int l=1; l<=maxlev; ++l)
-    fill_level(pgc,l,0);
-    tm[0] += MPI_Wtime()-t0;
-
-    comms_off guard(pgc);
-    for(auto q : P)
-    {
-        sflow_amr_patch *c = SP(q);
-        c->psim->face_velocities(c->pp,c->b,pgc,c->b->WL);
-    }
-    }
+    si_outfill(pgc);
 
     load_step(p);
 }

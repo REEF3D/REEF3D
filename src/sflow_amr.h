@@ -424,6 +424,7 @@ private:
     template<class F> void si_level0(ghostcell*, F);
     template<class F> void si_level(ghostcell*, int, F);
     template<class F> void si_all(ghostcell*, F);
+    void si_outfill(ghostcell*);
     void si_fillq(ghostcell*);
     void si_fillS(ghostcell*, int, int, const std::function<slice&(int,int)>&);
     double si_interp(lexer*, fdm2D*, slice&, int, int, int, int);

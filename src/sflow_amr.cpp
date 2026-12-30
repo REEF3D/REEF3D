@@ -1468,7 +1468,8 @@ int sflow_amr::flagl(int l, int I, int J)
 void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
 {
     const int ntl = (si==1 && b0->sg==nullptr) ? sflow_momentum_SI::NTL : 0;
-    old_run(l,17+ntl,7140+l,oldP,
+    const int nlo = (ntl>0) ? 8 : 0;        // (the faces at the low sides)
+    old_run(l,17+ntl+nlo,7140+l,oldP,
             [&](reefamr_patch *q, int io, int jo, double *v)
             {
                 sflow_amr_patch *o = SP(q);
@@ -1491,6 +1492,9 @@ void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
                 const std::array<slice*,sflow_momentum_SI::NTL> h = o->psim->levels();
                 for(int k=0; k<ntl; ++k)
                 v[17+k] = o->psim->qini ? (*h[k])(io,jo) : NAN;
+                // and those at its low sides, for the cells at the low edges of the new patch
+                for(int k=0; k<nlo; ++k)
+                v[17+ntl+k] = o->psim->qini ? ((k%2==0) ? (*h[k])(io-1,jo) : (*h[k])(io,jo-1)) : NAN;
                 }
             },
             [&](reefamr_patch *q, int id, int ii, int jj, const double *v)
@@ -1515,6 +1519,16 @@ void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
                 const std::array<slice*,sflow_momentum_SI::NTL> h = c.psim->levels();
                 for(int k=0; k<ntl; ++k)
                 (*h[k])(ii,jj) = v[17+k];
+                // the faces on the low edges of the box: a patch that is kept has them, a patch with another box around the
+                // same cells took the mean of the cells instead (q_fresh), and which patches keep their box depends on
+                // the ranks.  (An edge to another patch: si_fillq)
+                for(int k=0; k<nlo; ++k)
+                {
+                if(k%2==0 && ii==EXT)
+                (*h[k])(ii-1,jj) = v[17+ntl+k];
+                if(k%2==1 && jj==EY)
+                (*h[k])(ii,jj-1) = v[17+ntl+k];
+                }
                 }
                 c.blkold[(size_t)bi*(c.ny>>sy)+bj] = 1;
             });
