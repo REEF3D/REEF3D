@@ -548,6 +548,26 @@ void sflow_momentum_SI::si_restore(lexer *p, fdm2D* b, ghostcell* pgc)
     }
 }
 
+void sflow_momentum_SI::ckpt_new(lexer *p)
+{
+    // a checkpoint after a regrid: the patches new at that regrid hold NaN where the values of the step before are not known
+    // (sflow_amr::ini_patch_defaults), at least in the cells around them.  They go on as in the run that wrote the checkpoint:
+    // q_fresh at the next step (as a grid of the step before, ckpt_restored, the NaN went into the eta system)
+    bool nw = false;
+
+    SLICELOOP4
+    if(std::isnan(WLo(i,j)))
+    nw = true;
+
+    if(!nw)
+    return;
+
+    qini = false;
+    wini = true;
+    nh_first = true;
+    nh_x0 = false;
+}
+
 // a patch new at a regrid: the face discharges of t^n are those of the patches it replaces (sflow_amr::ini_patch_old), the
 // others (NaN) the mean of the cells, as at the first step (si_begin)
 void sflow_momentum_SI::q_fresh(lexer *p, fdm2D *b, ghostcell *pgc)

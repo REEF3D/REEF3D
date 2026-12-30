@@ -226,7 +226,12 @@ bool sflow_amr::ckpt_read(reefckpt &ck, string &msg)
     // semi-implicit free surface: the face discharges of the checkpoint
     for(auto q : P)
     if(SP(q)->psim!=nullptr)
+    {
     SP(q)->psim->ckpt_restored();
+
+        if(q->lev>=1)
+        SP(q)->psim->ckpt_new(SP(q)->pp);
+    }
 
     if(ck.has("sflow_amr_sub"))
     {
