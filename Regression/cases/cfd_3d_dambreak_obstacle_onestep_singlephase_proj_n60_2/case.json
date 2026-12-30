@@ -1,0 +1,21 @@
+{
+ "base": "cfd_3d_dambreak_obstacle_onestep_singlephase",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "cfd_3d_dambreak_obstacle_onestep_singlephase",
+ "same_as_rtol": 0.05,
+ "same_as_atol": 0.0001,
+ "description": "`cfd_3d_dambreak_obstacle_onestep_singlephase` with N 60 2: the projection of the single phase on the reference device in single precision (`pgr` 3 of `cfk_prow`, `cfk_pvel`, `cfk_mpred`: p = 0 at the free surface, the cells in the air not active), the velocities held on the device; `same_as` the CPU run within 5e-2, the divergence within 1e-4 absolute",
+ "tags": [
+  "3d",
+  "dambreak",
+  "device",
+  "onestep",
+  "projection",
+  "solid"
+ ],
+ "covers": [
+  "pgr 3 of cfk_prow, cfk_pvel and cfk_mpred: p = 0 at the free surface on a device"
+ ]
+}

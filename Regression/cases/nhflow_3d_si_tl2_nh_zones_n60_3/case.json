@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_si_tl2_nh_zones",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_si_tl2_nh_zones",
+ "same_as_rtol": 1e-05,
+ "description": "nhflow_3d_si_tl2_nh_zones on the reference device in double precision (N 60 3): the relaxation zones of the semi-implicit step on the device.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "waves",
+  "relaxation_zones"
+ ],
+ "architect": "Hans Bihs"
+}
