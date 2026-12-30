@@ -1061,7 +1061,13 @@ void nhflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
     if(pp->A510==3 && pp->A534!=1)
     c->pmom = new nhflow_momentum_RK3(pp,d,pgc,c->p6dof,c->pvrans,c->pdf);
     if(pp->A534==1)
-    c->pmom = new nhflow_momentum_SI(pp,d,pgc,c->p6dof,c->pvrans,c->pdf,true);
+    {
+    nhflow_momentum_SI *psi = new nhflow_momentum_SI(pp,d,pgc,c->p6dof,c->pvrans,c->pdf,true);
+        // the thin-water depth of the native grid (A 546)
+        if(nhflow_momentum_SI *m0 = dynamic_cast<nhflow_momentum_SI*>(mom0))
+        psi->thin_cell = m0->thin_cell;
+    c->pmom = psi;
+    }
     
     // the filter of the sigma metrics (nhflow_sigma::sigma_update) takes the filled cells around the patch up to the
     // margin: without them the cells beyond the computed range were 0 in its slices and the depth filter gave wrong

@@ -801,7 +801,9 @@ private:
     // wave breaking (A 550 1/3/4): the breaking viscosity vb of the columns from the water level of the step, used in the
     // next step (horizontal diffusion of the predictor, column operator); nbrk_lim: its cap for the explicit diffusion
     nhflow_breaking *pbrk = nullptr;
-    double thin_depth(lexer*);
+    double thin_depth(lexer*);          // A 546
+    void thin_ini(lexer*, ghostcell*);  // its default on a fine grid
+    double thin_cell=0.05;
     double vb_layer(lexer*, fdm_nhf*, int, int, int);
     bool faces_set=false;
 

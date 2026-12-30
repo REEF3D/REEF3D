@@ -230,6 +230,10 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     // non-hydrostatic pressure (A 520 > 0): the coupled eta-phi system (nhflow_momentum_SI_nh.cpp)
     nh_ini(p);
 
+    // the thin-water depth of this grid (the default of A 546)
+    if(!block)
+    thin_ini(p,pgc);
+
     // VRANS (B 200): porous structures (nhflow_momentum_SI_vrans.cpp)
     vr_ini(p);
 
@@ -1756,7 +1760,25 @@ double nhflow_momentum_SI::thin_depth(lexer *p)
     // With generated waves (B 92) a tenth of their height at most
     const double H = p->B92>0 ? MAX(p->B91_1,p->B93_1) : 0.0;
 
-    return (H>0.0 && p->A546==0.05) ? MIN(p->A546,0.1*H) : p->A546;
+    if(p->A546!=0.05)
+    return p->A546;
+
+    // without generated waves: with the cells of the grid (thin_ini)
+    return H>0.0 ? MIN(p->A546,0.1*H) : MIN(p->A546,thin_cell);
+}
+
+void nhflow_momentum_SI::thin_ini(lexer *p, ghostcell *pgc)
+{
+    // the default of A 546 on a fine grid: a twentieth of the cell size, 5 A 544 at least; cells of 1 m and more keep the
+    // 0.05 m. Below A 546 the momentum is advected with less than its velocity (48 % at 0.6 A 546), gravity acts in full:
+    // a steady sheet of 3 cm behind a dam in the laboratory (dx 5 cm) ran at 4 - 5 m/s with the 0.05 m, its head gives 2.5
+    // m/s; the explicit step and A 546 0.005: 2.2 - 2.4 m/s. The mean cell size of all ranks, the depth in steps of 0.1 mm
+    // (the same on any number of ranks); the patches and blocks take that of the native grid (nhflow_amr)
+    double hx, hy;
+    nh_spacing(p,pgc->mpi_comm,hx,hy);
+    const double h = p->j_dir==1 ? MIN(hx,hy) : hx;
+
+    thin_cell = MAX(1.0e-4*floor(500.0*h + 0.5),5.0*p->A544);
 }
 
 double nhflow_momentum_SI::vb_layer(lexer *p, fdm_nhf *d, int a, int b, int kk)
