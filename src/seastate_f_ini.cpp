@@ -710,6 +710,8 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 718: diffraction must be 0 (off), 1 (as SWAN, total energy), 2 (per frequency), 3 (from an FNPF transfer function, seastate-transfer.r3k) or 4 (by SEASTATE itself, from the mild-slope equation)";
     else if(p->A718==4 && (coupled || p->A700!=2))
     msg = "A 718 4: stationary runs (A 700 2) of SEASTATE alone for now";
+    else if(p->A718==4 && g1>0)
+    msg = "A 718 4: without mesh refinement (G 1) for now";
     else if(p->A718>=3 && g1>0 && p->A795>0.0)
     msg = "A 718 3 and 4 with mesh refinement (G 1): not with the spectral sparsity (A 795)";
     else if(p->A718>=1 && p->A770==1)

@@ -509,6 +509,10 @@ void seastate_f::companion(lexer *p, ghostcell *pgc)
     // the transport of the run on the companion field (the spectra swapped), until its Hs settles
     second_begin(p,pgc,0);
 
+    // K of SEASTATE itself holds the breaking and the friction, so this solution has them too
+    if(p->A718==4)
+    transfer_losses(p,pgc);
+
     std::vector<double> h0(size_t(p->knox)*p->knoy,0.0), q0, q1;
     const double floor = std::max(0.04*std::sqrt(ptrans->mk),1.0e-6);
     double c = 1.0;
@@ -535,6 +539,7 @@ void seastate_f::companion(lexer *p, ghostcell *pgc)
         c = pgc->globalmax(c);
         }
     second_end(p,pgc,0);
+    ptsolv->loss_field(nullptr,0);
     tit = it;
 }
 

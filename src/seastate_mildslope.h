@@ -38,19 +38,34 @@ Linear waves of one frequency over a sloping bed, the mild-slope equation
 
 with refraction, diffraction, shoaling and reflection together. Exact for
 linear waves in front of and behind vertical walls in constant depth.
-nx x ny square cells of the side dx, a five-point scheme, k^2 taken so
-that the scheme carries a wave with its own length (mean over the
-directions). One factorisation per frequency holds for all directions.
+nx x ny square cells of the side dx, a five-point scheme, k^2 and c cg
+taken so that the scheme carries a wave with its own length and energy flux
+(mean over the directions), the incident waves with the length that the
+scheme gives their direction: otherwise the scattered waves do not cancel
+them in a shadow many wave lengths long. One factorisation per frequency
+holds for all directions.
 
 depth       still water depth [m] of the cells (i nx slowest), 0 or
             less: land
+shape       the shoreline, optional: positive on water, its zero line between
+            the centres of the cells cuts them (open part of the faces, water
+            in the cell, length and normal of the shoreline). Without it the
+            shoreline follows the faces of the cells, a staircase, with
+            errors of the first order in dx that are large at a reflecting
+            round or oblique shore
 walls       closed faces between wet cells, e.g. the obstacle lines of the
             spectral model: bx[(nx+1)*ny] between i-1 and i, by[nx*(ny+1)]
             between j-1 and j; the reflection coefficient, -1: open
-shore       the reflection of the land faces, Kr = min(1, 0.1 xi^2) with
-            xi = tan(beta)/sqrt(Hs/L0), L0 = 2 pi g/omega^2 (Battjes 1974),
-            of every frequency; tan(beta) the mean slope from the land
-            face to the first cell with 1.5 Hs of water. Hs = 0: Kr = 1
+shore       the reflection of the shore, Kr = a xi^2/(b + xi^2) with
+            xi = tan(beta)/sqrt(Hs/L0), L0 = 2 pi g/omega^2 (Seelig and
+            Ahrens 1981), of every frequency; a rough natural shore a 0.6,
+            b 6.6, from a slope of 1:2 over to a smooth wall at 1:1, a 1,
+            b 5.5; tan(beta) the mean slope from the shore to the first cell
+            with 1.5 Hs of water. Hs of the sea there, one value or per
+            cell. Hs = 0: Kr = 1
+loss        the loss rate w of the energy [1/s] per cell, e.g. the breaking
+            of the sea, and the coefficient Cb of the JONSWAP friction:
+            i omega w phi on the left side
 h0          the depth outside of the box, in which the incident plane waves
             of unit amplitude run. Eight cells around the box lead over to
             it, then an absorbing layer (PML) takes the scattered waves
@@ -71,10 +86,13 @@ class seastate_mildslope
 public:
     typedef std::complex<double> cplx;
 
-    seastate_mildslope(int nx, int ny, double dx, const std::vector<double> &depth, double h0);
+    seastate_mildslope(int nx, int ny, double dx, const std::vector<double> &depth, double h0,
+                       const std::vector<double> &shape = std::vector<double>());
 
     void walls(const std::vector<float> &bx, const std::vector<float> &by);
-    void shore(double Hs) {hshore = Hs;}
+    void shore(double Hs) {hshore = Hs; Hsea.clear();}
+    void shore(const std::vector<float> &Hs);
+    void loss(const std::vector<float> &w, double Cb);
 
     // K2, jx, jy: [direction][cell of the box]
     void solve(double f, const std::vector<double> &th, std::vector<std::vector<float>> &K2,
@@ -92,6 +110,7 @@ private:
         std::vector<cplx> L;        // (|S|+|B|) x |S|, unit lower part, the inverse diagonal on the diagonal
     };
 
+    void shoreline(const std::vector<double> &shape);
     int dissect(int i0, int i1, int j0, int j1);
     void factor(int n, std::vector<cplx> &U);
     void substitute(std::vector<cplx> &b, int nrhs) const;
@@ -100,8 +119,13 @@ private:
     int nx, ny, m, ramp, pml, Nx, Ny;
     double dx, h0, hshore = 0.0;
     std::vector<double> H;          // with the layer around the box
+    std::vector<float> Hsea;        // Hs of the sea at the shores, with the layer
+    std::vector<float> W;           // loss rate of the energy, with the layer
+    double cfr = 0.0;
     std::vector<float> wx, wy;      // closed faces, with the layer
     std::vector<char> wet;
+    bool cut = false;
+    std::vector<float> vol, ofx, ofy;   // the water in the cells, the open part of the faces
 
     // the matrix: diagonal, coupling to i+1 and to j+1
     std::vector<cplx> D, Ax, Ay;

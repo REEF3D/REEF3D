@@ -55,9 +55,24 @@ namespace
         }
         return s/16.0;
     }
+
+    // the energy flux that the central differences see of a wave over its own, mean over the directions: c cg is taken larger
+    // by it, so that a wave keeps its flux where its length changes
+    double flux(double k, double dx)
+    {
+        const double q = std::min(k*dx,0.5*pi);
+        double s = 0.0;
+        for(int n=0; n<16; ++n)
+        {
+        const double a = (n+0.5)/32.0*pi, c = std::cos(a), d = std::sin(a);
+        s += (c*std::sin(q*c)+d*std::sin(q*d))/q;
+        }
+        return s/16.0;
+    }
 }
 
-seastate_mildslope::seastate_mildslope(int nx_, int ny_, double dx_, const std::vector<double> &depth, double h0_)
+seastate_mildslope::seastate_mildslope(int nx_, int ny_, double dx_, const std::vector<double> &depth, double h0_,
+                                       const std::vector<double> &shape)
     : nx(nx_), ny(ny_), ramp(8), pml(12), dx(dx_), h0(h0_)
 {
     m = ramp+pml;
@@ -78,11 +93,104 @@ seastate_mildslope::seastate_mildslope(int nx_, int ny_, double dx_, const std::
     }
 
     wet.resize(H.size());
+    vol.resize(H.size());
     for(size_t n=0; n<H.size(); ++n)
+    {
     wet[n] = H[n]>0.0;
+    vol[n] = wet[n] ? 1.0f : 0.0f;
+    }
+
+    cut = !shape.empty();
+    if(cut)
+    shoreline(shape);
 
     wx.assign(size_t(Nx+1)*Ny,-1.0f);
     wy.assign(size_t(Nx)*(Ny+1),-1.0f);
+}
+
+// the shoreline through the cells: where the shape, linear between the centres of the cells, is zero. The open part of the faces
+// and the water in the cells; the centre of a cell can lie on land then
+void seastate_mildslope::shoreline(const std::vector<double> &shape)
+{
+    auto S = [&](int i, int j) {return shape[size_t(std::min(std::max(i-m,0),nx-1))*ny + std::min(std::max(j-m,0),ny-1)];};
+    // the positive part of a line from a to b
+    auto part = [](double a, double b) {return a>0.0 ? (b>0.0 ? 1.0 : a/(a-b)) : (b>0.0 ? b/(b-a) : 0.0);};
+
+    ofx.assign(size_t(Nx+1)*Ny,1.0f);
+    ofy.assign(size_t(Nx)*(Ny+1),1.0f);
+    for(int i=0; i<=Nx; ++i)
+    for(int j=0; j<Ny; ++j)
+    {
+    auto M = [&](int b) {return 0.5*(S(i-1,b)+S(i,b));};
+    const double c = M(j);
+    ofx[size_t(i)*Ny+j] = float(0.5*(part(0.5*(M(j-1)+c),c)+part(c,0.5*(c+M(j+1)))));
+    }
+    for(int i=0; i<Nx; ++i)
+    for(int j=0; j<=Ny; ++j)
+    {
+    auto M = [&](int a) {return 0.5*(S(a,j-1)+S(a,j));};
+    const double c = M(i);
+    ofy[size_t(i)*(Ny+1)+j] = float(0.5*(part(0.5*(M(i-1)+c),c)+part(c,0.5*(c+M(i+1)))));
+    }
+
+    const std::vector<double> H0 = H;
+    const int ns = 16;
+    for(int i=0; i<Nx; ++i)
+    for(int j=0; j<Ny; ++j)
+    {
+    const size_t c = size_t(i)*Ny+j;
+    double lo = S(i,j), hi = lo;
+        for(int a=i-1; a<=i+1; ++a)
+        for(int b=j-1; b<=j+1; ++b)
+        {
+        lo = std::min(lo,S(a,b));
+        hi = std::max(hi,S(a,b));
+        }
+        if(lo>0.0 || hi<=0.0)
+        {
+        vol[c] = lo>0.0 ? 1.0f : 0.0f;
+        wet[c] = lo>0.0;
+        continue;
+        }
+    int w = 0;
+        for(int u=0; u<ns; ++u)
+        for(int v=0; v<ns; ++v)
+        {
+        const double x = (u+0.5)/ns-0.5, y = (v+0.5)/ns-0.5, p = std::fabs(x), q = std::fabs(y);
+        const int a = x>0.0 ? i+1 : i-1, b = y>0.0 ? j+1 : j-1;
+        w += (1.0-p)*((1.0-q)*S(i,j)+q*S(i,b))+p*((1.0-q)*S(a,j)+q*S(a,b))>0.0;
+        }
+    const float open = ofx[size_t(i)*Ny+j]+ofx[size_t(i+1)*Ny+j]+ofy[size_t(i)*(Ny+1)+j]+ofy[size_t(i)*(Ny+1)+j+1];
+    vol[c] = float(w)/float(ns*ns);
+    wet[c] = w>0 && open>1.0e-3f;
+
+        // the depth of a cell whose centre is on land: that of the water next to it
+        if(wet[c] && !(H0[c]>0.0))
+        {
+        double q = 0.0, r = 0.0;
+            for(int a=std::max(i-1,0); a<=std::min(i+1,Nx-1); ++a)
+            for(int b=std::max(j-1,0); b<=std::min(j+1,Ny-1); ++b)
+            if(H0[size_t(a)*Ny+b]>0.0)
+            {
+            const double g = a==i || b==j ? 2.0 : 1.0;
+            q += g*H0[size_t(a)*Ny+b];
+            r += g;
+            }
+        wet[c] = r>0.0;
+        H[c] = r>0.0 ? q/r : 0.0;
+        }
+    }
+
+    // a face to a cell without water is closed, and part of the shoreline of the other cell
+    auto dry = [&](int i, int j) {return i>=0 && j>=0 && i<Nx && j<Ny && !wet[size_t(i)*Ny+j];};
+    for(int i=0; i<=Nx; ++i)
+    for(int j=0; j<Ny; ++j)
+    if(dry(i-1,j) || dry(i,j))
+    ofx[size_t(i)*Ny+j] = 0.0f;
+    for(int i=0; i<Nx; ++i)
+    for(int j=0; j<=Ny; ++j)
+    if(dry(i,j-1) || dry(i,j))
+    ofy[size_t(i)*(Ny+1)+j] = 0.0f;
 }
 
 void seastate_mildslope::walls(const std::vector<float> &bx, const std::vector<float> &by)
@@ -97,6 +205,33 @@ void seastate_mildslope::walls(const std::vector<float> &bx, const std::vector<f
     for(int j=0; j<=Ny; ++j)
     if(j-m>=0 && j-m<=ny)
     wy[size_t(i)*(Ny+1)+j] = by[size_t(std::min(std::max(i-m,0),nx-1))*(ny+1) + (j-m)];
+}
+
+// Hs of the sea per cell of the box
+void seastate_mildslope::shore(const std::vector<float> &Hs)
+{
+    hshore = 1.0;
+    Hsea.resize(H.size());
+    for(int i=0; i<Nx; ++i)
+    for(int j=0; j<Ny; ++j)
+    Hsea[size_t(i)*Ny+j] = Hs[size_t(std::min(std::max(i-m,0),nx-1))*ny + std::min(std::max(j-m,0),ny-1)];
+}
+
+// the loss rate goes on outwards and fades to zero with the depth
+void seastate_mildslope::loss(const std::vector<float> &w, double Cb)
+{
+    cfr = Cb;
+    W.clear();
+    if(w.empty())
+    return;
+    W.assign(H.size(),0.0f);
+    for(int i=0; i<Nx; ++i)
+    for(int j=0; j<Ny; ++j)
+    {
+    const int a = std::min(std::max(i-m,0),nx-1), b = std::min(std::max(j-m,0),ny-1);
+    const int d = std::max(std::max(m-i,i-(Nx-1-m)),std::max(m-j,j-(Ny-1-m)));
+    W[size_t(i)*Ny+j] = w[size_t(a)*ny+b]*float(1.0-std::min(std::max(double(d)/ramp,0.0),1.0));
+    }
 }
 
 // the region i0..i1, j0..j1 of the cells: halves and the line of cells between them
@@ -357,7 +492,7 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     const cplx I(0.0,1.0), zero(0.0,0.0);
 
     // of the incident waves
-    const double k0 = seastate_wavenumber(om,h0), a0 = ccg(om,k0,h0), s0 = scheme(k0,dx);
+    const double k0 = seastate_wavenumber(om,h0), a0 = ccg(om,k0,h0)/flux(k0,dx), s0 = scheme(k0,dx);
 
     std::vector<double> k(nc,0.0), a(nc,0.0), s2(nc,0.0);
     for(size_t c=0; c<nc; ++c)
@@ -372,7 +507,7 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
         continue;
         }
     k[c] = seastate_wavenumber(om,h);
-    a[c] = ccg(om,k[c],h);
+    a[c] = ccg(om,k[c],h)/flux(k[c],dx);
     s2[c] = scheme(k[c],dx);
     }
 
@@ -395,6 +530,18 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     {
     ct[r] = std::cos(th[r]);
     st[r] = std::sin(th[r]);
+    // the length with which the scheme carries a wave in this direction: only then the scattered waves cancel the incident
+    // ones in a shadow many wave lengths behind the structure
+    double q = k0;
+        for(int it=0; it<20; ++it)
+        {
+        const double u = 0.5*q*dx*ct[r], v = 0.5*q*dx*st[r];
+        const double e = 4.0*(std::pow(std::sin(u),2.0)+std::pow(std::sin(v),2.0))/(dx*dx)-s0;
+        const double g = 2.0*(ct[r]*std::sin(2.0*u)+st[r]*std::sin(2.0*v))/dx;
+        q -= e/g;
+        }
+    ct[r] *= q/k0;
+    st[r] *= q/k0;
     }
 
     // the incident waves on the cells: the product of two factors
@@ -409,11 +556,17 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
 
     // the reflection of a land face of the cell i,j; di,dj: towards the land. The slope from the face to the first cell
     // offshore of it with 1.5 Hs of water, where the waves begin to break: a quay or a cliff has it at once
+    auto reflection = [&](double t, double Hs)
+    {
+        const double x2 = t*t*2.0*pi*grav/(om*om*Hs), v = std::min(std::max(2.0*t-1.0,0.0),1.0), s = v*v*(3.0-2.0*v);
+        return (0.6+0.4*s)*x2/(x2+6.6-1.1*s);
+    };
     auto land = [&](int i, int j, int di, int dj)
     {
         if(!(hshore>0.0))
         return 1.0;
         double t = 0.0;
+        const double Hs = Hsea.empty() ? hshore : double(Hsea[size_t(i)*Ny+j]);
         for(int n=0; ; ++n)
         {
         const int a = i-n*di, b = j-n*dj;
@@ -421,10 +574,32 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
         break;
         const double d = H[size_t(a)*Ny+b];
         t = d/((n+0.5)*dx);
-        if(d>=1.5*hshore)
+        if(d>=1.5*Hs)
         break;
         }
-        return std::min(1.0,0.1*t*t*2.0*pi*grav/(om*om*hshore));
+        return reflection(t,Hs);
+    };
+
+    // the same for a shoreline through the cell i,j, wall normal ex,ey towards the land
+    auto beach = [&](int i, int j, double ux, double uy)
+    {
+        if(!(hshore>0.0))
+        return 1.0;
+        double t = 0.0;
+        const double Hs = Hsea.empty() ? hshore : double(Hsea[size_t(i)*Ny+j]);
+        const double s0 = (vol[size_t(i)*Ny+j]-0.5)*dx;     // from the centre of the cell to the shoreline
+        for(int n=1; ; ++n)
+        {
+        const double s = 0.5*n*dx, x = i+(s0-s)*ux/dx, y = j+(s0-s)*uy/dx;
+        const int a = int(std::lround(x)), b = int(std::lround(y));
+        if(a<0 || b<0 || a>=Nx || b>=Ny || !wet[size_t(a)*Ny+b])
+        break;
+        const double d = H[size_t(a)*Ny+b];
+        t = d/s;
+        if(d>=1.5*Hs)
+        break;
+        }
+        return reflection(t,Hs);
     };
 
     D.assign(nc,zero);
@@ -441,11 +616,26 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
         if(!wet[c])
         continue;
 
-    D[c] += s2[c]*a[c]*dx*dx*sx[2*i+1]*sy[2*j+1];
-    const double e = (s2[c]*a[c]-s0*a0)*dx*dx;
+    D[c] += s2[c]*a[c]*vol[c]*dx*dx*sx[2*i+1]*sy[2*j+1];
+    const double e = (s2[c]*a[c]*vol[c]-s0*a0)*dx*dx;
         if(e!=0.0)
         for(int r=0; r<nr; ++r)
         b[c*nr+r] -= e*inc(i,j,r);
+
+        // the losses: breaking of the sea and friction at the bed
+        double w = W.empty() ? 0.0 : double(W[c]);
+        if(cfr>0.0)
+        {
+        const double q = om/std::sinh(std::min(k[c]*H[c],30.0));
+        w += cfr/(grav*grav)*q*q;
+        }
+        if(w>0.0)
+        {
+        const cplx q = I*(om*w*double(vol[c])*dx*dx);
+        D[c] += q;
+            for(int r=0; r<nr; ++r)
+            b[c*nr+r] -= q*inc(i,j,r);
+        }
 
         for(int q=0; q<4; ++q)
         {
@@ -459,10 +649,11 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
             }
         const size_t n = size_t(i+di)*Ny+(j+dj);
         const float w = q<2 ? wx[size_t(i+std::max(di,0))*Ny+j] : wy[size_t(i)*(Ny+1)+j+std::max(dj,0)];
+        const double open = !cut ? 1.0 : (q<2 ? ofx[size_t(i+std::max(di,0))*Ny+j] : ofy[size_t(i)*(Ny+1)+j+std::max(dj,0)]);
 
             if(wet[n] && w<0.0f)
             {
-            const double af = 2.0*a[c]*a[n]/(a[c]+a[n]);
+            const double af = open*2.0*a[c]*a[n]/(a[c]+a[n]);
             const cplx v = af*tang/norm;
             D[c] -= v;
             if(q==0)
@@ -475,11 +666,26 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
             continue;
             }
 
-        const double R = w>=0.0f ? double(w) : land(i,j,di,dj);
-        const cplx g = I*k[c]*((1.0-R)/(1.0+R))*dx*a[c];
+        const double R = w>=0.0f ? double(w) : (cut ? 1.0 : land(i,j,di,dj));
+        const cplx g = I*k[c]*((1.0-R)/(1.0+R))*open*dx*a[c];
         D[c] += g*tang;
             for(int r=0; r<nr; ++r)
             b[c*nr+r] -= (g*inc(i,j,r) - a0*(inc(i+di,j+dj,r)-inc(i,j,r)))*tang;
+        }
+
+        // the shoreline in the cell: its length and normal close the open parts of the faces
+        if(cut)
+        {
+        const double ux = ofx[size_t(i)*Ny+j]-ofx[size_t(i+1)*Ny+j], uy = ofy[size_t(i)*(Ny+1)+j]-ofy[size_t(i)*(Ny+1)+j+1];
+        const double l = std::hypot(ux,uy);
+            if(l>1.0e-6)
+            {
+            const double R = beach(i,j,ux/l,uy/l);
+            const cplx g = I*k[c]*((1.0-R)/(1.0+R))*l*dx*a[c]*0.5*(sx[2*i+1]+sy[2*j+1]);
+            D[c] += g;
+                for(int r=0; r<nr; ++r)
+                b[c*nr+r] -= g*inc(i,j,r);
+            }
         }
     }
 
@@ -530,7 +736,7 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     const size_t c = size_t(i)*Ny+j, o = size_t(i-m)*ny+(j-m);
         if(!wet[c])
         continue;
-    const double q = std::min(k[c]*dx,0.5*pi), kd = k[c]*std::sin(q)/q;
+    const double kd = k[c]*flux(k[c],dx);
         for(int r=0; r<nr; ++r)
         {
         auto phi = [&](int u, int v) {const size_t n = size_t(u)*Ny+v; return wet[n] ? x[n*nr+r]+inc(u,v,r) : zero;};
