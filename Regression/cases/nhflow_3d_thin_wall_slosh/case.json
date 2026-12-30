@@ -1,0 +1,17 @@
+{
+ "description": "NHFLOW (A 510 2): a basin divided along x by a wall one cell thick (solid cells, S 10): a step of the level of 0.04 m sloshes on one side, the water on the other side stays at rest.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 200,
+ "files": [],
+ "tags": [
+  "3d",
+  "nhflow",
+  "quick"
+ ],
+ "covers": [
+  "ghostcell::start4V: ghost cells behind a thin solid (GCV_WALL2, GCV_WALL3)",
+  "nhflow_HLL solid_face_flux: the level of the fluid cell on both sides of a thin solid"
+ ],
+ "architect": "Hans Bihs"
+}

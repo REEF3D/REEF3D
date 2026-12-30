@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_2d_6dof_membrane_collar",
+ "np": 2,
+ "steps": 100,
+ "ctrl_set": {
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "description": "nhflow_2d_6dof_membrane_collar with a checkpoint every 10 steps: the uninterrupted run of nhflow_2d_6dof_membrane_collar_restart.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "membrane",
+  "6dof",
+  "floating",
+  "waves",
+  "checkpoint"
+ ],
+ "covers": [
+  "coral_membranes::ckpt_state",
+  "sixdof_obj_nhflow::membrane_ckpt_memory (out)"
+ ],
+ "architect": "Hans Bihs"
+}

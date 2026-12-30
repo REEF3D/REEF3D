@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_2d_6dof_membrane_collar_restart",
+ "np": 1,
+ "same_as": "nhflow_2d_6dof_membrane_collar_ckpt",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_2d_6dof_membrane_collar_restart on 1 rank: the checkpoint of the two-rank run on another decomposition, the membrane the same on every rank, the fields by cell. The text outputs have the rows of the uninterrupted run, their values within 1e-4 of its largest value.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "membrane",
+  "6dof",
+  "floating",
+  "waves",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "the restart of a membrane on another decomposition"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,15 @@
+{
+ "description": "discharge inflow (B 60) with a fixed level (F 50 1, F 61) that does not fit the grid, 46 mm of water in cells of 10 mm, over a raised floor, F 81 1: the row of particles at the surface comes in with the part of it that is water, so depth and discharge are those of the inflow; as a whole row or none it was 45 mm and 2 % less water (PICFSF patch 0075)",
+ "np": 1,
+ "steps": 500,
+ "tags": [
+  "quick",
+  "2d",
+  "inflow",
+  "pic"
+ ],
+ "covers": [
+  "pic_f::inflow_seed: the row at the surface"
+ ],
+ "architect": "Hans Bihs"
+}
