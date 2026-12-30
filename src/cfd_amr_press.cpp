@@ -2145,6 +2145,23 @@ void cfd_amr::pr_hydro(int lsub)
             }
         }
 
+        // Subcycling, a face under a body that the free surface cuts: no difference of the two columns.  The free surface
+        // of such a column lies inside the hull, where every level and every patch continues it from its own side
+        // (levelset_solid_extend.cpp; pr_columns takes that of the patches for both grids, which still differs where two
+        // patches meet under the hull).  It is no pressure under the hull, where the water of both grids takes it from the
+        // sides (there the columns differ by less than 0.1 Pa at rest).  Counted, it pressed on the lower edge of the
+        // patch and grew over the steps: a box in heave 38 mm down on one rank and 42 mm on two, on a uniform grid 39 mm
+        if(lsub>=0 && bodies && F.d==2 && F.dir<0)
+        {
+            field &pf = gfd(F.pid)->phi;
+            bool cut = false;
+            for(int k=F.fi[2]; k<pp->knoz-1 && !cut; ++k)
+            cut = c->a->fb(F.fi[0],F.fi[1],k)<0.0 && pf(F.fi[0],F.fi[1],k)>=0.0 && pf(F.fi[0],F.fi[1],k+1)<0.0;
+
+            if(cut)
+            hs = hfine + g*F.rog*F.dist;
+        }
+
         F.hf = hfine;
         F.hs = hs;
         F.hok = true;

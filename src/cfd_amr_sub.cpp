@@ -467,6 +467,9 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
             }
         }
 
+        if(hull_share_on() && s==stages-1)
+        hull_share(l);
+
         // the projection of the level with the coarse flux at the patch edges
         pr_level(p0,pgc,l,s,tho,thi,thi);
         
@@ -595,6 +598,9 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
         CP(id)->pmom->amr_momentum(CP(id)->pp,CP(id)->a,pgc,CP(id)->pvrans,(sixdof*)CP(id)->p6dof,s,patch_forcing());
     }
     }
+
+    if(hull_share_on())
+    hull_share(l);
 
     // the projection of the level with the coarse flux at the patch edges (at the end of the step);
     // it leaves the coarse u(n+1) in the cells around the patches
@@ -732,6 +738,11 @@ void cfd_amr::advance(int l, double dtc, double tc)
         field *vel[3] = {&f->u,&f->v,&f->w};
         (*vel[F.d])(F.ff[0],F.ff[1],F.ff[2]) = F.ufin;
     }
+
+    // (level 0 has made its step; the cells no patch covers any more: no share)
+    if(l==1 && hull_share_on())
+    for(field *f : {&a0->fbf1,&a0->fbf2,&a0->fbf3})
+    std::fill(f->V,f->V+asize(p0),0.0);
 
     restrict_sub(l);
     lvc_edge(l);
@@ -878,6 +889,11 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
         }
         for(int nb=0; nb<b6->objects(); ++nb)
         b6->object(nb)->amr_cover = cover0.data();
+
+        // there the shares of the hull of the patches (hull_share)
+        if(hull_share_on())
+        for(field *f : {&a->fbf1,&a->fbf2,&a->fbf3})
+        pr_halo0(*f);
     }
 
     lvc_step_begin();
@@ -1015,6 +1031,82 @@ void cfd_amr::body_refit(int l, int s)
         o->momentum_refit_set(p0,pgc0);
         
         o->amr_cover = cover;
+    }
+}
+
+// The hull of the patches for level 0.
+//
+// Under the patches level 0 does not cast the hull itself (step_sub: on the coarse grid it jumps from cell to cell).
+// Without any hull there, the water of level 0 did not take part in the motion of the body: the pressure of level 0 at the
+// patch edges, which the projection of a patch takes as given, was that of a body at rest.  At the start of the step it
+// held the reaction to the body (the synchronisation of the last step), at its end it did not: the loads alternated
+// between the two steps of the patch, and too little water moved with the body (a box in heave: its period 4 to 8 %
+// short).  Level 0 takes the shares of the faces that the forcing took on the patches in their last step, as means over the
+// cells (restricted with the other fields, fbf1-3), and sets them to the velocity of the body at the time of its own step
+// (sixdof_obj_cfd::update_forcing): they move as smoothly as the hull of the patches.
+// (The force of the hull on the patches instead, applied in the next step of level 0: the swings of the pressure of the
+// patches come back one step later and grow; a dropped box was thrown out.)
+namespace
+{
+inline long bf_index(const lexer *q, int i, int j, int k) { return ((long)(i-q->imin)*q->jmax + (j-q->jmin))*q->kmax + (k-q->kmin); }
+}
+
+bool cfd_amr::hull_share_on() const
+{
+    return bodies && p0->G7==1 && a0->fbf1.V!=nullptr;
+}
+
+// the shares of the last stage on the patches of level l, from the faces (fbw1-3) to the cells
+void cfd_amr::hull_share(int l)
+{
+    const std::function<double*(int,int)> f = [this](int m, int g) -> double*
+    {
+        fdm *a = gfd(g);
+        return m==0 ? a->fbf1.V : (m==1 ? a->fbf2.V : a->fbf3.V);
+    };
+
+    for(int id : lev[l])
+    {
+        fdm *a = CP(id)->a;
+        const size_t n = asize(CP(id)->pp);
+        std::copy(a->fbw1.V,a->fbw1.V+n,a->fbf1.V);
+        std::copy(a->fbw2.V,a->fbw2.V+n,a->fbf2.V);
+        std::copy(a->fbw3.V,a->fbw3.V+n,a->fbf3.V);
+    }
+
+    // (the face at the low side of the first cell: of the patch next to it)
+    for(int id : lev[l])
+    {
+        const lexer *q = CP(id)->pp;
+        for(int m=0; m<3; ++m)
+        {
+            double *v = f(m,id);
+            for(int i=-1; i<=q->knox; ++i)
+            for(int j=(q->j_dir==1 ? -1 : 0); j<=(q->j_dir==1 ? q->knoy : q->knoy-1); ++j)
+            for(int k=-1; k<=q->knoz; ++k)
+            if(i<0 || i>=q->knox || j<0 || j>=q->knoy || k<0 || k>=q->knoz)
+            v[bf_index(q,i,j,k)] = 0.0;
+        }
+    }
+    fill_cells(l,3,f,true,1);
+
+    for(int id : lev[l])
+    {
+        const lexer *q = CP(id)->pp;
+        const long st[3] = {(long)q->jmax*q->kmax,(long)q->kmax,1};
+        for(int m=0; m<3; ++m)
+        {
+            if(m==1 && q->j_dir==0)
+            continue;
+            double *v = f(m,id);
+            for(int i=q->knox-1; i>=0; --i)
+            for(int j=q->knoy-1; j>=0; --j)
+            for(int k=q->knoz-1; k>=0; --k)
+            {
+                const long c = bf_index(q,i,j,k);
+                v[c] = 0.5*(v[c]+v[c-st[m]]);
+            }
+        }
     }
 }
 

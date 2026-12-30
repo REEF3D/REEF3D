@@ -699,6 +699,8 @@ private:
     void body_stage(int l, int s, double t, double dt);
     void body_loads(int s, double t, bool fin);
     void body_end();
+    bool hull_share_on() const;
+    void hull_share(int l);                     // the shares of the bodies on the patches of level l, for level 0
     int patch_forcing() const { return bodies ? 1 : (solids ? 2 : 0); }
     // the nets and fish (momentum_sink): their forces on the fluid on every patch, G 7 0
     void net_forces();

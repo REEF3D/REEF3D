@@ -702,8 +702,9 @@ void driver::logic_cfd()
     // Not with the mesh refinement (G 1): with G 7 1 the heave of a box differed from the run with one
     // time step for all levels (9 mm after 0.6 s); with G 7 0, G 12 and G 40 1 on 12 ranks a lock with
     // a ship, four gate leaves and two valves stopped at 7.1 s, in the step of a regrid, with 14 m/s
-    // near the downstream gates, where the open projection had run to 62 s.  The first is the
-    // subcycling itself, the open projection has a smaller error of the same kind.  For the second three causes are out
+    // near the downstream gates, where the open projection had run to 62 s.  The first was the
+    // subcycling itself (level 0 without the hull, cfd_amr::hull_share; the open projection had a smaller error of the same
+    // kind).  For the second three causes are out
     // (cfd_amr: pr_shares, a hull across two patches; pr_compatible, a closed tank; pjm_corr: body_press_extend, the cells a
     // hull leaves), the lock has not been run again.  The drift of a box in waves is no reason for either: at 5 mm it lies
     // between the open and the closed projection at 10 mm (validation CFD AMR speed/50).  Not with several bodies (X 20 > 1) until then: X 49 1 in the control file switches it on

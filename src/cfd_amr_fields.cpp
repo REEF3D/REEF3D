@@ -108,6 +108,14 @@ void cfd_amr::register_fields()
     add("ro",CELL,0,AF_RSTEP|AF_RSTAGE|AF_BCINI|AF_BCSTEP|AF_BCSTAGE,4,1,[](fdm *a, turbulence*) -> field& { return a->ro; });
     add("visc",CELL,0,AF_RSTEP|AF_RSTAGE|AF_BCINI|AF_BCSTEP|AF_BCSTAGE,4,1,[](fdm *a, turbulence*) -> field& { return a->visc; });
 
+    // subcycling (G 7 1): the share of the bodies in the cells, for the step of level 0 (hull_share)
+    if(hull_share_on())
+    {
+        add("fbf1",CELL,2,AF_RSTEP,0,0,[](fdm *a, turbulence*) -> field& { return a->fbf1; });
+        add("fbf2",CELL,2,AF_RSTEP,0,0,[](fdm *a, turbulence*) -> field& { return a->fbf2; });
+        add("fbf3",CELL,2,AF_RSTEP,0,0,[](fdm *a, turbulence*) -> field& { return a->fbf3; });
+    }
+
     // heat T or concentration C (cfd_amr_scalar.cpp): conserved (flux registers), transported by
     // the refinement; the field of the heat / concentration object of the grid
     if(scal)
