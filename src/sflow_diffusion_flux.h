@@ -37,6 +37,7 @@ Architect: Hans Bihs
 #include"fdm2D.h"
 #include"slice.h"
 #include"increment.h"
+#include"sflow_curv.h"
 
 namespace sflow_dflux
 {
@@ -45,18 +46,39 @@ namespace sflow_dflux
         return (a-p->imin)*p->jmax + (c-p->jmin);
     }
 
+    // 1/dx^2 + 1/dy^2 of cell (a,c), as the time step limits of the explicit diffusion
+    inline double inv2(lexer *p, int a, int c)
+    {
+        if(p->geo_curv==1)
+        return sflow_curv::inv2(p,a,c);
+
+        const int m = increment::marge;
+        return 1.0/(p->DXN[a+m]*p->DXN[a+m]) + p->y_dir/(p->DYN[c+m]*p->DYN[c+m]);
+    }
+
     // the viscosity of cell (a,c): molecular, eddy and breaking (A 246 2: A 250 in the breaking cells, A 246 4: vb)
+    // explicit diffusion (A 212 1): a cell that starts to break within the step has a time step chosen without its breaking
+    // viscosity (with A 248 0 the flags are not kept to the next step, so every breaking cell); it takes the part the step
+    // carries, dt nu (1/dx^2 + 1/dy^2) <= 0.2 (sflow_etimestep). Where the step did see it (A 248 1) that limit takes
+    // nothing away. All of A 250 without a smaller step: the implicit diffusion, A 212 2
     inline double nu(lexer *p, fdm2D *b, int a, int c)
     {
-        double v = p->W2 + b->eddyv(a,c);
+        const double v = p->W2 + b->eddyv(a,c);
+        double br = 0.0;
 
         if(p->A246==2 && b->breaking(a,c)==1)
-        v += p->A250;
+        br = p->A250;
 
         if(p->A246==4)
-        v += b->vb(a,c);
+        br = b->vb(a,c);
 
-        return v;
+        if(p->A212==1 && br>0.0)
+        {
+        const double lim = 0.2001/(p->dt*inv2(p,a,c)) - v;     // 0.2001: the round-off of the limit
+        br = br<lim ? br : (lim>0.0 ? lim : 0.0);
+        }
+
+        return v + br;
     }
 
     inline bool fluid(lexer *p, int a, int c)

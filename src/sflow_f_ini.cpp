@@ -249,6 +249,9 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     // A 246 4: the breaking masks (relaxation zones, open boundaries)
     if(pfsf!=nullptr)
     pfsf->breaking_zones(p,pflow);
+
+    if(p->mpirank==0 && p->A246==2 && p->A212==1)
+    cout<<"A 246 2 with the explicit diffusion A 212 1: the breaking viscosity A 250 up to the limit of the time step; all of it with A 212 2"<<endl;
     
     pgc->gcsl_start4(p,b->eta,gcval_eta);
     pgc->gcsl_start4(p,b->bed,50);

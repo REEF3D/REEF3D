@@ -208,6 +208,7 @@ struct sfl_par
     int tu, tud;         // the turbulence model (A 260; sflow_device_turb_kernels.h); its launch: stu_alg, stu_dexp, ...
     int tup;             // ... the second pass of the k-eps model
     int bri;             // the explicit step: a free outfall at the outflow side of B 60 (F 50 2/3; sflow_HLL: brink_flux)
+    int nux, nuxpad;     // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step (stu_nuf)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)
