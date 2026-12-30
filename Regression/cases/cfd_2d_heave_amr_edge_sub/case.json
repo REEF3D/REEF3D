@@ -12,7 +12,7 @@
  "ctrl_add": [
   "G 15 0.6 1.4 0.0 0.02 0.25 0.85"
  ],
- "description": "a box released in heave in two phases on a patch with its edges below and beside the hull, subcycling (G 7 1): level 0 takes the hull of the patch (cfd_amr::hull_share) and the hydrostatic columns through the hull make no difference at the lower edge (pr_hydro). First low point -39.5 mm at 0.40 s, uniform fine grid -39.4 mm at 0.41 s; before patch CFD AMR speed/0220 -38 mm at 0.38 s on one rank, -43 mm on two (validation CFD AMR speed/51).",
+ "description": "a box released in heave in two phases on a patch with its edges below and beside the hull, subcycling (G 7 1): level 0 takes the hull of the patch (cfd_amr::hull_share) and the hydrostatic columns through the hull make no difference at the lower edge (pr_hydro). First low point -39.2 mm at 0.40 s, uniform fine grid -39.4 mm at 0.41 s; before patch CFD AMR speed/0220 -38 mm at 0.38 s on one rank, -43 mm on two (validation CFD AMR speed/51).",
  "tags": [
   "quick",
   "2d",
