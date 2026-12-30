@@ -514,6 +514,28 @@ void pic_f::slide(lexer *p, fdm *a, pic_data &q, double x0, double y0, double z0
         }
     }
 
+    // a drop that flies on its own (pic_f::ballistic) keeps no velocity in the directions whose step is undone. The
+    // others take theirs from the grid; that of a drop caught between the members of a jacket grew with gravity
+    // from step to step (25 m/s), and the time step went down with it (pic_f::drop_stop: only that into the wall)
+    auto undone = [&](int m)
+    {
+        if(!flipmode)
+        return;
+
+        pic_data s = q;
+        s.x=x0; s.y=y0; s.z=z0;
+
+        if(!ballistic(p,a,s))
+        return;
+
+        if(m&1)
+        q.u = 0.0;
+        if(m&2)
+        q.v = 0.0;
+        if(m&4)
+        q.w = 0.0;
+    };
+
     // which components are undone: bit 0 x, bit 1 y, bit 2 z
     const int tries[6] = {4, 1, 2, 5, 6, 3};
 
@@ -528,11 +550,13 @@ void pic_f::slide(lexer *p, fdm *a, pic_data &q, double x0, double y0, double z0
         if(!blocked(p,a,xc,yc,zc))
         {
             q.x=xc; q.y=yc; q.z=zc;
+            undone(m);
             return;
         }
     }
 
     q.x=x0; q.y=y0; q.z=z0;
+    undone(7);
 }
 
 // a particle inside a floating body (its level set fb < 0, the body moved onto it) goes out along

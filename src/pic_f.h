@@ -178,6 +178,7 @@ private:
     bool ballistic(lexer*, fdm*, const pic_data&) const;
     std::vector<char> reach[3];           // F 81 2: 1: the faces that have the velocity of the water, in it and extended
     double ipol_water(lexer*, field&, int, double, double, double) const;
+    bool drop_at_solid(lexer*, fdm*, const pic_data&, const places&, double&, double*);   // F 81 1: a drop at a solid, more than a cell away from the water
     void drop_stop(lexer*, fdm*, pic_data&);
     bool solid_distance(lexer*, fdm*, double, double, double, double&, double*);
 

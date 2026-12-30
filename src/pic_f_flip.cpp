@@ -598,6 +598,25 @@ void pic_f::g2p(lexer *p, fdm *a)
         if(apic)
         affine(p,q,at);
 
+        // a drop at a solid: no gradient (from its own velocity on the open faces and that extended to the closed ones),
+        // and no velocity into the wall
+        double fd, nd[3];
+
+        if(drop_at_solid(p,a,q,at,fd,nd))
+        {
+            for(int m=0; m<9; ++m)
+            q.b[m] = 0.0;
+
+            if(fd<0.5*p->DXM)
+            {
+            const double vn = std::min(0.0, q.u*nd[0] + q.v*nd[1] + q.w*nd[2]);
+
+            q.u -= vn*nd[0];
+            q.v -= vn*nd[1];
+            q.w -= vn*nd[2];
+            }
+        }
+
         // a thin film on a wall, without a cell in the water over it: no pressure holds it there, and
         // its velocity into the wall grew with gravity from step to step (2.5 m/s at the dry beach
         // after 3 s, the time step with it). It is stopped at the wall
@@ -630,6 +649,16 @@ void pic_f::g2p(lexer *p, fdm *a)
     }
 }
 
+// F 81 1: a particle within a cell of a solid and more than a cell away from the water, a drop on the brace of a jacket.
+// The faces around it have its own velocity where they are open, and that extended from there where the solid
+// closes them. The step from the one to the other is no gradient of the water: with it, and with the difference of the
+// two at its place before and after the volume correction (pic_f::volume_move), its velocity grew by a factor of 1.3
+// per step (250 m/s). f, n: the distance to the solid and its normal
+bool pic_f::drop_at_solid(lexer *p, fdm *a, const pic_data &q, const places &at, double &f, double *n)
+{
+    return single && (insolid || intopo) && value(p,a->phi,4,at)<-p->DXM && solid_distance(p,a,q.x,q.y,q.z,f,n);
+}
+
 // F 81 1: a drop that flies on its own (pic_f::ballistic) and has come down on the floor of the domain, a solid or a
 // floating body stays there: no velocity into it. Its position is held outside (pic_f::domain, slide, push_out), but
 // its velocity grew with gravity from step to step, and the time step went down with it (a drop left on the crest of
@@ -654,7 +683,9 @@ void pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
 
     double f, nn[3];
 
-    if(solid_walls(p) && solid_distance(p,a,q.x,q.y,q.z,f,nn) && f<h)
+    // (with the direct forcing of the solids, D 1 1, as with the cut cells, D 1 2: pic_f::slide holds the drop
+    // outside of both)
+    if(solid_distance(p,a,q.x,q.y,q.z,f,nn) && f<h)
     stop(nn);
 
     if((p->X10>0 || pic_dem_bodies(p)) && ipol(p,a->fb,4,q.x,q.y,q.z)<h)
