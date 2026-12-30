@@ -1,0 +1,25 @@
+{
+ "base": "cfd_2d_heave_amr_edge_sub",
+ "np": 2,
+ "steps": 200,
+ "control_set": {
+  "M 10": "2"
+ },
+ "ctrl_set": {
+  "M 10": "2"
+ },
+ "description": "cfd_2d_heave_amr_edge_sub on two ranks, the hull across two patches: the heave as on one rank.",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "amr",
+  "subcycling",
+  "mpi"
+ ],
+ "covers": [
+  "cfd_amr::hull_share across two patches"
+ ]
+}
