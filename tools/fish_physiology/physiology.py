@@ -11,7 +11,11 @@
 #  * Below it the fish pays the debt back from its spare aerobic scope 1 - m: all of it while the debt is large, a
 #    first-order recovery below tau_r:
 #        dD/dt = -(1 - m) min(1, D/tau_r),
-#    and its oxygen uptake is MO2 = MMR (m + (1 - m) min(1, D/tau_r)) (the excess post-exercise oxygen consumption).
+#    and its oxygen uptake is MO2 = MMR (e + (1 - e) min(1, D/tau_r)) (the excess post-exercise oxygen consumption), with
+#        e(U) = r_s exp(ln(1/r_s) U/(u_mmr U_crit)),   u_mmr = 1:
+#    without a debt the uptake reaches MMR at U_crit, not at U_a: 0.57 and 0.76 MMR at 60 and 80 % U_crit, measured 0.60 and
+#    0.81 (Hvas & Oppedal 2017). The demand m, which sets the fatigue, is steeper (0.72 and 1.0). "u_mmr": u_a (0.785)
+#    gives e = m, the uptake before patch 0068.
 #  * The fish is exhausted when its debt reaches its anaerobic capacity C. It can then swim no faster than U_a until it
 #    has paid the debt back to f_resume C (it falls back against the rear grid of a tunnel, the rear net of a cage).
 #  * The fatigue F = D/C (0 rested, 1 exhausted).
@@ -19,8 +23,13 @@
 # measurements in one tunnel (Hvas et al. 2021, Reviews in Aquaculture 13, Fig. 3; data of Remen et al. 2016a, Hvas &
 # Oppedal 2017, Hvas et al. 2017a, c):
 #        U_crit [cm/s] = 52.2020 + 0.0203 W + 4.0963 T - 6.1904e-6 W^2 - 0.1331 T^2   (W [g], T [C]),
-# held at its maximum in W beyond 1640 g. The individual fish differ: their U_crit with a coefficient of variation
-# cv_ucrit, their capacity C with cv_C (log-normal).
+# up to its maximum in W at 1640 g (the measurements go to 1.75 kg). Beyond it the fit says nothing, and held at its
+# maximum (100 cm/s, before patch 0068) it is far too low: in the push-cage of Hvas et al. (2017b, Aquaculture 473,
+# 423-429) 1500 salmon of 3.4 kg stood on currents raised by 10-20 cm/s every 15-20 min up to 125 cm/s, where 1-2 % were
+# fatigued; a U_crit of 100 cm/s gives 82-98 % there. U_CRIT_BIG = 138 cm/s at 3.4 kg gives the 1-2 % (135-142 by the
+# steps); it rises linearly with the length (W^1/3) from 1640 g to 3.4 kg and is held beyond, times the T of the fit
+# (the push-cage's own T is taken as 13 C). ucrit(..., big=False): before patch 0068.
+# The individual fish differ: their U_crit with a coefficient of variation cv_ucrit, their capacity C with cv_C (log-normal).
 # The constants u_a, C, tau_r, cv_C and cv_ucrit are fitted (calibrate.py, validation 32) to the fluctuating currents
 # of Athammer et al. (2024, Aquaculture Environment Interactions 16, 103-114), with the U_crit test of the same fish
 # held to its measured value, and to a steady 80 % U_crit sustained for 4 h (Hvas & Oppedal 2017): u_a 0.785,
@@ -67,18 +76,26 @@ import numpy as np
 
 # the constants of calibrate.py (validation 32): fitted to Athammer et al. (2024)
 DEFAULT = {"r_s": 0.25, "u_a": 0.785, "C": 1300.0, "tau_r": 450.0, "cv_ucrit": 0.0, "cv_C": 0.70, "f_resume": 0.5,
-           "MMR": 520.0, "gamma": 0.0, "o2_crit": 0.35, "o2_lim": 0.75}
+           "MMR": 520.0, "gamma": 0.0, "o2_crit": 0.35, "o2_lim": 0.75, "u_mmr": 1.0}
+U_CRIT_BIG = (3400.0, 138.0, 13.0)         # W [g], U_crit [cm/s], T [C]: the push-cage of Hvas et al. (2017b)
 
 
-def ucrit_cm(W, T):
-    """the critical swimming speed [cm/s] of an Atlantic salmon of W grams at T C (Hvas et al. 2021, Fig. 3)"""
-    W = np.minimum(np.asarray(W, float), 0.0203 / (2 * 6.1904e-6))
-    return 52.2020 + 0.0203 * W + 4.0963 * T - 6.1904e-6 * W ** 2 - 0.1331 * np.asarray(T, float) ** 2
+def ucrit_cm(W, T, big=True):
+    """the critical swimming speed [cm/s] of an Atlantic salmon of W grams at T C: the fit of Hvas et al. (2021, Fig. 3) up to
+    1640 g, from there to the push-cage's 3.4 kg (see the header); big False: held at 1640 g (before patch 0068)"""
+    W0 = 0.0203 / (2 * 6.1904e-6); T = np.asarray(T, float)
+    f = lambda w, t: 52.2020 + 0.0203 * w + 4.0963 * t - 6.1904e-6 * w ** 2 - 0.1331 * t ** 2
+    W = np.asarray(W, float); u = f(np.minimum(W, W0), T)
+    if big:
+        W1, u1, T1 = U_CRIT_BIG
+        x = np.clip((np.cbrt(W) - W0 ** (1 / 3)) / (W1 ** (1 / 3) - W0 ** (1 / 3)), 0.0, 1.0)
+        u = u * (1.0 + (u1 / f(W0, T1) - 1.0) * x)
+    return u
 
 
-def ucrit(W, T):
+def ucrit(W, T, big=True):
     """the same in m/s"""
-    return ucrit_cm(W, T) / 100.0
+    return ucrit_cm(W, T, big) / 100.0
 
 
 # the anchors of mmr(): (mass [kg], MMR at T0, T0 [C], Q10)
@@ -156,6 +173,13 @@ class Physiology:
             return self.p["r_s"] + (1.0 - self.p["r_s"]) * (u / self.p["u_a"]) ** self.p["gamma"]
         return self.p["r_s"] * np.exp(self.beta * u)
 
+    def uptake(self, U):
+        """the oxygen a rested fish takes swimming at U [MMR]: the shape of the demand, up to MMR at u_mmr U_crit"""
+        p = self.p; u = np.abs(U) / self.ucrit
+        if p.get("gamma", 0.0) > 0.0:
+            return np.minimum(p["r_s"] + (1.0 - p["r_s"]) * (u / p["u_mmr"]) ** p["gamma"], 1.0)
+        return np.minimum(p["r_s"] * np.exp(math.log(1.0 / p["r_s"]) / p["u_mmr"] * u), 1.0)
+
     def u_aerobic(self):
         return self.p["u_a"] * self.ucrit
 
@@ -185,7 +209,8 @@ class Physiology:
         lin = self.D - sp * dt
         Dn = np.where(up, self.D + (m - cap) * dt,
                       np.where(lin >= p["tau_r"], lin, np.minimum(self.D, p["tau_r"]) * np.exp(-sp * dt / p["tau_r"])))
-        mo2 = np.where(up, cap, m + sp * np.minimum(self.D / p["tau_r"], 1.0))
+        e = np.minimum(self.uptake(U), cap)
+        mo2 = e + (cap - e) * np.minimum(self.D / p["tau_r"], 1.0)
         self.D = Dn
         self.t += dt
         new = (~self.exhausted) & (self.D >= self.C)
