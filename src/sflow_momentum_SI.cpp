@@ -1045,11 +1045,19 @@ void sflow_momentum_SI::drywall_cells(lexer *p, fdm2D* b, ghostcell* pgc)
         ++nd;
         }
 
+    // a block or a refined patch: the cells of this rank, told once.  No sum over the ranks: they have different numbers of
+    // patches, and the run stopped here for ever (a rank with a patch more waited for the others)
+    static bool told = false;
+
+    if(!patch)
     nd = pgc->globalisum(nd);
 
-    if(nd>0 && p->mpirank==0)
+    if(nd>0 && (patch ? !told : p->mpirank==0))
     cout<<"!!! SFLOW A 210 11/12/13 with A 220 3: "<<nd<<" cells next to dry land are deeper than "<<setprecision(3)<<sqrt(0.7/Bdisp)
         <<" cell sizes; the step is not stable there, set A 221 2 (dry land next to deep water as a wall) or A 220 2 !!!"<<endl;
+
+    if(patch && nd>0)
+    told = true;
     }
 }
 
