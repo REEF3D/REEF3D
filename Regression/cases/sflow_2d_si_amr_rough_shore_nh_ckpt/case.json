@@ -1,0 +1,29 @@
+{
+ "base": "sflow_2d_si_amr_rough_shore_nh",
+ "np": 2,
+ "steps": 200,
+ "ctrl_set": {
+  "P 48": "100",
+  "P 49": "0"
+ },
+ "ctrl_add": [
+  "G 40 1"
+ ],
+ "description": "sflow_2d_si_amr_rough_shore_nh on 2 ranks with a checkpoint at step 100, after a regrid with new patches: the uninterrupted run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "mpi",
+  "place",
+  "checkpoint",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "sflow_momentum_SI::ckpt_fields with patches new at the regrid before the checkpoint"
+ ],
+ "architect": "Hans Bihs"
+}

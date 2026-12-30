@@ -1,0 +1,19 @@
+{
+ "description": "REEF3D::SEASTATE with its own diffraction (A 718 4) around a round island with a beach and over a reef: the shoreline through the cells, the reflection of the shore by its slope and the sea in front of it, breaking (A 740 1) and bed friction (A 742 1) in the mild-slope solutions and in the companion solution, rounds until the sea settles. Validation in Dropbox SEASTATE/validation/106_seastate_diffraction_hardened.",
+ "solver": "seastate",
+ "np": 1,
+ "steps": 1,
+ "files": [
+  "seastate-bathy.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_mildslope (shoreline, reflection, losses)",
+  "seastate_f_mildslope (breaking, rounds)",
+  "seastate_implicit loss_field"
+ ]
+}
