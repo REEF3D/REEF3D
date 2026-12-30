@@ -103,8 +103,9 @@ void nhflow_pjm::start(lexer *p, fdm_nhf *d, solver* psolv, ghostcell* pgc, iofl
         
         rhs(p,d,pgc,d->U,d->V,d->W,alpha);
         
-        FLOOP
-        P0[FIJK] = 0.0;
+        // (the ghost cells as well: the solver starts from them)
+        for(int q=0; q<p->imax*p->jmax*(p->kmax+2); ++q)
+        P0[q] = 0.0;
         
         ppois->start(p,d,P0);
         psolv->startF(p,pgc,P0,d->rhsvec,d->M,8);
