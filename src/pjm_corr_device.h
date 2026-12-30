@@ -65,6 +65,10 @@ using namespace std;
 // beyond the face is outflow_pressure() - p, worked out on the host for the cells next to the outflow and sent;
 // the kernel cfk_pout adds it to their right-hand sides.
 //
+// The solve is one V-cycle per iteration with the residual minimised (reefmg_device::set_method), on levels down to one
+// column whose coarse rows keep the distance of a fixed pressure (set_sides); where it does not get on,
+// BiCGStab from the start. REEF3D_CFD_DEVICE_PSOLVE=0: BiCGStab on the levels of REEFMG, as on the CPU.
+//
 // The solve stops at the residual reduction N 44, but not below 1e-6: single precision does not reach the
 // 1e-8 of the CPU solve (REEF3D_CFD_DEVICE_PTOL sets another value).
 //
@@ -121,6 +125,9 @@ private:
     long rP=0, rD=0, rF=0, rU=0, rA=0;
     double ptol = 1.0e-6;
     int sweeps = 2;
+    bool minres = true;                   // REEF3D_CFD_DEVICE_PSOLVE
+    int sides = 0;                        // the sides with a fixed correction beyond the domain (set_sides)
+    bool sidesnew = false;
     int batch = 2;
     enum {PMAXIT=50};                     // at most so many iterations of a solve (and N 46)
 
@@ -130,7 +137,7 @@ private:
 
     // REEF3D_CFD_DEVICE_TIME=1
     double tput=0.0, trow=0.0, tsol=0.0, tvel=0.0, tget=0.0, tmask=0.0, gpu0=0.0, rgpu0=0.0;
-    long nstep=0, niter=0;
+    long nstep=0, niter=0, nbicg=0;
     double worst=0.0;
     double t0=0.0;
 };

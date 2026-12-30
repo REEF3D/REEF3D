@@ -92,7 +92,28 @@ rmg_kern::rmg_tp reefmg_device::tp(int l) const
     T.cnx=c.nx; T.cny=c.ny; T.chh=lay[l+1].hh; T.csi=lay[l+1].si; T.csk=(int)lay[l+1].sk;
     T.rx=c.rx; T.ry=c.ry; T.perx=perx; T.pery=pery;
     T.pc=pcol; T.rc=(l==0)? rcol : -1;
+    T.sd=sides>0? sides : 0;
+    T.wx=(sides>=0 && l<(int)wlx.size())? wlx[l] : 0.5f;
+    T.wy=(sides>=0 && l<(int)wly.size())? wly[l] : 0.5f;
     return T;
+}
+
+void reefmg_device::set_sides(int mask)
+{
+    sides=(desc.empty() || desc[0].mf!=0 || perx || pery)? -1 : mask;
+    wlx.assign(desc.size(),0.5f);
+    wly.assign(desc.size(),0.5f);
+    if(sides<0)
+    return;
+
+    //  the last coarse cell of a level that is halved: its first child of two
+    for(size_t l=0;l+1<desc.size();++l)
+    {
+        const int nx=desc[l].nx, ny=desc[l].ny;
+        const float *hx=(const float*)arr((int)l,RMG_HX), *hy=(const float*)arr((int)l,RMG_HY);
+        if(desc[l+1].rx==2 && nx%2==0) wlx[l]=hx[nx-1]/(hx[nx-1]+hx[nx]);
+        if(desc[l+1].ry==2 && ny%2==0) wly[l]=hy[ny-1]/(hy[ny-1]+hy[ny]);
+    }
 }
 
 int reefmg_device::tail_level(int nuse) const
@@ -179,7 +200,7 @@ void reefmg_device::k_tail(int lt,int nuse,int pre,int post,int sweepstyle,int c
 //  threadgroup memory and at most 1024 work items; the tile side even (2 x 2 fine columns per coarse one).
 bool reefmg_device::tile_plan(int l,int nuse,int n,int col,bool zero,int mode,rmg_kern::rmg_tile &X) const
 {
-    if(tile==0 || n<=0 || l+1>=nuse || perx || pery || kgate>=0)
+    if(tile==0 || sides>=0 || n<=0 || l+1>=nuse || perx || pery || kgate>=0)
     return false;
     const rmg_level_desc &d=desc[l], &c=desc[l+1];
     if(c.rx!=2 || c.ry!=2 || (long)d.nx*d.ny<tilemin)
@@ -474,6 +495,46 @@ const float* reefmg_device::krylov_norm()
     return (const float*)arr(0,RMG_KD)+2*RMG_DOTG+rmg_kern::RMG_KS_RN;
 }
 
+//  iteration q of krylov_gpu with method 1 (see set_method): three places for the directions y and v, in turn
+void reefmg_device::queue_min(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,int q)
+{
+    using namespace rmg_kern;
+    const int YS[3]={RMG_KY,RMG_KP,RMG_KZ}, VS[3]={RMG_KV,RMG_KT,RMG_U2};
+    const int R=RMG_KR, first=(q==0)? 1 : 0;
+    const int Y=YS[q%3], V=VS[q%3];
+
+    //  y = V r, v = A y
+    kgate=RMG_KS_RUN;
+    kprecond(first? RMG_F : R,Y,nuse,pre,post,sweepstyle,coarse_sweeps,ncycle);
+    k_apply(0,-1,Y,V);
+
+    //  without the last two directions (the second iteration: the last one); (v,v) and (v,r)
+    if(first)
+    k_dot2(0,V,V,V,RMG_F);
+    else
+    {
+        const int l1=(q+2)%3, l2=(q>1)? (q+1)%3 : l1;
+        k_dot2(0,V,VS[l1],V,VS[l2]);
+        kgate=-1;
+        k_kred(RMG_KOP_MB,q==1? 1 : 0,0.0f,0.0f,false);
+        kgate=RMG_KS_RUN;
+        k_axpy3k(0,Y,YS[l1],YS[l2],RMG_KS_CP);
+        k_axpy3k_dot(0,V,VS[l1],VS[l2],R,RMG_KS_CP);
+    }
+    kgate=-1;
+    k_kred(RMG_KOP_MA,first,0.0f,0.0f,false);
+
+    //  x += alpha y, r -= alpha v, |r|^2
+    kgate=RMG_KS_RUN;
+    k_axpy3k(0,RMG_U,Y,Y,RMG_KS_CX);
+    if(first)
+    k_axpy3k_dot(0,R,RMG_F,V,R,RMG_KS_CR);
+    else
+    k_axpy3k_dot(0,R,V,V,R,RMG_KS_CR);
+    kgate=-1;
+    k_kred(RMG_KOP_MR,0,0.0f,0.0f,false);
+}
+
 int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                               double tol,int maxit,double &relres)
 {
@@ -502,6 +563,17 @@ int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coars
         for(int b=0;b<nb && q<maxit;++b,++q)
         {
             const int first=(q==0)? 1 : 0;
+
+            if(kmethod==1 && sides>=0)
+            {
+                queue_min(nuse,pre,post,sweepstyle,coarse_sweeps,ncycle,q);
+                if(kahead!=0)
+                {
+                mprev=mlast;
+                mlast=mark();
+                }
+                continue;
+            }
 
             //  p = r, or r + beta (p - omega v) (beta from RMG_KOP_BEGIN after RMG_KOP_INIT or RMG_KOP_R)
             kgate=RMG_KS_RUN;
