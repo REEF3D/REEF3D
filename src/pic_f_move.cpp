@@ -39,6 +39,8 @@ Architect: Hans Bihs
 
 void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
 {
+    pic_lap lap(pic_lap::MOVE);
+
     move_all(p,a);
 
     lost = (long long)pgc->globalsum(double(lost));

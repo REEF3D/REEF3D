@@ -65,6 +65,8 @@ Architect: Hans Bihs
 
 void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
 {
+    pic_lap lap(pic_lap::TOFACES);
+
     solids(p,a);
     order(p);
 
@@ -326,6 +328,8 @@ void pic_f::stage_convection(lexer *p, int c, double w, field &f)
 // bodies, at the faces of the direct forcing (D 1 1) and in columns of less than half a cell of water
 void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
 {
+    pic_lap lap(pic_lap::COLUMNS);
+
     if(!single || !flipmode)
     return;
 
@@ -553,6 +557,8 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
 // after the momentum step, before the particles move: the FLIP / PIC update of their velocity
 void pic_f::g2p(lexer *p, fdm *a)
 {
+    pic_lap lap(pic_lap::TOPARTICLES);
+
     // the time over which the velocities went (N 40 5: momentum_rk::step_ssp)
     const double dtv = dtvelocity>0.0 ? dtvelocity : p->dt;
 

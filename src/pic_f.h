@@ -57,6 +57,22 @@ class fluid_update;
 class poisson;
 class solver;
 
+// REEF3D_CFD_DEVICE_TIME=1: where the time of a step with particles goes (as cfd_step_clock of cfd_device.h), at the steps
+// of P 12. A pic_lap counts for its part until it ends or another one starts inside it; a rank without water waits for
+// the others in the exchanges, so the mean over the ranks and the largest are printed
+struct pic_lap
+{
+    enum {ORDER, TOFACES, EXTEND, COLUMNS, TOPARTICLES, MOVE, REDISTRIBUTE, FRACTION, SURFACE, REINI, DENSITY, SOLVE, SHIFT, REST, N};
+
+    explicit pic_lap(int);
+    ~pic_lap();
+    static void step(lexer*, ghostcell*, size_t);
+    static void reset();                                // after the start of the run
+
+private:
+    int before;
+};
+
 class pic_f : public pic, public increment
 {
     friend class pic_f_amr;   // the particles on all grids of the mesh refinement (pic_f_amr.h)

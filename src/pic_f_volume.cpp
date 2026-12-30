@@ -110,6 +110,8 @@ void pic_f::volume_support(lexer *p, fdm *a)
 // surroundings
 void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double> &r)
 {
+    pic_lap lap(pic_lap::DENSITY);
+
     if(vnorm.empty() || p->X10>0 || pic_dem_bodies(p))
     volume_support(p,a);
 
@@ -160,6 +162,8 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
 
 void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
 {
+    pic_lap lap(pic_lap::SOLVE);
+
     if(!flipmode)
     return;
 
@@ -199,6 +203,8 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     p->solveriter = iter;
 
     pgc->start4(p,q,40);
+
+    pic_lap laps(pic_lap::SHIFT);
 
     // the displacement at the faces, extended into the air as the velocity (uo, vo, wo: free after g2p,
     // they hold the velocity of the start of the step; none through the inflow and the outflow)

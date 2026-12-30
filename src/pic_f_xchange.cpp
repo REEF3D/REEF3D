@@ -334,6 +334,8 @@ void pic_f::sendrecv(ghostcell *pgc, int nblo, int nbhi, std::vector<double> &lo
 // last one), and every access takes another line of the memory
 void pic_f::order(lexer *p)
 {
+    pic_lap lap(pic_lap::ORDER);
+
     if(p->j_dir==0 || p->count%20!=0 || P.empty())
     return;
 

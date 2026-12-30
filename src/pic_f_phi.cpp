@@ -342,6 +342,8 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
 
 void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
 {
+    pic_lap lap(pic_lap::FRACTION);
+
     // floating bodies (X 10): the fluid around them changes
     if((p->X10>0 || pic_dem_bodies(p)) && p->count>0)
     support(p,a);
@@ -654,6 +656,8 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
 
 void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
 {
+    pic_lap lap(pic_lap::SURFACE);
+
     pgc->start4(p,a->phi,gcval_phi);
 
     // the signed distance in the band from the zero of h d(c) (pic_f_redist.cpp)
@@ -693,8 +697,11 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
     p->F48 = std::min(F48,3.0);
 
     p->reini_iter = p->F44;
+    {
+    pic_lap lapr(pic_lap::REINI);
     preini->start(a,p,a->phi,pgc,pflow);
     pgc->start4(p,a->phi,gcval_phi);
+    }
     p->F48 = F48;
 
     // B 60: phi in the ghost cells of the inflow, as for the level set

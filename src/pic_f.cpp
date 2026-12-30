@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"pic_f.h"
 #include"reefckpt.h"
 #include"pic_gfm.h"
+#include"cfd_device.h"
 #include<utility>
 #include"lexer.h"
 #include"fdm.h"
@@ -42,6 +43,75 @@ Architect: Hans Bihs
 #include<sys/types.h>
 #include<iostream>
 #include<string>
+
+namespace
+{
+double lapt[pic_lap::N] = {};
+double lap0 = 0.0;
+int lapnow = -1;
+long lapn = 0;
+
+void lap_change(int part)
+{
+    const double t = cfd_device_clock::now();
+    if(lapnow>=0)
+    lapt[lapnow] += t-lap0;
+    lap0 = t;
+    lapnow = part;
+}
+}
+
+pic_lap::pic_lap(int part) : before(lapnow)
+{
+    if(cfd_device_clock::on())
+    lap_change(part);
+}
+
+pic_lap::~pic_lap()
+{
+    if(cfd_device_clock::on())
+    lap_change(before);
+}
+
+void pic_lap::reset()
+{
+    std::fill(lapt,lapt+N,0.0);
+}
+
+void pic_lap::step(lexer *p, ghostcell *pgc, size_t np)
+{
+    if(!cfd_device_clock::on())
+    return;
+
+    ++lapn;
+
+    if(p->P12<=0 || p->count%p->P12!=0)
+    return;
+
+    static const char *name[N] = {"order", "particles to faces", "velocity into the air", "columns", "faces to particles", "move",
+                                  "redistribution", "water fraction", "surface", "reinitialisation", "density", "volume solve", "volume shift", "rest"};
+    double mean[N], most[N], sum = 0.0;
+
+    for(int m=0; m<N; ++m)
+    {
+    lapt[m] /= double(lapn);
+    mean[m] = pgc->globalsum(lapt[m])/double(p->M10);
+    most[m] = pgc->globalmax(lapt[m]);
+    sum += mean[m];
+    lapt[m] = 0.0;
+    }
+    lapn = 0;
+
+    const double all = pgc->globalsum(double(np)), big = pgc->globalmax(double(np));
+
+    if(p->mpirank!=0)
+    return;
+
+    cout<<"PIC time: per step "<<sum<<" s, "<<(long long)all<<" particles, at most "<<(long long)big<<" on a rank; mean over the ranks (largest):";
+    for(int m=0; m<N; ++m)
+    cout<<(m>0 ? " + " : " ")<<name[m]<<" "<<mean[m]<<" ("<<most[m]<<")";
+    cout<<endl;
+}
 
 pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, heat *pheat, concentration *pconc, poisson *pppois, solver *ppsolv)
 {
@@ -214,6 +284,8 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     // the first output (on a restart, I 45 1: the particles come from the checkpoint, which was printed)
     if(p->I45!=1)
     print(p,pgc);
+
+    pic_lap::reset();
 }
 
 // the positions at the start of the step and those now
@@ -229,6 +301,8 @@ void pic_f::swap_xn()
 
 void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
 {
+    {
+    pic_lap lap(pic_lap::REST);
 
     // F 81 1, 2: the particles move with the velocity of the water
     if(surface)
@@ -313,4 +387,7 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
 
     if(print_due(p))
     print(p,pgc);
+    }
+
+    pic_lap::step(p,pgc,P.size());
 }

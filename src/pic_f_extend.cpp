@@ -238,6 +238,8 @@ void pic_f::air_velocity(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, f
 // phi >= 0 at the face (the mean of its two cells), extended linearly.
 void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int c, int layers, bool zero)
 {
+    pic_lap lap(pic_lap::EXTEND);
+
     const int size = p->imax*p->jmax*p->kmax;
 
     if(c==1 && p->j_dir==0)
