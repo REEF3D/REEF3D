@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_amr_breaking_crest",
+ "np": 2,
+ "ctrl_add": [
+  "G 23 1",
+  "G 20 0.03",
+  "G 2 2",
+  "G 40 1"
+ ],
+ "description": "nhflow_3d_amr_breaking_crest with patches that follow the breaking cells (G 23) and the fronts (G 20) on 2 ranks, placed for the load (G 40 1).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "amr",
+  "adaptive",
+  "mpi",
+  "breaking"
+ ],
+ "covers": [
+  "nhflow_amr::kennedy_regrid",
+  "breaking_crest3d::exchange_halo with patches on any rank"
+ ],
+ "architect": "Hans Bihs"
+}

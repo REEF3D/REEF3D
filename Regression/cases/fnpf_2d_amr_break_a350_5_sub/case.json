@@ -1,0 +1,25 @@
+{
+ "base": "fnpf_2d_amr_break_barthelemy",
+ "steps": 1400,
+ "ctrl_set": {
+  "A 350": "5"
+ },
+ "ctrl_add": [
+  "G 7 1"
+ ],
+ "description": "fnpf_2d_amr_break_barthelemy with A 350 5 and subcycling (G 7 1), RK3: the patch painted at each of its two steps from the rays of the step of level 0, the fronts moved on by C dt.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "amr",
+  "subcycling",
+  "waves",
+  "breaking",
+  "coastline"
+ ],
+ "covers": [
+  "fnpf_breaking::crest_paint with a time shift",
+  "patch_breaking in fnpf_amr::sub_stage with A 350 5"
+ ],
+ "architect": "Hans Bihs"
+}

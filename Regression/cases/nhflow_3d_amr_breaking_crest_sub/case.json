@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_amr_breaking_crest",
+ "ctrl_add": [
+  "G 7 1"
+ ],
+ "description": "nhflow_3d_amr_breaking_crest with subcycling (G 7 1).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "amr",
+  "subcycling",
+  "breaking"
+ ],
+ "covers": [
+  "nhflow_amr::kennedy_patches in sub_level, the seed moved on with the fronts"
+ ],
+ "architect": "Hans Bihs"
+}
