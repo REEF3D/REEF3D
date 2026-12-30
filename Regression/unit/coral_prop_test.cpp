@@ -10,7 +10,8 @@
 // against the linear theory of partial cavities, its volume, pressure and forces; on the propeller in a wake field, its sound against
 // Bernoulli's pressure; none on a smooth blade where the layer is laminar; as a load: gravity, left-handed, restart, errors. Broadband sound: the strips of the blades, the same in a tunnel, on a
 // ship, turning, left-handed, below a free surface, in a long run; its files and their sums with the tones, errors of the input. The part of the
-// disc that a given or a computed cavity sweeps, the sound of sheet cavitation from it against the formula by hand. Synthetic turbulence: the
+// disc that a given or a computed cavity sweeps, the sound of sheet cavitation from it against the formula by hand. The vortex from the tips: its
+// circulation, its hump by hand, the total with the sheet, errors. Synthetic turbulence: the
 // field against von Karman's spectrum, short gusts against Sears' function, a gust on the blades; as a load: against the same by hand, on a
 // ship, left-handed, restart, twin screws; the sound between the tones, the files and their total with the strips, errors. Boundary layers: a flat
 // plate, a stagnation point, separation (Howarth), a section against XFOIL and measured layers; on the propeller in steady flow, in time, under a
@@ -2749,6 +2750,177 @@ static void test_swept()
 
 // ---- turbulence in the inflow
 
+// the vortex from the tips in a run: its circulation, the hump by hand, the total with the sheet
+static void test_tip_vortex()
+{
+    std::cout<<"sound of the vortex from the tips"<<std::endl;
+    write_wake("coral_prop_test_wake.txt");
+    std::string msg;
+    prop_geometry g;
+    g.read("coral_prop_e779a.txt", msg);
+    const double D = g.D, tip = 0.95*0.5*D;
+    // steady: at the middle of a strip that of its panels, straight between two of them; the circulation bound to the blades makes the thrust
+    prop_settings s;
+    s.nc = 10; s.ns = 12; s.nh = 5; s.align = 0; s.revs = 1.0; s.far = 1.0;
+    propeller q(g, s);
+    q.steady(0.71*rps*D, rps);
+    const std::vector<prop_strip> a = q.strips();
+    const MatX &jump = q.flow().jump();
+    double e = 0.0, T = 0.0;
+    for(int j = 0; j < s.ns; ++j)
+    {
+        const prop_strip &x = a[j*g.blades];
+        e = std::max(e, std::fabs(q.circulation(x.r) - jump(j, 0)));
+        if(j + 1 < s.ns) e = std::max(e, std::fabs(q.circulation(0.5*(x.r + a[(j + 1)*g.blades].r)) - 0.5*(jump(j, 0) + jump(j + 1, 0))));
+        T += g.blades*jump(j, 0)*2.0*M_PI*rps*x.r*x.span/(rps*rps*std::pow(D, 4));
+    }
+    check(e < 1e-12 && T > 1.0*q.KT() && T < 1.35*q.KT(), fmt("circulation of the strips %.0e; thrust of vortices with it without the velocity they make: %.2f of that of the panels", e, T/q.KT()));
+
+    auto text = [&](const std::string &cavity, const std::string &lines, const std::string &wake=" wake_field coral_prop_test_wake.txt")
+    {
+        std::ostringstream o;
+        o.precision(15);
+        o << "gravity 0 0 0\nrho 1000\ntime dt " << 1.0/(rps*24) << " end 1\npropeller P body ground file coral_prop_e779a.txt hub 0 0 0 rps " << rps << " nu 1.1099e-6 steps 24 panels 6 6 4 wake_length 1 1" << wake << cavity
+          << " speed " << Va << "\nacoustics c0 1500 from " << 1.0/rps + 1e-5 << "\n" << lines << "\nacoustic_observer H 20 0 -30\n";
+        return o.str();
+    };
+    using row = std::map<std::string, double>;
+    struct heard {std::vector<row> rows; sound_vortex v; double largest, mean, own, apart; bool last; std::string head, log;};
+    auto hear = [&](const std::string &t)
+    {
+        std::ostringstream out;
+        coral_case r;
+        r.msg_out = &out;
+        r.m.msg = &out;
+        r.read_string(t, ".");
+        timeint ti(r.run.ti);
+        ti.initialize(r.m, 0.0);
+        heard h;
+        h.largest = h.mean = 0.0;
+        const prop_load *l = nullptr;
+        for(const auto &x : r.m.load_list) if(auto *w = dynamic_cast<const prop_load*>(x.get())) l = w;
+        for(int i = 0; i < 48; ++i)
+        {
+            if(!ti.advance(r.m, i*r.run.dt, r.run.dt)) throw std::runtime_error("step failed");
+            if(i >= 24) for(int k = 0; k < 4; ++k) {const double c = std::fabs(l->flow().circulation(tip, k)); h.largest = std::max(h.largest, c); h.mean += c/96.0;}
+        }
+        h.v = r.sound->vortex(0);
+        // at the last time: on the last strip of every blade its own circulation
+        const sound_strips &z = r.sound->strips(0).back();
+        h.own = std::fabs(z.t - 48*r.run.dt);
+        h.apart = 0.0;
+        h.last = z.s.size() == 24;
+        for(int i = 0; i < 24 && h.last; ++i)
+        {
+            const sound_strip &x = z.s[i];
+            h.last = (x.vortex.chord > 0.0) == (i > 19) && x.place <= z.s[20].place;
+            if(i < 20) continue;
+            h.own = std::max(h.own, std::fabs(x.vortex.circulation - l->flow().circulation(tip, i - 20)));
+            h.apart = std::max(h.apart, std::fabs(x.vortex.circulation/z.s[20].vortex.circulation - 1.0));
+        }
+        r.sound->write(".", 48*r.run.dt, &out);
+        h.log = out.str();
+        std::ifstream f("sound_broadband.dat");
+        std::string x;
+        std::vector<std::string> names;
+        while(std::getline(f, x))
+        {
+            std::istringstream i(x);
+            std::string w;
+            if(x[0] == '#')
+            {
+                h.head += x + "\n";
+                if(x.rfind("# observer", 0) == 0) {names.clear(); i >> w; while(i >> w) names.push_back(w.substr(0, w.find('[')));}
+                continue;
+            }
+            row q;
+            for(size_t c = 0; i >> w; ++c) if(c > 1 && names[c] != "level") q[names[c]] = std::stod(w);
+            h.rows.push_back(q);
+        }
+        for(const char *n : {"sound_tones.dat", "sound_H.dat", "sound_broadband.dat", "sound_broadband_density.dat"}) std::remove(n);
+        return h;
+    };
+    const double Pa = 0.5*1000.0*1.6*rps*rps*D*D;
+    const std::string line = "acoustic_broadband P tip_vortex", given = " pressure " + std::to_string(Pa), sheet = "acoustic_broadband P cavitation from 60", vapour = " cavitation " + std::to_string(Pa);
+    // by hand in a wake: all blades with the strongest vortex of the revolution, four cells in a third octave; the observer at 1300^0.5 m
+    const heard h = hear(text("", line + given + " inception 4 to 9000"));
+    const vortex_noise w(4, D, rps, 1000.0, 1.1099e-6, Pa, 4.0);
+    sound_vortex v;
+    v.circulation = h.largest;
+    v.chord = g.section(tip).chord;
+    v.U = h.v.U;
+    const vortex_noise::cavity c = w.of(v);
+    double worst = 0.0;
+    for(const row &r : h.rows)
+    {
+        const double f0 = r.at("from"), f1 = r.at("to");
+        double S = 0.0;
+        for(int i = 0; i < 4; ++i) {const double a = f0*std::pow(f1/f0, i/4.0), b = f0*std::pow(f1/f0, (i + 1)/4.0); S += (b - a)*vortex_noise::shape(std::sqrt(a*b)/c.f);}
+        worst = std::max(worst, std::fabs(10.0*std::log10(r.at("tip_vortex")/(1e-12*std::pow(10.0, 0.1*c.level)*S/1300.0))));
+        worst = std::max(worst, std::fabs((r.at("tip_vortex") + r.at("tones"))/r.at("total") - 1.0));
+    }
+    const double U = rps*D*std::hypot(Va/(rps*D), 0.95*M_PI);
+    check(h.rows.size() > 12 && c.radius > 0.0 && worst < 0.03 && std::fabs(h.v.circulation/h.largest - 1.0) < 1e-12 && h.largest > 1.1*h.mean && std::fabs(h.v.U/U - 1.0) < 0.01 && h.v.chord == v.chord
+          && h.last && h.own < 1e-12 && h.apart > 0.01 && h.log.find("empirical") != std::string::npos,
+          fmt("a run in a wake: the bands by hand %.4f dB; the largest circulation, %.2f times the mean; velocity at the tip %.3f of that by hand", worst, h.largest/h.mean, h.v.U/U));
+
+    // with a sheet: the larger one in every cell, in both orders of the lines
+    // a small sheet at the tip, for this formula is far above the vortex of so slow a propeller
+    std::ofstream(cavity_file) << "angles -60 -30 0 30 60\nsection 0.8\n  length 0 0 0 0 0\nsection 1.0\n  length 0 0.2 0.3 0.2 0\nvolume 0 1e-9 2e-9 1e-9 0\n";
+    const std::string small = std::string(" cavity ") + cavity_file, half = " pressure " + std::to_string(0.5*Pa) + " inception 15";
+    const heard x = hear(text(small, line + half + " to 9000\n" + sheet)), y = hear(text(small, sheet + " to 9000\n" + line + half)), z = hear(text(vapour, line + " inception 4"));
+    double both = 0.0, order = 0.0;
+    int above = 0, under = 0, mixed = 0;
+    for(size_t i = 0; i < x.rows.size() && x.rows.size() == y.rows.size(); ++i)
+    {
+        const double p = x.rows[i].at("tip_vortex"), r = x.rows[i].at("cavitation"), t = x.rows[i].at("total") - x.rows[i].at("tones");
+        above += p > r;
+        under += r > 0.0 && p < r;
+        mixed += t > 1.001*std::max(p, r);
+        both = std::max({both, std::max(p, r)/t - 1.0, t/(p + r) - 1.0});
+        if(p > 4.0*r || r > 4.0*p) both = std::max(both, std::fabs(t/std::max(p, r) - 1.0));
+        order = std::max(order, std::fabs(x.rows[i].at("total")/y.rows[i].at("total") - 1.0));
+    }
+    const double part = std::stod(x.head.substr(x.head.find(", a = ") + 6));
+    check(above > 2 && under > 3 && part > 0.0 && mixed <= 2 && both < 1e-5 && order < 1e-6 && x.rows.size() == y.rows.size() && x.head.find("only the larger one") != std::string::npos && h.head.find("only the larger one") == std::string::npos
+          && z.head.find("here 1.6:") != std::string::npos && x.head.find("here 0.8:") != std::string::npos,
+          fmt("with a sheet on %.4f of the disc: the vortex is above it in %.0f bands, below it in %.0f; the total is the larger one, %.0e; the other order of the lines %.0e", part, above, under, both, order));
+
+    // without a measured inception: by the Reynolds number; no cavity at a high pressure
+    const heard n = hear(text("", line + given + "0", "")), o = hear(text("", line + given, ""));
+    double zero = 0.0;
+    for(const row &r : n.rows) zero += r.at("tip_vortex");
+    check(zero == 0.0 && n.head.find("no cavity in it, no sound") != std::string::npos && o.head.find("of other propellers") != std::string::npos && h.head.find("from the given inception") != std::string::npos,
+          "at ten times the pressure no cavity, no sound; the files say where the core is from");
+
+    std::ostringstream out;
+    auto read = [&](const std::string &cavity, const std::string &x, const std::string &word)
+    {
+        coral_case r;
+        r.msg_out = &out;
+        r.m.msg = &out;
+        try {r.read_string(text(cavity, x), ".");}
+        catch(const std::exception &y) {return std::string(y.what()).find(word) != std::string::npos;}
+        return false;
+    };
+    std::string still = text("", line + given);
+    still.replace(still.find("nu 1.1099e-6"), 12, "nu 0");
+    auto error = [&](const std::string &t, const std::string &word)
+    {
+        coral_case r;
+        r.msg_out = &out;
+        r.m.msg = &out;
+        try {r.read_string(t, ".");}
+        catch(const std::exception &y) {return std::string(y.what()).find(word) != std::string::npos;}
+        return false;
+    };
+    check(read("", line, "'pressure <Pa>' is required") && read(vapour, line + given, "has it already") && read("", line + " pressure 0", "pressure") && read("", line + given + " inception 0", "inception") && read("", line + given + "\n" + line + given, "there already")
+          && read("", line + given + " cavitation", "one mechanism") && read("", line + given + " trailing_edge", "one mechanism") && read("", line + given + " begin 3", "begin") && read("", "acoustic_broadband Q tip_vortex" + given, "'Q'")
+          && error(still, "viscosity"), "errors of the input name what is wrong");
+    std::remove("coral_prop_test_wake.txt");
+    std::remove(cavity_file);
+}
+
 static void test_turbulence()
 {
     std::cout<<"synthetic turbulence"<<std::endl;
@@ -3391,6 +3563,7 @@ int main()
     test_vapour();
     test_vapour_load();
     test_swept();
+    test_tip_vortex();
     test_turbulence();
     test_layer();
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;

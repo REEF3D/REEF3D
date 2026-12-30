@@ -214,7 +214,22 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
             if(!sound) it.fail("a line 'acoustics' is needed before it");
             const std::string of = it.word(1);
             const int i = it.find("turbulence");
-            if((i >= 0) + it.has("cavitation") + it.has("trailing_edge") > 1) it.fail("one mechanism per line: turbulence, trailing_edge or cavitation");
+            if((i >= 0) + it.has("cavitation") + it.has("trailing_edge") + it.has("tip_vortex") > 1) it.fail("one mechanism per line: turbulence, trailing_edge, cavitation or tip_vortex");
+            if(it.has("tip_vortex"))
+            {
+                const double given = it.get("pressure", 0.0), inception = it.get("inception", 0.0), to = it.get("to", 20000.0);
+                if(it.has("pressure") && !(given > 0.0)) it.fail("pressure: static pressure at the shaft minus that of vapour [Pa], > 0");
+                if(it.has("inception") && !(inception > 0.0)) it.fail("inception: a cavitation number > 0");
+                it.finish();
+                if(check_only) return;                  // no propellers then
+                prop_load &p = propeller_named(m, it, of);
+                const prop_geometry &g = p.flow().geometry();
+                const prop_settings &s = p.settings().flow;
+                if(s.vapour && it.has("pressure")) it.fail("pressure: the propeller has it already, 'cavitation' on its line");
+                if(!s.vapour && !it.has("pressure")) it.fail("'pressure <Pa>' is required, static pressure at the shaft minus that of vapour, or 'cavitation <Pa>' on the line of the propeller");
+                sound->add_broadband(p, std::make_shared<vortex_noise>(g.blades, g.D, p.settings().n, rho, s.nu, s.vapour ? s.vapour->pressure : given, inception), to);
+                return;
+            }
             if(it.has("trailing_edge"))
             {
                 const double trip = it.get("trip", -1.0), to = it.get("to", 20000.0);
@@ -238,7 +253,7 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
                 sound->add_broadband(p, x, to);
                 return;
             }
-            if(i < 0) it.fail("'turbulence <w> <length>', 'turbulence file <name>', 'trailing_edge' or 'cavitation' is required");
+            if(i < 0) it.fail("'turbulence <w> <length>', 'turbulence file <name>', 'trailing_edge', 'cavitation' or 'tip_vortex' is required");
             auto x = std::make_shared<turbulence_noise>();
             if(it.has("file"))
             {

@@ -8,7 +8,8 @@
 // blade forces; the tones of turning forces and volumes with harmonics against a series in the frequency domain. The spectra: tones, power density, third octaves, levels, files. Broadband sound: the lift function of a plate in turbulence
 // where its two forms meet, sections against measured spectra (Paterson and Amiet 1976), a random force that turns against the FW-H kernel,
 // also below a free surface, with a moving observer and close by; strips, cells, threads. Sheet cavitation: Brown's formula by hand, against five
-// tunnels and the thrusters of six ships (its errors are part of the test). Trailing edges: the lift against the pressure on the plate integrated, the
+// tunnels and the thrusters of six ships (its errors are part of the test). The vortex from the tip: the radius of its cavity by an integral of the
+// pressure, where it begins against two tunnels, its hump by hand. Trailing edges: the lift against the pressure on the plate integrated, the
 // wall pressure against the curves of its authors and Goody's, a section against measured sound (Brooks and Hodgson 1981), Amiet's formula, the
 // place of the source by its image in a free surface. Errors of the input.
 // Author: Ahmet Soydan
@@ -1710,6 +1711,131 @@ static void test_cavitation()
     check(above && std::fabs(most[0] + 4.4) < 0.3 && std::fabs(most[1] - 5.6) < 0.3, fmt("against ducted thrusters at 10 kHz, the whole disc with a cavity: %+.1f dB; that for thrusters %+.1f dB, above all of them", most[0], most[1]));
 }
 
+// the hump of the cavity in the vortex from the tip: its radius, frequency and level
+static void test_vortex()
+{
+    std::cout<<"vortex from the tip, an empirical hump"<<std::endl;
+    const double z = 1.2564312086;
+    // the pressure in the vortex, integrated from far away: v = G/(2 pi r) (1 - exp(-z (r/c)^2))
+    auto integral = [&](double u)
+    {
+        double s = 0.5e-8;                                      // beyond u = 1e4
+        const int n = 20000;
+        const double a = std::log(std::max(u, 1e-5)), b = std::log(1e4);
+        for(int i = 0; i <= n; ++i) {const double x = std::exp(a + (b - a)*i/n), g = -std::expm1(-z*x*x)/x; s += (i == 0 || i == n ? 0.5 : 1.0)*g*g*(b - a)/n;}
+        return s;
+    };
+    double e = 0.0;
+    for(double u : {0.0, 0.05, 0.3, 0.8, 1.0, 1.7, 3.0, 12.0, 60.0}) e = std::max(e, std::fabs(vortex_noise::deficit(u)/integral(u) - 1.0));
+    check(e < 1e-6 && std::fabs(vortex_noise::deficit(0.0) - z*std::log(2.0)) < 1e-12 && std::fabs(vortex_noise::deficit(60.0)*2.0*3600.0 - 1.0) < 1e-4, fmt("pressure in the vortex against its integral: %.1e", e));
+
+    // the propeller of the Princess Royal in the tunnel of UNIGE
+    const int Z = 5;
+    const double D = 0.22, n = 35.0, rho = 998.2, nu = 1e-6, one = n*D*D;
+    auto pascal = [&](double s) {return 0.5*s*rho*n*n*D*D;};
+    auto tip = [&](double g, double J) {sound_vortex v; v.circulation = g*one; v.chord = 0.2885*D; v.U = n*D*std::hypot(J, 0.95*M_PI); return v;};
+    // the radius: there the pressure of vapour; the vortex without a core; where it begins
+    double p = 0.0;
+    bool begins = true;
+    for(double s : {0.4, 1.3, 2.2, 5.0})
+        for(double g : {0.03, 0.045})
+        {
+            const vortex_noise w(Z, D, n, rho, nu, pascal(s), 5.25);
+            const vortex_noise::cavity a = w.of(tip(g, 0.4)), b = w.of(tip(-g, 0.4));
+            const double q = g*one/(2.0*M_PI*a.core);
+            p = std::max({p, std::fabs(rho*q*q*integral(a.radius/a.core)/pascal(s) - 1.0), std::fabs(a.inception/5.25 - 1.0), std::fabs(a.radius - b.radius)/D});
+            begins = begins && a.radius > 0.0 && vortex_noise(Z, D, n, rho, nu, pascal(5.249), 5.25).of(tip(g, 0.4)).radius > 0.0 && vortex_noise(Z, D, n, rho, nu, pascal(5.251), 5.25).of(tip(g, 0.4)).radius == 0.0;
+        }
+    const vortex_noise thin(Z, D, n, rho, nu, pascal(2.22), 1e6);
+    const double bare = thin.of(tip(0.0434, 0.4)).radius*2.0*M_PI*std::sqrt(2.22)/(0.0434*D);
+    check(p < 1e-6 && begins && std::fabs(bare - 1.0) < 1e-4, fmt("the pressure of vapour at the radius: %.1e; the vortex without a core: %.6f of G/(2 pi n D s^0.5); no cavity above the number at which it begins", p, bare));
+
+    // the core of other propellers by hand: P4119 itself, and with the Reynolds number
+    const vortex_noise w(Z, D, n, rho, nu, pascal(2.22));
+    const double U4 = std::hypot(0.833, 0.95*M_PI), Re4 = 7.3e5*0.2775/0.4622*U4/std::hypot(0.833, 0.7*M_PI);
+    sound_vortex v4 = tip(0.04, 0.4), v8 = v4;
+    v4.chord = 0.2775*D;
+    v4.U = Re4*nu/v4.chord;
+    v8.chord = v4.chord;
+    v8.U = 30.0*v4.U;
+    const double c4 = w.of(v4).core/(0.5*D), c8 = w.of(v8).core/w.of(v4).core, hand = std::pow(std::log10(30.0*Re4)/std::log10(Re4), -2.58);
+    // against the tests of UNIGE and ECT (G. Tani et al. 2017, figure 10): the circulation at these thrust coefficients from CORAL's panels
+    const double seen[4][3] = {{0.0466, 0.383, 4.85}, {0.0364, 0.480, 3.30}, {0.0466, 0.383, 5.25}, {0.0369, 0.475, 3.87}};
+    double r[4];
+    for(int i = 0; i < 4; ++i) r[i] = w.of(tip(seen[i][0], seen[i][1])).inception/seen[i][2];
+    check(std::fabs(c4 - 0.0102) < 1e-9 && std::fabs(c8/hand - 1.0) < 1e-9 && std::fabs(r[0] - 1.0) < 0.05 && std::fabs(r[1] - 0.89) < 0.05 && std::fabs(r[2] - 0.92) < 0.05 && std::fabs(r[3] - 0.78) < 0.05,
+          fmt("core of P4119 %.4f of R; against tests of another propeller the vortex begins at %.2f and %.2f, ends at %.2f and %.2f of the measured cavitation number", c4, r[0], r[1], r[2], r[3]));
+
+    // the shape: points of the author's figure 7.7 [dB below the top]
+    auto below = [](double x) {return 10.0*std::log10(vortex_noise::shape(x));};
+    double top = 0.0;
+    for(double x = 0.02; x < 20.0; x *= 1.001) top = std::max(top, vortex_noise::shape(x));
+    check(std::fabs(below(1.0)) < 1e-9 && top < 1.02 && std::fabs(below(1.65) + 9.7) < 0.2 && std::fabs(below(0.2) + 30.1) < 0.2 && std::fabs(below(10.0) + 25.2) < 0.2 && std::fabs(below(0.6) + 5.99) < 1.5 && std::fabs(below(20.0) - below(10.0) + 6.02) < 0.05,
+          fmt("the shape: %.1f, %.1f and %.1f dB at 0.2, 1.65 and 10 fc", below(0.2), below(1.65), below(10.0)));
+
+    // blades around, far away on the shaft: level and frequency by hand from the radius; five blades that are not correlated
+    auto blades = [&](const sound_vortex &v, double depth)
+    {
+        std::vector<sound_strips> a(24);
+        for(int i = 0; i < 24; ++i)
+        {
+            a[i].t = i/(24.0*n);
+            for(int k = 0; k < Z; ++k) for(int j = 0; j < 3; ++j)
+            {
+                const double th = 2.0*M_PI*(i/24.0 + (double)k/Z), r = D*(0.2 + 0.14*j);
+                sound_strip q;
+                q.y = Vec3(0.0, -r*std::sin(th), r*std::cos(th) - depth);
+                q.s = Vec3(0.0, -std::sin(th), std::cos(th));
+                q.e = Vec3(0.0, std::cos(th), std::sin(th));
+                q.chord = 0.3*D;
+                q.span = 0.14*D;
+                q.swept = 0.01;
+                if(j == 2) q.vortex = v;
+                a[i].s.push_back(q);
+            }
+        }
+        return a;
+    };
+    sound_medium m;
+    m.c0 = 1480.0;
+    m.rho = rho;
+    const Vec3 far(1000.0, 0.0, 0.0);
+    const vortex_noise w5(Z, D, n, rho, nu, pascal(2.22), 5.25);
+    const vortex_noise::cavity a = w5.of(tip(0.0434, 0.4));
+    const double x = a.radius/D, f = vortex_noise::B*n*std::sqrt(2.22)/x, L = 20.0*std::log10(rho*n*n*D*D*D*x*x*x*std::sqrt(5.0)) - 10.0*std::log10(n*5.0) + vortex_noise::A;
+    double worst = std::max(std::fabs(a.f/f - 1.0), std::fabs(a.level - L));
+    for(double g : {0.3, 1.0, 1.3, 4.0})
+        worst = std::max(worst, std::fabs(10.0*std::log10(strip_sound(w5, m, blades(tip(0.0434, 0.4), 0.0), far, Vec3::Zero(), -1.0, 9.0, {f*g*0.9999, f*g*1.0001})[0]) + 180.0 - L - below(g)));
+    // the same propeller six times as large at a sixth of the speed of rotation: p r with rho n^2 D^3/(n Z)^0.5, frequency with n
+    const double k = 6.0;
+    sound_vortex big = tip(0.0434, 0.4);
+    big.circulation *= k;
+    const vortex_noise::cavity b = vortex_noise(Z, k*D, n/k, rho, nu, 0.5*2.22*rho*n*n*D*D, 5.25).of(big);
+    check(worst < 1e-3 && std::fabs(b.level - a.level - 20.0*std::log10(k) - 10.0*std::log10(k)) < 1e-9 && std::fabs(b.f*k/a.f - 1.0) < 1e-12 && std::fabs(b.radius/a.radius/k - 1.0) < 1e-12,
+          fmt("hump by hand: %.1e dB; a propeller 6 times as large with the same speed of the tips: %.2f dB more", worst, b.level - a.level));
+
+    // below a free surface: with both paths by hand, nothing on it
+    m.weight = -1.0;
+    std::vector<sound_strips> s = blades(tip(0.0434, 0.4), 1.0);
+    const Vec3 o(300.0, 40.0, -20.0);
+    double sum = 0.0;
+    for(const sound_strips &q : s) for(const sound_strip &c : q.s) if(c.vortex.circulation > 0.0)
+    {
+        const double r1 = (o - c.y).norm(), r2 = (o - Vec3(c.y(0), c.y(1), -c.y(2))).norm();
+        sum += (1.0/(r1*r1) + 1.0/(r2*r2) - 2.0*std::cos(2.0*M_PI*f*(r2 - r1)/m.c0)/(r1*r2))/(Z*s.size());
+    }
+    const double es = 10.0*std::log10(strip_sound(w5, m, s, o, Vec3::Zero(), -1.0, 9.0, {f*0.9999, f*1.0001})[0]/(1e-12*std::pow(10.0, 0.1*L)*sum));
+    const double on = strip_sound(w5, m, s, Vec3(300.0, 40.0, 0.0), Vec3::Zero(), -1.0, 9.0, {f, 1.1*f})[0]*9e4/(1e-12*std::pow(10.0, 0.1*L));
+    m.weight = 0.0;
+    const bool none = strip_sound(w5, m, blades(sound_vortex(), 0.0), far, Vec3::Zero(), -1.0, 9.0, {f, 1.1*f})[0] == 0.0
+                      && strip_sound(vortex_noise(Z, D, n, rho, nu, pascal(5.3), 5.25), m, blades(tip(0.0434, 0.4), 0.0), far, Vec3::Zero(), -1.0, 9.0, {f, 1.1*f})[0] == 0.0;
+    check(std::fabs(es) < 0.01 && on < 1e-12 && none, fmt("below a free surface: %.4f dB from both paths by hand, on it %.0e; no vortex or no cavity in it: no sound", es, on));
+    check(w5.of_vortex() && !w5.of_cavity() && !turbulence_noise(1.0, 1.0).of_vortex() && !cavitation_noise(4, 1.0, 1.0).of_vortex() && w5.note(s[0].s[2], 1.0, 1.0, 0.0).find("NOT confirmed") != std::string::npos
+          && throws([] {vortex_noise(0, 1.0, 1.0, 1000.0, 1e-6, 1e4);}) && throws([] {vortex_noise(4, 0.0, 1.0, 1000.0, 1e-6, 1e4);}) && throws([] {vortex_noise(4, 1.0, 0.0, 1000.0, 1e-6, 1e4);})
+          && throws([] {vortex_noise(4, 1.0, 1.0, 1000.0, 1e-6, 0.0);}) && throws([] {vortex_noise(4, 1.0, 1.0, 1000.0, 0.0, 1e4);}) && throws([] {vortex_noise(4, 1.0, 1.0, 1000.0, 1e-6, 1e4, -1.0);})
+          && !throws([] {vortex_noise(4, 1.0, 1.0, 1000.0, 0.0, 1e4, 3.0);}), "what it needs, what it says, errors");
+}
+
 static void test_trailing()
 {
     std::cout<<"sound of trailing edges"<<std::endl;
@@ -1862,6 +1988,7 @@ int main()
     test_spectrum();
     test_broadband();
     test_cavitation();
+    test_vortex();
     test_trailing();
     test_errors();
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;

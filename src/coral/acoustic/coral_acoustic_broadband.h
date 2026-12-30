@@ -65,6 +65,18 @@ Author: Ahmet Soydan
 //    The formula is linear in a: every strip with a cavity gets its share, where and when it has it. So the sound knows how deep the
 //    cavities are (the image in a free surface); the sum is that of the formula.
 //
+//    vortex_noise: the hump at low frequencies from the vortex that leaves the tip of a blade with a cavity in it. EMPIRICAL (J. Bosschers, J. Mar.
+//    Sci. Eng. 6(2), 49, 2018, and his thesis, Twente 2018, chapter 7), from the radius a of that cavity. The pressure at a is that of vapour in a
+//    vortex of the circulation G bound at 0.95 R (largest one of a revolution) with a core of radius c after Lamb and Oseen, u = r/c, z = 1.2564:
+//        s/2 (n D)^2 = (G/(2 pi c))^2 K(a/c),   K(u) = int_u^oo (1 - exp(-z x^2))^2/x^3 dx,   s = (static pressure - vapour)/(rho/2 n^2 D^2)
+//    No cavity and no sound for s above that with K(0) = z ln 2. The core: 1.7 (Bosschers) times 0.6 % of R, measured close to the tip of P4119 (S.
+//    Jessup 1989, after Bosschers), scaled with the chord C at 0.95 R and the Reynolds number Re there, c/C ~ (log Re)^-2.58 (Y. Shen et al. 2009); or
+//    from the s at which the vortex of this propeller at this loading was seen to begin or to end. Density of p r, blades not correlated:
+//        largest: 20 log10[rho n^2 D^3 (a/D)^3 Z^0.5] - 10 log10(n Z) + A  dB re 1 uPa^2 m^2/Hz    at    fc = B n s^0.5/(a/D)
+//        over fc: 0.8 sinc^2((x - 1)/0.664) for |x - 1| < 0.664, + 0.2 3 x^4/(1 + 2 x^6),   x = f/fc    (read from his figure 7.7)
+//    His A and B are not published. Here: fitted to two conditions of one propeller in five facilities; not confirmed by the others (note, README.md).
+//    Brown's formula is that of whole propellers with their vortices: where both are given, the larger one counts, not the sum (io/coral_sound.h).
+//
 // 2) strip_sound: from the strips to the observer. Every strip is a point force at its leading edge that moves straight on while the sound
 //    of a frequency forms (Amiet 1977: good for frequencies well above the shaft rate), with the near field:
 //        4 pi p = { i w' n.r/(c0 r (1 - Mr)^2) + [n.r (1 - M^2) - n.M (1 - Mr)]/(r^2 (1 - Mr)^3) } F,  distance r and direction at emission
@@ -106,6 +118,13 @@ namespace coral
         bool separated = false;                                 // ahead of the edge: the values are those there
     };
 
+    // what leaves the tip of a blade
+    struct sound_vortex
+    {
+        double circulation = 0.0;                               // bound to the blade at 0.95 R [m^2/s]
+        double chord = 0.0, U = 0.0;                            // there [m], velocity of the water over it [m/s]
+    };
+
     // a piece of a blade
     struct sound_strip
     {
@@ -118,6 +137,7 @@ namespace coral
         double swept = 0.0;                                     // its ring over the disc and the number of blades while there is a sheet cavity on it,
                                                                 // else 0: the sum over all strips, averaged over a revolution, is a
         sound_layer layer[2];                                   // face, back: only for mechanisms that need them (of_layer)
+        sound_vortex vortex;                                    // of the last strip of a blade
     };
     // all of them at a time
     struct sound_strips {double t = 0.0; std::vector<sound_strip> s;};
@@ -135,6 +155,7 @@ namespace coral
         virtual bool of_cavity() const {return false;}          // nothing without a sheet cavity
         virtual bool of_layer() const {return false;}           // needs sound_strip::layer, turbulent from this part of the chord on:
         virtual double trip() const {return -1.0;}              // < 0: where they become it by themselves
+        virtual bool of_vortex() const {return false;}          // needs sound_strip::vortex, the strongest one of a revolution for all blades
         // one line for the files: what it is, how good, and its limits for a blade with this strip in the middle, the blade rate [Hz], the water
         // along the shaft [m/s] and the part of the disc swept with a cavity
         virtual std::string note(const sound_strip&, double, double, double) const {return "";}
@@ -202,6 +223,30 @@ namespace coral
     private:
         formula kind_;
         double q_, from_;                                       // Z D^4 n^3
+    };
+
+    class vortex_noise : public section_noise
+    {
+    public:
+        // pressure: static one at the shaft minus that of vapour [Pa]; inception: s at which the vortex begins at this loading, 0: from the core
+        vortex_noise(int blades, double D, double n, double rho, double nu, double pressure, double inception=0.0);
+
+        std::string name() const override {return "tip_vortex";}
+        double source(const sound_strip&, double f) const override;
+        bool of_vortex() const override {return true;}
+        std::string note(const sound_strip&, double blade_rate, double along, double swept) const override;
+
+        struct cavity {double core = 0.0, inception = 0.0, radius = 0.0, f = 0.0, level = 0.0;};    // radius 0: none; f, level: of the hump
+        cavity of(const sound_vortex&) const;
+        double number() const {return s_;}                      // s
+
+        static double deficit(double u);                        // K
+        static double shape(double x);
+
+        static constexpr double A = 205.7, B = 0.0493;
+
+    private:
+        double Z_, D_, n_, rho_, nu_, s_, begin_;
     };
 
     // int_0^x exp(-i t)/sqrt(2 pi t) dt

@@ -48,6 +48,7 @@ Author: Ahmet Soydan
 //                          sum, as 'all'. sound_broadband_density.dat: the same mechanisms as densities [Pa^2/Hz], 4 values per third octave.
 //                          Models, no signals in time: they are in none of the files above. Over the same whole revolutions as the tones.
 //                          Cavitation is empirical and begins at a frequency of its own: below it the total is without it.
+//                          With both 'cavitation' and 'tip_vortex' the total takes the larger one in every cell, never both
 //                          With 'trailing_edge' the file says on what part of the blades the boundary layers are turbulent, only those sound, and where
 //                          they separate ahead of the edge (coral/prop/coral_prop_boundary.h)
 //                          Of a propeller in turbulence (word turbulence of its line, coral/prop/coral_prop_turbulence.h) also 'turbulence_panels': what its
@@ -115,6 +116,7 @@ namespace coral
         // of a propeller in turbulence: the density of its signal without the tones, over the whole revolutions at the end; empty: less than four
         sound_density between_tones(int o, int propeller) const;
         const std::vector<sound_strips> &strips(int propeller) const {return src_[propeller]->strips;}  // that are kept for it
+        sound_vortex vortex(int propeller) const;               // the strongest one of them from a tip
         double swept(int propeller) const;                      // the part of the disc swept with a sheet cavity in the time of the tones
 
         void restarted(double t);                               // before the first step

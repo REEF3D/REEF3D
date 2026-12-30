@@ -61,7 +61,8 @@ Author: Ahmet Soydan
 //        that leaves out, the quadrupoles around them, and in a wake field also errors of the model: coral/prop/README.md. Lengths over the
 //        radius of the propeller, from and to along downstream from the hub's centre, from: 0.3 (or two spacings) ahead of the hub. Observers
 //        must be outside. It is in no sum; files: coral_sound.h. About 1 GB of memory)
-//   acoustic_broadband <propeller> turbulence <w> <length> | turbulence file <name> | trailing_edge [trip <x/c>] | cavitation [thruster] [from <Hz>] [to <20000>]
+//   acoustic_broadband <propeller> turbulence <w> <length> | turbulence file <name> | trailing_edge [trip <x/c>] | cavitation [thruster] [from <Hz>] |
+//                      tip_vortex [pressure <Pa>] [inception <sigma_n>]   and each: [to <20000>]
 //        (after the lines acoustics and propeller: a model of the sound that the solver does not resolve, as mean squares per third octave beside and with
 //        the resolved tones, no signal in time. turbulence: the leading edges in the turbulence of the inflow, Amiet's theory; w: rms velocity of
 //        one component [m/s], length: integral length along the flow [m], both at the propeller, the user's: no part of CORAL computes them. Only
@@ -73,6 +74,10 @@ Author: Ahmet Soydan
 //        cavitation: EMPIRICAL, Brown's formula, a level through measurements, for the part of the disc that the blades sweep with a sheet
 //        cavity: the propeller needs 'cavity' or 'cavitation'. 163 + 10 log(Z D^4 n^3/f^2 a), below 10 kHz, from 50 rps on; thruster: 133 + 10
 //        log(Z D^4 n^3/f a), ducted thrusters above 10 kHz, an upper limit; from: another lowest frequency [Hz], to its third octave.
+//        tip_vortex: EMPIRICAL, Bosschers' hump of the cavity in the vortices from the tips, at low frequencies, from their circulation; pressure: static
+//        one at the shaft minus that of vapour, only if the line of the propeller has no 'cavitation <Pa>'; inception: the sigma_n (over rho/2 n^2 D^2)
+//        at which the vortex of this propeller begins at this loading, from a test; else its core is that of other propellers ('nu'). Its two
+//        constants are fitted to one propeller and not confirmed: 9 to 13 dB off. In the total only the larger one of cavitation and tip_vortex.
 //        One line per mechanism. Accuracy and limits: coral/acoustic/README.md; files: coral_sound.h)
 //   acoustic_observer <name> <x y z> [moving <body>]
 //        (global at t = 0; it stays there, or goes on with the velocity that the body has in the input)

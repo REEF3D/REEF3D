@@ -235,6 +235,78 @@ std::string cavitation_noise::note(const sound_strip&, double, double, double a)
     return s;
 }
 
+vortex_noise::vortex_noise(int Z, double D, double n, double rho, double nu, double pressure, double inception)
+    : Z_(Z), D_(D), n_(n), rho_(rho), nu_(nu), s_(pressure/(0.5*rho*n*n*D*D)), begin_(inception)
+{
+    if(Z < 1 || !(D > 0.0) || !(n > 0.0) || !(rho > 0.0)) throw std::runtime_error("tip_vortex: blades, diameter, revolutions and density > 0");
+    if(!(pressure > 0.0)) throw std::runtime_error("tip_vortex: the static pressure must be above that of vapour");
+    if(!(inception >= 0.0)) throw std::runtime_error("tip_vortex: inception: a cavitation number > 0");
+    if(inception == 0.0 && !(nu > 0.0)) throw std::runtime_error("tip_vortex: the core of the vortex needs the viscosity, or give 'inception'");
+}
+
+double vortex_noise::deficit(double u)
+{
+    const double z = 1.2564312086, s = z*u*u;
+    if(s == 0.0) return z*M_LN2;
+    // E1(s) - E1(2s), Simpson
+    const int n = 32;
+    double q = 0.0;
+    for(int i = 0; i <= n; ++i) q += (i == 0 || i == n ? 1.0 : i%2 ? 4.0 : 2.0)*std::exp(-s*std::exp2((double)i/n));
+    const double e = -std::expm1(-s);
+    return 0.5*z*(e*e/s + 2.0*q*M_LN2/(3.0*n));
+}
+
+double vortex_noise::shape(double x)
+{
+    const double y = (x - 1.0)/0.664, q = std::fabs(y) < 1.0 ? sinc(M_PI*y) : 0.0, x2 = x*x;
+    return 0.8*q*q + 0.6*x2*x2/(1.0 + 2.0*x2*x2*x2);
+}
+
+vortex_noise::cavity vortex_noise::of(const sound_vortex &q) const
+{
+    cavity a;
+    const double G = std::fabs(q.circulation);
+    if(!(G > 0.0)) return a;
+    const double g = G/(2.0*M_PI*n_*D_), K0 = deficit(0.0);
+    if(begin_ > 0.0) a.core = g*std::sqrt(2.0*K0/begin_);
+    else
+    {
+        // P4119: chord 0.2775 D at 0.95 R; Reynolds number 7.3e5 at 0.7 R with the chord 0.4622 D, J 0.833
+        const double ref = 7.3e5*0.2775/0.4622*std::hypot(0.833, 0.95*M_PI)/std::hypot(0.833, 0.7*M_PI), Re = q.chord*q.U/nu_;
+        if(!(Re > 10.0)) throw std::runtime_error("tip_vortex: the Reynolds number at 0.95 R is too small for the core of the vortex");
+        a.core = 1.7*0.003/0.2775*q.chord*std::pow(std::log10(Re)/std::log10(ref), -2.58);
+    }
+    const double k = 0.5*s_*a.core*a.core/(g*g);
+    a.inception = s_*K0/k;
+    if(!(k < K0)) return a;
+    double lo = 0.0, hi = std::sqrt(0.5/k);                     // of the vortex without a core
+    for(int i = 0; i < 60; ++i) {const double u = 0.5*(lo + hi); (deficit(u) > k ? lo : hi) = u;}
+    a.radius = a.core*0.5*(lo + hi);
+    const double x = a.radius/D_;
+    a.f = B*n_*std::sqrt(s_)/x;
+    a.level = A + 20.0*std::log10(rho_*n_*n_*D_*D_*D_*x*x*x*std::sqrt(Z_)) - 10.0*std::log10(n_*Z_);
+    return a;
+}
+
+double vortex_noise::source(const sound_strip &q, double f) const
+{
+    const cavity a = of(q.vortex);
+    return a.radius > 0.0 ? 1.0e-6*std::pow(10.0, 0.05*a.level)*std::sqrt(shape(f/a.f)/Z_) : 0.0;
+}
+
+std::string vortex_noise::note(const sound_strip &q, double, double, double) const
+{
+    const cavity a = of(q.vortex);
+    char s[1000], h[200];
+    if(a.radius > 0.0) std::snprintf(h, sizeof(h), "radius of the cavity %.3g %% of R, hump at %.4g Hz", 200.0*a.radius/D_, a.f);
+    else std::snprintf(h, sizeof(h), "no cavity in it, no sound");
+    std::snprintf(s, sizeof(s), "EMPIRICAL: hump of the cavity in the vortex from the tip after Bosschers; circulation at 0.95 R %.4g n D^2, core %.3g %% of R %s: it begins at sigma_n %.3g, here %.3g: %s; "
+                  "level and frequency are fitted to two conditions of one model propeller (Princess Royal) and NOT confirmed by its three others: 9 to 13 dB too loud where the cavity is larger, "
+                  "9 dB too weak and 0.6 octaves too low, or no cavity at all, where it has just begun; near sigma_n of the beginning the level is arbitrary",
+                  q.vortex.circulation/(n_*D_*D_), 200.0*a.core/D_, begin_ > 0.0 ? "from the given inception" : "of other propellers (1.4 to 1.5 instead of 1.7 times Jessup's would fit this one)", a.inception, s_, h);
+    return s;
+}
+
 namespace
 {
     // the way of the sound from a strip to an observer

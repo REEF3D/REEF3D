@@ -148,6 +148,7 @@ namespace coral
         // blade); empty without
         std::vector<int> cavity_panels(bool with_hub=true) const;
         std::vector<prop_volume> cavities() const;
+        double circulation(double r, int blade=0) const;        // bound to the blade at the radius r [m^2/s]
         double cavity_volume(int blade) const {return sheet_ ? sheet_->volume(blade) : vapour_ ? vapour_->volume(blade) : 0.0;}
         double cavity_rate(int blade) const {return sheet_ ? sheet_->rate(blade) : vapour_ ? vapour_->rate(blade) : 0.0;}
         double cavity_area(int blade) const {return vapour_ ? vapour_->area(blade) : 0.0;}     // of the blade under a computed cavity [m^2]

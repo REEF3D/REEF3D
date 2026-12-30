@@ -204,6 +204,8 @@ void sound_output::keep_strips(source &s, double t)
     for(const observer &o : obs_) late = late || t + 1.2*(o.x + o.v*t - strips[0].y).norm()/s_.c0 >= s.from;
     if(!late) return;
     for(const auto &x : s.model) if(x->of_layer()) strips = s.p->strips(true, x->trip());
+    const prop_geometry &g = s.p->flow().geometry();
+    const double turns = s.p->flow().rate(), tip = 0.95*0.5*g.D;
     for(const prop_strip &q : strips)
     {
         sound_strip b;
@@ -224,6 +226,8 @@ void sound_output::keep_strips(source &s, double t)
             y.scales = 0.5*l.cf*l.U*l.delta/s.p->settings().flow.nu;
             y.separated = l.separated;
         }
+        const int j = (int)(&q - strips.data()) - ((int)strips.size() - g.blades);
+        if(j >= 0) b.vortex = {s.p->flow().circulation(tip, j), g.section(tip).chord, std::hypot(s.p->flow().J()*turns*g.D, 2.0*M_PI*turns*tip)};
         a.s.push_back(b);
     }
     if(s.first < 0) s.first = i;
@@ -482,9 +486,24 @@ double sound_output::swept(int i) const
     return a;
 }
 
+sound_vortex sound_output::vortex(int i) const
+{
+    sound_vortex a;
+    for(const sound_strips &q : src_[i]->strips) for(const sound_strip &b : q.s) if(std::fabs(b.vortex.circulation) > std::fabs(a.circulation)) a = b.vortex;
+    return a;
+}
+
 std::vector<double> sound_output::broadband(int o, int i, int k, double t0, double t1, const std::vector<double> &edges) const
 {
     const source &s = *src_[i];
+    if(s.model[k]->of_vortex())
+    {
+        // measured levels belong to the strongest vortex of a revolution
+        std::vector<sound_strips> a = s.strips;
+        const sound_vortex v = vortex(i);
+        for(sound_strips &q : a) for(sound_strip &b : q.s) if(b.vortex.chord > 0.0) b.vortex = v;
+        return strip_sound(*s.model[k], medium(s), a, obs_[o].x, obs_[o].v, t0, t1, edges);
+    }
     return strip_sound(*s.model[k], medium(s), s.strips, obs_[o].x, obs_[o].v, t0, t1, edges);
 }
 
@@ -497,7 +516,7 @@ bool sound_output::has(const source &s, const std::string &mechanism)
 void sound_output::write_broadband(const std::string &dir, const std::vector<tone_sum> &sums, std::ostream *msg)
 {
     const int cells = 4;                                        // per third octave
-    static const char *const panels = "turbulence_panels", *const strips = "turbulence";
+    static const char *const panels = "turbulence_panels", *const strips = "turbulence", *const sheet = "cavitation", *const vortices = "tip_vortex";
     double low = 1e300;
     std::vector<std::string> kinds;                             // the mechanisms of all propellers
     if(computed() > 0.0) kinds.push_back(panels);
@@ -506,7 +525,7 @@ void sound_output::write_broadband(const std::string &dir, const std::vector<ton
     {
         low = std::min(low, s->f);
         for(const auto &q : s->model) if(std::find(kinds.begin(), kinds.end(), q->name()) == kinds.end()) kinds.push_back(q->name());
-        for(const auto &q : s->model) empirical = empirical || q->of_cavity();
+        for(const auto &q : s->model) empirical = empirical || q->of_cavity() || q->of_vortex();
     }
     const double to = std::max(to_, computed()*std::pow(10.0, -0.1));   // of the panels whole bands
     if(!(to > low))
@@ -549,9 +568,14 @@ void sound_output::write_broadband(const std::string &dir, const std::vector<ton
             if(s->strips.empty()) continue;
             const sound_strip *at = &s->strips.back().s[0];
             for(const sound_strip &a : s->strips.back().s) if(std::fabs(a.place - 0.7) < std::fabs(at->place - 0.7)) at = &a;
+            sound_strip outer = *at;
+            outer.vortex = vortex(i);
+            if(has(*s, sheet) && has(*s, vortices))
+                std::fprintf(q, "# %s: in the total only the larger one of '%s' and '%s' in every cell: the formula of the sheet is through levels of whole propellers with their vortices\n",
+                             s->name.c_str(), sheet, vortices);
             for(const auto &k : s->model)
             {
-                std::fprintf(q, "# %s, %s: %s\n", s->name.c_str(), k->name().c_str(), k->note(*at, s->f, s->p->flow().J()*s->p->flow().rate()*2.0*R, swept(i)).c_str());
+                std::fprintf(q, "# %s, %s: %s\n", s->name.c_str(), k->name().c_str(), k->note(k->of_vortex() ? outer : *at, s->f, s->p->flow().J()*s->p->flow().rate()*2.0*R, swept(i)).c_str());
                 if(!k->of_layer()) continue;
                 // parts of the wetted area of both sides, over the times that are kept
                 double all = 0.0, on = 0.0, off = 0.0;
@@ -645,7 +669,11 @@ void sound_output::write_broadband(const std::string &dir, const std::vector<ton
                 const std::vector<double> d = broadband(o, q.i, (int)k, q.t0, q.t1, edges);
                 if(d.empty()) {heard = false; break;}
                 S[c] = d;
-                for(size_t i = s.model[k]->name() == strips ? own : 0; i < d.size(); ++i) W[i] += d[i];
+                // sheet and vortex: the second of them adds only what it has more than the first one
+                const std::string n = s.model[k]->name(), other = n == sheet ? vortices : n == vortices ? sheet : "";
+                const std::vector<double> *had = nullptr;
+                for(size_t j = 0; j < k; ++j) if(s.model[j]->name() == other) had = &S[(size_t)(std::find(kinds.begin(), kinds.end(), other) - kinds.begin())];
+                for(size_t i = n == strips ? own : 0; i < d.size(); ++i) W[i] += had ? std::max(0.0, d[i] - (*had)[i]) : d[i];
             }
             if(!heard)
             {

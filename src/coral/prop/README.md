@@ -40,6 +40,7 @@ two-dimensional solutions and with themselves. **No tone is compared with a meas
     acoustic_broadband P turbulence 0.45 0.79                                # optional: rms velocity m/s, length m of the turbulence: yours
     acoustic_broadband P trailing_edge                                       # optional: the edges below their boundary layers; 'trip 0.05': turbulent from there on
     acoustic_broadband P cavitation                                          # optional, with a cavity: EMPIRICAL level of sheet cavitation
+    acoustic_broadband P tip_vortex inception 5.2                            # optional: EMPIRICAL hump of the vortex from the tip, not confirmed; sigma_n at which it begins
 
     propeller Q body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavity cavity.txt     # with a given cavity
     propeller C body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavitation 139000     # computed; Pa at the hub: 101325 + rho g 3.9 - 1700
@@ -702,7 +703,7 @@ run coupled to REEF3D every rank computes the propeller, with that memory.
 * **A computed cavity** is a sheet, per strip on the back or on the face. No cavity of the tip or hub vortex, no clouds that separate from the sheet, no bubbles, no foam at the root; no effect
   of gas or nuclei, of the boundary layer only with `smooth`. On its surface dphi/dt is that on the blade, its slope and curvature are those along the strip. Expect the errors of the sections above: trends at the first and
   second harmonic of the blade rate, no levels; harmonics above are not to be used. A step without a full solution is counted (`_cavity_unsolved`) and goes on; a run stops where there is none at all (residual 0.05).
-* Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. In synthetic turbulence it has that of the leading edges at low frequency. `acoustic_broadband` puts models and an empirical level beside it. That of the tip vortex and of blunt trailing edges (singing) is nowhere.
+* Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. In synthetic turbulence it has that of the leading edges at low frequency. `acoustic_broadband` puts models and an empirical level beside it. That of the cavity in the tip vortex is a fitted hump that a test on other conditions did not confirm (`acoustic/README.md`); that of blunt trailing edges (singing) is nowhere.
 * Friction stays that of the wetted blade under a cavity.
 * The contraction and the roll-up of the wake, the leading-edge vortex, viscous loss of lift: low J, see above. The boundary layers are for the sound only.
 * Inflow from the resolved fluid of REEF3D: the wake field is a file and stays as it is. Its effect on the propeller's own

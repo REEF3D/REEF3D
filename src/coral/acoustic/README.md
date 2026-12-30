@@ -6,7 +6,7 @@ every time step.
 
 **State:** the kernel and the spectra are complete and tested. In the CORAL input they are used for propellers (`prop/`) through
 `io/coral_sound` (`acoustics`, `acoustic_observer`, `acoustic_arc`), and for permeable surfaces around them (`acoustic_permeable`). Broadband sound comes from
-models beside them (`acoustic_broadband`): the leading edges in turbulence, the trailing edges and, empirical, sheet cavitation.
+models beside them (`acoustic_broadband`): the leading edges in turbulence, the trailing edges and, empirical, sheet cavitation and the cavity in the vortex from the tip.
 
 ## Content
 
@@ -20,7 +20,7 @@ models beside them (`acoustic_broadband`): the leading edges in turbulence, the 
   octaves (base ten), and their files. The definitions are in the header.
 * `coral_acoustic_broadband.h/.cpp`: broadband sound of blades from models of a section, as densities, no signals. `section_noise`: what a mechanism has to
   give, the force of a strip or its share of a measured source level; `turbulence_noise`: Amiet's theory of a leading edge in turbulence; `trailing_noise`: his theory of a trailing edge below a turbulent boundary layer, with an empirical spectrum of the wall pressure; `cavitation_noise`: Brown's formula for sheet
-  cavitation, empirical; `strip_sound`: from the strips of turning blades
+  cavitation, empirical; `vortex_noise`: Bosschers' hump of the cavity in the vortex from the tip, empirical and not confirmed; `strip_sound`: from the strips of turning blades
   to an observer, the same for every mechanism. The equations are in the header.
 
 ## Use
@@ -211,8 +211,8 @@ swept with a sheet cavity. Brown's paper of 1976 was not available. Formula minu
   With 600 steps the tones add 0.05 dB in one third octave.
 * **For ducted thrusters `propeller` is too low**, even if the whole disc cavitates. `thruster` is the form for them.
 * **Slope:** both are straight lines. Measured propellers fall with f^-1 to f^-2 above some kHz (Miglianti's thesis: mostly between -1 and -2 from 10 to 80 kHz).
-* **Lowest frequency:** 50 times the shaft rate (`propeller`), 10 kHz (`thruster`), moved down to the edge of the third octave. Below lies the hump of the vortex from the tip, which is not in it. In the bands below, the
-  total in the files is without cavitation: too low.
+* **Lowest frequency:** 50 times the shaft rate (`propeller`), 10 kHz (`thruster`), moved down to the edge of the third octave. Below lies the hump of the vortex from the tip, which is not in it (`tip_vortex`, next section). Without that, the
+  total in the bands below is without cavitation: too low.
 * **No sheet, no sound:** the vortex from the tip cavitates first and is heard before there is a sheet.
 
 | case | error |
@@ -223,6 +223,31 @@ swept with a sheet cavity. Brown's paper of 1976 was not available. Formula minu
 
 The strips with a cavity share the level, so the sound knows where the cavities are: with the cavity only at the top, 3 m closer to the surface on a propeller of 7.9 m 6 m below it, there are 6.8 dB less at 20 Hz than for the same
 part of the disc around the shaft. 39 deliberate errors here and in `prop/` and `io/` were each found by the tests.
+
+### Broadband sound: the cavity in the vortex from the tip, EMPIRICAL AND NOT CONFIRMED
+
+`vortex_noise` (`acoustic_broadband <P> tip_vortex`, off unless asked for) is Bosschers' model (J. Mar. Sci. Eng. 6(2), 49, 2018; thesis, Twente 2018): the radius of the cavity from the circulation at 0.95 R and a viscous core, then a hump
+whose level goes with the radius cubed and whose frequency with 1/radius. **His two constants are not published. The ones here are fitted to two conditions of one model propeller (Princess Royal, C1 and C5, five facilities)**, then tested on
+three others that the fit did not see (`fnpf-coral/acoustics/validation/06b_tip_vortex`, 2026-12-30; the core from the measured end of the vortex, `inception`):
+
+| condition | | frequency | level |
+|---|---|---|---|
+| C1, C5 | fitted | +0.14, -0.14 octaves | +2.1, -1.6 dB |
+| C2, C6: larger cavity | test | -0.13, -0.21 octaves | **+12.8, +8.5 dB** |
+| C4: the vortex has just begun | test, 3 of 5 facilities | -0.60 octaves | **-9.1 dB** |
+| C4, the other 2 | test | no cavity, no sound: missed | |
+
+* **The test failed:** targets were 5 dB and a third of an octave. Of the third octaves from 100 to 800 Hz 5 of 26 lie between the lowest and the highest facility. **Do not use the level as a prediction.** The frequency of a developed vortex is right to
+  a quarter of an octave on average; the direction of every step between the conditions is right.
+* **Why:** the level rises too steeply. Measured levels go with the radius to a power of about 0.7 to 1.4 (computed radii), the model has 3. The exponent was not changed.
+* **Give `inception`.** Without it the core is that of other propellers: the vortex begins at 0.79 times the measured cavitation number (mean of 11, 0.58 to 0.97), and 6 of 24 tests have no cavity where there was one.
+* **Near its beginning the level is arbitrary:** the radius goes to 0 there.
+* The constant of the level depends on the facility by 11 dB. That of the frequency is 0.67 times the one of the theory of waves on a vortex.
+* **Never added to Brown's formula,** which is through levels of whole propellers with their vortices: in every cell of the total the larger one counts.
+* **Panels:** 64 x 16 is within 1.1 dB of 64 x 24 and 0.14 dB of 96 x 16; 28 x 14 within 1.4 dB of 64 x 16; twice the steps change 0.5 dB.
+* A vortex that breaks up (C3) is 21 dB too loud. Two propellers, a wake field and full scale were not tested.
+
+19 deliberate errors in this model, its input and its sum were each found by the tests.
 
 ## Cost
 
@@ -237,7 +262,7 @@ Broadband: 0.3 us per strip, time and frequency on one thread, with a free surfa
 * Viscous stress. Quadrupoles outside of the surfaces unless cells are given.
 * Scattering by a hull or a rudder; a free surface that is not flat; sound speed that varies.
 * Observers in accelerated motion; restart from a checkpoint.
-* Broadband sound of the vortex from the tip, with a cavity in it or without; of trailing edges what is listed above. That of cavities is a level through measurements only: how bubbles collapse is not computed. A spectrum of
+* Broadband sound of the vortex from the tip without a cavity in it (with one: a hump that was not confirmed, above); of trailing edges what is listed above. That of cavities is a level through measurements only: how bubbles collapse is not computed. A spectrum of
   numerical noise is not broadband sound. In the turbulence noise: humps, the sweep of the leading edge and the short blade (all three, at low frequency: `propeller ... turbulence`), eddies that are stretched ahead of a loaded propeller, eddies longer than a blade.
 
 ## May include from

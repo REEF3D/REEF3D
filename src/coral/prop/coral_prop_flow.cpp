@@ -544,6 +544,16 @@ void propeller::hold_vapour()
         }
 }
 
+double propeller::circulation(double r, int blade) const
+{
+    const int c = unsteady_ ? blade : 0;
+    auto mid = [&](int j) {return 0.5*(edge(j) + edge(j + 1));};
+    int j = 0;
+    while(j + 2 < set_.ns && mid(j + 1) < r) ++j;
+    const double a = mid(j), w = std::clamp((r - a)/(mid(j + 1) - a), 0.0, 1.0);
+    return (1.0 - w)*bem_.jump()(j, c) + w*bem_.jump()(j + 1, c);
+}
+
 std::vector<prop_strip> propeller::strips(bool layers, double trip) const
 {
     std::vector<prop_strip> a;
