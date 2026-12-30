@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_si_tl2_nh_island",
+ "ctrl_set": {
+  "P 48": "30",
+  "P 49": "0"
+ },
+ "steps": 60,
+ "description": "nhflow_3d_si_tl2_nh_island, 60 steps, a checkpoint every 30 steps (P 48 30, P 49 0): the uninterrupted run of nhflow_3d_si_tl2_nh_island_restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "checkpoint"
+ ],
+ "covers": [
+  "checkpoints of the semi-implicit step with A 520 2: the pressure of the step before, the wet pattern (nhflow_momentum_SI::ckpt_fields)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_break_rk3_nh_ediff",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_break_rk3_nh_ediff",
+ "same_as_rtol": 1e-06,
+ "same_as_atol": 1e-08,
+ "description": "sflow_2d_break_rk3_nh_ediff with SFLOW on the reference device in double (N 60 3); within 1e-06 of the CPU run (needs the patch Metal GPU/SFLOW/0087).",
+ "tags": [
+  "2d",
+  "sflow",
+  "diffusion",
+  "breaking",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (N 60): stu_nuf (sflow_device_turb_kernels.h)"
+ ],
+ "architect": "Hans Bihs"
+}

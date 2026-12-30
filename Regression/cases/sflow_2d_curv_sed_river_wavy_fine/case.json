@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_curv_sed_river_wavy",
+ "np": 1,
+ "steps": 40,
+ "control_set": {
+  "B 2": "200 60 12 6"
+ },
+ "ctrl_set": {
+  "S 44": "4"
+ },
+ "files": [
+  "curvgrid.dat"
+ ],
+ "description": "sflow_2d_curv_sed_river_wavy on cells of a fifth of the size (200 x 60) with a bed update every 4 steps (S 44 4): enough cells for the threads of the host next to a device; the CPU run of its _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "river",
+  "curvilinear",
+  "sediment"
+ ],
+ "covers": [
+  "sediment transport with SFLOW, the CPU run of the device cases"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,31 @@
+{
+ "base": "nhflow_3d_si_tl2_nh_island_n60_2_ckpt",
+ "same_as": "nhflow_3d_si_tl2_nh_island_n60_2_ckpt",
+ "same_as_rtol": 0.0,
+ "chain": [
+  {
+   "case": "nhflow_3d_si_tl2_nh_island_n60_2_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_WSF",
+    "REEF3D_NHFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "30"
+ },
+ "description": "the restart of nhflow_3d_si_tl2_nh_island_n60_2_ckpt from step 30 (I 45 30): the final state is that of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "checkpoint",
+  "device"
+ ],
+ "covers": [
+  "the restart of the semi-implicit step with A 520 2"
+ ],
+ "architect": "Hans Bihs"
+}

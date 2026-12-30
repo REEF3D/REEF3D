@@ -1,0 +1,19 @@
+{
+ "np": 1,
+ "steps": 400,
+ "tags": [
+  "3d",
+  "dambreak",
+  "pic",
+  "amr",
+  "singlephase",
+  "onestep",
+  "solid"
+ ],
+ "description": "A column of water around a vertical and a horizontal cylinder (diameter 50 mm, 40 mm cells, a refined box with 20 mm) runs away from them, F 81 1 and D 1 2: the particles of level 0 inside the cylinders are left out, the drops left on the cylinders come to rest. Before, both fell with gravity on the spot: 4.5 m/s after 400 steps, still growing, the time step 2 ms; now 1 m/s and 5 ms.",
+ "covers": [
+  "pic_f_amr::refinement (particles inside the solids of the finer grids)",
+  "pic_f::drop_at_solid, pic_f::slide, pic_f::drop_stop, pic_f::volume_move"
+ ],
+ "architect": "Hans Bihs"
+}

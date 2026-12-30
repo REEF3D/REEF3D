@@ -16,7 +16,9 @@
 #     the better water (patch 0047); a series of REEF3D fields in time (patch 0049); the oxygen in time blocks (patch 0053);
 #     a series that grows while the fish swim, for the coupled run (patch 0054); the level of the oxygen uptake by size and
 #     temperature (patch 0057); the oxygen limits by temperature, the uptake in a cage and the oxygen of saturated sea
-#     water, and the oxygen in a cage by the current (cage_oxygen.py; patch 0067)
+#     water, and the oxygen in a cage by the current (cage_oxygen.py; patch 0067); U_crit of big salmon from the push-cage of
+#     Hvas et al. (2017b) and the uptake that reaches MMR at U_crit (patch 0068; the cage stages here run with the fish
+#     of before, U_crit 0.99 m/s)
 #   python3 fish_physiology_check.py        exit 1 on a failure
 # Architect: Hans Bihs
 import math, os, sys
@@ -42,8 +44,11 @@ def check(ok, what):
 # 1. U_crit(W, T)
 u = float(ph.ucrit_cm(837.0, 9.0))
 check(abs(u - 90.9) < 0.2, "U_crit fit at 837 g, 9 C: %.1f cm/s (90.9 by hand; Athammer et al. measured 94.5)" % u)
-check(abs(float(ph.ucrit_cm(5000.0, 12.0)) - float(ph.ucrit_cm(1640.0, 12.0))) < 0.05,
-      "U_crit fit held at its maximum beyond 1640 g: %.1f cm/s at 5 kg" % float(ph.ucrit_cm(5000.0, 12.0)))
+check(abs(float(ph.ucrit_cm(5000.0, 12.0, big=False)) - float(ph.ucrit_cm(1640.0, 12.0))) < 0.05
+      and abs(float(ph.ucrit_cm(3400.0, 13.0)) - 138.0) < 1e-9 and float(ph.ucrit_cm(5000.0, 13.0)) == float(ph.ucrit_cm(3400.0, 13.0))
+      and np.all(np.diff(ph.ucrit_cm(np.linspace(100.0, 3400.0, 200), 12.0)) > -1e-12),
+      "U_crit beyond the fit: %.1f cm/s at 1640 g, %.1f at 2.5 kg, 138 at 3.4 kg and 13 C, held beyond"
+      % (float(ph.ucrit_cm(1640.0, 12.0)), float(ph.ucrit_cm(2500.0, 12.0))))
 
 # 2. below the aerobic limit; at rest
 P = ph.Physiology(3, 1.0, vary=False)
@@ -92,7 +97,7 @@ base = {"T": 120.0, "dt": 0.02, "out_dt": 1.0, "seed": 4,
         "body": {"L": 0.6, "f0": 1.6, "s": 0.55, "n_up": 3.0, "n_down": 4.3, "tau_coast": 9.0, "C_brake": 3.5, "r_fish": 0.1, "at_rest": 1},
         "brain": {"U_des": 0.25, "b_max": 1.0, "D": 1.5, "s0": 0.55, "n_u": 3.0, "n_d": 4.3, "s_sd": 0.1, "tau_c": 9.0},
         "box": [0, 20, 0, 16, 0, 7], "walls": [0, 0, 1, 1], "nets": [[10.0, 8.0, 4.0, 1.0, 6.0]],
-        "physiology": {"W": 2500, "T": 12}, "stages": {"U_pref": [0.30, 0.03], "h": 0.1, "lead": 1.0},
+        "physiology": {"W": 2500, "T": 12, "ucrit_model": "hvas2021"}, "stages": {"U_pref": [0.30, 0.03], "h": 0.1, "lead": 1.0},
         "fish": {"n": 20, "school": {"c": [10.0, 8.0], "r": [1.5, 3.3], "z": [2.0, 5.0], "U": 0.25, "dir": 1,
                  "d_sep": 0.5, "d_ali": 1.5, "d_coh": 2.0, "lead": 1.0, "leash": 1.8}}}
 res = {}
@@ -326,6 +331,34 @@ u1 = co.u_min(0.6, 0.9, 15.0, 170.0, 50.0, cs, 1)
 check(ok and all(b > a for a, b in zip(gm[:4], gm[1:4])) and co.u_min(0.6, 0.55, 15.0, 170.0, 50.0, cs) == float("inf"),
       "the oxygen in a cage: 15 kg/m3 in 50 m at 14 C, inflow 90 %%: the mean stays over 60 %% above %.1f cm/s in the first "
       "row, %.1f in the fourth" % (100 * u1, 100 * co.u_min(0.6, 0.9, 15.0, 170.0, 50.0, cs, 4)))
+
+# 16. big salmon and the uptake below U_crit (patch 0068): the push-cage of Hvas et al. (2017b), 3.4 kg, the current raised by
+# 15 cm/s every 17 min up to 125 cm/s: 1-2 % fatigued; the uptake against swim-tunnel measurements (60.1 and 81.4 % of
+# MMR at 60 and 80 % U_crit, Hvas & Oppedal 2017; the fit of Morin et al. 2026 at a cage's speeds); the settings of before
+def push(uc, n=2000):
+    P = ph.Physiology(n, uc, seed=1); ex = np.zeros(n, bool)
+    for u in (0.2, 0.35, 0.5, 0.65, 0.8, 0.95, 1.1, 1.25):
+        for _ in range(510):
+            ex |= P.step(np.full(n, u), 2.0)["exhausted"]
+    return float(ex.mean())
+
+
+pn, po = push(float(ph.ucrit(3400, 13))), push(float(ph.ucrit(3400, 13, big=False)))
+P = ph.Physiology(1, 1.0, vary=False); e = [float(P.uptake(np.array([u]))[0]) for u in (0.0, 0.6, 0.8, 1.0, 1.3)]
+rel = []
+for W, L_, T in ((2500, 0.60, 12), (3400, 0.635, 13), (4000, 0.67, 15)):
+    P = ph.Physiology(1, float(ph.ucrit(W, T)), vary=False)
+    rel += [float(ph.mmr(W, T)) * float(P.uptake(np.array([b * L_]))[0]) / float(ph.mo2_cage(W, T, b)) for b in (0.3, 0.5, 0.8)]
+P = ph.Physiology(5, 1.0, vary=False, u_mmr=ph.DEFAULT["u_a"]); Us = np.array([0.0, 0.3, 0.6, 0.9, 1.2]); same = True
+for k in range(400):
+    D0 = P.D.copy(); m = P.demand(Us); st = P.step(Us, 1.0)
+    old = np.where(m > 1.0, 1.0, m + np.clip(1.0 - m, 0.0, None) * np.minimum(D0 / P.p["tau_r"], 1.0)) * P.p["MMR"]
+    same = same and np.allclose(st["MO2"], old, rtol=1e-12)
+check(0.005 < pn < 0.04 and po > 0.8, "the push-cage: %.1f %% of the 3.4 kg salmon exhausted at 125 cm/s (observed 1-2 %%), %.0f %% with the "
+      "U_crit of before" % (100 * pn, 100 * po))
+check(e[0] == 0.25 and abs(e[1] - 0.601) < 0.06 and abs(e[2] - 0.814) < 0.06 and e[3] == 1.0 and e[4] == 1.0 and max(abs(r - 1.0) for r in rel) < 0.15
+      and same, "the uptake: %.2f and %.2f of MMR at 60 and 80 %% U_crit (measured 0.60, 0.81); big salmon at 0.3-0.8 body lengths/s "
+      "%.2f-%.2f of the fit of Morin et al.; with u_mmr = u_a that of before" % (e[1], e[2], min(rel), max(rel)))
 
 print("%d passed, %d failed" % (npass, nfail))
 sys.exit(1 if nfail else 0)

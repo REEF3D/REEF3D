@@ -7,7 +7,7 @@
 // (coral_passing_ship): sources and sinks, the two-dimensional far field, walls, accelerations against time differences, the
 // slender-body theory of Wang (1975) in deep water; the long-wave loads (coral_hull_flow) against the panel solver's
 // excitation; a hull beside a quay (coral_panel_quay): the radiated energy against Haskind's relation, the wall far away
-// from the body; the weights of hull_flow beside a quay (coral_panel_hull_quay): reciprocity, open water, an independent
+// from the body, its mean and slow drift forces against the exact solution of a pile beside a wall; the weights of hull_flow beside a quay (coral_panel_hull_quay): reciprocity, open water, an independent
 // solution; the input keywords.
 // Architect: Hans Bihs
 #include"coral/core/coral_model.h"
@@ -30,6 +30,7 @@
 #include"coral/structure/coral_hawser.h"
 #include<algorithm>
 #include<cmath>
+#include<complex>
 #include<cstdio>
 #include<fstream>
 #include<functional>
@@ -514,6 +515,87 @@ static void test_quay()
     try {solve_beside_quay(pm, po, 3.0, false);}
     catch(const std::exception&) {threw = true;}
     check(threw, "a quay through the hull is refused");
+}
+
+// mean and slow drift beside a quay: a pile of 1 m radius on the bed (3 m of water) 2 m from the wall against the exact solution
+// (multiple scattering between the pile and its image, pressure and waterline integrated; CORAL/validation/144, pile_wall.py)
+static void test_quay_drift()
+{
+    std::cout<<"drift forces beside a quay (panel solver)"<<std::endl;
+    typedef std::complex<double> cplx;
+    const double d = M_PI/180.0;
+    panel_mesh pm;
+    pm.append(panel_mesh::cylinder(1.0, 3.0, 24, 6, 1, false), 0);
+    panel_options po;
+    po.depth = 3.0;
+    po.verbose = false;
+    po.ainf = false;
+    po.w = {1.75, 2.0};
+    po.beta = {40.0*d, 70.0*d};
+    po.drift = 1;
+    po.qtf = true;
+    const hydro_db q = solve_beside_quay(pm, po, 2.0, false);
+    struct ex {int k, l, i, j; cplx x, y;};
+    const ex E[] = {{1, 1, 0, 0, {7724.4, 0.0}, {-3886.7, 0.0}}, {1, 0, 0, 0, {7503.8, 288.4}, {-2549.5, 667.9}}, {1, 0, 0, 1, {3325.8, 452.0}, {-12326.6, -2838.2}}};
+    double worst = 0.0;
+    for(const ex &e : E)
+    {
+        const VecXc &T = q.qtf_at(e.k, e.l, e.i, e.j);
+        worst = std::max(worst, std::sqrt((std::norm(T(0) - e.x) + std::norm(T(1) - e.y))/(std::norm(e.x) + std::norm(e.y))));
+    }
+    const VecXc &t = q.qtf_at(1, 0, 0, 1), &c = q.qtf_at(0, 1, 1, 0);
+    check(worst < 0.17, fmt("a pile 2 m from the wall: mean drift and QTF (two frequencies, two headings) within %.0f %% of the exact solution, amplitude and phase", 100.0*worst));
+    check((t - c.conjugate()).norm() < 1.0e-9*t.norm() && q.has_drift && std::fabs(q.D[1][0](1) - q.qtf_at(1, 1, 0, 0)(1).real()) < 1.0e-9*std::fabs(q.D[1][0](1)),
+          "T(w2, w1, b2, b1) = conj T(w1, w2, b1, b2), its diagonal is the mean drift");
+
+    // a free hemisphere, waves along the quay: the near field against the momentum through a surface round it (two-body problem)
+    const double y0 = 8.0, V = 2.0/3.0*M_PI*125.0;
+    panel_mesh ps, pp;
+    ps.append(panel_mesh::sphere(5.0, 0.0, 24, 6), 0);
+    pp.append(ps, 0, 1.0, 0.0, Vec3(0.0, -y0, 0.0));
+    pp.append(ps, 1, 1.0, 0.0, Vec3(0.0, y0, 0.0));
+    panel_options o;
+    o.depth = 12.0;
+    o.verbose = false;
+    o.ainf = false;
+    o.w = {1.4};
+    o.beta = {0.0};
+    o.drift = 2;
+    o.mass = {1025.0*V};
+    o.cog = {Vec3(0.5, 0.3, -2.0)};                                     // off the middle: all six motions coupled
+    Mat3 I = 8.0*Mat3::Identity();
+    I(0,2) = I(2,0) = 1.0;
+    o.inertia = {1025.0*V*I};
+    o.ref = {Vec3::Zero()};
+    const hydro_db f = solve_beside_quay(ps, o, y0, false);
+    panel_options oo = o;
+    oo.drift_method = 3;
+    const Mat3 S = Vec3(1.0, -1.0, 1.0).asDiagonal();
+    oo.cog = {o.cog[0] - Vec3(0.0, y0, 0.0), S*(o.cog[0] - Vec3(0.0, y0, 0.0))};
+    oo.mass = {o.mass[0], o.mass[0]};
+    oo.inertia = {o.inertia[0], S*o.inertia[0]*S};
+    oo.ref = {Vec3(0.0, -y0, 0.0), Vec3(0.0, y0, 0.0)};
+    const hydro_db g = panel_solver(pp, oo).solve();
+    // along the quay the incident and the reflected wave are one: twice the amplitude, four times the drift
+    const double a = std::hypot(f.D[0][0](0) - 4.0*g.D[0][0](0), f.D[0][0](1) - 4.0*g.D[0][0](1))/std::hypot(f.D[0][0](0), f.D[0][0](1));
+    check(a < 0.1, fmt("a free body, waves along the quay: near field %.0f and %.0f N/m2 (surge, sway), ", f.D[0][0](0), f.D[0][0](1))
+          + fmt("momentum round the body %.0f and %.0f", 4.0*g.D[0][0](0), 4.0*g.D[0][0](1)));
+
+    // the same with the quay on the other side: the mirror image
+    panel_options om = o;
+    om.cog = {S*o.cog[0]};
+    om.inertia = {S*o.inertia[0]*S};
+    om.beta = {-0.7};
+    o.beta = {0.7};
+    const hydro_db m1 = solve_beside_quay(ps, o, y0, false), m2 = solve_beside_quay(ps, om, -y0, false);
+    double e = 0.0;
+    for(int i=0; i<6; ++i) e = std::max(e, std::fabs(m1.D[0][0](i) - (i%2 ? -1.0 : 1.0)*m2.D[0][0](i)));
+    check(e < 1.0e-6*m1.D[0][0].norm(), fmt("a free body and the quay on the other side: the mirror image (%.1e)", e/m1.D[0][0].norm()));
+    bool threw = false;
+    o.qtf = o.qtf_potential = true;
+    try {solve_beside_quay(ps, o, y0, false);}
+    catch(const std::exception&) {threw = true;}
+    check(threw, "the second-order potential beside a quay is refused");
 }
 
 static void test_hull_quay()
@@ -1035,6 +1117,7 @@ int main()
     test_hull_flow();
     test_memory();
     test_quay();
+    test_quay_drift();
     test_hull_quay();
     test_input();
     std::cout<<(nfail==0 ? "all passed" : "FAILED: " + std::to_string(nfail))<<std::endl;

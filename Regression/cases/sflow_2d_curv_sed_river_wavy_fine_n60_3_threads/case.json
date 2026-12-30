@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_curv_sed_river_wavy_fine_n60_3",
+ "np": 1,
+ "env": {
+  "REEF3D_HOST_THREADS": "3"
+ },
+ "same_as": "sflow_2d_curv_sed_river_wavy_fine_n60_3",
+ "description": "sflow_2d_curv_sed_river_wavy_fine_n60_3 with the bed update in 3 threads of the host: bitwise that of one (needs the patch Metal GPU/SFLOW/0086).",
+ "tags": [
+  "2d",
+  "sflow",
+  "sediment",
+  "device",
+  "curvilinear",
+  "threads"
+ ],
+ "covers": [
+  "sediment_rows.h: the cell loops of the bed update in the threads of the host"
+ ],
+ "architect": "Hans Bihs"
+}

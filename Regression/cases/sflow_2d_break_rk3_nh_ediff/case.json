@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_break_rk3_nh",
+ "np": 1,
+ "steps": 900,
+ "ctrl_set": {
+  "A 246": "2",
+  "A 212": "1"
+ },
+ "description": "sflow_2d_break_rk3_nh with the breaking viscosity A 246 2 (A 250 1.86 m2/s) and the explicit diffusion A 212 1: a cell that starts to break within a step, whose dt was chosen without it (30 times the limit), takes the part of A 250 the step carries (sflow_dflux::nu). It ran up to 20 m/s before (needs the patch Metal GPU/SFLOW/0087).",
+ "tags": [
+  "2d",
+  "sflow",
+  "nonhydrostatic",
+  "waves",
+  "breaking",
+  "diffusion"
+ ],
+ "covers": [
+  "sflow_dflux::nu: the breaking viscosity within the limit of the step",
+  "sflow_etimestep: explicit diffusion"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_si_tl2_nh_standing",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_tl2_nh_standing",
+ "same_as_rtol": 0.01,
+ "description": "nhflow_3d_si_tl2_nh_standing on the reference device in single precision (N 60 2): the coupled system of eta and the non-hydrostatic pressure on the device (nhflow_device_nh.cpp, nhflow_device_kernels_nh.h).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the semi-implicit step with A 520 2 (nhflow_device::nh_solve)"
+ ],
+ "check_rtol": 0.001,
+ "architect": "Hans Bihs"
+}
