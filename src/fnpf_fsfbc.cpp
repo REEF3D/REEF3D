@@ -276,6 +276,8 @@ void fnpf_fsfbc::fsfwvel(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
             c->Fz(i,j) = 0.0;
         }
     }, pconvec);
+
+    hull_jet(p,c,pgc);
 }
 
 void fnpf_fsfbc::kfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc)

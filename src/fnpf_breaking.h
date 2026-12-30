@@ -85,6 +85,9 @@ public:
 
     void filter(lexer*, fdm_fnpf*,ghostcell*, slice&, int, int);
     
+    // resolved bodies (X 10): the water thrown up at the hull, a jet of one cell
+    void hull_jet(lexer*, fdm_fnpf*, ghostcell*);
+    
     // coastline / wet-dry front viscosity A346 (A343 1/2/3)
     void coast_viscosity(lexer*, fdm_fnpf*, ghostcell*);
     void zone_viscosity(lexer*, fdm_fnpf*, ghostcell*);
@@ -125,6 +128,7 @@ private:
     slice4 S_local, b_strength, c_phase, k_local, L_break, B_ramp;
     slice4 brk_flag,k_smooth;
     slice4 vb_brk;      // Kennedy: viscosity of the breaking cells before the spreading
+    slice4 *hj=nullptr; // hull_jet: the vertical velocity at the surface before the limit
     
     int count_n;
     

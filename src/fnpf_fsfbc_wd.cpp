@@ -440,6 +440,8 @@ void fnpf_fsfbc_wd::fsfwvel(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
 
     if(p->count>0)
         coastline_Fz(p,c,pgc,c->Fz);
+
+    hull_jet(p,c,pgc);
 }
 
 void fnpf_fsfbc_wd::kfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc)
