@@ -44,6 +44,24 @@ namespace
         return (om/k)*(om/k)*0.5*(1.0 + q/std::sinh(q));
     }
 
+    // the wave number of a wave of the amplitude A in the depth h, from the linear one: Kirby and Dalrymple (1986), Stokes in
+    // deep and intermediate water, over to the speed of a solitary wave in shallow water
+    double finite_amplitude(double om, double k, double h, double A)
+    {
+        for(int it=0; it<30; ++it)
+        {
+        const double q = std::min(k*h,30.0), t = std::tanh(q), sh = std::sinh(q), e = k*A;
+        const double D = q>8.0 ? 1.0 : (std::cosh(4.0*q)+8.0-2.0*t*t)/(8.0*std::pow(sh,4.0));
+        const double f1 = std::pow(t,5.0), f2 = std::pow(q/sh,4.0);
+        const double kn = om*om/(grav*(1.0+f1*e*e*D)*std::tanh(q+f2*e));
+        const double d = kn-k;
+        k += 0.5*d;
+            if(std::fabs(d)<1.0e-9*k)
+            break;
+        }
+        return k;
+    }
+
     // k^2 with which the five-point operator carries a wave of the wave number k, mean over the directions
     double scheme(double k, double dx)
     {
@@ -207,14 +225,20 @@ void seastate_mildslope::walls(const std::vector<float> &bx, const std::vector<f
     wy[size_t(i)*(Ny+1)+j] = by[size_t(std::min(std::max(i-m,0),nx-1))*(ny+1) + (j-m)];
 }
 
-// Hs of the sea per cell of the box
+// Hs of the sea per cell of the box; the amplitude for the speed of the waves, Hs/2, fades to zero outside of it
 void seastate_mildslope::shore(const std::vector<float> &Hs)
 {
     hshore = 1.0;
     Hsea.resize(H.size());
+    Asea.resize(H.size());
     for(int i=0; i<Nx; ++i)
     for(int j=0; j<Ny; ++j)
-    Hsea[size_t(i)*Ny+j] = Hs[size_t(std::min(std::max(i-m,0),nx-1))*ny + std::min(std::max(j-m,0),ny-1)];
+    {
+    const int d = std::max(std::max(m-i,i-(Nx-1-m)),std::max(m-j,j-(Ny-1-m)));
+    const size_t c = size_t(i)*Ny+j;
+    Hsea[c] = Hs[size_t(std::min(std::max(i-m,0),nx-1))*ny + std::min(std::max(j-m,0),ny-1)];
+    Asea[c] = 0.5f*Hsea[c]*float(1.0-std::min(std::max(double(d)/ramp,0.0),1.0));
+    }
 }
 
 // the loss rate goes on outwards and fades to zero with the depth
@@ -495,19 +519,41 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     const double k0 = seastate_wavenumber(om,h0), a0 = ccg(om,k0,h0)/flux(k0,dx), s0 = scheme(k0,dx);
 
     std::vector<double> k(nc,0.0), a(nc,0.0), s2(nc,0.0);
+    // the change of k by the height of the waves, by depth and A/h. In a sea of many waves the others change the speed of one
+    // twice as much as it does itself (Longuet-Higgins and Phillips 1962): the amplitude of one wave with the same effect is
+    // 2 sqrt(m0) = Hs/2
+    const int nth = 300, nta = 33;
+    const double th0 = hc, dth = std::log(std::max(100.0*h0,10.0*hc)/hc)/(nth-1), dta = 0.4/(nta-1);
+    std::vector<double> tab;
+        if(!Asea.empty())
+        for(int p=0; p<nth; ++p)
+        for(int q=0; q<nta; ++q)
+        {
+        const double h = th0*std::exp(p*dth), kl = seastate_wavenumber(om,h);
+        tab.push_back(q==0 ? 1.0 : finite_amplitude(om,kl,h,q*dta*h)/kl);
+        }
     for(size_t c=0; c<nc; ++c)
     if(wet[c])
     {
     const double h = std::max(H[c],hc);
-        if(h==h0)
+    const double A = Asea.empty() ? 0.0 : std::min(double(Asea[c]),0.4*h);
+        if(h==h0 && A==0.0)
         {
         k[c] = k0;
         a[c] = a0;
         s2[c] = s0;
         continue;
         }
-    k[c] = seastate_wavenumber(om,h);
-    a[c] = ccg(om,k[c],h)/flux(k[c],dx);
+    const double kl = seastate_wavenumber(om,h);
+    k[c] = kl;
+        if(A>0.0)
+        {
+        const double u = std::min(std::max(std::log(h/th0)/dth,0.0),nth-1.001), v = std::min(A/h/dta,nta-1.001);
+        const int p = int(u), q = int(v);
+        k[c] *= (1.0-u+p)*((1.0-v+q)*tab[p*nta+q]+(v-q)*tab[p*nta+q+1])+(u-p)*((1.0-v+q)*tab[(p+1)*nta+q]+(v-q)*tab[(p+1)*nta+q+1]);
+        }
+    // the height changes the phase alone, the energy flux stays that of linear waves, as in SEASTATE
+    a[c] = ccg(om,kl,h)*(kl/k[c])/flux(k[c],dx);
     s2[c] = scheme(k[c],dx);
     }
 

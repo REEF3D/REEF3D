@@ -63,6 +63,9 @@ shore       the reflection of the shore, Kr = a xi^2/(b + xi^2) with
             b 5.5; tan(beta) the mean slope from the shore to the first cell
             with 1.5 Hs of water. Hs of the sea there, one value or per
             cell. Hs = 0: Kr = 1
+            Hs per cell also sets the speed of the waves, k by Kirby and Dalrymple
+            (1986) with the amplitude Hs/2: high waves are faster over a
+            shoal, and it bundles them less. The energy flux stays linear
 loss        the loss rate w of the energy [1/s] per cell, e.g. the breaking
             of the sea, and the coefficient Cb of the JONSWAP friction:
             i omega w phi on the left side
@@ -90,7 +93,7 @@ public:
                        const std::vector<double> &shape = std::vector<double>());
 
     void walls(const std::vector<float> &bx, const std::vector<float> &by);
-    void shore(double Hs) {hshore = Hs; Hsea.clear();}
+    void shore(double Hs) {hshore = Hs; Hsea.clear(); Asea.clear();}
     void shore(const std::vector<float> &Hs);
     void loss(const std::vector<float> &w, double Cb);
 
@@ -119,7 +122,7 @@ private:
     int nx, ny, m, ramp, pml, Nx, Ny;
     double dx, h0, hshore = 0.0;
     std::vector<double> H;          // with the layer around the box
-    std::vector<float> Hsea;        // Hs of the sea at the shores, with the layer
+    std::vector<float> Hsea, Asea;  // Hs of the sea and the amplitude for the speed of the waves, with the layer
     std::vector<float> W;           // loss rate of the energy, with the layer
     double cfr = 0.0;
     std::vector<float> wx, wy;      // closed faces, with the layer
