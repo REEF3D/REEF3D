@@ -54,6 +54,9 @@ pjm_corr_device::pjm_corr_device(lexer *p)
     ptol = atof(e);
 
     sweeps = p->N19>0 ? p->N19 : 2;
+
+    if(const char *e=getenv("REEF3D_CFD_DEVICE_PSOLVE"))
+    minres = (e[0]!='0');
 }
 
 pjm_corr_device::~pjm_corr_device()
@@ -121,8 +124,9 @@ void pjm_corr_device::off(lexer *p, const char *why)
     cout<<"N 60: "<<why<<" - the projection runs on the CPU"<<endl;
 }
 
-// the levels of the hierarchy of the whole grid, as reefmg_core::device_setup makes them for one rank
-static void pjm_rmg_levels(lexer *p, std::vector<rmg_level_desc> &rdesc, std::vector<std::vector<double> > &rhx,
+// the levels of the hierarchy of the whole grid, as reefmg_core::device_setup makes them for one rank; deep: on to one
+// column, which a sweep solves (7 cells take more than 16)
+static void pjm_rmg_levels(lexer *p, bool deep, std::vector<rmg_level_desc> &rdesc, std::vector<std::vector<double> > &rhx,
                            std::vector<std::vector<double> > &rhy)
 {
     const int gx0 = p->knox, gy0 = p->knoy, nz = p->knoz;
@@ -150,8 +154,15 @@ static void pjm_rmg_levels(lexer *p, std::vector<rmg_level_desc> &rdesc, std::ve
 
     while(true)
     {
-        const bool cx = ax>=8 || (ax>=2 && ay>=8);
-        const bool cy = ay>=8 || (ay>=2 && ax>=8);
+        bool cx = ax>=8 || (ax>=2 && ay>=8);
+        bool cy = ay>=8 || (ay>=2 && ax>=8);
+
+        if(deep && !cx && !cy)
+        {
+        cx = ax>1;
+        cy = ay>1;
+        }
+
         int rx = cx ? 2 : 1, ry = cy ? 2 : 1;
 
         if(cx && cy)
@@ -228,7 +239,7 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
     const bool h16 = (p->N21!=32);
     std::vector<rmg_level_desc> rdesc;
     std::vector<std::vector<double> > rhx, rhy;
-    pjm_rmg_levels(p,rdesc,rhx,rhy);
+    pjm_rmg_levels(p,minres,rdesc,rhx,rhy);
 
     const rmg_layout lay(p->knox,p->knoy,p->knoz,h16,true);
     const long page = sysconf(_SC_PAGESIZE)>0 ? sysconf(_SC_PAGESIZE) : 16384;
@@ -320,7 +331,7 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
 
     if(p->mpirank==0)
     cout<<"N 60 "<<p->N60<<": the projection on the device: "<<dev->name()<<" - the rows from the level set by a kernel, "
-        <<nlev<<" levels of REEFMG on "<<rmg->name()<<", BiCGStab in single precision to "<<ptol
+        <<nlev<<" levels of REEFMG on "<<rmg->name()<<(minres ? ", one V-cycle per iteration" : ", BiCGStab")<<" in single precision to "<<ptol
         <<", the correction of the pressure and the velocities by a kernel"<<endl;
 
     return true;
@@ -357,6 +368,8 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
     unsigned char *M = fx + bM;
     std::memset(M,0,size_t(3*nbox));
     outc.clear();
+    sides = 0;
+    sidesnew = true;
 
     const char *why = nullptr;
     long ndirichlet = 0;
@@ -416,6 +429,12 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
             md |= 1<<q;
             ++ndirichlet;
 
+            // on a side of the grid (x+, x-, y+, y-)
+            if(q==0 && i==p->knox-1) sides |= 2;
+            if(q==1 && i==0)         sides |= 1;
+            if(q==2 && j==p->knoy-1) sides |= 8;
+            if(q==3 && j==0)         sides |= 4;
+
             // an outflow face whose pressure is not that of the cell: the value of the correction there
             // is outflow_pressure() - p, not 0
             if(q==0 && p->IO[Ip1JK]==2 && pfix)
@@ -459,6 +478,9 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
 
         M[3*pin_g] = (unsigned char)(M[3*pin_g] & ~(1<<pin_bit));
         M[3*pin_g+1] = (unsigned char)(M[3*pin_g+1] | (1<<pin_bit));
+
+        const int sbit[6] = {2,1,8,4,0,0};
+        sides |= sbit[pin_bit];
         }
     }
 
@@ -704,11 +726,26 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
     if(tm)
     t0 = cfd_device_clock::now();
 
+    if(sidesnew)
+    {
+    rmg->set_sides(minres ? sides : -1);
+    sidesnew = false;
+    }
+
     rmg->coarsen(nlev);
     rmg->set_batch(batch);
     double rel = 1.0;
-    const int it = rmg->krylov_gpu(nlev,sweeps,sweeps,0,16,1,ptol,MIN(MAX(p->N46,1),PMAXIT),rel);
+    rmg->set_method(minres ? 1 : 0);
+    int it = rmg->krylov_gpu(nlev,sweeps,sweeps,0,minres ? 2 : 16,1,ptol,MIN(MAX(p->N46,1),PMAXIT),rel);
     batch = rmg->batch();
+
+    // it did not get on: BiCGStab from the start, on the same levels
+    if(minres && !(rel<=1.0001*ptol))
+    {
+    ++nbicg;
+    rmg->set_method(0);
+    it += rmg->krylov_gpu(nlev,sweeps,sweeps,0,2,1,ptol,MIN(MAX(p->N46,1),PMAXIT),rel);
+    }
 
     if(!rmg->sync(err))
     {
@@ -784,7 +821,10 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
             cout<<"N 60 time projection on the device: per step "<<(tmask+tput+trow+tsol+tvel+tget)/s<<" s = flags "<<tmask/s
                 <<" + send "<<tput/s<<" + rows "<<trow/s<<" + solve "<<tsol/s<<" + correction "<<tvel/s<<" + read "<<tget/s
                 <<"  (GPU "<<(g-gpu0+rg-rgpu0)/s<<" s: kernels "<<(g-gpu0)/s<<", solve "<<(rg-rgpu0)/s<<"; "<<double(niter)/s<<" iterations, "
-                <<double(rmg->vcycles())/s<<" V-cycles per step, the worst residual reduction "<<worst<<")"<<endl;
+                <<double(rmg->vcycles())/s<<" V-cycles per step, the worst residual reduction "<<worst;
+            if(nbicg>0)
+            cout<<", "<<nbicg<<" solves by BiCGStab since the start";
+            cout<<")"<<endl;
             tmask = tput = trow = tsol = tvel = tget = 0.0;
             gpu0 = g;
             rgpu0 = rg;

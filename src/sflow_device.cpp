@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
+#include"host_threads.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
 #include"weno_nug_func.h"
@@ -512,11 +513,14 @@ void sflow_device::set_outlevel(double v)
 
 void sflow_device::set_walls(lexer *p,const std::vector<double> &dx,const std::vector<double> &dy)
 {
-    for(long q=0;q<N;++q)
+    host_range(N,[&](long q0,long q1)
+    {
+    for(long q=q0;q<q1;++q)
     {
         set(SFA_DWX,q,dx[q+qo]);
         set(SFA_DWY,q,dy[q+qo]);
     }
+    });
 }
 
 void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
@@ -1943,7 +1947,9 @@ void sflow_device::bed_set(fdm2D *b)
     const bool two=(P.mode&2)!=0;
     const int E=SFA_ETA0+(si ? le : 0), L=SFA_EL0+(si ? le : 0);
 
-    for(long q=0;q<N;++q)
+    host_range(N,[&](long q0,long q1)
+    {
+    for(long q=q0;q<q1;++q)
     {
         const double d0=get(SFA_DEP,q);
         set(SFA_DEP,q,b->depth.V[q+qo]);
@@ -1957,6 +1963,7 @@ void sflow_device::bed_set(fdm2D *b)
         set(E,q,eta);
         set(L,q,two ? eta - get(E,q) : 0.0);
     }
+    });
 }
 
 void sflow_device::bed_sweep()
@@ -2231,7 +2238,9 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
     const double lim=P.wdc + P.eps;
     const bool sifin=(si && !pre), sipre=(si && pre);
 
-    for(int i=i0;i<=i1;++i)
+    host_par_if(i1-i0+1,16L*(i1-i0+1)*(j1-j0+1),[&](int n0,int n1)
+    {
+    for(int i=i0+n0;i<i0+n1;++i)
     {
         long q=(long)(i+3)*nj + j0+3;
 
@@ -2284,4 +2293,5 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
             pwet[q]=w;
         }
     }
+    });
 }

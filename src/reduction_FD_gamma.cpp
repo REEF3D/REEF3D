@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"reduction_FD_gamma.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
@@ -35,10 +36,13 @@ reduction_FD_gamma::~reduction_FD_gamma()
 
 void reduction_FD_gamma::start(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
-    double r=1.0;
-    double uvel,vvel,uabs,fx,fy;
     
-    SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double r=1.0;
+        double uvel,vvel,uabs,fx,fy;
+
+    SEDROWS
     {
     // weights from the angle between the flow and the steepest bed gradient: teta and alpha are the
     // bed slopes along and across the flow (bedslope::slope_cds). (Rotating the velocity by s->beta,
@@ -64,14 +68,15 @@ void reduction_FD_gamma::start(lexer *p, ghostcell *pgc, sediment_fdm *s)
     r=MAX(r,0.01);
     r=MIN(r,2.0);   // adverse slope at the angle of repose: 2 cos(phi), 1.73 for phi = 30 deg (1.5 cut slopes above 27 deg)
 
-	if(p->pos_x()<p->S71)
+	if(sed_x(p,i,j)<p->S71)
 	r=1.0;
 
-	if(p->pos_x()>p->S72)
+	if(sed_x(p,i,j)>p->S72)
 	r=10.0;
 	
     s->reduce(i,j)=r;
     }
+    });
 }
 
 

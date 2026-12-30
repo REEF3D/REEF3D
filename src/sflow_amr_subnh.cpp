@@ -316,7 +316,7 @@ void sflow_amr::nh_project(lexer *p, ghostcell *pgc, int l, double dt)
             for(int ii=i0; ii<=i1; ++ii)
             for(int jj=j0; jj<=j1; ++jj)
             {
-                if(q->flagslice4[lij(q,ii,jj)]<=0 || pn->is_active(q,pb,ii,jj)==0)
+                if(q->flagslice4[lij(q,ii,jj)]<=0 || pn->is_nhcell(q,pb,ii,jj)==0)
                 continue;
 
                 if(q->geo_curv==1)

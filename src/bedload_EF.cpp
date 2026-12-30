@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"bedload_EF.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -39,11 +40,14 @@ bedload_EF::~bedload_EF()
 
 void bedload_EF::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
 {
-	double qb,qbx,qby,Ts,Tb,p_EF,Ub;
     
     d50 = s->dk;
 	
-	SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double qb,Ts,Tb,p_EF,Ub;
+
+	SEDROWS
     {
         qb=0.0;   // also for a NaN shear stress, where neither branch below applies
         
@@ -66,6 +70,7 @@ void bedload_EF::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
 	
         s->qbe(i,j) = qb;
 	}
+    });
     
     pgc->gcsl_start4(p,s->qbe,1);
 }

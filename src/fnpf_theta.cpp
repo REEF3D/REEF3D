@@ -117,7 +117,6 @@ fnpf_theta::fnpf_theta(lexer *p, fdm_fnpf *c, ghostcell *pgc) : fnpf_ini(p,c,pgc
     // mesh refinement (fnpf_amr_theta.cpp): the patches without coastline or bodies
     if(p->G1>0 && lsolv==2)         {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) with REEFMG only (A 306 1)"<<endl;}
     if(p->G1>0 && p->X10>0)         {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) without resolved bodies (X 10 0)"<<endl;}
-    if(p->G1>0 && p->A350>4)        {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) with breaking A 350 0-4 (as RK3)"<<endl;}
     if(p->G1>0 && p->G30==1)        {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) with the patches off the coastline (G 30 0)"<<endl;}
     if(p->G1>0 && p->G7==1)         {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) without subcycling (G 7 0)"<<endl;}
     if(p->G1>0 && p->A328==1)       {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) with explicit sigma cross terms (A 328 0)"<<endl;}
@@ -691,10 +690,15 @@ void fnpf_theta::corrector_state(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *
     
     {fnpf_prof::scope ps_(fnpf_prof::fsfbc); pf->dfsfbc(p,c,pgc,erk2);}
     SLICELOOP4
-    {
-    nFm(i,j) = 0.5*(Nf(i,j) + c->K(i,j) + g*erk2(i,j));
     kF1(i,j) = c->K(i,j);
-    }
+
+    // A 350 5: the absorbing surface pressure at t^n+1 as at t^n (Nf); without it here the corrector passes took it with
+    // half its weight only
+    if(p->A350==5)
+    pf->absorb(p,c,kE1,kF1);
+
+    SLICELOOP4
+    nFm(i,j) = 0.5*(Nf(i,j) + kF1(i,j) + g*erk2(i,j));
     
     // the change of N of this pass through (I + dt/2 (Fx Dx + Fy Dy))^-1, Dx, Dy upwind: Newton for the advection
     // of the free-surface conditions (eta_t + Fx Ex, Fifsf_t + Fx^2/2: both advect with Fx), so that the passes

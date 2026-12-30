@@ -216,6 +216,7 @@ struct sfl_host_par
     double adis=0.0;            // the semi-implicit step: the mass flux dissipation (A 231)
     int tu=0, tud=0, tup=0;     // turbulence (A 260; sflow_device_turb.cpp)
     int bri=0;                  // the explicit step: a free outfall at the outflow side of B 60
+    int nux=0;                  // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -248,7 +249,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.nub=REAL(H.nub); Q.bg=REAL(H.bg);
     Q.rig=H.rig; Q.brl=H.brl;
     Q.adis=REAL(H.adis); Q.adpad=REAL(0.0);
-    Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.bri=H.bri;
+    Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.bri=H.bri; Q.nux=H.nux;
 }
 
 class sflow_device_backend

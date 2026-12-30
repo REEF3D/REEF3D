@@ -76,6 +76,11 @@ void fnpf_amr::attach_level0(fnpf_fsf *pf, fnpf_sigma *ps, fnpf_fsf_update *pu, 
 {
     pf0 = pf;
     psig0 = ps;
+
+    // A 350 4, 5: the crest tracking of level 0 runs over the patches as well
+    if(maxlev>0 && crest())
+    if(fnpf_breaking *b = brk_obj(-1))
+    b->bt_amr = this;
     pfu0 = pu;
     pbu0 = pb;
 }
@@ -366,6 +371,9 @@ void fnpf_amr::sub_stage(lexer *p, ghostcell *pgc, int l, int k, int s, double d
         pc->pf->dfsfbc(p,c,pgc,Ein);
         SLICELOOP4
         fk(i,j) = c->K(i,j);
+
+        if(p->A350==5)
+        pc->pf->absorb(p,c,ek,fk);
     }
     }
     tm[0] += MPI_Wtime()-t0;

@@ -293,9 +293,26 @@ public:
         fd("si_Bx",'C',Bx); fd("si_By",'C',By); fd("si_BFx",'C',BFx); fd("si_BFy",'C',BFy);
         fd("si_nOmP",'F',nOmP.data()); fd("si_nHxo",'S',nHxo.data()); fd("si_nHyo",'S',nHyo.data());
         if(!nWLo.empty()) fd("si_nWLo",'S',nWLo.data());
+        // the wet pattern from which the next eta solve starts (si_eta2D::wd_start)
+        if(double *wd = wd_ckpt()) fd("si_wd",'S',wd);
+        // the non-hydrostatic pressure of the step before (A 520 > 0): phi, its face discharges (the estimate of the next
+        // step), the levels of the initial guess (1e30: none, ckpt_restored). The preconditioner is built new in the next
+        // step, after a restart and in the run that goes on
+        px("si_PHI",PHI); px("si_PHIo",PHIo); px("si_NQx",NQx); px("si_NQy",NQy);
+        if(nh)
+        {
+            if(nEtaP.size()!=nWLo.size() || nPhiP.size()!=nh_NC)
+            {
+            nEtaP.assign(nWLo.size(),1.0e30);
+            nPhiP.assign(nh_NC,0.0);
+            }
+        fd("si_nEtaP",'S',nEtaP.data()); fd("si_nPhiP",'C',nPhiP.data());
+        nh_lagc = 1000;
+        }
         tracer_ckpt_fields(fd);
     }
-    void ckpt_restored() override { qini = true; }   // the face discharges of the checkpoint
+    double* wd_ckpt();
+    void ckpt_restored() override;                   // the face discharges of the checkpoint, the levels of the pressure
     double* stage_UH(fdm_nhf*,int,int) override final;
     void tracer_ckpt_fields(const std::function<void(const char*, char, double*)> &fd);
 
@@ -500,6 +517,8 @@ private:
     std::vector<std::vector<double>> fgV, fgZ;   // FGMRES of the coupled system: the Krylov vectors (kept, allocated as needed)
     std::vector<std::vector<double>> fgVe, fgZe, fgVp, fgZp;   // the same for the eta and phi systems (A 507 1)
     std::vector<double> nEtaP, nPhiP;            // eta and phi of the step before (the initial guess)
+    size_t nh_NC = 0;                            // ... the size of nPhiP
+    std::vector<double> nPhiG;                   // phi at the start of the solve (nh_load overwrites PHI with the state of x)
     std::vector<double> nsx, nsF0, nsy, nmb, nmx, nmw, nmv;     // work vectors of nh_solve and nh_solve_mg (kept)
     // zero: x = 0 (F(0); no phi faces)
     void nh_residual(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero=false, bool rows=true);

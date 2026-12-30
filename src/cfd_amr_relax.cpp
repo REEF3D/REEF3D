@@ -136,6 +136,22 @@ bool cfd_amr::patch_in_zone(int id)
 }
 
 // the velocities (after the projection) and the pressure of patch id in the zones
+// a face at a patch edge in a relaxation zone: the velocities on both sides are those of the wave theory after
+// every projection (patch_relax_vel, on the faces of the patch; level 0 relaxes its own)
+bool cfd_amr::edge_zone(cfd_amr_cf &F)
+{
+    if(zones0==nullptr)
+    return false;
+
+    if(F.zone<0)
+    {
+        const lexer *pp = CP(F.pid)->pp;
+        const double x = pp->XP[F.fi[0]+marge], y = pp->YP[F.fi[1]+marge];
+        F.zone = ((zgen && zones0->relax_dist(x,y)<1.0e19) || (zbeach && zones0->beach_dist(x,y)<1.0e19)) ? 1 : 0;
+    }
+    return F.zone==1;
+}
+
 void cfd_amr::patch_relax_vel(int id, field &u, field &v, field &w)
 {
     if(zones0==nullptr || !patch_in_zone(id))

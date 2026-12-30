@@ -143,6 +143,7 @@ private:
     void phi_band(lexer*, fdm*, ghostcell*);            // phi in the band of the surface from the water fraction
     void phi_rest(lexer*, fdm*, ghostcell*, bool, bool first=false);      // the signed distance, the relaxation, density and viscosity
     void phi_water(lexer*, fdm*);                       // F 81 1: density and viscosity of the water everywhere
+    void wall_release(lexer*, fdm*, ghostcell*);        // F 81 1, D 1 2: the water lets go of the edges of the solids
     std::vector<char> sband;                            // the cells of the band (phi_band)
     void phi_deep(lexer*, fdm*, const std::vector<double>&);
     std::vector<char> deep,inner;                       // the cells deep in the water, those whose particles only reach such cells
@@ -177,8 +178,9 @@ private:
     bool ballistic(lexer*, fdm*, const pic_data&) const;
     std::vector<char> reach[3];           // F 81 2: 1: the faces that have the velocity of the water, in it and extended
     double ipol_water(lexer*, field&, int, double, double, double) const;
+    bool drop_at_solid(lexer*, fdm*, const pic_data&, const places&, double&, double*);   // F 81 1: a drop at a solid, more than a cell away from the water
     void drop_stop(lexer*, fdm*, pic_data&);
-    bool solid_distance(lexer*, fdm*, double, double, double, double&, double*);
+    bool solid_distance(lexer*, fdm*, double, double, double, double&, double*, bool edges=false);
 
     // the FLIP / PIC update of the particle velocities (pic_f_flip.cpp; F 81 1, 2)
     void g2p(lexer*, fdm*);
@@ -214,8 +216,14 @@ private:
     bool inzone(lexer*, double, double);
     void zone_surface(lexer*, fdm*, ghostcell*, std::vector<double>&, const std::vector<double>&);
     void zone_stretch(lexer*, fdm*);
-    void water_balance(lexer*, fdm*, ghostcell*);           // the water of the flume kept by the wave generation
+    void water_balance(lexer*, fdm*, ghostcell*, double=0.0); // the water of the flume kept by the wave generation
     double water_start = -1.0, area_start = 0.0;            // at the start: water, area of its surface
+    void water_crest(lexer*, fdm*, ghostcell*);             // the crest over which water leaves the flume
+    int crest_i = 2147483647;                               // its last column: the water behind it does not count
+    double crest_x = 1.0e30;                                // its rear edge
+    double water_behind(double) const;                      // the particles behind it
+    void water_over(lexer*, ghostcell*, double);
+    std::ofstream overout;
     std::vector<double> etap, etar, zbot;   // per column of the domain: surface of the particles, relaxed, bottom
 
     // the particles of the inflow in the ghost cells (pic_f_inflow.cpp; B 60)

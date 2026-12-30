@@ -1097,6 +1097,9 @@ double sflow_amr::area_at(int l, int I, int J)
 // multi-block: bed of cell (i,j) of block b >= 1, the mean of its node levels (as blocks_ini)
 double sflow_amr::block_bed(int bk, int i, int j)
 {
+    if(!swbed.empty())
+    return swept_bed(bk,i,j);
+
     double x,y,z00,z10,z01,z11;
     block_node_any(bk,i,j,x,y,z00);
     block_node_any(bk,i+1,j,x,y,z10);
@@ -1108,12 +1111,110 @@ double sflow_amr::block_bed(int bk, int i, int j)
 // multi-block: bed of a native cell beyond the rank arrays, from the curvilinear nodes
 double sflow_amr::native_bed(int I, int J)
 {
+    if(!swbed.empty())
+    return swept_bed(0,I-blk[0].ring[0],J-blk[0].ring[2]);
+
     double x,y,z00,z10,z01,z11;
     p0->curv_node(I,J,x,y,z00);
     p0->curv_node(I+1,J,x,y,z10);
     p0->curv_node(I,J+1,x,y,z01);
     p0->curv_node(I+1,J+1,x,y,z11);
     return MAX(p0->global_zmin,0.25*(z00 + z10 + z01 + z11));
+}
+
+// multi-block: the swept bed (A 209) of cell (i,j) of block bk, beyond the faces from the block that holds the cell,
+// beyond a wall the nearest cell of the block (Neumann, as the ghost cells of the sweep)
+double sflow_amr::swept_bed(int bk, int i, int j) const
+{
+    int b2,i2,j2;
+    if(!block_resolve(0,bk,i,j,b2,i2,j2))
+    {
+        b2 = bk;
+        i2 = MAX(MIN(i,blk[bk].ni-1),0);
+        j2 = MAX(MIN(j,blk[bk].nj-1),0);
+    }
+    return swbed[b2][size_t(i2)*blk[b2].nj + j2];
+}
+
+// multi-block: the sweeps A 209 over the cells of all blocks, through their interfaces, in place of the loop in
+// sflow_f::ini over the native grid. With the sweeps on block 0 alone (the blocks 1.. kept the mean of their nodes) the
+// bed had a step at the faces of block 0, and the cells around a block another bed than the cells they stand for: with a
+// dry bank at the face, water at rest gained volume. f: the native bed (S 10: the erodible bed); every rank computes the
+// bed of all blocks (as the nodes, which every rank holds). keep: the bed of the blocks 1.. (blocks_ini) and of the
+// cells beyond the rank arrays (bed_at)
+void sflow_amr::bed_sweeps(lexer *p, slice &f, bool keep)
+{
+    blocks_topology(p);
+
+    const int nb = int(blk.size());
+    vector<vector<double>> z(nb), zn;
+
+    // block 0: its cells on the ranks and which of them are solid
+    const rblock &B0 = blk[0];
+    vector<int> fl(size_t(B0.ni)*B0.nj,0);
+    z[0].assign(fl.size(),-numeric_limits<double>::max());
+
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    {
+        const int i0 = ii+p->origin_i-B0.ring[0], j0 = jj+p->origin_j-B0.ring[2];
+        if(i0>=0 && i0<B0.ni && j0>=0 && j0<B0.nj)
+        {
+        z[0][size_t(i0)*B0.nj + j0] = f(ii,jj);
+        fl[size_t(i0)*B0.nj + j0] = p->flagslice4[lij(p,ii,jj)]>0 ? 1 : 0;
+        }
+    }
+
+    MPI_Allreduce(MPI_IN_PLACE,&z[0][0],int(z[0].size()),MPI_DOUBLE,MPI_MAX,reef3d_comm());
+    MPI_Allreduce(MPI_IN_PLACE,&fl[0],int(fl.size()),MPI_INT,MPI_MAX,reef3d_comm());
+
+    // the blocks 1..: the mean of their nodes (block_bed without a swept bed)
+    vector<vector<double>> kept;
+    kept.swap(swbed);
+    for(int bk=1; bk<nb; ++bk)
+    {
+        z[bk].resize(size_t(blk[bk].ni)*blk[bk].nj);
+        for(int ii=0; ii<blk[bk].ni; ++ii)
+        for(int jj=0; jj<blk[bk].nj; ++jj)
+        z[bk][size_t(ii)*blk[bk].nj + jj] = block_bed(bk,ii,jj);
+    }
+
+    for(int qn=0; qn<p->A209; ++qn)
+    {
+        zn = z;
+        for(int bk=0; bk<nb; ++bk)
+        for(int ii=0; ii<blk[bk].ni; ++ii)
+        for(int jj=0; jj<blk[bk].nj; ++jj)
+        {
+            const size_t q = size_t(ii)*blk[bk].nj + jj;
+            const double c = z[bk][q];
+            if(bk==0 && fl[q]==0)
+            continue;
+
+            // a wall or a solid cell: the cell itself (Neumann)
+            auto nb4 = [&](int a, int d)
+            {
+                int b2,i2,j2;
+                if(!block_resolve(0,bk,a,d,b2,i2,j2))
+                return c;
+                const size_t q2 = size_t(i2)*blk[b2].nj + j2;
+                return (b2==0 && fl[q2]==0) ? c : z[b2][q2];
+            };
+            zn[bk][q] = 0.5*c + 0.125*(nb4(ii-1,jj) + nb4(ii+1,jj) + nb4(ii,jj-1) + nb4(ii,jj+1));
+        }
+        z.swap(zn);
+    }
+
+    // the native grid with its ring
+    swbed.swap(z);
+
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    if(p->flagslice4[lij(p,ii,jj)]>0)
+    f(ii,jj) = native_bed(ii+p->origin_i,jj+p->origin_j);
+
+    if(!keep)
+    swbed.swap(kept);
 }
 
 // --------------------------------------------------------------------- refinement flags
@@ -1333,6 +1434,11 @@ void sflow_amr::ini_patch_defaults(sflow_amr_patch &c)
         const std::array<slice*,sflow_momentum_SI::NTL> h = c.psim->levels();
         for(slice *s : h)
         (*s)(ii,jj) = NAN;
+
+        // and the state of the non-hydrostatic pressure
+        if(c.psim->nh_on())
+        for(slice *s : c.psim->nh_state())
+        (*s)(ii,jj) = NAN;
     }
 }
 
@@ -1367,7 +1473,9 @@ int sflow_amr::flagl(int l, int I, int J)
 void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
 {
     const int ntl = (si==1 && b0->sg==nullptr) ? sflow_momentum_SI::NTL : 0;
-    old_run(l,17+ntl,7140+l,oldP,
+    const int nlo = (ntl>0) ? 8 : 0;        // (the faces at the low sides)
+    const int ntn = (ntl>0 && psim0->nh_on()) ? sflow_momentum_SI::NTN : 0;     // A 220 2/3
+    old_run(l,17+ntl+nlo+ntn,7140+l,oldP,
             [&](reefamr_patch *q, int io, int jo, double *v)
             {
                 sflow_amr_patch *o = SP(q);
@@ -1390,6 +1498,15 @@ void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
                 const std::array<slice*,sflow_momentum_SI::NTL> h = o->psim->levels();
                 for(int k=0; k<ntl; ++k)
                 v[17+k] = o->psim->qini ? (*h[k])(io,jo) : NAN;
+                // and those at its low sides, for the cells at the low edges of the new patch
+                for(int k=0; k<nlo; ++k)
+                v[17+ntl+k] = o->psim->qini ? ((k%2==0) ? (*h[k])(io-1,jo) : (*h[k])(io,jo-1)) : NAN;
+                }
+                if(ntn>0)
+                {
+                const std::array<slice*,sflow_momentum_SI::NTN> h = o->psim->nh_state();
+                for(int k=0; k<ntn; ++k)
+                v[17+ntl+nlo+k] = o->psim->qini ? (*h[k])(io,jo) : NAN;
                 }
             },
             [&](reefamr_patch *q, int id, int ii, int jj, const double *v)
@@ -1414,6 +1531,22 @@ void sflow_amr::ini_patch_old(int l, vector<reefamr_patch*> &oldP)
                 const std::array<slice*,sflow_momentum_SI::NTL> h = c.psim->levels();
                 for(int k=0; k<ntl; ++k)
                 (*h[k])(ii,jj) = v[17+k];
+                // the faces on the low edges of the box: a patch that is kept has them, a patch with another box around the
+                // same cells took the mean of the cells instead (q_fresh), and which patches keep their box depends on
+                // the ranks.  (An edge to another patch: si_fillq)
+                for(int k=0; k<nlo; ++k)
+                {
+                if(k%2==0 && ii==EXT)
+                (*h[k])(ii-1,jj) = v[17+ntl+k];
+                if(k%2==1 && jj==EY)
+                (*h[k])(ii,jj-1) = v[17+ntl+k];
+                }
+                }
+                if(ntn>0)
+                {
+                const std::array<slice*,sflow_momentum_SI::NTN> h = c.psim->nh_state();
+                for(int k=0; k<ntn; ++k)
+                (*h[k])(ii,jj) = v[17+ntl+nlo+k];
                 }
                 c.blkold[(size_t)bi*(c.ny>>sy)+bj] = 1;
             });
@@ -1771,7 +1904,7 @@ void sflow_amr::ini_patch_finish(lexer *p, sflow_amr_patch &c)
 }
 
 // --------------------------------------------------------------------- multi-block level 0
-// blocks 1..: bed from the block nodes (mean of the four node bed levels, as lexer::geometry_bed),
+// blocks 1..: bed from the block nodes (mean of the four node bed levels, as lexer::geometry_bed; swept: A 209),
 // state as sflow_f::ini_fsf (F 60, F 72 boxes by the cell centroid), wet flags as level 0
 void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
 {
@@ -1816,8 +1949,8 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
             block_node_any(c->blk,i+1,j,x,y,z10);
             block_node_any(c->blk,i,j+1,x,y,z01);
             block_node_any(c->blk,i+1,j+1,x,y,z11);
-            const double zb = 0.25*(z00 + z10 + z01 + z11);
-            pb->bed(ii,jj) = pb->bed0(ii,jj) = pb->topobed(ii,jj) = pb->solidbed(ii,jj) = MAX(zb,p->global_zmin);
+            const double zb = swbed.empty() ? MAX(0.25*(z00 + z10 + z01 + z11),p->global_zmin) : swept_bed(c->blk,i,j);
+            pb->bed(ii,jj) = pb->bed0(ii,jj) = pb->topobed(ii,jj) = pb->solidbed(ii,jj) = zb;
             pb->depth(ii,jj) = p->wd - pb->bed(ii,jj);
             pb->ks(ii,jj) = p->B50;
             pb->cl(ii,jj) = 0.0;

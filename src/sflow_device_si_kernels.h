@@ -136,8 +136,9 @@ SFL_INL void sis_face_a(const sfl_par P, int q, int st,
     const sfr dlt = sis_de(eta,el,qr,q);
     const sfr qo = qf[q];
 
-    //  face depth: the level upwind of the discharge, the higher one without flow
-    const int su = (P.first==0 && qo>1.0e-12f) ? 0 : ((P.first==0 && qo<-1.0e-12f) ? 1 : (dlt>0.0f ? 1 : 0));
+    //  face depth: the level upwind of the discharge, the higher one without flow (qs: sflow_momentum_SI::face_depth)
+    const sfr qs = 1.0e-3f*P.a244*sfl_sqrt(P.g*P.a244);
+    const int su = (P.first==0 && qo>qs) ? 0 : ((P.first==0 && qo<-qs) ? 1 : (dlt>0.0f ? 1 : 0));
     const int qu = su==1 ? qr : q;
     const sfr h = (eta[qu] + df) + el[qu];
     const sfr hs = (eta[qu] + dep[qu]) + el[qu];
@@ -754,7 +755,8 @@ SFL_INL void sfx_act(const sfl_par P, int j, int i, const device sfr *eta, const
                  | (int(fl[qn])==1 && sfl_abs(dep[qn] - d)>2.0f*dpy[j+3])
                  | (int(fl[qs])==1 && sfl_abs(d - dep[qs])>2.0f*dpy[j+2]);
 
-    act[q] = sfl_u8(((st!=0 && nd==0) || nb!=0) ? 0 : a);
+    //  2: a breaking cell, no pressure of its own, but the gradient of the pressure of its neighbours (nhcell)
+    act[q] = sfl_u8((st!=0 && nd==0) ? 0 : (nb!=0 ? 2*a : a));
 }
 
 //  The targets of the relaxation wave generation (B 98 2) from a first-order irregular wave (iowave::wavegen_2D_precalc with
@@ -1130,7 +1132,7 @@ SFL_INL void sfx_disp(const sfl_par P, int j, int i, const device sfr *ld, const
     //  curvilinear grid: sflow_curv::ddx, ddy
     if(P.curv!=0)
     {
-        const int a = int(fl[q])==1 && int(act[q])==1 ? 1 : 0;
+        const int a = int(fl[q])==1 && int(act[q])!=0 ? 1 : 0;
         const sis_v2 g = sis_g5(q,ld[q+nj],ld[q-nj],ld[q+1],ld[q-1],cg);
         fdx[q] = a==1 ? P.bdisp*P.g*g.x : 0.0f;
         fdy[q] = a==1 ? P.bdisp*P.g*g.y : 0.0f;
@@ -1138,7 +1140,7 @@ SFL_INL void sfx_disp(const sfl_par P, int j, int i, const device sfr *ld, const
     }
     const sfr le = sfx_dwall(P,q+nj,wet,fl)!=0 ? ld[q] : ld[q+nj], lw = sfx_dwall(P,q-nj,wet,fl)!=0 ? ld[q] : ld[q-nj];
     const sfr ln = sfx_dwall(P,q+1,wet,fl)!=0 ? ld[q] : ld[q+1], ls = sfx_dwall(P,q-1,wet,fl)!=0 ? ld[q] : ld[q-1];
-    const int a = int(fl[q])==1 && int(act[q])==1 ? 1 : 0;
+    const int a = int(fl[q])==1 && int(act[q])!=0 ? 1 : 0;
 
     fdx[q] = a==1 ? P.bdisp*P.g*(le - lw)/(dpx[i+3] + dpx[i+2]) : 0.0f;
     fdy[q] = a==1 ? P.bdisp*P.g*(ln - ls)/(dpy[j+3] + dpy[j+2]) : 0.0f;
@@ -1410,7 +1412,7 @@ SFL_INL void sfx_phi(const sfl_par P, int j, int i, const device sfl_u8 *act, co
     if(int(fl[q])==0)
     return;
 
-    if(int(act[q])==0)
+    if(int(act[q])!=1)
     {
         phi[q] = 0.0f;
         return;
@@ -1476,7 +1478,7 @@ SFL_INL void sfx_rows(const sfl_par P, int j, int i, const device sfl_u8 *act, c
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
 
-    if(int(fl[q])==0 || int(act[q])==0)
+    if(int(fl[q])==0 || int(act[q])!=1)
     {
         ax[q] = 0.0f;
         ay[q] = 0.0f;
@@ -2661,11 +2663,11 @@ SFL_INL sfr sis_jump_pair(const sfl_par P, int q, int qn, sfr s, sfr nx, sfr ny,
     if(dh*de<=0.0f || d<=sfr(2.0f)/sfr(10.0f)*hm)
     return 0.0f;
 
-    //  fast flow in one of the two cells that slows down from the one to the other
+    //  fast flow in one of the two cells that slows down from the one to the other (by more than the round-off)
     if(sfl_max((uh[q]*uh[q] + vh[q]*vh[q])/(h*h*h),(uh[qn]*uh[qn] + vh[qn]*vh[qn])/(hn*hn*hn))<=P.g)
     return 0.0f;
 
-    if(s*((uh[qn]*nx + vh[qn]*ny)/hn - (uh[q]*nx + vh[q]*ny)/h)>=0.0f)
+    if(s*((uh[qn]*nx + vh[qn]*ny)/hn - (uh[q]*nx + vh[q]*ny)/h)>=-1.0e-6f*sfl_sqrt(P.g*hm))
     return 0.0f;
 
     return sfl_min((d/hm - sfr(2.0f)/sfr(10.0f))/(sfr(3.0f)/sfr(10.0f)),1.0f);

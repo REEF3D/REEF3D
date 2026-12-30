@@ -52,6 +52,11 @@ Architect: Hans Bihs
 // call of the step); the RK stages reuse vb. No breaking in the relaxation zones (ioflow::relax_boxes), with A 405 < 1
 // only in their outer fraction A 405.
 //
+// Mesh refinement (G 1): one tracking over level 0 and the patches (breaking_crest3d, bc3_grid), run here once per step:
+// a crest is found and followed on the finest grid at its position, its ray samples the finest grid, and level 0
+// and every patch (fnpf_amr::patch_breaking) are painted in their own cells. The onset, the strength and the dissipation
+// per unit viscosity are those of the refined crest.
+//
 // Surf zone settings: A352 0 and a coastline band A341 ~10 (A343 1). The A352 filter (A354 0.6) flattens
 // the fronts before B reaches the threshold, and the breaking point is that of A350 1 again; without the
 // filter and with the default band A341 2 the swash zone can go unstable.
@@ -162,6 +167,8 @@ void fnpf_breaking::breaking_zones(lexer *p, ioflow *pflow)
         cout<<"A 350 4: crest points also in the inner "<<100.0*(1.0-fr)<<" % of the relaxation zones (A 405)"<<endl;
     }
     
+    bt_box = b;
+
     SLICELOOP4
     {
     bt_zone(i,j) = 0;
@@ -172,6 +179,47 @@ void fnpf_breaking::breaking_zones(lexer *p, ioflow *pflow)
     }
 
     bt_zone_built = true;
+}
+
+// the horizontal surface velocity grad Fi_s at t^n
+void fnpf_breaking::crest_velocity(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    SLICELOOP4
+    {
+        bt_us(i,j) = (c->Fifsf(i+1,j)-c->Fifsf(i-1,j))/(p->XP[IP1]-p->XP[IM1]);
+        bt_vs(i,j) = (p->j_dir==1) ? (c->Fifsf(i,j+1)-c->Fifsf(i,j-1))/(p->YP[JP1]-p->YP[JM1]) : 0.0;
+    }
+
+    pgc->gcsl_start4(p,bt_us,1);
+    pgc->gcsl_start4(p,bt_vs,1);
+}
+
+void fnpf_breaking::crest_paint(lexer *p, fdm_fnpf *c, ghostcell *pgc, fnpf_breaking *b0, bc3_grid &G, double shift, bool only_pa)
+{
+    if(!only_pa)
+    SLICELOOP4
+    {
+        c->vb(i,j) = 0.0;
+        c->breaking(i,j) = 0;
+    }
+
+    SLICELOOP4
+    bt_pa(i,j) = 0.0;
+
+    G.vb = only_pa ? nullptr : static_cast<slice*>(&c->vb);
+    G.brk = only_pa ? nullptr : c->breaking.V;
+    G.pa = &bt_pa;
+    b0->bt->paint(p,G,shift,true);
+
+    if(only_pa)
+    return;
+
+    // the surf zone of the filter (A 352), the coastline viscosity as on level 0
+    bt_db = b0->bt_db;
+    coast_viscosity(p,c,pgc);
+
+    SLICELOOP4
+    c->breaklog(i,j) = c->breaking(i,j);
 }
 
 void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &eta_n, slice &Fifsf, double alpha)
@@ -233,30 +281,48 @@ void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, s
 
     bt->Hmin = 2.0*c->wd_criterion;
 
-    // surface velocity grad Fi_s at t^n
-    SLICELOOP4
+    crest_velocity(p,c,pgc);
+
+    // the grids of the tracking: level 0, with mesh refinement also the patches of this rank
+    bool multi = false;
+    bool gall = false;
+    std::vector<bc3_grid> GL(1,breaking_crest3d::grid0(p));
+    std::vector<fdm_fnpf*> fd(1,c);
+    std::vector<fnpf_breaking*> fb(1,this);
+
     {
-        bt_us(i,j) = (c->Fifsf(i+1,j)-c->Fifsf(i-1,j))/(p->XP[IP1]-p->XP[IM1]);
-        bt_vs(i,j) = (p->j_dir==1) ? (c->Fifsf(i,j+1)-c->Fifsf(i,j-1))/(p->YP[JP1]-p->YP[JM1]) : 0.0;
+        bc3_grid &G = GL[0];
+        G.eta = &c->eta;
+        G.us = &bt_us;
+        G.vs = &bt_vs;
+        G.WL = &c->WL;
+        G.phi = &c->Fifsf;
+        G.zone = bt_zone_built ? bt_zone.V : nullptr;
+        G.vb = &c->vb;
+        G.brk = c->breaking.V;
+        G.pa = (p->A350==5) ? &bt_pa : nullptr;
     }
 
-    pgc->gcsl_start4(p,bt_us,1);
-    pgc->gcsl_start4(p,bt_vs,1);
+    if(bt_amr!=nullptr)
+    multi = bt_amr->crest_patches(p,pgc,alpha,GL,fd,fb,gall);
 
-    bt->detect(p,pgc,c->eta,bt_us,bt_vs,c->WL,bt_zone_built ? bt_zone.V : nullptr,t,&c->Fifsf);
+    bt->detect(p,pgc,GL,t,multi,gall);
 
     // dissipation of the damping per unit viscosity, crest length and ray length
     const double fe = (p->A357==1 || p->A357==3) ? p->A366 : 0.0;
     const double ff = (p->A357==1 || p->A357==2) ? 1.0 : 0.0;
 
-    auto integrand = [&](const bc3_point &R, double x, double y)
+    const bc3_fn integrand = [&](const bc3_point &R, int ig, double x, double y)
     {
+        lexer *q = GL[ig].p;
+        slice &e = fd[ig]->eta;
+        slice &f = fd[ig]->Fifsf;
         const double dd = R.d;
-        const double em = bt->ip(p,c->eta,x-dd*R.nx,y-dd*R.ny);
-        const double ep = bt->ip(p,c->eta,x+dd*R.nx,y+dd*R.ny);
-        const double fm = bt->ip(p,c->Fifsf,x-dd*R.nx,y-dd*R.ny);
-        const double f0 = bt->ip(p,c->Fifsf,x,y);
-        const double fp = bt->ip(p,c->Fifsf,x+dd*R.nx,y+dd*R.ny);
+        const double em = bt->ip(q,e,x-dd*R.nx,y-dd*R.ny);
+        const double ep = bt->ip(q,e,x+dd*R.nx,y+dd*R.ny);
+        const double fm = bt->ip(q,f,x-dd*R.nx,y-dd*R.ny);
+        const double f0 = bt->ip(q,f,x,y);
+        const double fp = bt->ip(q,f,x+dd*R.nx,y+dd*R.ny);
 
         if(std::isnan(em) || std::isnan(ep) || std::isnan(fm) || std::isnan(f0) || std::isnan(fp))
         return 0.0;
@@ -265,9 +331,9 @@ void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, s
     };
 
     // A 350 5: dissipation of the absorbing pressure per unit coefficient, int S eta_t^2 ds
-    const std::function<double(const bc3_point&, double, double)> integrand_pa = [&](const bc3_point &R, double x, double y)
+    const bc3_fn integrand_pa = [&](const bc3_point &R, int ig, double x, double y)
     {
-        const double e = bt->ip(p,bt_et,x,y);
+        const double e = bt->ip(GL[ig].p,fb[ig]->bt_et,x,y);
 
         return std::isnan(e) ? 0.0 : e*e;
     };
@@ -301,10 +367,7 @@ void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, s
         bt_pa(i,j) = 0.0;
     }
 
-    if(p->A350==5)
-    bt->rays(p,pgc,c->eta,c->WL,t,sback,integrand,epsf,c->vb,c->breaking.V,nullptr,&integrand_pa,&bt_pa);
-    else
-    bt->rays(p,pgc,c->eta,c->WL,t,sback,integrand,epsf,c->vb,c->breaking.V,nullptr);
+    bt->rays(p,pgc,GL,t,sback,integrand,epsf,(p->A350==5) ? &integrand_pa : nullptr,multi);
 
     // still-water depth of the deepest onset so far: the surf zone for the filter (A352)
     bt_db = MAX(bt_db, bt->deepest_onset);

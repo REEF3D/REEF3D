@@ -15,7 +15,8 @@
 #   * hypoxia: the scope left below o2_lim, the debt; the oxygen of a REEF3D field at each fish; the school moving to
 #     the better water (patch 0047); a series of REEF3D fields in time (patch 0049); the oxygen in time blocks (patch 0053);
 #     a series that grows while the fish swim, for the coupled run (patch 0054); the level of the oxygen uptake by size and
-#     temperature (patch 0057)
+#     temperature (patch 0057); the oxygen limits by temperature, the uptake in a cage and the oxygen of saturated sea
+#     water, and the oxygen in a cage by the current (cage_oxygen.py; patch 0067)
 #   python3 fish_physiology_check.py        exit 1 on a failure
 # Architect: Hans Bihs
 import math, os, sys
@@ -284,6 +285,47 @@ check(abs(anchors[0] - 511.0) < 1e-9 and abs(anchors[1] - 404.0) < 1e-9 and anch
       and all(abs(runs[m][0] / runs["fixed"][0] - mm[m] / 520.0) < 1e-9 for m in mm) and all(runs[m][1] == runs["fixed"][1] for m in mm),
       "MMR by size: %.0f / %.0f at the anchors, 2.5 kg at 12 C size %.0f, gs %.0f, fixed %.0f; the agents' MO2 %s, fatigue the same"
       % (anchors[0], anchors[1], mm["size"], mm["gs"], mm["fixed"], " / ".join("%.0f" % runs[m][0] for m in ("size", "gs", "fixed"))))
+
+# 14. by temperature (patch 0067): the limits of the oxygen (Remen et al. 2016), the uptake of a swimming salmon (Morin et
+# al. 2026), saturated sea water (Garcia & Gordon 1992: 6.315 ml/l at 10 C and S 35), and the agents with "o2_limits"
+lims = [ph.o2_limits(T) for T in (2, 7, 11, 15, 19, 25)]
+c = dict(base, T=20.0, flow={"type": "uniform", "u": [0.05, 0.0, 0.0]})
+seen = {}
+keep = ph.Physiology.__init__
+
+
+def spy(self, *a, **k):
+    keep(self, *a, **k)
+    seen["p"] = dict(self.p)
+
+
+f3.phy.Physiology.__init__ = spy
+f3.run(dict(c, physiology={"W": 2500, "T": 11, "o2_limits": "T"})); by_T = dict(seen["p"])
+f3.run(dict(c, physiology={"W": 2500, "T": 11})); plain = dict(seen["p"])
+f3.phy.Physiology.__init__ = keep
+check([round(float(l[1]), 6) for l in lims] == [0.42, 0.42, 0.53, 0.66, 0.76, 0.76] and lims[1][0] == 0.24 and lims[4][0] == 0.40
+      and all(lo < hi for lo, hi in lims) and abs(float(ph.o2_sat(10.0, 35.0)) / 1.42903 - 6.315) < 5e-4
+      and abs(float(ph.mo2_cage(1000.0, 0.0, 0.0)) - 79.7) < 1e-9 and abs(float(ph.mo2_cage(4000.0, 9.0, 0.0)) - 94.6) < 3.4
+      and by_T["o2_lim"] == 0.53 and abs(by_T["o2_crit"] - (0.24 + 0.16 / 3)) < 1e-12 and (plain["o2_lim"], plain["o2_crit"]) == (0.75, 0.35),
+      "by temperature: feed intake falls below %.0f %% at 7 C, %.0f %% at 19 C; saturated sea water %.3f ml/l at 10 C, S 35; a "
+      "resting 4 kg salmon at 9 C %.0f mg/kg/h (measured 94.6 +- 3.4); the agents take the limits of their temperature"
+      % (100 * lims[1][1], 100 * lims[4][1], float(ph.o2_sat(10.0, 35.0)) / 1.42903, float(ph.mo2_cage(4000.0, 9.0, 0.0))))
+
+# 15. the oxygen in a cage (cage_oxygen.py): at the slowest current it gives, the mean of the cage is at the limit; the slowest
+# current goes with density, uptake and diameter; each row is poorer than the one upstream of it, up to the fourth
+import cage_oxygen as co       # noqa: E402
+cs = float(ph.o2_sat(14.0, 33.0)); ok = True
+for row in range(1, len(co.G) + 1):
+    u0 = co.u_min(0.6, 0.9, 15.0, 170.0, 50.0, cs, row)
+    ok = ok and abs(co.oxygen(0.9, co.severity(15.0, 170.0, 50.0, u0, cs), row)[0] - 0.6) < 1e-12
+    ok = ok and abs(co.u_min(0.6, 0.9, 30.0, 170.0, 25.0, cs, row) - u0) < 1e-15
+    m = np.mean(co.G[row - 1][1]) / co.G[row - 1][0]
+    ok = ok and abs(m - 1.0) < 0.02 and np.all(np.diff(co.G[row - 1][1]) > 0.0)
+gm = [g[0] for g in co.G]
+u1 = co.u_min(0.6, 0.9, 15.0, 170.0, 50.0, cs, 1)
+check(ok and all(b > a for a, b in zip(gm[:4], gm[1:4])) and co.u_min(0.6, 0.55, 15.0, 170.0, 50.0, cs) == float("inf"),
+      "the oxygen in a cage: 15 kg/m3 in 50 m at 14 C, inflow 90 %%: the mean stays over 60 %% above %.1f cm/s in the first "
+      "row, %.1f in the fourth" % (100 * u1, 100 * co.u_min(0.6, 0.9, 15.0, 170.0, 50.0, cs, 4)))
 
 print("%d passed, %d failed" % (npass, nfail))
 sys.exit(1 if nfail else 0)

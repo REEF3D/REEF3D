@@ -91,6 +91,8 @@ private:
     float ffn;
     double *printtime_wT;
     double *printfsftime_wT;
+    double *printtopotime_wT;        // the bed's own times: P 195 and P 192
+    double topoprinttime=0.0;
 
     print_wsf *pwsf;
     print_wsf_theory *pwsf_theory;
@@ -110,6 +112,7 @@ private:
     topo_vtp *ptopo=nullptr;
     int nP35=0;
     int nP185=0;
+    int nP195=0;
     bool force_ini_pending=false;    // restart from a checkpoint, mesh refinement: the force surfaces once more
     cfd_state *pstate;
     cfd_state *pstate_restart;

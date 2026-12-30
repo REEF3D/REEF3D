@@ -46,7 +46,7 @@ public:
 
 private:
 
-    double midphi,delta,beta;
+    double midphi,delta;
     
     ddweno_f_nug *pdx;
 };

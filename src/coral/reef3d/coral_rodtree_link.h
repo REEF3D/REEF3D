@@ -45,6 +45,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<string>
 #include<functional>
+#include<memory>
 
 class lexer;
 class fdm;
@@ -52,6 +53,7 @@ class fdm_nhf;
 class ghostcell;
 class field;
 class slice;
+class lagoon_particles;
 
 class coral_rodtree_link : public increment
 {
@@ -125,6 +127,9 @@ private:
     double printtime;
     int printcount;
     std::string outdir;
+
+    bool store(lexer*);                         // P 18: an output in the LAGOON store
+    std::unique_ptr<lagoon_particles> writer;
 };
 
 #endif

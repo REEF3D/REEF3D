@@ -27,10 +27,13 @@ Architect: Hans Bihs
 #include"reini.h"
 #include"fluid_update.h"
 #include"levelset_solid_extend.h"
+#include"pic_gfm.h"
+#include"cell_index.h"
 #include"ioflow.h"
 #include<algorithm>
 #include<cmath>
 #include<iostream>
+#include<vector>
 
 // The free surface from the particles (F 81 1, 2): at every cell centre X the particles within
 // the kernel radius R = 2 h (h the cell size), kernel k = (1 - d^2/R^2)^3, give the water fraction
@@ -701,6 +704,10 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
     inflow_level(p,a,pgc);
     }
 
+    // D 1 2: the water lets go of the edges of the solids
+    if(single && !first)
+    wall_release(p,a,pgc);
+
     // (single phase: they stay those of the water)
     if(first)
     return;
@@ -726,4 +733,83 @@ void pic_f::phi_water(lexer *p, fdm *a)
     water(0,p->imax*p->jmax*p->kmax);
     else
     rows(p,water);
+}
+
+// F 81 1 with D 1 2: the water lets go of a wall that ends.
+//
+// Behind the edge of a solid (the lip of a flip bucket, a step, the crest of a sharp weir) the water leaves the wall and
+// the air comes in under it. The cell at the edge is cut by the solid and more than half full of the last particles, so
+// it counted as water: the projection had to fill it through its open faces, and as the wall gives nothing it took the
+// water out of the jet above, with a suction of 0.5 m of water. That kept the particles in the cell, and the cell water.
+// The jet of a flip bucket (30 degrees, Heller et al. 2005) turned from 22 to 16 degrees within two cells.
+// Where the air can reach the wall the pressure of the water at it is not below that of the air: p >= 0 with the velocities
+// free of divergence, or p = 0 and the water goes away from the wall. So a cell in the water with a face closed by the
+// solid (in part) and an open face to the air counts as air if its pressure was below 0, and stays so while more water
+// leaves it than comes in. A wall under a layer of water keeps its suction (the crest of an ogee weir above its design
+// head): no air there
+void pic_f::wall_release(lexer *p, fdm *a, ghostcell *pgc)
+{
+    if(p->D1!=2 || p->solidread==0)
+    return;
+
+    const double wet = pic_gfm_wet_level(p);
+    std::vector<int> go;
+
+    const int di[6] = {-1,1,0,0,0,0}, dj[6] = {0,0,-1,1,0,0}, dk[6] = {0,0,0,0,-1,1};
+
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        const int g = cell_index(p,i,j,k);
+
+        if(p->flag4[g]<=0 || a->phi.V[g]<wet || a->press.V[g]>0.0)
+        continue;
+
+        // the open fractions of the faces; at the edges of the domain they are whole
+        double ap[6];
+        bool cut = false, air = false;
+
+        for(int s=0; s<6; ++s)
+        {
+            ap[s] = 0.0;
+
+            if((s==2 || s==3) && p->j_dir==0)
+            continue;
+
+            const int gn = cell_index(p,i+di[s],j+dj[s],k+dk[s]);
+            ap[s] = 1.0;
+
+            if(!pic_gfm_fluid(p,i+di[s],j+dj[s],k+dk[s]))
+            continue;
+
+            const int gf = s%2==0 ? gn : g;
+            ap[s] = s<2 ? a->apx.V[gf] : (s<4 ? a->apy.V[gf] : a->apz.V[gf]);
+
+            cut = cut || ap[s]<1.0-1.0e-6;      // (the edge of a solid on a grid node: 1 - 1e-8)
+            air = air || (ap[s]>0.0 && a->phi.V[gn]<0.0);
+        }
+
+        if(!cut || !air)
+        continue;
+
+        // released before (or new water at the wall): the pressure comes back when more water comes in than leaves
+        if(a->press.V[g]==0.0)
+        {
+            const double out = (ap[1]*a->u.V[g] - ap[0]*a->u.V[cell_index(p,i-1,j,k)])/p->DXN[i+marge]
+                             + (p->j_dir==1 ? (ap[3]*a->v.V[g] - ap[2]*a->v.V[cell_index(p,i,j-1,k)])/p->DYN[j+marge] : 0.0)
+                             + (ap[5]*a->w.V[g] - ap[4]*a->w.V[cell_index(p,i,j,k-1)])/p->DZN[k+marge];
+
+            if(out<=0.0)
+            continue;
+        }
+
+        go.push_back(g);
+    }
+
+    for(int g : go)
+    a->phi.V[g] = -0.1*p->DXM;
+
+    if(pgc->globalisum(int(go.size()))>0)
+    pic_gfm_exchange(p,pgc,a->phi,gcval_phi);
 }

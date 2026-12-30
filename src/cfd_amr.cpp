@@ -405,14 +405,14 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     solids = (p->solidread!=0 || p->toporead!=0) ? 1 : 0;
     geom_setup(p);
 
-    // F 69 with subcycling: what the corrections of the levels left (cfd_amr_lvc.cpp)
-    lvc_restl.assign(maxlev+1,0.0);
-    if(p->F69>0 && p->G7==1)
-    lvc_ckid = ckpt_registry::add_raw(p,lvc_restl.data(),(long long)lvc_restl.size(),false);
-
     // floating bodies: moved on level 0, the hull and its forcing on every grid
     b6 = (p->X10==1) ? dynamic_cast<sixdof_cfd*>(p6dof) : nullptr;
     bodies = (b6!=nullptr && b6->objects()>0) ? 1 : 0;
+
+    // F 69 with subcycling: what the corrections of the levels left (cfd_amr_lvc.cpp; with bodies: lvc_vt)
+    lvc_restl.assign(maxlev+1,0.0);
+    if(p->F69>0 && p->G7==1 && !bodies)
+    lvc_ckid = ckpt_registry::add_raw(p,lvc_restl.data(),(long long)lvc_restl.size(),false);
 
     // rod trees (Z 20): sampled and forced on the patches as well (rod_sample, rod_forces)
     rods = (p->Z20>0) ? 1 : 0;
@@ -1606,7 +1606,7 @@ void cfd_amr::turb_step(int l)
 field& cfd_amr::kfield(int g, int m)
 {
     rans_io *r = dynamic_cast<rans_io*>(g<0 ? pturb0 : CP(g)->pturb);
-    return (m==0) ? r->kin : r->eps;
+    return (m==0) ? r->kin : (m==1 ? r->eps : r->eddyv0);
 }
 
 // the fields of patch id before its data: initialize, ioflow, the porous structures; no solids or
@@ -2481,8 +2481,13 @@ void cfd_amr::step(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6do
     if(ref)
     p->B30 = 0;
 
-    if(sub)
-    step_sub(p,a,pgc,pvrans,p6dof);
+    if(sub && sub_hold>0)
+    step_small(p,a,pgc,pvrans,p6dof);
+    else if(sub)
+    {
+        step_sub(p,a,pgc,pvrans,p6dof);
+        sub_check(p);
+    }
     else
     step_comp(p,a,pgc,pvrans,p6dof);
 
@@ -2904,7 +2909,8 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     // REEF3D_AMR_VOLEDGE=1: the volume through the patch edges as the two levels see it (a diagnostic)
     volume_edge(p);
 
-    // the local volume correction over the leaf cells of all grids (F 69)
+    // the local volume correction over the leaf cells of all grids (F 69; step_small: at its end)
+    if(!in_group)
     lvc_correct(p,pgc);
 
     // the volume correction over the leaf cells of all grids (F 46 2, 3)
@@ -2919,8 +2925,8 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
         CP(id)->pturb->etimesave(CP(id)->pp,CP(id)->a,pgc);
     }
 
-    // adaptive refinement: regrid every G 2 steps
-    if(pic==nullptr)
+    // adaptive refinement: regrid every G 2 steps (step_small: after its last step)
+    if(pic==nullptr && !in_group)
     {
     if(adapt && p->G2>0 && p->count%p->G2==0)
     regrid(p,pgc);

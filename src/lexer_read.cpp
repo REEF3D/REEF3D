@@ -110,6 +110,13 @@ void lexer::lexer_read(ghostcell *pgc)
     A510 -= 10;
     }
 
+    // NHFLOW: X 13 not given in ctrl.txt -> 1 for a floating body in the semi-implicit step. With X 13 0 the level of the
+    // columns under the hull is their own, centimetres off that of the columns next to them. Their layers then do not line
+    // up, the water below the keel is shut in, and the load on the hull alternates from step to step and grows (moored
+    // cylinder of 23 N in waves: 10^2 to 10^5 N in four of six runs, CORAL validation 133). X 13 0 keeps it off
+    if(mpirank==0 && X13<0)
+    X13 = (A10==5 && A534==1 && X10==1 && X15>=0 && X15<=7 && X16==0 && G1==0 && G50==0) ? 1 : 0;
+
     // CFD: D 22 not given in ctrl.txt.  D 22 1 takes the gradient at the walls off and leaves the wall stress to the wall
     // law (B 10); without the law the walls and the solids are free slip.  A laminar flow (T 10 0) without it gets no-slip
     // walls (D 22 2): Stokes flow through an array of cylinders came out 11 times too fast with D 22 1 (diff_forced.h).

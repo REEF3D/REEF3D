@@ -960,6 +960,7 @@ protected:
     void blocks_open(lexer*);           // the open faces of the blocks 1.. (G 54) and their edge zones (B 522), checked
     int GNXV = 0, GNYV = 0;             // extent of the level-0 index space with the blocks
     static const int BGAP = 64;         // level-0 cells between the blocks in the index space
+    void blocks_topology(lexer*);
     void blocks_setup(lexer*, ghostcell*);
     void blocks_plans(ghostcell*);
     int block_near(int, int) const;     // level-0 index: block whose box (+ a margin) holds it, -1

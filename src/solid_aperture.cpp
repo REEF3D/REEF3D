@@ -218,6 +218,214 @@ bool solid_distance(lexer *p, std::vector<double> &sd)
 
     return true;
 }
+
+// does the way (ax,az)-(bx,bz) cross the segment (sx,sz)?  A point of the surface shared by two segments counts once
+bool seg_cross(double ax, double az, double bx, double bz, const double *sx, const double *sz)
+{
+    const double ex = bx-ax, ez = bz-az;
+    const double f0 = ex*(sz[0]-az) - ez*(sx[0]-ax);
+    const double f1 = ex*(sz[1]-az) - ez*(sx[1]-ax);
+    if((f0<0.0)==(f1<0.0))
+    return false;
+
+    const double t = f0/(f0-f1);
+    const double c = (sx[0]+t*(sx[1]-sx[0])-ax)*ex + (sz[0]+t*(sz[1]-sz[0])-az)*ez;
+    return c>0.0 && c<ex*ex+ez*ez;
+}
+
+// does the way a-b cross the triangle?
+bool tri_cross(const double *a, const double *b, const double *tx, const double *ty, const double *tz)
+{
+    auto vol = [](const double *q, const double *u, const double *v, const double *w)
+    {
+        const double x1 = u[0]-q[0], y1 = u[1]-q[1], z1 = u[2]-q[2];
+        const double x2 = v[0]-q[0], y2 = v[1]-q[1], z2 = v[2]-q[2];
+        const double x3 = w[0]-q[0], y3 = w[1]-q[1], z3 = w[2]-q[2];
+        return x1*(y2*z3-z2*y3) - y1*(x2*z3-z2*x3) + z1*(x2*y3-y2*x3);
+    };
+
+    const double A[3] = {tx[0],ty[0],tz[0]}, B[3] = {tx[1],ty[1],tz[1]}, C[3] = {tx[2],ty[2],tz[2]};
+    if((vol(a,A,B,C)<0.0)==(vol(b,A,B,C)<0.0))
+    return false;
+
+    const bool s0 = vol(a,b,A,B)<0.0, s1 = vol(a,b,B,C)<0.0, s2 = vol(a,b,C,A)<0.0;
+    return s0==s1 && s1==s2;
+}
+
+// a face next to an edge of a solid: c 0, 1, 2 the direction, (i,j,k) the cell below it, A the open part
+struct edge_face
+{
+    int c,i,j,k;
+    double A = 1.0;
+};
+
+// The open part of the faces next to an edge of the solids of the grid file.  The corners of a face and a cut in between are
+// not enough there: the surface may run along the face and end within it (the wall at the end of a flip bucket).  Lines
+// across the face (one in 2D, 4 in 3D) with 9 points each: the distance to the surface, the sign from that of the cell
+// next to it (sd) and the crossings on the way to it.  A point on the surface is closed, as elsewhere
+void edge_open(lexer *p, const std::vector<double> &sd, std::vector<edge_face> &F)
+{
+    if(F.empty())
+    return;
+
+    const geo_mesh &G = *p->gridgeo;
+    const int m = increment::marge;
+    const bool d2 = (p->j_dir==0);
+    const int nl = d2 ? 1 : 4, ns = 9, np = nl*ns;
+    const double *N[3] = {p->XN,p->YN,p->ZN}, *X[3] = {p->XP,p->YP,p->ZP}, *D[3] = {p->DXN,p->DYN,p->DZN};
+
+    // the points of the faces, the centre next to them the way starts from, a little off it (not through the edges
+    // of the triangles)
+    std::vector<double> pt(F.size()*np*3), from(F.size()*3), dmin(F.size()*np,std::numeric_limits<double>::max());
+    std::vector<char> odd(F.size()*np,0), solid(F.size(),0);
+    std::vector<int> t2(F.size());
+
+    int lo[3] = {F[0].i,F[0].j,F[0].k}, hi[3] = {F[0].i,F[0].j,F[0].k};
+    double h = 0.0;
+
+    for(size_t q=0; q<F.size(); ++q)
+    {
+        const int c = F[q].c, C[3] = {F[q].i,F[q].j,F[q].k};
+
+        // the lines run along t, side by side along u
+        const int t = c==2 ? 0 : 2, u = 3-c-t;
+        t2[q] = t;
+
+        for(int e=0; e<3; ++e)
+        {
+            lo[e] = std::min(lo[e],C[e]);
+            hi[e] = std::max(hi[e],C[e]);
+            if(e!=1 || !d2)
+            h = std::max(h,std::max(D[e][C[e]+m],D[e][C[e]+(e==c ? 1 : 0)+m]));
+        }
+
+        for(int l=0; l<nl; ++l)
+        for(int s=0; s<ns; ++s)
+        {
+            double *P = &pt[(q*np + l*ns + s)*3];
+            P[c] = N[c][C[c]+1+m];
+            P[t] = N[t][C[t]+m] + double(s)/double(ns-1)*D[t][C[t]+m];
+            P[u] = (u==1 && d2) ? 0.0 : N[u][C[u]+m] + (double(l)+0.5)/double(nl)*D[u][C[u]+m];
+        }
+
+        int S[2];
+        for(int b=0; b<2; ++b)
+        S[b] = (C[0]+(c==0 ? b : 0)-p->imin)*p->jmax*p->kmax + (C[1]+(c==1 ? b : 0)-p->jmin)*p->kmax + C[2]+(c==2 ? b : 0)-p->kmin;
+        const int b = fabs(sd[S[1]])>fabs(sd[S[0]]) ? 1 : 0;
+
+        solid[q] = sd[S[b]]<=0.0;
+        const double off[3] = {1.31e-5,-2.17e-5,1.73e-5};
+        for(int e=0; e<3; ++e)
+        from[3*q+e] = X[e][C[e]+(e==c ? b : 0)+m] + off[e]*D[e][C[e]+m];
+    }
+
+    // the faces of a cell
+    const int ny = hi[1]-lo[1]+1, nz = hi[2]-lo[2]+1;
+    std::vector<int> at(size_t(hi[0]-lo[0]+1)*ny*nz*3,-1);
+    for(size_t q=0; q<F.size(); ++q)
+    at[((size_t(F[q].i-lo[0])*ny + F[q].j-lo[1])*nz + F[q].k-lo[2])*3 + F[q].c] = int(q);
+
+    for(const geo_object &ob : G.obj)
+    if(ob.role==geo_mesh::role_solid && ob.te>ob.ts)
+    for(int n=ob.ts; n<ob.te; ++n)
+    {
+        const double *tx = G.tri_x[n], *ty = G.tri_y[n], *tz = G.tri_z[n];
+
+        // the cut with the plane of the grid (2D)
+        double sx[2] = {0.0,0.0}, sz[2] = {0.0,0.0};
+        if(d2)
+        {
+            const double y = p->YP[0+m];
+            int nc = 0;
+            for(int e=0; e<3 && nc<2; ++e)
+            {
+                const int a = e, b = (e+1)%3;
+                const double fa = ty[a]-y, fb = ty[b]-y;
+                if((fa<0.0)!=(fb<0.0))
+                {
+                    const double t = fa/(fa-fb);
+                    sx[nc] = tx[a]+t*(tx[b]-tx[a]); sz[nc] = tz[a]+t*(tz[b]-tz[a]); ++nc;
+                }
+            }
+            if(nc<2)
+            continue;
+        }
+
+        int is,ie,js = 0,je = 1,ks,ke;
+        cell_range(p->XP,lo[0],hi[0]+1,MIN3(tx[0],tx[1],tx[2])-3.0*h,MAX3(tx[0],tx[1],tx[2])+3.0*h,is,ie);
+        cell_range(p->ZP,lo[2],hi[2]+1,MIN3(tz[0],tz[1],tz[2])-3.0*h,MAX3(tz[0],tz[1],tz[2])+3.0*h,ks,ke);
+        if(!d2)
+        cell_range(p->YP,lo[1],hi[1]+1,MIN3(ty[0],ty[1],ty[2])-3.0*h,MAX3(ty[0],ty[1],ty[2])+3.0*h,js,je);
+
+        for(int i=is; i<ie; ++i)
+        for(int j=js; j<je; ++j)
+        for(int k=ks; k<ke; ++k)
+        for(int c=0; c<3; ++c)
+        {
+            const int q = at[((size_t(i-lo[0])*ny + j-lo[1])*nz + k-lo[2])*3 + c];
+            if(q<0)
+            continue;
+
+            const double *C = &from[3*size_t(q)];
+
+            for(int s=0; s<np; ++s)
+            {
+                const size_t g = size_t(q)*np + s;
+                const double *P = &pt[3*g];
+
+                dmin[g] = std::min(dmin[g], d2 ? seg_dist2(P[0],P[2],sx[0],sz[0],sx[1],sz[1])
+                                               : geo_raycast::dist2_tri(P[0],P[1],P[2],tx[0],ty[0],tz[0],tx[1],ty[1],tz[1],tx[2],ty[2],tz[2]));
+
+                if(d2 ? seg_cross(C[0],C[2],P[0],P[2],sx,sz) : tri_cross(C,P,tx,ty,tz))
+                odd[g] = !odd[g];
+            }
+        }
+    }
+
+    const double tol = 1.0e-6*h;
+
+    for(size_t q=0; q<F.size(); ++q)
+    {
+        const int C[3] = {F[q].i,F[q].j,F[q].k};
+        const double L = D[t2[q]][C[t2[q]]+m]/double(ns-1);
+        double open = 0.0;
+
+        for(int l=0; l<nl; ++l)
+        {
+            double d[ns];
+            for(int s=0; s<ns; ++s)
+            {
+                const size_t g = q*np + l*ns + s;
+                d[s] = std::min(sqrt(dmin[g]),3.0*h);
+                d[s] = d[s]<tol ? 0.0 : (((solid[q]!=0)!=(odd[g]!=0)) ? -d[s] : d[s]);
+            }
+
+            for(int s=0; s<ns-1; ++s)
+            {
+                if(d[s]>0.0 && d[s+1]>0.0)
+                open += L;
+                else
+                if(d[s]>0.0 || d[s+1]>0.0)
+                {
+                    const bool up = d[s+1]>0.0;
+                    const double in = up ? d[s] : d[s+1], out = up ? d[s+1] : d[s];
+                    const int far = up ? s+2 : s-1;
+
+                    // from a point on the surface: the surface goes on along the line to the point at the distance out, where the
+                    // distance of the next one is larger by the whole way; else it leaves the line at the point
+                    if(in==0.0)
+                    open += (out<L-tol && far>=0 && far<ns && fabs(d[far]-out-L)<0.01*L) ? out : L;
+                    else
+                    open += L*out/(out-in);
+                }
+            }
+        }
+
+        F[q].A = open/(double(ns-1)*L*double(nl));
+        if(F[q].A>1.0-1.0e-9)
+        F[q].A = 1.0;
+    }
+}
 }
 
 void solid_aperture_update(lexer *p, fdm *a, ghostcell *pgc)
@@ -458,6 +666,78 @@ void solid_aperture_update(lexer *p, fdm *a, ghostcell *pgc)
         A = 0.0;
 
         a->apz(i,j,k) = clip(A);
+    }
+
+    // The faces next to an edge of a solid, where the interpolation to the corners fails: from the geometry of the grid file
+    // (edge_open).  The corner lowered by hand (solid_kink_low) was right for the level set along the grid lines; with the exact
+    // distance of the cells the opening under a gate, its lip on a grid node, was closed to 69 % in its last
+    // face: the water was squeezed through it, and the jet lost 3 % of its momentum
+    if(exact)
+    {
+        std::vector<char> kink(ncell,0);
+        auto id = [&](int ii, int jj, int kk) { return (ii-p->imin)*p->jmax*p->kmax + ((jd ? jj : 0)-p->jmin)*p->kmax + kk-p->kmin; };
+
+        // the corners within the domain, with solids nearer than the bed around them
+        const int di0 = std::max(i0,-p->origin_i), di1 = std::min(i1,p->gknox-1-p->origin_i);
+        const int dj0 = jd ? std::max(j0,-p->origin_j) : 0, dj1 = jd ? std::min(j1,p->gknoy-1-p->origin_j) : 1;
+        const int dk0 = std::max(k0,-p->origin_k), dk1 = std::min(k1,p->gknoz-1-p->origin_k);
+
+        for(int ii=di0; ii<di1; ++ii)
+        for(int jj=dj0; jj<dj1; ++jj)
+        for(int kk=dk0; kk<dk1; ++kk)
+        {
+            double f[8];
+            bool soil = false;
+            for(int s=0; s<(jd ? 8 : 4); ++s)
+            {
+                const int i2 = ii+(s&1), j2 = jj+((s>>2)&1), k2 = kk+((s>>1)&1);
+                f[s] = phi(i2,j2,k2);
+                soil = soil || (bed && a->topo(i2,jd ? j2 : 0,k2)<sd[id(i2,j2,k2)]);
+            }
+            if(soil)
+            continue;
+
+            double mlo = 1.0e20, mhi = -1.0e20, w = std::min(dxn(ii),dzn(kk));
+            for(int s=0; s<(jd ? 4 : 2); ++s)
+            {
+                const double v = 0.5*(f[s]+f[(jd ? 7 : 3)-s]);
+                mlo = std::min(mlo,v);
+                mhi = std::max(mhi,v);
+            }
+            if(jd)
+            w = std::min(w,dyn(jj));
+
+            if(mhi-mlo > solid_kink*w)
+            kink[id(ii,jj,kk)] = 1;
+        }
+
+        // the faces with such a corner and all of them within the domain
+        std::vector<edge_face> ef;
+        for(int c=0; c<3; ++c)
+        if(c!=1 || jd)
+        for(int ii=di0+(c==0 ? 0 : 1); ii<di1; ++ii)
+        for(int jj=(jd ? dj0+(c==1 ? 0 : 1) : 0); jj<dj1; ++jj)
+        for(int kk=dk0+(c==2 ? 0 : 1); kk<dk1; ++kk)
+        {
+            const int bi = c==0 ? 0 : 1, bj = (c==1 || !jd) ? 0 : 1, bk = c==2 ? 0 : 1;
+            bool any = false;
+            for(int x=0; x<=bi; ++x)
+            for(int y=0; y<=bj; ++y)
+            for(int z=0; z<=bk; ++z)
+            any = any || kink[id(ii-x,jj-y,kk-z)]!=0;
+
+            if(!any || thin(ii,jj,kk,c==0,c==1,c==2))
+            continue;
+
+            edge_face q;
+            q.c = c; q.i = ii; q.j = jj; q.k = kk;
+            ef.push_back(q);
+        }
+
+        edge_open(p,sd,ef);
+
+        for(const edge_face &q : ef)
+        (q.c==0 ? static_cast<field&>(a->apx) : (q.c==1 ? static_cast<field&>(a->apy) : static_cast<field&>(a->apz)))(q.i,q.j,q.k) = clip(q.A);
     }
 
     // the faces at the partition edges: both ranks the value of the rank of the lower cell

@@ -125,6 +125,7 @@ void nhflow_momentum_SI::nh_ini(lexer *p)
 
     nhreg = (p->A630>0);
 
+    nh_NC = (size_t)p->imax*p->jmax*(p->kmax+2);
     nWLh.assign((size_t)p->imax*p->jmax,0.0);
     nWLo.assign((size_t)p->imax*p->jmax,-1.0);
     nAct.assign((size_t)p->imax*p->jmax,0);
@@ -140,6 +141,37 @@ void nhflow_momentum_SI::nh_ini(lexer *p)
     nCL2.assign((size_t)p->imax*p->jmax,0.0);
     nCT.assign((size_t)4*p->imax*p->jmax,0.0);
     }
+}
+
+double* nhflow_momentum_SI::wd_ckpt()
+{
+    return psi!=nullptr ? psi->wd_state() : nullptr;
+}
+
+// after a restart: the face discharges are there; without the levels of the pressure (a checkpoint of an earlier version, or
+// written before the first step) the initial guess has no step before
+void nhflow_momentum_SI::ckpt_restored()
+{
+    qini = true;
+
+    if(psi!=nullptr)
+    psi->wd_back = true;
+
+    if(!nh)
+    return;
+
+    bool have = false;
+    for(double v : nEtaP)
+    if(v<1.0e29 && v!=0.0)
+    have = true;
+
+    if(!have)
+    {
+    nEtaP.clear();
+    nPhiP.clear();
+    }
+
+    ho_phi = have;
 }
 
 void nhflow_momentum_SI::nh_free()
@@ -1223,6 +1255,10 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     SLICELOOP4
     nPw[IJ] = psi->wd_pattern(i,j)>0.5 ? 1.0 : 0.0;
 
+    // phi of the step before for the initial guess (nh_solve_mg): the residuals below load their own state into PHI
+    if(p->j_dir==1 || p->mpi_size>1)
+    nPhiG.assign(PHI,PHI+lN);
+
     nh_wdpass = false;
     nh_warm = false;
     bool restarted = !est;
@@ -1755,10 +1791,13 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     if(warm)
     continue;
 
-    // initial guess: eta^n and phi of the step before, both extrapolated in time (r = dt/dt_old)
+    // initial guess: eta^n and phi of the step before, both extrapolated in time (r = dt/dt_old). Before, PHI was read
+    // here, which the residual F(0) had set to zero: every solve started from phi = 0 (standing wave 4.0 iterations per
+    // step, 2.8 with phi; waves on a beach 200 x 64 x 8 4.3 / 3.4, the same error). A further solve of the step (the
+    // non-orthogonal terms, nhco_it): phi of the solve before as it is
     x[q] = eta0(i,j);
         for(k=0;k<K;++k)
-        x[q+1+k] = nAct[IJ] ? PHI[PIJK] : 0.0;
+        x[q+1+k] = nAct[IJ] ? nPhiG[PIJK] : 0.0;
 
         if(guess && hist)
         {
@@ -1766,7 +1805,7 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
         x[q] += r*(eta0(i,j) - nEtaP[IJ]);
             for(k=0;k<K;++k)
             if(nAct[IJ])
-            x[q+1+k] += r*(PHI[PIJK] - nPhiP[IJK]);
+            x[q+1+k] += nhco_it>0 ? 0.0 : r*(nPhiG[PIJK] - nPhiP[IJK]);
         }
     }
 
@@ -1780,8 +1819,9 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     SLICELOOP4
     {
     nEtaP[IJ] = eta0(i,j);
+        if(nhco_it==0)
         for(k=0;k<K;++k)
-        nPhiP[IJK] = PHI[PIJK];
+        nPhiP[IJK] = nPhiG[PIJK];
     }
     }
 
@@ -1797,8 +1837,8 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     // reb, itreb: the preconditioner rebuilt inside the solve (stall, below) and the iterations before that
     struct fg_result { int it=0, cyc=0, reb=0, itreb=0; double r0max=0.0, rmax=0.0, tolmax=0.0; };
 
-    // tabs > 0: at most this stopping residual (a further pass of the wet pattern: that of the first pass, or A 506 of its
-    // own starting residual where that is smaller)
+    // tabs > 0: at most this stopping residual (the first pass: A 506 of the residual of the guess with phi = 0; a further pass
+    // of the wet pattern: that of the first pass), or A 506 of its own starting residual where that is smaller
     auto fgmres = [&](nhflow_si_nhmg &MM, const std::vector<double> &bb, std::vector<double> &xx,
                       std::vector<std::vector<double>> &V, std::vector<std::vector<double>> &Z, std::vector<double> &wv,
                       double tabs=0.0) -> fg_result
@@ -2015,7 +2055,30 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     if(nsplit==0)
     {
     M.finalize(refresh);
-    R = fgmres(M,b,x,fgV,fgZ,nmv,warm ? nh_tolabs : 0.0);
+
+    // the stop relative to the residual of the start with phi, or with phi = 0 where that is smaller (a pressure that
+    // changes much from step to step: a dam break, a wave front at dry land): never looser than with phi = 0
+    double tstop = nh_tolabs;
+
+    if(!warm)
+    {
+    std::vector<double> &x0 = nmv;
+    x0.assign(x.begin(),x.end());
+
+    for(size_t q=0; q<nm; ++q)
+    if(q%B!=0)
+    x0[q] = 0.0;
+
+    M.matvec(x0.data(),w.data());
+    tstop = 0.0;
+
+    for(size_t q=0; q<nm; ++q)
+    tstop = MAX(tstop,fabs(b[q]-w[q]));
+
+    tstop = p->A506*pgc->globalmax(tstop);
+    }
+
+    R = fgmres(M,b,x,fgV,fgZ,nmv,tstop);
 
         if(!warm)
         nh_tolabs = R.tolmax;

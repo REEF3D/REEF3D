@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"sediment_exner.h"
 #include"sediment_curv.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include"bedconc_VR.h"
@@ -70,26 +71,33 @@ void sediment_exner::filter(lexer *p,ghostcell *pgc, sediment_fdm *s, slice &f, 
 
     const double beta = 0.25*(1.0-MAX(0.0,MIN(1.0,p->S102)));
     const int ydir = (p->j_dir==1 && p->gknoy>1)?1:0;
-    double Ai;
 
     // mask
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     m(i,j)=0.0;
+    });
 
-    SEDSLICELOOP
-    if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe && sediment_xfilter::free_bed(p,s,i,j))
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SEDROWS
+    if(sed_x(p,i,j)>p->S77_xs && sed_x(p,i,j)<p->S77_xe && sediment_xfilter::free_bed(p,s,i,j))
     m(i,j)=1.0;
+    });
 
     pgc->gcsl_start4(p,m,1);
 
     // face weights
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     {
     wxm(i,j)=wxp(i,j)=wym(i,j)=wyp(i,j)=0.0;
 
         if(m(i,j)>0.5)
         {
-        Ai = p->DXN[IP]*p->DYN[JP];
+        const double Ai = p->DXN[IP]*p->DYN[JP];
 
         if(i+p->origin_i>0 && m(i-1,j)>0.5 && p->flagslice4[Im1J]>0 && p->DFBED[Im1J]>0)
         wxm(i,j) = beta*MIN(Ai,p->DXN[IM1]*p->DYN[JP])/Ai;
@@ -107,64 +115,86 @@ void sediment_exner::filter(lexer *p,ghostcell *pgc, sediment_fdm *s, slice &f, 
             }
         }
     }
+    });
 
     // out = Sy(Sx(in)); in must have valid ghost values, out is set in the sediment cells
     // (identity elsewhere)
     auto smooth = [&](slice4 &in, slice4 &out)
     {
-        SLICEBASELOOP
+        sed_rows(p,[&](int i0, int i1)
+        {
+        BASEROWS
         {
         tmp(i,j) = in(i,j);
 
         if(m(i,j)>0.5)
         tmp(i,j) = in(i,j) + wxm(i,j)*(in(i-1,j)-in(i,j)) + wxp(i,j)*(in(i+1,j)-in(i,j));
         }
+        });
 
         if(ydir==1)
         {
         pgc->gcsl_start4(p,tmp,1);
 
-            SLICEBASELOOP
+            sed_rows(p,[&](int i0, int i1)
+            {
+            BASEROWS
             {
             out(i,j) = tmp(i,j);
 
             if(m(i,j)>0.5)
             out(i,j) = tmp(i,j) + wym(i,j)*(tmp(i,j-1)-tmp(i,j)) + wyp(i,j)*(tmp(i,j+1)-tmp(i,j));
             }
+            });
         }
 
         if(ydir==0)
-        SLICEBASELOOP
+        sed_rows(p,[&](int i0, int i1)
+        {
+        BASEROWS
         out(i,j) = tmp(i,j);
+        });
     };
 
 	for(int qn=0;qn<outer_iter;++qn)
 	{
-		SLICEBASELOOP
+        sed_rows(p,[&](int i0, int i1)
+        {
+		BASEROWS
 		h(i,j) = f(i,j);
+        });
 
 		pgc->gcsl_start4(p,h,1);
 
         // predictor
         smooth(h,sdh);
 
-		SLICEBASELOOP
+        sed_rows(p,[&](int i0, int i1)
+        {
+		BASEROWS
         if(m(i,j)>0.5)
 		f(i,j) = sdh(i,j);
+        });
 
         // corrector
 		for(int qqn=0;qqn<inner_iter;++qqn)
 		{
-            SLICEBASELOOP
+            sed_rows(p,[&](int i0, int i1)
+            {
+            BASEROWS
             dh(i,j) = h(i,j) - f(i,j);
+            });
 
             pgc->gcsl_start4(p,dh,1);
 
             smooth(dh,sdh);
 
-            SLICEBASELOOP
+            sed_rows(p,[&](int i0, int i1)
+            {
+            BASEROWS
             if(m(i,j)>0.5)
             f(i,j) += sdh(i,j);
+            });
 		}
     }
 }

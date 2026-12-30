@@ -1624,6 +1624,23 @@ CFK_INL sfr cfk_kstrain(CFK_TP P, const device sfr *F, int i, int j, int k, int 
     return P.two*s11*s11 + P.two*s22*s22 + P.two*s33*s33 + s12*s12 + s13*s13 + s23*s23;
 }
 
+// Omega^2 = 2 Omegaij Omegaij (strain::Qij2)
+CFK_INL sfr cfk_krot(CFK_TP P, const device sfr *F, int i, int j, int k, int q, int b, int c)
+{
+    const device sfr *u = F + P.aU + q;
+    const device sfr *v = F + P.aV + q;
+    const device sfr *w = F + P.aW + q;
+    const sfr hx = F[P.aP0 + i+P.mg] + F[P.aP0 + i-1+P.mg];
+    const sfr hy = F[P.aP1 + j+P.mg] + F[P.aP1 + j-1+P.mg];
+    const sfr hz = F[P.aP2 + k+P.mg] + F[P.aP2 + k-1+P.mg];
+
+    const sfr r12 = cfk_kcross(P,u,P.si,P.sj,hy,b%4) - cfk_kcross(P,v,P.sj,P.si,hx,(b/4)%4);
+    const sfr r13 = cfk_kcross(P,u,P.si,1,hz,(b/16)%4) - cfk_kcross(P,w,1,P.si,hx,(b/64)%4);
+    const sfr r23 = cfk_kcross(P,v,P.sj,1,hz,c%4) - cfk_kcross(P,w,1,P.sj,hy,(c/4)%4);
+
+    return r12*r12 + r13*r13 + r23*r23;
+}
+
 CFK_INL void cfk_krow(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int k = g%P.knoz;
@@ -1858,6 +1875,18 @@ CFK_INL void cfk_kedv(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     e = cfk_max(e,P.q1*F[P.aVI + q]);
 
     F[P.aED + q] = e;
+
+    // T 41 1: the bound for waves (strain::stab_ratio), q2 = cmu alpha/(lambda2 beta)
+    if(P.q2>0)
+    {
+    const int bb = B[P.bM + 2*nf + q];
+    const int bc = B[P.bM + 3*nf + q];
+    const sfr s2 = cfk_kstrain(P,F,i,j,k,q,bb,bc);
+
+    if(s2>P.tiny)
+    e = cfk_max(cfk_min(e,cfk_max(kk/(om>P.tiny ? om : 1/P.tiny),0)*(P.q2*cfk_krot(P,F,i,j,k,q,bb,bc)/s2)),P.q1*F[P.aVI + q]);
+    }
+
     F[P.aYO + q] = e*F[P.aPG + (i-P.imin)*P.jmax + j-P.jmin];
 }
 

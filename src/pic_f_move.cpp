@@ -289,8 +289,12 @@ double pic_f::ipol_water(lexer *p, field &f, int c, double xp, double yp, double
 }
 
 // the distance to the nearest solid surface (a->solid, a->topo) and its normal out of the solid;
-// false without a solid within a cell
-bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, double &f, double *n)
+// false without a solid within a cell.
+// edges: the normal of the wall up to its edge. The difference across half a cell to both sides rounds the edge of a
+// solid: half a cell in front of the lip of a gate the normal was turned by 22 degrees. Where the differences to the two sides
+// are not the same (by more than 0.15), the smaller one, that of the side on which the wall goes on (0 if they
+// have different signs)
+bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, double &f, double *n, bool edges)
 {
     auto level = [&](double x, double y, double z)
     {
@@ -314,6 +318,18 @@ bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, do
     n[0] = (level(xp+d,yp,zp) - level(xp-d,yp,zp))/(2.0*d);
     n[1] = p->j_dir==1 ? (level(xp,yp+d,zp) - level(xp,yp-d,zp))/(2.0*d) : 0.0;
     n[2] = (level(xp,yp,zp+d) - level(xp,yp,zp-d))/(2.0*d);
+
+    if(edges)
+    for(int c=0; c<3; ++c)
+    if(c!=1 || p->j_dir==1)
+    {
+        const double dx = c==0 ? d : 0.0, dy = c==1 ? d : 0.0, dz = c==2 ? d : 0.0;
+        const double hi = (level(xp+dx,yp+dy,zp+dz) - f)/d, lo = (f - level(xp-dx,yp-dy,zp-dz))/d;
+
+        if(std::fabs(hi-lo)>0.15)
+        n[c] = hi*lo<=0.0 ? 0.0 : (std::fabs(hi)<std::fabs(lo) ? hi : lo);
+    }
+
     const double g = std::sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]);
 
     if(g<1.0e-12)
@@ -514,6 +530,28 @@ void pic_f::slide(lexer *p, fdm *a, pic_data &q, double x0, double y0, double z0
         }
     }
 
+    // a drop that flies on its own (pic_f::ballistic) keeps no velocity in the directions whose step is undone. The
+    // others take theirs from the grid; that of a drop caught between the members of a jacket grew with gravity
+    // from step to step (25 m/s), and the time step went down with it (pic_f::drop_stop: only that into the wall)
+    auto undone = [&](int m)
+    {
+        if(!flipmode)
+        return;
+
+        pic_data s = q;
+        s.x=x0; s.y=y0; s.z=z0;
+
+        if(!ballistic(p,a,s))
+        return;
+
+        if(m&1)
+        q.u = 0.0;
+        if(m&2)
+        q.v = 0.0;
+        if(m&4)
+        q.w = 0.0;
+    };
+
     // which components are undone: bit 0 x, bit 1 y, bit 2 z
     const int tries[6] = {4, 1, 2, 5, 6, 3};
 
@@ -528,11 +566,13 @@ void pic_f::slide(lexer *p, fdm *a, pic_data &q, double x0, double y0, double z0
         if(!blocked(p,a,xc,yc,zc))
         {
             q.x=xc; q.y=yc; q.z=zc;
+            undone(m);
             return;
         }
     }
 
     q.x=x0; q.y=y0; q.z=z0;
+    undone(7);
 }
 
 // a particle inside a floating body (its level set fb < 0, the body moved onto it) goes out along

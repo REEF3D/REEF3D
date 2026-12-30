@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"fdm.h"
@@ -40,6 +40,7 @@ fdm::fdm(lexer *p, unsigned lean) :
             topo(p),solid(p),
             test(p,!(lean&FDM_LEAN_TEST)),
             fb(p),fbh1(p),fbh2(p),fbh3(p),fbh4(p),fbh5(p),fbw1(p),fbw2(p),fbw3(p),
+            fbf1(p,p->X10>0 && p->G7>0 && p->X198==0),fbf2(p,p->X10>0 && p->G7>0 && p->X198==0),fbf3(p,p->X10>0 && p->G7>0 && p->X198==0),
             apx(p,p->D1==2),apy(p,p->D1==2),apz(p,p->D1==2),ap_done(false),ap_sum(0),
             porosity(p),porpart(p,!(lean&FDM_LEAN_POR)),porA(p,!(lean&FDM_LEAN_POR)),porB(p,!(lean&FDM_LEAN_POR)),
             walld(p,!(lean&FDM_LEAN_WALLD)),

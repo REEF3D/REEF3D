@@ -229,17 +229,43 @@ void pic_f_amr::refinement(lexer*, fdm*, ghostcell*, cfd_amr *pc)
     sync_grids();
     still_level();
     rehome(true);
+
+    // the seeding on level 0 does not see a solid thinner than its cells (the legs of a jacket): its particles there
+    // lie inside the solid of the finer grid. They cannot move, take part in the free surface and in the velocities
+    // next to the solid, and in a wave trough they counted as drops: left out
+    long long nin = 0;
+    each([&nin](pic_f &f, lexer *p, fdm *a, int g)
+    {
+        if(g<0 || !f.insolid)
+        return;
+
+        const size_t n = f.P.size();
+        double d, nn[3];
+
+        f.P.erase(std::remove_if(f.P.begin(),f.P.end(),[&](const pic_data &q)
+        {
+            return f.solid_distance(p,a,q.x,q.y,q.z,d,nn) && d<-0.1*p->DXM;
+        }),f.P.end());
+
+        nin += (long long)(n-f.P.size());
+    });
+
     ghosts(false);
     phi(false);
     water();
 
-    long long n[2] = {(long long)g0->P.size(), 0};
+    long long n[3] = {(long long)g0->P.size(), 0, nin};
     for(auto &q : gp)
     n[1] += (long long)q.second->P.size();
-    MPI_Allreduce(MPI_IN_PLACE,n,2,MPI_LONG_LONG,MPI_SUM,pgc0->mpi_comm);
+    MPI_Allreduce(MPI_IN_PLACE,n,3,MPI_LONG_LONG,MPI_SUM,pgc0->mpi_comm);
 
     if(p0->mpirank==0)
+    {
     std::cout<<"PIC with mesh refinement: "<<n[0]<<" particles on level 0, "<<n[1]<<" on the patches"<<std::endl;
+
+        if(n[2]>0)
+        std::cout<<"PIC with mesh refinement: "<<n[2]<<" particles inside the solids of the finer grids left out"<<std::endl;
+    }
 }
 
 void pic_f_amr::drop(r3patch *c)
@@ -494,7 +520,15 @@ void pic_f_amr::start(lexer *p, fdm *a, ghostcell *pgc)
 
     // the waves in a closed flume (B 98 2): its water stays the same
     if(g0->relaxzones)
-    g0->water_balance(p,a,pgc);
+    {
+        double behind = 0.0;
+
+        if(g0->crest_x<1.0e29)
+        for(int g=0; g<pamr->npat; ++g)
+        behind += F(g).water_behind(g0->crest_x);
+
+        g0->water_balance(p,a,pgc,behind);
+    }
 
     log();
 

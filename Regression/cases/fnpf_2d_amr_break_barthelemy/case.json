@@ -5,7 +5,7 @@
   "G 1 1",
   "G 10 11.0 17.0 -1.0 1.0"
  ],
- "description": "fnpf_2d_break_barthelemy (Ting & Kirby, A 350 4 crest tracking, A 352 0, static coastline A 343 1) with a box at dx/2 over the breaking zone (11-17 m), RK3: the crests tracked on level 0 (covered columns from the patch), the patch takes the viscosity of its parent.",
+ "description": "fnpf_2d_break_barthelemy (Ting & Kirby, A 350 4 crest tracking, A 352 0, static coastline A 343 1) with a box at dx/2 over the breaking zone (11-17 m), RK3: one crest tracking over level 0 and the patch, the crests on the finest grid, every grid painted in its own cells.",
  "tags": [
   "2d",
   "fnpf",
@@ -14,7 +14,7 @@
   "coastline"
  ],
  "covers": [
-  "fnpf_amr::patch_breaking with A 350 4 (prolonged viscosity, breaking flags)",
+  "fnpf_amr::crest_patches, patch_breaking with A 350 4 (breaking_crest3d over a list of grids)",
   "level_damping with the viscosity of the tracker"
  ]
 }

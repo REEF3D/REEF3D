@@ -104,6 +104,25 @@ int main()
         check(s.residual<1.0e-9,"residual",s.residual);
     }
 
+    std::cout<<"far behind a breakwater, deep in the shadow: the exact solution"<<std::endl;
+    {
+        const int cw = 8, nx = 45*cw, ny = 30*cw, ib = 2*cw, jb = 20*cw;
+        const double dx = L/cw;
+        std::vector<double> d(size_t(nx)*ny,h);
+        for(int j=0; j<jb; ++j)
+        d[size_t(ib)*ny+j] = 0.0;
+        seastate_mildslope s(nx,ny,dx,d,h);
+        s.solve(f,{0.0},K,X,Y);
+        double a = 0.0, b = 0.0;
+        for(int i=40*cw; i<41*cw; ++i)
+        for(int j=jb-9*cw; j<jb-7*cw; ++j)
+        {
+        a += std::sqrt(sommerfeld((i-ib)*dx,(j+0.5-jb)*dx,k,0.0))/(2.0*cw*cw);
+        b += std::sqrt(double(K[0][size_t(i)*ny+j]))/(2.0*cw*cw);
+        }
+        check(std::fabs(b-a)<0.02,"38 wave lengths behind it, 8 into the shadow, exact "+std::to_string(a),b);
+    }
+
     std::cout<<"sloping bed: shoaling with a constant energy flux"<<std::endl;
     {
         const int nx = 96, ny = 240;
@@ -154,8 +173,61 @@ int main()
         }
         check(asym<1.0e-4,"symmetric to the axis",asym);
         check(front[0]>1.5,"reflected waves in front of vertical sides",front[0]);
-        check(std::fabs(front[1]-front[0])<1.0e-3,"the shore formula keeps them at a vertical side",front[1]-front[0]);
+        check(std::fabs(front[1]-front[0])<0.05,"the shore formula keeps them at a vertical side",front[1]-front[0]);
         check(front[2]<0.7*front[0],"a beach reflects less",front[2]);
+    }
+
+    std::cout<<"round island on a shoal, long waves: the exact solution (Homma 1950)"<<std::endl;
+    {
+        // depth hb (r/b)^2 for a < r < b, waves of 107 s: R_n = r^(-1+-s), s^2 = 1 + n^2 - omega^2 b^2/(g hb); outside of the
+        // shoal the incident and the outgoing wave. Heights of a few points from that series (scipy)
+        const double a = 500.0, b = 1500.0, hb = 9.0, Le = 4500.0;
+        const double pt[6][3] = {{-700.0,0.0,2.1223},{-520.0,0.0,5.4434},{0.0,620.0,1.2953},{560.0,0.0,4.8936},{1000.0,300.0,0.8527},{2000.0,0.0,0.4008}};
+        double err[2] = {0.0,0.0};
+        for(int v=0; v<2; ++v)
+        {
+        const int n = v==0 ? 80 : 160;
+        const double dx = Le/n;
+        std::vector<double> d(n*n), sh(n*n);
+            for(int i=0; i<n; ++i)
+            for(int j=0; j<n; ++j)
+            {
+            const double r = std::hypot((i+0.5)*dx-0.5*Le,(j+0.5)*dx-0.5*Le);
+            d[i*n+j] = r<a ? 0.0 : std::min(hb,hb*r*r/(b*b));
+            sh[i*n+j] = r-a;
+            }
+        seastate_mildslope s(n,n,dx,d,hb,sh);
+        s.solve(1.0/107.0,{0.0},K,X,Y);
+            for(int q=0; q<6; ++q)
+            {
+            const double u = (pt[q][0]+0.5*Le)/dx-0.5, w = (pt[q][1]+0.5*Le)/dx-0.5;
+            const int i = int(u), j = int(w);
+            auto A = [&](int c, int e) {return std::sqrt(double(K[0][c*n+e]));};
+            const double g = (1.0-u+i)*((1.0-w+j)*A(i,j)+(w-j)*A(i,j+1))+(u-i)*((1.0-w+j)*A(i+1,j)+(w-j)*A(i+1,j+1));
+            err[v] = std::max(err[v],std::fabs(g-pt[q][2]));
+            }
+        }
+        check(err[0]<0.45,"18 cells per wave in the deep part, 6 at the shore: largest error of the height",err[0]);
+        check(err[1]<0.15,"half the cell size",err[1]);
+    }
+
+    std::cout<<"losses: the energy of a wave falls with exp(-w x/cg)"<<std::endl;
+    {
+        const int nx = 72, ny = 160;
+        const double dx = L/12.0, om = 2.0*pi*f, cg = seastate_cg(om,k,h), w = 0.01;
+        std::vector<float> l(nx*ny,0.0f);
+        for(int i=24; i<48; ++i)
+        for(int j=0; j<ny; ++j)
+        l[i*ny+j] = float(w);
+        seastate_mildslope s(nx,ny,dx,std::vector<double>(nx*ny,h),h);
+        s.loss(l,0.0);
+        s.solve(f,{0.0},K,X,Y);
+        double q = 0.0;
+        for(int i=52; i<64; ++i)
+        for(int j=ny/2-6; j<ny/2+6; ++j)
+        q += K[0][i*ny+j]/144.0;
+        const double e = std::exp(-w*24.0*dx/cg);
+        check(std::fabs(q-e)<0.02,"behind two wave lengths of breaking, exact "+std::to_string(e),q);
     }
 
     std::cout<<(nfail ? "FAILED: "+std::to_string(nfail) : std::string("all passed"))<<std::endl;

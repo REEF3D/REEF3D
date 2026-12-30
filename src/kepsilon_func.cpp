@@ -100,6 +100,15 @@ void  kepsilon_func::eddyvisc(fdm* a, lexer* p, ghostcell* pgc, vrans* pvrans)
 	a->eddyv(i,j,k) = MIN(a->eddyv(i,j,k), p->T23*dxm*p->cmu*pow((kin(i,j,k)>(1.0e-20)?(kin(i,j,k)):(1.0e20)),0.5));
     }
     
+    // stabilization of Larsen & Fuhrman for waves (strain::stab_ratio, as komega_func)
+    if(p->T41>0)
+    LOOP
+    if(!AIRSKIP)
+    a->eddyv(i,j,k) = MAX(MIN(a->eddyv(i,j,k), p->cmu*MAX(kin(i,j,k)*kin(i,j,k)
+                                               /((eps(i,j,k))>(1.0e-20)?(eps(i,j,k)):(1.0e20)),0.0)
+                                               *stab_ratio(p,a,ke_c_1e/ke_c_2e)),
+                          0.0001*a->visc(i,j,k));
+
     // active wave generation / absorption: no eddy viscosity in the air next to the boundary (as komega_func)
     if(p->B98==3||p->B98==4||p->B99==3||p->B99==4||p->B99==5)
     {
@@ -207,6 +216,11 @@ void  kepsilon_func::epssource(lexer *p, fdm* a, vrans* pvrans)
     const double kpos  = MAX(kin(i,j,k),0.0);
     const double pk_ev = pk(p,a,a->eddyv);
 
+    // T 41 1: S^2 itself, the eddy viscosity can be close to 0
+    if(p->T41>0)
+	a->rhsvec.V[count] += ke_c_1e * p->cmu*kpos * Sij2(p,a);
+
+    else
     if(a->eddyv(i,j,k)>1.0e-20)
 	a->rhsvec.V[count] += ke_c_1e * p->cmu*kpos * pk_ev/a->eddyv(i,j,k);
 

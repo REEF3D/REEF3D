@@ -256,7 +256,10 @@ bool mooring_system::equilibrium_lines(const model &m, double t)
 
 // the points where the catenaries of their lines (and their own weight, buoyancy and seabed contact) are in
 // balance (Newton with backtracking on the point positions, finite-difference Jacobian), the nodes of all
-// lines then on the catenaries between their ends: the start of the Newton iteration of the whole system
+// lines then on the catenaries between their ends: the start of the Newton iteration of the whole system. Runs of
+// three and more short sections (buoyancy modules with bare cable between them) count as one section of their mean
+// weight here, and their junctions follow on its catenary: the shortest section limits the step below, with every
+// module on its own the points would stop far from the balance
 bool mooring_system::point_statics(const model &m)
 {
     const int np = (int)points_.size();
@@ -264,6 +267,76 @@ bool mooring_system::point_statics(const model &m)
     std::vector<Vec3> P(np);
     for(int j=0; j<np; ++j)
         P[j] = r_[points_[j].idx];
+    // lines and points of the balance: the sections, a run of short ones joined; own[j]: point j is on one of them
+    struct run_t {line_t L; std::vector<int> k;};
+    std::vector<run_t> runs;
+    std::vector<char> own(np, 0), in_run(lines_.size(), 0);
+    auto junction = [&](int j)                     // the point that only joins the end b of one line to the end a of the next
+    {
+        const point_t &Q = points_[j];
+        return Q.ends.size()==2 && Q.p.mass==0.0 && Q.p.volume==0.0 && !(Q.p.radius > 0.0) && Q.ends[0].second != Q.ends[1].second
+               && Q.ends[0].first != Q.ends[1].first;
+    };
+    auto next = [&](int k, int e) -> int           // the line behind end e of line k, or -1
+    {
+        const int j = lines_[k].pt[e];
+        if(j < 0 || !junction(j)) return -1;
+        const auto &E = points_[j].ends;
+        return E[0].first==k ? E[1].first : E[0].first;
+    };
+    for(int k=0; k<(int)lines_.size(); ++k)
+    {
+        // from the end a of a line of sections
+        if(next(k, 0) >= 0) continue;
+        std::vector<int> c;
+        double Lc = 0.0;
+        for(int q=k; q >= 0; q = next(q, 1)) {c.push_back(q); Lc += lines_[q].p.L;}
+        for(size_t i=0; i<c.size();)
+        {
+            size_t j = i;
+            while(j < c.size() && lines_[c[j]].p.L < 0.05*Lc) ++j;
+            if(j - i >= 3)
+            {
+                run_t R;
+                R.L = lines_[c[i]];
+                mooring_props &p = R.L.p;
+                double len = 0.0, m1 = 0.0, d2 = 0.0, fl = 0.0;
+                int N = 0;
+                for(size_t q=i; q<j; ++q)
+                {
+                    const line_t &S = lines_[c[q]];
+                    len += S.p.L;
+                    m1 += S.p.mass*S.p.L;
+                    d2 += S.p.d*S.p.d*S.p.L;
+                    fl += S.p.L/S.p.EA_secant();
+                    N += S.N;
+                    R.k.push_back(c[q]);
+                    in_run[c[q]] = 1;
+                    if(q+1 < j) own[lines_[c[q]].pt[1]] = 1;
+                }
+                p.L = len;
+                p.mass = m1/len;
+                p.d = std::sqrt(d2/len);
+                p.EA = len/fl;
+                p.EA_strain.clear();
+                p.EA_tension.clear();
+                R.L.N = N;
+                R.L.l = len/N;
+                R.L.pt[1] = lines_[c[j-1]].pt[1];
+                R.L.att[1] = lines_[c[j-1]].att[1];
+                runs.push_back(R);
+            }
+            i = std::max(j, i+1);
+        }
+    }
+    std::vector<const line_t*> bl;
+    for(size_t k=0; k<lines_.size(); ++k)
+        if(!in_run[k]) bl.push_back(&lines_[k]);
+    for(const run_t &R : runs) bl.push_back(&R.L);
+    std::vector<int> act;
+    for(int j=0; j<np; ++j)
+        if(!own[j]) act.push_back(j);
+    const int na = (int)act.size();
     auto end_pos = [&](const line_t &L, int e, const std::vector<Vec3> &Q) -> Vec3
     {
         return L.pt[e] >= 0 ? Q[L.pt[e]] : att_[L.att[e]].r;
@@ -271,8 +344,9 @@ bool mooring_system::point_statics(const model &m)
     auto resid = [&](const std::vector<Vec3> &Q, VecX &R)
     {
         R.setZero(3*np);
-        for(const line_t &L : lines_)
+        for(const line_t *l : bl)
         {
+            const line_t &L = *l;
             if(L.pt[0] < 0 && L.pt[1] < 0)
                 continue;
             Vec3 Fa, Fb;
@@ -280,7 +354,7 @@ bool mooring_system::point_statics(const model &m)
             if(L.pt[0] >= 0) R.segment<3>(3*L.pt[0]) += Fa;
             if(L.pt[1] >= 0) R.segment<3>(3*L.pt[1]) += Fb;
         }
-        for(int j=0; j<np; ++j)
+        for(int j : act)
         {
             const point_t &Pt = points_[j];
             const mooring_point_props &p = Pt.p;
@@ -326,28 +400,32 @@ bool mooring_system::point_statics(const model &m)
     bool ok = R.norm() < 1.0e-8*scale;
     for(int it=0; it<100 && !ok; ++it)
     {
-        MatX J(3*np, 3*np);
+        MatX J(3*na, 3*na);
+        VecX b(3*na);
         const double eps = 1.0e-6;
-        for(int c=0; c<3*np; ++c)
+        for(int i=0; i<na; ++i)
+            b.segment<3>(3*i) = -R.segment<3>(3*act[i]);
+        for(int c=0; c<3*na; ++c)
         {
             std::vector<Vec3> Q = P;
-            Q[c/3](c%3) += eps;
+            Q[act[c/3]](c%3) += eps;
             resid(Q, Rp);
-            J.col(c) = (Rp - R)/eps;
+            for(int i=0; i<na; ++i)
+                J.block<3,1>(3*i, c) = (Rp - R).segment<3>(3*act[i])/eps;
         }
-        VecX dx = J.fullPivLu().solve(-R);
+        VecX dx = J.fullPivLu().solve(b);
         if(!dx.allFinite())
             break;
         // backtracking: at most 10 % of the shortest line per step, the residual must fall
         double lmin = 1.0e300;
-        for(const line_t &L : lines_) lmin = std::min(lmin, L.p.L);
+        for(const line_t *L : bl) lmin = std::min(lmin, L->p.L);
         double f = std::min(1.0, 0.1*lmin/std::max(dx.lpNorm<Eigen::Infinity>(), 1.0e-300));
         bool moved = false;
         for(int k=0; k<30; ++k, f *= 0.5)
         {
             std::vector<Vec3> Q = P;
-            for(int j=0; j<np; ++j)
-                Q[j] += f*dx.segment<3>(3*j);
+            for(int i=0; i<na; ++i)
+                Q[act[i]] += f*dx.segment<3>(3*i);
             resid(Q, Rp);
             if(Rp.allFinite() && Rp.norm() < R.norm())
             {
@@ -364,6 +442,19 @@ bool mooring_system::point_statics(const model &m)
     // the points there, the nodes of all lines on the catenaries between their ends
     std::vector<Vec3> rl;
     Vec3 Fa, Fb;
+    for(const run_t &R : runs)
+    {
+        // the junctions inside a run at their arc length on its catenary
+        line_catenary(R.L, end_pos(R.L, 0, P), end_pos(R.L, 1, P), gm, Fa, Fb, &rl);
+        double sj = 0.0;
+        for(size_t q=0; q+1<R.k.size(); ++q)
+        {
+            sj += lines_[R.k[q]].p.L;
+            const double x = sj/R.L.l;
+            const int i = std::clamp((int)x, 0, R.L.N - 1);
+            P[lines_[R.k[q]].pt[1]] = rl[i] + (x - i)*(rl[i+1] - rl[i]);
+        }
+    }
     for(int j=0; j<np; ++j)
         r_[points_[j].idx] = P[j];
     for(const line_t &L : lines_)

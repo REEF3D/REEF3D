@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_3d_amr_breaking_crest",
+ "ctrl_set": {
+  "A 550": "3"
+ },
+ "description": "nhflow_3d_amr_breaking_crest with the eddy viscosity of Kennedy et al. (A 550 3), without crest tracking.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "amr",
+  "breaking"
+ ],
+ "covers": [
+  "nhflow_amr::kennedy_patches with A 550 3"
+ ],
+ "architect": "Hans Bihs"
+}

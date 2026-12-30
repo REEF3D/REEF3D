@@ -269,6 +269,11 @@ void driver::driver_ini_cfd()
         cout<<"!!! W 140: the three-phase slide model runs on the base grid only, not with the mesh refinement !!!"<<endl;
     }
     
+    // PIC with a discharge inflow (B 60): the water in the channel may be at rest or not there yet, so the first time step
+    // has to know the velocity of the inflow. It let the water of a dry chute go nine cells in one step (86 m/s)
+    if(p->B60>0 && p->B90==0 && (p->F81==1 || p->F81==2) && fabs(p->Ui)>1.0e-10)
+    p->dt = MIN(p->dt, p->N47*p->DXM/fabs(p->Ui));
+
     // PIC particles (F 81): seeded in the water, the free surface from them (F 81 1, 2), first output;
     // not in the resolved DEM bodies (E 10)
     pdem->ini_bodies_cfd(p,a,pgc);

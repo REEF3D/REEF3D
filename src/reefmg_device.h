@@ -245,6 +245,20 @@ public:
     //  one buffer for both (use_buffer). An empty f: none
     void set_after(const std::function<void()> &f){kafter=f;}
 
+    //  The method of krylov_gpu: 0 BiCGStab (the default), two V-cycles per iteration; 1 the residual minimised along
+    //  y = V r with the last two directions taken out (orthomin(2)), one V-cycle per iteration: for a symmetric system with a
+    //  V-cycle that converges well the same reduction with fewer V-cycles, since it stops after any of them. It ends
+    //  without the reduction where it does not get on (relres above tol): the caller then takes method 0. The six
+    //  vectors: those of BiCGStab and RMG_U2 of level 0, so only without the tiled smoothing (set_sides)
+    void set_method(int m){kmethod=m;}
+
+    //  Coarse levels that keep the level of the whole domain: the sides with a fixed value beyond the domain (bits:
+    //  1 x-, 2 x+, 4 y-, 8 y+) with their distance (rmg_coarsen), and the residuals of the children of the last coarse
+    //  cell weighted with their widths (rmg_restrict_residual), which differ by up to a factor 4 where an odd number
+    //  of cells is halved. After the widths of the levels are set (RMG_HX, RMG_HY), before coarsen(). -1 (the
+    //  default): neither. Not with the column data of N 27, not with the tiled smoothing
+    void set_sides(int mask);
+
     //  level 0 lies at the byte offset off of the caller's buffer b (Metal: an MTLBuffer), the memory ext0 of the next
     //  build(): the device binds that buffer itself. Metal orders launches by the buffers they use: with a buffer
     //  of its own around the same memory (build without this) the launches of the caller and of the solve are not
@@ -402,6 +416,10 @@ protected:
     //  (k_ksum and k_kstep are never gated); true where the reference device skips such a kernel now
     int kgate=-1;
     float kfloor=0.0f;   //  set_floor
+    int kmethod=0;       //  set_method
+    int sides=-1;        //  set_sides, and the shares of the first child per level
+    std::vector<float> wlx, wly;
+    void queue_min(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,int q);
     float ktarget=0.0f;  //  set_target
     int kfarr=RMG_KT;
     bool gated();

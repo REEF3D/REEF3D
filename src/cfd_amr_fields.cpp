@@ -94,6 +94,11 @@ void cfd_amr::register_fields()
     {
         add("kin",CELL,1,AF_STATE|AF_TIME|T,0,0,[](fdm*, turbulence *t) -> field& { return dynamic_cast<rans_io*>(t)->kin; });
         add("eps",CELL,1,AF_STATE|AF_TIME|T,0,0,[](fdm*, turbulence *t) -> field& { return dynamic_cast<rans_io*>(t)->eps; });
+        // k-omega diffuses k and omega with the eddy viscosity without the bound of T 41 1. Without its values the cells
+        // around the patches kept those of the last boundary values of the patch: about 40 % too low in the mean
+        // (cfd_2d_komega_amr), also with T 41 0
+        if(p0->T10==2 || p0->T10==22)
+        add("eddyv0",CELL,1,AF_STATE|AF_TIME|T|TB,4,24,[](fdm*, turbulence *t) -> field& { return dynamic_cast<rans_io*>(t)->eddyv0; });
         add("walld",CELL,0,AF_STATE,0,0,[](fdm *a, turbulence*) -> field& { return a->walld; });
     }
 
@@ -107,6 +112,14 @@ void cfd_amr::register_fields()
     // density and viscosity: from the level set on every grid, restricted with it
     add("ro",CELL,0,AF_RSTEP|AF_RSTAGE|AF_BCINI|AF_BCSTEP|AF_BCSTAGE,4,1,[](fdm *a, turbulence*) -> field& { return a->ro; });
     add("visc",CELL,0,AF_RSTEP|AF_RSTAGE|AF_BCINI|AF_BCSTEP|AF_BCSTAGE,4,1,[](fdm *a, turbulence*) -> field& { return a->visc; });
+
+    // subcycling (G 7 1): the share of the bodies in the cells, for the step of level 0 (hull_share)
+    if(hull_share_on())
+    {
+        add("fbf1",CELL,2,AF_RSTEP,0,0,[](fdm *a, turbulence*) -> field& { return a->fbf1; });
+        add("fbf2",CELL,2,AF_RSTEP,0,0,[](fdm *a, turbulence*) -> field& { return a->fbf2; });
+        add("fbf3",CELL,2,AF_RSTEP,0,0,[](fdm *a, turbulence*) -> field& { return a->fbf3; });
+    }
 
     // heat T or concentration C (cfd_amr_scalar.cpp): conserved (flux registers), transported by
     // the refinement; the field of the heat / concentration object of the grid

@@ -166,7 +166,8 @@ struct nhf_par
     int si;                      // the semi-implicit step (nhflow_device_kernels_si.h): 1 qini (the face discharges of the step
                                  // before exist), 2 the vertical and horizontal diffusion (visc), 4 the non-orthogonal part of
                                  // the face gradients (A 539 1), 8 the bed friction (A 519 1), 16 the second-order time
-                                 // levels of one Cartesian grid (tl2), 32, 64 the fourth-order operators in x, y
+                                 // levels of one Cartesian grid (tl2), 32, 64 the fourth-order operators in x, y,
+                                 // 128 the coupled system of eta and the pressure (A 520 > 0): the change of eta
     int a548;                    // A 548: the still water depth of a face between two wet cells
     sfr th;                      // A 535 theta
     sfr a538;                    // A 538: the mass flux dissipation
@@ -3235,6 +3236,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
 #include"nhflow_device_kernels_tr.h"
 #include"nhflow_device_kernels_mb.h"
 #include"nhflow_device_kernels_brk.h"
+#include"nhflow_device_kernels_nh.h"
 
 #undef device
 #undef thread
@@ -3256,7 +3258,9 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(krows,1) X(kupd,1) X(kbcl,1) X(kbz,1) X(kwd,1) X(kseed,1) X(kreach,1) X(kcnt,1) X(ksum,1) \
     X(hdface,1) X(hdini,1) X(hdapl,1) X(hdr0,1) X(hdpart,1) X(hdsum,1) X(hdfin,1) X(hdupd,1) X(hdpupd,1) X(hdend,1) \
     X(tlf,2) X(tlo,1) X(tlc,2) X(tld,2) X(tla,3) X(tlw,1) \
-    X(brslope,2) X(brrow,1) X(brflt,2) X(brken,2) X(brband,2) X(brdet,2) X(brflag,2) X(brvb,2) X(brlim,2)
+    X(brslope,2) X(brrow,1) X(brflt,2) X(brken,2) X(brband,2) X(brdet,2) X(brflag,2) X(brvb,2) X(brlim,2) \
+    X(cprep,2) X(cguess,2) X(cnq,2) X(cres,1) X(casm,1) X(cupd,1) \
+    X(csmo,1) X(crst,1) X(cprl,1) X(ccrs,1) X(cinv,1) X(capl,1) X(cdot,1) X(csum,1) X(csub,1) X(cscl,1) X(cadd,1)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -3308,7 +3312,8 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_kbcl || kernel==NHK_kbz || kernel==NHK_kwd || kernel==NHK_kseed
        || kernel==NHK_kreach || kernel==NHK_kcnt || kernel==NHK_ksum || kernel==NHK_hdface || kernel==NHK_hdini
        || kernel==NHK_hdapl || kernel==NHK_hdr0 || kernel==NHK_hdpart || kernel==NHK_hdsum || kernel==NHK_hdfin || kernel==NHK_hdupd
-       || kernel==NHK_hdpupd || kernel==NHK_hdend || kernel==NHK_brrow || kernel==NHK_tlo || kernel==NHK_tlw)
+       || kernel==NHK_hdpupd || kernel==NHK_hdend || kernel==NHK_brrow || kernel==NHK_tlo || kernel==NHK_tlw
+       || (kernel>=NHK_cres && kernel<=NHK_cadd))
     return H.n;
     if(kernel==NHK_reduce || kernel==NHK_sred || kernel==NHK_tred || kernel==NHK_tst)
     return long(H.knox)*NHF_RED;
@@ -3319,7 +3324,8 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_tw1 || kernel==NHK_tom || kernel==NHK_tfl || kernel==NHK_tsub || kernel==NHK_tbcf || kernel==NHK_tbcc
        || kernel==NHK_tsold || kernel==NHK_brslope || kernel==NHK_brflt || kernel==NHK_brken || kernel==NHK_brband
        || kernel==NHK_brdet || kernel==NHK_brflag || kernel==NHK_brvb || kernel==NHK_brlim
-       || kernel==NHK_tlf || kernel==NHK_tlc || kernel==NHK_tld)
+       || kernel==NHK_tlf || kernel==NHK_tlc || kernel==NHK_tld
+       || kernel==NHK_cprep || kernel==NHK_cguess || kernel==NHK_cnq)
     return long(H.ni)*H.nj;
     return long(H.ni)*H.nj*H.nk;
 }
@@ -3465,6 +3471,23 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_brflag: for(long g=g0;g<g1;++g) nhk_brflag(P,int(g),F,B,I); break; \
     case NHK_brvb: for(long g=g0;g<g1;++g) nhk_brvb(P,int(g),F,B,I); break; \
     case NHK_brlim: for(long g=g0;g<g1;++g) nhk_brlim(P,int(g),F,B,I); break; \
+    case NHK_cprep: for(long g=g0;g<g1;++g) nhk_cprep(P,int(g),F,B,I); break; \
+    case NHK_cguess: for(long g=g0;g<g1;++g) nhk_cguess(P,int(g),F,B,I); break; \
+    case NHK_cnq: for(long g=g0;g<g1;++g) nhk_cnq(P,int(g),F,B,I); break; \
+    case NHK_cres: for(long g=g0;g<g1;++g) nhk_cres(P,int(g),F,B,I); break; \
+    case NHK_casm: for(long g=g0;g<g1;++g) nhk_casm(P,int(g),F,B,I); break; \
+    case NHK_cupd: for(long g=g0;g<g1;++g) nhk_cupd(P,int(g),F,B,I); break; \
+    case NHK_csmo: for(long g=g0;g<g1;++g) nhk_csmo(P,int(g),F,B,I); break; \
+    case NHK_crst: for(long g=g0;g<g1;++g) nhk_crst(P,int(g),F,B,I); break; \
+    case NHK_cprl: for(long g=g0;g<g1;++g) nhk_cprl(P,int(g),F,B,I); break; \
+    case NHK_ccrs: for(long g=g0;g<g1;++g) nhk_ccrs(P,int(g),F,B,I); break; \
+    case NHK_cinv: for(long g=g0;g<g1;++g) nhk_cinv(P,int(g),F,B,I); break; \
+    case NHK_capl: for(long g=g0;g<g1;++g) nhk_capl(P,int(g),F,B,I); break; \
+    case NHK_cdot: for(long g=g0;g<g1;++g) nhk_cdot(P,int(g),F,B,I); break; \
+    case NHK_csum: for(long g=g0;g<g1;++g) nhk_csum(P,int(g),F,B,I); break; \
+    case NHK_csub: for(long g=g0;g<g1;++g) nhk_csub(P,int(g),F,B,I); break; \
+    case NHK_cscl: for(long g=g0;g<g1;++g) nhk_cscl(P,int(g),F,B,I); break; \
+    case NHK_cadd: for(long g=g0;g<g1;++g) nhk_cadd(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

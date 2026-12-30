@@ -103,13 +103,15 @@ void sflow_pjm_lin::ucorr(lexer* p, fdm2D* b, slice &UH, slice &WL, double alpha
 {	
     double dx;
     
+    // breaking cells too (nhcell): their own pressure is 0, but without the gradient of h q of their neighbours the forces at
+    // the edge of a breaking zone did not cancel; the set-up and the long waves behind the breaker grew with finer cells
     // curvilinear grid: central gradients by the chain rule
     if(p->geo_curv==1)
     {
     double gx,gy,dx_,dy_;
 
 	SLICELOOP4
-    if(active(p,b)==1)
+    if(nhcell(p,b)==1)
     {
     grad_q(p,b,WL,gx,gy);
     sflow_curv::grad(p,b->depth,i,j,dx_,dy_);
@@ -120,7 +122,7 @@ void sflow_pjm_lin::ucorr(lexer* p, fdm2D* b, slice &UH, slice &WL, double alpha
     }
 
 	SLICELOOP4
-    if(active(p,b)==1)
+    if(nhcell(p,b)==1)
     {
     dx = p->DXP[IP] + p->DXP[IM1];
     
@@ -139,7 +141,7 @@ void sflow_pjm_lin::vcorr(lexer* p, fdm2D* b, slice &VH, slice &WL, double alpha
     double gx,gy,dx_,dy_;
 
 	SLICELOOP4
-    if(active(p,b)==1)
+    if(nhcell(p,b)==1)
     {
     grad_q(p,b,WL,gx,gy);
     sflow_curv::grad(p,b->depth,i,j,dx_,dy_);
@@ -151,7 +153,7 @@ void sflow_pjm_lin::vcorr(lexer* p, fdm2D* b, slice &VH, slice &WL, double alpha
 
     if(p->j_dir==1)
 	SLICELOOP4
-    if(active(p,b)==1)
+    if(nhcell(p,b)==1)
     {
     dy = p->DYP[JP] + p->DYP[JM1];
     

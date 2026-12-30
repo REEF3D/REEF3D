@@ -233,6 +233,7 @@ private:
     static const int band_geo = band_r/2;
     bool geo_full = false;
     void exchange_face(fnpf_6DOF_grid&, ghostcell*);
+    void waterline_speed(fnpf_6DOF_grid&, ghostcell*);
     void free_grid(fnpf_6DOF_grid&);
     void amr_fresh(ghostcell*);
     void grid_fields(fnpf_6DOF_grid*, const ckpt_fd&, const ckpt_fi&);

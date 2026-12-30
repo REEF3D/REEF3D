@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"sflow_amr.h"
 #include"slice4.h"
 #include"6DOF.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -424,17 +425,23 @@ void sflow_f::device_fields(lexer *p, fdm2D *b, ghostcell *pgc, bool stag)
     pgc->gcsl_start4(p,b->WL,gcval_eta);
     pgc->gcsl_start4(p,b->hp,gcval_eta);
 
-    SLICELOOP1
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SLICEROWS1
     b->wet1(i,j) = (p->wet[IJ]==1 && p->wet[Ip1J]==1)?1:0;
 
-    SLICELOOP2
+    SLICEROWS2
     b->wet2(i,j) = (p->wet[IJ]==1 && p->wet[IJp1]==1)?1:0;
+    });
 
     pgc->gcsl_start1int(p,b->wet1,50);
     pgc->gcsl_start2int(p,b->wet2,50);
 
-    SLICELOOP4
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SLICEROWS4
     b->eta_n(i,j) = b->eta(i,j);
+    });
 
     pgc->gcsl_start4(p,b->eta_n,gcval_eta);
 
@@ -449,7 +456,9 @@ void sflow_f::device_turb(lexer *p, fdm2D *b, ghostcell *pgc, bool set)
     if(!pdev->turbulence_on())
     return;
 
-    SLICELOOP4
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SLICEROWS4
     {
         double k = 0.0, e = 0.0, nut = 0.0;
 
@@ -469,6 +478,7 @@ void sflow_f::device_turb(lexer *p, fdm2D *b, ghostcell *pgc, bool set)
         b->kin(i,j) = k;
         }
     }
+    });
 
     if(set)
     return;
@@ -493,18 +503,20 @@ void sflow_f::device_walls(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     slice1 fx(p);
     slice2 fy(p);
-    SLICELOOP1
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SLICEROWS1
     fx(i,j) = 0.5*(b->depth(i+1,j)+b->depth(i,j));
-    SLICELOOP2
+
+    SLICEROWS2
     fy(i,j) = 0.5*(b->depth(i,j+1)+b->depth(i,j));
+    });
+
     pgc->gcsl_start1(p,fx,1);
     pgc->gcsl_start2(p,fy,1);
-    std::vector<double> dx(size_t(p->imax*p->jmax),0.0), dy(size_t(p->imax*p->jmax),0.0);
-    for(long q=0;q<long(p->imax*p->jmax);++q)
-    {
-    dx[q] = fx.V[q];
-    dy[q] = fy.V[q];
-    }
+    const size_t nv = size_t(p->imax*p->jmax);
+    const std::vector<double> dx(fx.V,fx.V+nv), dy(fy.V,fy.V+nv);
+
     pdev->set_walls(p,dx,dy);
 }
 

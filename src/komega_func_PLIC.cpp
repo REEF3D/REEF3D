@@ -124,25 +124,17 @@ void komega_func_PLIC::eddyvisc(lexer* p, fdm* a, ghostcell* pgc, vrans* pvrans)
 						  0.0001*a->visc(i,j,k));
     }
     
-    // stabilization
+    // stabilization of Larsen & Fuhrman for waves (strain::stab_ratio)
     if(p->T41==0)
     LOOP
     a->eddyv(i,j,k) = eddyv0(i,j,k);
-    
-    if(p->T41==1)
+
+    if(p->T41>0)
     LOOP
-    {
-    double Sij2_val = Sij2(p,a); 
-    
-    if(Sij2_val>1.0e-20)
-	a->eddyv(i,j,k) = MIN(eddyv0(i,j,k), MAX(kin(i,j,k)/((eps(i,j,k))>(1.0e-20)?(eps(i,j,k)):(1.0e20)),0.0)
-                                         *(p->cmu*kw_alpha*Qij2(p,a))/(p->T42*kw_beta*Sij2_val));
-                                         
-    else
-    a->eddyv(i,j,k) = eddyv0(i,j,k);
-    }
-	
-    
+    a->eddyv(i,j,k) = MAX(MIN(eddyv0(i,j,k), MAX(kin(i,j,k)/((eps(i,j,k))>(1.0e-20)?(eps(i,j,k)):(1.0e20)),0.0)
+                                             *stab_ratio(p,a,p->cmu*kw_alpha/kw_beta)),
+                          0.0001*a->visc(i,j,k));
+
     if(p->B98==3||p->B98==4||p->B99==3||p->B99==4||p->B99==5)
     {
 		for(int q=0;q<5;++q)

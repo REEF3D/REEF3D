@@ -308,6 +308,13 @@ void pic_f::volume_move(lexer *p, fdm *a)
         if(blocked(p,a,x,y,z,to))
         continue;
 
+        // not a drop at a solid: with the few sub-cells of the fluid around it, it counts as water that is too dense, and was
+        // lifted in every step by as much as it fell, while its velocity grew
+        double fd, nd[3];
+
+        if(drop_at_solid(p,a,t,at,fd,nd))
+        continue;
+
         t.x = x;
         t.y = y;
         t.z = z;

@@ -241,6 +241,16 @@ void si_eta2D::wd_start(lexer *p)
     // rows in threads (reefamr::rsi_solve)
     int i=0, j=0, n=0, k=0, h=0;
     (void)n; (void)k; (void)h;
+    // the first solve after a restart: the pattern of the checkpoint
+    if(wd_back)
+    {
+        wd_back = false;
+
+        SLICELOOP4
+        if(pw(i,j)>0.0)
+        wd_have = true;
+    }
+
     if(wd_warm && wd_have)
     {
         SLICELOOP4

@@ -229,7 +229,7 @@ public:
     // tank with subcycling 1.8 instead of 0.4 m/s
     static bool lvc_tip(double x) { return x>=0.2; }
     double lvc_hs(int q) const { return lvc_h[q]; }             // H(phi) at the start of the step
-    bool lvc_out(int q) const { return lvc_ex[q]!=0; }          // left out of the balance of the step
+    bool lvc_out(int q) const { return !lvc_ex.empty() && lvc_ex[q]!=0; }   // left out of the balance of the step (empty: a new patch)
     void lvc_add(double v) { lvc_rest += v; }                   // water for the balance of the next step
     void lvc_clear() { lvc_rest = 0.0; }                        // (cfd_amr::lvc_step_end did it)
     std::vector<char> lvc_cov;      // the cells covered by a finer level, not in the balance of this grid (empty: none)

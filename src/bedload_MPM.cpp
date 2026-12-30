@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"bedload_MPM.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
@@ -39,11 +40,14 @@ bedload_MPM::~bedload_MPM()
 
 void bedload_MPM::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
 {
-    double qb,Ts,Tb;
     
     d50 = s->dk;
 
-	SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double qb,Ts,Tb,rhowat;
+
+	SEDROWS
     {
         qb=0.0;   // also for a NaN shear stress, where neither branch below applies
         
@@ -60,6 +64,7 @@ void bedload_MPM::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
 		
         s->qbe(i,j) = qb;
 	}
+    });
     
     pgc->gcsl_start4(p,s->qbe,1);
 }

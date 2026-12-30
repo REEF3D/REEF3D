@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_amr_rough_shore_onestep",
+ "np": 4,
+ "same_as": "sflow_2d_si_amr_rough_shore_onestep",
+ "same_as_rtol": 1e-05,
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "sflow_2d_si_amr_rough_shore_onestep on 4 ranks, as sflow_2d_si_amr_rough_shore_mpi4.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_amr::si_fillq: the faces between two cells around a patch (A 210 11)"
+ ],
+ "architect": "Hans Bihs"
+}

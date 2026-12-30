@@ -283,6 +283,11 @@ struct cfd_amr_cf
     double sh[5];       // (the linear weights, before G 18: the hydrostatic columns of pr_hydro)
     int sc[5][3];       // (their local cell indices)
     double ufin;        // G 7 1 level projection: the corrected face velocity
+    double ucs = 0.0;   // (the coarse velocity of the stage at the face)
+    int zone = -1;      // in a relaxation zone of the waves (edge_zone; -1: not asked yet)
+    double un = 0.0, us = 0.0;  // G 7 1: the part of the face velocity that the pressure of the patch made since the
+                        // coarser level started its step (the face velocity less the coarse one at the same time):
+                        // at the start of the step of the patch, at the end of its last stage (pr_level)
     double hf, hs;      // hydrostatic pressure of the fine cell and at its position on the coarse side
     bool hok;           // (computed)
     int tq[3][2];       // transverse neighbours of the coarse cell (index, -1: not a leaf cell)
@@ -347,6 +352,13 @@ public:
 
     // subcycling (cfd_amr_sub.cpp)
     void step_sub(lexer*, fdm*, ghostcell*, vrans*, sixdof*);
+    // G 7 1: the step of level 0 as 2^maxlev steps of all levels together (step_comp), while the fluxes of the two
+    // sides of a patch edge disagree (sub_check)
+    void step_small(lexer*, fdm*, ghostcell*, vrans*, sixdof*);
+    void sub_check(lexer*);
+    double sub_dis = 0.0;               // the largest disagreement in the last step (pr_level)
+    int sub_hold = 0;                   // the steps left to take that way
+    bool in_group = false;              // in step_small
     void patch_step_onestep(int l, double th0, double t, double dt);
 
     // CPM on the refinement (cfd_amr_cpm.cpp): the sediment step on the grid of CPM, before the fluid step;
@@ -585,6 +597,11 @@ private:
     void lvc_step_begin();              // F 69 with G 7 1 in a closed domain: the water of all levels at the start of the step
     void lvc_step_end();                // of level 0, and its loss put back at the end over the leaf cells of all levels
     double lvc_v0 = 0.0;
+    void lvc_body_end();                // F 69 with floating bodies: against the water after the first step
+    void lvc_covered_rovisc();
+    double lvc_vt = -1.0;               // (< 0: not yet known)
+    vector<vector<double>> lvc_sh;      // [g+1] the share of the cells outside of the hulls; empty: 1
+    double lvc_share(int g, size_t q) const { return lvc_sh.empty() ? 1.0 : lvc_sh[g+1][q]; }
     void lvc_fill();                    // the level set around the patches from the coarser levels
     void lvc_leaf(vector<vector<char>> &leaf);  // the leaf cells of the fluid
     double lvc_vol(const vector<vector<char>> &leaf);   // the water in them
@@ -629,7 +646,9 @@ private:
     // multigrid (four adaptive levels with G 7 1: the level projections 13.6 iterations, 6.8 with it)
     bool pr_ras() const { return true; }
     bool pr_ovl = false;            // some patch multigrid of some rank has overlap cells (the fills of their rows, right-hand sides)
-    void pr_level(lexer*, ghostcell*, int l, int s);
+    void pr_level(lexer*, ghostcell*, int l, int s, double thv, double thp, double thl);
+    void pr_columns(int l, vector<double>&, bool);
+    bool edge_zone(cfd_amr_cf&);
     void pr_sync_project(lexer*, ghostcell*);   // G 7 1: the synchronisation projection at the end of the level-0 step
     // W 32 with G 7 1: the volume registers of the faces at the patch edges (per entry of cf, the face
     // velocity at the end of every step of the level times its step and the area weight F.area, on
@@ -685,6 +704,8 @@ private:
     void body_stage(int l, int s, double t, double dt);
     void body_loads(int s, double t, bool fin);
     void body_end();
+    bool hull_share_on() const;
+    void hull_share(int l);                     // the shares of the bodies on the patches of level l, for level 0
     int patch_forcing() const { return bodies ? 1 : (solids ? 2 : 0); }
     // the nets and fish (momentum_sink): their forces on the fluid on every patch, G 7 0
     void net_forces();

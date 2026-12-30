@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"bedslope.h"
 #include"sediment_curv.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -50,12 +51,15 @@ void bedslope::slope_cds(lexer *p, ghostcell *pgc, sediment_fdm *s)
     return;
     }
 
+    sed_rows(p,[&](int i0, int i1)
+    {
     double uvel,vvel;
     double nx,ny,nz;
     double nx0,ny0;
     double nz0,bx0,by0;
-    
-    SEDSLICELOOP
+    double beta=0.0;
+
+    SEDROWS
     {
     // beta
     uvel=0.5*(s->P(i,j)+s->P(i-1,j));
@@ -162,18 +166,22 @@ void bedslope::slope_cds(lexer *p, ghostcell *pgc, sediment_fdm *s)
 
     s->phi(i,j) = midphi + MIN(1.0,fabs(s->teta(i,j)/midphi))*(s->teta(i,j)/(fabs(s->gamma(i,j))>1.0e-20?fabs(s->gamma(i,j)):1.0e20))*delta; 
     }
+    });
 }
 
 // ---- curvilinear grid (G 50): the functions above with the geometry of sediment_curv.h
 
 void bedslope::slope_cds_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
+    sed_rows(p,[&](int i0, int i1)
+    {
     double uvel,vvel;
     double nx,ny,nz;
     double nx0,ny0;
     double nz0,bx0,by0;
-    
-    SEDSLICELOOP
+    double beta=0.0;
+
+    SEDROWS
     {
     // beta
     if(p->geo_curv==1)
@@ -184,6 +192,8 @@ void bedslope::slope_cds_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
 
     vvel=0.5*(s->Q(i,j)+s->Q(i,j-1));
     }
+
+    const double uc=uvel, vc=vvel;
 
 
 	// 1
@@ -269,13 +279,8 @@ void bedslope::slope_cds_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
     
     // -----
     double u0,v0,uvel,vvel,uabs,fx,fy;
-    if(p->geo_curv==1)
-    sediment_curv::cellvel(p,s,i,j,u0,v0);
-    else
-    {
-    u0=0.5*(s->P(i,j)+s->P(i-1,j));
-    v0=0.5*(s->Q(i,j)+s->Q(i,j-1));
-    }
+    u0=uc;
+    v0=vc;
     
     uvel = (cos(s->beta(i,j))*u0-sin(s->beta(i,j))*v0);
 	vvel = (sin(s->beta(i,j))*u0+cos(s->beta(i,j))*v0);
@@ -287,4 +292,5 @@ void bedslope::slope_cds_curv(lexer *p, ghostcell *pgc, sediment_fdm *s)
 
     s->phi(i,j) = midphi + MIN(1.0,fabs(s->teta(i,j)/midphi))*(s->teta(i,j)/(fabs(s->gamma(i,j))>1.0e-20?fabs(s->gamma(i,j)):1.0e20))*delta; 
     }
+    });
 }

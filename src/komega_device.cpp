@@ -84,8 +84,8 @@ bool komega_device::use(lexer *p)
     why = "the URANS form T 10 22 is";
     else if(p->T12!=5 && p->T12!=55)
     why = "a convection of k and omega other than T 12 5 is";
-    else if(p->T39!=0 || p->T41!=0 || p->T45!=0)
-    why = "the options T 39, T 41 and T 45 are";
+    else if(p->T39!=0 || p->T45!=0)
+    why = "the options T 39 and T 45 are";
     else if(p->D20!=2)
     why = "a diffusion other than D 20 2 is";
     else if(p->F41>0 || p->F81>0 || p->F80>0)
@@ -782,6 +782,7 @@ bool komega_device::start(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
     H.aPG=int(oFC);
     H.q0=p->T31;
     H.q1=0.0001;
+    H.q2=p->T41>0 ? p->cmu*m->kw_alpha/(p->T42*m->kw_beta) : 0.0;
     dev->launch(CFK_kedv,H);
     ghosts(p,2,oE0);
     ghosts(p,2,oE);

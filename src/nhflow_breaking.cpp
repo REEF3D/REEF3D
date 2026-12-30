@@ -94,11 +94,22 @@ void nhflow_breaking::breaking(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &eta,
     {
     breaking_barthelemy(p, d, pgc, eta_n);
     breaking_kennedy(p, d, pgc, WL);
+
+    // (mesh refinement, a patch: by nhflow_amr::kennedy_patches after its parts)
+    if(!brk_defer)
     breaking_deep(p, d, pgc);
     }
 }
 
 void nhflow_breaking::breaking_deep(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    const int count=pgc->globalisum(deep_part(p,d,pgc));
+
+    if(p->mpirank==0 && (p->count%p->P12==0) && count>0)
+    cout<<"breaking: deep-water breakers in "<<count<<" columns"<<endl;
+}
+
+int nhflow_breaking::deep_part(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     int count=0;
     
@@ -115,10 +126,7 @@ void nhflow_breaking::breaking_deep(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pgc->gcsl_start4(p,d->vbk,1);
     pgc->gcsl_start4int(p,d->breaking,50);
     
-    count=pgc->globalisum(count);
-    
-    if(p->mpirank==0 && (p->count%p->P12==0) && count>0)
-    cout<<"breaking: deep-water breakers in "<<count<<" columns"<<endl;
+    return count;
 }
 
 // A 550 3: eddy viscosity of Kennedy, Chen, Kirby & Dalrymple (2000), J. Waterway Port Coastal Ocean Eng. 126(1), 39-47,
@@ -140,6 +148,8 @@ void nhflow_breaking::breaking_deep(lexer *p, fdm_nhf *d, ghostcell *pgc)
 // It acts in all layers on all faces of the implicit diffusion (A 512 2, set by A 550 3); with the horizontal faces
 // only, the inner surf zone of Ting & Kirby depended on the number of layers (4: H/h 0.48, 10: 0.59 and noisy).
 // No breaking in the relaxation zones (breaking_zones).
+// Mesh refinement (G 1): level 0 as here, then the patches level by level (nhflow_amr::kennedy_patches), the cells around
+// them with the events and the viscosity of their source grid, so that an event goes on across the edge of a patch.
 void nhflow_breaking::breaking_kennedy(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
 {
     // multi-block grid (nhflow_amr::breaking_level0): only the arguments, the parts run on all blocks with the
@@ -471,6 +481,12 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     d->vbk(i,j) = brkk(i,j);
     plv(i,j) = brkp(i,j);
     }
+
+    if(kn_keep)
+    {
+    kn_hist.clear();
+    kennedy_keep(p,d);
+    }
     return;
     }
     
@@ -517,6 +533,9 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     d->vbk(i,j) = bt_vbs(i,j);
     plv(i,j) = plv2(i,j);
     }
+
+    if(kn_keep)
+    kennedy_keep(p,d);
     return;
     }
     
@@ -535,6 +554,19 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
     {
     pgc->gcsl_start4(p,d->plk,1);
     pgc->gcsl_start4(p,d->plh,1);
+    }
+}
+
+// the viscosity and its wavenumber of the own cells now (kn_hist)
+void nhflow_breaking::kennedy_keep(lexer *p, fdm_nhf *d)
+{
+    kn_hist.emplace_back((size_t)2*p->imax*p->jmax,0.0);
+    std::vector<double> &H = kn_hist.back();
+
+    SLICELOOP4
+    {
+    H[2*(size_t)(IJ)] = d->vb(i,j);
+    H[2*(size_t)(IJ)+1] = d->vbk(i,j);
     }
 }
 
@@ -864,6 +896,7 @@ void nhflow_breaking::breaking_zones(lexer *p, ioflow *pflow)
     // boxes xs, xe, ys, ye
     std::vector<double> b;
     pflow->relax_boxes(p,b);
+    brk_box = b;
     
     SLICELOOP4
     {

@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pic_f.h"
+#include"reefckpt.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -148,11 +149,20 @@ void pic_f::zone_stretch(lexer *p, fdm *a)
 // particles is not as good a measure: their density drifts by 10 to 20 % in the zone, where nothing holds
 // it, and by up to 1 % outside (irregular waves, 60 s: 2 mm of 0.2 m).
 // The first call: the water of the start.
-void pic_f::water_balance(lexer *p, fdm *a, ghostcell *pgc)
+//
+// The water that has gone over a structure with dry ground behind it (overtopping of a dike into a basin) is not
+// the flume's any more and does not come back. It does not count, and the wave generation replaces it, as the pumps
+// of a laboratory do. It counted as surplus before: the zone lowered its level by it, and the freeboard grew from wave
+// to wave.
+void pic_f::water_balance(lexer *p, fdm *a, ghostcell *pgc, double patches)
 {
     double v[2] = {0.0,0.0};
 
+    if(water_start<0.0)
+    water_crest(p,a,pgc);
+
     LOOP
+    if(i+p->origin_i<=crest_i)
     if((!intopo || a->topo(i,j,k)>=0.0) && (!insolid || a->solid(i,j,k)>=0.0))
     v[0] += std::min(std::max(0.5+a->phi(i,j,k)/p->DZN[KP],0.0),1.0)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP];
 
@@ -177,4 +187,102 @@ void pic_f::water_balance(lexer *p, fdm *a, ghostcell *pgc)
     }
 
     pflow->water_balance(p,pgc,w[0]-water_start,area_start);
+
+    if(crest_x<1.0e29)
+    water_over(p,pgc,patches);
+}
+
+// The water behind the crest, from the volumes of the particles (with G 1: patches, those of the refined levels). A
+// particle keeps its volume, so this is the overtopping without the error of a surface in splash and thin layers.
+double pic_f::water_behind(double x) const
+{
+    double s = 0.0;
+
+    for(const auto &q : P)
+    if(q.x>=x)
+    s += q.vol;
+
+    return s;
+}
+
+void pic_f::water_over(lexer *p, ghostcell *pgc, double patches)
+{
+    const double over = pgc->globalsum(water_behind(crest_x)+patches);
+
+    if(p->mpirank!=0)
+    return;
+
+    if(!overout.is_open())
+    {
+    if(reefckpt_open(overout,"./REEF3D_CFD_PIC/REEF3D-CFD-PIC-Overtopping.dat",p->I45))
+    overout<<"t [s] \t water behind the crest "<<(p->j_dir==0 ? "[m2]" : "[m3]")<<endl;
+    overout.precision(9);
+    }
+
+    overout<<p->simtime<<" \t "<<over<<endl;
+}
+
+// The last column of the crest of a structure over which water leaves the flume: the first rise of the bed or a solid
+// above the still water level behind which it falls again, by more than two cells, with no water anywhere behind it at the
+// start. Without one the last column of the domain: all water counts (beach, submerged bar, water on both sides).
+void pic_f::water_crest(lexer *p, fdm *a, ghostcell *pgc)
+{
+    const int nx = p->gknox;
+    std::vector<double> loc(nx,1.0e30), bed(nx,1.0e30), wl(nx,0.0), water(nx,0.0);
+
+    // the lowest way through over the width, and the water of the columns
+    for(int ci=0; ci<p->knox; ++ci)
+    for(int cj=0; cj<p->knoy; ++cj)
+    {
+        for(int ck=0; ck<p->knoz; ++ck)
+        if((!intopo || a->topo(ci,cj,ck)>=0.0) && (!insolid || a->solid(ci,cj,ck)>=0.0))
+        {
+        loc[ci+p->origin_i] = std::min(loc[ci+p->origin_i], p->ZN[ck+marge]);
+        break;
+        }
+
+        for(int ck=0; ck<p->knoz; ++ck)
+        if((!intopo || a->topo(ci,cj,ck)>=0.0) && (!insolid || a->solid(ci,cj,ck)>=0.0) && a->phi(ci,cj,ck)>=0.0)
+        wl[ci+p->origin_i] += 1.0;
+    }
+
+    MPI_Allreduce(loc.data(),bed.data(),nx,MPI_DOUBLE,MPI_MIN,pgc->mpi_comm);
+    MPI_Allreduce(wl.data(),water.data(),nx,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+
+    const double drop = 2.0*pgc->globalmax(p->DXM);
+
+    crest_i = nx-1;
+    int top = 0;
+
+    for(int n=1; n<nx; ++n)
+    {
+        if(bed[n]>=bed[top])
+        top = n;
+
+        else if(bed[top]>p->phimean && bed[top]<1.0e29 && bed[n]<bed[top]-drop)
+        {
+        double behind = 0.0;
+        for(int m=top+1; m<nx; ++m)
+        behind += water[m];
+
+        if(behind<0.5)
+        crest_i = top;
+
+        break;
+        }
+    }
+
+    if(crest_i==nx-1)
+    return;
+
+    // its rear edge
+    double xr = -1.0e30;
+    for(int ci=0; ci<p->knox; ++ci)
+    if(ci+p->origin_i==crest_i)
+    xr = p->XN[ci+1+marge];
+
+    crest_x = pgc->globalmax(xr);
+
+    if(p->mpirank==0)
+    cout<<"PIC: water that goes over the crest at x = "<<crest_x<<" m, z = "<<bed[crest_i]<<" m has left the flume (REEF3D-CFD-PIC-Overtopping.dat)"<<endl;
 }

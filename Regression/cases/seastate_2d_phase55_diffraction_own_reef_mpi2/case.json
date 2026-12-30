@@ -1,0 +1,16 @@
+{
+ "base": "seastate_2d_phase55_diffraction_own_reef",
+ "np": 2,
+ "description": "seastate_2d_phase55_diffraction_own_reef on 2 ranks: the transfer function bit for bit that of one rank, Hs and the spectra within the tolerance of the companion solution.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "mpi"
+ ],
+ "covers": [
+  "seastate_f_mildslope across the ranks"
+ ],
+ "same_as": "seastate_2d_phase55_diffraction_own_reef",
+ "same_as_rtol": 1e-05
+}

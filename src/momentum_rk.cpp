@@ -1034,7 +1034,8 @@ void momentum_rk::ls_rk_all(lexer *p, fdm *a, ghostcell *pgc, field &U, field &V
 // cfd_amr::lvc_level). With one time step for all levels (G 7 0): cfd_amr::lvc_correct
 bool momentum_rk::lvc_own(lexer *p) const
 {
-    return p->F69>0 && p->amr_patch==0 && (p->G1==0 || p->G7==1);
+    // (floating bodies with the mesh refinement: cfd_amr::lvc_body_end)
+    return p->F69>0 && p->amr_patch==0 && (p->G1==0 || (p->G7==1 && p->X10==0));
 }
 
 // F 69: H(phi) of the start of the step, one cell around the grid included (the outermost cells have no neighbour)

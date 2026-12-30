@@ -185,9 +185,9 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
     adaptive = true;
     }
 
-    // breaking flag (G 23 1, with A 550 1): a cell with breaking viscosity flags the next level,
+    // breaking flag (G 23 1, with A 550 1, 3, 4, 5): a cell with breaking viscosity flags the next level,
     // so the breaking zone stays on the finest grid as it moves
-    if(p->G23==1 && p->A550==1)
+    if(p->G23==1 && (p->A550==1 || p->A550>=3))
     {
     flagbreak = true;
     adaptive = true;
@@ -362,10 +362,14 @@ int nhflow_amr::keys_ok(lexer *p)
     if(p->A519==2) ok=0;
     // breaking (A 550 1, RK2 and RK3): it acts through the implicit diffusion (A 512 2), composite (G 31 1)
     // or per grid (G 31 0); on a multi-block grid the blocks break as one grid (breaking_level0). The eddy viscosity
-    // (A 550 3) on a multi-block grid without refinement (kennedy_level0), not on the patches; not A 550 4 (the crest
-    // tracking of the whole grid)
+    // (A 550 3) on a multi-block grid without refinement (kennedy_level0) or on the patches of a single grid
+    // (kennedy_patches), A 550 4, 5 (one crest tracking over all grids, Cartesian) there as well; not with the options
+    // that filter or spread over many cells of one grid (A 542, A 577) and the impact turbulence S 137
     if(p->A550!=0 && (p->A510!=2 && p->A510!=3)) ok=0;
-    if(p->A550!=0 && p->A550!=1 && !(p->A550==3 && p->geo_mb>0 && maxlev==0)) ok=0;
+    if(p->A550==2 || p->A550>5) ok=0;
+    if(p->A550==3 && p->geo_mb>0 && maxlev>0) ok=0;
+    if(p->A550>=4 && (p->geo_mb>0 || p->geo_curv==1)) ok=0;
+    if(p->A550>=3 && p->geo_mb==0 && (p->A542>0.0 || p->A577>0.0 || p->S137>0.0)) ok=0;
     if(p->B200!=0 || p->X330!=0 || p->A599!=0) ok=0;
     // sediment transport (S 10 1): bed load, Exner (S 31 1/2, S 32 1/2), sand slide; no sediment fractions
     // (nhflow_amr_sed.cpp). Suspended load (S 12 1, S 62 1) on multi-block grids without refinement (nhflow_amr_susp.cpp)
@@ -421,11 +425,22 @@ void nhflow_amr::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(ok==0)
     {
         if(p->mpirank==0)
-        cout<<"NHFLOW AMR (G 1): only for A 510 2/3 or 11/12/13, A 511 1/2, A 520 0/1/2, A 512 0/1/2, A 560 0/1/2/21/22 (not with A 561, A 563), A 519 0/1, A 550 0/1, B 200 0, S 10 0/1 (S 12 0, S 51 0, S 31 1/2, S 32 1/2), "
+        cout<<"NHFLOW AMR (G 1): only for A 510 2/3 or 11/12/13, A 511 1/2, A 520 0/1/2, A 512 0/1/2, A 560 0/1/2/21/22 (not with A 561, A 563), A 519 0/1, A 550 0/1/3/4/5 (3-5 not with A 542, A 577, S 137; 4, 5 on Cartesian grids), B 200 0, S 10 0/1 (S 12 0, S 51 0, S 31 1/2, S 32 1/2), "
             <<"X 10 0/1/2 (X 60 1, X 16 0, A 516 0/1/3), fixed solids A 581-590 (not with G 7 1, A 516 2/4), no solids of the grid file (A 580 1), membranes, nets, DEM, particles, rods or FEM structures, and on a 2D grid Cartesian "
             <<"-- refinement switched off"<<endl;
         maxlev=0;
         return;
+    }
+
+    // breaking with the eddy viscosity of Kennedy et al. on the patches: level 0 keeps its passes for the cells around them;
+    // A 550 4, 5: its crest tracking runs over the patches as well
+    brk_ken = (p->A550>=3 && p->geo_mb==0 && maxlev>0);
+    if(brk_ken)
+    if(nhflow_breaking *b = brk_obj(-1))
+    {
+        b->kn_keep = true;
+        if(p->A550>=4)
+        b->bt_amr = this;
     }
 
     turb = (p->A560!=0) ? 1 : 0;
@@ -1071,6 +1086,14 @@ void nhflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
     if(brk_split || (brk0 && c->blk>0 && c->lev==0))
     if(nhflow_breaking *b = dynamic_cast<nhflow_breaking*>(c->pmom))
     b->brk_defer = true;
+
+    // A 550 3, 4, 5: kennedy_patches runs the parts, with its passes kept for the patches of the next level
+    if(brk_ken)
+    if(nhflow_breaking *b = dynamic_cast<nhflow_breaking*>(c->pmom))
+    {
+        b->brk_defer = true;
+        b->kn_keep = (c->lev<maxlev);
+    }
 
     // material and porosity as driver_ini_nhflow and nhflow_f::ini on level 0
     const int n7 = pp->imax*pp->jmax*(pp->kmax+2);
@@ -2766,6 +2789,10 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
 
         // A 560: k, epsilon/omega and the eddy viscosity of the fresh patches
         turb_regrid(pgc,l,oldP);
+
+        // A 550 3, 4, 5: their breaking events
+        if(brk_ken)
+        kennedy_regrid(l,oldP);
     }
 }
 
@@ -3156,8 +3183,16 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         fill_stage(pgc,l,s);
         tm[0] += MPI_Wtime()-t0;
 
+        // A 550 4, 5: the crests of all grids at t^n
+        if(s==0 && brk_ken)
+        {
+            t0 = MPI_Wtime();
+            crest_track(p,d,pgc,S0);
+            tm[1] += MPI_Wtime()-t0;
+        }
+
         // continuity and momentum fluxes, finest first: the coarser grids take the recorded fine fluxes
-        if(!cdiff)
+        if(!cdiff && !brk_ken)
         {
         for(int l=maxlev; l>=1; --l)
         {
@@ -3211,6 +3246,7 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         {
         // G 31 1: continuity of all grids, the implicit diffusion of all grids in one solve,
         // then their momentum (the momentum fluxes of the finer grids still before the coarser)
+        // (A 550 3, 4, 5 with G 31 0: the same order, every grid with its own diffusion)
         for(int l=maxlev; l>=1; --l)
         {
             t0 = MPI_Wtime();
@@ -3238,9 +3274,13 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         breaking_patches(pgc);
         else if(brk0)
         breaking_level0(pgc,-1);
+        else if(brk_ken)
+        for(int l=1; l<=maxlev; ++l)
+        kennedy_patches(pgc,l,0.0);
         tm[1] += MPI_Wtime()-t0;
 
         t0 = MPI_Wtime();
+        if(cdiff)
         diff_solve(p,pgc,s);
         tdiff += MPI_Wtime()-t0;
 
@@ -3254,6 +3294,7 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
                 nhflow_amr_patch *c = NP(n);
                 pscope ps(pgc,c->d,d0);
                 nhflow_stage_obj S = c->S;
+                if(cdiff)
                 S.pdiff = dkeep;
                 c->pmom->phase_M(c->pp,c->d,pgc,S,s);
             }
@@ -3278,6 +3319,7 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         }
 
         nhflow_stage_obj S = S0;
+        if(cdiff)
         S.pdiff = dkeep;
         mom->phase_M(p,d,pgc,S,s);
         }
@@ -3338,6 +3380,11 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         mom->phase_E(p,d,pgc,S0,s);
     }
     cur_stage = -1;
+
+    // the breaking events of the covered cells from the patches
+    if(brk_ken)
+    for(int l=maxlev; l>=1; --l)
+    kennedy_restrict(l);
 
     regrid_step(p,pgc);
 
