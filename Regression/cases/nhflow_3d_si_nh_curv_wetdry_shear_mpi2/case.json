@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_si_nh_curv_wetdry_shear",
+ "np": 2,
+ "description": "nhflow_3d_si_nh_curv_wetdry_shear on 2 ranks.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::nh_wdhyd, dry_level across the rank interface"
+ ],
+ "architect": "Hans Bihs"
+}

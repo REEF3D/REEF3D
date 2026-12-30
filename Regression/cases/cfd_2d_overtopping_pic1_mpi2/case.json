@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_overtopping_pic1",
+ "np": 2,
+ "steps": 800,
+ "description": "cfd_2d_overtopping_pic1 on 2 ranks: crest and overtopped water are found over the ranks.",
+ "tags": [
+  "2d",
+  "cfd",
+  "waves",
+  "overtopping",
+  "pic",
+  "mpi"
+ ],
+ "covers": [
+  "pic_f::water_crest, water_over on more than one rank"
+ ],
+ "architect": "Hans Bihs"
+}

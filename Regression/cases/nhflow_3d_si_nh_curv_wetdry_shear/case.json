@@ -1,0 +1,23 @@
+{
+ "description": "NHFLOW semi-implicit non-hydrostatic step (A 510 11, A 520 2) on a curvilinear grid with sheared lines (G 50 2, 24 deg): a sheet of 1 - 5 cm over a rough lip between two piers and side banks, 70 x 24 x 4 cells of 5 cm. Columns of the sheet fall dry within a step next to non-hydrostatic ones. Before, the pattern of the wetting and drying did not settle and the run was lost at step 55; three passes at most now.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 200,
+ "files": [
+  "curvgrid.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::nh_wdhyd (the columns next to a column that falls dry in the step hydrostatic)",
+  "nhflow_momentum_SI::dry_level (the level of the explicit cross gradient not below the bed)",
+  "nhflow_momentum_SI::nh_curv_phi_corr (no phi term on faces between nearly dry columns)"
+ ],
+ "architect": "Hans Bihs"
+}
