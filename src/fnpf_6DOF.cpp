@@ -2649,7 +2649,7 @@ void fnpf_6DOF::solve_psi_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *pso
     
     {
     fnpf_psi_tol tol(p);
-    amr->lap_solve_psi(p,c,pgc,psolv,pf,&fs[0],&Ds[0]);
+    amr->lap_solve_psi(p,c,pgc,psolv,pf,&fs[0],&Ds[0],slot,ts);
     }
     psi_count(p->solveriter);
     
