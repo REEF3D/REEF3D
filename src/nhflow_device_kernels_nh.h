@@ -56,9 +56,10 @@ Architect: Hans Bihs
 //    nhk_ccrs      D and O of a coarse column
 //    nhk_cinv      V = D^-1
 //    nhk_capl      y = A x; form 1: y = b - A x, 2: y = b + A x
-//    nhk_cdot      partial sums of w.v0 .. w.v3 per part of 32 columns; form 1: w.w and max |w|
-//    nhk_csum      the four sums (form 1: the second one the maximum) into the scalars at ti[8]
-//    nhk_csub      w -= s0 v0 + .. + s3 v3, the scalars at ti[8]
+//    nhk_cdot      partial sums of w.v0 .. w.v(nv-1) per part of 32 columns, nv = ti[7] <= 4; form 1: w.w and max |w|;
+//                  form 2: w.w as the fifth sum
+//    nhk_csum      the sums (form 1: the second one the maximum; form 3: the first one) into the scalars at ti[8]
+//    nhk_csub      w -= s0 v0 + .. , nv = ti[7] vectors, the scalars at ti[8]; form 1: the partial sums of w.w of the result
 //    nhk_cscl      w /= sqrt(s) of the scalar at ti[8]; form 1: y = w / sqrt(s)
 //    nhk_cadd      x += r[45] z0 + .. + r[48] z3
 //  ti: [0] nx, [1] ny, [2] cx, [3] cy (the next coarser level), [4] rx, [5] ry, [6] colour, [7] first, [8] slot, [9] parts
@@ -965,6 +966,8 @@ NHF_INL void nhk_cdot(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     sfr s1 = 0.0f;
     sfr s2 = 0.0f;
     sfr s3 = 0.0f;
+    sfr s4 = 0.0f;
+    const int nv = P.ti[7];
 
     if(P.form==1)
     for(int q=g*L; q<e; ++q)
@@ -980,15 +983,17 @@ NHF_INL void nhk_cdot(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     {
     const sfr a = w[q];
     s0 += a*F[P.a[1]+q];
-    s1 += a*F[P.a[2]+q];
-    s2 += a*F[P.a[3]+q];
-    s3 += a*F[P.a[4]+q];
+    if(nv>1) s1 += a*F[P.a[2]+q];
+    if(nv>2) s2 += a*F[P.a[3]+q];
+    if(nv>3) s3 += a*F[P.a[4]+q];
+    if(P.form==2) s4 += a*a;
     }
 
-    F[P.a[5]+4*g] = s0;
-    F[P.a[5]+4*g+1] = s1;
-    F[P.a[5]+4*g+2] = s2;
-    F[P.a[5]+4*g+3] = s3;
+    F[P.a[5]+5*g] = s0;
+    F[P.a[5]+5*g+1] = s1;
+    F[P.a[5]+5*g+2] = s2;
+    F[P.a[5]+5*g+3] = s3;
+    F[P.a[5]+5*g+4] = s4;
 }
 
 //  a: [5] the parts, [6] the scalars; the sums with the round-off carried along
@@ -1000,12 +1005,12 @@ NHF_INL void nhk_csum(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
     if(P.form==1 && g==1)
     for(int q=0; q<P.ti[9]; ++q)
-    s = p[4*q]<=s ? s : p[4*q];
+    s = p[5*q]<=s ? s : p[5*q];
 
     else
     for(int q=0; q<P.ti[9]; ++q)
     {
-    const sfr y = p[4*q]-e;
+    const sfr y = p[5*q]-e;
     const sfr t = s+y;
     e = (t-s)-y;
     s = t;
@@ -1014,14 +1019,34 @@ NHF_INL void nhk_csum(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     F[P.a[6]+P.ti[8]+g] = s;
 }
 
-//  a: [0] w, [1] .. [4] v0 .. v3, [6] the scalars
+//  a part of 32 columns; a: [0] w, [1] .. [4] v0 .. v3, [5] the parts, [6] the scalars
 NHF_INL void nhk_csub(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
-    const int v = nhf_cv(P,g/P.ti[1],g%P.ti[1]);
+    const int n1 = (P.ti[0]+2)*(P.ti[1]+2)*NHF_KB;
+    const int L = 32*NHF_KB;
+    const int e = (g+1)*L<n1 ? (g+1)*L : n1;
     const device sfr *h = F + P.a[6] + P.ti[8];
+    const int nv = P.ti[7];
+    const sfr h0 = h[0];
+    const sfr h1 = h[1];
+    const sfr h2 = h[2];
+    const sfr h3 = h[3];
+    sfr s = 0.0f;
 
-    for(int r=v; r<v+NHF_KB; ++r)
-    F[P.a[0]+r] -= h[0]*F[P.a[1]+r] + h[1]*F[P.a[2]+r] + h[2]*F[P.a[3]+r] + h[3]*F[P.a[4]+r];
+    for(int r=g*L; r<e; ++r)
+    {
+    sfr t = h0*F[P.a[1]+r];
+    if(nv>1) t += h1*F[P.a[2]+r];
+    if(nv>2) t += h2*F[P.a[3]+r];
+    if(nv>3) t += h3*F[P.a[4]+r];
+
+    const sfr a = F[P.a[0]+r] - t;
+    F[P.a[0]+r] = a;
+    s += a*a;
+    }
+
+    if(P.form==1)
+    F[P.a[5]+5*g] = s;
 }
 
 //  a: [0] w, [1] y (form 1), [6] the scalars
@@ -1040,14 +1065,20 @@ NHF_INL void nhk_cscl(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     }
 }
 
-//  a: [0] x, [1] .. [4] z0 .. z3; form 1: x = 0 before
+//  a: [0] x, [1] .. [4] z0 .. z3, the first ti[7] of them; form 1: x = 0 before
 NHF_INL void nhk_cadd(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int v = nhf_cv(P,g/P.ti[1],g%P.ti[1]);
+    const int nv = P.ti[7];
 
     for(int r=v; r<v+NHF_KB; ++r)
-    F[P.a[0]+r] = (P.form==1 ? 0.0f : F[P.a[0]+r])
-                + P.r[45]*F[P.a[1]+r] + P.r[46]*F[P.a[2]+r] + P.r[47]*F[P.a[3]+r] + P.r[48]*F[P.a[4]+r];
+    {
+    sfr t = (P.form==1 ? 0.0f : F[P.a[0]+r]) + P.r[45]*F[P.a[1]+r];
+    if(nv>1) t += P.r[46]*F[P.a[2]+r];
+    if(nv>2) t += P.r[47]*F[P.a[3]+r];
+    if(nv>3) t += P.r[48]*F[P.a[4]+r];
+    F[P.a[0]+r] = t;
+    }
 }
 
 )

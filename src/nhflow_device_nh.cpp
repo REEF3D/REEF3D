@@ -39,7 +39,9 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"host_threads.h"
 #include<cmath>
+#include<atomic>
 #include<chrono>
 #include<algorithm>
 
@@ -123,7 +125,7 @@ long nhflow_device::nh_levels(lexer *p)
 
     czero = o; o += nh_up(v);
     cparts = (v+32*KB-1)/(32*KB);
-    cpart = o; o += nh_up(4*cparts);
+    cpart = o; o += nh_up(5*cparts);
     csc = o; o += 64;
     return o;
 }
@@ -243,13 +245,19 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
     double rlast = r0;
     std::vector<double> H((cm+1)*cm), cs(cm), sn(cm), g(cm+1), y(cm+4);
 
-    auto dot = [&](long w, const long *v, int slot, int form)
+    const long z4[4] = {czero,czero,czero,czero};
+
+    // form 0: w.v0 .. w.v(nv-1) into the scalars from slot, 1: w.w and the largest |w| into slot, slot+1; 2: as 0, and w.w
+    // into slot+4
+    auto dot = [&](long w, const long *v, int slot, int form, int nv)
     {
-        nh_run(NHK_cdot,0,{w,v[0],v[1],v[2],v[3],cpart,csc},cparts,form,0,0,slot);
-        nh_run(NHK_csum,0,{w,v[0],v[1],v[2],v[3],cpart,csc},4,form,0,0,slot);
+        nh_run(NHK_cdot,0,{w,v[0],v[1],v[2],v[3],cpart,csc},cparts,form,0,nv,slot);
+        nh_run(NHK_csum,0,{w,v[0],v[1],v[2],v[3],cpart,csc},form==1 ? 2 : (form==2 ? 5 : nv),form,0,nv,slot);
     };
 
-    const long z4[4] = {czero,czero,czero,czero};
+    // the slots of the scalars: 0, 1 the norm and the maximum, nsub the norm after the last launch of nhk_csub, 8+l the
+    // products with the vectors l >= 4, n0s-4 .. n0s-1 those with the first four, n0s the norm before
+    const int nsub = 4, n0s = 8+cm+4;
 
     if(refresh)
     {
@@ -263,7 +271,7 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
     for(int cyc=0; cyc<40; ++cyc)
     {
         // V0 = r/|r|: its norm from the sums on the device (slot 0)
-        dot(rv,z4,0,1);
+        dot(rv,z4,0,1,0);
         nh_run(NHK_cscl,0,{rv,cV[0],0,0,0,0,csc},nc,1,0,0,0);
 
         const double target = 0.9*beta*stop/res;
@@ -286,23 +294,26 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
             {
                 long v[4];
 
-                dot(cV[jj+1],z4,8+cm+4,1);
-
+                // the products with the vectors; the launch of the first four adds the norm (n0s)
                 for(int l=0; l<=jj; l+=4)
                 {
                 for(int q=0; q<4; ++q)
                 v[q] = l+q<=jj ? cV[l+q] : czero;
-                dot(cV[jj+1],v,8+l,0);
+                dot(cV[jj+1],v,l==0 ? n0s-4 : 8+l,l==0 ? 2 : 0,std::min(4,jj+1-l));
                 }
 
+                // the last launch adds the norm of the result
                 for(int l=0; l<=jj; l+=4)
                 {
                 for(int q=0; q<4; ++q)
                 v[q] = l+q<=jj ? cV[l+q] : czero;
-                nh_run(NHK_csub,0,{cV[jj+1],v[0],v[1],v[2],v[3],0,csc},nc,0,0,0,8+l);
+                const bool last = l+4>jj;
+                nh_run(NHK_csub,0,{cV[jj+1],v[0],v[1],v[2],v[3],cpart,csc},cparts,last ? 1 : 0,0,std::min(4,jj+1-l),l==0 ? n0s-4 : 8+l);
+
+                if(last)
+                nh_run(NHK_csum,0,{cV[jj+1],v[0],v[1],v[2],v[3],cpart,csc},1,3,0,0,nsub);
                 }
 
-                dot(cV[jj+1],z4,0,1);
                 be->sync(err);
                 ++nsync;
 
@@ -310,9 +321,9 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
                 return -1;
 
                 for(int l=0; l<=jj; ++l)
-                H[l*cm+jj] += nh_scalar(8+l);
+                H[l*cm+jj] += nh_scalar(l<4 ? n0s-4+l : 8+l);
 
-                const double n0 = nh_scalar(8+cm+4), n1 = nh_scalar(0);
+                const double n0 = nh_scalar(n0s), n1 = nh_scalar(nsub);
                 h1 = sqrt(std::max(n1,0.0));
 
                 if(!std::isfinite(n0) || !std::isfinite(n1))
@@ -345,7 +356,7 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
             break;
 
             if(jj<cm)
-            nh_run(NHK_cscl,0,{cV[jj],0,0,0,0,0,csc},nc,0,0,0,0);
+            nh_run(NHK_cscl,0,{cV[jj],0,0,0,0,0,csc},nc,0,0,0,nsub);
         }
 
         for(int l=jj-1; l>=0; --l)
@@ -364,12 +375,12 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
         v[q] = l+q<jj ? cZ[l+q] : czero;
         cy[q] = l+q<jj ? y[l+q] : 0.0;
         }
-        nh_run(NHK_cadd,0,{x,v[0],v[1],v[2],v[3]},nc,(cyc==0 && l==0) ? 1 : 0);
+        nh_run(NHK_cadd,0,{x,v[0],v[1],v[2],v[3]},nc,(cyc==0 && l==0) ? 1 : 0,0,std::min(4,jj-l));
         }
 
         // the true residual
         nh_run(NHK_capl,0,{D,O,x,cV[cm],b},nc,1);
-        dot(cV[cm],z4,0,1);
+        dot(cV[cm],z4,0,1,0);
         be->sync(err);
         ++nsync;
 
@@ -449,15 +460,22 @@ template<class R> int nhflow_device::nh_islands(lexer *p)
     const unsigned char *fs = B + offB[NB_FS4];
     const int nx = p->knox, ny = p->knoy;
     auto id = [&](int a, int b) { return long(a-p->imin)*p->jmax + (b-p->jmin); };
-    int ndry = 0;
+    std::atomic<int> ndry(0);
 
-    for(int a=0; a<nx; ++a)
-    for(int b=0; b<ny; ++b)
-    if(fs[id(a,b)]>0 && pw[id(a,b)]<R(0.5))
+    host_par(nx,[&](int a0, int a1)
     {
-    pw[id(a,b)] = R(0);
-    ++ndry;
-    }
+        int m = 0;
+
+        for(int a=a0; a<a1; ++a)
+        for(int b=0; b<ny; ++b)
+        if(fs[id(a,b)]>0 && pw[id(a,b)]<R(0.5))
+        {
+        pw[id(a,b)] = R(0);
+        ++m;
+        }
+
+        ndry += m;
+    });
 
     if(ndry==0)
     return 0;
@@ -521,10 +539,14 @@ template<class R> int nhflow_device::nh_pattern(lexer *p)
     const R *Hx = (const R*)F + offF[NA_SHX], *Hy = (const R*)F + offF[NA_SHY];
     const R *eta = (const R*)F + offF[NA_SETI], *dep = (const R*)F + offF[NA_DEP];
     const unsigned char *fs = B + offB[NB_FS4];
-    int change = 0;
+    std::atomic<int> change(0);
     csw.assign(NS,0);
 
-    for(int a=0; a<p->knox; ++a)
+    host_par(p->knox,[&](int a0, int a1)
+    {
+    int m = 0;
+
+    for(int a=a0; a<a1; ++a)
     for(int b=0; b<p->knoy; ++b)
     {
         const long q = long(a-p->imin)*p->jmax + (b-p->jmin);
@@ -539,9 +561,12 @@ template<class R> int nhflow_device::nh_pattern(lexer *p)
         {
         pw[q] = wet ? R(1) : R(0);
         csw[q] = 1;
-        ++change;
+        ++m;
         }
     }
+
+    change += m;
+    });
 
     return change;
 }
@@ -556,7 +581,9 @@ template<class R> void nhflow_device::nh_wdhyd(lexer *p, bool sw)
 
     auto dry = [&](long q) { return fs[q]!=0 && ((wet[q]==1 && pw[q]<R(0.5)) || (sw && csw.size()==size_t(NS) && csw[q])); };
 
-    for(int a=0; a<p->knox; ++a)
+    host_par(p->knox,[&](int a0, int a1)
+    {
+    for(int a=a0; a<a1; ++a)
     for(int b=0; b<p->knoy; ++b)
     {
         const long q = long(a-p->imin)*p->jmax + (b-p->jmin);
@@ -573,6 +600,7 @@ template<class R> void nhflow_device::nh_wdhyd(lexer *p, bool sw)
             ph[c+m] = R(0);
         }
     }
+    });
 }
 
 // the columns whose rows changed their kind since the hierarchy was built (colpat of nh_solve_mg); set: keep the new ones
@@ -580,8 +608,8 @@ template<class R> int nhflow_device::nh_lagpat(lexer *p, bool set, long &nact)
 {
     const R *pw = (const R*)F + offF[NA_CPW], *act = (const R*)F + offF[NA_CAC];
     const unsigned char *fs = B + offB[NB_FS4];
-    int n = 0;
-    nact = 0;
+    std::atomic<int> n(0);
+    std::atomic<long> na(0);
 
     if(clag.size()!=size_t(NS))
     {
@@ -589,7 +617,12 @@ template<class R> int nhflow_device::nh_lagpat(lexer *p, bool set, long &nact)
     n = 1;
     }
 
-    for(int a=0; a<p->knox; ++a)
+    host_par(p->knox,[&](int a0, int a1)
+    {
+    int m = 0;
+    long ma = 0;
+
+    for(int a=a0; a<a1; ++a)
     {
     const long q0 = long(a-p->imin)*p->jmax - p->jmin;
 
@@ -599,14 +632,19 @@ template<class R> int nhflow_device::nh_lagpat(lexer *p, bool set, long &nact)
         continue;
 
         const char c = char((pw[q]>R(0.5) ? 1 : (pw[q]>R(0) ? 4 : 0)) + (act[q]>R(0.5) ? 2 : 0));
-        nact += act[q]>R(0.5) ? 1 : 0;
-        n += c!=clag[q] ? 1 : 0;
+        ma += act[q]>R(0.5) ? 1 : 0;
+        m += c!=clag[q] ? 1 : 0;
 
         if(set)
         clag[q] = c;
         }
     }
 
+    n += m;
+    na += ma;
+    });
+
+    nact = na;
     return n;
 }
 
@@ -688,7 +726,7 @@ void nhflow_device::nh_solve(lexer *p)
         nh_rows(H,NHK_cres);
         nh_rows(H,NHK_casm);
         nh_run(NHK_cdot,0,{cl[0].b,czero,czero,czero,czero,cpart,csc},cparts,1);
-        nh_run(NHK_csum,0,{cl[0].b,czero,czero,czero,czero,cpart,csc},4,1);
+        nh_run(NHK_csum,0,{cl[0].b,czero,czero,czero,czero,cpart,csc},2,1);
 
         // the first pass: the residual of the start with phi = 0, b + A (0, phi): the stop is relative to the smaller one of
         // the two (nh_solve_mg)
@@ -705,7 +743,7 @@ void nhflow_device::nh_solve(lexer *p)
         run(NHK_cupd,K);
         nh_run(NHK_capl,0,{cl[0].D,cl[0].O,cV[0],cV[1],cl[0].b},long(cl[0].nx)*cl[0].ny,2);
         nh_run(NHK_cdot,0,{cV[1],czero,czero,czero,czero,cpart,csc},cparts,1);
-        nh_run(NHK_csum,0,{cV[1],czero,czero,czero,czero,cpart,csc},4,1,0,0,4);
+        nh_run(NHK_csum,0,{cV[1],czero,czero,czero,czero,cpart,csc},2,1,0,0,4);
         }
 
         be->sync(err);
