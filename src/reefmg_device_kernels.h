@@ -193,6 +193,8 @@ struct rmg_tp
     int rc;           // rmg_resid_at_mf: no residual in the regular columns of this colour (-1: every cell)
     int sd;           // rmg_coarsen: the sides with a fixed value beyond the domain (1 x-, 2 x+, 4 y-, 8 y+)
     float wx, wy;     // rmg_restrict_residual: the share of the first child in the last coarse cell of x and y (0.5: equal)
+    int ed;           // rmg_coarsen: 1 a coupling to an inactive cell is one to the value 0 there (the patches of a refined
+                      // grid, reefmg_composite), 0 as any other
 };
 
 inline int rmg_q(int i, int j, int k, int hh, int si, int sk)
@@ -599,6 +601,13 @@ inline void rmg_coarsen(const rmg_tp T, int M, int R, int K,
             vp = fp[qf]; vn = fn[qf]; vs = fs[qf]; vw = fw[qf];
             ve = fe[qf]; vt = ft[qf]; vb = fb[qf];
         }
+        if(T.ed!=0)
+        {
+            if(fact[rmg_q(i+1,j,k,T.fhh,T.fsi,T.fsk)]==0) vn = 0.0f;
+            if(fact[rmg_q(i-1,j,k,T.fhh,T.fsi,T.fsk)]==0) vs = 0.0f;
+            if(fact[rmg_q(i,j+1,k,T.fhh,T.fsi,T.fsk)]==0) vw = 0.0f;
+            if(fact[rmg_q(i,j-1,k,T.fhh,T.fsi,T.fsk)]==0) ve = 0.0f;
+        }
         const float hxf = fhx[i+1], hyf = fhy[j+1];
         const float vol = hxf*hyf;
 
@@ -871,6 +880,50 @@ inline void rmg_apply(const rmg_lp P, int m, int r, int k, int mode,
     if(x.k>0)
     a += cb[q]*u[q-P.sk];
     y[q] = (mode!=0) ? f[q] - a : a;
+}
+
+//  rmg_apply at the cells with lf not 0, 0 at the others (the composite solve of a refined grid, reefmg_composite)
+inline void rmg_apply_mask(const rmg_lp P, int m, int r, int k, int mode,
+                           const device float *f, const device float *u, device float *y,
+                           const device float *cp, const device float *cn,
+                           const device float *cs, const device float *cw,
+                           const device float *ce, const device float *ct,
+                           const device float *cb, const device unsigned char *lf)
+{
+    if(m>=P.hh)
+    return;
+    const rmg_ijk x = rmg_cell(m,r,k,P.ny);
+    if(!x.ok || x.i>=P.nx)
+    return;
+    const int q = rmg_q(x.i,x.j,x.k,P.hh,P.si,P.sk);
+    if(lf[q]==0)
+    {
+        y[q] = 0.0f;
+        return;
+    }
+    rmg_apply(P,m,r,k,mode,f,u,y,cp,cn,cs,cw,ce,ct,cb);
+}
+
+//  layer k of column t of a list of n columns: d = sum of w s (mode 0) or d += (mode 1) over the up to nm source columns
+//  of the list; li: the places of the columns in layer 0, the destination first, -1 none; lw the weights
+struct rmg_gp
+{
+    int n, nm, mode;
+    int skd, sks;
+};
+
+inline void rmg_gather(const rmg_gp G, int t, int k, device float *d, const device float *s,
+                       const device int *li, const device float *lw)
+{
+    float a = 0.0f;
+    for(int m=0; m<G.nm; ++m)
+    {
+        const int q = li[(m+1)*G.n+t];
+        if(q>=0)
+        a += lw[m*G.n+t]*s[q+k*G.sks];
+    }
+    const int o = li[t] + k*G.skd;
+    d[o] = (G.mode!=0) ? d[o] + a : a;
 }
 
 //  rmg_apply on a level 0 of several grids (RMG_RS): a neighbour that stands for a cell of another grid takes the

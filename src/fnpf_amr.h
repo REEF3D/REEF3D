@@ -165,6 +165,7 @@ struct fnpf_amr_patch : public reefamr_patch
 };
 
 class reefckpt;
+class reefmg_composite;
 
 class fnpf_amr : public reefamr, public amr_column_lookup, public fnpf_crest_patches
 {
@@ -412,6 +413,18 @@ private:
     void start_result(int kind, int it, double r0);
     void start_store(lexer*, int kind, double t);
     reefmg_core *mg0 = nullptr;     // level-0 multigrid of the preconditioner
+
+    // N 16 2-5: the solves on all grids on a device (reefmg_composite), the residual and the convergence test here
+    reefmg_composite *comp = nullptr;
+    int comp_layout = -1;           // the layout of comp; compon: it could be set up
+    bool compon = false, comprows = false;  // comprows: the last preparation wrote the rows of comp, not those of the patch multigrids
+    vector<vector<int>> comp_map;   // [g+1]: the places of the leaf unknowns lg.lq in comp
+    vector<int> comp_id;            // patch of this rank -> its number in comp
+    int comp_kind() const;          // the device of N 16 (reefmg_core::set_device), 0 none
+    bool comp_now() const;          // this solve on the device
+    void comp_setup();
+    void comp_rows(ghostcell*);
+    bool comp_solve(double tol, int maxit, int &it, double &bn, double &rn, double &r0);
     reefamr_xzlu xz0;               // a 2D grid: the exact level-0 solve instead of the V-cycle
     bool xz0on = false;
     long xz0key[3] = {-1,-1,-1};

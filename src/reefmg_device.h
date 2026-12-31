@@ -259,6 +259,12 @@ public:
     //  default): neither. Not with the column data of N 27, not with the tiled smoothing
     void set_sides(int mask);
 
+    //  The composite solve of a refined grid (reefmg_composite): one device per refinement level.  join: the kernels of
+    //  this device are queued with those of m, in one order, and sync() of either waits for both.  aux: memory of the
+    //  device number id, visible to the host (allocated anew where bytes is larger than before; bytes 0: as it is)
+    virtual void join(reefmg_device *m)=0;
+    virtual void* aux(int id,long bytes)=0;
+
     //  level 0 lies at the byte offset off of the caller's buffer b (Metal: an MTLBuffer), the memory ext0 of the next
     //  build(): the device binds that buffer itself. Metal orders launches by the buffers they use: with a buffer
     //  of its own around the same memory (build without this) the launches of the caller and of the solve are not
@@ -379,7 +385,14 @@ public:
     int tail_level(int nuse) const;
 
 protected:
+    friend class reefmg_composite;
+
     //  queued kernels, implemented by each device
+    //  y = A u (f < 0) or f - A u at the cells of level 0 where the bytes of aux im are not 0 (im < 0: RMG_ACT), else 0
+    virtual void k_apply_mask(int f,int u,int y,int im)=0;
+    //  array a of level 0 at the n columns of the list (rmg_gather) from array b of level 0 of s; the list in aux
+    //  il (places) and il+1 (weights), nm sources per column, mode 0 set, 1 add
+    virtual void k_gather(int a,reefmg_device *s,int b,int il,int n,int nm,int mode)=0;
     //  zero: first half-sweep from u = 0 (the other colour not read, set to 0)
     virtual void k_smooth(int l,int colour,int zero)=0;
     virtual void k_restrict(int l)=0;        // f(l+1) = R (f - A u)(l), u(l+1) = 0
@@ -419,6 +432,7 @@ protected:
     int kmethod=0;       //  set_method
     int sides=-1;        //  set_sides, and the shares of the first child per level
     std::vector<float> wlx, wly;
+    int edges=0;         //  rmg_tp::ed of level 0
     void queue_min(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,int q);
     float ktarget=0.0f;  //  set_target
     int kfarr=RMG_KT;

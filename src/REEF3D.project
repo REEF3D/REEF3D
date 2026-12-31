@@ -86,6 +86,7 @@
     <VirtualDirectory Name="Solver">
       <VirtualDirectory Name="REEFMG">
         <File Name="reefmg.h"/>
+        <File Name="reefmg_composite.h"/>
         <File Name="reefmg_core.h"/>
         <File Name="reefmg2D.h"/>
         <File Name="reefmg_device.h"/>
@@ -1764,6 +1765,7 @@
         <File Name="fnpf_amr_sub.cpp"/>
         <File Name="fnpf_amr_print.cpp"/>
         <File Name="fnpf_amr_lap.cpp"/>
+        <File Name="fnpf_amr_device.cpp"/>
         <File Name="fnpf_amr_start.cpp"/>
         <File Name="fnpf_amr_theta.cpp"/>
         <File Name="fnpf_amr.cpp"/>
@@ -1816,6 +1818,7 @@
     <VirtualDirectory Name="Solver">
       <VirtualDirectory Name="REEFMG">
         <File Name="reefmg.cpp"/>
+        <File Name="reefmg_composite.cpp"/>
         <File Name="reefmg_core.cpp"/>
         <File Name="reefmg2D.cpp"/>
         <File Name="reefmg_device.cpp"/>

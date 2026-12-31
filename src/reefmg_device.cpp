@@ -95,6 +95,7 @@ rmg_kern::rmg_tp reefmg_device::tp(int l) const
     T.sd=sides>0? sides : 0;
     T.wx=(sides>=0 && l<(int)wlx.size())? wlx[l] : 0.5f;
     T.wy=(sides>=0 && l<(int)wly.size())? wly[l] : 0.5f;
+    T.ed=(l==0)? edges : 0;
     return T;
 }
 
@@ -954,6 +955,15 @@ namespace
 
         bool sync(std::string &) override {return true;}
 
+        void join(reefmg_device*) override {}
+
+        void* aux(int id,long bytes) override
+        {
+            if(id>=(int)auxm.size()) auxm.resize(id+1);
+            if((long)auxm[id].size()<bytes) auxm[id].assign((size_t)bytes,0);
+            return auxm[id].data();
+        }
+
         long memory_bytes() const override
         {
             return blockbytes+(own0? lay[0].bytes : 0);
@@ -1097,6 +1107,27 @@ namespace
             else
             rmg_kern::rmg_apply(P,m,r,k,mode,ff,F(l,u),F(l,y),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                 F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B));
+        }
+
+        void k_apply_mask(int f,int u,int y,int im) override
+        {
+            const rmg_kern::rmg_lp P=lp(0);
+            const int mode=(f>=0)? 1 : 0;
+            const unsigned char *lf=(im>=0)? (const unsigned char*)aux(im,0) : A(0);
+            for(int k=0;k<P.nz;++k)
+            for(int r=0;r<2*P.nx;++r)
+            for(int m=0;m<P.hh;++m)
+            rmg_kern::rmg_apply_mask(P,m,r,k,mode,F(0,(f>=0)? f : u),F(0,u),F(0,y),F(0,RMG_P),F(0,RMG_N),F(0,RMG_S),
+                                     F(0,RMG_W),F(0,RMG_E),F(0,RMG_T),F(0,RMG_B),lf);
+        }
+
+        void k_gather(int a,reefmg_device *s,int b,int il,int n,int nm,int mode) override
+        {
+            reefmg_device_ref *S=static_cast<reefmg_device_ref*>(s);
+            const rmg_kern::rmg_gp G={n,nm,mode,(int)lay[0].sk,(int)S->lay[0].sk};
+            for(int k=0;k<desc[0].nz;++k)
+            for(int t=0;t<n;++t)
+            rmg_kern::rmg_gather(G,t,k,F(0,a),S->F(0,b),(const int*)aux(il,0),(const float*)aux(il+1,0));
         }
 
         void k_axpy3(int l,int w,float c0,int a,float c1,int b,float c2) override
@@ -1249,6 +1280,7 @@ namespace
         }
 
         std::vector<char*> base;
+        std::vector<std::vector<char> > auxm;   // aux()
         char *own0=0, *block=0;
         long blockbytes=0;
     };

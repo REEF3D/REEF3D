@@ -296,6 +296,25 @@ kernel void k_apply(constant rmg_lp &P [[buffer(0)]], constant int &mode [[buffe
     rmg_apply(P,int(g.x),int(g.y),int(g.z),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb);
 }
 
+kernel void k_apply_mask(constant rmg_lp &P [[buffer(0)]], constant int &mode [[buffer(1)]],
+                         const device float *f [[buffer(2)]], const device float *u [[buffer(3)]],
+                         device float *y [[buffer(4)]],
+                         const device float *cp [[buffer(5)]], const device float *cn [[buffer(6)]],
+                         const device float *cs [[buffer(7)]], const device float *cw [[buffer(8)]],
+                         const device float *ce [[buffer(9)]], const device float *ct [[buffer(10)]],
+                         const device float *cb [[buffer(11)]], const device unsigned char *lf [[buffer(12)]],
+                         uint3 g [[thread_position_in_grid]])
+{
+    rmg_apply_mask(P,int(g.x),int(g.y),int(g.z),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb,lf);
+}
+
+kernel void k_gather(constant rmg_gp &G [[buffer(0)]], device float *d [[buffer(1)]], const device float *s [[buffer(2)]],
+                     const device int *li [[buffer(3)]], const device float *lw [[buffer(4)]],
+                     uint2 g [[thread_position_in_grid]])
+{
+    rmg_gather(G,int(g.x),int(g.y),d,s,li,lw);
+}
+
 kernel void k_apply_ring(constant rmg_lp &P [[buffer(0)]], constant int &mode [[buffer(1)]],
                          const device float *f [[buffer(2)]], const device float *u [[buffer(3)]],
                          device float *y [[buffer(4)]],
@@ -481,7 +500,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
     enum {PS_SMOOTH=0, PS_SMOOTH_H, PS_TAIL, PS_RESTRICT, PS_PROLONG, PS_COARSEN, PS_FACTOR, PS_FACTOR_H,
           PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT,
           PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC,
-          PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING, PS_KRED,
+          PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING, PS_KRED, PS_APPLY_MASK, PS_GATHER,
           PS_N1,                                        // the kernels of the first library
           PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P, PS_DF_STEP,
           PS_N2,                                        // the double-float library ends, the tile's begins
@@ -490,7 +509,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                                 "k_coarsen","k_factor","k_factor_h","k_wrap","k_zero",
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
                                 "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc",
-                                "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring","k_kred",
+                                "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring","k_kred","k_apply_mask","k_gather",
                                 "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p","k_df_step","k_tile"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
@@ -734,6 +753,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             std::string e;
             sync(e);
             free_buffers();
+            for(obj x : auxb) release(x);
         }
 
         std::string name() const override
@@ -821,7 +841,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                 err=fail;
                 return false;
             }
-            if(!enc && done.empty()) return true;
+            if(!st->enc && st->done.empty()) return true;
 
             commit_and_wait();
 
@@ -835,23 +855,38 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
 
         long memory_bytes() const override {return bytes;}
 
+        void join(reefmg_device *m) override {st=static_cast<reefmg_device_metal*>(m)->st;}
+
+        void* aux(int id,long nb) override
+        {
+            if(id>=(int)auxb.size()) auxb.resize(id+1,nullptr);
+            if(nb>0 && (!auxb[id] || (long)msg<nsuint>(auxb[id],RMG_SEL("length"))<nb))
+            {
+                std::string e;
+                release(auxb[id]);
+                auxb[id]=new_buffer(nb,e);
+                if(!auxb[id]){failed=true; fail=e;}
+            }
+            return auxb[id]? contents(auxb[id]) : nullptr;
+        }
+
         bool one_buffer() const override {return onebuf;}
 
         //  the number of the command buffers on their way (done keeps them until the next sync)
         long mark() override
         {
             flush();
-            return (long)done.size();
+            return (long)st->done.size();
         }
 
         void wait_mark(long m) override
         {
-            if(m<1 || m>(long)done.size()) return;
+            if(m<1 || m>(long)st->done.size()) return;
             const auto t0=std::chrono::steady_clock::now();
-            while(msg<long>(done[m-1],RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+            while(msg<long>(st->done[m-1],RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
             if(std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()>0.2)
             {
-                msg<void>(done[m-1],RMG_SEL("waitUntilCompleted"));
+                msg<void>(st->done[m-1],RMG_SEL("waitUntilCompleted"));
                 break;
             }
         }
@@ -1114,6 +1149,39 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             dispatch3(e,ps,P.hh,2*P.nx,P.nz);
         }
 
+        void k_apply_mask(int f,int u,int y,int im) override
+        {
+            const rmg_kern::rmg_lp P=lp(0);
+            const int mode=(f>=0)? 1 : 0;
+            obj e=begin(PS_APPLY_MASK,0);
+            bytes_at(e,&P,sizeof(P),0);
+            bytes_at(e,&mode,sizeof(mode),1);
+            const int v[]={(f>=0)? f : u,u,y};
+            const int c[]={RMG_P,RMG_N,RMG_S,RMG_W,RMG_E,RMG_T,RMG_B};
+            const int ac[]={RMG_ACT};
+            bind(e,0,v,3,2);
+            bind(e,0,c,7,5);
+            if(im<0) bind(e,0,ac,1,12);
+            else msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),auxb[im],(nsuint)0,(nsuint)12);
+            dispatch3(e,PS_APPLY_MASK,P.hh,2*P.nx,P.nz);
+        }
+
+        void k_gather(int a,reefmg_device *s,int b,int il,int n,int nm,int mode) override
+        {
+            if(n<=0) return;
+            reefmg_device_metal *S=static_cast<reefmg_device_metal*>(s);
+            const rmg_kern::rmg_gp G={n,nm,mode,(int)lay[0].sk,(int)S->lay[0].sk};
+            obj e=begin(PS_GATHER,0);
+            bytes_at(e,&G,sizeof(G),0);
+            const int va[]={a};
+            bind(e,0,va,1,1);
+            msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),S->buf[0],
+                      (nsuint)(S->lbase[0]+S->lay[0].off[S->amap(0,b)]),(nsuint)2);
+            msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),auxb[il],(nsuint)0,(nsuint)3);
+            msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),auxb[il+1],(nsuint)0,(nsuint)4);
+            dispatch3(e,PS_GATHER,n,desc[0].nz,1);
+        }
+
         void k_axpy3(int l,int w,float c0,int a,float c1,int b,float c2) override
         {
             rmg_kern::rmg_vp V;
@@ -1336,25 +1404,25 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         obj begin(int k,int l)
         {
             curlev=l;
-            if(!enc)
+            if(!st->enc)
             {
                 pool p;
-                cb=retain(msg<obj>(ctx.queue,RMG_SEL("commandBuffer")));
-                enc=retain(msg<obj>(cb,RMG_SEL("computeCommandEncoder")));
+                st->cb=retain(msg<obj>(ctx.queue,RMG_SEL("commandBuffer")));
+                st->enc=retain(msg<obj>(st->cb,RMG_SEL("computeCommandEncoder")));
             }
-            msg<void>(enc,RMG_SEL("setComputePipelineState:"),ctx.ps[k]);
+            msg<void>(st->enc,RMG_SEL("setComputePipelineState:"),ctx.ps[k]);
 
             //  the gate of krylov_gpu (buffer 29) and its scalars (30): every kernel of the first library that
             //  takes them does nothing where the scalar kgate is 0
             const int gate=kgate;
-            bytes_at(enc,&gate,sizeof(gate),29);
+            bytes_at(st->enc,&gate,sizeof(gate),29);
             //  outer_df_gpu (gsel 1): the scalar area after the partial sums of RMG_DD
             const nsuint ko=(gsel==1 && desc[0].df && !lay.empty())?
                             (nsuint)(lbase[0]+lay[0].off[RMG_DD]+2L*RMG_DFGMAX*8) :
                             ((desc[0].kry && !lay.empty())?
                             (nsuint)(lbase[0]+lay[0].off[RMG_KD]+2L*RMG_DOTG*4) : (nsuint)lbase[0]);
-            msg<void>(enc,RMG_SEL("setBuffer:offset:atIndex:"),buf[0],ko,(nsuint)30);
-            return enc;
+            msg<void>(st->enc,RMG_SEL("setBuffer:offset:atIndex:"),buf[0],ko,(nsuint)30);
+            return st->enc;
         }
 
         static void bytes_at(obj e,const void *p,size_t n,int index)
@@ -1402,14 +1470,14 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         //  (reefmg_device::vcycle). sync() waits for all of them.
         void flush() override
         {
-            if(!enc) return;
+            if(!st->enc) return;
             pool p;
-            msg<void>(enc,RMG_SEL("endEncoding"));
-            msg<void>(cb,RMG_SEL("commit"));
-            release(enc);
-            done.push_back(cb);
-            enc=nullptr;
-            cb=nullptr;
+            msg<void>(st->enc,RMG_SEL("endEncoding"));
+            msg<void>(st->cb,RMG_SEL("commit"));
+            release(st->enc);
+            st->done.push_back(st->cb);
+            st->enc=nullptr;
+            st->cb=nullptr;
         }
 
         //  commit what is queued and wait for every command buffer not waited for yet; their GPU time and an
@@ -1417,7 +1485,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         double commit_and_wait()
         {
             flush();
-            if(done.empty()) return 0.0;
+            if(st->done.empty()) return 0.0;
             pool p;
             //  poll the status for up to 0.2 s before sleeping in waitUntilCompleted: a host that sleeps wakes late,
             //  and the Krylov solve on the device waits at every dot product (REEFMG_DEVICE_SPIN=0: sleep at once)
@@ -1425,12 +1493,12 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             if(spin && !profile)
             {
                 const auto t0=std::chrono::steady_clock::now();
-                while(msg<long>(done.back(),RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+                while(msg<long>(st->done.back(),RMG_SEL("status"))<MTL_CB_STATUS_COMPLETED)
                 if(std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()>0.2)
                 break;
             }
             double t=0.0;
-            for(obj c : done)
+            for(obj c : st->done)
             {
                 msg<void>(c,RMG_SEL("waitUntilCompleted"));
                 t+=msg<double>(c,RMG_SEL("GPUEndTime"))-msg<double>(c,RMG_SEL("GPUStartTime"));
@@ -1442,7 +1510,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                 }
                 release(c);
             }
-            done.clear();
+            st->done.clear();
             gpu+=t;
             return t;
         }
@@ -1460,9 +1528,16 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         metal_ctx &ctx;
         std::vector<obj> buf;      // buffer of every level: level 0's, then blk
         obj blk=nullptr;           // the coarse levels
-        obj cb=nullptr;
-        obj enc=nullptr;
-        std::vector<obj> done;     // committed command buffers not waited for yet (flush)
+        //  the command buffer being encoded and those committed; joined devices (join) use one of them
+        struct stream
+        {
+            obj cb=nullptr;
+            obj enc=nullptr;
+            std::vector<obj> done;     // committed command buffers not waited for yet (flush)
+        };
+        stream own;
+        stream *st=&own;
+        std::vector<obj> auxb;         // aux()
         long bytes=0;
         bool onebuf=false;         // level 0 in the buffer of the caller (use_buffer)
         bool failed=false;

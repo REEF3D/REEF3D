@@ -101,6 +101,8 @@ namespace fnpf_prof
     // mesh refinement (G 1): the timings of fnpf_amr (tm, summed over the run), nullptr without; report() prints
     // them in a table of their own (they lie in the RK stages above)
     extern const double *amr;
+    // the solves of all grids on a device (fnpf_amr_device.cpp), rank 0: their number, the FAC sweeps, the time [s]
+    extern double amr_device[3];
     
     void step_end(double steptime);
     void step_line(lexer*, ghostcell*);

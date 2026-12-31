@@ -266,7 +266,8 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
             // the patch-local cycles stay on the CPU.  A 2D grid solves level 0 exactly (xz0), no device
             if(sy!=0)
             {
-                mg0->set_device(reefmg_core::vcycle_device(reefmg_core::device_key(p0->N16,-1)));   // N 16 2, 4: the V-cycle device
+                // (N 16 2-5: the solves on all grids on the device, comp, where it can; mg0 with its Krylov vectors)
+                mg0->set_device(comp_kind()>0 ? comp_kind() : reefmg_core::vcycle_device(reefmg_core::device_key(p0->N16,-1)));
                 mg0->set_device_cycle(p0->N17,p0->N19);
                 mg0->set_device_precision(p0->N21);
             }
@@ -281,13 +282,15 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
             cout<<"FNPF AMR: level-0 multigrid: "<<(sy!=0 ? mg0->device_status() : string("the exact x-z solve of a 2D grid, N 16 not used"))<<endl;
         }
 
+        comp_setup();
+
         lap_layout = layout_id;
         tm[5] += MPI_Wtime()-ts;
     }
 
     // the rows of the last preparation: with a body (psi solves) or Picard passes (A 324) a stage
     // has several solves with the same rows
-    if((body!=nullptr || p0->A324>0) && lap_same(pgc,wkey))
+    if((body!=nullptr || p0->A324>0) && comprows==comp_now() && lap_same(pgc,wkey))
     {
         ++lap_kept;
         return;
@@ -398,6 +401,14 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
         if(!xz0on)
         mg0->coarsen();
         xz0key[0] = layout_id; xz0key[1] = wkey; xz0key[2] = p0->count;
+    }
+
+    // the solve on the device: the rows of the patches there
+    comprows = comp_now();
+    if(comprows)
+    {
+        comp_rows(pgc);
+        return;
     }
 
     // patches: interior rows, couplings to the cells around the patch dropped
@@ -1000,7 +1011,23 @@ void fnpf_amr::lap_core(lexer *p, ghostcell *pgc)
     // phi solves keep the full steps: there an earlier stop changes the iterates within N 44, which
     // the breaking detection of the AMR breaking cases turns into differences of up to 1e-3
     const bool half = (lap_kind==1);
-    int it = reefamr_bicgstab(sp,tol,p->N46,bn,rn,&tm[2],&tm[3],&lap_restarts,STAGTOL*tol,&lap_stalls,half);
+    int it = 0;
+    bool done = false;
+    if(comprows)
+    {
+        done = comp_solve(tol,p->N46,it,bn,rn,sp.r0);
+        // (not to the tolerance: from there on the CPU)
+        if(!done)
+        {
+            lmr.clear();
+            compon = false;
+            lap_prepare(pgc);
+            compon = true;
+            lap_apply(-1,NVV);
+        }
+    }
+    if(!done)
+    it += reefamr_bicgstab(sp,tol,p->N46,bn,rn,&tm[2],&tm[3],&lap_restarts,STAGTOL*tol,&lap_stalls,half);
 
     if(bn>0.0)
     start_result(sv_kind,it,sqrt(MAX(sp.r0,0.0))/bn);
