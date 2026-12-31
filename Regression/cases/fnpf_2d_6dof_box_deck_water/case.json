@@ -1,0 +1,30 @@
+{
+ "base": "fnpf_2d_6dof_box",
+ "ctrl_set": {
+  "X 110": "5.6 6.4 0.0 0.05 0.32 0.52",
+  "X 21": "900.0",
+  "B 93": "0.14 2.0",
+  "P 48": "50",
+  "P 49": "9",
+  "B 101": "1 1.0"
+ },
+ "ctrl_add": [
+  "X 27 1"
+ ],
+ "np": 1,
+ "steps": 500,
+ "description": "The floating box of fnpf_2d_6dof_box, heavier (deck 20 mm above still water), in waves of 140 mm: from 4 s on they run onto the deck, up to 0.22 litres. The water on the deck is a shallow-water layer in the frame of the body (X 27), fed over the edges with the water outside and its pressure; its weight loads the body. A checkpoint every 50 steps (P 48 50).",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "checkpoint"
+ ],
+ "covers": [
+  "fnpf_deck_layer",
+  "sixdof_obj_fnpf::deck_ini, deck_step",
+  "sixdof_obj_fnpf::ckpt_fnpf_state version 6"
+ ],
+ "architect": "Hans Bihs"
+}

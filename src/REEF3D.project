@@ -886,6 +886,7 @@
         <VirtualDirectory Name="FNPF">
           <File Name="fnpf_theta.h"/>
           <File Name="fnpf_RK3.h"/>
+          <File Name="fnpf_deck_layer.h"/>
           <File Name="fnpf_device.h"/>
           <File Name="fnpf_device_kernels.h"/>
           <File Name="fnpf_device_waves.h"/>
@@ -2844,6 +2845,7 @@
           <File Name="fnpf_RK4.cpp"/>
           <File Name="fnpf_RK3.cpp"/>
           <File Name="fnpf_RK3_device.cpp"/>
+          <File Name="fnpf_deck_layer.cpp"/>
           <File Name="fnpf_device.cpp"/>
           <File Name="fnpf_device_theta.cpp"/>
           <File Name="fnpf_device_metal.cpp"/>
@@ -3585,6 +3587,7 @@
           <VirtualDirectory Name="Forces FNPF">
             <File Name="6DOF_obj_amr.cpp"/>
             <File Name="6DOF_obj_fnpf.cpp"/>
+            <File Name="6DOF_obj_fnpf_deck.cpp"/>
             <File Name="6DOF_obj_fnpf_faces.cpp"/>
             <File Name="6DOF_obj_fnpf_forces.cpp"/>
             <File Name="6DOF_obj_fnpf_momentum.cpp"/>

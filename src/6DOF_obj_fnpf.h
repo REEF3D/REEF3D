@@ -24,6 +24,7 @@ Authors: Hans Bihs, Tobias Martin
 #define SIXDOF_OBJ_FNPF_H_
 
 #include"6DOF_obj.h"
+#include"fnpf_deck_layer.h"
 #include<vector>
 
 //  Fluid access of the load models (ship module) in REEF3D::FNPF: velocity of the potential flow
@@ -222,7 +223,18 @@ public:
     // X 27 0: the highest water over a deck with freeboard so far (ray_cast_fnpf); -1: warned of it (fnpf_6DOF::deck_warning)
     double deck_water=0.0;
     
+    // X 27: the water on the decks with freeboard and its load (6DOF_obj_fnpf_deck.cpp), once per time step
+    void deck_step(lexer*, fdm_fnpf*, ghostcell*, const double *psi0);
+    double deck_volume() {const double v=dk_max; dk_max=0.0; return v;}    // the largest since the last call
+    
 private:
+    void deck_ini(lexer*, ghostcell*);
+    void deck_strips();
+    fnpf_deck_layer dk;
+    bool dk_ini=false;
+    std::vector<double> dk_h, dk_hu, dk_hv;     // the layer of a checkpoint until deck_ini
+    double dk_F[6]={0.0,0.0,0.0,0.0,0.0,0.0}, dk_lim[4]={0.0,0.0,0.0,0.0}, dk_t=-1.0e20, dk_max=0.0;
+    Eigen::Matrix<double,6,1> dk_v = Eigen::Matrix<double,6,1>::Zero();
     
     bool hull_par=false, hull_odd=false;   // hull_threads
     

@@ -430,6 +430,13 @@ void fnpf_6DOF::psi_report(lexer *p, ghostcell *pgc)
             <<(am_count==p->count ? " (with the added mass)" : "")
             <<", iterations "<<psi_iter<<" (max "<<psi_itmax<<"); loads "<<setprecision(4)<<t[0]
             <<" s in total (psi solves "<<t[1]<<" s, body band "<<t[2]<<" s)"<<endl;
+
+        for(int nb=0; nb<nbody && p->X27>0; ++nb)
+        {
+            const double v = fb_obj[nb]->deck_volume();
+            if(p->mpirank==0 && v>0.0)
+            cout<<"6DOF: water on the deck of body "<<nb+1<<": "<<setprecision(4)<<v<<" m3"<<endl;
+        }
     }
 
     psi_solves = 0;
@@ -980,6 +987,11 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
     for(int nb=0; nb<nbody; ++nb)
     fb_obj[nb]->momentum_first(iter==0);
     
+    // X 27: the water on the decks over the last step
+    if(iter==0 && p->X27>0)
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->deck_step(p,c,pgc,psi0);
+    
     // the device's band (zero_face): the body nodes of the current geometry are in the columns of mask 0
     zero_face(g0,1);
     for(int nb=0; nb<nbody; ++nb)
@@ -1516,7 +1528,7 @@ void fnpf_6DOF::deck_warning(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"6DOF FNPF: WARNING t = "<<p->simtime<<" s: water over the deck of body "<<nb+1<<" ("<<h[nb]<<" m). With X 27 off "
             <<"the columns over the deck open with this thin sheet of water, the loads can jump and turn the body over; "
-            <<"X 27 1 keeps them closed (no water on the deck). A body that is meant to go under water: leave X 27 off"<<endl;
+            <<"X 27 1 keeps them closed (the water on the deck is then a layer of its own). A body that is meant to go under water: leave X 27 off"<<endl;
         
         fb_obj[nb]->deck_water = -1.0;
         ++deck_warned;
@@ -2964,6 +2976,11 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     
     for(int nb=0; nb<nbody; ++nb)
     fb_obj[nb]->momentum_first(iter==0);
+    
+    // X 27: the water on the decks over the last step
+    if(iter==0 && p->X27>0)
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->deck_step(p,c,pgc,psi0);
     
     face(-2,-1);
     solve_psi_amr(p,c,pgc,psolv,pf,-1,true,psi_slot(-1,iter,false));

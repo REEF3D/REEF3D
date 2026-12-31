@@ -932,6 +932,16 @@ void sixdof_obj_fnpf::forces_fnpf_set(lexer *p, ghostcell *pgc, fnpf_force_sum &
         strip_q_.clear();
     }
     
+    // X 27: the water on the decks
+    for(int m=0; m<3; ++m)
+    {
+    F[m]  += dk_F[m];
+    Mo[m] += dk_F[3+m];
+    }
+    
+    if(p->mpirank==0)
+    deck_strips();
+    
     if(p->j_dir==0)
     F[1] = Mo[0] = Mo[2] = 0.0;
     
