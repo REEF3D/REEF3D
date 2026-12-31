@@ -801,7 +801,7 @@ void cfd_amr::body_out()
         if(p0->X50==2)
         o->print_stl(p0,pgc0);
 
-        o->print_parameter(p0,pgc0);
+        o->print_parameter(p0,pgc0,p0->simtime+p0->dt);   // the time of the end of the step
         o->lateral_line(p0,a0,pgc0);
     }
 }
@@ -1232,7 +1232,7 @@ void cfd_amr::body_end()
         if(p0->X50==2)
         o->print_stl(p0,pgc0);
 
-        o->print_parameter(p0,pgc0);
+        o->print_parameter(p0,pgc0,p0->simtime+p0->dt);   // the time of the end of the step
         
         // lateral line (X 194) on level 0
         o->lateral_line(p0,a0,pgc0);

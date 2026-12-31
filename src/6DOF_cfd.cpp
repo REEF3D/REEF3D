@@ -32,6 +32,7 @@ Authors: Tobias Martin, Hans Bihs
 #include"field3.h"
 #include<algorithm>
 #include"6DOF_prof.h"
+#include"pic.h"
 
 sixdof_cfd::sixdof_cfd(lexer *p, fdm *a, ghostcell *pgc)
 {
@@ -167,7 +168,9 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
             if(p->X50==2)
             fb_obj[nb]->print_stl(p,pgc);
             
-            fb_obj[nb]->print_parameter(p,pgc);
+            // the position and the velocity after the step: the time of its end, as NHFLOW and FNPF (with PIC the
+            // time step of the positions, momentum_rk::step_ssp)
+            fb_obj[nb]->print_parameter(p,pgc,p->simtime + (pic::dtposition>0.0 ? pic::dtposition : p->dt));
             fb_obj[nb]->lateral_line(p,a,pgc);
         }
     }
