@@ -249,6 +249,8 @@ struct cfd_amr_patch : public r3patch
     cfd_amr_tlev *ts = nullptr;
     int comp = -1;      // connected component of the patches of its level (level projection)
     double dt_l = 0.0;  // its step
+
+    bool stepped = false;   // timestep: it has taken a step since it was made (else its maxF, maxG, maxH say nothing)
 };
 
 // a face between a patch cell and a cell of the coarser level
