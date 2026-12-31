@@ -2006,7 +2006,8 @@ void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, double *FBF)
                 const int d = (p->j_dir==1) ? m : ndir[m];
                 const int a=a0+di[d], b=b0+dj[d], e=e0+dk[d];
                 if(shut(idx(a0,b0,e0),d)) continue;
-                if(!inside(a,b,e)) {if(e>=0) open=true; continue;}
+                // beyond the edge: another rank or grid is open, a wall (e.g. the symmetry plane of half a hull) is not
+                if(!inside(a,b,e)) {if(e>=0 && p->flag7[idx(a,b,e)]>0) open=true; continue;}
                 const int q = idx(a,b,e);
                 if(!fluid(q) || seen[q]==mark) continue;
                 if(seen[q]==open_mark) {open=true; break;}
