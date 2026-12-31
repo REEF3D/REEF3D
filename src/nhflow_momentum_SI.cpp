@@ -5040,6 +5040,9 @@ void nhflow_momentum_SI::rz_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(p->B95!=0.0)
     pflow->wavegen_stage_nhflow(p,d,pgc,p->simtime+p->dt);
 
+    // a beach without a generation zone (B 98 2): its strength per time (rz_auto acts through the generation zone)
+    beach_weights(p,d,pgc);
+
     const int N = p->imax*p->jmax*(p->kmax+2);
     const size_t NC = (size_t)p->imax*p->jmax;
 
@@ -5139,6 +5142,61 @@ void nhflow_momentum_SI::rz_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pexchC(p,pgc,rzVH.data());
 }
 
+// The numerical beach (B 99 1/2, B 107, B 520 1/2) multiplies the level and the velocities with its weights r once per step
+// here, but in every stage of the explicit step. A large step would damp less per time: a wave of 10 s in 0.5 m water came back
+// from the beach with 27 % of its height at dt 0.2 s and 50 % at 0.4 s, 0.2 % in the explicit step (validation 72). The weights
+// are therefore taken to the power
+//   f = 3/2 dt/dte,
+// dte the explicit step at the Courant number 0.5, 3/2 the share of the two stages of RK2: r (1 + r)/2 = 1 - 3/2 (1-r) + ..;
+// not below 1. As in SFLOW (sflow_momentum_SI::beach_factor); not with B 95 and a generation zone B 98 2, which have their own factor
+double nhflow_momentum_SI::beach_dte = 0.0;
+
+double nhflow_momentum_SI::beach_factor(double dt, double dte)
+{
+    return dte>0.0 ? MAX(1.0,1.5*dt/dte) : 1.0;
+}
+
+double nhflow_momentum_SI::beach_dt(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    double s = 0.0;
+
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    {
+        if(p->flagslice4[(ii-p->imin)*p->jmax + jj-p->jmin]<=0)
+        continue;
+
+        const double c = sqrt(fabs(p->W22)*MAX(d->depth(ii,jj),0.0));
+
+        if(p->geo_curv==1)
+        s = MAX(s,c*sqrt(2.0*sflow_curv::inv2(p,ii,jj)));
+
+        else
+        s = MAX(s,c/p->DXN[ii+marge] + (p->j_dir==1 ? c/p->DYN[jj+marge] : 0.0));
+    }
+
+    s = pgc->globalmax(s);
+
+    return s>0.0 ? 0.5/s : 0.0;
+}
+
+// ... kept from the first step; the bed moves (S 10): of every step, so that a restart has the same
+double nhflow_momentum_SI::beach_step_explicit(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(beach_dte<=0.0 || p->S10>0)
+    beach_dte = beach_dt(p,d,pgc);
+
+    return beach_dte;
+}
+
+void nhflow_momentum_SI::beach_weights(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(!patch)
+    beach_step_explicit(p,d,pgc);
+
+    pflow->beach_step(p,(p->B95!=0.0 && p->B98==2) ? 1.0 : beach_factor(p->dt,beach_dte));
+}
+
 void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // relaxation zones (B 98 2, B 99 1/2, B 520 1/2), once per step: WL, then U, V, W with the
@@ -5156,6 +5214,8 @@ void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     if(p->B95!=0.0)
     pflow->wavegen_stage_nhflow(p,d,pgc,p->simtime+p->dt);
+
+    beach_weights(p,d,pgc);
 
     lset(p,dUH,d->UH);
     lset(p,dVH,d->VH);

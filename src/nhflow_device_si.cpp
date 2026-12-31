@@ -765,19 +765,22 @@ void nhflow_device::si_zones(lexer *p)
     // the exponent of the factors: dt/B 95 (B 95 -1: 1), with a generation zone only (wavegen_stage_nhflow)
     const double f = (p->B95>0.0 && p->B98==2) ? p->dt/std::max(p->B95,1.0e-20) : 1.0;
 
-    if(f!=szf)
+    // ... and of the beach without it: as strong per time as in the explicit step (nhflow_momentum_SI::beach_weights)
+    const double fb = (p->B95!=0.0 && p->B98==2) ? f : nhflow_momentum_SI::beach_factor(p->dt,nhflow_momentum_SI::beach_step_explicit(p,sd,spgc));
+
+    if(f!=szf || fb!=szfb)
     {
         std::vector<double> g(nz), b(nz), lg(nz), lb(nz);
 
-        auto fac = [&](double r){ return (r>0.0 && r<1.0) ? pow(r,f) : r; };
-        auto rate = [&](double r){ return r>=1.0 ? 0.0 : -log(std::max(fac(r),1.0e-300)); };
+        auto fac = [&](double r, double w){ return (r>0.0 && r<1.0) ? pow(r,w) : r; };
+        auto rate = [&](double r, double w){ return r>=1.0 ? 0.0 : -log(std::max(fac(r,w),1.0e-300)); };
 
         for(long z=0; z<nz; ++z)
         {
-        g[z] = fac(szg[z]);
-        b[z] = fac(szb[z]);
-        lg[z] = rate(szg[z]);
-        lb[z] = rate(szb[z]);
+        g[z] = fac(szg[z],f);
+        b[z] = fac(szb[z],fb);
+        lg[z] = rate(szg[z],f);
+        lb[z] = rate(szb[z],fb);
         }
 
         // (the queued launches of the step before read the factors)
@@ -790,6 +793,7 @@ void nhflow_device::si_zones(lexer *p)
         { if(bits==64) put<double>(q.first,q.second->data(),nz); else put<float>(q.first,q.second->data(),nz); }
 
         szf = f;
+        szfb = fb;
     }
 
     wave_targets(p,p->B95!=0.0 && p->B98==2 ? p->simtime + p->dt : p->simtime);

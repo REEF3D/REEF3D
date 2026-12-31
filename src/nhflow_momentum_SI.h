@@ -392,6 +392,15 @@ private:
     void eta_update(lexer*, fdm_nhf*, ghostcell*, nhflow_fsf*);
     void cell_update(lexer*, fdm_nhf*, ghostcell*);
     void relax(lexer*, fdm_nhf*, ghostcell*);
+public:
+    // the numerical beach once per step: how many times its weights count, so that it damps as much per time as in the
+    // explicit step (beach_factor); dte: the step of the explicit scheme on still water (beach_dt), of level 0 for the blocks too
+    static double beach_factor(double dt, double dte);
+    static double beach_step_explicit(lexer*, fdm_nhf*, ghostcell*);
+private:
+    static double beach_dt(lexer*, fdm_nhf*, ghostcell*);
+    static double beach_dte;
+    void beach_weights(lexer*, fdm_nhf*, ghostcell*);
     // A 505 1: the relaxation zones inside the step, an implicit damping term sigma (target - f) of the momentum of the faces
     // and cells and of the water level (the eta system), sigma dt = -ln r of the zone weight r of the step (B 95)
     bool rzimp = false;

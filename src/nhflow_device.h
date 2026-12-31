@@ -605,7 +605,7 @@ private:
     // the relaxation zones of the step (nhflow_momentum_SI::rz_targets, relax): szon 0 none, 1 after the solve (A 505 0), 2 in
     // the step (A 505 1); szg, szb the factors of the zones of one reference step, szf the exponent they are on the device for
     int szon=0;
-    double szf=-1.0;
+    double szf=-1.0, szfb=-1.0;      // ... of the generation zone and of the beach
     std::vector<double> szg, szb;
     void si_zones(lexer*);
     void si_zone_run(const nhf_host_par &H, int form);
