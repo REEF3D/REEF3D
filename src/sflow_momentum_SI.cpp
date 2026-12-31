@@ -2014,7 +2014,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
             f.type = bc_level;
         }
 
-        const bool flood = f.type==bc_level && p->N60==0 && etaB(f.gi,f.gj) - (b->sg!=nullptr ? b->sg->face_bot(xf ? 1 : 2,f.fi,f.fj) : -b->depth(i,j)) > p->A244;
+        const bool flood = f.type==bc_level && etaB(f.gi,f.gj) - (b->sg!=nullptr ? b->sg->face_bot(xf ? 1 : 2,f.fi,f.fj) : -b->depth(i,j)) > p->A244;
 
         if(flood)
         b->edgewet.push_back(IJ);

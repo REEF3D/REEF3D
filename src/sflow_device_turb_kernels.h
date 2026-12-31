@@ -138,7 +138,8 @@ SFL_INL void stu_grad(const sfl_par P, int jj, int ii, const device sfr *U, cons
 //  the velocity normal to the x-face between cell q and q+nj (i: the cell q), to the y-face between q and q+1
 //  (sflow_momentum_func::face_velocities): the mean of two wet cells, 0 at a wall and next to a dry cell, the ghost value
 //  at an inflow side, the mean with it at the other open sides
-SFL_INL sfr stu_pface(const sfl_par P, int q, int i, const device sfr *U, const device sfl_u8 *wet, const device sfl_u8 *fl)
+SFL_INL sfr stu_pface(const sfl_par P, int q, int i, const device sfr *U, const device sfl_u8 *wet, const device sfl_u8 *fl,
+                      const device sfr *edx)
 {
     const int nj = P.nj;
 
@@ -146,10 +147,16 @@ SFL_INL sfr stu_pface(const sfl_par P, int q, int i, const device sfr *U, const 
     return (int(wet[q])==1 && int(wet[q+nj])==1) ? 0.5f*(U[q] + U[q+nj]) : 0.0f;
 
     const int lo = i==-1 ? 1 : 0;
-    const int k = lo==1 ? P.oxm : (i==P.nx-1 ? P.oxp : 0);
+    const int s = lo==1 ? P.oxm : (i==P.nx-1 ? P.oxp : 0);
     const int c = lo==1 ? q+nj : q;
 
-    if(k==0 || int(fl[c])==0)
+    if(s==0 || int(fl[c])==0)
+    return 0.0f;
+
+    //  the cell j along the edge
+    const int k = sfl_kind(s,edx,(lo==1 ? 0 : 5*P.ny) + q - (i+3)*nj - 3);
+
+    if(k==0)
     return 0.0f;
 
     if(k==2)
@@ -158,16 +165,22 @@ SFL_INL sfr stu_pface(const sfl_par P, int q, int i, const device sfr *U, const 
     return int(wet[c])==1 ? 0.5f*(U[q] + U[q+nj]) : 0.0f;
 }
 
-SFL_INL sfr stu_qface(const sfl_par P, int q, int j, const device sfr *V, const device sfl_u8 *wet, const device sfl_u8 *fl)
+SFL_INL sfr stu_qface(const sfl_par P, int q, int j, const device sfr *V, const device sfl_u8 *wet, const device sfl_u8 *fl,
+                      const device sfr *edy)
 {
     if(int(fl[q])==1 && int(fl[q+1])==1)
     return (int(wet[q])==1 && int(wet[q+1])==1) ? 0.5f*(V[q] + V[q+1]) : 0.0f;
 
     const int lo = j==-1 ? 1 : 0;
-    const int k = lo==1 ? P.oym : (j==P.ny-1 ? P.oyp : 0);
+    const int s = lo==1 ? P.oym : (j==P.ny-1 ? P.oyp : 0);
     const int c = lo==1 ? q+1 : q;
 
-    if(k==0 || int(fl[c])==0)
+    if(s==0 || int(fl[c])==0)
+    return 0.0f;
+
+    const int k = sfl_kind(s,edy,(lo==1 ? 0 : 5*P.nx) + (q - j - 3)/P.nj - 3);
+
+    if(k==0)
     return 0.0f;
 
     if(k==2)
@@ -181,7 +194,8 @@ SFL_INL sfr stu_qface(const sfl_par P, int q, int j, const device sfr *V, const 
 SFL_INL void stu_alg(const sfl_par P, int jj, int ii, const device sfr *eta, const device sfr *el, const device sfr *dep,
                      const device sfl_u8 *wet, const device sfl_u8 *fl, const device sfr *U, const device sfr *V,
                      const device sfr *rdx, const device sfr *rdy, const device sfr *dpx, const device sfr *dpy,
-                     const device sfr *ks2, const device sfr *gr, const device sfr *cn, device sfr *nut)
+                     const device sfr *ks2, const device sfr *gr, const device sfr *cn, device sfr *nut,
+                     const device sfr *edx, const device sfr *edy)
 {
     const int i = ii-1;
     const int j = jj-1;
@@ -213,10 +227,10 @@ SFL_INL void stu_alg(const sfl_par P, int jj, int ii, const device sfr *eta, con
         ux = uy = vx = vy = 0.0f;
 
         if(int(fl[q+nj])==1 && int(fl[q-nj])==1)
-        ux = (stu_pface(P,q,i,U,wet,fl) - stu_pface(P,q-nj,i-1,U,wet,fl))*rdx[i+3];
+        ux = (stu_pface(P,q,i,U,wet,fl,edx) - stu_pface(P,q-nj,i-1,U,wet,fl,edx))*rdx[i+3];
 
         if(int(fl[q+1])==1 && int(fl[q-1])==1)
-        vy = (stu_qface(P,q,j,V,wet,fl) - stu_qface(P,q-1,j-1,V,wet,fl))*rdy[j+3];
+        vy = (stu_qface(P,q,j,V,wet,fl,edy) - stu_qface(P,q-1,j-1,V,wet,fl,edy))*rdy[j+3];
 
         int a = 1;
 
@@ -224,8 +238,8 @@ SFL_INL void stu_alg(const sfl_par P, int jj, int ii, const device sfr *eta, con
         a = (int(fl[q+c*nj+1])==1 && int(fl[q+c*nj-1])==1) ? a : 0;
 
         if(a==1)
-        uy = 0.5f*((stu_pface(P,q+1,i,U,wet,fl) + stu_pface(P,q+1-nj,i-1,U,wet,fl))
-                 - (stu_pface(P,q-1,i,U,wet,fl) + stu_pface(P,q-1-nj,i-1,U,wet,fl)))/(dpy[j+3] + dpy[j+2]);
+        uy = 0.5f*((stu_pface(P,q+1,i,U,wet,fl,edx) + stu_pface(P,q+1-nj,i-1,U,wet,fl,edx))
+                 - (stu_pface(P,q-1,i,U,wet,fl,edx) + stu_pface(P,q-1-nj,i-1,U,wet,fl,edx)))/(dpy[j+3] + dpy[j+2]);
 
         a = 1;
 
@@ -233,8 +247,8 @@ SFL_INL void stu_alg(const sfl_par P, int jj, int ii, const device sfr *eta, con
         a = (int(fl[q+nj+c])==1 && int(fl[q-nj+c])==1) ? a : 0;
 
         if(a==1)
-        vx = 0.5f*((stu_qface(P,q+nj,j,V,wet,fl) + stu_qface(P,q+nj-1,j-1,V,wet,fl))
-                 - (stu_qface(P,q-nj,j,V,wet,fl) + stu_qface(P,q-nj-1,j-1,V,wet,fl)))/(dpx[i+3] + dpx[i+2]);
+        vx = 0.5f*((stu_qface(P,q+nj,j,V,wet,fl,edy) + stu_qface(P,q+nj-1,j-1,V,wet,fl,edy))
+                 - (stu_qface(P,q-nj,j,V,wet,fl,edy) + stu_qface(P,q-nj-1,j-1,V,wet,fl,edy)))/(dpx[i+3] + dpx[i+2]);
     }
 
     const sfr l = cn[10]*h;
@@ -444,7 +458,7 @@ SFL_INL void stu_src(const sfl_par P, int j, int i, const device sfr *eta, const
                      const device sfr *rdx, const device sfr *rdy, const device sfr *dpx, const device sfr *dpy,
                      const device sfr *ks2, const device sfr *gr, const device sfr *cn, const device sfr *nut,
                      device sfr *K, device sfr *E, device sfr *KN, device sfr *EN, device sfr *PK, device sfr *SS,
-                     device sfr *US, device sfr *CF)
+                     device sfr *US, device sfr *CF, const device sfr *edx, const device sfr *edy)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -462,17 +476,17 @@ SFL_INL void stu_src(const sfl_par P, int j, int i, const device sfr *eta, const
 
     if(P.curv==0)
     {
-        const sfr pe = stu_pface(P,q,i,U,wet,fl), pw = stu_pface(P,q-nj,i-1,U,wet,fl);
-        const sfr qn = stu_qface(P,q,j,V,wet,fl), qs = stu_qface(P,q-1,j-1,V,wet,fl);
+        const sfr pe = stu_pface(P,q,i,U,wet,fl,edx), pw = stu_pface(P,q-nj,i-1,U,wet,fl,edx);
+        const sfr qn = stu_qface(P,q,j,V,wet,fl,edy), qs = stu_qface(P,q-1,j-1,V,wet,fl,edy);
         const sfr uc = 0.5f*(pe + pw), vc = 0.5f*(qn + qs);
 
         ux = (pe - pw)*rdx[i+3];
         vy = (qn - qs)*rdy[j+3];
 
-        const sfr un = stu_fluid(fl,wet,q+1)==0 ? uc : 0.5f*(stu_pface(P,q+1,i,U,wet,fl) + stu_pface(P,q+1-nj,i-1,U,wet,fl));
-        const sfr us = stu_fluid(fl,wet,q-1)==0 ? uc : 0.5f*(stu_pface(P,q-1,i,U,wet,fl) + stu_pface(P,q-1-nj,i-1,U,wet,fl));
-        const sfr ve = stu_fluid(fl,wet,q+nj)==0 ? vc : 0.5f*(stu_qface(P,q+nj,j,V,wet,fl) + stu_qface(P,q+nj-1,j-1,V,wet,fl));
-        const sfr vw = stu_fluid(fl,wet,q-nj)==0 ? vc : 0.5f*(stu_qface(P,q-nj,j,V,wet,fl) + stu_qface(P,q-nj-1,j-1,V,wet,fl));
+        const sfr un = stu_fluid(fl,wet,q+1)==0 ? uc : 0.5f*(stu_pface(P,q+1,i,U,wet,fl,edx) + stu_pface(P,q+1-nj,i-1,U,wet,fl,edx));
+        const sfr us = stu_fluid(fl,wet,q-1)==0 ? uc : 0.5f*(stu_pface(P,q-1,i,U,wet,fl,edx) + stu_pface(P,q-1-nj,i-1,U,wet,fl,edx));
+        const sfr ve = stu_fluid(fl,wet,q+nj)==0 ? vc : 0.5f*(stu_qface(P,q+nj,j,V,wet,fl,edy) + stu_qface(P,q+nj-1,j-1,V,wet,fl,edy));
+        const sfr vw = stu_fluid(fl,wet,q-nj)==0 ? vc : 0.5f*(stu_qface(P,q-nj,j,V,wet,fl,edy) + stu_qface(P,q-nj-1,j-1,V,wet,fl,edy));
 
         uy = (un - us)/(dpy[j+3] + dpy[j+2]);
         vx = (ve - vw)/(dpx[i+3] + dpx[i+2]);
@@ -536,7 +550,7 @@ SFL_INL void stu_row(const sfl_par P, int j, int i, const device sfr *f, const d
                      const device sfr *eta, const device sfr *el, const device sfr *dep,
                      const device sfl_u8 *wet, const device sfl_u8 *fl, const device sfr *rdx, const device sfr *rdy,
                      const device sfr *met, const device sfr *cg, const device sfr *cn, const device sfr *rw,
-                     device sfr *co, device sfr *dg, device sfr *rh)
+                     device sfr *co, device sfr *dg, device sfr *rh, const device sfr *edx, const device sfr *edy)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -585,7 +599,7 @@ SFL_INL void stu_row(const sfl_par P, int j, int i, const device sfr *f, const d
         else
         {
             const sfr r = d<2 ? rdx[i+3] : rdy[j+3];
-            fo = (d<2 ? stu_pface(P,fa,up==1 ? i : i-1,U,wet,fl) : stu_qface(P,fa,up==1 ? j : j-1,V,wet,fl))*r;
+            fo = (d<2 ? stu_pface(P,fa,up==1 ? i : i-1,U,wet,fl,edx) : stu_qface(P,fa,up==1 ? j : j-1,V,wet,fl,edy))*r;
             di = r/cg[d<2 ? (up==1 ? i+3 : i+2) : P.nx+6 + (up==1 ? j+3 : j+2)];
         }
 

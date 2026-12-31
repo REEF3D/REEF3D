@@ -2604,7 +2604,7 @@ SFL_INL void sis_flux_rk(const sfl_par P, int q, int st, int n, const device sfr
 }
 
 //  the face of an open edge: q^n with the velocity of the ghost cell (inflow) or of the cell. The outflow side of B 60
-//  (kind 3): the ghost cell of the stage (sfl_edge_x/y: zero gradient, the inflow clipped; vel_bc in stage_vel), the
+//  (kind 3) and a patch outlet (4): the ghost cell of the stage (sfl_edge_x/y: zero gradient, vel_bc in stage_vel), the
 //  other edges the ghost velocity the host set for the step
 SFL_INL void sis_flux_e(int q, int qc, sfr s, const device sfr *ed, int ne, int side, int o,
                         const device sfr *U, const device sfr *V, const device sfr *qfn, device sfr *fu, device sfr *fv,
@@ -2616,8 +2616,8 @@ SFL_INL void sis_flux_e(int q, int qc, sfr s, const device sfr *ed, int ne, int 
     {
         const sfr qn = qfn[q];
         const int in = s*qn>0.0f ? 1 : 0;
-        const sfr ug = kind==3 ? U[qg] : sis_ed(ed,ne,side,10,o);
-        const sfr vg = kind==3 ? V[qg] : sis_ed(ed,ne,side,11,o);
+        const sfr ug = (kind==3 || kind==4) ? U[qg] : sis_ed(ed,ne,side,10,o);
+        const sfr vg = (kind==3 || kind==4) ? V[qg] : sis_ed(ed,ne,side,11,o);
 
         a = qn*(in==1 ? ug : U[qc]);
         b = qn*(in==1 ? vg : V[qc]);
@@ -2633,7 +2633,8 @@ SFL_INL void sis_xflux_rk(const sfl_par P, int j, int gi,
                           const device sfr *alx, const device sfr *hx, const device sfr *qxo, const device sfr *qxn,
                           device sfr *fxu, device sfr *fxv,
                           const device sfr *cx, const device sfr *dpx, const device sfr *edx,
-                          const device sfr *vhs, const device sfr *vh0, const device sfr *met, const device sfr *cg)
+                          const device sfr *vhs, const device sfr *vh0, const device sfr *met, const device sfr *cg,
+                          const device sfr *ed)
 {
     const int i = gi-1;
     const int q = sfl_q(i,j,P.nj);
@@ -2641,7 +2642,8 @@ SFL_INL void sis_xflux_rk(const sfl_par P, int j, int gi,
     if(i>=0 && i<P.nx-1)
     sis_flux_rk(P,q,P.nj,i,cx,P.nx+6,dpx[i+3],eta,el,U,V,uhs,uh0,fwc,alx,hx,qxo,fxu,fxv,vhs,vh0,met,cg,0);
     else
-    sis_flux_e(q,i<0 ? q+P.nj : q,i<0 ? 1.0f : -1.0f,edx,P.ny,i<0 ? 0 : 1,j,U,V,qxn,fxu,fxv,i<0 ? P.oxm : P.oxp,i<0 ? q : q+P.nj);
+    sis_flux_e(q,i<0 ? q+P.nj : q,i<0 ? 1.0f : -1.0f,edx,P.ny,i<0 ? 0 : 1,j,U,V,qxn,fxu,fxv,i<0 ? sfl_kind(P.oxm,ed,j) : sfl_kind(P.oxp,ed,5*P.ny+j),
+               i<0 ? q : q+P.nj);
 }
 
 SFL_INL void sis_yflux_rk(const sfl_par P, int gj, int i,
@@ -2650,7 +2652,8 @@ SFL_INL void sis_yflux_rk(const sfl_par P, int gj, int i,
                           const device sfr *aly, const device sfr *hy, const device sfr *qyo, const device sfr *qyn,
                           device sfr *fyu, device sfr *fyv,
                           const device sfr *cy, const device sfr *dpy, const device sfr *edy,
-                          const device sfr *uhs, const device sfr *uh0, const device sfr *met, const device sfr *cg)
+                          const device sfr *uhs, const device sfr *uh0, const device sfr *met, const device sfr *cg,
+                          const device sfr *ed)
 {
     const int j = gj-1;
     const int q = sfl_q(i,j,P.nj);
@@ -2658,7 +2661,8 @@ SFL_INL void sis_yflux_rk(const sfl_par P, int gj, int i,
     if(j>=0 && j<P.ny-1)
     sis_flux_rk(P,q,1,j,cy,P.nj,dpy[j+3],eta,el,U,V,vhs,vh0,fwc,aly,hy,qyo,fyu,fyv,uhs,uh0,met,cg,3);
     else
-    sis_flux_e(q,j<0 ? q+1 : q,j<0 ? 1.0f : -1.0f,edy,P.nx,j<0 ? 0 : 1,i,U,V,qyn,fyu,fyv,j<0 ? P.oym : P.oyp,j<0 ? q : q+1);
+    sis_flux_e(q,j<0 ? q+1 : q,j<0 ? 1.0f : -1.0f,edy,P.nx,j<0 ? 0 : 1,i,U,V,qyn,fyu,fyv,j<0 ? sfl_kind(P.oym,ed,i) : sfl_kind(P.oyp,ed,5*P.nx+i),
+               j<0 ? q : q+1);
 }
 
 //  the exchange of momentum along a hydraulic jump (sflow_momentum_SI::jump_cell, ::jump_exchange): the weight of a jump
@@ -5704,8 +5708,8 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SIK_PUPD,sil_pupd(P,x,y,f[0],f[1],f[2])) \
     SFL_SI_LOOP(SIK_ACCEL,sis_accel(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],b[16],b[17],f[18],f[19],b[20])) \
     SFL_SI_LOOP(SIK_SVEL,sis_stage_vel(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17])) \
-    SFL_SI_LOOP(SIK_XFLUXR,sis_xflux_rk(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19])) \
-    SFL_SI_LOOP(SIK_YFLUXR,sis_yflux_rk(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19])) \
+    SFL_SI_LOOP(SIK_XFLUXR,sis_xflux_rk(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20])) \
+    SFL_SI_LOOP(SIK_YFLUXR,sis_yflux_rk(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20])) \
     SFL_SI_LOOP(SIK_WDROWS,sis_wd_rows(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14])) \
     SFL_SI_LOOP(SIK_WDUPD,sis_wd_update(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8])) \
     SFL_SI_LOOP(SIK_WDSEED,sis_wd_seed(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
@@ -5821,15 +5825,15 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(XK_BRKEND,sfx_brkend(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],b[6])) \
     SFL_SI_LOOP(NHK_CVEC,nhs_cvec(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],b[9],f[10],f[11],f[12],f[13],f[14])) \
     SFL_SI_LOOP(TUK_GRAD,stu_grad(P,x,y,f[0],f[1],b[2],b[3],f[4],f[5],f[6],f[7])) \
-    SFL_SI_LOOP(TUK_ALG,stu_alg(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14])) \
+    SFL_SI_LOOP(TUK_ALG,stu_alg(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16])) \
     SFL_SI_LOOP(TUK_DEXP,stu_dexp(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],b[12],f[13],f[14])) \
     SFL_SI_LOOP(TUK_DCURV,stu_dcurv(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],b[12],f[13],f[14],f[15],f[16])) \
     SFL_SI_LOOP(TUK_DCSET,stu_dcset(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],b[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20])) \
-    SFL_SI_LOOP(TUK_SRC,stu_src(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22])) \
+    SFL_SI_LOOP(TUK_SRC,stu_src(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22],f[23],f[24])) \
     SFL_SI_LOOP(TUK_RATE,stu_rate(P,x,y,f[0],f[1],f[2])) \
     SFL_SI_LOOP(TUK_RMAX1,stu_rmax1(P,x,f[0],b[1],b[2],f[3],f[4])) \
     SFL_SI_LOOP(TUK_RMAX2,stu_rmax2(P,f[0])) \
-    SFL_SI_LOOP(TUK_ROW,stu_row(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],b[13],b[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22],f[23])) \
+    SFL_SI_LOOP(TUK_ROW,stu_row(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],b[13],b[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22],f[23],f[24],f[25])) \
     SFL_SI_LOOP(TUK_RB,stu_rb(P,x,y,f[0],f[1],f[2],f[3],f[4])) \
     SFL_SI_LOOP(TUK_VISC,stu_visc(P,x,y,b[0],b[1],f[2],f[3],f[4],f[5],f[6])) \
     SFL_SI_LOOP(TUK_RED,stu_red(P,x,y,f[0],b[1],b[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11])) \
