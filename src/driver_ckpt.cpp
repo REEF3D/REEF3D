@@ -32,7 +32,9 @@ Author: Hans Bihs
 //  (coral_reef3d::ckpt_state), set into the model after its set-up (coral_ini).
 //  The nets (X 320) are in the blob of their body; without a floating body (X 10 0) the fixed nets and
 //  mooring lines are the blob of sixdof_void.  The membranes (X 330): a blob, and with the walls of coral.txt
-//  their fields on the grid (ckpt_walls).  DEM (E 10): its scalars, the particles of every rank.
+//  their fields on the grid (ckpt_walls).  The hull as a sharp thin body or with cut faces (X 15 8, X 15 10): in
+//  ckpt_walls, on the patches in nhflow_amr_ckpt.cpp; the body in the projection (X 15 11) and the open faces of the
+//  fixed solids: nhflow_bodyflux::ckpt_fields.  DEM (E 10): its scalars, the particles of every rank.
 //  Sediment (S 10): its slices and fields with those of the grid (the registry, ckpt_registry.h; NHFLOW
 //  under the tag "reg"), its scalars, those of the rank (CPM: the parcels), the sediment cell flags; the
 //  sediment of the patches and blocks of the NHFLOW mesh refinement with them (nhflow_amr_ckpt.cpp).
@@ -61,6 +63,7 @@ Author: Hans Bihs
 #include"nhflow_amr.h"
 #include"nhflow_thinbody.h"
 #include"nhflow_hullbody.h"
+#include"nhflow_bodyflux.h"
 #include"nhflow_moving_wall.h"
 #include"nhflow_turbulence.h"
 #include"nhflow_momentum.h"
@@ -199,6 +202,12 @@ reefrun_ckpt& driver::ckpt()
             d->slide->ckpt_fields(wd,wi);
             wd("dem_ALPHAV",'C',pdem->ckpt_alpha());
             ckpt_walls([&](const char *n, char k, double *V){ wd(n,k,V); },false);
+            // the body in the projection (X 15 11), the open faces of the fixed solids
+            if(nhflow_bodyflux::active(p,d))
+            {
+                nhflow_bodyflux::ckpt_fields(p,d,[&](const char *n, char k, double *V){ wd(n,k,V); },[](const char*){ return false; },false);
+                wi("FBNEAR",'S',d->FBNEAR);
+            }
             if(pnhfamr!=nullptr)
             pnhfamr->ckpt_write(ck);
             if(plongrun!=nullptr)
@@ -473,6 +482,17 @@ reefrun_ckpt& driver::ckpt()
                 return false;
             }
             ckpt_walls([&](const char *n, char k, double *V){ rd(n,k,V); },true);
+        }
+        // the body in the projection (X 15 11), the open faces of the fixed solids
+        else
+        if(p->A10==5 && nhflow_bodyflux::on(p,d))
+        {
+            nhflow_bodyflux::ckpt_fields(p,d,[&](const char *n, char k, double *V){ rd(n,k,V); },[&](const char *n){ return ck.has(n); },true);
+            if(d->FBNEAR==nullptr && ck.has("FBNEAR"))
+            p->Iarray(d->FBNEAR,p->imax*p->jmax);
+            ri("FBNEAR",'S',d->FBNEAR);
+            if(d->MBX!=nullptr)
+            d->MPROJ = 1;
         }
         // the hull of X 15 8, X 15 10 (a checkpoint without it: its sides and walls start again)
         else

@@ -223,6 +223,34 @@ namespace nhflow_bodyflux
         }
     }
     
+    // checkpoints (P 48, I 45): the open fractions, the wall velocities and the face velocities of the last stage, which the
+    // fluxes of the next one take. field(name, kind, pointer), kind S column, C cells; has(name): in the checkpoint that is
+    // read (the arrays made in the first step are made here then), empty: written
+    template <typename F, typename H> void ckpt_fields(lexer *p, fdm_nhf *d, F &&field, H &&has, bool restore)
+    {
+        struct {const char *n; double **a; double v;} cells[] = {{"MBETA",&d->MBETA,1.0},{"MCHI",&d->MCHI,0.0},{"MRCX",&d->MRCX,0.0},
+            {"MRCY",&d->MRCY,0.0},{"MBX",&d->MBX,1.0},{"MBY",&d->MBY,1.0},{"MBZ",&d->MBZ,1.0},{"MRGX",&d->MRGX,0.0},{"MRGY",&d->MRGY,0.0},
+            {"RBX",&d->RBX,0.0},{"RBY",&d->RBY,0.0},{"RKX",&d->RKX,0.0},{"RKY",&d->RKY,0.0},{"RNX",&d->RNX,0.0},{"RNY",&d->RNY,0.0},
+            {"FBUX",&d->FBUX,0.0},{"FBUY",&d->FBUY,0.0},{"FBWZ",&d->FBWZ,0.0},{"FBDU",&d->FBDU,0.0},{"FBDV",&d->FBDV,0.0},{"ETAH",&d->ETAH,0.0}};
+        
+        for(auto &c : cells)
+        {
+            const bool column = c.a==&d->ETAH;
+            const int n = p->imax*p->jmax*(column ? 1 : p->kmax+2);
+            
+            if(restore && *c.a==nullptr && has(c.n))
+            {
+                p->Darray(*c.a,n);
+                
+                for(int q=0; q<n; ++q)
+                (*c.a)[q] = c.v;
+            }
+            
+            if(*c.a!=nullptr)
+            field(c.n,column ? 'S' : 'C',*c.a);
+        }
+    }
+    
     // vertical mobility of the water in a cell: 1 in a cut cell, b of the link elsewhere (closed inside the body)
     inline double mobility_w(lexer *p, const fdm_nhf *d, double b)
     {
