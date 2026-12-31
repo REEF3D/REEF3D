@@ -170,8 +170,13 @@ bool sixdof_obj::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double
 
     int nm=0;
     r.i(nm);
-    for(int q=0; q<nm && r.ok; ++q)
-    part([&](const std::vector<double> &s, size_t &j){ if(q<(int)pmooring.size()) pmooring[q]->ckpt_restore(s,j); });
+    if(!r.ok || nm!=(int)pmooring.size())
+    return false;
+    bool lines_ok = true;
+    for(int q=0; q<nm; ++q)
+    part([&](const std::vector<double> &s, size_t &j){ lines_ok = pmooring[q]->ckpt_restore(s,j) && lines_ok; });
+    if(!lines_ok)
+    return false;
 
     int nl=0;
     r.i(nl);

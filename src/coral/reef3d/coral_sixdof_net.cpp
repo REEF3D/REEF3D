@@ -33,11 +33,41 @@ Architect: Hans Bihs
 #include<cmath>
 #include<fstream>
 #include<iostream>
+#include<stdexcept>
+#include<string>
 
 namespace
 {
     using coral::net_mesh;
     using coral::Vec3;
+
+    // all ranks come here with the same message
+    [[noreturn]] void stop(lexer *p, ghostcell *pgc, const std::string &what)
+    {
+        if(p->mpirank == 0)
+            std::cout<<std::endl<<"!!! X 320: "<<what<<" !!!"<<std::endl<<std::endl;
+        pgc->final(true);
+        exit(1);
+    }
+
+    // the numbers of X 321, X 322 and X 323 of net n: what is wrong with them, empty if nothing is
+    std::string wrong(lexer *p, int n)
+    {
+        const std::string net = "net " + std::to_string(n + 1) + ": ";
+        auto positive = [](double x) {return std::isfinite(x) && x > 0.0;};
+        if(!positive(p->X321_Sn[n]) || p->X321_Sn[n] >= 1.0) return net + "the solidity (X 321) must lie between 0 and 1";
+        if(!positive(p->X321_d[n]) || !positive(p->X321_lambda[n]) || p->X321_lambda[n] <= p->X321_d[n])
+            return net + "the twine diameter (X 321) must be > 0 and smaller than the bar length";
+        if(!positive(p->X321_rho[n])) return net + "the density of the twine (X 321) must be > 0";
+        if(p->X321_nd[n] < 1 || p->X321_nl[n] < 1 || p->X321_nd[n] > 1.0e4 || p->X321_nl[n] > 1.0e4) return net + "the numbers of meshes (X 321) must lie between 1 and 10000";
+        if(p->X320_type[n] != 3 && p->X320_type[n] != 13 && p->X321_nd[n] < 3) return net + "at least 3 meshes around the net (X 321)";
+        if(!positive(p->X322_D[n]) || !positive(p->X322_L[n])) return net + "diameter and height (X 322) must be > 0";
+        for(double x : {p->X322_x0[n], p->X322_y0[n], p->X322_z0[n], p->X322_phi[n], p->X322_theta[n], p->X322_psi[n]})
+            if(!std::isfinite(x)) return net + "its place and angles (X 322) must be finite numbers";
+        for(double x : {p->X323_m, p->X323_d, p->X323_l})
+            if(!std::isfinite(x) || x < 0.0) return "mass, diameter and length of the sinkers (X 323) must not be negative";
+        return "";
+    }
 
     // the nets of one entry of ctrl.txt, with the rotation of X 322 about the point (x, y, z)
     std::vector<net_mesh> meshes(lexer *p, int n)
@@ -97,7 +127,11 @@ std::vector<std::unique_ptr<coral_sixdof_net>> coral_sixdof_net::create(lexer *p
             pgc->final(true);
             exit(1);
         }
-        v.emplace_back(new coral_sixdof_net(p, n));
+        const std::string w = wrong(p, n);
+        if(!w.empty()) stop(p, pgc, w);
+        try {v.emplace_back(new coral_sixdof_net(p, n));}
+        catch(const std::exception &e) {stop(p, pgc, e.what());}
+        v.back()->pgc_ = pgc;
     }
     if(p->mpirank == 0 && !v.empty())
         std::cout<<"X 320: "<<v.size()<<" net"<<(v.size() > 1 ? "s" : "")<<" on the net element of REEF3D::CORAL, screen force "
@@ -209,8 +243,12 @@ void coral_sixdof_net::begin(lexer *p, ghostcell *pgc, coral_fluid_sampler &w, c
 
 void coral_sixdof_net::trial(lexer *p, const Vec3 &c, const Eigen::Matrix3d &R)
 {
-    h_->move(places(c, R));
-    h_->advance(p->dt);
+    try
+    {
+        h_->move(places(c, R));
+        h_->advance(p->dt);
+    }
+    catch(const std::exception &e) {stop(p, pgc_, e.what());}
     take_forces(c);
 }
 
