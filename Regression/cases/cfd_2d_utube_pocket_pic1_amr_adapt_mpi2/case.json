@@ -1,0 +1,27 @@
+{
+ "base": "cfd_2d_utube_pocket_pic1",
+ "np": 2,
+ "ctrl_add": [
+  "G 1 1",
+  "G 24 3",
+  "G 2 2",
+  "G 5 0"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "closed",
+  "amr",
+  "adaptive",
+  "mpi"
+ ],
+ "description": "cfd_2d_utube_pocket_pic1 with patches that follow the free surface (G 24 3, regrid every 2 steps) on 2 ranks: the closed air pocket lies on level 0 and on the patches, and keeps its mass when they move.",
+ "covers": [
+  "cfd_amr::register_fields, pic_f::pocket_share: the pocket of the cells on new patches",
+  "cfd_amr::pocket_covered: the cells a patch leaves",
+  "cfd_amr::pocket_layer: the pressure of the pocket across the patch edges"
+ ],
+ "architect": "Hans Bihs"
+}

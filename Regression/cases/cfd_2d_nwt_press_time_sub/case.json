@@ -1,7 +1,7 @@
 {
  "np": 1,
  "steps": 40,
- "description": "Waves over a submerged cylinder, N 40 5, one refined level around the cylinder with the subcycling (G 7 1): the rows of P 61, P 64 and P 81 have the time of their pressure (cfd_press_time.h), one step of the level of the probe before the end of the step (0.005 s on the patch, 0.01 s on level 0); the velocities of P 61 at this time.",
+ "description": "Waves over a submerged cylinder, N 40 5, one refined level around the cylinder with the subcycling (G 7 1): the rows of P 61, P 64 and P 81 have the time of their pressure (cfd_press_time.h), on the patch 3/4 of the step of level 0 before the end of the step (0.0075 s, on level 0 0.01 s); the velocities of P 61 at this time.",
  "tags": [
   "quick",
   "2d",

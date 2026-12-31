@@ -1,0 +1,16 @@
+{
+ "description": "discharge inflow (B 60) into a dry chute with a ramp at its end, F 81 1 and the cut cells of the solids (D 1 2), the crest of the ramp in the middle of a cell whose centre lies in the solid: the faces of that cell keep their open part; closed, they were a step in front of the crest and the jet left it too steep (PICFSF patch 0083)",
+ "np": 1,
+ "steps": 500,
+ "tags": [
+  "quick",
+  "2d",
+  "inflow",
+  "pic",
+  "solid"
+ ],
+ "covers": [
+  "solid_aperture_update: a solid of one cell that stands on the solid (crest of a ramp)"
+ ],
+ "architect": "Hans Bihs"
+}
