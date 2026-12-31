@@ -62,12 +62,28 @@ Architect: Hans Bihs
 // freedom after the projection of every X 28 th time step (default every step); the solves start from the pressure
 // of the last one.
 //
-// One body, the one-step scheme N 40 5, no mesh refinement (driver_logic_cfd). Until the first added mass is there
+// One body, the one-step scheme N 40 5 (driver_logic_cfd). Until the first added mass is there
 // (the first step) and after a failed solve the coupling is that of X 197. A is in the checkpoint (ckpt_coupling).
+//
+// With the mesh refinement (G 1) the same solves over the leaf cells of all grids, with the matrix of the composite
+// projection (cfd_amr::body_added_mass), and the loads on the finest grid at every triangle, as those of the pressure.
 //
 // Log: REEF3D_CFD_6DOF/REEF3D_6DOF_addedmass_<n>.dat, the time, the diagonal of A, A15, A24 and the mass
 
 void sixdof_obj_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *psolv)
+{
+    const int itsave = p->solveriter;
+
+    added_mass_run(p,a,pgc,
+    [&](int qn, const am_unit &unit) -> int { return added_mass_solve(p,a,pgc,psolv,qn,unit); },
+    [&](int qn, fdm*) -> field& { return *am_p_[qn]; });
+
+    p->solveriter = itsave;
+}
+
+// solve: the pressure of the unit acceleration of a degree of freedom, returns the iterations (-1: failed); pres: that pressure on
+// the grid of a fdm
+void sixdof_obj_cfd::added_mass_run(lexer *p, fdm *a, ghostcell *pgc, const am_solve &solve, const am_pres &pres)
 {
     if(p->X28>1 && acfd_on_ && p->count%p->X28!=0)
     return;
@@ -91,19 +107,8 @@ void sixdof_obj_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *ps
     
     const double starttime = pgc->timer();
     
-    if(am_u_==nullptr)
-    {
-    am_u_ = new field1(p);
-    am_v_ = new field2(p);
-    am_w_ = new field3(p);
-    }
-    
-    field &ua = *am_u_;
-    field &va = *am_v_;
-    field &wa = *am_w_;
-    
-    const int itsave = p->solveriter;
     int itsum = 0;
+    bool ok = true;
     
     Eigen::Matrix<double,6,6> A = Eigen::Matrix<double,6,6>::Zero();
     
@@ -131,77 +136,24 @@ void sixdof_obj_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *ps
             return 0.0;
         };
         
-        // the share of the faces taken by the forcing of this body, times the unit velocity
-        ULOOP
-        ua(i,j,k) = forcing_share_face(p,a,i,j,k,0,false)*unit(p->pos1_x(),p->pos1_y(),p->pos1_z(),0);
+        const int it = solve(qn,unit);
         
-        VLOOP
-        va(i,j,k) = (p->j_dir==1) ? forcing_share_face(p,a,i,j,k,1,false)*unit(p->pos2_x(),p->pos2_y(),p->pos2_z(),1) : 0.0;
+        if(it<0)
+        ok = false;
         
-        WLOOP
-        wa(i,j,k) = forcing_share_face(p,a,i,j,k,2,false)*unit(p->pos3_x(),p->pos3_y(),p->pos3_z(),2);
-        
-        pgc->start1(p,ua,10);
-        pgc->start2(p,va,11);
-        pgc->start3(p,wa,12);
-        
-        // right-hand side: the divergence, as pjm_corr::rhs with alpha dt = 1 (D 1 2: through the open fractions
-        // of the faces at the solids)
-        const bool ap = (p->D1==2 && solid_walls(p));
-        int n=0;
-        
-        LOOP
-        {
-            const double Ae = (ap && p->flag4[Ip1JK]>0) ? a->apx(i,j,k) : 1.0;
-            const double Aw = (ap && p->flag4[Im1JK]>0) ? a->apx(i-1,j,k) : 1.0;
-            const double An = (ap && p->j_dir==1 && p->flag4[IJp1K]>0) ? a->apy(i,j,k) : 1.0;
-            const double As = (ap && p->j_dir==1 && p->flag4[IJm1K]>0) ? a->apy(i,j-1,k) : 1.0;
-            const double At = (ap && p->flag4[IJKp1]>0) ? a->apz(i,j,k) : 1.0;
-            const double Ab = (ap && p->flag4[IJKm1]>0) ? a->apz(i,j,k-1) : 1.0;
-            
-            a->rhsvec.V[n] = -(Ae*ua(i,j,k) - Aw*ua(i-1,j,k))/p->DXN[IP]
-                             -(An*va(i,j,k) - As*va(i,j-1,k))/p->DYN[JP]*p->y_dir
-                             -(At*wa(i,j,k) - Ab*wa(i,j,k-1))/p->DZN[KP];
-            
-            // a cell without an open face (inside the body or a solid): the row 1 x = 0 (poisson_pcorr)
-            if(a->M.n[n]==0.0 && a->M.s[n]==0.0 && a->M.e[n]==0.0 && a->M.w[n]==0.0 && a->M.t[n]==0.0 && a->M.b[n]==0.0)
-            a->rhsvec.V[n] = 0.0;
-            
-        ++n;
-        }
-        
-        // the pressure of the unit acceleration, from that of the last solve
-        if(am_p_[qn]==nullptr)
-        {
-        am_p_[qn] = new field4(p);
-        
-        LOOP
-        (*am_p_[qn])(i,j,k) = 0.0;
-        }
-        
-        field &PA = *am_p_[qn];
-        
-        pgc->start4(p,PA,1);
-        psolv->start(p,a,pgc,PA,a->rhsvec,5);
-        pgc->start4(p,PA,40);
-        
-        itsum += p->solveriter;
+        itsum += MAX(it,0);
         
         // its loads on the hull
         double Fu[6];
-        added_mass_loads(p,a,pgc,PA,qn,Fu);
+        added_mass_loads(p,a,pgc,pres,qn,Fu);
         
         for(int qm=0; qm<6; ++qm)
         if(free_dof[qm])
         A(qm,qn) = -Fu[qm];
     }
     
-    p->solveriter = itsave;
-    
     // symmetric, with a positive diagonal
     A = (0.5*(A + A.transpose())).eval();
-    
-    bool ok = true;
     
     // (a hull out of the water, single phase F 41 1: no added mass in that direction.  Taken for a failed solve, the
     // coupling fell back on X 197, whose extrapolated acceleration let a box in the air fall faster than g)
@@ -255,14 +207,90 @@ void sixdof_obj_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *ps
     }
 }
 
+// the pressure of the unit acceleration (velocity unit(x,y,z,c) of the hull) on the grid without refinement, am_p_[qn]
+int sixdof_obj_cfd::added_mass_solve(lexer *p, fdm *a, ghostcell *pgc, solver *psolv, int qn, const am_unit &unit)
+{
+    if(am_u_==nullptr)
+    {
+    am_u_ = new field1(p);
+    am_v_ = new field2(p);
+    am_w_ = new field3(p);
+    }
+    
+    field &ua = *am_u_;
+    field &va = *am_v_;
+    field &wa = *am_w_;
+    
+    // the share of the faces taken by the forcing of this body, times the unit velocity
+    ULOOP
+    ua(i,j,k) = forcing_share_face(p,a,i,j,k,0,false)*unit(p->pos1_x(),p->pos1_y(),p->pos1_z(),0);
+    
+    VLOOP
+    va(i,j,k) = (p->j_dir==1) ? forcing_share_face(p,a,i,j,k,1,false)*unit(p->pos2_x(),p->pos2_y(),p->pos2_z(),1) : 0.0;
+    
+    WLOOP
+    wa(i,j,k) = forcing_share_face(p,a,i,j,k,2,false)*unit(p->pos3_x(),p->pos3_y(),p->pos3_z(),2);
+    
+    pgc->start1(p,ua,10);
+    pgc->start2(p,va,11);
+    pgc->start3(p,wa,12);
+    
+    // right-hand side: the divergence, as pjm_corr::rhs with alpha dt = 1 (D 1 2: through the open fractions
+    // of the faces at the solids)
+    const bool ap = (p->D1==2 && solid_walls(p));
+    int n=0;
+    
+    LOOP
+    {
+        const double Ae = (ap && p->flag4[Ip1JK]>0) ? a->apx(i,j,k) : 1.0;
+        const double Aw = (ap && p->flag4[Im1JK]>0) ? a->apx(i-1,j,k) : 1.0;
+        const double An = (ap && p->j_dir==1 && p->flag4[IJp1K]>0) ? a->apy(i,j,k) : 1.0;
+        const double As = (ap && p->j_dir==1 && p->flag4[IJm1K]>0) ? a->apy(i,j-1,k) : 1.0;
+        const double At = (ap && p->flag4[IJKp1]>0) ? a->apz(i,j,k) : 1.0;
+        const double Ab = (ap && p->flag4[IJKm1]>0) ? a->apz(i,j,k-1) : 1.0;
+        
+        a->rhsvec.V[n] = -(Ae*ua(i,j,k) - Aw*ua(i-1,j,k))/p->DXN[IP]
+                         -(An*va(i,j,k) - As*va(i,j-1,k))/p->DYN[JP]*p->y_dir
+                         -(At*wa(i,j,k) - Ab*wa(i,j,k-1))/p->DZN[KP];
+        
+        // a cell without an open face (inside the body or a solid): the row 1 x = 0 (poisson_pcorr)
+        if(a->M.n[n]==0.0 && a->M.s[n]==0.0 && a->M.e[n]==0.0 && a->M.w[n]==0.0 && a->M.t[n]==0.0 && a->M.b[n]==0.0)
+        a->rhsvec.V[n] = 0.0;
+        
+    ++n;
+    }
+    
+    // the pressure of the unit acceleration, from that of the last solve
+    if(am_p_[qn]==nullptr)
+    {
+    am_p_[qn] = new field4(p);
+    
+    LOOP
+    (*am_p_[qn])(i,j,k) = 0.0;
+    }
+    
+    field &PA = *am_p_[qn];
+    
+    pgc->start4(p,PA,1);
+    psolv->start(p,a,pgc,PA,a->rhsvec,5);
+    pgc->start4(p,PA,40);
+    
+    return p->solveriter;
+}
+
 // the loads (forces, moments about the centre of gravity) of the pressure P of the unit acceleration of degree of
 // freedom qn on the hull: the pressure part of forces_stl (X 60 1) without the weight of the fluid, the acceleration
 // of the hull at the triangle that of the unit acceleration
-void sixdof_obj_cfd::added_mass_loads(lexer *p, fdm *a, ghostcell *pgc, field &P, int qn, double *F)
+void sixdof_obj_cfd::added_mass_loads(lexer *p0, fdm *a0, ghostcell *pgc, const am_pres &pres, int qn, double *F)
 {
     double Fl[6] = {0.0,0.0,0.0,0.0,0.0,0.0};
     
+    // the triangles of this rank, as in forces_stl
+    std::vector<char> mine;
+    amr_loads_mine(p0,mine);
+    
     // the probe points as in forces_stl (X 34 3: two, with the parabola)
+    lexer *p = p0;
     const int x34 = (p->X49>0 && p->X34==0) ? 2 : p->X34;
     const double x42 = (x34==3) ? (p->X42<=0.0 ? 1.0 : MIN(p->X42,1.25)) : ((p->X49>0 && p->X42<=0.0) ? 1.5 : p->X42);
     
@@ -276,8 +304,17 @@ void sixdof_obj_cfd::added_mass_loads(lexer *p, fdm *a, ghostcell *pgc, field &P
         const double yc = (y0 + y1 + y2)/3.0;
         const double zc = (z0 + z1 + z2)/3.0;
         
-        if(!(xc >= p->originx && xc < p->endx && yc >= p->originy && yc < p->endy && zc >= p->originz && zc < p->endz))
+        if(mine.empty() ? !(xc >= p0->originx && xc < p0->endx && yc >= p0->originy && yc < p0->endy && zc >= p0->originz && zc < p0->endz) : mine[n]==0)
         continue;
+        
+        // the finest grid at the triangle
+        fdm *a = a0;
+        p = p0;
+        
+        if(amr_loads!=nullptr)
+        amr_loads->finest_grid(xc,yc,zc,p,a);
+        
+        field &P = pres(qn,a);
         
         i = p->posc_i(xc);
         j = p->posc_j(yc);

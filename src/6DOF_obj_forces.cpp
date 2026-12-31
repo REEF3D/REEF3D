@@ -73,6 +73,19 @@ void sixdof_obj_cfd::loads_in_time(lexer *p, fdm *a, ghostcell *pgc, field &uvel
     typedef Eigen::Matrix<double,6,1> Vec6;
     auto loads = [&](){ return (Vec6()<<Xe,Ye,Ze,Ke,Me,Ne).finished(); };
     
+    // the loads of the same time once more (mesh refinement: after the synchronisation of G 7 1, cfd_amr::sync_loads, and
+    // at the end of its small steps): taken on as before
+    if(lt_n_>0 && p->simtime<=lt_t_[0])
+    {
+    Xe += lt_dF_(0);
+    Ye += lt_dF_(1);
+    Ze += lt_dF_(2);
+    Ke += lt_dF_(3);
+    Me += lt_dF_(4);
+    Ne += lt_dF_(5);
+    return;
+    }
+    
     const Vec6 F = loads(), R = Acfd_*am_prev_;
     Vec6 dF = Vec6::Zero();
     
@@ -114,6 +127,7 @@ void sixdof_obj_cfd::loads_in_time(lexer *p, fdm *a, ghostcell *pgc, field &uvel
     Ne = F(5) + dF(5);
     
     lt_F_ = F + R;
+    lt_dF_ = dF;
     lt_c_ = c_;
     lt_R_ = R_;
     lt_t_[1] = lt_t_[0];

@@ -1000,6 +1000,8 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
     if(bodies)
     sync_loads(p->simtime + p->dt*(1.0-1.0/double(1<<maxlev)));
 
+    body_added_mass(p,pgc);
+
     press_step = true;
 
     lvc_step_end();

@@ -658,6 +658,7 @@ private:
     void pr_level(lexer*, ghostcell*, int l, int s, double thv, double thp, double thl);
     void pr_columns(int l, vector<double>&, bool);
     bool edge_zone(cfd_amr_cf&);
+    void body_added_mass(lexer*, ghostcell*);   // X 14 11: the added mass of the hull with the matrix of the composite projection
     void pr_sync_project(lexer*, ghostcell*);   // G 7 1: the synchronisation projection at the end of the level-0 step
     // W 32 with G 7 1: the volume registers of the faces at the patch edges (per entry of cf, the face
     // velocity at the end of every step of the level times its step and the area weight F.area, on

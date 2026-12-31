@@ -2802,6 +2802,8 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
 
         pr_project(p,pgc,s);
 
+        body_added_mass(p,pgc);
+
         lbar();
         tm[2] += MPI_Wtime()-tc;
     };

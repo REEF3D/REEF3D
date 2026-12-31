@@ -271,3 +271,45 @@ bool sixdof_obj::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double
 
     return r.ok;
 }
+
+// the last step of sixdof_obj_cfd::loads_in_time (checkpoints, the predicted copy of G 7 1)
+void sixdof_obj::lt_state(std::vector<double> &s) const
+{
+    s.push_back(double(lt_n_));
+    for(int q=0; q<6; ++q)
+    s.push_back(lt_F_(q));
+    for(int q=0; q<6; ++q)
+    s.push_back(lt_D_(q));
+    for(int q=0; q<3; ++q)
+    s.push_back(lt_c_(q));
+    for(int q=0; q<9; ++q)
+    s.push_back(lt_R_(q/3,q%3));
+    s.push_back(lt_t_[0]);
+    s.push_back(lt_t_[1]);
+    for(int q=0; q<6; ++q)
+    s.push_back(lt_dF_(q));
+}
+
+void sixdof_obj::lt_state_restore(const std::vector<double> &s, size_t j)
+{
+    // (not in older checkpoints)
+    if(s.size()<j+27)
+    return;
+
+    lt_n_ = int(s[j++]);
+    for(int q=0; q<6; ++q)
+    lt_F_(q) = s[j++];
+    for(int q=0; q<6; ++q)
+    lt_D_(q) = s[j++];
+    for(int q=0; q<3; ++q)
+    lt_c_(q) = s[j++];
+    for(int q=0; q<9; ++q)
+    lt_R_(q/3,q%3) = s[j++];
+    lt_t_[0] = s[j++];
+    lt_t_[1] = s[j++];
+    
+    lt_dF_.setZero();
+    if(s.size()>=j+6)
+    for(int q=0; q<6; ++q)
+    lt_dF_(q) = s[j++];
+}
