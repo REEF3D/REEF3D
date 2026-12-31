@@ -308,6 +308,12 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
         return false;
     }
 
+    // the small levels in one launch (reefmg_device::k_tail) from 150 columns of a colour on, as the NHFLOW device: that
+    // launch runs on one core of the GPU, and with the default of 2048 it took 27 % of the solve, more than the level
+    // above it with four times the cells (Metal GPU/CFD/validation/27). REEFMG_DEVICE_TAIL wins
+    if(getenv("REEFMG_DEVICE_TAIL")==nullptr)
+    rmg->set_tail_columns(150);
+
     nlev = int(rdesc.size());
 
     for(int l=0; l<nlev; ++l)

@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include<algorithm>
 #include<cstddef>
 #include<functional>
+#include<mutex>
 
 // Work of the host next to a device (N 60, one rank) in the threads of the machine: host_par(n,f) calls f(i0,i1) for
 // parts of 0 .. n-1 and returns when all are done. The parts must write disjoint data and use no static index (i, j, k of
@@ -65,5 +66,44 @@ template<class F> inline void host_range(long n, F &&f)
 }
 
 bool host_same(const void *a, const void *b, size_t nbyte);
+
+// the largest of 0 and the s[m] with in[m] not 0
+template<class T> inline double cfd_host_largest(const T *s, const unsigned char *in, long n)
+{
+    constexpr int L = 16;
+    T v = T(0);
+    std::mutex m0;
+
+    host_range(n,[&](long a, long b)
+    {
+        T r[L];
+
+        for(int l=0; l<L; ++l)
+        r[l] = T(0);
+
+        long m = a;
+
+        for(; m+L<=b; m+=L)
+        for(int l=0; l<L; ++l)
+        {
+        const T x = in[m+l] ? s[m+l] : T(0);
+        r[l] = r[l]>x ? r[l] : x;
+        }
+
+        for(; m<b; ++m)
+        {
+        const T x = in[m] ? s[m] : T(0);
+        r[0] = r[0]>x ? r[0] : x;
+        }
+
+        for(int l=1; l<L; ++l)
+        r[0] = r[0]>r[l] ? r[0] : r[l];
+
+        std::lock_guard<std::mutex> lock(m0);
+        v = v>r[0] ? v : r[0];
+    });
+
+    return double(v);
+}
 
 #endif

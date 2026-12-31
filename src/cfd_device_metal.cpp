@@ -386,6 +386,13 @@ CFK_KERNELS(CFK_NAME)
             });
         }
 
+        double largest_where(long off,const unsigned char *in,long n) override
+        {
+            if(enc)
+            commit_and_wait();
+            return F ? cfd_host_largest(F+off,in,n) : 0.0;
+        }
+
         double sum(long off,long n) override
         {
             if(enc)
