@@ -50,7 +50,8 @@ Architect: Hans Bihs
 //    nhk_scell   cell_update: the cell momenta (gravity term from the open faces, column operator)
 //    nhk_srz     rz_targets: the rates and targets of the relaxation zones (A 505 1); relax: the zones after the solve (A 505 0)
 //    nhk_srzf    relax: the layer face discharges follow the cells
-//    nhk_tlf     nh_begin: the face depths at t^{n+1/2} (the second-order time levels of one Cartesian grid, tl2)
+//    nhk_scup    curv_corr_update: the non-orthogonal part of the gradient from the solve before; nhk_sdry dry_level
+//    nhk_tlf     nh_begin: the face depths at t^{n+1/2} (the second-order time levels of one grid, tl2)
 //    nhk_tlo     nh_begin: omega at t^{n+1/2}
 //    nhk_tlc     ho_begin: the cells of the fourth-order stencils
 //    nhk_tld     omega_step: deta/dt of the transport of the estimate
@@ -273,7 +274,7 @@ NHF_INL void nhf_scgrad(const nhf_par P, const device sfr *F, int g0, const devi
 }
 
 //  fcorr: the non-orthogonal part of the normal gradient of face dir of column (i,j), k.grad(f)/L with the mean of the
-//  cell gradients (0 on a Cartesian grid and without A 539 1)
+//  cell gradients (0 on a Cartesian grid and on an orthogonal one)
 NHF_INL sfr nhf_sfcorr(const nhf_par P, const device sfr *F, int g0, const device sfr *f, const device nhf_u8 *fs4,
                        const device nhf_u8 *wet, int dir, int i, int j)
 {
@@ -1185,19 +1186,15 @@ NHF_INL void nhk_sadvx(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     if(i>=0 && i<P.knox-P.ulast && B[P.a[9]+q]>0 && F[P.a[4]+q]>0.0f)
     {
     const sfr t = F[P.a[3]+n];
-    sfr us=0.0f, un=0.0f, vs=0.0f, vn=0.0f, ws=0.0f, wn=0.0f;
 
+        // the state on the side the transport comes from
         if(B[P.a[10]+n]>0)
         {
         const device sfr *c = F + P.a[5] + 36*(i + P.mg);
-        nhf_weno_face(c,F+P.a[0]+n,P.sjk,P.psi,P.eps,us,un);
-        nhf_weno_face(c,F+P.a[1]+n,P.sjk,P.psi,P.eps,vs,vn);
-        nhf_weno_face(c,F+P.a[2]+n,P.sjk,P.psi,P.eps,ws,wn);
+        fu = t*nhf_weno_up(c,F+P.a[0]+n,P.sjk,P.psi,P.eps,t>=0.0f);
+        fv = t*nhf_weno_up(c,F+P.a[1]+n,P.sjk,P.psi,P.eps,t>=0.0f);
+        fw = t*nhf_weno_up(c,F+P.a[2]+n,P.sjk,P.psi,P.eps,t>=0.0f);
         }
-
-    fu = t>=0.0f ? t*us : t*un;
-    fv = t>=0.0f ? t*vs : t*vn;
-    fw = t>=0.0f ? t*ws : t*wn;
     }
 
     F[P.a[6]+n] = fu;
@@ -1219,19 +1216,15 @@ NHF_INL void nhk_sadvy(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     if(j>=0 && j<P.knoy-P.vlast && B[P.a[9]+q]>0 && F[P.a[4]+q]>0.0f)
     {
     const sfr t = F[P.a[3]+n];
-    sfr us=0.0f, un=0.0f, vs=0.0f, vn=0.0f, ws=0.0f, wn=0.0f;
 
+        // the state on the side the transport comes from
         if(B[P.a[10]+n]>0)
         {
         const device sfr *c = F + P.a[5] + 36*(j + P.mg);
-        nhf_weno_face(c,F+P.a[0]+n,P.kmax,P.psi,P.eps,us,un);
-        nhf_weno_face(c,F+P.a[1]+n,P.kmax,P.psi,P.eps,vs,vn);
-        nhf_weno_face(c,F+P.a[2]+n,P.kmax,P.psi,P.eps,ws,wn);
+        fu = t*nhf_weno_up(c,F+P.a[0]+n,P.kmax,P.psi,P.eps,t>=0.0f);
+        fv = t*nhf_weno_up(c,F+P.a[1]+n,P.kmax,P.psi,P.eps,t>=0.0f);
+        fw = t*nhf_weno_up(c,F+P.a[2]+n,P.kmax,P.psi,P.eps,t>=0.0f);
         }
-
-    fu = t>=0.0f ? t*us : t*un;
-    fv = t>=0.0f ? t*vs : t*vn;
-    fw = t>=0.0f ? t*ws : t*wn;
     }
 
     F[P.a[6]+n] = fu;
@@ -1839,6 +1832,10 @@ NHF_INL void nhk_sasm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     sfr cc = nhf_sfcorr(P,F,g0,eta,B+P.a[23],B+P.a[24],xf ? 1 : 2,i,j);
     sfr gg = (eta[q+st] - eta[q])/dn + cc;
 
+    // one curvilinear grid (P.si 512, cvE): the non-orthogonal part of the gradient of eta^{n+1} from eta of the estimate
+    if((P.si&512)!=0)
+    cc = nhf_sfcorr(P,F,g0,F+P.a[30],B+P.a[23],B+P.a[24],xf ? 1 : 2,i,j);
+
     // ho_gradient: the fourth-order part of the gradient of eta^n and, explicit, of eta^{n+1} (a[30]: eta^n in the
     // estimate pass, eta of the estimate in the second one)
     const bool hof = (P.si&(xf ? 32 : 64))!=0 && nhf_shof(F+P.a[29],q,st);
@@ -1908,8 +1905,7 @@ NHF_INL void nhk_sasm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
         // ho_predictor: (-1, 9, 9, -1)/16 of four cells
         if(hof)
         {
-        const device sfr *A = xf ? UHD : VHD;
-        const device sfr *A0 = xf ? U0 : V0;
+        // (the momentum normal to the face: on a turned uniform grid from both components)
         const device sfr *h0 = F + P.a[3];
         const sfr hm = F[P.a[26]+q];
         const sfr c0 = hm<0.0f ? 1.0f : hm/h0[q-st];
@@ -1920,8 +1916,10 @@ NHF_INL void nhk_sasm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
             for(int k=0; k<K; ++k)
             {
             const int m = c+k;
-            b[k]  = (9.0f*(c1*A[m] + c2*A[m+sc]) - c0*A[m-sc] - c3*A[m+2*sc])/16.0f;
-            x0[k] = (9.0f*(c1*A0[m] + c2*A0[m+sc]) - c0*A0[m-sc] - c3*A0[m+2*sc])/16.0f;
+            b[k]  = (9.0f*(c1*(nx*UHD[m] + ny*VHD[m]) + c2*(nx*UHD[m+sc] + ny*VHD[m+sc])) - c0*(nx*UHD[m-sc] + ny*VHD[m-sc])
+                     - c3*(nx*UHD[m+2*sc] + ny*VHD[m+2*sc]))/16.0f;
+            x0[k] = (9.0f*(c1*(nx*U0[m] + ny*V0[m]) + c2*(nx*U0[m+sc] + ny*V0[m+sc])) - c0*(nx*U0[m-sc] + ny*V0[m-sc])
+                     - c3*(nx*U0[m+2*sc] + ny*V0[m+2*sc]))/16.0f;
             }
         }
 
@@ -2053,6 +2051,37 @@ NHF_INL void nhk_srhsw(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     // the start of the solve: eta^n; the second pass (ti[11] 1) the level of the estimate, already there
     if(P.ti[11]==0)
     F[P.a[6]+q] = F[P.a[7]+q];
+}
+
+//  curv_corr_update, one face (P.form 1 x, 2 y): the non-orthogonal part of the gradient of eta^{n+1} from the level of the
+//  solve before (a[0]) in qE and c0; a: [1] H, [2] al, [3] c0, [4] qE, [5] the geometry; b: [6] flagslice1 / 2, [7]
+//  flagslice4 > 0, [8] wet
+NHF_INL void nhk_scup(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const bool xf = P.form==1;
+
+    if(xf ? i>=P.knox-P.ulast : (P.jdir!=1 || j>=P.knoy-P.vlast))
+    return;
+
+    const int q = nhf_s(P,i,j);
+    const sfr H = F[P.a[1]+q];
+
+    if(B[P.a[6]+q]==0 || !(H>0.0f))
+    return;
+
+    const sfr c = nhf_sfcorr(P,F,P.a[5],F+P.a[0],B+P.a[7],B+P.a[8],xf ? 1 : 2,i,j);
+    F[P.a[4]+q] -= P.dt*P.g*H*F[P.a[2]+q]*P.th*(c - F[P.a[3]+q]);
+    F[P.a[3]+q] = c;
+}
+
+//  dry_level: the level of the explicit gradient terms, not below the bed; a: [0] the level, [1] depth, [2] the source;
+//  b: [3] flagslice4 > 0
+NHF_INL void nhk_sdry(const nhf_par P, int q, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const sfr e = F[P.a[2]+q];
+    F[P.a[0]+q] = (P.form==1 && B[P.a[3]+q]>0 && e + F[P.a[1]+q]<0.0f) ? -F[P.a[1]+q] : e;
 }
 
 //  eta^{n+1} of the entry b less that of a; with the coupled system (P.si 128) from eta^n (e0) and its change (de)
@@ -2226,7 +2255,8 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     const bool nhc = (P.si&128)!=0;
     sfr px[32], py[32];
 
-    if(nhc)
+    // (the curvilinear grid: below)
+    if(nhc && P.cv<0)
     for(int d=0; d<2; ++d)
     {
     const int st = d==0 ? jm : 1;
@@ -2343,37 +2373,66 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
         if(Hx[q]>0.0f && wnE)
         {
-        const sfr G1 = (eI[q+jm] - eI[q])/nhf_sg(F,g0,q,0) + cx0[q];
+        const sfr G1 = nhf_sde(P,F,eI,P.a[37],P.a[38],q,q+jm)/nhf_sg(F,g0,q,0) + cx0[q];
         ax += nhf_sg(F,g0,q,5); ay += nhf_sg(F,g0,q,6); ag += Hx[q]*(th*G1 + (1.0f-th)*gx0[q]); ++na;
         }
 
         if(Hx[q-jm]>0.0f && wnW)
         {
-        const sfr G1 = (eI[q] - eI[q-jm])/nhf_sg(F,g0,q-jm,0) + cx0[q-jm];
+        const sfr G1 = nhf_sde(P,F,eI,P.a[37],P.a[38],q-jm,q)/nhf_sg(F,g0,q-jm,0) + cx0[q-jm];
         ax += nhf_sg(F,g0,q-jm,5); ay += nhf_sg(F,g0,q-jm,6); ag += Hx[q-jm]*(th*G1 + (1.0f-th)*gx0[q-jm]); ++na;
         }
 
         if(Hy[q]>0.0f && wnN)
         {
-        const sfr G1 = (eI[q+1] - eI[q])/nhf_sg(F,g0,q,1) + cy0[q];
+        const sfr G1 = nhf_sde(P,F,eI,P.a[37],P.a[38],q,q+1)/nhf_sg(F,g0,q,1) + cy0[q];
         bx += nhf_sg(F,g0,q,7); by += nhf_sg(F,g0,q,8); bg += Hy[q]*(th*G1 + (1.0f-th)*gy0[q]); ++nb;
         }
 
         if(Hy[q-1]>0.0f && wnS)
         {
-        const sfr G1 = (eI[q] - eI[q-1])/nhf_sg(F,g0,q-1,1) + cy0[q-1];
+        const sfr G1 = nhf_sde(P,F,eI,P.a[37],P.a[38],q-1,q)/nhf_sg(F,g0,q-1,1) + cy0[q-1];
         bx += nhf_sg(F,g0,q-1,7); by += nhf_sg(F,g0,q-1,8); bg += Hy[q-1]*(th*G1 + (1.0f-th)*gy0[q-1]); ++nb;
         }
 
     sfr l = nhf_sqrt(ax*ax + ay*ay);
     ax = l>0.0f ? ax/l : 0.0f;
     ay = l>0.0f ? ay/l : 0.0f;
-    ag = na>0 ? ag/sfr(na) : 0.0f;
 
     l = nhf_sqrt(bx*bx + by*by);
     bx = l>0.0f ? bx/l : 0.0f;
     by = l>0.0f ? by/l : 0.0f;
-    bg = nb>0 ? bg/sfr(nb) : 0.0f;
+
+    // the second-order time levels (curv_wall_sides): a wall side of a direction with an open face counts in the mean, with
+    // the column mean of the sources of the predictor along the normal
+    sfr wa = 0.0f, wb = 0.0f;
+
+    if((P.si&16)!=0)
+    {
+    const device sfr *wall = F + P.a[33] + 4*q;
+    wa = na>0 ? wall[0] + wall[1] : 0.0f;
+    wb = nb>0 ? wall[2] + wall[3] : 0.0f;
+
+        if(wa+wb>0.0f)
+        {
+        const device sfr *dz = F + P.a[21];
+        sfr sx = 0.0f, sy = 0.0f;
+
+            for(int k=0; k<K; ++k)
+            {
+            sx += dz[k+P.mg]*(F[P.a[34]+c+k] - (P.a[27]>=0 ? F[P.a[8]+q]*F[P.a[27]+c+k] : 0.0f));
+            sy += dz[k+P.mg]*(F[P.a[35]+c+k] - (P.a[28]>=0 ? F[P.a[8]+q]*F[P.a[28]+c+k] : 0.0f));
+            }
+
+        ag += wa*(sx*ax + sy*ay)/P.g;
+        bg += wb*(sx*bx + sy*by)/P.g;
+        }
+    }
+
+    const sfr sa = sfr(na) + wa;
+    const sfr sb = sfr(nb) + wb;
+    ag = na>0 ? ag/sa : 0.0f;
+    bg = nb>0 ? bg/sb : 0.0f;
 
     const sfr det = ax*by - ay*bx;
     sfr gx = 0.0f, gy = 0.0f;
@@ -2400,6 +2459,104 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
     gu = dt*P.g*gx;
     gv = dt*P.g*gy;
+
+    // a turned uniform grid: the parts along the two face normals with (-1, 9, 9, -1)/16 of four faces (ho_cell_gravity)
+    const sfr n1x = nhf_sg(F,g0,q,5), n1y = nhf_sg(F,g0,q,6);
+    const sfr n2x = nhf_sg(F,g0,q,7), n2y = nhf_sg(F,g0,q,8);
+    bool h1 = (P.si&32)!=0;
+    bool h2 = (P.si&64)!=0;
+
+        if(h1 || h2)
+        {
+        const device sfr *hoC = F + P.a[36];
+
+            for(int m=-2; m<=2; ++m)
+            {
+            if(h1 && (hoC[q+m*jm]<0.5f || eI[q+m*jm] + dep[q+m*jm] <= P.a544))
+            h1 = false;
+            if(h2 && (hoC[q+m]<0.5f || eI[q+m] + dep[q+m] <= P.a544))
+            h2 = false;
+            }
+
+        sfr a1 = gu*n1x + gv*n1y;
+        sfr a2 = gu*n2x + gv*n2y;
+
+            for(int d=0; d<2; ++d)
+            if(d==0 ? h1 : h2)
+            {
+            const int st = d==0 ? jm : 1;
+            const device sfr *Hf = d==0 ? Hx : Hy;
+            const device sfr *c0 = d==0 ? cx0 : cy0;
+            const device sfr *g1 = d==0 ? gx0 : gy0;
+            const sfr dn = nhf_sg(F,g0,q,d);
+            sfr af[4];
+
+                for(int m=0; m<4; ++m)
+                {
+                const int f = q + (m-2)*st;
+                af[m] = Hf[f]*(th*(nhf_sde(P,F,eI,P.a[37],P.a[38],f,f+st)/dn + c0[f]) + (1.0f-th)*g1[f]);
+                }
+
+            const sfr gt = dt*P.g*(9.0f*(af[1] + af[2]) - af[0] - af[3])/16.0f;
+
+            if(d==0)
+            a1 = gt;
+            else
+            a2 = gt;
+            }
+
+        gu = a1*n1x + a2*n2x;
+        gv = a1*n1y + a2*n2y;
+        }
+
+        // the terms of phi as a Cartesian vector (nh_cell_faces_curv)
+        if(nhc)
+        for(int k=0; k<K; ++k)
+        {
+        const device sfr *NX = F + P.a[40] + c;
+        const device sfr *NY = F + P.a[41] + c;
+        const sfr pa = na>0 ? ((Hx[q]>0.0f && wnE ? NX[k] : 0.0f) + (Hx[q-jm]>0.0f && wnW ? NX[k-P.sjk] : 0.0f))/sa : 0.0f;
+        const sfr pb = nb>0 ? ((Hy[q]>0.0f && wnN ? NY[k] : 0.0f) + (Hy[q-1]>0.0f && wnS ? NY[k-P.kmax] : 0.0f))/sb : 0.0f;
+        sfr vx = 0.0f, vy = 0.0f;
+
+            if(na>0 && nb>0 && nhf_abs(det)>1.0e-3f)
+            {
+            vx = (pa*by - ay*pb)/det;
+            vy = (ax*pb - pa*bx)/det;
+            }
+
+            else
+            if(na>0)
+            {
+            vx = pa*ax;
+            vy = pa*ay;
+            }
+
+            else
+            if(nb>0)
+            {
+            vx = pb*bx;
+            vy = pb*by;
+            }
+
+            if(h1 || h2)
+            {
+            sfr a1 = vx*n1x + vy*n1y;
+            sfr a2 = vx*n2x + vy*n2y;
+
+            if(h1)
+            a1 = (9.0f*(NX[k-P.sjk] + NX[k]) - NX[k-2*P.sjk] - NX[k+P.sjk])/16.0f;
+
+            if(h2)
+            a2 = (9.0f*(NY[k-P.kmax] + NY[k]) - NY[k-2*P.kmax] - NY[k+P.kmax])/16.0f;
+
+            vx = a1*n1x + a2*n2x;
+            vy = a1*n1y + a2*n2y;
+            }
+
+        px[k] = wn0 ? vx : 0.0f;
+        py[k] = wn0 ? vy : 0.0f;
+        }
     }
 
     // a cell that is dry at the end of the step gets no gravity term
@@ -2678,6 +2835,23 @@ NHF_INL void nhk_srzf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const device sfr *D = F + P.a[2] + c;
     device sfr *Q = F + P.a[3] + c;
     sfr s = 0.0f;
+
+    // a curvilinear grid: along the normal of the face (a[7] the geometry, a[2] the change of UH, a[8] that of VH)
+    if(P.cv>=0)
+    {
+    const sfr nx = nhf_sg(F,P.a[7],q,xf ? 5 : 7);
+    const sfr ny = nhf_sg(F,P.a[7],q,xf ? 6 : 8);
+    const device sfr *V = F + P.a[8] + c;
+
+        for(int k=0; k<P.knoz; ++k)
+        {
+        Q[k] += 0.5f*(D[k] + D[k+sc])*nx + 0.5f*(V[k] + V[k+sc])*ny;
+        s += F[P.a[5]+k+P.mg]*Q[k];
+        }
+
+    F[P.a[4]+q] = s;
+    return;
+    }
 
     for(int k=0; k<P.knoz; ++k)
     {

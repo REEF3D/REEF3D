@@ -242,6 +242,7 @@ pic_f::~pic_f()
     pic_gfm_air_field(nullptr,ppa);
 
     delete plab;
+    if(!pid_shared)
     delete ppid;
     delete ppa;
 

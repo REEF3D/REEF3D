@@ -1,0 +1,33 @@
+{
+ "base": "nhflow_3d_amr_hull_x15_8_ckpt",
+ "np": 1,
+ "steps": 12,
+ "same_as": "nhflow_3d_amr_hull_x15_8_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_3d_amr_hull_x15_8_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_6DOF",
+    "REEF3D_NHFLOW_AMR"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "8"
+ },
+ "description": "the restart of nhflow_3d_amr_hull_x15_8_ckpt from step 8 (I 45 8): the hull on the patches of the mesh refinement as well; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "3d",
+  "amr",
+  "nhflow",
+  "6dof",
+  "floating",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "nhflow_amr_ckpt patch_fields (hull) (read)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"interface_width.h"
 #include"fluid_update_fsf_heat.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"heat.h"
@@ -51,6 +52,8 @@ fluid_update_fsf_heat::~fluid_update_fsf_heat()
 
 void fluid_update_fsf_heat::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &v, field &w)
 {
+    cfd_share::drop(cfd_share::VISC);
+
 	double H=0.0;
 	double temp;
 	p->volume1=0.0;

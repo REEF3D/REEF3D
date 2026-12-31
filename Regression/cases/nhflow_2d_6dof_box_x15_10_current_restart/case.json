@@ -1,0 +1,32 @@
+{
+ "base": "nhflow_2d_6dof_box_x15_10_current_ckpt",
+ "np": 1,
+ "steps": 60,
+ "same_as": "nhflow_2d_6dof_box_x15_10_current_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_2d_6dof_box_x15_10_current_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "40"
+ },
+ "description": "the restart of nhflow_2d_6dof_box_x15_10_current_ckpt from step 40 (I 45 40): the open fractions of the cut faces and the water of the cells with it, the loads of the last stages; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "6dof",
+  "floating",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "nhflow_hullbody::ckpt_fields (read)",
+  "nhflow_thinbody::ckpt_fields (cut faces) (read)"
+ ],
+ "architect": "Hans Bihs"
+}

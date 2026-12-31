@@ -159,6 +159,27 @@ void control::parse(lexer* p)
         }
     }
 
+    // N 59, N 63 not given: with the one-step scheme N 40 5 and the level set of two phases the momentum goes with the mass flux
+    // (N 59 2) and the level set with the scheme of F 35 in SSP-RK3 stages (N 63 3). Without it the crest of a wave takes on the
+    // velocity of the air: the spilling breaker of Ting & Kirby had its largest wave at 15.7 m, measured 12.7 m, with N 59 2 and
+    // N 63 3 at 12.8 m (PICFSF validation 47). Not where N 59 is not available (driver_logic_cfd) or has no density jump (F 41)
+    const bool twophase = (A10==6 && F30>0 && F80==0 && F81==0 && F41<=0 && F300==0 && H10==0 && C10==0 && W30==0 && W90==0);
+
+    if(N59<0)
+    N59 = (N40==5 && twophase) ? 2 : 0;
+
+    if(N63<0)
+    N63 = (N40==5 && twophase) ? 3 : 0;
+
+    // F 91, F 92 not given: VOF PLIC with the conservative momentum (N 40 33) needs the density of the faces from the
+    // reconstructed interface and a low threshold for its velocity, for the same reason (the same breaker: 14.5 m with F 91 0.1,
+    // F 92 2, 13.0 m with 0.01, 3)
+    if(F92<0)
+    F92 = (F80==4 && N40==33) ? 3 : 2;
+
+    if(F91<0.0)
+    F91 = (F80==4 && N40==33) ? 0.01 : 0.1;
+
     // X 28 not given: the added mass of the bodies in every step. CFD in two phases (X 14 11): in every fifth, which gave the
     // same motion as every step, also for a light box dropped onto the water (validation CFD AMR speed/52); the single
     // phase, where the water meets a hull without air in between, and the particles (F 81) in every step

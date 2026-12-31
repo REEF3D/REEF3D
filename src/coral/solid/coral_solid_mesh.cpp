@@ -102,7 +102,7 @@ namespace
                 int type = 0, size = 0;
                 in>>version>>type>>size;
                 if(type != 0) bad("binary; write it as text (Mesh.Binary = 0)");
-                if(!(std::fabs(version - 2.2) < 0.15 || std::fabs(version - 4.1) < 0.05)) bad("format " + std::to_string(version) + "; 2.2 and 4.1 are read");
+                if(!(std::fabs(version - 2.2) < 0.15 || (version > 4.05 && version < 4.25))) bad("format " + std::to_string(version) + "; 2.2, 4.1 and 4.2 are read");
                 end("$EndMeshFormat");
             }
             else if(w=="$Nodes" && version < 3.0)
@@ -287,6 +287,8 @@ solid_mesh solid_mesh::read_gmsh(std::istream &in, const material &mt, double sc
         for(int a=0; a<q.nn; ++a) sum += d[a];
         for(int a=0; a<q.nn; ++a) s.mass[q.n[a]] += mt.rho*V*d[a]/sum;
     }
+    std::vector<char> known(s.X.size(), 0);
+    const auto middle = [&](int m, int a, int b) {if(!known[m]) {known[m] = 1; s.middles.push_back({m, a, b});}};
     for(const auto &f : face)
     {
         if(f.second.second != 1) continue;
@@ -294,6 +296,9 @@ solid_mesh solid_mesh::read_gmsh(std::istream &in, const material &mt, double sc
         if(c[3] >= 0) {s.faces.push_back(c); continue;}
         const int a = c[0], b = c[1], d = c[2];
         const int ab = mid[std::minmax(a, b)], bd = mid[std::minmax(b, d)], da = mid[std::minmax(d, a)];
+        middle(ab, a, b);
+        middle(bd, b, d);
+        middle(da, d, a);
         s.faces.push_back({a, ab, da, -1});
         s.faces.push_back({ab, b, bd, -1});
         s.faces.push_back({da, bd, d, -1});

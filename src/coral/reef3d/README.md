@@ -60,6 +60,11 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   SFLOW's own bodies stay SFLOW's without a `fluid_body` (`6DOF_sflow_external.cpp`): a passing ship as a pressure patch (`X 10 3`) and a ship moored in CORAL (`hull_flow`).
   The water under the patch is shallow water of the depth under her keel: from about 0.6 sqrt(g (h - T)) on it runs
   critical under the hull and the ship's waves come out too high (validation 66); a deep hull at speed belongs to NHFLOW
+* ships of the NHFLOW ship waves (`X 10 3`, `X 20` ships; `6DOF_nhflow_external.cpp`): each ship with a `fluid_body` moves with
+  CORAL in surge, sway and yaw, the others keep their prescribed motion; her hull is a pressure on the resolved water (X 400 2 or
+  10), her loads (wave resistance, sway force, yaw moment, propeller and rudder come from CORAL) are integrated at the end of
+  the step with the mean of the pressure of its start and end. Explicit schemes (A 510 2, 3); semi-implicit only one-way or
+  prescribed. No checkpoints
 * flexible strips of CFD (`Z 10 1`, `Z 11`, `Z 12`, `Y 2`): `coral_strips.h/.cpp` behind the small interface `src/fsi_interface.h`
   of the momentum steps: velocities interpolated to the points of `structure/coral_strip` and forces spread with the
   three-point kernel of Roma et al. (1999), omega of the k-omega model at the strips (T 10 2), output in `REEF3D_CFD_Beam`
@@ -136,7 +141,7 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
 
 ## Planned
 
-* several NHFLOW bodies, CFD bodies with the subcycling of the mesh refinement (G 7 1)
+* several rigid NHFLOW bodies (X 10 1; ship waves X 10 3 have them), CFD bodies with the subcycling of the mesh refinement (G 7 1)
 * strong coupling with the fluid where needed: sub-iterations (Aitken, IQN-ILS)
 * actuator line and actuator disk in the air phase
 * adapters to existing REEF3D code until it moves into CORAL: `beam.h`, `6DOF_obj_*`

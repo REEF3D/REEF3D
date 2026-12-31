@@ -310,7 +310,11 @@ void nhflow_momentum_SI::nh_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 void nhflow_momentum_SI::nh_levels(lexer *p, fdm_nhf *d)
 {
-    // the layer thicknesses of the non-hydrostatic terms at t^{n+1/2}, extrapolated from t^n and t^{n-1}
+    // the layer thicknesses of the non-hydrostatic terms at t^{n+1/2}, extrapolated from t^n and t^{n-1}. A further solve of
+    // the step (a grid that is not orthogonal, nhco_it) keeps them: the level of the step before (nWLo) is gone by then
+    if(nhco_it>0)
+    return;
+
     const double r = p->dt/MAX(p->dt_old,1.0e-20);
 
     SLICELOOP4

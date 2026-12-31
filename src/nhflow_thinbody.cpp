@@ -385,11 +385,34 @@ void nhflow_thinbody::ckpt_fields(lexer *p, const std::function<void(const char*
     
     field("tb_sideN",'F',sideN);
     
+    // cut faces (X 15 10): the open fractions and the water of the cells
+    if(cutmode)
+    {
+        struct {const char *n; double *f;} cuts[] = {{"tb_axl",axl},{"tb_axh",axh},{"tb_ayl",ayl},{"tb_ayh",ayh},{"tb_azc",azc},{"tb_azn",azn},{"tb_ikap",ikap}};
+        
+        for(auto &c : cuts)
+        field(c.n,'C',c.f);
+        
+        field("tb_wnode",'F',wnode);
+        field("tb_atop",'S',atop.V);
+        field("tb_cz",'S',cz.V);
+    }
+    
     struct {const char *n; slice4 *f;} columns[] = {{"tb_etaL",&etaL},{"tb_fp",&fp},{"tb_cbx",&cbx},{"tb_cby",&cby},{"tb_phi",&phi},
         {"tb_rL",&rL},{"tb_Hx",&Hx},{"tb_Hy",&Hy},{"tb_lfree",&lfree},{"tb_rt",&rt},{"tb_wf",&wf}};
     
     for(auto &c : columns)
     field(c.n,'S',c.f->V);
+}
+
+void nhflow_thinbody::ckpt_mobilities(fdm_nhf *d, const std::function<void(const char*,char,double*)> &field)
+{
+    struct {const char *n; double *f;} cells[] = {{"MBETA",d->MBETA},{"MCHI",d->MCHI},{"MRCX",d->MRCX},{"MRCY",d->MRCY},
+        {"MBX",d->MBX},{"MBY",d->MBY},{"MBZ",d->MBZ}};
+    
+    for(auto &c : cells)
+    if(c.f!=nullptr)
+    field(c.n,'C',c.f);
 }
 
 void nhflow_thinbody::ckpt_restored(lexer *p)

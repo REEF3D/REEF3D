@@ -828,6 +828,66 @@ void solid_aperture_update(lexer *p, fdm *a, ghostcell *pgc)
 
         for(const edge_face &q : ef)
         (q.c==0 ? static_cast<field&>(a->apx) : (q.c==1 ? static_cast<field&>(a->apy) : static_cast<field&>(a->apz)))(q.i,q.j,q.k) = clip(q.A);
+
+        // A solid of one cell (thin): its faces are closed, as a wall in the middle of the cell leaves them open.  But the cell
+        // at the crest of a ramp or at the tip of a wedge is one as well, where its centre lies in the solid: its faces were
+        // closed, a step in front of the crest, in 5 of 7 positions of the crest in its cell.  The jet of a ski jump
+        // (33 degrees, 10 cells of water) left it up to 7 degrees too steep.  Such a cell stands on the solid: a neighbour beside
+        // it, across which the solid goes on, and more than half of the face to it closed.  Its faces are as open as the geometry
+        // has them; two faces fully open are those of a wall across the cell
+        std::vector<edge_face> tf;
+        for(int c=0; c<3; ++c)
+        if(c!=1 || jd)
+        for(int ii=di0+(c==0 ? 1 : 1-bi0); ii<di1+(c==0 ? 0 : bi1); ++ii)
+        for(int jj=(jd ? dj0+(c==1 ? 1 : 1-bj0) : 0); jj<(jd ? dj1+(c==1 ? 0 : bj1) : 1); ++jj)
+        for(int kk=dk0+(c==2 ? 1 : 1-bk0); kk<dk1+(c==2 ? 0 : bk1); ++kk)
+        {
+            const int e[3] = {c==0,c==1,c==2};
+            auto cell = [&](int s, int t, int d) { return phi(ii+s*e[0]+(t==0 ? d : 0),jj+s*e[1]+(t==1 ? d : 0),kk+s*e[2]+(t==2 ? d : 0)); };
+
+            if(cell(0,0,0)>0.0 || cell(-1,0,0)<=0.0 || cell(1,0,0)<=0.0)
+            continue;
+
+            bool soil = false;
+            for(int s=-1; s<2; ++s)
+            soil = soil || (bed && a->topo(ii+s*e[0],jj+s*e[1],kk+s*e[2])<sd[id(ii+s*e[0],jj+s*e[1],kk+s*e[2])]);
+
+            bool stands = false;
+            for(int t=0; t<3; ++t)
+            if(t!=c && (t!=1 || jd))
+            for(int d=-1; d<2; d+=2)
+            {
+                const field &ap = t==0 ? static_cast<field&>(a->apx) : (t==1 ? static_cast<field&>(a->apy) : static_cast<field&>(a->apz));
+                const int low = d<0 ? 1 : 0;
+                const int at = (t==0 ? ii : (t==1 ? jj : kk)) + d;
+
+                if(at<(t==0 ? di0 : (t==1 ? dj0 : dk0)) || at>(t==0 ? di1 : (t==1 ? dj1 : dk1)))
+                continue;
+
+                stands = stands || (cell(0,t,d)<=0.0 && (cell(-1,t,d)<=0.0 || cell(1,t,d)<=0.0)
+                                    && ap.V[id(ii-(t==0 ? low : 0),jj-(t==1 ? low : 0),kk-(t==2 ? low : 0))]<0.5);
+            }
+
+            if(soil || !stands)
+            continue;
+
+            for(int s=1; s>=0; --s)
+            {
+                edge_face q;
+                q.c = c; q.i = ii-s*e[0]; q.j = jj-s*e[1]; q.k = kk-s*e[2];
+                tf.push_back(q);
+            }
+        }
+
+        edge_open(p,sd,tf);
+
+        for(size_t n=0; n<tf.size(); n+=2)
+        if(std::min(tf[n].A,tf[n+1].A)<1.0-1.0e-6)
+        for(size_t s=n; s<n+2; ++s)
+        {
+            const edge_face &q = tf[s];
+            (q.c==0 ? static_cast<field&>(a->apx) : (q.c==1 ? static_cast<field&>(a->apy) : static_cast<field&>(a->apz)))(q.i,q.j,q.k) = clip(q.A);
+        }
     }
 
     // the faces at the partition edges: both ranks the value of the rank of the lower cell

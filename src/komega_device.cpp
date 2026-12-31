@@ -23,11 +23,13 @@ Architect: Hans Bihs
 
 #include"komega_device.h"
 #include"host_threads.h"
+#include"cfd_share.h"
 #include"komega_IM1.h"
 #include"cfd_device_kernels.h"
 #include"cfd_ghost_device.h"
 #include"bc_noflux.h"
 #include"lexer.h"
+#include"idiff2_FS_device.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"ioflow.h"
@@ -64,6 +66,33 @@ void komega_device::host()
     std::copy(holder->mod->eps.V,holder->mod->eps.V+holder->ncell,holder->mod->en.V);
 
     holder->plan[0] = holder->plan[1] = 2;
+}
+
+void komega_device::eddy_inflow(lexer *p, fdm *a)
+{
+    long at = 0;
+    komega_device *d = holder;
+
+    if(d==nullptr || !d->there || d->failed || cfd_share_mode()==0)
+    {
+    cfd_share::drop(cfd_share::EDDY);
+    return;
+    }
+
+    // inside the grid: sent as a whole by who reads it
+    for(int n=0; n<p->gcin_count; ++n)
+    if(p->gcin[n][0]!=0)
+    {
+    cfd_share::drop(cfd_share::EDDY);
+    return;
+    }
+
+    if(d->slab.size()==0)
+    for(int ii=p->imin; ii<4; ++ii)
+    for(long q=long(ii-p->imin)*p->jmax*p->kmax; q<long(ii+1-p->imin)*p->jmax*p->kmax; ++q)
+    d->slab.push_back(int(q));
+
+    d->dev->put_list(d->oE,d->slab.data(),long(d->slab.size()),a->eddyv.V);
 }
 
 bool komega_device::use(lexer *p)
@@ -343,10 +372,8 @@ bool komega_device::walls(lexer *p, fdm *a, ghostcell *pgc, komega_IM1 *m)
 // what follows from the flags of the grid: the bytes of the cells and the lists. false: not a map of the kernels
 bool komega_device::lists(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komega_IM1 *m)
 {
-    const size_t nbi = size_t(ncell)*sizeof(int);
-
     if(long(kflag.size())==ncell && kcount[0]==p->gcb4_count && kcount[1]==p->gcdf4_count && kcount[2]==p->gcin_count
-       && host_same(kflag.data(),p->flag4,nbi) && host_same(ksolid.data(),p->flagsf4,nbi))
+       && cfd_flags_same(kflag,p->flag4,size_t(ncell),kgen,false) && cfd_flags_same(ksolid,p->flagsf4,size_t(ncell),kgen))
     return true;
 
     if(p->gcb4_count+64>capg || p->gcin_count+64>capg || p->gcb4_count+p->gcdf4_count+64>capw || 2*long(p->gcdf4_count)+64>capc)
@@ -541,7 +568,7 @@ void komega_device::par(lexer *p, cfd_host_par &H) const
     H.si=p->jmax*p->kmax; H.sj=p->kmax;
     H.knox=p->knox; H.knoy=p->knoy; H.knoz=p->knoz;
     H.jdir=p->j_dir; H.mg=marge; H.ipol=4;
-    H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aVI=int(oVI); H.aED=int(oE0); H.aPG=int(oE);
+    H.aU=int(lU); H.aV=int(lV); H.aW=int(lW); H.aVI=int(lVI); H.aED=int(oE0); H.aPG=int(oE);
     H.aRF=int(oRW); H.aOUT=int(oOUT); H.aX0=int(oWL); H.aPHI=int(oPH);
     H.aN0=int(oDN[0]); H.aN1=int(oDN[1]); H.aN2=int(oDN[2]);
     H.aP0=int(oDX[0]); H.aP1=int(oDX[1]); H.aP2=int(oDX[2]);
@@ -680,10 +707,30 @@ bool komega_device::start(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
     small[1] = MAX(1.0e-6*R4.largest(0.0,[&](long q, int kk){return wv[q+kk];}),1.0e-10);
     }
 
+    // the velocities where the projection left them on the device, the viscosity where the diffusion has it
+    long at[3] = {0,0,0};
+
+    if(cfd_share_mode()>0 && dev->root()!=dev && idiff2_FS_device::mirror(p,a->u.V,a->v.V,a->w.V,dev->root(),at,p->count-1))
+    {
+    const long b = dev->view_base();
+    lU = at[0]-b; lV = at[1]-b; lW = at[2]-b;
+    }
+
+    else
+    {
     dev->put(oU,a->u.V,ncell);
     dev->put(oV,a->v.V,ncell);
     dev->put(oW,a->w.V,ncell);
+    lU = oU; lV = oV; lW = oW;
+    }
+
+    if(!cfd_share::take(cfd_share::VISC,a->visc.V,dev,ncell,p->count,lVI))
+    {
     dev->put(oVI,a->visc.V,ncell);
+    cfd_share::give(cfd_share::VISC,a->visc.V,dev,oVI);
+    lVI = oVI;
+    }
+
     if(p->T45>0)
     dev->put(oRO,a->ro.V,ncell);
 
@@ -822,6 +869,23 @@ bool komega_device::start(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
     pgc->dgcpol(p,m->kin,p->dgc4,p->dgc4_count);
     pgc->dgcpol(p,m->eps,p->dgc4,p->dgc4_count);
     pgc->dgcpol(p,a->eddyv,p->dgc4,p->dgc4_count);
+    }
+
+    // the eddy viscosity for the diffusion, with those edges
+    if(cfd_share_mode()>0)
+    {
+        if(edge.size()==0)
+        {
+        long q = 0;
+        for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+        for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+        for(int kk=p->kmin; kk<p->kmin+p->kmax; ++kk, ++q)
+        if((ii<0 || ii>=p->knox) + (jj<0 || jj>=p->knoy) + (kk<0 || kk>=p->knoz) > 1)
+        edge.push_back(int(q));
+        }
+
+    dev->put_list(oE,edge.data(),long(edge.size()),a->eddyv.V);
+    cfd_share::give(cfd_share::EDDY,a->eddyv.V,dev,oE);
     }
 
     lap(clock.get);

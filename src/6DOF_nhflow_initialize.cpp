@@ -56,7 +56,8 @@ void sixdof_nhflow::initialize(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     SLICELOOP4
     {
-    const double es = p->X207==0 ? d->eta(i,j) : 0.0;
+    // (the second and the later ships: initialize_shipwave adds their hollow to the level it finds)
+    const double es = p->X207==0 ? d->eta(i,j) - (nb>0 ? eta0(i,j) : 0.0) : 0.0;
     
     d->eta(i,j) = eta0(i,j);
     d->WL(i,j) = WL0(i,j);

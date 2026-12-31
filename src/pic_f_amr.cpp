@@ -110,6 +110,9 @@ pic_f::pic_f(lexer *p, pic_f *b, reini *ppreini, ioflow *ppflow)
     uo = new field1(p);
     vo = new field2(p);
     wo = new field3(p);
+
+    if(b->ppa!=nullptr)
+    pocket_ini(p);
 }
 
 const char* pic_f_amr::why(lexer *p)
@@ -126,8 +129,6 @@ const char* pic_f_amr::why(lexer *p)
     return "one time step for all levels (G 7 0)";
     if(p->G40!=0)
     return "the patches on the ranks of their level-0 cells (G 40 0)";
-    if(p->F41==2)
-    return "no closed air pockets (F 41 2)";
     if(pic_dem_bodies(p))
     return "no resolved DEM bodies (E 11 2, 3)";
     if(p->B60>0)
@@ -208,6 +209,7 @@ void pic_f_amr::refinement(lexer*, fdm*, ghostcell*, cfd_amr *pc)
 {
     pamr = pc;
     pamr->pic = this;
+    g0->pocket_share(pamr->ppid0);
     g0->amr = true;
 
     dim = 0;
@@ -293,6 +295,7 @@ void pic_f_amr::sync_grids()
         cfd_amr_scope ps(pgc0,cp->a,a0);
 
         pic_f *q = new pic_f(cp->pp,g0,cp->preini,cp->pflow);
+        q->pocket_share(cp->ppid);
         q->solids(cp->pp,cp->a);
         q->support(cp->pp,cp->a);
         gp[c] = q;
@@ -304,6 +307,29 @@ void pic_f_amr::sync_grids()
 // ---------------------------------------------------------------------------------------------
 // the step
 // ---------------------------------------------------------------------------------------------
+
+// F 41 2: as pic_f::pockets, the closed air pockets over the leaf cells of all grids (cfd_amr::pocket_grids)
+void pic_f_amr::pockets(lexer*, fdm*, ghostcell*)
+{
+    if(pamr==nullptr || g0->ppa==nullptr)
+    return;
+
+    const std::function<field&(int,int)> pf = [this](int g, int k) -> field&
+    {
+        pic_f &f = F(g);
+        return k==0 ? *f.plab : (k==1 ? *f.ppid : *f.ppa);
+    };
+    pamr->pocket_grids(p0,pgc0,pf);
+
+    each([](pic_f &f, lexer *p, fdm*, int) { f.pocket_marks(p); });
+
+    for(int L=0; L<2; ++L)
+    {
+        pamr->pocket_layer(pf,[this]() { each([](pic_f &f, lexer *p, fdm*, int) { f.pocket_layer(p); }); });
+        pamr->pocket_fill(pgc0,[this](int g) -> field& { return *F(g).ppa; });
+        pamr->pocket_fill(pgc0,[this](int g) -> field& { return *F(g).plab; });
+    }
+}
 
 // as pic_f::step_begin on all grids
 void pic_f_amr::step_begin(lexer*, fdm*, ghostcell*)

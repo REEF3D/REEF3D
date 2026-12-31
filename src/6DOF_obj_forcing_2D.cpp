@@ -130,6 +130,16 @@ void sixdof_obj_2D::updateForcing_stl(lexer *p, ghostcell *pgc, slice &press, sl
     wgcsl(p,pgc,press);
 }
 
+void sixdof_obj_2D::weight_press(lexer *p, ghostcell *pgc, slice &f)
+{
+    const bool volume = volume_draft(p);
+
+    SLICELOOP4
+    f(i,j) = -(volume ? 1.0 : Hsolidface_2D(p,0,0))*fabs(p->W22)*p->W1*draft(i,j);
+
+    pgc->gcsl_start4(p,f,50);
+}
+
 void sixdof_obj_2D::updateForcing_oned(lexer *p, ghostcell *pgc, slice &press)
 {
     // Calculate 1D pressure field

@@ -61,6 +61,12 @@ Architect: Hans Bihs
 // 31.7 %). The semi-implicit step loses about as much without a breaking model (RS1 10.3 %, RP1 26.5 %, RP2 29.5 %):
 // its crests do not reach the onset on RS1 (B <= 0.48) and the viscosity changes RP1 and RP2 by 1-2 points.
 //
+// Fixed solids (A 550 5): the run-up on a pile rises faster than A 554 c, but it is no breaking wave. Columns without seed
+// within the still-water depth of the waterline of a solid (A 581 - A 590) start no Kennedy event, and next to a breaking
+// deep-water crest (L_b/2) they carry none on; the deep-water breaker keeps its own viscosity there. RUNWAVE B14_01, pile
+// D 0.125 m, h 0.627 m, wave of H 0.23 m: a few columns at the pile switched 0.3 - 1.7 m^2/s on and off around the whole
+// pile from stage to stage, the force jumped from 31 to 139 N for 0.03 s; without them its peak is 36 N.
+//
 // Mesh refinement (G 1): one tracking over level 0 and the patches (breaking_crest3d, bc3_grid), a crest on the finest grid
 // at its position; the seed and the deep-water breakers are painted on every grid in its own cells, and every grid makes
 // its viscosity from its own deta/dt (nhflow_amr::kennedy_patches).
@@ -132,6 +138,7 @@ void nhflow_breaking::crest_fields(lexer *p, bc3_grid &G)
 void nhflow_breaking::crest_paint(lexer *p, nhflow_breaking *b0, bc3_grid &G, double shift)
 {
     crest_fields(p,G);
+    bt_src = b0;
 
     if(b0->bt!=nullptr)
     b0->bt->paint(p,G,shift,true);

@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"dem.h"
 #include"pic.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"freesurface_header.h"
@@ -163,6 +164,9 @@ void driver::loop_cfd(fdm* a)
 
             pfsf->start(a,p, pfsfdisc,psolv,pgc,pflow,preini,a->phi);
             cfd_step_clock::lap(cfd_step_clock::LSSOLVER);
+            // (the k-omega model on a device gives its eddy viscosity to the other schemes)
+            if(p->T10>0)
+            cfd_share::drop(cfd_share::EDDY);
             pturb->start(a,p,pturbdisc,pturbdiff,psolv,pgc,pflow,pvrans);
             cfd_step_clock::lap(cfd_step_clock::TURB);
             // with the mesh refinement it transports heat and concentration on all grids

@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"6DOF_obj_cfd.h"
@@ -493,6 +493,17 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
 	Ye += a->gj*Mass_fb;
 	Ze += a->gk*Mass_fb;
 
+    // G 7 1: the loads of the pressure of the synchronisation (cfd_amr::sync_loads)
+    Xe += amr_sync_(0);
+    Ye += amr_sync_(1);
+    Ze += amr_sync_(2);
+    Ke += amr_sync_(3);
+    Me += amr_sync_(4);
+    Ne += amr_sync_(5);
+
+    Xe_p += amr_sync_(0);
+    Ye_p += amr_sync_(1);
+    Ze_p += amr_sync_(2);
 
     // Print results
 	

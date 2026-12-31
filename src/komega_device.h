@@ -67,6 +67,9 @@ public:
     // for a checkpoint: what the host does not have after each step (the unlimited eddy viscosity, k and omega of
     // the last step) to its fields; the next step is that of a restart
     static void host();
+    // the inflow has limited the eddy viscosity in the columns next to it: these cells to the device, where the
+    // diffusion reads it (cfd_share)
+    static void eddy_inflow(lexer*, fdm*);
 
 private:
     enum {PLAN=60};
@@ -95,6 +98,9 @@ private:
     long bG[4]={}, oG[4]={}, nG[4]={}, bC=0, nC=0, bW=0, oWL=0, nW=0;
 
     std::vector<int> kflag, ksolid;
+    std::vector<int> edge, slab;        // the entries beyond two sides or more; the columns next to an inflow
+    long kgen = -1;                     // cfd_flags_same
+    long lU = 0, lV = 0, lW = 0, lVI = 0;   // where the kernels read the velocities and the viscosity
     int kcount[3] = {-1,-1,-1};
     std::vector<unsigned char> take[3];     // the cells of k, omega and nu_t that come back
 

@@ -28,7 +28,9 @@ Architect: Hans Bihs
 #include"nhflow_curv.h"
 #include"nhflow_bodyflux.h"
 #include"output_folder.h"
+#include"reefckpt.h"
 #include<sys/stat.h>
+#include<algorithm>
 
 // X 15 11: coupling of the body and the water in the projection
 //
@@ -264,12 +266,91 @@ void sixdof_obj_nhflow::added_mass_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, 
             char str[200];
             snprintf(str,200,"./REEF3D_NHFLOW_6DOF/REEF3D_6DOF_addedmass_%i.dat",n6DOF);
             output_folder_of(str);
-            amout.open(str);
+            if(reefckpt_open(amout,str,p->I45))
             amout<<"time \t A11 \t A22 \t A33 \t A44 \t A55 \t A66 \t A15 \t A24 \t mass"<<endl;
         }
         
         amout<<setprecision(9)<<p->simtime<<" \t "<<A(0,0)<<" \t "<<A(1,1)<<" \t "<<A(2,2)<<" \t "<<A(3,3)<<" \t "<<A(4,4)<<" \t "<<A(5,5)
              <<" \t "<<A(0,4)<<" \t "<<A(1,3)<<" \t "<<Mass_fb<<endl;
+    }
+}
+
+// what the coupling with the water takes from the last step, in the checkpoints (P 48): the velocity and acceleration of
+// coupling_stabilisation (membranes, X 15 8, X 15 10); X 15 11: the added mass, the accelerations of the body; X 197 (the
+// semi-implicit scheme): the accelerations of the last steps
+void sixdof_obj_nhflow::ckpt_coupling(std::vector<double> &s) const
+{
+    auto put = [&](const double *a, int n) {s.insert(s.end(),a,a+n);};
+    
+    put(umem_n_.data(),3);
+    put(wmem_n_.data(),3);
+    put(amem_n_.data(),3);
+    put(almem_n_.data(),3);
+    s.push_back(tmem_n_);
+    
+    s.push_back(adf_on_ ? 1.0 : 0.0);
+    put(Adf_.data(),36);
+    put(am_prev_.data(),6);
+    put(afd_.data(),6);
+    put(ufd_.data(),6);
+    s.push_back(tfd_);
+    
+    s.push_back(am_h_.t);
+    s.push_back(double(am_h_.n));
+    
+    for(int k=0; k<3; ++k)
+    {
+        // (not set before there is such a step)
+        const Eigen::Matrix<double,6,1> none = Eigen::Matrix<double,6,1>::Zero();
+        
+        for(int l=0; l<2; ++l)
+        put((am_h_.ns[k]>l ? am_h_.a[k][l] : none).data(),6);
+        
+        put(am_h_.ts[k],2);
+        put((am_h_.ns[k]>0 ? am_h_.am[k] : none).data(),6);
+        s.push_back(am_h_.dtl[k]);
+        s.push_back(double(am_h_.ns[k]));
+    }
+}
+
+void sixdof_obj_nhflow::ckpt_coupling_restore(const std::vector<double> &s)
+{
+    // (a checkpoint without them: they start again)
+    if(s.size()!=137)
+    return;
+    
+    const double *v = s.data();
+    auto get = [&](double *a, int n) {std::copy(v,v+n,a); v += n;};
+    double on, n;
+    
+    get(umem_n_.data(),3);
+    get(wmem_n_.data(),3);
+    get(amem_n_.data(),3);
+    get(almem_n_.data(),3);
+    get(&tmem_n_,1);
+    
+    get(&on,1);
+    adf_on_ = on>0.5;
+    get(Adf_.data(),36);
+    get(am_prev_.data(),6);
+    get(afd_.data(),6);
+    get(ufd_.data(),6);
+    get(&tfd_,1);
+    
+    get(&am_h_.t,1);
+    get(&n,1);
+    am_h_.n = int(n);
+    
+    for(int k=0; k<3; ++k)
+    {
+        for(int l=0; l<2; ++l)
+        get(am_h_.a[k][l].data(),6);
+        
+        get(am_h_.ts[k],2);
+        get(am_h_.am[k].data(),6);
+        get(&am_h_.dtl[k],1);
+        get(&n,1);
+        am_h_.ns[k] = int(n);
     }
 }
 

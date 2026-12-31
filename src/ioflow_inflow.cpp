@@ -22,6 +22,8 @@ Author: Hans Bihs
 
 #include"ioflow_f.h"
 #include"lexer.h"
+#include"komega_device.h"
+#include"cfd_ghost_device.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"turbulence.h"
@@ -71,7 +73,8 @@ void ioflow_f::inflow(lexer *p, fdm* a, ghostcell* pgc, field& u, field& v, fiel
         if(a->phi(i,j,k)<0.0)
         a->eddyv(i,j,k)=MIN(a->eddyv(i,j,k),1.0e-4);
         }
-        pgc->start4(p,a->eddyv,24);
+        cfd_host_start4(p,pgc,a->eddyv,24);
+        komega_device::eddy_inflow(p,a);
         
     }
     

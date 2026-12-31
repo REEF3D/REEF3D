@@ -24,7 +24,8 @@ Architect: Hans Bihs
 #define NHFLOW_DEVICE_KERNELS_NH_H_
 
 //  The non-hydrostatic pressure in the semi-implicit step (A 510 12/13 with A 520 > 0) of the NHFLOW device path (N 60):
-//  the coupled system of the free surface and the pressure of nhflow_momentum_SI_nh.cpp on one Cartesian grid.  Included
+//  the coupled system of the free surface and the pressure of nhflow_momentum_SI_nh.cpp on one grid, Cartesian or
+//  curvilinear (P.cv >= 0: the distances, lengths, areas and normals of the faces from NA_SGE).  Included
 //  in nhflow_device_kernels.h, written in the same subset of C++ and MSL (stringified into nhf_kernel_source_nh for the
 //  Metal GPU).  The driver: nhflow_device_nh.cpp.
 //
@@ -37,6 +38,7 @@ Architect: Hans Bihs
 //    nhk_cprep     nh_levels, nh_prepare: the depth of t^{n+1/2}, the non-hydrostatic columns, w*
 //    nhk_cguess    the state of the start of the solve, phi of the fourth-order part (ho_phi_corr)
 //    nhk_cnq       nh_faces, ho_phi_corr: the discharges of phi on the faces
+//    nhk_ccor      nh_curv_phi_corr: their explicit part on a curvilinear grid that is not orthogonal
 //    nhk_cres      nh_eval: the residual of the rows of a column, b = -F
 //    nhk_casm      nh_dfaces, nh_assemble_col: the blocks of a column
 //    nhk_cupd      the correction of the solve
@@ -56,9 +58,11 @@ Architect: Hans Bihs
 //    nhk_ccrs      D and O of a coarse column
 //    nhk_cinv      V = D^-1
 //    nhk_capl      y = A x; form 1: y = b - A x, 2: y = b + A x
-//    nhk_cdot      partial sums of w.v0 .. w.v3 per part of 32 columns; form 1: w.w and max |w|
-//    nhk_csum      the four sums (form 1: the second one the maximum) into the scalars at ti[8]
-//    nhk_csub      w -= s0 v0 + .. + s3 v3, the scalars at ti[8]
+//    nhk_cdot      partial sums of w.v0 .. w.v(nv-1) per part of 32 columns, nv = ti[7] <= 4; form 1: w.w and max |w|;
+//                  form 2: w.w as the fifth sum
+//    nhk_csum      ti[7] sums (form 1: the second one the maximum) of the partial sums, in two stages: ti[6] 0 groups of 96
+//                  parts, 1 the sums of the groups into the scalars at ti[8]
+//    nhk_csub      w -= s0 v0 + .. , nv = ti[7] vectors, the scalars at ti[8]; form 1: the partial sums of w.w of the result
 //    nhk_cscl      w /= sqrt(s) of the scalar at ti[8]; form 1: y = w / sqrt(s)
 //    nhk_cadd      x += r[45] z0 + .. + r[48] z3
 //  ti: [0] nx, [1] ny, [2] cx, [3] cy (the next coarser level), [4] rx, [5] ry, [6] colour, [7] first, [8] slot, [9] parts
@@ -84,7 +88,8 @@ NHF_INL sfr nhf_clim(sfr dz, sfr dx, sfr mx)
 //  ------------------------------------------------------------------------------------------------------ nh_prepare
 //  a: [0] WL0, [1] WLh, [2] WLo, [3] the non-hydrostatic columns (0, 1), [4] w* (WH), [5] omegaF, [6] WH0, [7] WHp, [8] VISC,
 //  [9] EV, [10] DZN, [11] DZP; b: [12] flagslice4 > 0, [13] wet, [14] deep; r: [45] dt/dt_old; P.si 256 (A 505 1): a: [15] the
-//  rates of the relaxation zones, the inner part of a zone (sigma dt > 3, rz_nhcut) is hydrostatic
+//  rates of the relaxation zones, the inner part of a zone (sigma dt > 3, rz_nhcut) is hydrostatic.  form 1: a further solve of
+//  the step, WLh as it is
 NHF_INL void nhk_cprep(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -101,7 +106,7 @@ NHF_INL void nhk_cprep(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     const int c = nhf_c(P,i,j,0);
     const sfr h0 = F[P.a[0]+q];
     const sfr wo = F[P.a[2]+q];
-    const sfr hh = (wo>0.0f && h0>P.a544) ? nhf_max(h0 + 0.5f*P.r[45]*(h0 - wo),P.a544) : h0;
+    const sfr hh = P.form==1 ? F[P.a[1]+q] : ((wo>0.0f && h0>P.a544) ? nhf_max(h0 + 0.5f*P.r[45]*(h0 - wo),P.a544) : h0);
     F[P.a[1]+q] = hh;
     F[P.a[2]+q] = h0;
 
@@ -146,6 +151,7 @@ NHF_INL void nhk_cprep(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 //  fourth-order part of the faces (ho_phi_corr) the same one, everywhere
 //  a: [0] de, [1] eta^n, [2] eta^{n-1}, [3] phi, [4] phi of the step before, [5] phi of the fourth-order part, [6] the
 //  non-hydrostatic columns, [7] etaI; b: [8] flagslice4 > 0
+//  form 2, a further solve of the step (nhco_it > 0): from eta^n and phi of the solve before
 NHF_INL void nhk_cguess(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -160,6 +166,21 @@ NHF_INL void nhk_cguess(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     }
 
     const int c = nhf_c(P,i,j,0);
+
+    if(P.form==2)
+    {
+    F[P.a[0]+q] = 0.0f;
+    F[P.a[7]+q] = F[P.a[1]+q];
+
+        for(int k=0; k<P.knoz; ++k)
+        {
+        const sfr f = F[P.a[3]+c+k];
+        F[P.a[5]+c+k] = f;
+        F[P.a[3]+c+k] = F[P.a[6]+q]>0.5f ? f : 0.0f;
+        }
+    return;
+    }
+
     const sfr r = P.form==1 ? 0.0f : P.r[45];
     const sfr e0 = F[P.a[1]+q];
     const sfr de = r*(e0 - F[P.a[2]+q]);
@@ -182,7 +203,8 @@ NHF_INL void nhk_cguess(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
 //  -------------------------------------------------------------------------------------------------------- nh_faces
 //  one face as nhk_sfup (P.form 1 x, 2 y), the discharges of phi per unit sigma, with the explicit fourth-order part
 //  a: [0] H, [1] NQ, [2] phi, [3] phi of the fourth-order part, [4] WLh, [5] the bed, [6] DZN, [7] sigma of the interfaces,
-//  [8] DXP / DYP, [9] hoC; b: [10] flagslice1 / 2, [11] flagslice4 > 0; r: [46] the limit of the slopes
+//  [8] DXP / DYP, [9] hoC; b: [10] flagslice1 / 2, [11] flagslice4 > 0; r: [46] the limit of the slopes; a: [12] the geometry
+//  (curvilinear grid), [13] the explicit part of a grid that is not orthogonal (nhk_ccor), -1 none
 NHF_INL void nhk_cnq(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -213,7 +235,7 @@ NHF_INL void nhk_cnq(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     const sfr hR = F[P.a[4]+q+st];
     const sfr zL = F[P.a[5]+q];
     const sfr zR = F[P.a[5]+q+st];
-    const sfr dn = F[P.a[8]+(xf ? i : j)+P.mg];
+    const sfr dn = P.cv>=0 ? nhf_sg(F,P.a[12],q,xf ? 0 : 1) : F[P.a[8]+(xf ? i : j)+P.mg];
     const device sfr *dz = F + P.a[6] + P.mg;
     const device sfr *zn = F + P.a[7];
     const sfr cf = (hL+hR)>0.0f ? H/(dn*(hL + hR)) : 0.0f;
@@ -255,11 +277,139 @@ NHF_INL void nhk_cnq(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     fL = uL;
     fR = uR;
     }
+
+    if(P.a[13]>=0)
+    for(int k=0; k<K; ++k)
+    NQ[k] += F[P.a[13]+c+k];
+}
+
+//  fcorr of a face as the sum of differences: per cell of the face the factors of f(E) - f(W) and f(N) - f(S) and the sides
+//  that enter (nhf_scgrad: the wet neighbours; without a fluid neighbour on both sides of a direction no difference)
+//  sd: E, W, N, S of the cell (1 the neighbour, 0 the cell itself)
+NHF_INL void nhf_cgcoef(const nhf_par P, const device sfr *F, int g0, const device nhf_u8 *fs4, const device nhf_u8 *wet, int q,
+                        sfr kx, sfr ky, thread sfr *cf, thread int *sd)
+{
+    const int jm = P.jmax;
+    const bool inE = fs4[q+jm]>0, inW = fs4[q-jm]>0, inN = fs4[q+1]>0, inS = fs4[q-1]>0;
+    const bool gh = (!inE && !inW) || (!inN && !inS);
+    bool e = inE && (gh || wet[q+jm]==1), w = inW && (gh || wet[q-jm]==1);
+    bool n = inN && (gh || wet[q+1]==1), s = inS && (gh || wet[q-1]==1);
+
+    sd[0] = e ? 1 : 0;
+    sd[1] = w ? 1 : 0;
+    sd[2] = n ? 1 : 0;
+    sd[3] = s ? 1 : 0;
+
+    // the geometry of a direction without a wet neighbour: the fluid neighbours, without one the ghost cells
+    if(gh)
+    e = w = n = s = true;
+
+    if(!e && !w)
+    {
+    e = inE;
+    w = inW;
+    }
+
+    if(!n && !s)
+    {
+    n = inN;
+    s = inS;
+    }
+
+    const sfr xe = (e ? nhf_sg(F,g0,q,13) : 0.0f) + (w ? nhf_sg(F,g0,q-jm,13) : 0.0f);
+    const sfr ye = (e ? nhf_sg(F,g0,q,14) : 0.0f) + (w ? nhf_sg(F,g0,q-jm,14) : 0.0f);
+    const sfr xn = (n ? nhf_sg(F,g0,q,15) : 0.0f) + (s ? nhf_sg(F,g0,q-1,15) : 0.0f);
+    const sfr yn = (n ? nhf_sg(F,g0,q,16) : 0.0f) + (s ? nhf_sg(F,g0,q-1,16) : 0.0f);
+    const sfr det = xe*yn - ye*xn;
+
+    cf[0] = nhf_abs(det)>0.0f ? (kx*yn - ky*xn)/det : 0.0f;
+    cf[1] = nhf_abs(det)>0.0f ? (ky*xe - kx*ye)/det : 0.0f;
+}
+
+//  nh_curv_phi_corr: one face (P.form 1 x, 2 y), the non-orthogonal part of the discharges of phi with a phi of the step
+//  before (extrapolated) or of the solve before; the bed, the depth and dsig h phi of the layers by nhf_cgcoef
+//  a: [0] H, [1] the part, [2] phi, [3] WLh, [4] the bed, [5] DZN, [6] sigma of the interfaces, [7] the geometry; b: [8]
+//  flagslice1 / 2, [9] flagslice4 > 0, [10] wet
+NHF_INL void nhk_ccor(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const bool xf = P.form==1;
+
+    if(xf ? i>=P.knox-P.ulast : (P.jdir!=1 || j>=P.knoy-P.vlast))
+    return;
+
+    const int q = nhf_s(P,i,j);
+    const int K = P.knoz;
+    const int c = nhf_c(P,i,j,0);
+    const int st = xf ? P.jmax : 1;
+    const int sc = xf ? P.sjk : P.kmax;
+    const int g0 = P.a[7];
+    const sfr H = F[P.a[0]+q];
+    device sfr *NC = F + P.a[1] + c;
+    const device sfr *hh = F + P.a[3];
+    const device sfr *bed = F + P.a[4];
+    const device nhf_u8 *fs = B + P.a[9];
+    const sfr hf = 0.5f*(hh[q] + hh[q+st]);
+    const sfr len = nhf_sg(F,g0,q,xf ? 2 : 3);
+
+    // (a face of columns that are nearly dry: H_f/h_f has no bound)
+    if(B[P.a[8]+q]==0 || fs[q]==0 || fs[q+st]==0 || !(H>0.0f) || !(hf>5.0f*P.a544) || !(len>0.0f))
+    {
+    for(int k=0; k<K; ++k)
+    NC[k] = 0.0f;
+    return;
+    }
+
+    const sfr kx = 0.5f*nhf_sg(F,g0,q,xf ? 9 : 11)/len;
+    const sfr ky = 0.5f*nhf_sg(F,g0,q,xf ? 10 : 12)/len;
+
+    // the eight columns of the two gradients
+    sfr cf[4];
+    int sd[8];
+    nhf_cgcoef(P,F,g0,fs,B+P.a[10],q,kx,ky,cf,sd);
+    nhf_cgcoef(P,F,g0,fs,B+P.a[10],q+st,kx,ky,cf+2,sd+4);
+
+    sfr wg[8];
+    int qs[8], cs[8];
+    sfr cb = 0.0f, ch = 0.0f;
+
+    for(int m=0; m<8; ++m)
+    {
+    const int s = m&3;
+    const int dq = s==0 ? P.jmax : (s==1 ? -P.jmax : (s==2 ? 1 : -1));
+    const int dc = s==0 ? P.sjk : (s==1 ? -P.sjk : (s==2 ? P.kmax : -P.kmax));
+    wg[m] = ((s&1)==0 ? 1.0f : -1.0f)*cf[(m>>2)*2+(s>>1)];
+    qs[m] = q + (m>3 ? st : 0) + sd[m]*dq;
+    cs[m] = c + (m>3 ? sc : 0) + sd[m]*dc;
+    // (the differences to the column of the face: the digits of the bed level)
+    cb += wg[m]*(bed[qs[m]] - bed[q]);
+    ch += wg[m]*(hh[qs[m]] - hh[q]);
+    }
+
+    const device sfr *ph = F + P.a[2];
+    const device sfr *dz = F + P.a[5] + P.mg;
+    const device sfr *zn = F + P.a[6];
+    const sfr r = P.dt*H/hf;
+
+    for(int k=0; k<K; ++k)
+    {
+    const bool up = k<K-1;
+    sfr ca = 0.0f;
+
+    for(int m=0; m<8; ++m)
+    ca += wg[m]*hh[qs[m]]*0.5f*(ph[cs[m]+k] + (up ? ph[cs[m]+k+1] : 0.0f));
+
+    const sfr fm = 0.5f*(ph[c+k] + ph[c+sc+k]);
+    const sfr um = up ? 0.5f*(ph[c+k+1] + ph[c+sc+k+1]) : 0.0f;
+    NC[k] = r*(-ca + (um*(cb + zn[k+1]*ch) - fm*(cb + zn[k]*ch))/dz[k]);
+    }
 }
 
 //  the interface slopes of a column (nh_prepare): the slope of t^n and the factor of the change of the level (0 at the
 //  limit) of the interfaces m = 0 .. K; en: the four neighbours of the slope +x, -x, +y, -y as offsets in the slice (st, 0:
-//  the column itself, -9999: an open boundary, no change); dx, dy the distances
+//  the column itself, -9999: an open boundary, no change); dd: [0], [1] the distances, on a curvilinear grid those along the
+//  index directions, [2] .. [5] the transform of the velocities to them (nh_curv_metric, nh_curv_vel)
 //  a (as nhk_casm): [6] the bed, [7] WL0, [13] DXP, [14] DYP, [16] sigma, [21] the walls, [22] WL of the boundary state
 NHF_INL void nhf_cslope(const nhf_par P, const device sfr *F, const device nhf_u8 *B, int i, int j, int q, thread sfr *sx, thread sfr *sy,
                         thread sfr *fc, thread int *en, thread sfr *dd)
@@ -301,6 +451,43 @@ NHF_INL void nhf_cslope(const nhf_par P, const device sfr *F, const device nhf_u
     dd[0] = ((ie || oe) ? dxp[0] : 0.0f) + ((iw || ow) ? dxp[-1] : 0.0f);
     dd[1] = ((in || on) ? dyp[0] : 0.0f) + ((is || os) ? dyp[-1] : 0.0f);
 
+    if(P.cv>=0)
+    {
+    const int g0 = P.a[42];
+    // the vectors to the neighbours: their centres, at an open side the normal distance of the face
+    sfr e1x = ie ? nhf_sg(F,g0,q,13) : (oe ? nhf_sg(F,g0,q,5)*nhf_sg(F,g0,q,0) : 0.0f);
+    sfr e1y = ie ? nhf_sg(F,g0,q,14) : (oe ? nhf_sg(F,g0,q,6)*nhf_sg(F,g0,q,0) : 0.0f);
+    e1x += iw ? nhf_sg(F,g0,q-jm,13) : (ow ? nhf_sg(F,g0,q-jm,5)*nhf_sg(F,g0,q-jm,0) : 0.0f);
+    e1y += iw ? nhf_sg(F,g0,q-jm,14) : (ow ? nhf_sg(F,g0,q-jm,6)*nhf_sg(F,g0,q-jm,0) : 0.0f);
+    sfr e2x = in ? nhf_sg(F,g0,q,15) : (on ? nhf_sg(F,g0,q,7)*nhf_sg(F,g0,q,1) : 0.0f);
+    sfr e2y = in ? nhf_sg(F,g0,q,16) : (on ? nhf_sg(F,g0,q,8)*nhf_sg(F,g0,q,1) : 0.0f);
+    e2x += is ? nhf_sg(F,g0,q-1,15) : (os ? nhf_sg(F,g0,q-1,7)*nhf_sg(F,g0,q-1,1) : 0.0f);
+    e2y += is ? nhf_sg(F,g0,q-1,16) : (os ? nhf_sg(F,g0,q-1,8)*nhf_sg(F,g0,q-1,1) : 0.0f);
+    dd[0] = nhf_sqrt(e1x*e1x + e1y*e1y);
+    dd[1] = nhf_sqrt(e2x*e2x + e2y*e2y);
+
+        // no neighbour along a direction: the direction of its face normal
+        if(!(dd[0]>0.0f))
+        {
+        e1x = nhf_sg(F,g0,q,5);
+        e1y = nhf_sg(F,g0,q,6);
+        }
+
+        if(!(dd[1]>0.0f))
+        {
+        e2x = nhf_sg(F,g0,q,7);
+        e2y = nhf_sg(F,g0,q,8);
+        }
+
+    const sfr det = e1x*e2y - e1y*e2x;
+    const sfr r1 = nhf_abs(det)>0.0f ? dd[0]/det : 0.0f;
+    const sfr r2 = nhf_abs(det)>0.0f ? dd[1]/det : 0.0f;
+    dd[2] = e2y*r1;
+    dd[3] = -e2x*r1;
+    dd[4] = -e1y*r2;
+    dd[5] = e1x*r2;
+    }
+
     const sfr mx = P.r[46];
 
     for(int m=0; m<=P.knoz; ++m)
@@ -333,7 +520,7 @@ NHF_INL void nhf_cslope(const nhf_par P, const device sfr *F, const device nhf_u
 //  [27] de, [28] Tx, [29] Ty, [30] Qx, [31] Qy, [32] phi, [33] w*, [34] b, [35] the still water depth, [37] the numbers of the
 //  step of the boundary faces, [38] their static numbers, [39] their layers; b: [25] flagslice4 > 0; i: [36] per column the
 //  boundary faces of its sides +x, -x, +y, -y (-1 none), [40] the boundary faces (nhk_sbc); P.si 256 (A 505 1): a: [41] the
-//  rates and targets of the relaxation zones
+//  rates and targets of the relaxation zones; P.cv >= 0: a: [42] the geometry
 //  b = -F(de, phi): the mass row, the constraint rows of a non-hydrostatic column in metres
 NHF_INL void nhk_cres(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
@@ -352,8 +539,22 @@ NHF_INL void nhk_cres(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const int c = nhf_c(P,i,j,0);
     const device sfr *dz = F + P.a[15] + P.mg;
     const device sfr *de = F + P.a[27];
-    const sfr rx = 1.0f/F[P.a[11]+i+P.mg];
-    const sfr ry = 1.0f/F[P.a[12]+j+P.mg];
+    // the face lengths over the area of the column
+    sfr rE = 1.0f/F[P.a[11]+i+P.mg];
+    sfr rN = 1.0f/F[P.a[12]+j+P.mg];
+    sfr rW = rE;
+    sfr rS = rN;
+
+    if(P.cv>=0)
+    {
+    const int g0 = P.a[42];
+    const sfr ra = 1.0f/nhf_sg(F,g0,q,4);
+    rE = nhf_sg(F,g0,q,2)*ra;
+    rW = nhf_sg(F,g0,q-P.jmax,2)*ra;
+    rN = nhf_sg(F,g0,q,3)*ra;
+    rS = nhf_sg(F,g0,q-1,3)*ra;
+    }
+
     const sfr wl0 = F[P.a[7]+q];
     const sfr pw = F[P.a[10]+q];
     const sfr e0 = F[P.a[26]+q];
@@ -364,7 +565,8 @@ NHF_INL void nhk_cres(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     sfr s = 0.0f;
 
     for(int k=0; k<K; ++k)
-    s += dz[k]*((Tx[k] - Tx[k-P.sjk])*rx + (Ty[k] - Ty[k-P.kmax])*ry);
+    s += dz[k]*(P.cv>=0 ? Tx[k]*rE - Tx[k-P.sjk]*rW + Ty[k]*rN - Ty[k-P.kmax]*rS
+                        : (Tx[k] - Tx[k-P.sjk])*rE + (Ty[k] - Ty[k-P.kmax])*rN);
 
     if(pw>0.5f && nhf_abs(e0 + dep - wl0)<=P.r[54]*(wl0 + 1.0f))
     b[0] = -(de[q] + P.dt*s);
@@ -377,7 +579,7 @@ NHF_INL void nhk_cres(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     if(F[P.a[9]+q]<0.5f)
     return;
 
-    sfr sx[33], sy[33], fc[33], dd[2];
+    sfr sx[33], sy[33], fc[33], dd[6];
     int en[4];
     nhf_cslope(P,F,B,i,j,q,sx,sy,fc,en,dd);
 
@@ -396,6 +598,14 @@ NHF_INL void nhk_cres(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     // u, v of [u . grad z]: the predictor and the acceleration of the step before
     sfr um = (F[P.a[17]+c] + dh*F[P.a[19]+c])*iH;
     sfr vm = (F[P.a[18]+c] + dh*F[P.a[20]+c])*iH;
+
+        if(P.cv>=0)
+        {
+        const sfr u = um, v = vm;
+        um = dd[2]*u + dd[3]*v;
+        vm = dd[4]*u + dd[5]*v;
+        }
+
     sfr ax = sx[0] + fc[0]*zn[0]*gx;
     sfr ay = sy[0] + fc[0]*zn[0]*gy;
     sfr wlo = um*ax + vm*ay;
@@ -403,13 +613,22 @@ NHF_INL void nhk_cres(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     for(int k=0; k<K; ++k)
     {
     const sfr h = H1*dz[k];
-    const sfr uk = (F[P.a[17]+c+k] + dh*F[P.a[19]+c+k])*iH;
-    const sfr vk = (F[P.a[18]+c+k] + dh*F[P.a[20]+c+k])*iH;
+    sfr uk = (F[P.a[17]+c+k] + dh*F[P.a[19]+c+k])*iH;
+    sfr vk = (F[P.a[18]+c+k] + dh*F[P.a[20]+c+k])*iH;
+
+        if(P.cv>=0)
+        {
+        const sfr u = uk, v = vk;
+        uk = dd[2]*u + dd[3]*v;
+        vk = dd[4]*u + dd[5]*v;
+        }
+
     const sfr bx = sx[k+1] + fc[k+1]*zn[k+1]*gx;
     const sfr by = sy[k+1] + fc[k+1]*zn[k+1]*gy;
     const sfr up = k<K-1 ? ph[k+1] : 0.0f;
 
-    sfr D = dz[k]*((Qx[k] - Qx[k-P.sjk])*rx + (Qy[k] - Qy[k-P.kmax])*ry);
+    sfr D = dz[k]*(P.cv>=0 ? Qx[k]*rE - Qx[k-P.sjk]*rW + Qy[k]*rN - Qy[k-P.kmax]*rS
+                           : (Qx[k] - Qx[k-P.sjk])*rE + (Qy[k] - Qy[k-P.kmax])*rN);
     D -= uk*bx + vk*by - (um*ax + vm*ay);
 
     const sfr wk = F[P.a[33]+c+k]*iH - P.dt*(up - ph[k])/h;
@@ -475,7 +694,8 @@ NHF_INL void nhk_casm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
         const int nb = lo ? q+st : q-st;             // the neighbour
         const int qf = lo ? q : q-st;                // the index of the face
         const int cf = c - (lo ? 0 : (xf ? P.sjk : P.kmax));
-        const sfr area = (lo ? 1.0f : -1.0f)/(xf ? F[P.a[11]+i+P.mg] : F[P.a[12]+j+P.mg]);
+        const sfr area = P.cv>=0 ? (lo ? 1.0f : -1.0f)*nhf_sg(F,P.a[42],qf,xf ? 2 : 3)/nhf_sg(F,P.a[42],q,4)
+                                 : (lo ? 1.0f : -1.0f)/(xf ? F[P.a[11]+i+P.mg] : F[P.a[12]+j+P.mg]);
         const sfr H = xf ? F[P.a[0]+qf] : F[P.a[1]+qf];
         const device sfr *R = F + (xf ? P.a[2] : P.a[3]) + cf;
         const int bf = I[P.a[36]+4*q+f];
@@ -511,7 +731,8 @@ NHF_INL void nhk_casm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
         if(!(H>0.0f) || B[P.a[25]+nb]==0)
         continue;
 
-        const sfr dn = xf ? F[P.a[13]+(lo ? i : i-1)+P.mg] : F[P.a[14]+(lo ? j : j-1)+P.mg];
+        const sfr dn = P.cv>=0 ? nhf_sg(F,P.a[42],qf,xf ? 0 : 1)
+                               : (xf ? F[P.a[13]+(lo ? i : i-1)+P.mg] : F[P.a[14]+(lo ? j : j-1)+P.mg]);
         const sfr kk = xf ? F[P.a[4]+qf] : F[P.a[5]+qf];
         const int L = lo ? q : nb;
         const int Q = lo ? nb : q;
@@ -578,7 +799,7 @@ NHF_INL void nhk_casm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
         if(act)
         {
-        sfr sx[33], sy[33], fc[33], dd[2];
+        sfr sx[33], sy[33], fc[33], dd[6];
         int en[4];
         nhf_cslope(P,F,B,i,j,q,sx,sy,fc,en,dd);
 
@@ -588,6 +809,13 @@ NHF_INL void nhk_casm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
         sfr vm = (F[P.a[18]+c] + dh*F[P.a[20]+c])*iH;
         sfr wl[32];
 
+            if(P.cv>=0)
+            {
+            const sfr u = um, v = vm;
+            um = dd[2]*u + dd[3]*v;
+            vm = dd[4]*u + dd[5]*v;
+            }
+
         for(int k=0; k<K; ++k)
         wl[k] = 0.0f;
 
@@ -596,8 +824,15 @@ NHF_INL void nhk_casm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
             const int r = (1+k)*NB;
             const int e = NB + 3*k;
             const sfr sc = H1*dz[k]*dt;
-            const sfr uk = (F[P.a[17]+c+k] + dh*F[P.a[19]+c+k])*iH;
-            const sfr vk = (F[P.a[18]+c+k] + dh*F[P.a[20]+c+k])*iH;
+            sfr uk = (F[P.a[17]+c+k] + dh*F[P.a[19]+c+k])*iH;
+            sfr vk = (F[P.a[18]+c+k] + dh*F[P.a[20]+c+k])*iH;
+
+                if(P.cv>=0)
+                {
+                const sfr u = uk, v = vk;
+                uk = dd[2]*u + dd[3]*v;
+                vk = dd[4]*u + dd[5]*v;
+                }
 
             // -[u . grad z]: the change of the level in the interface slopes
             const sfr cx = dd[0]>0.0f ? sc*(uk*zn[k+1]*fc[k+1] - um*zn[k]*fc[k])/dd[0] : 0.0f;
@@ -965,6 +1200,8 @@ NHF_INL void nhk_cdot(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     sfr s1 = 0.0f;
     sfr s2 = 0.0f;
     sfr s3 = 0.0f;
+    sfr s4 = 0.0f;
+    const int nv = P.ti[7];
 
     if(P.form==1)
     for(int q=g*L; q<e; ++q)
@@ -980,48 +1217,80 @@ NHF_INL void nhk_cdot(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     {
     const sfr a = w[q];
     s0 += a*F[P.a[1]+q];
-    s1 += a*F[P.a[2]+q];
-    s2 += a*F[P.a[3]+q];
-    s3 += a*F[P.a[4]+q];
+    if(nv>1) s1 += a*F[P.a[2]+q];
+    if(nv>2) s2 += a*F[P.a[3]+q];
+    if(nv>3) s3 += a*F[P.a[4]+q];
+    if(P.form==2) s4 += a*a;
     }
 
-    F[P.a[5]+4*g] = s0;
-    F[P.a[5]+4*g+1] = s1;
-    F[P.a[5]+4*g+2] = s2;
-    F[P.a[5]+4*g+3] = s3;
+    F[P.a[5]+5*g] = s0;
+    F[P.a[5]+5*g+1] = s1;
+    F[P.a[5]+5*g+2] = s2;
+    F[P.a[5]+5*g+3] = s3;
+    F[P.a[5]+5*g+4] = s4;
 }
 
-//  a: [5] the parts, [6] the scalars; the sums with the round-off carried along
+//  a: [5] the parts, behind them the groups, [6] the scalars; the sums with the round-off carried along.  Two stages: one
+//  thread of the GPU needs 0.1 us per term, 1 ms for the 8000 parts of 512 x 512 columns
 NHF_INL void nhk_csum(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
-    const device sfr *p = F + P.a[5] + g;
+    const int ns = P.ti[7];
+    const int m = g%ns;
+    const int b = P.ti[6]==0 ? (g/ns)*96 : 0;
+    const int n = P.ti[6]==0 ? P.ti[9] : (P.ti[9]+95)/96;
+    const int l = P.ti[6]==0 ? (b+96<n ? 96 : n-b) : n;
+    const int o = 5*P.ti[9];
+    const device sfr *p = F + P.a[5] + (P.ti[6]==0 ? 5*b : o) + m;
     sfr s = 0.0f;
     sfr e = 0.0f;
 
-    if(P.form==1 && g==1)
-    for(int q=0; q<P.ti[9]; ++q)
-    s = p[4*q]<=s ? s : p[4*q];
+    if(P.form==1 && m==1)
+    for(int q=0; q<l; ++q)
+    s = p[5*q]<=s ? s : p[5*q];
 
     else
-    for(int q=0; q<P.ti[9]; ++q)
+    for(int q=0; q<l; ++q)
     {
-    const sfr y = p[4*q]-e;
+    const sfr y = p[5*q]-e;
     const sfr t = s+y;
     e = (t-s)-y;
     s = t;
     }
 
-    F[P.a[6]+P.ti[8]+g] = s;
+    if(P.ti[6]==0)
+    F[P.a[5]+o+5*(g/ns)+m] = s;
+    else
+    F[P.a[6]+P.ti[8]+m] = s;
 }
 
-//  a: [0] w, [1] .. [4] v0 .. v3, [6] the scalars
+//  a part of 32 columns; a: [0] w, [1] .. [4] v0 .. v3, [5] the parts, [6] the scalars
 NHF_INL void nhk_csub(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
-    const int v = nhf_cv(P,g/P.ti[1],g%P.ti[1]);
+    const int n1 = (P.ti[0]+2)*(P.ti[1]+2)*NHF_KB;
+    const int L = 32*NHF_KB;
+    const int e = (g+1)*L<n1 ? (g+1)*L : n1;
     const device sfr *h = F + P.a[6] + P.ti[8];
+    const int nv = P.ti[7];
+    const sfr h0 = h[0];
+    const sfr h1 = h[1];
+    const sfr h2 = h[2];
+    const sfr h3 = h[3];
+    sfr s = 0.0f;
 
-    for(int r=v; r<v+NHF_KB; ++r)
-    F[P.a[0]+r] -= h[0]*F[P.a[1]+r] + h[1]*F[P.a[2]+r] + h[2]*F[P.a[3]+r] + h[3]*F[P.a[4]+r];
+    for(int r=g*L; r<e; ++r)
+    {
+    sfr t = h0*F[P.a[1]+r];
+    if(nv>1) t += h1*F[P.a[2]+r];
+    if(nv>2) t += h2*F[P.a[3]+r];
+    if(nv>3) t += h3*F[P.a[4]+r];
+
+    const sfr a = F[P.a[0]+r] - t;
+    F[P.a[0]+r] = a;
+    s += a*a;
+    }
+
+    if(P.form==1)
+    F[P.a[5]+5*g] = s;
 }
 
 //  a: [0] w, [1] y (form 1), [6] the scalars
@@ -1040,14 +1309,20 @@ NHF_INL void nhk_cscl(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     }
 }
 
-//  a: [0] x, [1] .. [4] z0 .. z3; form 1: x = 0 before
+//  a: [0] x, [1] .. [4] z0 .. z3, the first ti[7] of them; form 1: x = 0 before
 NHF_INL void nhk_cadd(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int v = nhf_cv(P,g/P.ti[1],g%P.ti[1]);
+    const int nv = P.ti[7];
 
     for(int r=v; r<v+NHF_KB; ++r)
-    F[P.a[0]+r] = (P.form==1 ? 0.0f : F[P.a[0]+r])
-                + P.r[45]*F[P.a[1]+r] + P.r[46]*F[P.a[2]+r] + P.r[47]*F[P.a[3]+r] + P.r[48]*F[P.a[4]+r];
+    {
+    sfr t = (P.form==1 ? 0.0f : F[P.a[0]+r]) + P.r[45]*F[P.a[1]+r];
+    if(nv>1) t += P.r[46]*F[P.a[2]+r];
+    if(nv>2) t += P.r[47]*F[P.a[3]+r];
+    if(nv>3) t += P.r[48]*F[P.a[4]+r];
+    F[P.a[0]+r] = t;
+    }
 }
 
 )

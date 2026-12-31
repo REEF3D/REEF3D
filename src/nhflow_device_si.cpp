@@ -42,7 +42,7 @@ Architect: Hans Bihs
 //  NHFLOW on a device (N 60): the hydrostatic semi-implicit step (A 510 12/13, A 520 0) of nhflow_momentum_SI in the
 //  form of the blocks (tp2: step_single without the second-order time levels of one grid, which the multi-block grids run;
 //  on one curvilinear grid with REEF3D_NHFLOW_SI_BLOCKFORM=1) and with the second-order time levels and the fourth-order
-//  operators on one Cartesian grid (tl2: stl), with the kernels of nhflow_device_kernels_si.h.  The 2D eta system
+//  operators on one grid, Cartesian or curvilinear (tl2: stl), with the kernels of nhflow_device_kernels_si.h.  The eta system
 //  (ax, ay, rhsW, bdiag; the wetting and drying iteration) is solved by the host with si_eta2D::solve_wetdry of the CPU
 //  object: the device waits once per pass for it.
 
@@ -68,13 +68,11 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     auto no = [&](bool c, const char *what){ if(c) w.push_back(what); };
 
     no(p->geo_mb>0 && !mb,"the semi-implicit step on blocks (G 50 1 with blocks: a later stage)");
-    no(p->geo_mb==0 && p->G1==0 && p->geo_curv==1 && !nhflow_momentum_SI::blockform(),
-       "the semi-implicit step of one curvilinear grid (the device has the step of the blocks: REEF3D_NHFLOW_SI_BLOCKFORM=1)");
     no(p->A510==1,"the one-step predictor (A 510 11; the device has A 510 12, 13)");
     if(p->A520>0)
     {
-    no(mb || p->geo_mb>0 || p->G1>0 || p->geo_curv==1 || nhflow_momentum_SI::blockform(),
-       "the non-hydrostatic pressure in the semi-implicit step (A 520 > 0) on other than one Cartesian grid");
+    no(mb || p->geo_mb>0 || p->G1>0 || nhflow_momentum_SI::blockform(),
+       "the non-hydrostatic pressure in the semi-implicit step (A 520 > 0) on blocks or patches");
     no(p->A541>0.0,"dry walls (A 541) with the non-hydrostatic pressure in the semi-implicit step");
     no(p->A507!=0,"A 507");
     no(p->A630>0,"regions of the non-hydrostatic pressure (A 630)");
@@ -85,8 +83,8 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     no(p->A560>0 && mb,"a turbulence model (A 560) on blocks or patches");
     no(p->A560>0 && p->A627_c>0.0,"the floor of the eddy viscosity of a turbulence model (A 627)");
     no(p->A519!=0 && p->A519!=1,"the wall friction A 519 2");
-    no((p->B98==2 || p->B99==1 || p->B99==2) && (mb || p->geo_mb>0 || p->G1>0 || p->geo_curv==1 || nhflow_momentum_SI::blockform()),
-       "relaxation zones in the semi-implicit step on other than one Cartesian grid");
+    no((p->B98==2 || p->B99==1 || p->B99==2) && (mb || p->geo_mb>0 || p->G1>0 || nhflow_momentum_SI::blockform()),
+       "relaxation zones in the semi-implicit step on blocks or patches");
     no(p->A620>0 && p->A600==0,"the density (A 620) without tracers (A 600)");
     no(p->A623>0 && p->A600==0,"the stratified mixing (A 623) without tracers (A 600)");
     no(p->A550>0,"wave breaking (A 550)");
@@ -114,7 +112,7 @@ nhf_host_par nhflow_device::si_par(lexer *p)
     H.a545 = p->A545*p->A544;
     H.a546 = si!=nullptr ? si->thin_depth(p) : p->A546;
     H.a548 = p->A548;
-    H.si = (sqini ? 1 : 0) | (svisc ? 2 : 0) | (p->A539>=1 ? 4 : 0) | ((p->A519==1 || p->A519==2) ? 8 : 0)
+    H.si = (sqini ? 1 : 0) | (svisc ? 2 : 0) | ((stl ? scvn : p->A539>=1) ? 4 : 0) | ((p->A519==1 || p->A519==2) ? 8 : 0)
          | (stl ? 16 : 0) | ((stl && houx) ? 32 : 0) | ((stl && houy) ? 64 : 0) | (szon==2 ? 256 : 0);
     return H;
 }
@@ -191,7 +189,7 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
     return false;
     }
 
-    // relaxation zones (also those of B 520 1, 2): on one Cartesian grid (relax() of the CPU has nothing to do with the open
+    // relaxation zones (also those of B 520 1, 2): on one grid (relax() of the CPU has nothing to do with the open
     // edges alone)
     if(nz>0 && szon==0)
     {
@@ -374,6 +372,16 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
     houx = ux<1.0e-8;
     houy = uy<1.0e-8 && p->j_dir==1;
 
+        // one curvilinear grid: fourth order on a turned uniform grid of rectangles only (ho_turned)
+        if(p->geo_curv==1)
+        {
+        if(m->hoT<0)
+        m->ho_turned(p,pgc);
+
+        houx = houy = m->hoT==1;
+        scvn = m->cvE;
+        }
+
     si_tlwalls(p);
     nh_attach(p);
     }
@@ -481,7 +489,7 @@ void nhflow_device::si_pull(lexer *p)
     get2(NA_SQXS,si->qx.V);
     get2(NA_SQYS,si->qy.V);
 
-    // the second-order time levels of one Cartesian grid
+    // the second-order time levels of one grid
     if(stl)
     {
     get3(NA_TLAU,si->accU);
@@ -820,6 +828,9 @@ void nhflow_device::si_relax(lexer *p, const nhf_host_par &H)
     int *a = K.a;
     a[0]=offF[x ? NA_SHX : NA_SHY]; a[1]=offF[NA_RZS]; a[2]=offF[x ? NA_RZU : NA_RZV]; a[3]=offF[x ? NA_SQX : NA_SQY];
     a[4]=offF[x ? NA_SQXS : NA_SQYS]; a[5]=offF[NA_DZN]; a[6]=offB[x ? NB_FS1 : NB_FS2];
+    a[7]=offF[NA_SGE]; a[8]=offF[NA_RZV];
+    if(p->geo_curv==1)
+    a[2]=offF[NA_RZU];
     run(NHK_srzf,K);
     }
 
@@ -846,7 +857,7 @@ void nhflow_device::si_tlwalls(lexer *p)
     if(bits==64) put<double>(NA_TLWD,v.data(),4*NS); else put<float>(NA_TLWD,v.data(),4*NS);
 }
 
-// the second-order time levels of one Cartesian grid: the time levels of the nonlinear terms (nh_begin), the cells of the
+// the second-order time levels of one grid: the time levels of the nonlinear terms (nh_begin), the cells of the
 // fourth-order stencils (ho_begin), the open boundary faces of the step (wall_sides)
 void nhflow_device::si_tlbegin(lexer *p)
 {
@@ -876,6 +887,7 @@ void nhflow_device::si_tlbegin(lexer *p)
         tlini = true;
     }
 
+    if(p->geo_curv!=1 || houx)
     {
         nhf_host_par K = H;
         columns(K);
@@ -904,6 +916,10 @@ void nhflow_device::si_corrector(lexer *p)
     return;
 
     // omega_step: omega from the transport of the estimate; eta of the estimate for the fourth-order part of the gradient
+    // (ho_estimate; on a grid that is not orthogonal for its non-orthogonal part)
+    if(scvn)
+    si_dry_level(p);
+    else
     si_copy(p,NS,{NA_TLHE,NA_SETI});
 
     nhf_host_par H = si_par(p);
@@ -1149,8 +1165,51 @@ void nhflow_device::si_pass(lexer *p, int pass)
     }
 
     si_solve(p);
+
+    // a curvilinear grid that is not orthogonal: the non-orthogonal part of the gradient of eta^{n+1} with eta of the solve
+    if(scvn && pass>0 && !(houx && houy))
+    for(int it=0; it<si->cvE_n; ++it)
+    {
+    si_curv_corr(p,true);
+    si_solve(p);
+    }
+
     phase(8);
     si_faces(p);
+}
+
+// dry_level: eta of the solve before as the level of the explicit gradient terms (hoE: NA_TLHE)
+void nhflow_device::si_dry_level(lexer *p)
+{
+    nhf_host_par K = si_par(p);
+    K.n = int(NS);
+    K.form = p->A537==1 ? 1 : 0;
+    K.a[0]=offF[NA_TLHE]; K.a[1]=offF[NA_DEP]; K.a[2]=offF[NA_SETI]; K.a[3]=offB[NB_FS4];
+    run(NHK_sdry,K);
+}
+
+void nhflow_device::si_curv_corr(lexer *p, bool rhs)
+{
+    si_dry_level(p);
+
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
+
+    for(int dir=1; dir<=2; ++dir)
+    {
+    nhf_host_par K = H;
+    columns(K);
+    K.form = dir;
+    const bool x = dir==1;
+    int *k = K.a;
+    k[0]=offF[NA_TLHE]; k[1]=offF[x ? NA_SHX : NA_SHY]; k[2]=offF[x ? NA_SALX : NA_SALY]; k[3]=offF[x ? NA_SCX0 : NA_SCY0];
+    k[4]=offF[x ? NA_SQXE : NA_SQYE]; k[5]=offF[NA_SGE]; k[6]=offB[x ? NB_FS1 : NB_FS2]; k[7]=offB[NB_FS4]; k[8]=offB[NB_WET];
+    run(NHK_scup,K);
+    }
+
+    // the right-hand side of the eta system again; the solve starts from the level it had
+    if(rhs)
+    si_asm_rhs(p,true);
 }
 
 // si_stage_vel: the velocities of the stage input of predictor stage s
@@ -1356,6 +1415,8 @@ void nhflow_device::si_asm_faces(lexer *p)
     k[25]=p->A620>0 ? int(offF[x ? NA_TRBFX : NA_TRBFY]) : -1;
     k[26]=offF[x ? NA_TLMX : NA_TLMY]; k[27]=offF[NA_UH0]; k[28]=offF[NA_VH0]; k[29]=offF[NA_TLHC];
     k[30]=offF[sipass>0 ? NA_TLHE : NA_E0];
+    if(scvn && sipass>0)
+    K.si |= 512;
     k[31]=offF[NA_RZS]; k[32]=offF[NA_RZU]; k[33]=offF[NA_RZV];
     run(NHK_sasm,K);
     }
@@ -1390,7 +1451,7 @@ void nhflow_device::si_asm_faces(lexer *p)
 }
 
 // si_rhs: the right-hand side of the eta system
-void nhflow_device::si_asm_rhs(lexer *p)
+void nhflow_device::si_asm_rhs(lexer *p, bool warm)
 {
     nhf_host_par H = si_par(p);
     H.si |= 1;
@@ -1403,7 +1464,7 @@ void nhflow_device::si_asm_rhs(lexer *p)
     k[6]=offF[NA_SETI]; k[7]=offF[NA_SE0]; k[8]=offF[NA_DXN]; k[9]=offF[NA_DYN]; k[10]=offF[NA_SGE]; k[11]=offB[NB_FS4];
     k[12]=offF[NA_DEP]; k[13]=offF[NA_RZS]; k[14]=offF[NA_SBD];
     K.ti[10] = bits==32 ? 1 : 0;
-    K.ti[11] = (sipass>0 && si->eta_warm) ? 1 : 0;
+    K.ti[11] = (warm || (sipass>0 && si->eta_warm)) ? 1 : 0;
     K.r[54] = 1.0e-6;
     run(NHK_srhsw,K);
     }
@@ -2197,9 +2258,11 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     if(stl)
     {
     cmp3s("accU",NA_TLAU,si->accU,p->knox,p->knoy);
+    cmp3s("accV",NA_TLAV,si->accV,p->knox,p->knoy);
     cmp3s("accW",NA_TLAW,si->accW,p->knox,p->knoy);
     cmp2("hMx",NA_TLMX,si->hMx.data(),iu,p->knoy);
     cmp2("hMy",NA_TLMY,si->hMy.data(),p->knox,jv);
+    if(p->geo_curv!=1 || houx)
     cmp2("hoC",NA_TLHC,si->hoC.V,p->knox,p->knoy);
     }
 

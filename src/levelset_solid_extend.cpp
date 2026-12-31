@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"levelset_solid_extend.h"
 #include"cfd_ghost_device.h"
 #include"host_threads.h"
+#include"cfd_share.h"
 #include"solid_closed.h"
 #include"solid_aperture.h"
 #include"lexer.h"
@@ -203,7 +204,7 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
     // solids that have not moved since the last call: the marks as they are
     const bool keepon = single && solids && !bodies && p->D1!=2 && p->W22<0.0;
     const bool kept = keepon && M.valid && M.owner==a && int(M.kept.size())==n
-                      && host_same(M.kept.data(),a->solid.V,size_t(n)*sizeof(double));
+                      && ((cfd_geometry_fixed(p) && cfd_share_mode()==1) || host_same(M.kept.data(),a->solid.V,size_t(n)*sizeof(double)));
 
     if(!kept)
     {

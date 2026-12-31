@@ -44,14 +44,25 @@ class lexer;
 //  the step that counts: N 40 5, 13 1/2, the others as above.
 //
 //  The point and pressure probes (P 61, P 64) and the forces (P 81, P 101) give their rows the time of
-//  the pressure, simtime - lag dt.  With the subcycling (G 7 1) dt is the step of the level.
+//  the pressure, simtime - lag dt.
+//
+//  With the subcycling (G 7 1) the pressure of a patch follows the pressure of the coarser level at its edges, in the
+//  last step of the patch extrapolated by 1/4 of the step of that level (cfd_amr::pr_level, interp): on level l the lag
+//  is less by (1 - 1/2^l)/2 of the step of level 0, N 40 5: 1, 3/4, 5/8, .., N 40 3: 1/2, 1/4, 1/8, ..  In the steps
+//  with one time step for all levels (cfd_amr::step_small) it is the lag of level 0 with this small step.
+//  N 40 2: the edges are extrapolated as with the others, the pressure of a patch is 1/2 (1 - 1/2^l) ahead of the surface
+//  (measured, 0.5 on level 1); its rows keep the time of the end of the step.
+//
 //  The fields (P 10) and lines (P 62) keep the pressure as it is.
 
 // the lag in steps
 double cfd_press_lag(const lexer*);
 
-// the step of level lev as a part of that of level 0 (1; with the subcycling 1/2 per level)
-double cfd_press_step(const lexer*, int lev);
+// the lag on level lev as a part of that on level 0 (1 without the subcycling)
+double cfd_press_part(const lexer*, int lev);
+
+// cfd_amr::step_small: this step of the main loop is n steps of all levels together
+void cfd_press_small(int n);
 
 // the main loop: the step dt that is taken (dt_old is not always that: N 48 0 sets it to N 49, also where
 // the mesh refinement took a shorter step)

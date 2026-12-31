@@ -141,6 +141,9 @@ private:
     void corner(lexer*, int, double, double, double, int&, int&, int&, double&, double&, double&) const;
     void solids(lexer*, fdm*);
     void pocket_ini(lexer*);
+    void pocket_share(field4*);
+    void pocket_marks(lexer*);
+    void pocket_layer(lexer*);
     int stencil_grad(lexer*, int, double, double, double, int*, int*, int*, double*, double*) const;
     void node(lexer*, int, int, int, int, double*) const;
     void ipol_grad(lexer*, field&, int, double, double, double, double&, double*) const;
@@ -335,6 +338,7 @@ private:
     std::vector<char> carried[3];         // F 81 1: the faces that took the velocity of particles in this step
     std::vector<double> excess[3];        // F 81 1: at those in the air or in a solid next to the water: that velocity less the extended one
     field4 *plab=nullptr, *ppid=nullptr, *ppa=nullptr;   // F 41 2: the closed air pockets (pic_f_pocket.cpp)
+    bool pid_shared=false;                              // ppid belongs to cfd_amr (pocket_share)
     bool insolid=true, intopo=true;       // a solid, a bed in the subdomain (pic_f::solids)
     std::vector<char> kn1,kn2;            // scratch of pic_f::extend: the known faces
     std::vector<double> redc,redd;        // scratch of pic_f::redistance

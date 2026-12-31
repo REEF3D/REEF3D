@@ -56,7 +56,8 @@ A folder includes only from itself and the folders below it:
 | folder | may include from |
 |---|---|
 | `core` | `core` |
-| `structure`, `solid`, `wind`, `control`, `hydro` | `core` |
+| `structure`, `wind`, `control`, `hydro` | `core` |
+| `solid` | `core`, `hydro` (wave kinematics) |
 | `linear`, `pto`, `soil`, `ice` | `core`, `structure` |
 | `mooring` | `core`, `structure`, `hydro` (wave kinematics) |
 | `rock` | `core`, `hydro`, `mooring`, and `dem_core.h` of REEF3D::DEM (no flow solver in it) |

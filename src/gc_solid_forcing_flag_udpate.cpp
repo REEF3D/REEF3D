@@ -22,6 +22,7 @@ Authors: Hans Bihs
 
 #include"ghostcell.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"fdm.h"
 #include"solid_closed.h"
 #include"solid_aperture.h"
@@ -70,7 +71,9 @@ void gc_flag_periodic(lexer *p, int *f)
 }
 
 void ghostcell::solid_forcing_flag_update(lexer *p, fdm *a)
-{   
+{
+    cfd_flags_touched();
+   
     // Update DF
     LOOP
     p->DF[IJK]=1;

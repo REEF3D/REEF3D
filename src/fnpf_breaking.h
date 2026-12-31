@@ -96,7 +96,7 @@ public:
     void filter(lexer*, fdm_fnpf*,ghostcell*, slice&, int, int);
     
     // resolved bodies (X 10): the water thrown up at the hull, a jet of one cell
-    void hull_jet(lexer*, fdm_fnpf*, ghostcell*);
+    void hull_jet(lexer*, fdm_fnpf*, ghostcell*) override;
     
     // coastline / wet-dry front viscosity A346 (A343 1/2/3)
     void coast_viscosity(lexer*, fdm_fnpf*, ghostcell*);

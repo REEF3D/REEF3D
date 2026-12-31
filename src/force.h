@@ -85,7 +85,7 @@ private:
     bool press_fluid(lexer*,fdm*,const double*,const double*,double&);
     static double node_ls(lexer*,fdm*,int,int,int);         // the level set of the solid at a grid node
     static void face_section(lexer*,fdm*,const int *c,int d,int side,double *S);  // the solid part of a cell face
-    void force_sum(lexer*,fdm*,double *F);      // this rank's pieces: Fx, Fy, Fz, area; Ax, Ay, Px, area times the step of the level
+    void force_sum(lexer*,fdm*,double *F);      // this rank's pieces: Fx, Fy, Fz, area; Ax, Ay, Px, area times the lag of the level
     void wall_law_sum(lexer*,fdm*,double *F);   // B 10: the friction of the wall law on the solids in the box
     
     const amr_grid_lookup *amr = nullptr;

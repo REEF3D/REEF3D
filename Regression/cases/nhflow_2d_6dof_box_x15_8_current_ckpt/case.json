@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_2d_6dof_box_x15_8_current",
+ "np": 1,
+ "steps": 60,
+ "ctrl_set": {
+  "P 48": "20",
+  "P 49": "0"
+ },
+ "description": "nhflow_2d_6dof_box_x15_8_current with a checkpoint every 20 steps: the uninterrupted run of nhflow_2d_6dof_box_x15_8_current_restart.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "6dof",
+  "floating",
+  "checkpoint"
+ ],
+ "covers": [
+  "nhflow_hullbody::ckpt_fields (write)",
+  "sixdof_obj_nhflow::ckpt_coupling (write)"
+ ],
+ "architect": "Hans Bihs"
+}

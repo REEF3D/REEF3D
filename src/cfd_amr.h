@@ -225,6 +225,7 @@ struct cfd_amr_patch : public r3patch
     vrans *pvrans = nullptr;
     momentum_rk *pmom = nullptr;
     cfd_amr_6dof *p6dof = nullptr;  // the floating bodies on the patch (X 10 1)
+    field4 *ppid = nullptr;         // F 81 1 with F 41 2: the air pocket of the cells (level 0: ppid0)
     cfd_amr_scgrid *sc = nullptr;   // heat, concentration: the work fields
     vector<force*> forces;          // the forces on the solids (P 81) of the patch: per force box it reaches into
     vector<char> forces_tri;        // (triangulated)
@@ -377,6 +378,13 @@ public:
     // F 41 2 (cfd_pocket.h, cfd_amr_pocket.cpp): the air pockets labelled over the leaf cells of all
     // grids, once per step before the step
     void pocket_update(lexer*, ghostcell*);
+    // the same with the fields f(g,k) of grid g, k 0 the labels, 1 the pocket, 2 its pressure (PIC: pic_f_amr::pockets)
+    void pocket_grids(lexer*, ghostcell*, const std::function<field&(int,int)>&);
+    void pocket_fill(ghostcell*, const std::function<field&(int)>&);     // ghost cells of the ranks and the siblings
+    void pocket_covered(const std::function<field&(int,int)>&);         // the cells under the patches: the pocket of the finer grid
+    // PIC: layer() takes the pressure of the pockets one layer into the water on every grid, here also across the patch edges
+    void pocket_layer(const std::function<field&(int,int)>&, const std::function<void()> &layer);
+    field4 *ppid0 = nullptr;
 
     // F 41 1, 2 (cfd_amr_press.cpp): the extension of the water velocity into the air on the patches
     // after the composite projection of stage s, over all patches of a level with the fills of the
@@ -704,6 +712,7 @@ private:
     // amr_restore)
     void body_stage(int l, int s, double t, double dt);
     void body_loads(int s, double t, bool fin);
+    void sync_loads(double t);
     void body_end();
     bool hull_share_on() const;
     void hull_share(int l);                     // the shares of the bodies on the patches of level l, for level 0

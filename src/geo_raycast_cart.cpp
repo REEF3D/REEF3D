@@ -437,6 +437,12 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
                 if(R>p->global_zmin && R<p->global_zmax)
                 if(R<p->global_zmax-1.0e-10)
                 bed[IJ] = MAX(bed[IJ],R);
+
+                // SFLOW: a solid up to the top of the domain or above it closes the column (dry). Where it starts above the
+                // bottom of the domain only its underside was counted, below the bed, and the water ran through it
+                if(bed!=nullptr && p->A10==2 && i>=0 && i<p->knox && j>=0 && j<p->knoy)
+                if(R>=p->global_zmax-1.0e-10)
+                bed[IJ] = p->global_zmax;
             }
         }
     }

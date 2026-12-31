@@ -63,6 +63,51 @@ namespace
         Eigen::VectorXd b, x;
     };
     std::unique_ptr<theta_lu> tlu;
+    
+    // A 343 1 (the default) in a case without a coastline: A 343 0, i.e. no bound of the time step by a coastline
+    // (fnpf_timestep::theta_step) and the step on the Metal GPU (N 60 1). Only where the waves stay clear of the bed:
+    // the still water in every column at least 1 x the wave height of the input deep with the breaking A 350 1, 5 x
+    // without a breaking model. Below that the larger step fails or is repeated where the small one gets through
+    // (flume with a shelf and a reflecting wall, Metal GPU/FNPF_device validation 39). The breaking models that track
+    // the crests (A 350 2, 4, 5) keep their step; bodies and mesh refinement have bounds of their own
+    void no_coastline(lexer *p, ghostcell *pgc)
+    {
+    if(p->A343!=1 || p->A350>1 || p->X10>0 || p->G1>0 || p->amr_patch>0 || p->wetfix!=nullptr || p->A450>0 || p->A379_1>0.0)
+    return;
+    
+    int i,j;
+    double h = 1.0e20;
+    
+    SLICELOOP4
+    h = MIN(h, p->wd - p->bed[IJ]);
+    
+    h = pgc->globalmin(h);
+    
+    if(h<=p->A344)
+    return;
+    
+    const double H = p->B90>0 ? MAX(p->B91==1 ? p->B91_1 : 0.0, p->B93==1 ? p->B93_1 : 0.0) : 2.0*p->A301_1;
+    const double lim = p->A350==1 ? 1.0 : 5.0;
+    const bool off = (H>0.0 && h>=lim*H);
+    
+    if(off)
+    p->A343 = 0;
+    
+    if(p->mpirank!=0)
+    return;
+    
+    cout<<"A 310 5: no dry column, smallest still-water depth "<<h<<" m, ";
+    
+    if(H>0.0)
+    cout<<"wave height of the input "<<H<<" m: ";
+    else
+    cout<<"wave height not known from the input: ";
+    
+    if(off)
+    cout<<"A 343 0, the time step without the bound of a coastline"<<endl;
+    else
+    cout<<"A 343 1 stays, the time step at most that of RK3 (A 343 0 in ctrl.txt: without this bound)"<<endl;
+    }
 }
 
 // theta and beta of the column (i,j): theta and beta, or with A 379 the off-centred theta near the coastline and its
@@ -142,6 +187,8 @@ fnpf_theta::fnpf_theta(lexer *p, fdm_fnpf *c, ghostcell *pgc) : fnpf_ini(p,c,pgc
     
     plap0 = new fnpf_laplace_cds2(p);
     plap = plap0;
+    
+    no_coastline(p,pgc);
     
     // A 343 1: the free-surface conditions with wetting-drying, as RK3
     if(p->A343==0)

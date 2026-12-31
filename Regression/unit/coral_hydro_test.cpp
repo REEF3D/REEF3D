@@ -705,6 +705,60 @@ static void test_db_phase()
           + fmt(" (plain linear interpolation of the excitation: %.2f)", plain));
 }
 
+// slow_drift qtf in the time domain: Re sum_kl A_k conj(A_l) T(w_k, w_l) exp(i (w_k - w_l) t) over all pairs, against the load's sum, which
+// takes the lower half of the Hermitian matrix as far as its band reaches (qtf_band); components in order of frequency and not
+static void test_qtf_drift()
+{
+    const int n = 14;
+    double err[4] = {0.0, 0.0, 0.0, 0.0};
+    for(int c=0; c<4; ++c)
+    {
+        const int band = c < 2 ? -1 : 3;
+        auto d = std::make_shared<hydro_db>();
+        d->resize(1, n, 1); d->depth = 40.0; d->g = grav;
+        for(int k=0; k<n; ++k) d->w[k] = 0.4 + 0.05*k;
+        d->beta = {0.0};
+        d->clear_qtf(band); d->has_qtf = true; d->has_drift = true;
+        d->D.assign(n, std::vector<VecX>(1, VecX::Zero(6)));
+        for(int k=0; k<n; ++k)
+            for(int l=0; l<=k; ++l)
+            {
+                if(band >= 0 && k - l > band) continue;
+                for(int i=0; i<6; ++i)
+                {
+                    const std::complex<double> T(1.0 + i + std::sin(3.0*k + l), k == l ? 0.0 : std::cos(2.0*k - l + i));
+                    d->qtf_at(k, l, 0)(i) = T;
+                    d->qtf_at(l, k, 0)(i) = std::conj(T);
+                }
+            }
+        auto waves = std::make_shared<wave_field>(40.0, grav);
+        std::vector<int> o(n);
+        for(int k=0; k<n; ++k) o[k] = c%2 ? (5*k)%n : k;                       // 5 and 14 have no common factor
+        for(int k : o) waves->add_component(0.3 + 0.1*std::sin(1.7*k), d->w[k], 0.0, 0.9*k*k);
+        model m;
+        rigid_body b;
+        b.mass = 1.0e6; b.inertia = Vec3(1e8, 1e8, 1e8).asDiagonal();
+        m.add_body(b);
+        hydro_settings s;
+        s.drift = 3; s.radiation = false;
+        const hydro_load h(m, d, std::vector<int>{0}, waves, s);
+        double big = 0.0;
+        for(double t=0.0; t<60.0; t+=1.7)
+        {
+            VecX F = VecX::Zero(6);
+            const auto &q = waves->components();
+            for(const auto &x : q)
+                for(const auto &y : q)
+                    F += x.a*y.a*(d->qtf(x.w, y.w, 0.0)*std::exp(std::complex<double>(0.0, (x.w - y.w)*t + x.phase - y.phase))).real();
+            err[c] = std::max(err[c], (h.drift_force(t) - F).norm());
+            big = std::max(big, F.norm());
+        }
+        err[c] /= big;
+    }
+    check(std::max({err[0], err[1], err[2], err[3]}) < 1.0e-12,
+          fmt("slow_drift qtf against the sum over all pairs: all pairs %.1e and %.1e (order of the components), a band of three %.1e", err[0], err[1], err[2]) + fmt(" and %.1e", err[3]));
+}
+
 // excitation from a wave field known at points (fluid_excitation): a database whose X(w, beta) holds exactly the
 // heading harmonics |n| <= 2 for a body at (12, -7) in 5 m of water; the force from the five channels (eta, u, v and
 // the two velocity-gradient combinations at the body) against the analytic excitation of the wave components, the
@@ -2737,6 +2791,7 @@ int main()
     test_retardation();
     test_db_files();
     test_db_phase();
+    test_qtf_drift();
     test_displaced_excitation();
     test_fluid_excitation();
     test_fluid_excitation_line();

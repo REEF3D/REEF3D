@@ -1,0 +1,26 @@
+{
+ "base": "cfd_2d_heave_onestep_singlephase",
+ "np": 1,
+ "steps": 45,
+ "ctrl_set": {
+  "X 110": "0.9 1.1 0.0 0.02 0.435 0.585"
+ },
+ "ctrl_add": [
+  "N 48 0",
+  "N 49 0.01"
+ ],
+ "description": "cfd_2d_heave_onestep_singlephase with the box released 10 mm above its rest and a fixed time step of 0.01 s (about 80 steps per heave period), to just after the first turning point: the start from rest without an acceleration for the added mass, and the loads of the projection taken on to the time of the step (sixdof_obj_cfd::loads_in_time). The first turning point is at 0.42 s, 0.41 s in linear potential flow; before, 0.39 s (validation CFD Direct Forcing/16).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "onestep"
+ ],
+ "covers": [
+  "sixdof_obj_cfd::loads_in_time",
+  "sixdof_obj::onestep_cfd: the first step from rest"
+ ]
+}

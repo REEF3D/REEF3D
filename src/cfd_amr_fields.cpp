@@ -139,8 +139,27 @@ void cfd_amr::register_fields()
     }
 
     // F 41 2: the air pocket of the cells at the last labelling (cfd_pocket.h), injected into new
-    // patches: the pockets of the next labelling find their mass there
-    if(p0->F41==2)
+    // patches: the pockets of the next labelling find their mass there.  PIC: the field of the pockets of pic_f, made
+    // here and with the patch, as the particles come onto a new patch after the regrid only (pic_f::pocket_share)
+    if(p0->F41==2 && p0->F81==1)
+    {
+        ppid0 = new field4(p0);
+        std::fill(ppid0->V,ppid0->V+(size_t)p0->imax*p0->jmax*p0->kmax,-2.0);
+
+        cfd_amr_field e;
+        e.name = "pocket";
+        e.type = CELL;
+        e.prolong = 2;
+        e.roles = AF_STATE;
+        e.gc = 0;
+        e.gcval = 0;
+        e.get = [](fdm *a, turbulence*) -> field& { return a->phi; };   // not used (pget, get0)
+        e.pget = [](cfd_amr_patch *c) -> field& { return *c->ppid; };
+        e.get0 = [this]() -> field& { return *ppid0; };
+        reg.push_back(e);
+    }
+
+    if(p0->F41==2 && p0->F81==0)
     {
         cfd_amr_field e;
         e.name = "pocket";

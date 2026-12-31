@@ -43,6 +43,16 @@ Architect: Hans Bihs
 // Both: the loads of the initialisation (X 10 1) are the first committed sample. The PTO (X 500) and
 // the mooring (X 310) of two-way bodies are not used: they belong to the external model.
 // X 13 (advance at the start of the stage, advance_stage): the same poses, set earlier.
+//
+// Ship waves (X 10 3, one or several ships X 20): the ship is a pressure on the water surface, the weight of the hull, as in
+// SFLOW (6DOF_sflow_external.cpp). Two-way, the external solver owns the horizontal motion (surge, sway, yaw) and steps once
+// per fluid step, from t^n to t^n + dt, with the loads of the committed samples (nhflow_step_end). The pressure does not
+// answer the acceleration of the ship within the step, so there is no predictor and no added mass. The vertical force is the
+// weight; a force off the centre of gravity in height needs a planar or prismatic joint in coral.txt. Sinkage and trim are the
+// plane of the water level under the hull (REEF3D_NHFLOW_6DOF/REEF3D_6DOF_squat_<n>.dat). One-way: the ship moves as
+// prescribed, its horizontal loads go to the external solver. Mass and inertia: X 22 and X 24, without them those of the
+// displaced water; own_mass in coral.txt for ships of different mass. Two-way with the explicit schemes (A 510 2, 3).
+// Not with checkpoints.
 // Mesh refinement with subcycling (G 7 1, nhflow_amr_sub.cpp): every step of the finest level is a fluid
 // step of the external solver (stages and loads as above, amr_body_stage, amr_body_loads); the coarser
 // levels, which step first, take poses predicted from the external state at the start of their step
@@ -169,6 +179,140 @@ void sixdof_nhflow::ext_connect(lexer *p, ghostcell *pgc)
     fb_obj[nb]->external_fluid_load(p,F[nb]);
 
     pext->fluid_loads(p->simtime,F,A,false);
+}
+
+void sixdof_nhflow::ext_ship_connect(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    ext_checked = true;
+
+    sixdof_external *e = sixdof_external::instance();
+
+    if(e==nullptr)
+    return;
+
+    bool any = false, twoway = false;
+
+    for(int nb=0; nb<number6DOF; ++nb)
+    if(e->drives(nb))
+    {
+    any = true;
+    twoway = twoway || !e->one_way(nb);
+    }
+
+    if(!any)
+    return;
+
+    string why;
+
+    if(p->X400!=2 && p->X400!=10)
+    why = "needs a hull (X 400 2 or 10)";
+
+    if(p->I45==1 || p->P48>0 || p->P48_dt>0.0)
+    why = "not with checkpoints (P 48, I 45)";
+
+    if(twoway && p->A510!=2 && p->A510!=3)
+    why = "two-way with the explicit schemes (A 510 2, 3) only";
+
+    pext = e;
+    ext_time = p->simtime;
+    ext_mass.assign(number6DOF,0.0);
+
+    hull_boxes(p);
+
+    slice4 f(p);
+
+    for(int nb=0; nb<number6DOF && why.empty(); ++nb)
+    if(pext->drives(nb))
+    {
+        double m;
+        Eigen::Vector3d cg;
+        Eigen::Matrix3d R, I, Id;
+
+        fb_obj[nb]->external_properties(m,cg,R,I);
+
+        // the displaced water: the whole draft of the STL hull, also when it grows with X 207
+        if(p->X400==10)
+        fb_obj[nb]->weight_press(p,pgc,f);
+
+        else
+        fb_obj[nb]->updateForcing_box(p,pgc,f);
+
+        fb_obj[nb]->external_displacement(p,pgc,hull_parts(p,d,f),m,Id);
+
+        if(p->X22==1)
+        {
+        Id *= p->X22_m/(m>0.0 ? m : p->X22_m);
+        m = p->X22_m;
+        }
+
+        if(p->X24!=1)
+        I = Id;
+
+        if(m<=0.0)
+        {
+        why = "ship " + std::to_string(nb) + " has no draft at the start: give its mass (X 22) and inertia (X 24)";
+        break;
+        }
+
+        ext_mass[nb] = m;
+        pext->connect(nb,m,cg,R,I);
+
+        if(p->mpirank==0)
+        cout<<"6DOF NHFLOW: ship "<<nb<<(pext->one_way(nb) ? " gives its loads to" : " follows")<<" the external dynamics, displacement "
+        <<m<<" kg, Izz "<<I(2,2)<<" kg m2"<<endl;
+    }
+
+    if(!why.empty())
+    {
+        if(p->mpirank==0)
+        cout<<"6DOF NHFLOW: external dynamics of ship waves (fluid_body, X 10 3): "<<why<<endl;
+
+        pgc->final(true);
+        exit(1);
+    }
+
+    // the ships at the start: their weight, no horizontal load
+    std::vector<sixdof_external::vec6> F(number6DOF,sixdof_external::vec6::Zero());
+
+    for(int nb=0; nb<number6DOF; ++nb)
+    F[nb](2) = ext_mass[nb]*fabs(p->W22);
+
+    pext->fluid_loads(p->simtime,F,std::vector<sixdof_external::mat6>(),false);
+}
+
+void sixdof_nhflow::ext_ship_stage(lexer *p, int nb)
+{
+    const double t1 = p->simtime + p->dt;
+
+    // the first ship steps the model
+    if(ext_time<t1)
+    {
+    pext->advance(p->simtime,t1);
+    ext_time = t1;
+    }
+
+    Eigen::Vector3d xc, v, w;
+    Eigen::Matrix3d R;
+
+    pext->state(nb,t1,xc,R,v,w);
+    fb_obj[nb]->external_set_state(xc,R,v,w);
+}
+
+void sixdof_nhflow::ext_ship_loads(lexer *p)
+{
+    std::vector<sixdof_external::vec6> F(number6DOF);
+
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->external_horizontal_load(ext_mass[nb],p,F[nb]);
+
+    pext->fluid_loads(p->simtime,F,std::vector<sixdof_external::mat6>(),false);
+
+    // one-way: the model follows to the time of the loads
+    if(ext_time<p->simtime)
+    {
+    pext->advance(ext_time,p->simtime);
+    ext_time = p->simtime;
+    }
 }
 
 void sixdof_nhflow::ext_stage(lexer *p, int iter)

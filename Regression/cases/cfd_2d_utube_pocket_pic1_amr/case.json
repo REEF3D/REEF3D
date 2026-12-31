@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_utube_pocket_pic1",
+ "np": 1,
+ "ctrl_add": [
+  "G 1 1",
+  "G 15 0.3 0.6 -1.0 1.0 0.2 0.6"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "closed",
+  "amr"
+ ],
+ "description": "cfd_2d_utube_pocket_pic1 with a refined patch over the right part (G 1 1, G 15), the pair of cfd_2d_utube_pocket_amr for PIC: the closed air pocket on the patch, the atmosphere on level 0 and the patch, joined across the patch edge. -730 Pa in the mean, -740 Pa without the patch.",
+ "covers": [
+  "pic_f_amr::pockets: the pockets of F 41 2 with F 81 1 on all grids, their pressure two layers into the water across the siblings",
+  "cfd_amr::pocket_grids: the labelling with the fields of PIC"
+ ],
+ "architect": "Hans Bihs"
+}

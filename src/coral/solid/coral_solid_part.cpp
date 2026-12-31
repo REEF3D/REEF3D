@@ -245,6 +245,62 @@ namespace
     }
 }
 
+// what the reduction leaves for the static shapes of further loads (load_shapes), until the run starts
+struct solid_part::setup
+{
+    solid_mesh mesh;
+    std::vector<Mat6> D;
+    std::vector<int> tie, num, sid;              // interface of a node, its first inner unknown, its number on the surface
+    std::unique_ptr<spd_solver> K;
+    MatX Psi;
+    std::vector<std::unique_ptr<element_matrices>> regular;     // regular elements of a material share their matrices
+    std::unique_ptr<element_matrices> own;
+
+    const element_matrices &matrices(int e)
+    {
+        const solid_mesh::element &el = mesh.elements[e];
+        std::unique_ptr<element_matrices> &h = el.regular ? regular[el.mat] : own;
+        if(el.regular && h) return *h;
+        Vec3 X[10];
+        for(int a=0; a<el.nn; ++a) X[a] = mesh.X[el.n[a]] - mesh.X[el.n[0]];
+        h = std::make_unique<element_matrices>(el.nn==8 ? hexahedron(X, D[el.mat]) : tetrahedron(X, D[el.mat]));
+        return *h;
+    }
+    // u(node): displacements (3 x n), the stresses at the surface nodes (6 per node x n); held: nodes of elements at interfaces
+    template<class F> MatX stresses(const F &u, int n, int ns, std::vector<char> *inner)
+    {
+        MatX S = MatX::Zero(6*ns, n);
+        std::vector<int> cnt(ns, 0);
+        for(int e=0; e<(int)mesh.elements.size(); ++e)
+        {
+            const solid_mesh::element &el = mesh.elements[e];
+            bool any = false, held = false;
+            for(int a=0; a<el.nn; ++a) {any = any || sid[el.n[a]] >= 0; held = held || tie[el.n[a]] >= 0;}
+            if(!any) continue;
+            MatX ue(3*el.nn, n);
+            for(int a=0; a<el.nn; ++a) ue.middleRows<3>(3*a) = u(el.n[a]);
+            const element_matrices &h = matrices(e);
+            std::vector<MatX> sg;
+            for(const auto &B : h.B) sg.push_back(D[el.mat]*(B*ue));
+            for(int a=0; a<el.nn; ++a)
+            {
+                const int k = sid[el.n[a]];
+                if(k < 0) continue;
+                for(size_t q=0; q<sg.size(); ++q) S.middleRows<6>(6*k) += h.ex(a, q)*sg[q];
+                ++cnt[k];
+                if(held && inner) (*inner)[k] = 0;
+            }
+        }
+        for(int k=0; k<ns; ++k)
+            if(cnt[k] > 0) S.middleRows<6>(6*k) /= cnt[k];
+        return S;
+    }
+};
+
+solid_part::~solid_part() = default;
+
+void solid_part::initialize(const model&, double) {set_.reset();}
+
 solid_part::solid_part(model &m, const std::string &name, const solid_mesh &mesh, const std::vector<solid_interface> &interfaces,
                        int nmode, double zeta, double beta, const Vec3 &g)
     : name_(name), beta_(beta), g_(g)
@@ -266,7 +322,11 @@ solid_part::solid_part(model &m, const std::string &name, const solid_mesh &mesh
 
     // interfaces; the frame goes with the ground if the solid is held, else with the first body
     const double tol = 0.01*mesh.h;
-    std::vector<int> tie(nn, -1);
+    set_ = std::make_unique<setup>();
+    setup &st = *set_;
+    st.mesh = mesh;
+    std::vector<int> &tie = st.tie, &num = st.num;
+    tie.assign(nn, -1);
     for(int k=0; k<ni; ++k)
     {
         const solid_interface &s = interfaces[k];
@@ -301,7 +361,7 @@ solid_part::solid_part(model &m, const std::string &name, const solid_mesh &mesh
     }
 
     // numbering of the inner nodes, stiffness by blocks
-    std::vector<int> num(nn, -1);
+    num.assign(nn, -1);
     int nI = 0;
     for(int i=0; i<nn; ++i)
         if(tie[i] < 0) {num[i] = nI; nI += 3;}
@@ -313,7 +373,9 @@ solid_part::solid_part(model &m, const std::string &name, const solid_mesh &mesh
         T.rightCols<3>() = -skew(X_[i] - xr_[tie[i]]);
         return T;
     };
-    std::vector<Mat6> D(mesh.materials.size());
+    std::vector<Mat6> &D = st.D;
+    D.resize(mesh.materials.size());
+    st.regular.resize(D.size());
     for(size_t k=0; k<D.size(); ++k)
     {
         const solid_mesh::material &mt = mesh.materials[k];
@@ -324,24 +386,12 @@ solid_part::solid_part(model &m, const std::string &name, const solid_mesh &mesh
     std::vector<triplet> T;
     T.reserve((size_t)ne_*(mesh.elements[0].nn==8 ? 300 : 465));
     MatX KIR = MatX::Zero(nI, nR_), KRR = MatX::Zero(nR_, nR_);
-    // the matrices of an element; the regular ones of a material share theirs
-    std::vector<std::unique_ptr<element_matrices>> regular(D.size());
-    std::unique_ptr<element_matrices> own;
-    const auto matrices = [&](int e) -> const element_matrices&
-    {
-        const solid_mesh::element &el = mesh.elements[e];
-        std::unique_ptr<element_matrices> &h = el.regular ? regular[el.mat] : own;
-        if(el.regular && h) return *h;
-        Vec3 X[10];
-        for(int a=0; a<el.nn; ++a) X[a] = X_[el.n[a]] - X_[el.n[0]];
-        try {h = std::make_unique<element_matrices>(el.nn==8 ? hexahedron(X, D[el.mat]) : tetrahedron(X, D[el.mat]));}
-        catch(const std::exception &ex) {fail(ex.what());}
-        return *h;
-    };
     for(int e=0; e<ne_; ++e)
     {
         const solid_mesh::element &el = mesh.elements[e];
-        const MatX &K = matrices(e).K;
+        const element_matrices *h = nullptr;
+        try {h = &st.matrices(e);} catch(const std::exception &ex) {fail(ex.what());}
+        const MatX &K = h->K;
         for(int a=0; a<el.nn; ++a)
             for(int b=0; b<el.nn; ++b)
             {
@@ -363,14 +413,17 @@ solid_part::solid_part(model &m, const std::string &name, const solid_mesh &mesh
 
     // the modes with the interfaces held
     nm_ = std::max(0, std::min(nmode, nI));
-    MatX Phi = MatX::Zero(nI, nR_), Psi = MatX::Zero(nI, nm_), Cs = MatX::Zero(nI, nR_);
+    MatX Phi = MatX::Zero(nI, nR_), Cs = MatX::Zero(nI, nR_);
+    MatX &Psi = st.Psi;
+    Psi = MatX::Zero(nI, nm_);
     om2_ = VecX::Zero(nm_);
     if(nI > 0)
     {
         Eigen::SparseMatrix<double> K(nI, nI);
         K.setFromTriplets(T.begin(), T.end());
         std::vector<triplet>().swap(T);
-        const spd_solver llt(K);
+        st.K = std::make_unique<spd_solver>(K);
+        const spd_solver &llt = *st.K;
         if(!llt.ok()) fail("a part of the solid is not connected to an interface");
         VecX M(nI);
         for(int i=0; i<nn; ++i)
@@ -422,7 +475,8 @@ solid_part::solid_part(model &m, const std::string &name, const solid_mesh &mesh
     }
 
     // surface: displacements and stresses per unit of (interface motion, modes, static correction)
-    std::vector<int> sid(nn, -1);
+    std::vector<int> &sid = st.sid;
+    sid.assign(nn, -1);
     for(const auto &f : mesh.faces)
     {
         std::array<int,4> q;
@@ -434,10 +488,11 @@ solid_part::solid_part(model &m, const std::string &name, const solid_mesh &mesh
         }
         faces_.push_back(q);
     }
+    for(int i : snode_) stie_.push_back(tie[i]);
+    for(const auto &q : mesh.middles) middles_.push_back({sid[q[0]], sid[q[1]], sid[q[2]]});
     const int ns = (int)snode_.size(), nc = nr + nR_;
     inner_.assign(ns, 1);
     Us_ = MatX::Zero(3*ns, nc);
-    Ss_ = MatX::Zero(6*ns, nc);
     const auto full = [&](int i)
     {
         MatX s = MatX::Zero(3, nc);
@@ -446,29 +501,7 @@ solid_part::solid_part(model &m, const std::string &name, const solid_mesh &mesh
         return s;
     };
     for(int k=0; k<ns; ++k) Us_.middleRows<3>(3*k) = full(snode_[k]);
-    std::vector<int> cnt(ns, 0);
-    for(int e=0; e<ne_; ++e)
-    {
-        const solid_mesh::element &el = mesh.elements[e];
-        bool any = false, held = false;
-        for(int a=0; a<el.nn; ++a) {any = any || sid[el.n[a]] >= 0; held = held || tie[el.n[a]] >= 0;}
-        if(!any) continue;
-        MatX u(3*el.nn, nc);
-        for(int a=0; a<el.nn; ++a) u.middleRows<3>(3*a) = full(el.n[a]);
-        const element_matrices &h = matrices(e);
-        std::vector<MatX> sg;
-        for(const auto &B : h.B) sg.push_back(D[el.mat]*(B*u));
-        for(int a=0; a<el.nn; ++a)
-        {
-            const int k = sid[el.n[a]];
-            if(k < 0) continue;
-            for(size_t q=0; q<sg.size(); ++q) Ss_.middleRows<6>(6*k) += h.ex(a, q)*sg[q];
-            ++cnt[k];
-            if(held) inner_[k] = 0;
-        }
-    }
-    for(int k=0; k<ns; ++k)
-        if(cnt[k] > 0) Ss_.middleRows<6>(6*k) /= cnt[k];
+    Ss_ = st.stresses(full, nc, ns, &inner_);
 
     c0_ = m.add_coordinates(nm_, name);
     for(int k=0; k<nm_; ++k)
@@ -476,6 +509,97 @@ solid_part::solid_part(model &m, const std::string &name, const solid_mesh &mesh
         const double mx = Psi.col(k).cwiseAbs().maxCoeff();
         m.cscale(c0_ + k) = mx > 0.0 ? mx : 1.0;
     }
+}
+
+void solid_part::load_shapes(const MatX &F, std::function<VecX()> amplitudes)
+{
+    if(!set_) throw std::runtime_error("solid '" + name_ + "': load shapes after the start of the run");
+    if(shapes_) throw std::runtime_error("solid '" + name_ + "': two loads with shapes of their own");
+    setup &st = *set_;
+    const int n = (int)F.cols(), ns = nsurface(), nI = (int)st.Psi.rows();
+    MatX f = MatX::Zero(nI, n);
+    for(int k=0; k<ns; ++k)
+        if(st.tie[snode_[k]] < 0) f.middleRows<3>(st.num[snode_[k]]) = F.middleRows<3>(3*k);
+    // K_II^-1 f less what the kept modes give
+    MatX u = MatX::Zero(nI, n);
+    if(nI > 0) u = st.K->solve(f);
+    if(nm_ > 0) u -= st.Psi*(om2_.cwiseInverse().asDiagonal()*(st.Psi.transpose()*f));
+    const auto at = [&](int i) {return st.tie[i] < 0 ? MatX(u.middleRows<3>(st.num[i])) : MatX(MatX::Zero(3, n));};
+    const MatX S = st.stresses(at, n, ns, nullptr);
+    const int nc = (int)Us_.cols();
+    Us_.conservativeResize(Eigen::NoChange, nc + n);
+    Ss_.conservativeResize(Eigen::NoChange, nc + n);
+    for(int k=0; k<ns; ++k) Us_.block(3*k, nc, 3, n) = at(snode_[k]);
+    Ss_.rightCols(n) = S;
+    shapes_ = std::move(amplitudes);
+}
+
+bool solid_part::interface_face(int f) const
+{
+    // all nodes of the face are tied to the same body
+    int k = -1;
+    for(int a : faces_[f])
+    {
+        if(a < 0) continue;
+        if(stie_[a] < 0 || (k >= 0 && stie_[a] != k)) return false;
+        k = stie_[a];
+    }
+    return true;
+}
+
+Mat3 solid_part::frame(const model &m) const
+{
+    return ib_[frame_] < 0 ? Mat3(Mat3::Identity()) : Mat3(m.body(ib_[frame_]).R*Rr_[frame_].transpose());
+}
+
+Vec3 solid_part::frame_origin(const model &m) const
+{
+    return ib_[frame_] < 0 ? xr_[frame_] : m.body(ib_[frame_]).x;
+}
+
+void solid_part::surface_motion(const model &m, std::vector<Vec3> &x, std::vector<Vec3> *v, std::vector<Vec3> *a) const
+{
+    std::vector<bstate> s;
+    gather(m, s);
+    frame_state f;
+    to_frame(s, m.cv.segment(c0_, nm_), m.ca.segment(c0_, nm_), f);
+    const int n = nsurface(), nr = nR_ + nm_;
+    VecX c(nr);
+    c<<f.d, m.cq.segment(c0_, nm_);
+    const VecX u = Us_.leftCols(nr)*c;
+    x.resize(n);
+    for(int k=0; k<n; ++k) x[k] = s[frame_].x + f.R*(X_[snode_[k]] - xr_[frame_] + u.segment<3>(3*k));
+    if(!v && !a) return;
+    const VecX vs = Us_.leftCols(nr)*f.vt;
+    if(v)
+    {
+        v->resize(n);
+        for(int k=0; k<n; ++k) (*v)[k] = f.R*vs.segment<3>(3*k);
+    }
+    if(a)
+    {
+        const VecX as = Us_.leftCols(nr)*f.at;
+        a->resize(n);
+        for(int k=0; k<n; ++k) (*a)[k] = f.R*(as.segment<3>(3*k) + f.w.cross(Vec3(vs.segment<3>(3*k))));
+    }
+}
+
+void solid_part::add_surface_forces(const model &m, const std::vector<Vec3> &F, VecX &q) const
+{
+    std::vector<bstate> s;
+    gather(m, s);
+    const Mat3 R = s[frame_].R*Rr_[frame_].transpose();
+    const int n = nsurface(), nr = nR_ + nm_;
+    VecX fl(3*n);
+    for(int k=0; k<n; ++k) fl.segment<3>(3*k) = R.transpose()*F[k];
+    const VecX g = Us_.leftCols(nr).transpose()*fl;
+    for(size_t i=0; i<ib_.size(); ++i)
+    {
+        if(ib_[i] < 0) continue;
+        q.segment<3>(6*ib_[i]) += R*g.segment<3>(6*i);
+        q.segment<3>(6*ib_[i]+3) += s[i].R.transpose()*(R*g.segment<3>(6*i+3));
+    }
+    if(nm_) q.segment(m.coord_dof(c0_), nm_) += g.tail(nm_);
 }
 
 int solid_part::surface_node(const Vec3 &p) const
@@ -652,7 +776,7 @@ VecX solid_part::stress_coordinates(const model &m) const
     gather(m, s);
     frame_state f;
     to_frame(s, m.cv.segment(c0_, nm_), m.ca.segment(c0_, nm_), f);
-    VecX c(2*nR_ + nm_);
+    VecX c = VecX::Zero(Us_.cols());
     c.head(nR_) = f.d;
     c.segment(nR_, nm_) = m.cq.segment(c0_, nm_);
     // static correction: gravity less the acceleration of the interfaces (their shapes add up to a rigid motion)
@@ -660,7 +784,12 @@ VecX solid_part::stress_coordinates(const model &m) const
     const Vec3 gl = f.R.transpose()*g_;
     for(size_t i=0; i<ib_.size(); ++i)
         p.segment<3>(6*i) += gl - f.w.cross(Vec3(f.vt.segment<3>(6*i)));
-    c.tail(nR_) = p;
+    c.segment(nR_ + nm_, nR_) = p;
+    if(shapes_)
+    {
+        const VecX b = shapes_();
+        c.tail(b.size()) = b;
+    }
     return c;
 }
 

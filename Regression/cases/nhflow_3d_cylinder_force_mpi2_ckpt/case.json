@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_cylinder_force_mpi2",
+ "np": 2,
+ "steps": 30,
+ "ctrl_set": {
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "description": "nhflow_3d_cylinder_force_mpi2 with a checkpoint every 10 steps: the uninterrupted run of nhflow_3d_cylinder_force_mpi2_restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "solid",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "nhflow_bodyflux::ckpt_fields (openfix) (write)"
+ ],
+ "architect": "Hans Bihs"
+}

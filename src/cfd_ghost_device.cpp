@@ -22,8 +22,11 @@ Architect: Hans Bihs
 
 #include"cfd_ghost_device.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"ghostcell.h"
 #include"field4.h"
+#include"fdm.h"
+#include"cfd_rowloop.h"
 #include"host_threads.h"
 #include<array>
 #include<cmath>
@@ -275,6 +278,7 @@ struct host_ghosts
     bool ok = false;
     std::vector<int> flag;
     int count = -1, step = -1;
+    long gen = -1;
     cfd_ghost_map M;
 };
 }
@@ -297,7 +301,7 @@ void cfd_host_start4(lexer *p, ghostcell *pgc, field &f, int gcv)
 
     if(h.step!=p->count || h.count!=p->gcb4_count)
     {
-        if(h.count!=p->gcb4_count || long(h.flag.size())!=ncell || !host_same(h.flag.data(),p->flag4,size_t(ncell)*sizeof(int)))
+        if(!cfd_flags_same(h.flag,p->flag4,size_t(ncell),h.gen) || h.count!=p->gcb4_count)
         {
         h.flag.assign(p->flag4,p->flag4+ncell);
         h.count = p->gcb4_count;
@@ -340,4 +344,23 @@ void cfd_host_start4(lexer *p, ghostcell *pgc, field &f, int gcv)
     // the edges between two sides
     if(p->Y40==1 || p->Y40==3)
     pgc->dgcpol(p,f,p->dgc4,p->dgc4_count);
+}
+
+void cfd_waterlevel(lexer *p, fdm *a)
+{
+    const cfd_rows R(p,3);
+    const double *phi = a->phi.V, *zp = p->ZP+p->marge, *dzp = p->DZP+p->marge;
+
+    R.columns_par([&](int ic, int jc, long q)
+    {
+        double z = -1e20;
+
+        for(int kc=0; kc<R.nk; ++kc)
+        if(R.flag[q+kc]>0 && phi[q+kc]>=0.0 && phi[q+kc+1]<0.0)
+        z = MAX(z,-(phi[q+kc]*dzp[kc])/(phi[q+kc+1]-phi[q+kc]) + zp[kc]);
+
+        const int m = (ic-p->imin)*p->jmax + jc-p->jmin;
+        a->WL.V[m] = z - a->bed.V[m];
+        a->WL.V[m] = MAX(0.0001,a->WL.V[m]);
+    });
 }

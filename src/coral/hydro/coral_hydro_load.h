@@ -194,6 +194,7 @@ namespace coral
         std::vector<VecX> Dc_;            // mean drift of the wave components, D(w, beta)
         std::vector<int> qdof_;           // QTF: the DOFs with a QTF, and per DOF the matrix T(w_k, w_l) of the components
         std::vector<Eigen::MatrixXcd> Qm_;
+        std::vector<int> Qb_;             // per DOF: the pairs further apart than this in the list of components are zero
         std::vector<int> sdof_;           // sum frequency: the DOFs and the matrices T+(w_k, w_l)
         std::vector<Eigen::MatrixXcd> Sm_;
         mutable double drift_t_ = -1.0e300;

@@ -200,6 +200,8 @@ void fem_solid::build()
     // supports
     fixed.assign(nnode(),0);
     make_fixes();
+    if(!hold.empty())
+    setup_holders();
 
     // monitors: nearest node, or the top of the structure
     mons.clear();
@@ -264,6 +266,22 @@ void fem_solid::build()
     if(!e.rigid)
     for(int a=0; a<8; ++a)
     cnode[e.n[a]] = std::max(cnode[e.n[a]],elem_cp(e));
+
+    // elements held entirely by one holder move with it: no forces inside, no limit of the time step (the contact of
+    // their nodes takes the softer material of the two)
+    if(!hold.empty())
+    {
+        double dtf = 1.0e30;
+        for(element& e : elems)
+        {
+            bool all = !e.rigid && nhold[e.n[0]]>=0;
+            for(int a=1; a<8 && all; ++a)
+            all = nhold[e.n[a]]==nhold[e.n[0]];
+            if(all) e.rigid = act_dirty = true;
+            if(!e.rigid) dtf = std::min(dtf, geom(e).L/elem_cp(e));
+        }
+        if(dtf<1.0e30) dtcrit = dtf;
+    }
 
     // rigid bodies: the impact (duration pi sqrt(M/k)) is resolved with at least
     // 20 time steps when a body can touch a wall, the ground, the bed or another
@@ -393,7 +411,7 @@ void fem_solid::advance(double dt)
     dts_max = std::min(dts_max,cfl*dtcrit_rig);
     if(dts_max>=1.0e29)
     dts_max = dt;           // rigid bodies only, free motion
-    const int nsub = std::max(1,(int)std::ceil(dt/dts_max - 1.0e-9));
+    const int nsub = std::max(hold.empty() ? 1 : 4,(int)std::ceil(dt/dts_max - 1.0e-9));
     const double dts = dt/double(nsub);
     dts_cur = dts;
     nsub_last = nsub;
@@ -422,6 +440,18 @@ void fem_solid::advance(double dt)
         rb.fcstep = 0.0;
         rb.Jc.setZero();
         rb.Hc.setZero();
+    }
+
+    // holders: constant velocities over the step; sums over the substeps of the force and the moment (in the axes of the
+    // holder), and of these times the time
+    const int nho = (int)hold.size();
+    std::vector<Vec3> hF(nho,Vec3::Zero()), hM(nho,Vec3::Zero()), hF1(nho,Vec3::Zero()), hM1(nho,Vec3::Zero()), hF0(nho), hM0(nho);
+    const std::vector<holder> hstart = hold;
+    for(holder& h : hold)
+    {
+        const Eigen::AngleAxisd a(h.Rt*h.R.transpose());
+        h.V = (h.ct-h.c)/dt;
+        h.W = (a.angle()/dt)*a.axis();
     }
 
     std::vector<Vec3> vsum(nnode(),Vec3::Zero());
@@ -478,6 +508,9 @@ void fem_solid::advance(double dt)
             if(alpha_struct>0.0 && body[i]>=0)
             v[i] -= (dts*alpha_struct)*(v[i]-vrig[i]);
 
+            if(nho>0 && nhold[i]>=0)
+            continue;               // moved by its holder below
+
             if(fixed[i])
             for(int d=0; d<3; ++d)
             if(fixed[i] & (1<<d)) v[i](d) = 0.0;
@@ -493,6 +526,54 @@ void fem_solid::advance(double dt)
 
             x[i] += dts*v[i];
             vsum[i] += v[i];
+        }
+
+        if(nho>0)
+        {
+            const double xi = double(s)/double(nsub), s1 = double(s+1)/double(nsub);
+            std::vector<Vec3> Fs(nho,Vec3::Zero()), Ms(nho,Vec3::Zero());
+            for(int k=0; k<nho; ++k)
+            for(int i : hold[k].nodes)
+            {
+                const Vec3 F = fext[i] + fcon[i] - fint[i] + m[i]*grav;
+                Fs[k] += F;
+                Ms[k] += (x[i]-hold[k].c).cross(F);
+            }
+            // the structural damping acts between the solid and its holders
+            if(alpha_struct>0.0)
+            for(int i=0; i<nn; ++i)
+            if(m[i]>0.0 && nhold[i]<0 && body[i]>=0 && bhold[body[i]] && (rnode.empty() || rnode[i]<0))
+            {
+                const int mask = bhold[body[i]];
+                int n = 0;
+                for(int k=0; k<nho; ++k) if(mask & (1<<k)) ++n;
+                const Vec3 F = (alpha_struct*mt[i]/double(n))*(v[i]-vrig[i]);
+                for(int k=0; k<nho; ++k)
+                if(mask & (1<<k))
+                {
+                    Fs[k] += F;
+                    Ms[k] += (x[i]-hold[k].c).cross(F);
+                }
+            }
+            for(int k=0; k<nho; ++k)
+            {
+                holder& h = hold[k];
+                const Vec3 Mh = h.R.transpose()*Ms[k];
+                hF[k] += Fs[k]; hM[k] += Mh;
+                hF1[k] += xi*Fs[k]; hM1[k] += xi*Mh;
+                if(s==0) {hF0[k] = Fs[k]; hM0[k] = Mh;}
+                h.c = s<nsub-1 ? Vec3(hstart[k].c + (s1*dt)*h.V) : h.ct;
+                const double an = s1*dt*h.W.norm();
+                h.R = s==nsub-1 ? h.Rt : an>0.0 ? Mat3(Eigen::AngleAxisd(an,h.W.normalized()).toRotationMatrix()*hstart[k].R) : hstart[k].R;
+                for(int i : h.nodes)
+                {
+                    const Vec3 xn = h.c + h.R*(X[i]-h.c0);
+                    v[i] = (xn-x[i])/dts;
+                    x[i] = xn;
+                    vsum[i] += v[i];
+                    if(!xn.allFinite()) bad = std::min(bad,i);
+                }
+            }
         }
 
         if(dist)
@@ -528,6 +609,22 @@ void fem_solid::advance(double dt)
 
     for(int i=0; i<nnode(); ++i)
     vbar[i] = vsum[i]/double(nsub);
+
+    for(int k=0; k<nho; ++k)
+    {
+        // impulses with the trapezoidal rule (a sum over the starts of the substeps lags by half of one: it would drive an
+        // oscillation). The force at the end is not known before the start of the next step: until then from a straight line
+        // a + b xi through the samples at xi = 0, 1/n, ..., (n-1)/n
+        holder& h = hold[k];
+        const double n = nsub, S1 = 0.5*(n-1.0), S2 = (n-1.0)*(2.0*n-1.0)/(6.0*n), D = n*S2 - S1*S1;
+        const Vec3 bF = (n*hF1[k]-S1*hF[k])/D, bM = (n*hM1[k]-S1*hM[k])/D;
+        const Vec3 F1 = (hF[k]-S1*bF)/n + bF, M1 = (hM[k]-S1*bM)/n + bM;
+        h.J = dts*(hF[k] + 0.5*(F1-hF0[k])) + 0.5*h.dte*(hF0[k]-h.F);
+        h.H = dts*(hM[k] + 0.5*(M1-hM0[k])) + 0.5*h.dte*(hM0[k]-h.M);
+        h.F = F1;
+        h.M = M1;
+        h.dte = dts;
+    }
 
     // distributed: mean velocities and internal forces of the nodes, integration points
     if(dist)
@@ -909,6 +1006,85 @@ void fem_solid::rigid_step(double dts,const std::vector<Vec3>& F)
     }
     if(bad)
     throw std::runtime_error("FEM: non-finite rigid body motion");
+}
+
+// ----------------------------------------------------------------------
+// holders
+// ----------------------------------------------------------------------
+
+int fem_solid::add_holder(const Vec3& lo,const Vec3& hi,const Vec3& centre)
+{
+    if(built) throw std::runtime_error("FEM: add_holder() after build()");
+    if(hold.size()>=30) throw std::runtime_error("FEM: at most 30 holders");
+    holder h;
+    h.lo = lo; h.hi = hi;
+    h.c0 = h.c = h.ct = centre;
+    hold.push_back(h);
+    return (int)hold.size()-1;
+}
+
+void fem_solid::setup_holders()
+{
+    nhold.assign(nnode(),-1);
+    const double tol = 0.01*hmin();
+    for(size_t k=0; k<hold.size(); ++k)
+    {
+        holder& h = hold[k];
+        for(int i=0; i<nnode(); ++i)
+        if(m[i]>0.0 && ((X[i]-h.lo).array()>=-tol).all() && ((h.hi-X[i]).array()>=-tol).all())
+        {
+            if(nhold[i]>=0) throw std::runtime_error("FEM: two holders share a node");
+            nhold[i] = (int)k;
+            fixed[i] = 7;
+            h.nodes.push_back(i);
+            const Vec3 r = X[i]-h.c0;
+            h.m += m[i];
+            h.ms += m[i]*r;
+            h.mrr += m[i]*r*r.transpose();
+        }
+    }
+}
+
+void fem_solid::holder_target(int k,const Vec3& c,const Mat3& R,const Vec3& V,const Vec3& W)
+{
+    holder& h = hold[k];
+    h.ct = c; h.Rt = R; h.Vt = V; h.Wt = W;
+}
+
+bool fem_solid::holders_place(double tol)
+{
+    // every part goes with its holder as a rigid body; between several of them its nodes start with displacements and
+    // velocities weighted by the distance to the holders' nodes, and find their elastic equilibrium from there
+    const int nho = (int)hold.size();
+    std::vector<Vec3> lo(nho,Vec3::Constant(1.0e300)), hi(nho,Vec3::Constant(-1.0e300)), u(nnode(),Vec3::Zero());
+    for(int k=0; k<nho; ++k)
+    for(int i : hold[k].nodes) {lo[k] = lo[k].cwiseMin(X[i]); hi[k] = hi[k].cwiseMax(X[i]);}
+    for(int i=0; i<nnode(); ++i)
+    {
+        const int mask = nhold[i]>=0 ? 1<<nhold[i] : body[i]>=0 ? bhold[body[i]] : 0;
+        if(!mask) continue;
+        double ws = 0.0;
+        Vec3 d = Vec3::Zero();
+        for(int k=0; k<nho; ++k)
+        if(mask & (1<<k))
+        {
+            const holder& h = hold[k];
+            const double w = mask==(1<<k) ? 1.0 : 1.0/(X[i]-X[i].cwiseMax(lo[k]).cwiseMin(hi[k])).norm();
+            const Vec3 r = h.Rt*(X[i]-h.c0);
+            ws += w;
+            d += w*(h.ct+r-X[i]);
+            u[i] += w*(h.Vt + h.Wt.cross(r));
+        }
+        x[i] = X[i] + d/ws;
+        u[i] /= ws;
+    }
+    const bool ok = settle(200000,tol,nullptr,true,true);
+    for(holder& h : hold)
+    {
+        h.c = h.ct; h.R = h.Rt; h.V = h.Vt; h.W = h.Wt;
+    }
+    v = vbar = u;
+    return ok;
 }
 
 bool fem_solid::bodies_near() const

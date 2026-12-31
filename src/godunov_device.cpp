@@ -23,6 +23,7 @@ Architect: Hans Bihs
 
 #include"godunov_device.h"
 #include"host_threads.h"
+#include"cfd_share.h"
 #include"godunov.h"
 #include"cfd_device.h"
 #include"cfd_device_kernels.h"
@@ -320,7 +321,11 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     dev->put(oV,V.V,ncell);
     dev->put(oW,W.V,ncell);
     if(n56 || cons)
+    if(!cfd_share::take(cfd_share::PHI,a->phi.V,dev,ncell,p->count,lPHI))
+    {
     dev->put(oPHI,a->phi.V,ncell);
+    lPHI = oPHI;
+    }
     if(cons && cphi!=nullptr)
     dev->put(oCPH,cphi->V,ncell);
 
@@ -332,7 +337,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     const int *flag = (ipol==1) ? p->flag1 : ((ipol==2) ? p->flag2 : ((ipol==3) ? p->flag3 : p->flag4));
     std::vector<int> &sf = sfl[ipol-1];
 
-    if(long(sf.size())!=ncell || !host_same(sf.data(),flag,size_t(ncell)*sizeof(int)))
+    if(!cfd_flags_same(sf,flag,size_t(ncell),sfgen[ipol-1]))
     {
     sf.assign(flag,flag+ncell);
     unsigned char *fb = dev->bytes() + bF[ipol-1];
@@ -357,7 +362,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     H.vn56=p->N56;
     H.hdt=0.5*p->dt;
 
-    H.aF=int(oFf); H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aPHI=int(oPHI);
+    H.aF=int(oFf); H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aPHI=int(lPHI);
     H.aSX=int(oS);           H.aSY=int(oS+ncell);   H.aSZ=int(oS+2*ncell);
     H.aUC=int(oS+3*ncell);   H.aVC=int(oS+4*ncell); H.aWC=int(oS+5*ncell);
     H.aTX=int(oS+6*ncell);   H.aTY=int(oS+7*ncell); H.aTZ=int(oS+8*ncell);
@@ -372,9 +377,9 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     H.hls=hls ? 1 : 0;
     H.aRF=int(oR);           H.aRX=int(oR+ncell);    H.aRY=int(oR+2*ncell);  H.aRZ=int(oR+3*ncell);
     H.aRTX=int(oR+4*ncell);  H.aRTY=int(oR+5*ncell); H.aRTZ=int(oR+6*ncell);
-    H.aPHN=int(oPHI);
+    H.aPHN=int(lPHI);
     H.aCPH=int(oCPH);
-    H.aPH0=(cphi!=nullptr) ? int(oCPH) : int(oPHI);
+    H.aPH0=(cphi!=nullptr) ? int(oCPH) : int(lPHI);
     H.aNX=int(oN[0]); H.aNY=int(oN[1]); H.aNZ=int(oN[2]);
     H.aPX=int(oP[0]); H.aPY=int(oP[1]); H.aPZ=int(oP[2]);
     H.psirho=p->psi_rho;

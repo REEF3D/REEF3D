@@ -158,7 +158,12 @@ hydro_load::hydro_load(const model &m, std::shared_ptr<const hydro_db> db, const
                 for(int k=0; k<nc; ++k)
                     for(int l=0; l<nc; ++l)
                         M(k, l) = T[k][l](i);
+                int nb = 0;                                    // the last diagonal that is not zero
+                for(int l=0; l<nc; ++l)
+                    for(int k=nc-1; k>l+nb; --k)
+                        if(M(k, l) != 0.0) {nb = k - l; break;}
                 Qm_.push_back(M);
+                Qb_.push_back(nb);
             }
         }
     }
@@ -487,7 +492,19 @@ VecX hydro_load::drift_force(double t) const
             u(k) = comp[k].a*std::exp(std::complex<double>(0.0, we_[k]*t + comp[k].phase));
         const Eigen::VectorXcd uc = u.conjugate();
         for(size_t q=0; q<qdof_.size(); ++q)
-            F(qdof_[q]) = (u.transpose()*(Qm_[q]*uc))(0).real();
+        {
+            // T is Hermitian: the diagonal and twice the pairs below it, as far as they are not zero (qtf_band)
+            const Eigen::MatrixXcd &M = Qm_[q];
+            const int nb = Qb_[q];
+            double f = 0.0;
+            for(int l=0; l<nc; ++l)
+            {
+                f += std::norm(u(l))*M(l, l).real();
+                const int m = std::min(nb, nc - 1 - l);
+                if(m > 0) f += 2.0*(uc(l)*(u.segment(l + 1, m).cwiseProduct(M.col(l).segment(l + 1, m))).sum()).real();
+            }
+            F(qdof_[q]) = f;
+        }
     }
     else if(set_.drift == 1)
         for(size_t c=0; c<comp.size(); ++c)

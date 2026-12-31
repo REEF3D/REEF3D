@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"coral/structure/coral_shell.h"
 #include"coral/hydro/coral_sheet_fluid.h"
 #include"coral/structure/coral_superelement.h"
+#include"coral/solid/coral_breaking_solid.h"
 #include"coral/solid/coral_solid_part.h"
 #include"coral/mooring/coral_mooring.h"
 #include"coral/aqua/coral_net.h"
@@ -199,6 +200,21 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
                 polys.push_back(p);
             }
         }
+    // those that break, with the damage of the elements at the surface
+    std::vector<double> dmg;
+    for(const auto &l : m.load_list)
+        if(const auto *bs = dynamic_cast<const breaking_solid*>(l.get()))
+        {
+            std::vector<Vec3> x, u;
+            std::vector<std::array<int,4>> fc;
+            dmg.resize(svm.size(), 0.0);
+            bs->surface(x, u, fc, svm, dmg);
+            const int i0 = (int)pts.size();
+            pts.insert(pts.end(), x.begin(), x.end());
+            disp.insert(disp.end(), u.begin(), u.end());
+            for(const auto &q : fc) polys.push_back({i0 + q[0], i0 + q[1], i0 + q[2], i0 + q[3]});
+        }
+    dmg.resize(dmg.empty() ? 0 : svm.size(), 0.0);
     std::ofstream out(file);
     if(!out)
         return false;
@@ -247,6 +263,13 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
             out<<"</DataArray>\n";
         };
         scalar("von_Mises", vm, true);
+        if(!dmg.empty())
+        {
+            out<<"<DataArray type=\"Float64\" Name=\"damage\" format=\"ascii\">\n";
+            for(size_t i=0; i<n0 + nrock; ++i) out<<"0\n";
+            for(double a : dmg) out<<a<<"\n";
+            out<<"</DataArray>\n";
+        }
         if(nshell > 0) scalar("pressure", pr, false);
         if(nshell > 0) vector("membrane_force_xx_yy_xy", &shell_resultants::N);
         if(nshell > 0) vector("moment_xx_yy_xy", &shell_resultants::M);

@@ -2441,7 +2441,7 @@ void cfd_amr::pr_predict(int s)
                     {
                         // the fine cell in the water: the pocket of a cell in the air of the coarse value
                         for(int m=0; m<F.ns; ++m)
-                        if(gfd(F.sg[m])->phi.V[F.sq[m]]<0.0)
+                        if(gfd(F.sg[m])->phi.V[F.sq[m]]<pic_gfm_wet_level(glex(F.sg[m])))
                         {
                             I = F.gf*pic_gfm_air(glex(F.sg[m]),F.sc[m][0],F.sc[m][1],F.sc[m][2]);
                             break;

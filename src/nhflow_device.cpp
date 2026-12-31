@@ -231,12 +231,12 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
     no(p->Z50>0,"people in the flood (Z 50)");
     no((p->G1>0 || p->geo_mb>0) && !mb,"mesh refinement and blocks (G 1, G 50 1)");
-    // the curvilinear grid (G 50): the explicit hydrostatic step on one block
-    no(p->geo_curv==1 && p->A520!=0,"the non-hydrostatic pressure on the curvilinear grid (A 520 2; A 520 0 is)");
+    // the curvilinear grid (G 50): the explicit hydrostatic step on one block, the semi-implicit step (nhflow_device_si.cpp)
+    no(p->geo_curv==1 && p->A520!=0 && p->A534!=1,"the non-hydrostatic pressure on the curvilinear grid in the explicit step (A 520 2; A 520 0 is)");
     no(p->geo_curv==1 && p->A560>0,"the turbulence models on the curvilinear grid");
     // (the semi-implicit step has the diffusion on the curvilinear grid: the compact Laplacian, nhflow_device_si.cpp)
     no(p->geo_curv==1 && p->A512!=0 && p->A534!=1,"the momentum diffusion on the curvilinear grid (A 512) in the explicit step");
-    no(p->geo_curv==1 && (p->B98==2 || p->B99==1 || p->B99==2),"relaxation zones on the curvilinear grid (B 98 2, B 99 1, 2)");
+    no(p->geo_curv==1 && p->A534!=1 && (p->B98==2 || p->B99==1 || p->B99==2),"relaxation zones on the curvilinear grid in the explicit step (B 98 2, B 99 1, 2)");
     no(p->geo_curv==1 && p->j_dir!=1,"the curvilinear grid with one cell in y");
     no(p->S10>0,"sediment (S 10)");
     no(p->L10>0,"Lagrangian particles (L 10)");
@@ -641,8 +641,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a=NA_SE0; a<=NA_SETB; ++a)
     len[a] = sion ? NS : 0;
     len[NA_SGE] = sion ? NHF_SG*NS : 0;
-    // the second-order time levels of one Cartesian grid (nhflow_momentum_SI: tl2)
-    stl = sion && ar==nullptr && p->geo_curv==0 && p->geo_mb==0 && p->G1==0 && !nhflow_momentum_SI::blockform();
+    // the second-order time levels of one grid, Cartesian or curvilinear (nhflow_momentum_SI: tl2)
+    stl = sion && ar==nullptr && p->geo_mb==0 && p->G1==0 && !nhflow_momentum_SI::blockform();
     for(int a : {NA_TLAU,NA_TLAV,NA_TLAW,NA_TLFX,NA_TLFY})
     len[a] = stl ? N : 0;
     len[NA_TLOM] = stl ? NF : 0;
@@ -650,7 +650,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[a] = stl ? NS : 0;
     len[NA_TLWD] = stl ? 4*NS : 0;
     // the relaxation zones of the step
-    szon = (stl && nz>0) ? (p->A505==1 ? 2 : 1) : 0;
+    // (A 505 1 on a Cartesian grid only)
+    szon = (stl && nz>0) ? (p->A505==1 && p->geo_curv!=1 ? 2 : 1) : 0;
     szf = -1.0;
     szg = zw.rg;
     szb = zw.rb;
@@ -664,6 +665,8 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[a] = cnh ? NS : 0;
     for(int a : {NA_CWS,NA_CPH,NA_CPO,NA_CPG,NA_CNX,NA_CNY})
     len[a] = cnh ? N : 0;
+    for(int a : {NA_CCX,NA_CCY})                       // the explicit part of a grid that is not orthogonal
+    len[a] = (cnh && p->geo_curv==1) ? N : 0;
     len[NA_CZN] = cnh ? p->knoz+1 : 0;
     len[NA_CMG] = cnh ? nh_levels(p) : 0;
     len[NA_SRED] = sion ? 8L*p->knox*NHF_RED : 0;
