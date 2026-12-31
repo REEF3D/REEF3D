@@ -497,6 +497,15 @@ void fnpf_6DOF::body_velocities(fnpf_6DOF_grid &G, ghostcell *pgc)
     const int sI = p->jmax*p->kmaxF;
     const int sJ = p->kmaxF;
     
+    // a restart: the body nodes come from the checkpoint, the columns are still those of the starting position
+    if(!G.hullknown)
+    {
+    if(G.l0)
+    pgc->gcparax7(p,c->FBF,7);
+    
+    hull_columns(G);
+    }
+    
     hull_velocities(G);
     
     if(G.l0)
@@ -622,6 +631,80 @@ void fnpf_6DOF::body_velocities(fnpf_6DOF_grid &G, ghostcell *pgc)
         
         if(filled==0)
         break;
+    }
+}
+
+// The columns near the hull (hull_velocities) and the node boxes of the bodies, from the body nodes
+void fnpf_6DOF::hull_columns(fnpf_6DOF_grid &G)
+{
+    lexer *p = G.p;
+    fdm_fnpf *c = G.c;
+    
+    G.hullknown = true;
+    G.hullcol.clear();
+    {
+        const int nx = p->knox+4, ny = (p->j_dir==1) ? p->knoy+4 : 1, oy = (p->j_dir==1) ? 2 : 0;
+        const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
+        vector<char> &hc = G.hullmark;
+        hc.assign(size_t(nx)*ny,0);
+        
+        vector<int> &bb = G.bodybox;
+        bool known = true;
+        bb.resize(4*size_t(nbody));
+        for(int nb=0; nb<nbody; ++nb)
+        {
+        bb[4*nb] = bb[4*nb+2] = 1<<30;
+        bb[4*nb+1] = bb[4*nb+3] = -1;
+        }
+        
+        for(int a=0; a<nx; ++a)
+        for(int b=0; b<ny; ++b)
+        {
+            const double *const F = c->FBF + (a-2-p->imin)*sI + (b-oy-p->jmin)*sJ - p->kmin;
+            for(int kk=0; kk<=p->knoz; ++kk)
+            if(F[kk]!=0.0)
+            {
+                hc[size_t(a)*ny+b] = 1;
+                
+                if(a<2 || a>=p->knox+2 || b<oy || b>=p->knoy+oy)
+                break;
+                
+                // the bodies in the column (interior columns): their node boxes
+                for(int m=kk; m<=p->knoz; ++m)
+                if(F[m]!=0.0)
+                {
+                    const int nb = int(fabs(F[m])+0.5)-1;
+                    
+                    if(nb<0 || nb>=nbody)
+                    {
+                    known = false;
+                    continue;
+                    }
+                    
+                    int *const x = &bb[4*size_t(nb)];
+                    x[0] = MIN(x[0],a-2); x[1] = MAX(x[1],a-2);
+                    x[2] = MIN(x[2],b-oy); x[3] = MAX(x[3],b-oy);
+                }
+                break;
+            }
+        }
+        
+        if(!known)
+        bb.clear();
+        
+        SLICELOOP4
+        {
+            bool near = false;
+            for(int a=MAX(i-2,-2); a<=MIN(i+2,p->knox+1) && !near; ++a)
+            for(int b=MAX(j-oy,-oy); b<=MIN(j+oy,p->knoy-1+oy) && !near; ++b)
+            near = hc[size_t(a+2)*ny+b+oy]!=0;
+            
+            if(near)
+            {
+            G.hullcol.push_back(i);
+            G.hullcol.push_back(j);
+            }
+        }
     }
 }
 
@@ -1593,72 +1676,7 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     pgc->gcparax7(p,c->FBF,7);
     pgc->gcsl_start4(p,foot,50);
     
-    // the columns near the hull (hull_velocities)
-    G.hullcol.clear();
-    {
-        const int nx = p->knox+4, ny = (p->j_dir==1) ? p->knoy+4 : 1, oy = (p->j_dir==1) ? 2 : 0;
-        const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
-        vector<char> &hc = G.hullmark;
-        hc.assign(size_t(nx)*ny,0);
-        
-        vector<int> &bb = G.bodybox;
-        bool known = true;
-        bb.resize(4*size_t(nbody));
-        for(int nb=0; nb<nbody; ++nb)
-        {
-        bb[4*nb] = bb[4*nb+2] = 1<<30;
-        bb[4*nb+1] = bb[4*nb+3] = -1;
-        }
-        
-        for(int a=0; a<nx; ++a)
-        for(int b=0; b<ny; ++b)
-        {
-            const double *const F = c->FBF + (a-2-p->imin)*sI + (b-oy-p->jmin)*sJ - p->kmin;
-            for(int kk=0; kk<=p->knoz; ++kk)
-            if(F[kk]!=0.0)
-            {
-                hc[size_t(a)*ny+b] = 1;
-                
-                if(a<2 || a>=p->knox+2 || b<oy || b>=p->knoy+oy)
-                break;
-                
-                // the bodies in the column (interior columns): their node boxes
-                for(int m=kk; m<=p->knoz; ++m)
-                if(F[m]!=0.0)
-                {
-                    const int nb = int(fabs(F[m])+0.5)-1;
-                    
-                    if(nb<0 || nb>=nbody)
-                    {
-                    known = false;
-                    continue;
-                    }
-                    
-                    int *const x = &bb[4*size_t(nb)];
-                    x[0] = MIN(x[0],a-2); x[1] = MAX(x[1],a-2);
-                    x[2] = MIN(x[2],b-oy); x[3] = MAX(x[3],b-oy);
-                }
-                break;
-            }
-        }
-        
-        if(!known)
-        bb.clear();
-        
-        SLICELOOP4
-        {
-            bool near = false;
-            for(int a=MAX(i-2,-2); a<=MIN(i+2,p->knox+1) && !near; ++a)
-            for(int b=MAX(j-oy,-oy); b<=MIN(j+oy,p->knoy-1+oy) && !near; ++b)
-            near = hc[size_t(a+2)*ny+b+oy]!=0;
-            
-            if(near)
-            {
-            G.hullcol.push_back(i);
-            G.hullcol.push_back(j);
-            }
-        }
-    }
+    hull_columns(G);
     
     int count=0;
     SLICELOOP4

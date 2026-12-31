@@ -83,6 +83,7 @@ struct fnpf_6DOF_grid
     double *zero = nullptr;
     vector<int> hullcol;            // the columns (i, j) within 2 of one with a body node or a closed face
     vector<char> hullmark;
+    bool hullknown = false;         // hullcol of the current body nodes (hull_columns)
     vector<int> bodybox;            // the columns i0, i1, j0, j1 with a node of body nb [4*nb+..] (geometry)
     const int* box(int nb) const {return bodybox.empty() ? nullptr : &bodybox[4*size_t(nb)];}
     int *mark = nullptr;
@@ -180,6 +181,7 @@ private:
     void close_pockets(fnpf_6DOF_grid&, double *FBF);
     void body_velocities(fnpf_6DOF_grid&, ghostcell*);
     void hull_velocities(fnpf_6DOF_grid&);
+    void hull_columns(fnpf_6DOF_grid&);
     // the water around the bodies whose momentum gives the part rho/2 |u|^2 of the loads
     void momentum_zones(lexer*, ghostcell*);
     void ini(lexer*, fdm_fnpf*, ghostcell*);
