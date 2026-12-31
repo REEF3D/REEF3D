@@ -47,6 +47,9 @@ public:
 	// m: the cells the mask marks (F 48), L 0 in the others; nullptr: all.  The values are bitwise
 	// those of start or start_mask followed by the update.
 	void stage(lexer*, fdm*, ghostcell*, field &f0, field &fs, field &fo, field &dt, int s, const unsigned char *m);
+	// F 99: the zero level of f (the field before the reinitialisation, with its ghost cells) is held in
+	// lval: the forcing HCR-2 (Hartmann et al. 2010); nullptr: not
+	void hold(const double *f) {held=f;}
 	
 private:
 	void disc(lexer*, fdm*, ghostcell*, field&, field&);
@@ -60,6 +63,7 @@ private:
 	double deltax;
     
     const bool fixed_interface;
+    const double *held=nullptr;
     const double tie;
 };
 

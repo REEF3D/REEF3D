@@ -171,5 +171,30 @@ double reinidisc_f::lval(lexer *p, fdm *a, field &f)
     if(sign!=sign)
     sign=1.0;
 
-    return -(sign*dnorm - sign);
+    double L = -(sign*dnorm - sign);
+
+    // F 99: a cell next to the surface is drawn to the value that has, to the neighbours across the
+    // surface, the ratio of the start of the reinitialisation: the crossings between them stay where they are
+    // (HCR-2, Hartmann, Meinke & Schroeder 2010, eq. 11; their factor 0.5)
+    if(held!=nullptr)
+    {
+        const double *const H = held + (IJK);
+        const long st[6] = {-sI,sI,-1,1,-sJ,sJ};
+        const int ns = (p->j_dir==1) ? 6 : 4;
+        double target = 0.0;
+        int m = 0;
+
+        if(lsv*H[0]>0.0)
+        for(int q=0; q<ns; ++q)
+        if(H[0]*H[st[q]]<0.0 && F[st[q]]*H[st[q]]>0.0)
+        {
+            target += F[st[q]]*H[0]/H[st[q]];
+            ++m;
+        }
+
+        if(m>0)
+        L += 0.5*(target/double(m) - lsv)/(p->j_dir==0 ? MIN(p->DXP[IP],p->DZP[KP]) : MIN3(p->DXP[IP],p->DYP[JP],p->DZP[KP]));
+    }
+
+    return L;
 }

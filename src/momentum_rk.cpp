@@ -733,6 +733,7 @@ void momentum_rk::amr_ls_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool pi
 void momentum_rk::amr_ls_reini(lexer *p, fdm *a, ghostcell *pgc, int s, int iters)
 {
     p->reini_iter = iters;
+    preini->resume();
     preini->start(a,p,amr_phi_out(s),pgc,pflow);
 }
 
