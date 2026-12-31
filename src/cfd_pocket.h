@@ -65,18 +65,28 @@ class field;
 // between them, a shorter length and a larger true gain: the coupling is not implicit then
 // (validation 89, the bays of a deck).
 //
-// With the surface of the particles (F 81 1) the pressure of the pocket is
+// With the surface of the particles (F 81 1) the length of the water is not estimated: pocket_mobility solves the
+// potential in the water, 1 in the pockets and 0 in the atmosphere, for the flux S that a pressure of the pocket
+// drives (dQ = dt/rho S dp).  Under a plunging breaker the estimate A^2/V was 3 to 11 times that, and the pocket
+// rang with a growing amplitude (a wave of 5 cm: up to 50 kPa).  The pressure p and the volume V at a part th
+// of the coming step are solved together,
 //
-//   p = p_old + (p(V + th dt (2 Q - Q_old)) - p_old) / (1 + th G),   th = G / (1/2 + G),
+//   V = V_now + th (dt Q + c (p - p_old/2)),   p = p_ref ((m/V)^gamma - 1),
+//   c = 1.5 dt^2 S/rho,   G = gamma (p_old + p_ref) c/V_now,   th = G/(1/2 + G),
 //
-// Q the flux of the water and G = gamma (p + p_ref) dt^2 A^2 / (rho V^2), about (omega dt)^2 of the pocket
-// as a spring for the water around it (moved over a length V / A): the pressure of the volume at a part
-// th of the coming step. Explicit for a pocket that is resolved in time (th -> 0: it oscillates without
-// damping and without growth), implicit and damped for a small one at a large step. With the factor above
-// the pressure is behind the volume, and a spring that lags gives energy to the water, 1 to 5 % per step for
-// omega dt from 0.4 to 0.6: the bubbles after a wave has broken rang up to 60 kPa. (With the level set
-// the lag filters the noise of the flux: a U-tube with N 40 5 oscillated by 1000 Pa without it, 170 Pa with
-// it.)
+// Q the flux of the water.  G is about (omega dt)^2 of the pocket as a spring for the water around it: explicit for
+// a pocket that is resolved in time (th -> 0: it oscillates nearly without damping, 1 % per step for G = 0.15),
+// implicit and damped for a small one at a large step.  Q as it is, not extrapolated, the factor 1.5 and the half
+// of the old pressure: the step is then stable for a response of the water of up to 3 times S (linear analysis);
+// with 2 Q - Q_old and p - p_old it was for 1/2 to 1.1 times S only, beyond it grew by up to 15 % per step.  (With the level set the lag of the factor above filters the noise of the
+// flux: a U-tube with N 40 5 oscillated by 1000 Pa without it, 170 Pa with it.)
+//
+// PIC, a change of the volume by more than a tenth within one step: the film around the pocket has broken, or a
+// piece has left or come.  The rest beyond the tenth passes with air at the pressure of the pocket (its mass
+// changes with it); taken as compression it gave up to 50 kPa for a few steps.
+//
+// The limit of 25 cells holds for PIC as well: with 9 the pieces of a breaking pocket gave 15 kPa, with 4 80 kPa,
+// and the run-up of the waves behind it was the same (PICFSF/validation/49).
 //
 // The volume of a component for the labelling: the cells in the air with the fraction 1/2 - phi/h
 // (at most 1), and the cells in the water next to them with the same fraction, h the mean spacing.
@@ -93,7 +103,7 @@ class field;
 // The log: REEF3D_Log/REEF3D_CFD_Pockets.dat, the number of pockets and the volume of the level set,
 // the volume and the pressure of the five largest per step.
 // With the environment variable REEF3D_POCKET_DIAG set, rank 0 prints every pocket each step (its
-// cells, volumes, flux, area, mass, pressures, gain and overlaps).
+// cells, volumes, flux, area, mobility S, mass, pressures, gain and overlaps).
 
 // a grid of the labelling: its cells in the list (i,j,k; the leaf cells, fluid)
 struct cfd_pocket_grid
