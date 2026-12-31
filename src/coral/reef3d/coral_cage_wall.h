@@ -115,6 +115,7 @@ public:
     
     // checkpoints: the history of the iterations and the counters, the same on all ranks; the fields on the grid
     void ckpt_state(vector<double>&) const;
+    void flush_outputs() {for(auto &o : out_) if(o) o->flush();}     // before a checkpoint, which takes the sizes of the files
     bool ckpt_restore(const vector<double>&);
     void ckpt_fields(lexer*, const std::function<void(const char*,char,double*)>&, bool restore) override;
 

@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include<iostream>
 #include<fstream>
 #include<sys/stat.h>
@@ -37,7 +38,7 @@ fnpf_breaking_log::fnpf_breaking_log(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 	// result file
     filename(p,c,pgc);
 	
-	result.open(name);
+	reefckpt_open(result,name,p->I45);   // I 45: continued
 }
 
 fnpf_breaking_log::~fnpf_breaking_log()

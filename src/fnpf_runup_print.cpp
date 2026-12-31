@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 #include<cmath>
@@ -39,8 +40,8 @@ void fnpf_runup::print_ini(lexer* p, fdm_fnpf *c, ghostcell *pgc)
         // open fnpf_runup file
         sprintf(name,"./REEF3D_FNPF_Runup/REEF3D_Runup-%i.dat",ID+1);
         
-        fout.open(name);
-
+        if(reefckpt_open(fout,name,p->I45))   // I 45: continued
+        {
         fout<<"x \t y"<<endl;
         fout<<p->Xout(p->P140_x[ID],p->P140_y[ID])<<" \t "<<p->Yout(p->P140_x[ID],p->P140_y[ID])<<" \t "<<endl;
         fout<<endl<<endl;
@@ -48,6 +49,7 @@ void fnpf_runup::print_ini(lexer* p, fdm_fnpf *c, ghostcell *pgc)
         fout<<"it \t time \t R1 \t R2 \t R3 \t R4 \t R5 \t R6";
 
         fout<<endl;
+        }
 	}
 }
 

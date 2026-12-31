@@ -31,6 +31,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"increment.h"
 #include"reef3d_mpmd.h"
+#include"reefckpt.h"
 #include<mpi.h>
 #include<map>
 #include<set>
@@ -763,7 +764,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
     {
         if(!plog.is_open())
         {
-            plog.open("./REEF3D_Log/REEF3D_CFD_Pockets.dat");
+            if(reefckpt_open(plog,"./REEF3D_Log/REEF3D_CFD_Pockets.dat",p0->I45))   // I 45: continued
             plog<<"# F 41 2: the closed air pockets. time, number, then for the five largest: volume of the level set [m3], volume [m3], pressure [Pa]"<<std::endl;
         }
         std::vector<pocket> v;

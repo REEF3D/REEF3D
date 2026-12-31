@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"increment.h"
 #include<iostream>
 #include<fstream>
+#include<vector>
 
 class lexer;
 class fdm_nhf;
@@ -42,6 +43,9 @@ public:
 	virtual ~nhflow_print_runup_max_gage_x();
 
 	void start(lexer*, fdm_nhf*, ghostcell*,ioflow*,slice &f);
+    // checkpoints (P 48, I 45): the largest run-up so far (rank 0)
+    void ckpt_state(std::vector<double>&) const;
+    void ckpt_restore(const std::vector<double>&, size_t&);
 
 
 private:
@@ -53,6 +57,7 @@ private:
     double *zloc,**zloc_all;
     int *jloc;
     int n,q;
+    int num;
     ofstream wsfout;
     char name[250];
 

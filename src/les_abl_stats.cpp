@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"output_folder.h"
 #include"definitions.h"
+#include"reefckpt.h"
 #include<cmath>
 #include<cstdio>
 #include<iostream>
@@ -69,7 +70,7 @@ les_abl_stats::les_abl_stats(lexer *p, fdm *a, ghostcell *pgc) : nz(p->gknoz), n
     char name[200];
     sprintf(name,"./REEF3D_CFD_ABL/REEF3D-CFD-ABL-Timeseries.dat");
     output_folder_of(name);
-    tout.open(name);
+    if(reefckpt_open(tout,name,p->I45))   // I 45: continued
     tout<<"t \t ustar_wall \t tauw_x \t tauw_y \t U_bulk \t TKE_res_bulk"<<endl;
     }
 }

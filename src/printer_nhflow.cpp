@@ -1074,6 +1074,8 @@ void printer_nhflow::ckpt_state(std::vector<double> &v)
     v.push_back(printfsftime_wT[qn]);
     if(pscour!=nullptr)
     pscour->ckpt_state(v);   // the scour gauges P 83, P 84
+    if(prunupmaxx!=nullptr)
+    prunupmaxx->ckpt_state(v);   // the largest run-up P 134
 }
 
 void printer_nhflow::ckpt_restore(const std::vector<double> &v)
@@ -1098,6 +1100,8 @@ void printer_nhflow::ckpt_restore(const std::vector<double> &v)
     }
     if(pscour!=nullptr)
     pscour->ckpt_restore(v,q);
+    if(prunupmaxx!=nullptr)
+    prunupmaxx->ckpt_restore(v,q);
 }
 
 void printer_nhflow::flush_outputs()

@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -32,9 +33,7 @@ void fnpf_print_kinematics::print_ini(lexer* p, fdm_fnpf *c, ghostcell *pgc)
     // open force_ale file
     sprintf(name,"./REEF3D_FNPF_Kinematics/REEF3D_FNPF-Kinematics-%i.dat",ID+1);
         
-    fout.open(name);
-    
-    
+    if(reefckpt_open(fout,name,p->I45))   // I 45: continued
     fout<<p->Xout(p->P88_x[ID],p->P88_y[ID])<<" "<<p->Yout(p->P88_x[ID],p->P88_y[ID])<<" "<<p->knoz+1<<endl;
 }
 
@@ -62,4 +61,6 @@ void fnpf_print_kinematics::print_kinematics(lexer* p, fdm_fnpf *c, ghostcell *p
     ddn=ay[k];
 	fout.write((char*)&ddn, sizeof (double));
     }
+    
+    fout.flush();     // (a checkpoint takes the size of the file)
 }
