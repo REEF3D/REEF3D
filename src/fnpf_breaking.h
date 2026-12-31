@@ -90,6 +90,8 @@ public:
     void breaking_restore(lexer*,fdm_fnpf*,ghostcell*) override;
     // checkpoints (P 48, I 45): the slices (level 0 and every patch), the crest tracking of level 0 as a list per rank
     void ckpt_fields(lexer*,const std::function<void(const char*, char, double*)>&);
+    // the wetting and drying (fnpf_fsfbc_wd)
+    virtual void wd_ckpt_fields(lexer*,const std::function<void(const char*, char, double*)>&,const std::function<void(const char*, char, int*)>&) {}
     void ckpt_state(std::vector<double>&) const;
     void ckpt_restore(lexer*,const std::vector<std::vector<double>>&,bool same);
 

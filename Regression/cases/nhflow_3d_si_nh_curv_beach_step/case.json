@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_nh_curv_waves_relax_map30",
+ "steps": 150,
+ "ctrl_set": {
+  "A 536": "0.06",
+  "A 510": "12",
+  "B 92": "2"
+ },
+ "description": "nhflow_3d_si_nh_curv_waves_relax_map30 with the two-stage predictor (A 510 12), linear waves of the harmonic form (B 92 2) and the time step 0.06 s instead of 0.02 s: the explicit step of the beach weights (B 99 1) from the curvilinear cells (sflow_curv::inv2).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "iowave"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::beach_dt on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

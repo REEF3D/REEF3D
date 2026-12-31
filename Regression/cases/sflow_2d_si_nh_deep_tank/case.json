@@ -1,0 +1,18 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 1400,
+ "description": "Closed tank with a small step of the level in cells ten times deeper than wide, A 220 3, at the Courant number 0.35 of the long wave: the pressure terms without the explicit fourth-order part, which let the waves of 2 to 7 cells grow.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "closed"
+ ],
+ "covers": [
+  "SFLOW semi-implicit, non-hydrostatic: step limits of the fourth-order operators"
+ ],
+ "architect": "Hans Bihs"
+}

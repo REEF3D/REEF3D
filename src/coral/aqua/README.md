@@ -36,7 +36,7 @@ on these elements through adapters in `reef3d/`.
 * `coral_net_cloth.cpp`: membrane triangles with tension field theory (no compression, wrinkles), for closed cages and
   lice skirts
 * `coral_net_bag.cpp`: the water in a closed cage: its level follows from the volume, the head loads the fabric, its
-  inertia and its first sloshing mode go to the nodes; pump, leakage, flow over the rim
+  inertia and its first sloshing mode go to the nodes; pump, leakage, flow over the rim; pumped dry, a thousandth of the water stays
 * `coral_net_wall.cpp`: fabric that is a wall of the resolved water in NHFLOW (`wall`): its load comes from the fluid solver
   node by node, the drag model and the model of the inner water drop out (`reef3d/coral_cage_wall`)
 * `coral_biofouling.h/.cpp`: solidity, twine diameter and mass that grow over a deployment (table or logistic curve, less

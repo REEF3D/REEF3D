@@ -1,0 +1,36 @@
+{
+ "base": "fnpf_3d_runup_dyn_outputs",
+ "np": 1,
+ "same_as": "fnpf_3d_runup_dyn_outputs",
+ "same_as_rtol": 0.0001,
+ "chain": [
+  {
+   "case": "fnpf_3d_runup_dyn_outputs",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_FNPF_WSF",
+    "REEF3D_FNPF_ProbePoint",
+    "REEF3D_FNPF_Force_ALE",
+    "REEF3D_FNPF_Runup",
+    "REEF3D_FNPF_Kinematics"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "120"
+ },
+ "description": "the restart of fnpf_3d_runup_dyn_outputs from step 120 (I 45 120) with waves breaking on the shore: the age of the wet cells, the mask of the front and the water connected to the main body (A 343 2) from the checkpoint; the files of the probes and gauges go on. The text outputs within 1e-4 of their largest value.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "wetdry",
+  "probes",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "fnpf_fsfbc_wd::wd_ckpt_fields"
+ ],
+ "architect": "Hans Bihs"
+}

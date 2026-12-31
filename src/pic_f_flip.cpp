@@ -152,10 +152,13 @@ void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
     }
 
     // APIC (F 77 1): the velocity of the particle plus its gradient times the distance to the face
-    // weighted with the volume of the particle
-    auto scatter = [&](double x, double y, double z, double vol, const double *vel, const double *grad)
+    // weighted with the volume of the particle; to the faces lo ... hi-1 along x
+    auto scatter = [&](int lo, int hi, double x, double y, double z, double vol, const double *vel, const double *grad) __attribute__((noinline))
     {
         const places q = locate(p,x,y,z);
+
+        if(std::max(q.in,q.ic)+1<lo || std::min(q.in,q.ic)>=hi)
+        return;
 
         for(int c=0; c<3; ++c)
         {
@@ -174,6 +177,7 @@ void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
         double *SW = gsw[c].data(), *SV = gsv[c].data(), *LO = glo[c].data(), *HI = ghi[c].data();
 
             for(int ia=0; ia<2; ++ia)
+            if(i0+ia>=lo && i0+ia<hi)
             for(int ib=0; ib<ny; ++ib)
             for(int ic=0; ic<2; ++ic)
             {
@@ -196,11 +200,17 @@ void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
         }
     };
 
-    for(const auto &q : P)
-    scatter(q.x,q.y,q.z,q.vol,&q.u,q.b);
+    slabs(p,-fmarg,p->knox+fmarg,2,0.0,[&](int lo, int hi, auto part)
+    {
+        part([&](const pic_data *q, const pic_data *e)
+        {
+            for(; q<e; ++q)
+            scatter(lo,hi,q->x,q->y,q->z,q->vol,&q->u,q->b);
+        });
+    });
 
     for(size_t m=0; m+NH+12<=H.size(); m+=NH+12)
-    scatter(H[m],H[m+1],H[m+2],H[m+3],&H[m+NH],&H[m+NH+3]);
+    scatter(-fmarg,p->knox+fmarg,H[m],H[m+1],H[m+2],H[m+3],&H[m+NH],&H[m+NH+3]);
 }
 
 // component c of the velocity of the faces from the particles (conv: the velocity before)
@@ -233,7 +243,9 @@ void pic_f::p2g(lexer *p, fdm *a, int c, const std::vector<double> &H)
     copy(p,sw.data(),fmass[c]);
 
     // (a patch of the mesh refinement: with the faces at its low edge, which lie in the margin)
-    for(int i=(patch ? -di : 0); i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=(patch && i0==0 ? -di : i0); i<i1; ++i)
     for(int j=(patch ? -dj : 0); j<p->knoy; ++j)
     for(int k=(patch ? -dk : 0); k<p->knoz; ++k)
     {
@@ -281,6 +293,7 @@ void pic_f::p2g(lexer *p, fdm *a, int c, const std::vector<double> &H)
         clip[c][g] = sv[g] - sw[g]*f(i,j,k);
         }
     }
+    });
 }
 
 // the difference of the velocity of the particles to the extended one in the first layer around the water
@@ -291,7 +304,9 @@ void pic_f::excess_begin(lexer *p, fdm *a, int c)
 
     clear(p,excess[c],0.0);
 
-    for(int i=0; i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     {
@@ -303,6 +318,7 @@ void pic_f::excess_begin(lexer *p, fdm *a, int c)
         excess[c][g] = f.V[g] - e.V[g];
         e.V[g] = f.V[g];
     }
+    });
 }
 
 // the convection of the particles in the stages of the SSP step (pic.h)
@@ -374,7 +390,9 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
         std::vector<double> dc;
         column_share(col,dc,p->gknox,p->gknoy,c,0.2*std::fabs(p->W22)*p->dt,per[0],per[1]);
 
-        for(int i=0; i<p->knox; ++i)
+        planes(p,[&](int i0, int i1)
+        {
+        for(int i=i0; i<i1; ++i)
         for(int j=0; j<p->knoy; ++j)
         {
             const double d = dc[size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j)];
@@ -384,6 +402,7 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
             if(flag[cell_index(p,i,j,k)]>0)
             e.V[cell_index(p,i,j,k)] += d*column_weight(p,a,i,j,k,di,dj);
         }
+        });
 
         if(c==0)
         pgc->start1(p,e,10);
@@ -513,7 +532,9 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
     const int *flag = c==0 ? p->flag1 : p->flag2;
     const int di = c==0, dj = c==1;
 
-    for(int i=(patch ? -di : 0); i<p->knox; ++i)
+    auto part = [&](int i0, int i1)
+    {
+    for(int i=(patch && i0==0 ? -di : i0); i<i1; ++i)
     for(int j=(patch ? -dj : 0); j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     {
@@ -552,6 +573,13 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
 
         add(i,j,k,s+(clip[c].empty() ? 0.0 : clip[c][n]),m+mb,(m+mb)*column_weight(p,a,i,j,k,di,dj),out);
     }
+    };
+
+    // (add writes to the column of the face only; with the mesh refinement to those of level 0, of several planes)
+    if(amr)
+    one(part,0,p->knox);
+    else
+    planes(p,part);
 }
 
 // after the momentum step, before the particles move: the FLIP / PIC update of their velocity
@@ -564,8 +592,11 @@ void pic_f::g2p(lexer *p, fdm *a)
 
     const double far = -2.0*p->DXM;
 
-    for(auto &q : P)
+    each([&](size_t s, size_t e)
     {
+    for(size_t n=s; n<e; ++n)
+    {
+        pic_data &q = P[n];
         const places at = locate(p,q.x,q.y,q.z);
 
         // single phase (F 81 1): a particle more than 2 cells away from the water (spray, a drop) is
@@ -653,6 +684,7 @@ void pic_f::g2p(lexer *p, fdm *a)
             }
         }
     }
+    });
 }
 
 // F 81 1: a particle within a cell of a solid and more than a cell away from the water, a drop on the brace of a jacket.

@@ -330,6 +330,25 @@ struct nhf_arena
     void *F=nullptr;
     unsigned char *B=nullptr;
     int *I=nullptr;
+    // the coupled system of eta and the pressure: the columns of the solver of the grid made next (i0, j0, nx, ny: its own
+    // ones), the levels of the multigrid of all grids
+    int cbox[4]={0,0,0,0};
+    int cnlev=0;
+};
+
+//  the grids of one coupled solve of eta and the pressure (nhflow_device_nh.cpp): one grid, or the level-0 grids of a multi-block
+//  grid (nhflow_device_mb)
+class nhflow_device;
+struct nhf_team
+{
+    std::vector<nhflow_device*> g;
+    std::vector<lexer*> p;
+    std::function<void(const std::function<void(nhflow_device&,lexer*)>&)> each;   // the launches of f of all grids
+    std::function<void(int l, int v)> fill;             // vector v of level l: the columns around the grids from those they stand for
+    std::function<void()> state;                        // eta, its change and phi of the grids: the same
+    std::function<void(int slot, int n, int form)> gsum;// the scalars slot .. slot+n of all grids: the sum (form 1: the second the largest)
+    std::function<void()> islands;                      // the groups of dry columns over all grids (nh_islands)
+    std::function<void(int what)> around;               // the host: 0 the wet pattern, 1 the hydrostatic columns around the grids
 };
 
 class nhflow_device
@@ -597,6 +616,7 @@ private:
     bool hdon=false;
     bool stl=false;              // the second-order time levels of one grid, Cartesian or curvilinear (tl2 of the CPU object) ...
     bool tlini=false;            // ... omega of the step before exists ...
+    bool sblk=false;            // ... a grid of nhflow_device_mb (without the fourth-order operators, as the CPU)
     bool scvn=false;            // ... one curvilinear grid that is not orthogonal (cvE): the non-orthogonal part of the gradients
     void si_dry_level(lexer *p);                 // eta of the solve as the level of the explicit gradient terms (dry_level)
     void si_curv_corr(lexer *p, bool rhs);       // curv_corr_update
@@ -605,14 +625,14 @@ private:
     // the relaxation zones of the step (nhflow_momentum_SI::rz_targets, relax): szon 0 none, 1 after the solve (A 505 0), 2 in
     // the step (A 505 1); szg, szb the factors of the zones of one reference step, szf the exponent they are on the device for
     int szon=0;
-    double szf=-1.0;
+    double szf=-1.0, szfb=-1.0;      // ... of the generation zone and of the beach
     std::vector<double> szg, szb;
     void si_zones(lexer*);
     void si_zone_run(const nhf_host_par &H, int form);
     void si_relax(lexer*, const nhf_host_par &H);
 
     // the non-hydrostatic pressure in the semi-implicit step (nhflow_device_nh.cpp)
-    struct nh_level {int nx=0, ny=0, rx=1, ry=1; long D=0, O=0, V=0, b=0, x=0;};
+    struct nh_level {int nx=0, ny=0, rx=1, ry=1, par=0; long D=0, O=0, V=0, b=0, x=0;};   // (par: the colour of column (0,0))
     bool cnh=false;              // A 520 > 0 with the semi-implicit step of one grid ...
     bool chist=false;            // ... a step before exists (the extrapolation of the start) ...
     static const int cm=16;      // ... the vectors of FGMRES before a restart ...
@@ -625,14 +645,25 @@ private:
     int clagc=0, clagit=0, cit1=0;
     double clagdt=0.0, ctime=0.0, cworst=0.0;
     long csolves=0, cpasses=0, siters_nh=0, creb=0, cnconv=0;
-    long nh_levels(lexer *p);
+    long nh_levels(lexer *p, const nhf_arena *ar);
+    static int nh_nlevels(lexer *p, const int box[4]);      // the levels a grid needs down to 2 x 2 columns
+    static void nh_spacing(lexer *p, double &hx, double &hy);
+    int ci0=0, cj0=0;                                       // the first column of the solver
     void nh_attach(lexer *p);
     void nh_run(int kernel, int l, std::initializer_list<long> a, long n, int form=0, int col=0, int first=0, int slot=0);
     void nh_build();
-    void nh_vcycle(long b0, long x0);
+    static void nh_vcycle(nhf_team &T, int vb, int vx);
     void nh_sum(int n, int form, int slot);
     double nh_scalar(int m) const;
-    int nh_krylov(double r0, double beta, double stop, bool refresh, double &res);
+    long cvec(int v) const {return v==-9 ? czero : (v==-1 ? cl[0].b : (v==-2 ? cl[0].x : (v<=cm ? cV[v] : cZ[v-cm-1])));}
+    static int nh_krylov(nhf_team &T, double r0, double beta, double stop, bool refresh, double &res);
+    static void nh_team_solve(nhf_team &T, int nco);
+    void nh_begin(lexer *p, const nhf_host_par &H, int nco);
+    int cteam=0;                                            // the place in the team of the solve
+    std::vector<char> cown;                                 // several grids: the own columns (empty: all)
+    // the non-orthogonal part of the face gradients: one grid cvE, the blocks A 539 1 (nhflow_momentum_SI: cvN)
+    bool sicorr(lexer *p) const;
+    void nh_box(nhf_host_par &K) const;
     void nh_faces(const nhf_host_par &H);
     void nh_rows(const nhf_host_par &H, int kernel);
     void nh_solve(lexer *p);

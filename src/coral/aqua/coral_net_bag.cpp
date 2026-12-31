@@ -122,7 +122,7 @@ void net_system::bag_init(model &m)
         if(b.z0 > zt) throw std::runtime_error("net " + p.name + ": the water level inside lies above the rim of the bag");
         const double V = bag_volume(b.part, x_, b.z0, &b.Aw);
         if(!(V > 0.0) || !(b.Aw > 0.0)) throw std::runtime_error("net " + p.name + ": the bag holds no water below its level (panels turned inwards?)");
-        b.Vw = b.filling*V;
+        b.Vw = b.V0 = b.filling*V;
         // the equation of the level: rho g (V - V_w) on a mass so small that it follows within hundredths of a second
         const double om = 60.0;
         b.kh = rho_*g_;
@@ -189,6 +189,7 @@ void net_system::bag_forces(const water_t &w, const model &m, net_blocks *K, net
     {
         const part_t &p = part_[b.part];
         const double h = b.z0 + m.cq(b.c);
+        const double fw = b.Vw/b.V0;             // the inertia of the water that is left
         if(!(M && !K && !C))
         {
             for(int k=p.c0; k<p.c1; ++k)
@@ -223,7 +224,7 @@ void net_system::bag_forces(const water_t &w, const model &m, net_blocks *K, net
             if(b.s >= 0)
             {
                 // 0.5 % damping of the sloshing
-                const double ks = b.ms*b.ws*b.ws, cs = 2.0*0.005*b.ms*b.ws;
+                const double ks = fw*b.ms*b.ws*b.ws, cs = 2.0*0.005*fw*b.ms*b.ws;
                 for(size_t q=0; q<b.n.size(); ++q)
                 {
                     const int i = b.n[q];
@@ -249,16 +250,16 @@ void net_system::bag_forces(const water_t &w, const model &m, net_blocks *K, net
         }
         for(size_t q=0; q<b.n.size(); ++q)
         {
-            F_[b.n[q]] -= b.M[q]*a_[b.n[q]];
-            if(M) M->add(b.n[q], b.n[q], -b.M[q]);
+            F_[b.n[q]] -= fw*b.M[q]*a_[b.n[q]];
+            if(M) M->add(b.n[q], b.n[q], -fw*b.M[q]);
         }
         fcoord_[b.c] -= b.mh*m.ca(b.c);
         if(M) M->add_cc(b.c, b.c, -b.mh);
         if(b.s >= 0)
             for(int d=0; d<2; ++d)
             {
-                fcoord_[b.s + d] -= b.ms*m.ca(b.s + d);
-                if(M) M->add_cc(b.s + d, b.s + d, -b.ms);
+                fcoord_[b.s + d] -= fw*b.ms*m.ca(b.s + d);
+                if(M) M->add_cc(b.s + d, b.s + d, -fw*b.ms);
             }
     }
 }

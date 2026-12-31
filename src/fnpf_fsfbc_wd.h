@@ -78,6 +78,10 @@ public:
     // criterion, the age, the front mask and the connectivity from these flags
     void wd_reset(lexer*,fdm_fnpf*,ghostcell*,slice&,slice&);
 
+    // checkpoints (P 48, I 45): the age of the wet cells, the mask of the front, the water connected to the main body
+    // (A 343 2, 3); the running means of the static coastline (A 326)
+    void wd_ckpt_fields(lexer*,const std::function<void(const char*, char, double*)>&,const std::function<void(const char*, char, int*)>&) override final;
+
 private:
     // coastline damping: c->coastline is fixed after its initialisation, so
     // the cells inside the damping bands and their rb3/rb4/rb5 factors are

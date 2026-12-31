@@ -115,8 +115,7 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
 
     std::vector<int> count(n,0);
     std::vector<int> where(P.size(),-1);
-    std::vector<std::vector<char> > used;
-    std::vector<int> slot(n,-1);
+    std::vector<char> used(size_t(n)*npc,0);
 
     auto deep = [&](int ci, int cj, int ck)
     {
@@ -131,8 +130,13 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
         return a->phi(ci,cj,ck) > h;
     };
 
-    // the particles of each cell and the sub-cells they are in
-    for(size_t q=0; q<P.size(); ++q)
+    // the particles of each cell and the sub-cells they are in (the cells outside of the zones are left as they are)
+    inzone(p,p->XP[marge],p->YP[marge]);
+    std::vector<int> sub(P.size(),0);
+
+    each([&](size_t s, size_t e)
+    {
+    for(size_t q=s; q<e; ++q)
     {
         const int ci = cell(p->XN,p->knox,P[q].x);
         const int cj = p->j_dir==1 ? cell(p->YN,p->knoy,P[q].y) : 0;
@@ -141,20 +145,23 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
         if(ci<0 || ci>=p->knox || cj<0 || cj>=p->knoy || ck<0 || ck>=p->knoz)
         continue;
 
-        const int l = lid(p,ci,cj,ck);
-        where[q] = l;
-        ++count[l];
+        if(zcol.empty() || !zcol[size_t(ci)*p->knoy + cj])
+        continue;
 
-        if(slot[l]<0)
-        {
-        slot[l] = int(used.size());
-        used.emplace_back(npc,0);
-        }
+        where[q] = lid(p,ci,cj,ck);
 
         const int qi = std::min(npd-1, int(double(npd)*(P[q].x - p->XN[ci+marge])/p->DXN[ci+marge]));
         const int qj = p->j_dir==1 ? std::min(npd-1, int(double(npd)*(P[q].y - p->YN[cj+marge])/p->DYN[cj+marge])) : 0;
         const int qk = std::min(npd-1, int(double(npd)*(P[q].z - p->ZN[ck+marge])/p->DZN[ck+marge]));
-        used[slot[l]][(std::max(qi,0)*ny + std::max(qj,0))*npd + std::max(qk,0)] = 1;
+        sub[q] = (std::max(qi,0)*ny + std::max(qj,0))*npd + std::max(qk,0);
+    }
+    });
+
+    for(size_t q=0; q<P.size(); ++q)
+    if(where[q]>=0)
+    {
+    ++count[where[q]];
+    used[size_t(where[q])*npc + sub[q]] = 1;
     }
 
     std::vector<int> want;
@@ -228,7 +235,7 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
         {
             const int s = (qi*ny + qj)*npd + qk;
 
-            if(slot[l]>=0 && used[slot[l]][s])
+            if(used[size_t(l)*npc + s])
             continue;
 
             pic_data q;

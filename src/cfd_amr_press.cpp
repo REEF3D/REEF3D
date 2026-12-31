@@ -53,6 +53,8 @@ Architect: Hans Bihs
 #include"forcing_share.h"
 #include"cfd_amr_column.h"
 #include"cfd_amr_carried.h"
+#include"6DOF_cfd.h"
+#include"6DOF_obj_cfd.h"
 
 using PRS = amr_phase<cfd_amr::PR_NPART>;
 
@@ -2582,7 +2584,7 @@ void cfd_amr::pr_matrix(int s)
             // (X 49 1: the share of the bodies alone, 2 with the solids)
             double o = 1.0 - MAX(forcing_share_face(glex(F.gface),gfd(F.gface),F.cf[0],F.cf[1],F.cf[2],F.d,p0->X49==2),
                                  forcing_share_face(glex(F.pid),gfd(F.pid),F.ff[0],F.ff[1],F.ff[2],F.d,p0->X49==2));
-            if(o<1.0e-3)
+            if(o<forcing_open_limit)
             o = 0.0;
             F.kf *= o;
             F.kc *= o;
@@ -4577,7 +4579,7 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s, double thv, doubl
             // (X 49 1: the share of the bodies alone, 2 with the solids)
             double o = 1.0 - MAX(forcing_share_face(glex(F.gface),gfd(F.gface),F.cf[0],F.cf[1],F.cf[2],F.d,p0->X49==2),
                                  forcing_share_face(glex(F.pid),gfd(F.pid),F.ff[0],F.ff[1],F.ff[2],F.d,p0->X49==2));
-            if(o<1.0e-3)
+            if(o<forcing_open_limit)
             o = 0.0;
             F.kf *= o;
         }
@@ -5013,6 +5015,187 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
     t_sync += MPI_Wtime()-t0;
     p->poissontime += MPI_Wtime()-t0;
     tm[2] += MPI_Wtime()-t0;
+}
+
+// --------------------------------------------------------------------- the added mass of a body
+// X 14 11 (6DOF_obj_cfd_addedmass.cpp): the added mass of the hull on the grids of the refinement.  Per free degree of
+// freedom one solve over the leaf cells of all grids with the matrix of the composite projection just made (G 7 1: of
+// the synchronisation): its right-hand side the divergence of the unit motion on the shares of the faces the forcing
+// took, at a patch edge with the share of pr_matrix.  The loads of that pressure on the finest grid at every triangle, as
+// the loads of the body.  Every solve starts from zero: a start from the last one would have to go through every
+// regrid and checkpoint.  The added mass stands on both sides of the equation of motion, 1e-6 is enough for it
+void cfd_amr::body_added_mass(lexer *p, ghostcell *pgc)
+{
+    if(!bodies || p->X14!=11 || b6->objects()!=1)
+    return;
+
+    PRS ps_(prc,PR_ASSEMBLY,true);
+    const double t0 = MPI_Wtime();
+    const bool apt = (p0->D1==2 && solid_walls(p0));
+
+    const auto solve = [&](int, const sixdof_obj_cfd::am_unit &unit) -> int
+    {
+        // the velocities of the faces (the work vectors of the solver, not in use yet)
+        const int K[3] = {NR,NPV,NRH};
+
+        for(int g=-1; g<npat; ++g)
+        {
+            lexer *q = glex(g);
+            fdm *a = gfd(g);
+            const double *XC[3] = {q->XP,q->YP,q->ZP}, *XF[3] = {q->XN,q->YN,q->ZN};
+            const int n[3] = {q->knox,q->knoy,q->knoz};
+
+            for(int d=0; d<3; ++d)
+            {
+                field &f = pfield(g,K[d]);
+                std::fill(f.V,f.V+size_t(q->imax*q->jmax*q->kmax),0.0);
+
+                if(d==1 && q->j_dir==0)
+                continue;
+
+                // (the faces at the low sides of a patch: in the cells around it.  Level 0: from the neighbour ranks)
+                const int e[3] = {d==0 ? 1 : 0, d==1 ? 1 : 0, d==2 ? 1 : 0};
+                const int lo = (g<0) ? 0 : 1;
+
+                for(int i=-lo*e[0]; i<n[0]; ++i)
+                for(int j=-lo*e[1]; j<n[1]; ++j)
+                for(int k=-lo*e[2]; k<n[2]; ++k)
+                {
+                    if(q->flag4[cell_index(q,i,j,k)]<=0 || q->flag4[cell_index(q,i+e[0],j+e[1],k+e[2])]<=0)
+                    continue;
+
+                    const double w = forcing_share_face(q,a,i,j,k,d,false);
+
+                    if(w>0.0)
+                    f(i,j,k) = w*unit(d==0 ? XF[0][i+1+marge] : XC[0][i+marge],
+                                      d==1 ? XF[1][j+1+marge] : XC[1][j+marge],
+                                      d==2 ? XF[2][k+1+marge] : XC[2][k+marge],d);
+                }
+
+                if(g<0)
+                pr_halo0(f);
+            }
+        }
+
+        // the faces at the patch edges: the fine face with the larger share of the two grids, the coarse face the mean
+        // (as pr_sync_project)
+        const auto coarse = [&](const std::function<void(double&,const cfd_amr_cf&)> &op)
+        {
+            for(cfd_amr_cf &F : cf)
+            {
+                op(pfield(F.gface,K[F.d])(F.cf[0],F.cf[1],F.cf[2]),F);
+
+                if(F.dir>0 && F.gc!=F.gface)
+                {
+                    int c[3] = {F.ci[0],F.ci[1],F.ci[2]};
+                    c[F.d] -= 1;
+                    op(pfield(F.gc,K[F.d])(c[0],c[1],c[2]),F);
+                }
+            }
+        };
+
+        for(const cfd_amr_cf &F : cf)
+        {
+            lexer *q = glex(F.pid);
+            const double w = MAX(forcing_share_face(glex(F.gface),gfd(F.gface),F.cf[0],F.cf[1],F.cf[2],F.d,false),
+                                 forcing_share_face(q,gfd(F.pid),F.ff[0],F.ff[1],F.ff[2],F.d,false));
+
+            pfield(F.pid,K[F.d])(F.ff[0],F.ff[1],F.ff[2]) = (w>0.0)
+                ? w*unit(F.d==0 ? q->XN[F.ff[0]+1+marge] : q->XP[F.ff[0]+marge],
+                         F.d==1 ? q->YN[F.ff[1]+1+marge] : q->YP[F.ff[1]+marge],
+                         F.d==2 ? q->ZN[F.ff[2]+1+marge] : q->ZP[F.ff[2]+marge],F.d) : 0.0;
+        }
+
+        coarse([](double &v, const cfd_amr_cf&) { v = 0.0; });
+        coarse([&](double &v, const cfd_amr_cf &F) { v += cf_weight(F)*pfield(F.pid,K[F.d])(F.ff[0],F.ff[1],F.ff[2]); });
+
+        if(place)
+        for(int d=0; d<3; ++d)
+        {
+            vector<std::function<field&(int)>> f(1,[this,&K,d](int g) -> field& { return pfield(g,K[d]); });
+            sh_run(pu_cf[d],f,false);
+        }
+
+        // the right-hand side (pjm_corr::rhs with alpha dt = 1), x = 0
+        for(int g=-1; g<npat; ++g)
+        {
+            lexer *q = glex(g);
+            fdm *a = gfd(g);
+            const matrix_diag &M = a->M;
+            const double *u = pvec(g,K[0]), *v = pvec(g,K[1]), *w = pvec(g,K[2]);
+            double *b = pvec(g,NS), *x = pvec(g,-1);
+            const int sI = q->jmax*q->kmax, sJ = q->kmax;
+
+            std::fill(x,x+size_t(q->imax*q->jmax*q->kmax),0.0);
+
+            for(int qq : cq[g+1])
+            b[qq] = 0.0;
+
+            for(size_t n=0; n<lq[g+1].size(); ++n)
+            {
+                const int qq = lq[g+1][n], r = lr[g+1][n];
+                const int i = qq/sI + q->imin, j = (qq%sI)/sJ + q->jmin, k = qq%sJ + q->kmin;
+
+                const double Ae = (apt && q->flag4[qq+sI]>0) ? a->apx.V[qq] : 1.0;
+                const double Aw = (apt && q->flag4[qq-sI]>0) ? a->apx.V[qq-sI] : 1.0;
+                const double An = (apt && q->j_dir==1 && q->flag4[qq+sJ]>0) ? a->apy.V[qq] : 1.0;
+                const double As = (apt && q->j_dir==1 && q->flag4[qq-sJ]>0) ? a->apy.V[qq-sJ] : 1.0;
+                const double At = (apt && q->flag4[qq+1]>0) ? a->apz.V[qq] : 1.0;
+                const double Ab = (apt && q->flag4[qq-1]>0) ? a->apz.V[qq-1] : 1.0;
+
+                b[qq] = -(Ae*u[qq] - Aw*u[qq-sI])/q->DXN[i+marge]
+                        -(An*v[qq] - As*v[qq-sJ])/q->DYN[j+marge]*q->y_dir
+                        -(At*w[qq] - Ab*w[qq-1])/q->DZN[k+marge];
+
+                // a cell without an open face: the row 1 x = 0 (a cell at a patch edge: its coupling is not in M)
+                if(M.n[r]==0.0 && M.s[r]==0.0 && M.e[r]==0.0 && M.w[r]==0.0 && M.t[r]==0.0 && M.b[r]==0.0)
+                b[qq] = 0.0;
+            }
+        }
+
+        pr_compatible();
+        pr_apply(-1,NVV);
+
+        double bn, rn;
+        pr_space sp{this};
+        int it;
+        {
+            PRS pk_(prc,PR_KRYLOV);
+            it = reefamr_bicgstab(sp,MAX(p->N44,1.0e-6),p->N46,bn,rn,&tm[5],&tm[6]);
+        }
+
+        if(pr_reject(p,"added mass of the body",it,bn,rn))
+        return -1;
+
+        // for the loads: the cells under the patches, the ghost cells and the cells around the patches
+        vector<std::function<field&(int)>> cells(1,[this](int g) -> field& { return pfield(g,-1); }), none;
+        for(int l=maxlev; l>=1; --l)
+        restrict_level(l,cells,none);
+
+        pgc->start4(p,press0->pcorr,40);
+
+        for(int l=1; l<=maxlev; ++l)
+        {
+            vector<fspec> fs;
+            fs.push_back({CELL,0,[this](int g) -> field& { return pfield(g,-1); }});
+            fill(l,fs);
+        }
+
+        return it;
+    };
+
+    const auto pres = [&](int, fdm *a) -> field&
+    {
+        for(int id=0; id<npat; ++id)
+        if(CP(id)->a==a)
+        return pfield(id,-1);
+
+        return press0->pcorr;
+    };
+
+    b6->object(0)->added_mass_run(p,a0,pgc,solve,pres);
+
+    p->poissontime += MPI_Wtime()-t0;
 }
 
 // --------------------------------------------------------------------- the parts of the projections

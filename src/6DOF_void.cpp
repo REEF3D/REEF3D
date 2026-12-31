@@ -319,7 +319,8 @@ bool sixdof_void::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<doubl
         if(!part(s))
         return false;
         size_t j=0;
-        m->ckpt_restore(s,j);
+        if(!m->ckpt_restore(s,j))
+        return false;
     }
     std::vector<double> s;
     if(!part(s) || !pnetinter->ckpt_restore(s))

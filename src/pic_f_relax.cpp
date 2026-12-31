@@ -56,7 +56,9 @@ void pic_f::zone_surface(lexer *p, fdm *a, ghostcell *pgc, std::vector<double> &
     // water, not a drop above it or a gap in the particles below it. The highest zero (the first
     // version) took the spray of a steep wave for the surface and stretched the column up to it,
     // the lowest (the second) a gap in the particles and stretched it down.
-    for(int i=0; i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     {
         const size_t g = size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j);
@@ -79,6 +81,7 @@ void pic_f::zone_surface(lexer *p, fdm *a, ghostcell *pgc, std::vector<double> &
             }
         }
     }
+    });
 
     // over the ranks: the crossing of the smallest distance
     std::vector<double> dmin(nc,1.0e30);
@@ -116,8 +119,15 @@ void pic_f::zone_stretch(lexer *p, fdm *a)
     if(etap.empty() || etar.empty())
     return;
 
-    for(auto &q : P)
+    // (the marks of the columns are made by the first call)
+    inzone(p,p->XP[marge],p->YP[marge]);
+
+    each([&](size_t s, size_t e)
     {
+    for(size_t n=s; n<e; ++n)
+    {
+        pic_data &q = P[n];
+
         if(!inzone(p,q.x,q.y))
         continue;
 
@@ -142,6 +152,7 @@ void pic_f::zone_stretch(lexer *p, fdm *a)
         if(!blocked(p,a,q.x,q.y,zn) && zn<zglo_e)
         q.z = zn;
     }
+    });
 }
 
 // The water of a flume that is closed at the other end does not change; the wave generation keeps it
@@ -161,10 +172,25 @@ void pic_f::water_balance(lexer *p, fdm *a, ghostcell *pgc, double patches)
     if(water_start<0.0)
     water_crest(p,a,pgc);
 
-    LOOP
+    // the water of the cells, summed in their order
+    std::vector<double> vw(size_t(p->knox)*p->knoy*p->knoz,0.0);
+
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     if(i+p->origin_i<=crest_i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    if(p->flag4[IJK]>0)
     if((!intopo || a->topo(i,j,k)>=0.0) && (!insolid || a->solid(i,j,k)>=0.0))
-    v[0] += std::min(std::max(0.5+a->phi(i,j,k)/p->DZN[KP],0.0),1.0)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP];
+    vw[lid(p,i,j,k)] = std::min(std::max(0.5+a->phi(i,j,k)/p->DZN[KP],0.0),1.0)*p->DXN[IP]*p->DYN[JP];
+    });
+
+    size_t nw = 0;
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    v[0] += vw[nw++]*p->DZN[KP];
 
     // the area of the surface at the start: the columns with water
     if(water_start<0.0)

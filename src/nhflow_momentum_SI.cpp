@@ -264,17 +264,17 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     // A 510 11, and every predictor with the non-hydrostatic pressure: the vertical advection of the column operator
     // Crank-Nicolson (with omega at t^{n+1/2}, nh_begin)
     // second-order time levels of the nonlinear terms (every predictor, hydrostatic or not) on one grid, Cartesian or
-    // curvilinear: the
+    // curvilinear, and on the blocks of a multi-block grid (nhflow_amr::si_step, the cells around the blocks filled): the
     // advecting transport of the step from an estimate pass (step_single), the face depths and omega at t^{n+1/2}
     // (nh_begin), the acceleration of the step in the advected velocities (the BCG source of A 510 11, the stage
-    // velocities of SSP-RK), Crank-Nicolson vertical advection in the column operator. Multi-block and
-    // refined grids and A 549 1 keep the other time levels of the step before (first order in time for the nonlinear
+    // velocities of SSP-RK), Crank-Nicolson vertical advection in the column operator. Refined
+    // grids (G 1) and A 549 1 keep the other time levels of the step before (first order in time for the nonlinear
     // terms). On a curvilinear grid the acceleration and the free surface terms of the step before are Cartesian
     // vectors of the cells, so they are used as they are; the wall sides of the cell terms as in the Cartesian branch
     // (cell_update, nh_cell_faces_curv). Without them a dam break on a turned grid was 13 % off its Cartesian twin in
     // the sum of eta^2 after 30 steps (1 % with them), a sloshing wave 6e-4 (3e-6)
-    tl2 = elm_mode(p)==0 && p->geo_mb==0 && p->G1==0 && !patch && !blockform();
-    // the estimate pass of the advecting transport also where tl2 is not available (multi-block and refined
+    tl2 = elm_mode(p)==0 && p->G1==0 && !blockform();
+    // the estimate pass of the advecting transport also where tl2 is not available (refined
     // grids, not A 549 1): advected with the transport of the step before (one pass) the short waves in a current grew
     // from about theta - 1/2 < Fr (flume, h 0.109 m, U 0.42 m/s, theta 0.55, 0.5 - 4 % per step from flow Courant
     // numbers 0.25 on, curvilinear grid 4 - 29 mm noise; linear analysis of the hydrostatic step: the lag of the
@@ -300,7 +300,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     cvE_n = cvE ? 1 : 0;
     nhco_n = cvE ? 2 : 1;
 
-    // A 510 11 without tl2 (multi-block and refined grids): Crank-Nicolson vertical advection with
+    // A 510 11 without tl2 (refined grids): Crank-Nicolson vertical advection with
     // omega at t^{n+1/2} (nh_begin), as with tl2
     if(onestep)
     thv = 0.5;
@@ -5040,6 +5040,9 @@ void nhflow_momentum_SI::rz_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(p->B95!=0.0)
     pflow->wavegen_stage_nhflow(p,d,pgc,p->simtime+p->dt);
 
+    // a beach without a generation zone (B 98 2): its strength per time (rz_auto acts through the generation zone)
+    beach_weights(p,d,pgc);
+
     const int N = p->imax*p->jmax*(p->kmax+2);
     const size_t NC = (size_t)p->imax*p->jmax;
 
@@ -5139,6 +5142,61 @@ void nhflow_momentum_SI::rz_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pexchC(p,pgc,rzVH.data());
 }
 
+// The numerical beach (B 99 1/2, B 107, B 520 1/2) multiplies the level and the velocities with its weights r once per step
+// here, but in every stage of the explicit step. A large step would damp less per time: a wave of 10 s in 0.5 m water came back
+// from the beach with 27 % of its height at dt 0.2 s and 50 % at 0.4 s, 0.2 % in the explicit step (validation 72). The weights
+// are therefore taken to the power
+//   f = 3/2 dt/dte,
+// dte the explicit step at the Courant number 0.5, 3/2 the share of the two stages of RK2: r (1 + r)/2 = 1 - 3/2 (1-r) + ..;
+// not below 1. As in SFLOW (sflow_momentum_SI::beach_factor); not with B 95 and a generation zone B 98 2, which have their own factor
+double nhflow_momentum_SI::beach_dte = 0.0;
+
+double nhflow_momentum_SI::beach_factor(double dt, double dte)
+{
+    return dte>0.0 ? MAX(1.0,1.5*dt/dte) : 1.0;
+}
+
+double nhflow_momentum_SI::beach_dt(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    double s = 0.0;
+
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    {
+        if(p->flagslice4[(ii-p->imin)*p->jmax + jj-p->jmin]<=0)
+        continue;
+
+        const double c = sqrt(fabs(p->W22)*MAX(d->depth(ii,jj),0.0));
+
+        if(p->geo_curv==1)
+        s = MAX(s,c*sqrt(2.0*sflow_curv::inv2(p,ii,jj)));
+
+        else
+        s = MAX(s,c/p->DXN[ii+marge] + (p->j_dir==1 ? c/p->DYN[jj+marge] : 0.0));
+    }
+
+    s = pgc->globalmax(s);
+
+    return s>0.0 ? 0.5/s : 0.0;
+}
+
+// ... kept from the first step; the bed moves (S 10): of every step, so that a restart has the same
+double nhflow_momentum_SI::beach_step_explicit(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(beach_dte<=0.0 || p->S10>0)
+    beach_dte = beach_dt(p,d,pgc);
+
+    return beach_dte;
+}
+
+void nhflow_momentum_SI::beach_weights(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(!patch)
+    beach_step_explicit(p,d,pgc);
+
+    pflow->beach_step(p,(p->B95!=0.0 && p->B98==2) ? 1.0 : beach_factor(p->dt,beach_dte));
+}
+
 void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // relaxation zones (B 98 2, B 99 1/2, B 520 1/2), once per step: WL, then U, V, W with the
@@ -5156,6 +5214,8 @@ void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     if(p->B95!=0.0)
     pflow->wavegen_stage_nhflow(p,d,pgc,p->simtime+p->dt);
+
+    beach_weights(p,d,pgc);
 
     lset(p,dUH,d->UH);
     lset(p,dVH,d->VH);

@@ -75,7 +75,9 @@ void pic_f::redist_begin(lexer *p, fdm *a)
     rmobile.assign(np,0);
     rx0.resize(3*np);
 
-    for(size_t m=0; m<np; ++m)
+    each([&](size_t s, size_t e)
+    {
+    for(size_t m=s; m<e; ++m)
     {
         const pic_data &q = P[m];
         const int ci = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
@@ -88,6 +90,7 @@ void pic_f::redist_begin(lexer *p, fdm *a)
         rx0[3*m+1] = q.y;
         rx0[3*m+2] = q.z;
     }
+    });
 }
 
 // one iteration, H: the particles around this grid (pic_f::halo)
@@ -179,14 +182,24 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
     head.assign(size_t(nx)*ny*nz,-1);
     next.assign(nq,-1);
 
+    // (the cells in threads, the lists one after the other)
+    std::vector<int> at(nq);
+    host_range(long(nq),[&](long s, long e)
+    {
+    for(long n=s; n<e; ++n)
+    at[n] = bin(Q[3*n],Q[3*n+1],Q[3*n+2]);
+    });
+
     for(int n=0; n<nq; ++n)
     {
-        const int b = bin(Q[3*n],Q[3*n+1],Q[3*n+2]);
+        const int b = at[n];
         next[n] = head[b];
         head[b] = n;
     }
 
-    for(size_t m=0; m<np; ++m)
+    each([&](size_t s0, size_t e0)
+    {
+    for(size_t m=s0; m<e0; ++m)
     {
         dx[3*m] = dx[3*m+1] = dx[3*m+2] = 0.0;
 
@@ -259,9 +272,12 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         dx[3*m+1] = d3 ? d[1] : 0.0;
         dx[3*m+2] = d[2];
     }
+    });
 
     // all at once; not into solids, bodies or out of the domain
-    for(size_t m=0; m<np; ++m)
+    each([&](size_t s0, size_t e0)
+    {
+    for(size_t m=s0; m<e0; ++m)
     {
         if(dx[3*m]==0.0 && dx[3*m+1]==0.0 && dx[3*m+2]==0.0)
         continue;
@@ -279,6 +295,7 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         q.y = y;
         q.z = z;
     }
+    });
 }
 
 void pic_f::redist_end(lexer *p)
@@ -287,7 +304,9 @@ void pic_f::redist_end(lexer *p)
     const size_t np = P.size();
 
     // F 81 1, 2: the change of the water velocity between the old and the new position
-    for(size_t m=0; m<np; ++m)
+    each([&](size_t s, size_t e)
+    {
+    for(size_t m=s; m<e; ++m)
     {
         pic_data &q = P[m];
 
@@ -299,4 +318,5 @@ void pic_f::redist_end(lexer *p)
         q.v += ipol(p,*vw,2,q.x,q.y,q.z) - ipol(p,*vw,2,rx0[3*m],rx0[3*m+1],rx0[3*m+2]);
         q.w += ipol(p,*ww,3,q.x,q.y,q.z) - ipol(p,*ww,3,rx0[3*m],rx0[3*m+1],rx0[3*m+2]);
     }
+    });
 }

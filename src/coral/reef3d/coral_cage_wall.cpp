@@ -313,6 +313,9 @@ bool coral_cage_walls::ini(lexer *p, fdm_nhf *d, ghostcell *pgc, bool restart)
             SLICELOOP4
             if(p->wet[IJ]==1 && column(p,d,w,i,j))
             {
+                if(d->eta(i,j) + up + d->depth(i,j) <= 0.0)
+                throw std::runtime_error("bag " + w_[w]->name() + ": it starts empty (its level inside, " + std::to_string(up) + " m, lies below the bed)");
+                
                 d->eta(i,j) += up;
                 d->eta_n(i,j) = d->eta(i,j);
                 d->WL(i,j) = d->eta(i,j) + d->depth(i,j);

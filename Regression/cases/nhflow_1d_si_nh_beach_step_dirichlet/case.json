@@ -1,0 +1,26 @@
+{
+ "base": "nhflow_1d_si_nh_beach_step",
+ "ctrl_set": {
+  "A 505": "1",
+  "B 95": null,
+  "B 98": "4"
+ },
+ "steps": 200,
+ "description": "The beach inside the step (A 505 1) without a generation zone (Dirichlet waves, B 98 4): its rates per time from the same power of the weights (B 95 acts through the generation zone B 98 2 only).",
+ "tags": [
+  "quick",
+  "1d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "iowave"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::rz_targets with beach_weights, no B 98 2"
+ ],
+ "architect": "Hans Bihs",
+ "control_set": {
+  "C 11": "6",
+  "C 14": "7"
+ }
+}

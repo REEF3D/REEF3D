@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_si_nh_zone_faces",
+ "np": 2,
+ "same_as": "nhflow_3d_si_nh_zone_faces",
+ "same_as_rtol": 0.001,
+ "description": "nhflow_3d_si_nh_zone_faces on 2 ranks.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "iowave",
+  "mpi"
+ ],
+ "covers": [
+  "the halo of the zone weight"
+ ],
+ "architect": "Hans Bihs"
+}

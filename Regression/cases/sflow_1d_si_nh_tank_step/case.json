@@ -1,0 +1,18 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 200,
+ "description": "Closed tank with a small step of the level, A 220 2, one row, 0.4 s (Courant number of the long wave 4.4): too large a step for the explicit pressure part of the fourth-order operators, which grew with a change of sign every step.",
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "closed"
+ ],
+ "covers": [
+  "SFLOW semi-implicit, non-hydrostatic: step limits of the fourth-order operators"
+ ],
+ "architect": "Hans Bihs"
+}

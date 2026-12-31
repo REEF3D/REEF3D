@@ -1,0 +1,7 @@
+# REEF3D::CORAL model of nhflow_3d_ship_kvlcc2_mmg_coral: the KVLCC2 L7 free in surge, sway and yaw, MMG model, propeller and rudder from ship.dat (X 350)
+# Architect: Hans Bihs
+time dt 0.02 end 1000
+output dt 0.1 file ship.dat
+body ship mass 1 cog 8.75 10 1 velocity 1.1793 0 0
+joint plane planar ground ship point 8.75 10 1 axis 0 0 1
+fluid_body ship

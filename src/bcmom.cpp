@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include "ghostcell.h"
 #include "turbulence.h"
 #include "wall_speed.h"
+#include "wall_cut.h"
 
 bcmom::bcmom(lexer *p) : surftens(p), roughness(p), kappa(0.4)
 {
@@ -46,6 +47,12 @@ void bcmom::wall_laws(lexer *p, fdm *a, turbulence *pturb, field &b, field &U, f
         int q;
         field *const vel[3] = {&U,&V,&W};
 
+        // D 1 2: the solids and the bed with the area and the normal of the wall in the cut cells (wall_cut.h); the lists
+        // of the direct forcing faces for the bodies
+        const bool cut = wall_cut_active(p,a);
+        if(cut && (gcval!=11 || p->j_dir==1))
+        wall_law_cut(p,a,b,vel,gcval-10);
+
         if(gcval==10)
         {
             QGC1LOOP
@@ -53,7 +60,7 @@ void bcmom::wall_laws(lexer *p, fdm *a, turbulence *pturb, field &b, field &U, f
             wall_law_u(p,a,b,vel,p->gcb1[q][0], p->gcb1[q][1], p->gcb1[q][2], p->gcb1[q][3], p->gcb1[q][4],false);
 
             QGCDF1LOOP
-            if(p->gcdf1[q][3]!=1 && p->gcdf1[q][3]!=4)   // tangential faces only, as in the gcb1 loop above
+            if(p->gcdf1[q][3]!=1 && p->gcdf1[q][3]!=4 && (!cut || !cut_face(p,a,0,p->gcdf1[q])))   // tangential faces only, as in the gcb1 loop above
             wall_law_u(p,a,b,vel,p->gcdf1[q][0], p->gcdf1[q][1], p->gcdf1[q][2], p->gcdf1[q][3], p->gcdf1[q][4],true);
         }
         else if(gcval==11 && p->j_dir==1)
@@ -63,7 +70,7 @@ void bcmom::wall_laws(lexer *p, fdm *a, turbulence *pturb, field &b, field &U, f
             wall_law_v(p,a,b,vel,p->gcb2[q][0], p->gcb2[q][1], p->gcb2[q][2], p->gcb2[q][3], p->gcb2[q][4],false);
 
             QGCDF2LOOP
-            if(p->gcdf2[q][3]!=2 && p->gcdf2[q][3]!=3)   // tangential faces only, as in the gcb2 loop above
+            if(p->gcdf2[q][3]!=2 && p->gcdf2[q][3]!=3 && (!cut || !cut_face(p,a,1,p->gcdf2[q])))   // tangential faces only, as in the gcb2 loop above
             wall_law_v(p,a,b,vel,p->gcdf2[q][0], p->gcdf2[q][1], p->gcdf2[q][2], p->gcdf2[q][3], p->gcdf2[q][4],true);
         }
         else if(gcval==12)
@@ -73,10 +80,57 @@ void bcmom::wall_laws(lexer *p, fdm *a, turbulence *pturb, field &b, field &U, f
             wall_law_w(p,a,b,vel,p->gcb3[q][0], p->gcb3[q][1], p->gcb3[q][2], p->gcb3[q][3], p->gcb3[q][4],false);
 
             QGCDF3LOOP
-            if(p->gcdf3[q][3]!=5 && p->gcdf3[q][3]!=6)   // tangential faces only, as in the gcb3 loop above
+            if(p->gcdf3[q][3]!=5 && p->gcdf3[q][3]!=6 && (!cut || !cut_face(p,a,2,p->gcdf3[q])))   // tangential faces only, as in the gcb3 loop above
             wall_law_w(p,a,b,vel,p->gcdf3[q][0], p->gcdf3[q][1], p->gcdf3[q][2], p->gcdf3[q][3], p->gcdf3[q][4],true);
         }
     }
+}
+
+void bcmom::wall_law_cut(lexer *p, fdm *a, field &b, field *const *vel, int c)
+{
+    if(!cw_done[c] || cw_sum[c]!=a->ap_sum || cw_a[c]!=a)
+    {
+        wall_cut_list(p,a,c,cw[c]);
+        cw_done[c] = true;
+        cw_sum[c] = a->ap_sum;
+        cw_a[c] = a;
+    }
+
+    field *const FF[3] = {&a->F,&a->G,&a->H};
+    field &F = *FF[c];
+
+    for(const cut_wall &w : cw[c])
+    {
+        i = w.i;
+        j = w.j;
+        k = w.k;
+
+        const double ks = ks_val(p,a,i,j,k,w.cs,48);
+        double z0 = w.z;
+
+        if(30.0*z0<ks)
+        z0 = ks/30.0;
+
+        const double uplus = uplus_wall(z0,ks);
+
+        const double tau = wall_cut_square(p,a,w,c,b,vel)/(uplus*uplus);
+
+        if(w.w0>0.0)
+        F(i,j,k) -= tau*w.w0;
+
+        if(w.w1>0.0)
+        F(i+w.di,j+w.dj,k+w.dk) -= tau*w.w1;
+    }
+}
+
+// D 1 2: the closed face on the other side of a direct forcing face is one of a solid or the bed, not of a body
+bool bcmom::cut_face(lexer *p, fdm *a, int c, const int *g)
+{
+    const int ii = g[0] + (g[3]==4) - (g[3]==1);
+    const int jj = g[1] + (g[3]==2) - (g[3]==3);
+    const int kk = g[2] + (g[3]==6) - (g[3]==5);
+
+    return (c==0 ? a->apx(ii,jj,kk) : (c==1 ? a->apy(ii,jj,kk) : a->apz(ii,jj,kk)))==0.0;
 }
 
 // |U| u at the face cs of the velocity point (ii,jj,kk) of component c, with the speed along the wall (wall_speed.h)
@@ -192,7 +246,8 @@ void bcmom::wall_law_w(lexer *p, fdm *a, field &b, field *const *vel, int ii, in
 bool bcmom::wall_list(lexer *p, fdm *a, int c, cfd_wall_list &L)
 {
     // the roughness of a sediment bed and the velocity of a body change from step to step
-    if(p->W5>1.0e-10 || p->S10>0 || p->X10>0 || (c==1 && p->j_dir!=1))
+    // (D 1 2: the oblique walls of the cut cells are not in the list of the device)
+    if(p->W5>1.0e-10 || p->S10>0 || p->X10>0 || (c==1 && p->j_dir!=1) || (p->B10!=0 && wall_cut_active(p,a)))
     return false;
 
     const long ncell = long(p->imax)*p->jmax*p->kmax;

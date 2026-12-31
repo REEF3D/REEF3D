@@ -1,0 +1,23 @@
+{
+ "description": "rigid closed cage (box 1.4 m x 1.4 m, 0.7 m of water) of coral.txt held fixed, its water starts with a step of the level: free sloshing. Over 8 s the first mode has the period of linear theory within 0.2 % (1.395 s) and 0.8 % of the critical damping, before CORAL/0401 2 - 3 %.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "coral",
+  "bag",
+  "wall",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_thinbody::flux_hook (slopes at the wall)",
+  "coral_cage_wall",
+  "coral_thin_wall"
+ ],
+ "architect": "Hans Bihs"
+}

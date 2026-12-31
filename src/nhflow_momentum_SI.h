@@ -392,6 +392,15 @@ private:
     void eta_update(lexer*, fdm_nhf*, ghostcell*, nhflow_fsf*);
     void cell_update(lexer*, fdm_nhf*, ghostcell*);
     void relax(lexer*, fdm_nhf*, ghostcell*);
+public:
+    // the numerical beach once per step: how many times its weights count, so that it damps as much per time as in the
+    // explicit step (beach_factor); dte: the step of the explicit scheme on still water (beach_dt), of level 0 for the blocks too
+    static double beach_factor(double dt, double dte);
+    static double beach_step_explicit(lexer*, fdm_nhf*, ghostcell*);
+private:
+    static double beach_dt(lexer*, fdm_nhf*, ghostcell*);
+    static double beach_dte;
+    void beach_weights(lexer*, fdm_nhf*, ghostcell*);
     // A 505 1: the relaxation zones inside the step, an implicit damping term sigma (target - f) of the momentum of the faces
     // and cells and of the water level (the eta system), sigma dt = -ln r of the zone weight r of the step (B 95)
     bool rzimp = false;
@@ -786,9 +795,9 @@ private:
     double theta, g;
     int rk, wd_iter, wd_cells, gcval_eta;
     bool onestep = false;
-    bool tl2 = false;          // second-order time levels of the nonlinear terms (one grid, no A 549 1)
-    bool tp2 = false;          // the estimate pass for the advecting transport without tl2 (multi-block and
-                               // refined grids): the passes of tl2 with the other time levels of the step before
+    bool tl2 = false;          // second-order time levels of the nonlinear terms (one grid, blocks; no G 1, no A 549 1)
+    bool tp2 = false;          // the estimate pass for the advecting transport without tl2 (refined
+                               // grids): the passes of tl2 with the other time levels of the step before
     double *accU = nullptr, *accV = nullptr, *accW = nullptr;    // tl2: the implicit acceleration of the step before
     double *vaU = nullptr, *vaV = nullptr, *vaW = nullptr;       // A 510 11 with tl2: its vertical-advection part (col_va)
     double *FSx = nullptr, *FSy = nullptr;    // tl2: the sources of the last predictor stage (wind, Coriolis, ...; the wall sides)

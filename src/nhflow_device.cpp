@@ -641,8 +641,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a=NA_SE0; a<=NA_SETB; ++a)
     len[a] = sion ? NS : 0;
     len[NA_SGE] = sion ? NHF_SG*NS : 0;
-    // the second-order time levels of one grid, Cartesian or curvilinear (nhflow_momentum_SI: tl2)
-    stl = sion && ar==nullptr && p->geo_mb==0 && p->G1==0 && !nhflow_momentum_SI::blockform();
+    // the second-order time levels of one grid, Cartesian or curvilinear, and of the blocks (nhflow_momentum_SI: tl2)
+    sblk = ar!=nullptr;
+    stl = sion && p->G1==0 && !nhflow_momentum_SI::blockform();
     for(int a : {NA_TLAU,NA_TLAV,NA_TLAW,NA_TLFX,NA_TLFY})
     len[a] = stl ? N : 0;
     len[NA_TLOM] = stl ? NF : 0;
@@ -668,7 +669,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a : {NA_CCX,NA_CCY})                       // the explicit part of a grid that is not orthogonal
     len[a] = (cnh && p->geo_curv==1) ? N : 0;
     len[NA_CZN] = cnh ? p->knoz+1 : 0;
-    len[NA_CMG] = cnh ? nh_levels(p) : 0;
+    len[NA_CMG] = cnh ? nh_levels(p,ar) : 0;
     len[NA_SRED] = sion ? 8L*p->knox*NHF_RED : 0;
     if(sion)
     len[NA_VISC] = len[NA_EV] = N;

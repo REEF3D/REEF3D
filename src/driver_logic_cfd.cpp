@@ -728,20 +728,19 @@ void driver::logic_cfd()
     // There the closed projection gave the added mass of the fine grid (a square oscillating in a
     // closed box: 54.3 kg/m at dx 0.02, 53.2 at dx 0.01); with the stages of N 40 3 and N 40 6 it is
     // 20 and 10 % too high, they keep the open projection
-    // One body, no mesh refinement: what the closed projection has been run with over long times.
-    // Not with the mesh refinement (G 1): with G 7 1 the heave of a box differed from the run with one
-    // time step for all levels (9 mm after 0.6 s); with G 7 0, G 12 and G 40 1 on 12 ranks a lock with
+    // One body: what the closed projection has been run with over long times, with the mesh refinement (G 1) where a
+    // degree of freedom is free.  Not with several bodies (X 20 > 1): with G 7 0, G 12 and G 40 1 on 12 ranks a lock with
     // a ship, four gate leaves and two valves stopped at 7.1 s, in the step of a regrid, with 14 m/s
-    // near the downstream gates, where the open projection had run to 62 s.  The first was the
-    // subcycling itself (level 0 without the hull, cfd_amr::hull_share; the open projection had a smaller error of the same
-    // kind).  For the second three causes are out
+    // near the downstream gates, where the open projection had run to 62 s.  Four causes are out
     // (cfd_amr: pr_shares, a hull across two patches; pr_compatible, a closed tank; pjm_corr: body_press_extend, the cells a
-    // hull leaves), the lock has not been run again.  The drift of a box in waves is no reason for either: at 5 mm it lies
-    // between the open and the closed projection at 10 mm (validation CFD AMR speed/50).  Not with several bodies (X 20 > 1) until then: X 49 1 in the control file switches it on
+    // hull leaves; forcing_share.h: faces closed for the projection and not for the forcing), the lock has not been run
+    // again.  X 49 1 in the control file switches it on.  (G 7 1: the 9 mm in the heave of a box after 0.6 s were the
+    // subcycling itself, level 0 without the hull, cfd_amr::hull_share.)  The drift of a box in waves is no reason for
+    // either: at 5 mm it lies between the open and the closed projection at 10 mm (validation CFD AMR speed/50)
     // X 14 11: the forcing of X 14 1 with the added mass of the hull on the grid in the coupling (one Poisson solve
     // per free degree of freedom with the matrix of the closed projection, 6DOF_obj_cfd_addedmass.cpp) instead of
     // the artificial one of X 197. One body, the one-step scheme, the loads on the triangles, the closed
-    // projection, no mesh refinement; else X 14 1
+    // projection; else X 14 1
     // X 14 not set: 11 with the single phase (F 41 1) where it is possible, else 1. Without air the water meets a falling
     // hull at once, there is no cushion of air in between: the loads of the step before are then too small, the body
     // went 7 % too deep (a box dropped 5 cm onto the water; validation CFD AMR speed/43)
@@ -750,20 +749,28 @@ void driver::logic_cfd()
     // grid, 5.8 kg with the estimate): the load of the barge at rest jumped by half its weight from step to step, in
     // a slice of two cells between walls (19.8 and 1.8 kg) it grew 2.3 times per step to 1e7 N. And a box of density 100
     // dropped onto the water bounced off at -41 mm (now -74 mm, single phase -77) (validation CFD AMR speed/52)
+    // With the mesh refinement (G 1) both for a body with a free degree of freedom (cfd_amr::body_added_mass): with the open
+    // projection the first turning point of a box in heave came 3, 8 and 16 % early with steps of 3, 7 and 14 ms (G 7 0;
+    // validation CFD Direct Forcing/17).  A body with a prescribed motion alone keeps the open projection there
+    // Nor with the subcycling and compressible air (G 7 1, W 32): the closed projection stopped there, 1000 m/s and more in the
+    // air at the patch edge as a falling box came to it (3 of 4 time steps, with G 7 0 or W 32 0 none; not solved yet)
+    const bool amr_free = p->G1==0 || ((p->X11_u==1 || p->X11_v==1 || p->X11_w==1 || p->X11_p==1 || p->X11_q==1 || p->X11_r==1)
+                                       && !(p->G7==1 && p->W32>0));
+    
     if(p->X14<0)
-    p->X14 = (p->F30>0 && p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0
+    p->X14 = (p->F30>0 && p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && amr_free && p->X49!=0
               && (p->F41==1 || (p->X197<=0.0 && p->X195==0 && p->F81==0))) ? 11 : 1;
 
-    if(p->X14==11 && !(p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0))
+    if(p->X14==11 && !(p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->X49!=0))
     {
         if(p->mpirank==0)
-        cout<<"!!! X 14 11 (added mass of the hull on the grid) needs one body (X 20 1), N 40 5, X 60 1, the closed projection X 49 1, no X 198 and no mesh refinement (G 1): X 14 1 instead"<<endl;
+        cout<<"!!! X 14 11 (added mass of the hull on the grid) needs one body (X 20 1), N 40 5, X 60 1, the closed projection X 49 1, and no X 198: X 14 1 instead"<<endl;
         
         p->X14 = 1;
     }
     
     if(p->X49<0)
-    p->X49 = (p->X10>0 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X20<=1) ? 1 : 0;
+    p->X49 = (p->X10>0 && p->N40==5 && p->X60==1 && p->X198==0 && amr_free && p->X20<=1) ? 1 : 0;
 
     // X 51 (friction of a body on its foundation): the normal force is the weight less the vertical loads, which is
     // the force on the foundation only for a body that cannot heave; the steps N 40 3 and N 40 5

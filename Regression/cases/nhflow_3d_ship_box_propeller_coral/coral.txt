@@ -1,0 +1,7 @@
+# REEF3D::CORAL model of nhflow_3d_ship_box_propeller_coral: the barge on a planar joint, propeller and friction from ship.dat (X 350)
+# Architect: Hans Bihs
+time dt 0.01 end 1000
+output dt 0.01 file ship.dat
+body ship mass 1 cog 3.0 1.0 0.5
+joint plane planar ground ship point 3.0 1.0 0.5 axis 0 1 0
+fluid_body ship

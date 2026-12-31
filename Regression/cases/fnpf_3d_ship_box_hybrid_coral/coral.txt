@@ -1,0 +1,6 @@
+# REEF3D::CORAL model of fnpf_3d_ship_box_hybrid_coral: the ship free in six degrees of freedom, MMG hybrid, propeller and rudder from ship.dat (X 350)
+# Architect: Hans Bihs
+time dt 0.01 end 1000
+output dt 0.02 file ship.dat
+body ship mass 1 cog 4.064 1.5 0.8 rpy 0 0 180
+fluid_body ship

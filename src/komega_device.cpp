@@ -434,6 +434,11 @@ bool komega_device::lists(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
         b[3*ncell+q] = (unsigned char)(side(p->flag2,q,sj,1) + 4*side(p->flag3,q,1,sj));
     }
 
+    big[0] = -1.0;
+    cells.assign(size_t(ncell),0);
+    LOOP
+    cells[size_t(IJK)] = 1;
+
     // the ghost cells
     const int gcv[3] = {20,30,24};
 
@@ -693,19 +698,37 @@ bool komega_device::start(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
         dev->put(oE0,m->eddyv0.V,ncell);
         dev->put(oE,a->eddyv.V,ncell);
 
+        // the distance to the wall is that of the start of the run (driver::driver_ini_cfd)
+        if(p->T36==2)
+        dev->put(oWD,a->walld.V,ncell);
+
+        big[0] = big[1] = -1.0;
+
         mod = m;
         holder = this;
         there = true;
     }
 
-    // values below a millionth of the largest count as this much in the test of the sweeps
-    const cfd_rows R4(p,3);
-    double small[2];
+    // values below a millionth of the largest count as this much in the test of the sweeps. The largest was found when
+    // the result of the last step was read; from the host in the first step and where the cells have changed
+    if(big[0]<0.0 || cfd_share_mode()!=1)
     {
+    const cfd_rows R4(p,3);
     const double *kv=m->kin.V, *wv=m->eps.V;
-    small[0] = MAX(1.0e-6*R4.largest(0.0,[&](long q, int kk){return kv[q+kk];}),1.0e-14);
-    small[1] = MAX(1.0e-6*R4.largest(0.0,[&](long q, int kk){return wv[q+kk];}),1.0e-10);
+    const double hk = R4.largest(0.0,[&](long q, int kk){return kv[q+kk];});
+    const double hw = R4.largest(0.0,[&](long q, int kk){return wv[q+kk];});
+
+    if(cfd_share_mode()==2 && big[0]>=0.0 && (big[0]!=hk || big[1]!=hw))
+    cfd_share_complain("the largest k and omega");
+
+    big[0] = hk;
+    big[1] = hw;
     }
+
+    const double small[2] = {MAX(1.0e-6*big[0],1.0e-14),MAX(1.0e-6*big[1],1.0e-10)};
+
+    if(cfd_share_mode()==2 && p->T36==2)
+    cfd_share::compare("distance to the wall",a->walld.V,dev->root(),dev->view_base()+oWD,ncell,p->count);
 
     // the velocities where the projection left them on the device, the viscosity where the diffusion has it
     long at[3] = {0,0,0};
@@ -736,8 +759,6 @@ bool komega_device::start(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
 
     if(p->T36>0)
     dev->put(oPH,a->phi.V,ncell);
-    if(p->T36==2)
-    dev->put(oWD,a->walld.V,ncell);
 
     // the level of the free surface is that of epsfsf
     pflow->waterlevel_update(p,a,pgc);
@@ -862,6 +883,9 @@ bool komega_device::start(lexer *p, fdm *a, ghostcell *pgc, ioflow *pflow, komeg
     dev->get_where(oA[0],take[0].data(),ncell,m->kin.V);
     dev->get_where(oA[1],take[1].data(),ncell,m->eps.V);
     dev->get_where(oE,take[2].data(),ncell,a->eddyv.V);
+
+    for(int eq=0; eq<2; ++eq)
+    big[eq] = dev->largest_where(oA[eq],cells.data(),ncell);
 
     // the edges between two sides, from the ghost cells (ghostcell::start4)
     if(p->Y40==1 || p->Y40==3)

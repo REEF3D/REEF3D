@@ -1,0 +1,24 @@
+{
+ "base": "fnpf_3d_amr_basin_mpi2",
+ "ctrl_set": {
+  "G 1": "2"
+ },
+ "ctrl_add": [
+  "G 11 14.0 16.0 5.0 7.0 1",
+  "N 16 3"
+ ],
+ "steps": 20,
+ "description": "fnpf_3d_amr_basin_mpi2 with a second level and the Laplace solves of all grids on the reference device (N 16 3), 2 ranks",
+ "tags": [
+  "3d",
+  "fnpf",
+  "amr",
+  "solver",
+  "mpi"
+ ],
+ "covers": [
+  "reefmg_composite: the composite solve on the device (N 16 3)",
+  "fnpf_amr_device: the defect correction in double"
+ ],
+ "architect": "Hans Bihs"
+}

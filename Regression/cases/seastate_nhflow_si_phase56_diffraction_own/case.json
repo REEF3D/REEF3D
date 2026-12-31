@@ -1,0 +1,15 @@
+{
+ "description": "the breakwater, the beach and the tide of seastate_sflow_phase56_diffraction_own with the hydrostatic semi-implicit NHFLOW (A 510 11, 4 layers) as host: the wave force of A 718 4 in its layers.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "2d",
+  "nhflow",
+  "semi_implicit",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_nhflow with A 718 4"
+ ]
+}

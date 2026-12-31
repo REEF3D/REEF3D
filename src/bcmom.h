@@ -25,6 +25,7 @@ Author: Hans Bihs
 
 #include "surftens.h"
 #include "roughness.h"
+#include "wall_cut.h"
 
 class lexer;
 class fdm;
@@ -53,6 +54,14 @@ private:
     void wall_law_u(lexer*,fdm*,field&,field*const*,int,int,int,int,int,bool);
     void wall_law_v(lexer*,fdm*,field&,field*const*,int,int,int,int,int,bool);
     void wall_law_w(lexer*,fdm*,field&,field*const*,int,int,int,int,int,bool);
+
+    // D 1 2: the walls in the cut cells (wall_cut.h), the list kept as long as the open fractions are the same
+    void wall_law_cut(lexer*,fdm*,field&,field*const*,int c);
+    bool cut_face(lexer*,fdm*,int c,const int*);
+    std::vector<cut_wall> cw[3];
+    bool cw_done[3]={false,false,false};
+    unsigned long long cw_sum[3]={0,0,0};
+    const fdm *cw_a[3]={nullptr,nullptr,nullptr};
 
     // |U| u at a face of the wall law, relative to the wall; df: a direct forcing face, perhaps of a moving body
     double wall_vel(lexer*,fdm*,field&,field*const*,int,int,int,int,int,bool);

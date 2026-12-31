@@ -358,8 +358,11 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     const double rm2 = rm*rm;
 
     std::vector<double> crad2(n);
-    for(int l=0; l<n; ++l)
+    host_range(long(n),[&](long s, long e)
+    {
+    for(long l=s; l<e; ++l)
     crad2[l] = crad[l]>0.0 ? crad[l]*crad[l] : 1.0e-300;
+    });
 
     std::vector<double> H;
     halo(p,pgc,H);
@@ -371,9 +374,14 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     auto clampc = [&](int c, int nc) { return std::max(-fm,std::min(c,nc+fm-1)); };
 
     // the particles of this rank and the halo: their kernel weights at the cell centres around
-    auto deposit = [&](double x, double y, double z, double vol)
+    // (of the cells lo ... hi-1 along x)
+    auto deposit = [&](int lo, int hi, double x, double y, double z, double vol) __attribute__((noinline))
     {
         const int ci = clampc(cellat(p,0,x),p->knox);
+
+        if(ci+3<lo || ci-3>=hi)
+        return;
+
         const int cj = p->j_dir==1 ? clampc(cellat(p,1,y),p->knoy) : 0;
         const int ck = clampc(cellat(p,2,z),p->knoz);
 
@@ -395,7 +403,7 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         dz2[tk-k0] = dz*dz;
         }
 
-        for(int ti=std::max(ci-3,0); ti<=std::min(ci+3,p->knox-1); ++ti)
+        for(int ti=std::max(ci-3,lo); ti<=std::min(ci+3,hi-1); ++ti)
         {
             const double dx = x - p->XP[ti+marge];
 
@@ -434,7 +442,7 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     for(int ck=0; ck<p->knoz; ++ck)
     band[2] = std::max(band[2], 3.0*p->DZN[ck+marge]);
 
-    auto images = [&](double x, double y, double z, double vol)
+    auto images = [&](int lo, int hi, double x, double y, double z, double vol)
     {
         double xs[2] = {x,x}, ys[2] = {y,y}, zs[2] = {z,z};
         int nx=1, ny=1, nz=1;
@@ -467,7 +475,7 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         for(int a1=0; a1<nx; ++a1)
         for(int a2=0; a2<ny; ++a2)
         for(int a3=0; a3<nz; ++a3)
-        deposit(xs[a1],ys[a2],zs[a3],vol);
+        deposit(lo,hi,xs[a1],ys[a2],zs[a3],vol);
     };
 
     // F 76 1: in the stages of the step a particle may be beyond an open boundary (pic_f::stage),
@@ -477,19 +485,27 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         return (x>=xglo_e && (!outflowsrc || x>p->XN[p->knox+marge+3])) || (x<xglo_s && (!inflowsrc || x<p->XN[marge-3]));
     };
 
-    for(const auto &q : P)
-    if(!beyond(q.x))
-    images(q.x,q.y,q.z,q.vol);
+    slabs(p,0,p->knox,4,band[0],[&](int lo, int hi, auto part)
+    {
+        part([&](const pic_data *q, const pic_data *e)
+        {
+            for(; q<e; ++q)
+            if(!beyond(q->x))
+            images(lo,hi,q->x,q->y,q->z,q->vol);
+        });
+    });
 
     for(size_t m=0; m+NH<=H.size(); m+=NH)
     if(!beyond(H[m]))
-    images(H[m],H[m+1],H[m+2],H[m+3]);
+    images(0,p->knox,H[m],H[m+1],H[m+2],H[m+3]);
 
     // the new level set: near the surface from the water fraction, the old one extended elsewhere
     std::vector<char> &inband = sband;
     inband.assign(n,0);
 
-    for(int ci=0; ci<p->knox; ++ci)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int ci=i0; ci<i1; ++ci)
     for(int cj=0; cj<p->knoy; ++cj)
     for(int ck=0; ck<p->knoz; ++ck)
     {
@@ -528,6 +544,7 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         inband[l] = 1;
         }
     }
+    });
 }
 
 // The cells deep in the water: phi of the step before at least 3 cells there (a particle moves less than one in a step),
@@ -574,23 +591,36 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
 
     // the water of the particles per cell
     std::vector<double> vc(ng,0.0);
-    auto add = [&](double x, double y, double z, double vol)
+    auto add = [&](int lo, int hi, double x, double y, double z, double vol)
     {
         const int ci = std::max(-fm,std::min(cellat(p,0,x),p->knox+fm-1));
+
+        if(ci<lo || ci>=hi)
+        return;
+
         const int cj = d3 ? std::max(-fm,std::min(cellat(p,1,y),p->knoy+fm-1)) : 0;
         const int ck = std::max(-fm,std::min(cellat(p,2,z),p->knoz+fm-1));
         vc[gid(ci,cj,ck)] += vol;
     };
 
-    for(const auto &q : P)
-    add(q.x,q.y,q.z,q.vol);
+    slabs(p,-fm,p->knox+fm,1,0.0,[&](int lo, int hi, auto part)
+    {
+        part([&](const pic_data *q, const pic_data *e)
+        {
+            for(; q<e; ++q)
+            add(lo,hi,q->x,q->y,q->z,q->vol);
+        });
+    });
 
     for(size_t m=0; m+NH<=H.size(); m+=NH)
-    add(H[m],H[m+1],H[m+2],H[m+3]);
+    add(-fm,p->knox+fm,H[m],H[m+1],H[m+2],H[m+3]);
 
     std::vector<char> low(ng), old;
-    for(size_t g=0; g<ng; ++g)
+    host_range(long(ng),[&](long s, long e)
+    {
+    for(long g=s; g<e; ++g)
     low[g] = vc[g]<halfcell[g];
+    });
 
     // f: 1 where a cell within r cells of it has 1, along one axis after the other
     auto spread = [&](std::vector<char> &f, int r)
@@ -601,21 +631,27 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
         for(int ax=0; ax<3; ++ax)
         if(len[ax]>1)
         {
-            old = f;
+            old.resize(ng);
+            host_range(long(ng),[&](long s, long e) { std::copy(f.begin()+s,f.begin()+e,old.begin()+s); });
             const size_t block = size_t(len[ax])*st[ax];
 
-            for(size_t b=0; b<ng; b+=block)
+            // the entries s0 ... e0-1
+            host_range(long(ng),[&](long s0, long e0)
+            {
+            for(size_t b=size_t(s0)/block*block; b<size_t(e0); b+=block)
             for(int m=1; m<=std::min(r,len[ax]-1); ++m)
             {
                 const size_t s = size_t(m)*st[ax];
                 char *to = f.data()+b;
                 const char *from = old.data()+b;
+                const size_t g0 = size_t(s0)>b ? size_t(s0)-b : 0, g1 = std::min(block,size_t(e0)-b);
 
-                for(size_t g=0; g+s<block; ++g)
+                for(size_t g=g0; g<std::min(g1,block-s); ++g)
                 to[g] |= from[g+s];
-                for(size_t g=s; g<block; ++g)
+                for(size_t g=std::max(g0,s); g<g1; ++g)
                 to[g] |= from[g-s];
             }
+            });
         }
     };
 
@@ -624,7 +660,9 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
     deep.assign(size_t(p->knox)*p->knoy*p->knoz,0);
     inner.assign(ng,0);
 
-    for(int ci=0; ci<p->knox; ++ci)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int ci=i0; ci<i1; ++ci)
     for(int cj=0; cj<p->knoy; ++cj)
     for(int ck=0; ck<p->knoz; ++ck)
     {
@@ -636,6 +674,7 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
         else
         inner[g] = 1;
     }
+    });
 
     // the kernel ends 2 mean spacings from the particle, which is up to half a cell off its centre
     double rm=0.0, dm=1.0e30;
@@ -650,8 +689,11 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
 
     spread(inner,rm<=2.4*dm ? 2 : 3);
 
-    for(size_t g=0; g<ng; ++g)
+    host_range(long(ng),[&](long s, long e)
+    {
+    for(long g=s; g<e; ++g)
     inner[g] = !inner[g];
+    });
 }
 
 void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)

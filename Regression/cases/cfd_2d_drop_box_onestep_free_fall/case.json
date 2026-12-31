@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_heave_onestep_singlephase",
+ "np": 1,
+ "steps": 40,
+ "ctrl_set": {
+  "X 21": "100.0",
+  "X 110": "0.9 1.1 0.0 0.02 0.55 0.70"
+ },
+ "description": "A light box (density 100) dropped 5 cm above the water, single phase F 41 1, N 40 5 with X 14 11: in the air the added mass of the hull is 0 and the box falls with g (0.49 m/s after 0.05 s). Before, an added mass of 0 was taken for a failed solve, the coupling fell back on X 197 and the box fell with 0.80 m/s (validation CFD Direct Forcing/17).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "onestep"
+ ],
+ "covers": [
+  "sixdof_obj_cfd::added_mass_run: a hull out of the water"
+ ]
+}
