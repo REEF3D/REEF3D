@@ -283,6 +283,9 @@ public:
     virtual bool sync(std::string &err)=0;
     //  the launches so far start on the device, without waiting for them
     virtual void flush() {}
+    //  the launches so far start (flush), and a wait for them alone: launches queued after mark() may still run
+    virtual long mark() {flush(); return 0;}
+    virtual bool wait(long m, std::string &err) {(void)m; return sync(err);}
 
     //  seconds the device was busy; 0 where not measured
     virtual double busy() const {return 0.0;}
@@ -656,7 +659,11 @@ private:
     void nh_sum(int n, int form, int slot);
     double nh_scalar(int m) const;
     long cvec(int v) const {return v==-9 ? czero : (v==-1 ? cl[0].b : (v==-2 ? cl[0].x : (v<=cm ? cV[v] : cZ[v-cm-1])));}
-    static int nh_krylov(nhf_team &T, double r0, double beta, double stop, bool refresh, double &res);
+    static int nh_krylov(nhf_team &T, double r0, double beta, double stop, bool refresh, bool ahead, double &res);
+    static void nh_ahead(nhf_team &T, bool refresh);         // the first iteration before the residual of the start is known
+    bool cmat=false;                                        // the blocks of a solve before are in the memory
+    int csolve=0;                                           // the solve of the step (nco)
+    int clast[4]={0,0,0,0};                                 // the iterations of the solves of the step before (what is queued ahead)
     static void nh_team_solve(nhf_team &T, int nco);
     void nh_begin(lexer *p, const nhf_host_par &H, int nco);
     int cteam=0;                                            // the place in the team of the solve

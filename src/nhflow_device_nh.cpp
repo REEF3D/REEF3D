@@ -300,13 +300,35 @@ double nhflow_device::nh_scalar(int m) const
     return bits==64 ? ((const double*)F)[offF[NA_CMG]+csc+m] : double(((const float*)F)[offF[NA_CMG]+csc+m]);
 }
 
+// the hierarchy if it is made new (refresh), V0 = b/|b| with the norm in slot 0, the V-cycle and the product of the first
+// iteration, queued behind the residual of the start
+void nhflow_device::nh_ahead(nhf_team &T, bool refresh)
+{
+    T.each([&](nhflow_device &d, lexer*)
+    {
+    if(refresh)
+    d.nh_build();
+    d.nh_run(NHK_cscl,0,{d.cl[0].b,d.cV[0],0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,1,0,0,0);
+    });
+
+    nh_vcycle(T,0,cm+1);
+
+    T.each([&](nhflow_device &d, lexer*)
+    { d.nh_run(NHK_capl,0,{d.cl[0].D,d.cl[0].O,d.cZ[0],d.cV[1],d.cl[0].b},long(d.cl[0].nx)*d.cl[0].ny,0); });
+
+    T.g[0]->be->flush();
+}
+
 // A x = b (b: level 0, cl[0].b), x (cl[0].x) from zero; r0, beta: the largest residual of a row and the 2-norm of b; stop: the
 // largest residual of a row at the end; refresh: a new hierarchy.  The iterations; -1 the solve failed.
 // T: the grids of the system.  Several grids (the blocks of a multi-block grid): the vectors hold the own columns of every
 // grid and one column around them, which takes the values of the columns it stands for (T.fill) before a product and in the
 // V-cycle, on every level; the sums over the grids are added on the device (nhk_cgs).  The multigrid is one of all grids: two
 // and four blocks take the iterations of one grid (the additive Schwarz of nhflow_amr::si_nh_solve about twice as many)
-int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, bool refresh, double &res)
+// ahead: nh_ahead has queued the first iteration.  The two passes of the Gram-Schmidt process of an iteration go to the device
+// at once, and behind them the V-cycle and the product of the next iteration where the solve of the step before took more
+// iterations: the device works on while the host waits for the scalars.  What is queued ahead does not change the result
+int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, bool refresh, bool ahead, double &res)
 {
     nhflow_device &me = *T.g[0];
     const int VB = -1, VX = -2, VZ = cm+1;          // b, x, the first Z (cvec)
@@ -340,15 +362,21 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
         { d.nh_run(NHK_capl,0,{d.cl[0].D,d.cl[0].O,d.cvec(v),d.cvec(w),d.cl[0].b},long(d.cl[0].nx)*d.cl[0].ny,form); });
     };
 
-    // the slots of the scalars: 0, 1 the norm and the maximum, nsub the norm after the last launch of nhk_csub, 8+l the
-    // products with the vectors l >= 4, n0s-4 .. n0s-1 those with the first four, n0s the norm before
-    const int nsub = 4, n0s = 8+cm+4;
+    // the slots of the scalars: 0, 1 the norm and the maximum, 4, 5 those of the start with phi = 0 (nh_team_solve); of the two
+    // passes from s0: s0 the norm after the last launch of nhk_csub, s0+1 .. s0+4 the products with the first four vectors, s0+5
+    // the norm before, s0+2+l the products with the vectors l >= 4
+    const int s1 = 8, s2 = 8+2+cm;
 
     if(refresh)
     {
-    build();
+        if(!ahead)
+        build();
+
     fresh = true;
     }
+
+    // the iterations of the solve of the step before
+    const int expect = me.clast[std::min(me.csolve,3)];
 
     res = r0;
     int rv = VB;                // the residual of the start of the cycle
@@ -356,9 +384,12 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
     for(int cyc=0; cyc<40; ++cyc)
     {
         // V0 = r/|r|: its norm from the sums on the device (slot 0)
+        if(!ahead)
+        {
         dot(rv,z4,0,1,0);
         T.each([&](nhflow_device &d, lexer*)
         { d.nh_run(NHK_cscl,0,{d.cvec(rv),d.cV[0],0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,1,0,0,0); });
+        }
 
         const double target = 0.9*beta*stop/res;
         std::fill(g.begin(),g.end(),0.0);
@@ -367,25 +398,26 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
 
         while(jj<cm)
         {
+            if(!ahead)
+            {
             nh_vcycle(T,jj,VZ+jj);
             product(VZ+jj,jj+1,0);
+            }
 
-            // classical Gram-Schmidt, four vectors per launch; again where the norm drops below 1/sqrt(2) of the one before
-            for(int l=0; l<=jj; ++l)
-            H[l*cm+jj] = 0.0;
+            ahead = false;
 
-            double h1 = 0.0;
-
-            for(int pass=0; pass<2; ++pass)
+            // classical Gram-Schmidt in two passes, four vectors per launch
+            for(int s0 : {s1,s2})
             {
                 int v[4];
+                auto slot = [&](int l){ return l==0 ? s0+1 : s0+2+l; };
 
-                // the products with the vectors; the launch of the first four adds the norm (n0s)
+                // the products with the vectors; the launch of the first four adds the norm
                 for(int l=0; l<=jj; l+=4)
                 {
                 for(int q=0; q<4; ++q)
                 v[q] = l+q<=jj ? l+q : -9;
-                dot(jj+1,v,l==0 ? n0s-4 : 8+l,l==0 ? 2 : 0,std::min(4,jj+1-l));
+                dot(jj+1,v,slot(l),l==0 ? 2 : 0,std::min(4,jj+1-l));
                 }
 
                 // the last launch adds the norm of the result
@@ -397,34 +429,44 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
                 T.each([&](nhflow_device &d, lexer*)
                 {
                 d.nh_run(NHK_csub,0,{d.cV[jj+1],d.cvec(v[0]),d.cvec(v[1]),d.cvec(v[2]),d.cvec(v[3]),d.cpart,d.csc},d.cparts,last ? 1 : 0,0,
-                         std::min(4,jj+1-l),l==0 ? n0s-4 : 8+l);
+                         std::min(4,jj+1-l),slot(l));
 
                 if(last)
-                d.nh_sum(1,0,nsub);
+                d.nh_sum(1,0,s0);
                 });
 
                 if(last)
-                T.gsum(nsub,1,0);
+                T.gsum(s0,1,0);
                 }
-
-                me.be->sync(err);
-                ++me.nsync;
-
-                if(!err.empty())
-                return -1;
-
-                for(int l=0; l<=jj; ++l)
-                H[l*cm+jj] += me.nh_scalar(l<4 ? n0s-4+l : 8+l);
-
-                const double n0 = me.nh_scalar(n0s), n1 = me.nh_scalar(nsub);
-                h1 = sqrt(std::max(n1,0.0));
-
-                if(!std::isfinite(n0) || !std::isfinite(n1))
-                return -1;
-
-                if(n1 > 0.5*n0)
-                break;
             }
+
+            const long mk = me.be->mark();
+            const bool look = cyc==0 && jj+1<cm && it+1<expect;
+
+            // the next iteration behind it
+            if(look)
+            {
+            T.each([&](nhflow_device &d, lexer*)
+            { d.nh_run(NHK_cscl,0,{d.cV[jj+1],0,0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,0,0,0,s2); });
+            nh_vcycle(T,jj+1,VZ+jj+1);
+            product(VZ+jj+1,jj+2,0);
+            me.be->flush();
+            ahead = true;
+            }
+
+            me.be->wait(mk,err);
+            ++me.nsync;
+
+            if(!err.empty())
+            return -1;
+
+            for(int l=0; l<=jj; ++l)
+            H[l*cm+jj] = me.nh_scalar(l<4 ? s1+1+l : s1+2+l) + me.nh_scalar(l<4 ? s2+1+l : s2+2+l);
+
+            const double n1 = me.nh_scalar(s2), h1 = sqrt(std::max(n1,0.0));
+
+            if(!std::isfinite(me.nh_scalar(s1+5)) || !std::isfinite(n1))
+            return -1;
 
             H[(jj+1)*cm+jj] = h1;
 
@@ -448,10 +490,12 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
             if(fabs(g[jj])<=target || h1<=0.0)
             break;
 
-            if(jj<cm)
+            if(jj<cm && !ahead)
             T.each([&](nhflow_device &d, lexer*)
-            { d.nh_run(NHK_cscl,0,{d.cV[jj],0,0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,0,0,0,nsub); });
+            { d.nh_run(NHK_cscl,0,{d.cV[jj],0,0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,0,0,0,s2); });
         }
+
+        ahead = false;
 
         for(int l=jj-1; l>=0; --l)
         {
@@ -879,6 +923,22 @@ void nhflow_device::nh_team_solve(nhf_team &T, int nco)
         T.around(1);
         }
 
+        // the hierarchy: as nh_solve_mg
+        auto lagpat = [&](bool set)
+        {
+            int c = 0;
+            long na = 0;
+            for(int n=0; n<ng; ++n)
+            c += bits==64 ? T.g[n]->nh_lagpat<double>(T.p[n],set,na) : T.g[n]->nh_lagpat<float>(T.p[n],set,na);
+            return c;
+        };
+
+        const int pchg = lagpat(false);
+        // (a further solve of the step has the matrix of the one before)
+        const bool refresh = !me.cfresh || pchg>0 || dryreg
+                             || (nco==0 && (me.clagc+1>=4 || fabs(p->dt/std::max(me.clagdt,1.0e-20) - 1.0)>0.1 || me.cit1>me.clagit+1));
+        const bool same = nco>0 && itw==0 && !refresh && me.cmat;
+
         // the residual of the state: the face discharges with it, the rows
         T.each([&](nhflow_device &d, lexer *q)
         {
@@ -886,6 +946,7 @@ void nhflow_device::nh_team_solve(nhf_team &T, int nco)
         d.nh_faces(H);
         d.si_faces(q);
         d.nh_rows(H,NHK_cres);
+        if(!same)
         d.nh_rows(H,NHK_casm);
         });
         T.each([&](nhflow_device &d, lexer*)
@@ -920,7 +981,17 @@ void nhflow_device::nh_team_solve(nhf_team &T, int nco)
         T.gsum(4,2,1);
         }
 
-        me.be->sync(err);
+        me.cmat = true;
+        me.csolve = nco;
+
+        // the first iteration behind it, where the solve of the step before took one
+        const long mk = me.be->mark();
+        const bool ahead = first && me.clast[std::min(nco,3)]>0;
+
+        if(ahead)
+        nh_ahead(T,refresh);
+
+        me.be->wait(mk,err);
         ++me.nsync;
 
         if(first)
@@ -935,22 +1006,8 @@ void nhflow_device::nh_team_solve(nhf_team &T, int nco)
 
         if(ok && r0>0.0)
         {
-            // the hierarchy: as nh_solve_mg
-            auto lagpat = [&](bool set)
-            {
-                int c = 0;
-                long na = 0;
-                for(int n=0; n<ng; ++n)
-                c += bits==64 ? T.g[n]->nh_lagpat<double>(T.p[n],set,na) : T.g[n]->nh_lagpat<float>(T.p[n],set,na);
-                return c;
-            };
-
-            const int pchg = lagpat(false);
-            // (a further solve of the step has the matrix of the one before)
-            const bool refresh = !me.cfresh || pchg>0 || dryreg
-                                 || (nco==0 && (me.clagc+1>=4 || fabs(p->dt/std::max(me.clagdt,1.0e-20) - 1.0)>0.1 || me.cit1>me.clagit+1));
             double res = 0.0;
-            const int it = nh_krylov(T,r0,beta,stop,refresh,res);
+            const int it = nh_krylov(T,r0,beta,stop,refresh,ahead,res);
             ok = it>=0;
 
             if(ok)
@@ -983,6 +1040,10 @@ void nhflow_device::nh_team_solve(nhf_team &T, int nco)
 
         if(!ok)
         {
+        // (what was queued ahead)
+        std::string e;
+        me.be->sync(e);
+
             if(itwd==1 || allhyd)
             {
             me.fail = "the coupled eta-phi system (A 520 > 0) has no finite solution";
@@ -1052,6 +1113,8 @@ void nhflow_device::nh_team_solve(nhf_team &T, int nco)
 
     if(nco==0)
     me.cit1 = it1;
+
+    me.clast[std::min(nco,3)] = its/std::max(passes,1);
 
     // the solution: the face discharges and the transport of the step
     T.each([&](nhflow_device &d, lexer *q)
