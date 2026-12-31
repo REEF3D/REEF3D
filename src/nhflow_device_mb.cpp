@@ -1015,6 +1015,12 @@ void nhflow_device_mb::solve(lexer *p, ghostcell *pgc)
     std::string err;
 
     // the whole solve on the GPU (gsolve); the host's solve if it fails
+    if(gstate==0 && kmg!=nullptr && kinb)
+    {
+    be->sync(err);
+    gfirst();
+    }
+
     if(gstate==1)
     {
         const double tg = mb_now();
@@ -1990,6 +1996,8 @@ void nhflow_device_mb::si_pull(lexer *p)
 {
     for(size_t n=0; n<dev.size(); ++n)
     dev[n]->si_pull(lx[n]);
+
+    gwpat(false);
 }
 
 bool nhflow_device_mb::reduce(double *mx, bool &dry, double &wlmin)

@@ -48,7 +48,8 @@ struct nhflow_stage_obj;
 //  so that the cells around the blocks and the ring of the native grid take the values of the cells they stand for on the
 //  device (nhk_mbfill), and the patches their cells around them, the coarse faces next to them and the covered cells
 //  (nhk_lvfill, nhk_lvmatch, nhk_lvrest).  The parts of the step run on every grid in the order of nhflow_amr::si_step; the
-//  eta system of all grids and levels is one, solved by the host (nhflow_amr::si_solve with the rows of the devices).
+//  eta system of all grids and levels is one: without patches in single precision on one REEFMG device (gsolve), else solved by
+//  the host (nhflow_amr::si_solve with the rows of the devices).
 class nhflow_device_mb
 {
 public:
@@ -186,8 +187,9 @@ private:
     //  cells from the arrays of the grids into level 0 (nhk_krows), the Krylov solve of kmg from the residual of the start,
     //  the correction added to eta (nhk_kupd), the cells around the grids filled (S_ETI) and the ghost cells of the faces of
     //  the open water level set (nhk_kbcl), all queued; the host waits for the device before the solve and, with the wetting
-    //  and drying iteration (A 537 1), after each pass for the new wet pattern.  Made from the own cells of the first solve
-    //  (the host's, glists); REEF3D_NHFLOW_DEVICE_GSOLVE=0: the host's solve with kmg as before
+    //  and drying iteration (A 537 1), after each pass for the new wet pattern.  The lists are made before the first solve
+    //  (gfirst, glists), the wet pattern goes into the checkpoints (gwpat); REEF3D_NHFLOW_DEVICE_GSOLVE=0: the host's solve
+    //  with kmg as before
     long gcap = 0, gbcap = 0;               // the room of the lists (create)
     long gI = 0, gT = 0, gBI = 0;           // in I: the entries (4 each), the table of the grids (8 each), the ghost cells (2)
     long gF = 0, gW = 0, gBV = 0;           // in F: the face factors (4 each), the wet pattern, the levels of the ghost cells
@@ -200,6 +202,8 @@ private:
     struct gbcell { int n, i, j; };
     std::vector<gbcell> gbc;
     void glists(std::vector<reefamr::rsi_kgrid>&);
+    void gfirst();
+    bool gwpat(bool back);
     bool gsolve(lexer*);
     void gwet(lexer*, int pass, std::vector<int> &chg);
     long gsolves = 0, gits = 0, gpasses = 0, gfail = 0;
