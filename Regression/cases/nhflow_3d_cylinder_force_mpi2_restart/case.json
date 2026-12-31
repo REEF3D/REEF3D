@@ -7,14 +7,15 @@
   {
    "case": "nhflow_3d_cylinder_force_mpi2_ckpt",
    "copy": [
-    "REEF3D_Checkpoint"
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_Force"
    ]
   }
  ],
  "ctrl_set": {
   "I 45": "20"
  },
- "description": "the restart of nhflow_3d_cylinder_force_mpi2_ckpt from step 20 (I 45 20): the open cell faces of a fixed solid with the history of their velocities; regression.py ranks: bitwise the uninterrupted run.",
+ "description": "the restart of nhflow_3d_cylinder_force_mpi2_ckpt from step 20 (I 45 20): the open cell faces of a fixed solid with the history of their velocities, the force file (P 81) goes on; regression.py ranks: bitwise the uninterrupted run.",
  "tags": [
   "3d",
   "nhflow",
@@ -24,10 +25,8 @@
   "restart"
  ],
  "covers": [
-  "nhflow_bodyflux::ckpt_fields (openfix) (read)"
+  "nhflow_bodyflux::ckpt_fields (openfix) (read)",
+  "nhflow_force::print_ini (continued file)"
  ],
- "architect": "Hans Bihs",
- "same_as_skip": [
-  "REEF3D_NHFLOW_Force/REEF3D_NHFLOW_Force-1.dat"
- ]
+ "architect": "Hans Bihs"
 }

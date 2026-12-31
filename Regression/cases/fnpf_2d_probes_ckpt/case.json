@@ -1,0 +1,30 @@
+{
+ "base": "fnpf_2d_6dof_box",
+ "np": 1,
+ "steps": 120,
+ "ctrl_set": {
+  "P 48": "47",
+  "P 49": "0"
+ },
+ "ctrl_add": [
+  "P 65 8.0 0.025 0.3",
+  "P 66 4.0 0.025 0.3",
+  "P 80 1",
+  "P 85 9.0 0.025 0.05 1.0 2.0",
+  "P 88 9.0 0.025",
+  "P 140 9.0 0.025"
+ ],
+ "description": "the waves and the floating box of fnpf_2d_6dof_box with velocity probes (P 65, P 66), an ALE force gauge (P 85), a kinematics gauge (P 88) and a run-up gauge (P 140), a checkpoint every 47 steps: the uninterrupted run of fnpf_2d_probes_restart.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "waves",
+  "probes",
+  "checkpoint"
+ ],
+ "covers": [
+  "fnpf_force_ale::ckpt_state"
+ ],
+ "architect": "Hans Bihs"
+}

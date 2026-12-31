@@ -1,0 +1,33 @@
+{
+ "base": "nhflow_2d_si_nh_wetdry_breaking_ckpt",
+ "np": 1,
+ "steps": 60,
+ "same_as": "nhflow_2d_si_nh_wetdry_breaking_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_2d_si_nh_wetdry_breaking_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_RUNUP",
+    "REEF3D_NHFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "34"
+ },
+ "description": "the restart of nhflow_2d_si_nh_wetdry_breaking_ckpt from step 34 (I 45 34): the file of the run-up gauges (P 133) goes on, the largest run-up (P 134) is that of the whole run; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "waves",
+  "wetdry",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "nhflow_print_runup_gage_x (continued file)",
+  "nhflow_print_runup_max_gage_x::ckpt_restore"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -91,6 +91,8 @@ TEXT_OUTPUT_GLOBS = [
     "REEF3D_NHFLOW_6DOF/*.dat",
     "REEF3D_NHFLOW_AMR/*.dat",
     "REEF3D_NHFLOW_Membrane/*.dat",     # membranes (X 330)
+    "REEF3D_NHFLOW_RUNUP/*.dat",        # run-up gauges (P 133, P 134)
+    "REEF3D_NHFLOW_Force_ALE/*.dat",    # ALE force gauges (P 85)
     "REEF3D_NHFLOW_Tidal/*.vts",        # long-run statistics (P 160): the maps (their value rows)
     "REEF3D_NHFLOW_Tidal/*.txt",
     "REEF3D_NHFLOW_Particles/*.dat",
