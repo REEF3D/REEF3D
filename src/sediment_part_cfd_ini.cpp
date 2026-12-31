@@ -23,6 +23,7 @@ Authors: Hans Bihs, Alexander Hanke
 #include"sediment_part.h"
 #include"CPM.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"ghostcell.h"
 #include"fdm.h"
 #include"bedshear.h"
@@ -104,6 +105,7 @@ void sediment_part::topo_flags_off(lexer *p, fdm *a, ghostcell *pgc)
     double psi = p->j_dir==1 ? -p->X41*(1.0/3.0)*(p->DXN[0+marge]+p->DYN[0+marge]+p->DZN[0+marge]) : -p->X41*0.5*(p->DXN[0+marge]+p->DZN[0+marge]);
     
     std::vector<int> ci,cj,ck;
+    cfd_flags_touched();
     
     BASELOOP
     if(p->flag4[IJK]<0 && (p->solidread==0 || a->solid(i,j,k)>=psi))

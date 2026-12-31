@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"idiff2_FS_device.h"
 #include"pic_gfm.h"
 #include"host_threads.h"
+#include"cfd_share.h"
 #include"godunov_device.h"
 #include"idiff2_FS.h"
 #include"diff_forced.h"
@@ -157,6 +158,24 @@ bool idiff2_FS_device::apply_hold(lexer *p, fdm *a, ghostcell *pgc, int c, field
     return true;
 }
 
+// the viscosities where another scheme has them on the device of the rank, or sent and given to the others
+void idiff2_FS_device::viscosities(lexer *p, fdm *a)
+{
+    if(!cfd_share::take(cfd_share::VISC,a->visc.V,dev,ncell,p->count,lVI))
+    {
+    dev->put(oVI,a->visc.V,ncell);
+    cfd_share::give(cfd_share::VISC,a->visc.V,dev,oVI);
+    lVI = oVI;
+    }
+
+    if(!cfd_share::take(cfd_share::EDDY,a->eddyv.V,dev,ncell,p->count,lED))
+    {
+    dev->put(oED,a->eddyv.V,ncell);
+    cfd_share::give(cfd_share::EDDY,a->eddyv.V,dev,oED);
+    lED = oED;
+    }
+}
+
 // the explicit part that is on the device to its fields: its cells there are 0
 void idiff2_FS_device::explicit_flush()
 {
@@ -212,8 +231,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     dev->put(oV,v.V,ncell);
     dev->put(oW,w.V,ncell);
     }
-    dev->put(oVI,a->visc.V,ncell);
-    dev->put(oED,a->eddyv.V,ncell);
+    viscosities(p,a);
     sU = u.V; sV = v.V; sW = w.V;
     appsent = true;
     velown = -1;
@@ -228,7 +246,7 @@ bool idiff2_FS_device::apply(lexer *p, fdm *a, ghostcell *pgc, int c, field &D, 
     H.si=p->jmax*p->kmax; H.sj=p->kmax;
     H.knox=p->knox; H.knoy=p->knoy; H.knoz=p->knoz;
     H.jdir=p->j_dir; H.mg=marge; H.ipol=c+1;
-    H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aVI=int(oVI); H.aED=int(oED);
+    H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aVI=int(lVI); H.aED=int(lED);
     H.aX0=int(oX0); H.aOUT=int(oOUT); H.bM=int(long(c)*ncell);
     H.aN0=int(oDN[0]); H.aN1=int(oDN[1]); H.aN2=int(oDN[2]);
     H.aP0=int(oDP[0]); H.aP1=int(oDP[1]); H.aP2=int(oDP[2]);
@@ -587,7 +605,7 @@ void idiff2_FS_device::refresh(lexer *p, fdm *a, int c)
     {
         const size_t nd = size_t(ncell)*sizeof(double);
 
-        if(long(ssol.size())!=ncell || !host_same(ssol.data(),a->solid.V,nd) || !host_same(stop.data(),a->topo.V,nd))
+        if(long(ssol.size())!=ncell || (cfd_geometry_fixed(p) && cfd_share_mode()==1 ? false : !host_same(ssol.data(),a->solid.V,nd) || !host_same(stop.data(),a->topo.V,nd)))
         {
         ssol.assign(a->solid.V,a->solid.V+ncell);
         stop.assign(a->topo.V,a->topo.V+ncell);
@@ -595,7 +613,7 @@ void idiff2_FS_device::refresh(lexer *p, fdm *a, int c)
         }
     }
 
-    if(long(sfl[c].size())!=ncell || !host_same(sfl[c].data(),fl,nb) || !host_same(sdf[c].data(),DF,nb) || solof[c]!=solgen)
+    if(!cfd_flags_same(sfl[c],fl,size_t(ncell),flgen[c],false) || !cfd_flags_same(sdf[c],DF,size_t(ncell),flgen[c]) || solof[c]!=solgen)
     {
     solof[c] = solgen;
     sfl[c].assign(fl,fl+ncell);
@@ -645,7 +663,7 @@ bool idiff2_FS_device::pgrad_send(lexer *p, fdm *a, ghostcell *pgc, int c, const
 
     // the flags of the cells: once per step, with component 0
     const size_t nb = size_t(ncell)*sizeof(int);
-    if(long(sf4.size())!=ncell || ((c==0 || pgcount!=p->count) && !host_same(sf4.data(),p->flag4,nb)))
+    if(long(sf4.size())!=ncell || ((c==0 || pgcount!=p->count) && !cfd_flags_same(sf4,p->flag4,size_t(ncell),fl4gen)))
     {
     sf4.assign(p->flag4,p->flag4+ncell);
     allhas[0] = allhas[1] = allhas[2] = -1;
@@ -673,9 +691,13 @@ bool idiff2_FS_device::pgrad_send(lexer *p, fdm *a, ghostcell *pgc, int c, const
     if(pgcount!=p->count || c==0)
     {
     dev->put(oPR,press,ncell);
+    cfd_share::give(cfd_share::PRESS,press,dev,oPR,p->count);
 
     if(phi!=nullptr)
+    {
     dev->put(oPH,phi,ncell);
+    cfd_share::give(cfd_share::PHI,phi,dev,oPH,p->count);
+    }
     else
     {
     dev->put(oRF[0],rx,ncell);
@@ -1183,8 +1205,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     // the viscosities: once per step
     if(sentcount!=p->count || sU!=u.V || sV!=v.V || sW!=w.V)
     {
-    dev->put(oVI,a->visc.V,ncell);
-    dev->put(oED,a->eddyv.V,ncell);
+    viscosities(p,a);
     sentcount = p->count;
     sU = u.V; sV = v.V; sW = w.V;
     }
@@ -1206,7 +1227,7 @@ bool idiff2_FS_device::solve(lexer *p, fdm *a, ghostcell *pgc, int c, field &dif
     H.si=p->jmax*p->kmax; H.sj=p->kmax;
     H.knox=p->knox; H.knoy=p->knoy; H.knoz=p->knoz;
     H.jdir=p->j_dir; H.mg=marge; H.ipol=c+1;
-    H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aVI=int(oVI); H.aED=int(oED);
+    H.aU=int(oU); H.aV=int(oV); H.aW=int(oW); H.aVI=int(lVI); H.aED=int(lED);
     H.aX0=int(oX0); H.aOUT=int(oOUT); H.bM=int(long(c)*ncell);
     H.aN0=int(oDN[0]); H.aN1=int(oDN[1]); H.aN2=int(oDN[2]);
     H.aP0=int(oDP[0]); H.aP1=int(oDP[1]); H.aP2=int(oDP[2]);
@@ -1535,12 +1556,12 @@ bool idiff2_FS_device::walls_set(int c, long key, cfd_wall_list &L)
     return true;
 }
 
-bool idiff2_FS_device::mirror(lexer *p, const double *u, const double *v, const double *w, cfd_device *r, long at[3])
+bool idiff2_FS_device::mirror(lexer *p, const double *u, const double *v, const double *w, cfd_device *r, long at[3], int step)
 {
     static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_MIRROR"); return !(e!=nullptr && e[0]=='0');}();
     idiff2_FS_device *d = mholder;
 
-    if(!on || d==nullptr || d->mcount!=p->count || d->mfld[0]!=u || d->mfld[1]!=v || d->mfld[2]!=w || d->dev==nullptr
+    if(!on || d==nullptr || d->mcount!=(step>=0 ? step : p->count) || d->mfld[0]!=u || d->mfld[1]!=v || d->mfld[2]!=w || d->dev==nullptr
        || d->dev->root()!=r || d->dev->view_base()+d->oRS>=long(INT_MAX))
     return false;
 
@@ -1554,5 +1575,13 @@ bool idiff2_FS_device::mirror(lexer *p, const double *u, const double *v, const 
     }
 
     d->mrest = false;
+
+    if(cfd_share_mode()==2)
+    {
+        const double *V[3] = {u,v,w};
+        for(int c=0; c<3; ++c)
+        cfd_share::compare("velocity",V[c],r,at[c],d->ncell,p->count);
+    }
+
     return true;
 }

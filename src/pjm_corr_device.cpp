@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"pjm_corr_device.h"
 #include"host_threads.h"
+#include"cfd_share.h"
 #include"outflow_pressure.h"
 #include"cfd_device_kernels.h"
 #include"reefmg_device.h"
@@ -377,6 +378,7 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
     unsigned char *M = fx + bM;
     std::memset(M,0,size_t(3*nbox));
     outc.clear();
+    outg.clear();
     sides = 0;
     sidesnew = true;
 
@@ -443,6 +445,10 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
             if(q==1 && i==0)         sides |= 1;
             if(q==2 && j==p->knoy-1) sides |= 8;
             if(q==3 && j==0)         sides |= 4;
+
+            if(q==0 && p->IO[Ip1JK]==2)
+            for(int l=1; l<4; ++l)
+            outg.push_back(int(IJK + long(l)*p->jmax*p->kmax));
 
             // an outflow face whose pressure is not that of the cell: the value of the correction there
             // is outflow_pressure() - p, not 0
@@ -547,7 +553,7 @@ void pjm_corr_device::par(lexer *p, cfd_host_par &H, double alpha) const
     // array is counted from its start
     const long b = abs ? dev->view_base() : 0;
 
-    H.aU=int(b+oU); H.aV=int(b+oV); H.aW=int(b+oW); H.aPHI=int(b+oPHI); H.aPG=int(b+oPR);
+    H.aU=int(b+oU); H.aV=int(b+oV); H.aW=int(b+oW); H.aPHI=int(b+lPHI); H.aPG=int(b+lPR);
     H.aN0=int(b+oN[0]); H.aN1=int(b+oN[1]); H.aN2=int(b+oN[2]);
     H.aP0=int(b+oP[0]); H.aP1=int(b+oP[1]); H.aP2=int(b+oP[2]);
     H.aNX=int(b+oN[0]); H.aNY=int(b+oN[1]); H.aNZ=int(b+oN[2]);
@@ -595,7 +601,7 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     bool same = (long(sf[0].size())==ncell);
 
     for(int m=0; m<4 && same; ++m)
-    same = host_same(sf[m].data(),fl[m],size_t(ncell)*sizeof(int));
+    same = cfd_flags_same(sf[m],fl[m],size_t(ncell),sfgen,m==3);
 
     std::string err;
 
@@ -665,8 +671,22 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     dev->put(oW,w.V,ncell);
     }
 
+    if(!cfd_share::take(cfd_share::PHI,a->phi.V,dev,ncell,p->count,lPHI))
+    {
     dev->put(oPHI,a->phi.V,ncell);
+    lPHI = oPHI;
+    }
+
+    // the pressure beyond the outflow is new (ioflow::pressure_io); the kernel of the correction writes the new
+    // pressure of the cells there
+    cfd_share::patch(cfd_share::PRESS,outg);
+    if(!cfd_share::take(cfd_share::PRESS,a->press.V,dev,ncell,p->count,lPR))
+    {
     dev->put(oPR,a->press.V,ncell);
+    lPR = oPR;
+    }
+
+    cfd_share::drop(cfd_share::PRESS);
 
     // the correction beyond the outflow faces: to the pressure of B 77 there
     const int nout = int(outc.size()/3);
@@ -812,8 +832,11 @@ bool pjm_corr_device::volume_solve(lexer *p, fdm *a, field &q, double tol)
     }
 
     // the right-hand side where the projection has the velocity u, sent again by every projection
+    // (the level set of now, not the one the projection took from another scheme)
     abs = false;
     dev->put(oPHI,a->phi.V,ncell);
+    lPHI = oPHI;
+    lPR = oPR;
     dev->put(oU,volrhs.data(),ncell);
 
     cfd_host_par H;
@@ -930,7 +953,7 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
     dev->get_where(oV,in[2].data(),ncell,v.V);
     dev->get_where(oW,in[3].data(),ncell,w.V);
     }
-    dev->get_where(oPR,in[0].data(),ncell,a->press.V);
+    dev->get_where(lPR,in[0].data(),ncell,a->press.V);
 
     ++nstep;
     niter += it;

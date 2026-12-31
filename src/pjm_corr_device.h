@@ -131,6 +131,7 @@ private:
     long oN[3]={}, oP[3]={}, oS[3]={};
     long bM = 0;                          // the bytes of the kernels in the fixed block
     long bO = 0, oOV = 0, capo = 0;       // the outflow faces with a fixed pressure: their cells, the values
+    std::vector<int> outg;                // the pressure beyond them
     std::vector<int> outc;                // (i, j, k) of these cells
     std::vector<double> outv;
 
@@ -148,6 +149,8 @@ private:
 
     // the flags the bytes were made from, the cells of the four loops (for reading back)
     std::vector<int> sf[4];
+    long sfgen = -1;                    // cfd_flags_same
+    long lPHI = 0, lPR = 0;             // where the kernels read the level set and the pressure
     std::vector<unsigned char> in[4];
 
     // REEF3D_CFD_DEVICE_TIME=1

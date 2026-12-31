@@ -22,10 +22,13 @@ Author: Hans Bihs
 
 #include"ghostcell.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"fdm.h"
 
 void ghostcell::gcb_velflagio(lexer *p, fdm *a)
 {
+    cfd_flags_touched();
+
     GC1LOOP
     {
         if(p->gcb1[n][4]==1)

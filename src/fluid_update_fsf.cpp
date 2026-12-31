@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"cfd_rowloop.h"
 #include"fluid_update_fsf.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"heaviside.h"
@@ -45,6 +46,8 @@ fluid_update_fsf::~fluid_update_fsf()
 
 void fluid_update_fsf::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &v, field &w)
 {
+    cfd_share::drop(cfd_share::VISC);
+
 	p->volume1=0.0;
 	p->volume2=0.0;
     
