@@ -5217,8 +5217,28 @@ void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     beach_weights(p,d,pgc);
 
+    // the weight of the zones on the velocities of a column (tE), for the face discharges below
+    const bool rf = pflow->relax_weight(p,tE);
+
+    if(rf)
+    {
+        std::fill(dUH,dUH+lN,0.0);
+        std::fill(dVH,dVH+lN,0.0);
+
+        LOOP
+        {
+        dUH[PIJK] = -tE(i,j)*d->UH[IJK];
+        dVH[PIJK] = -tE(i,j)*d->VH[IJK];
+        }
+
+        exchange4(p,pgc,tE);
+    }
+
+    else
+    {
     lset(p,dUH,d->UH);
     lset(p,dVH,d->VH);
+    }
 
     SLICELOOP4
     tS(i,j) = d->WL(i,j);
@@ -5249,11 +5269,15 @@ void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     SLICELOOP4
     vrelax += (d->WL(i,j) - tS(i,j))*carea(p,i,j);
 
-    // the layer face discharges follow the change of the cell discharges
+    // The layer face discharges: relaxed as the cells, with the mean weight r and the mean target part (1-r) T of the two cells
+    // (dUH, dVH), Q = r Q + (1-r) T. Before, they followed the change of the cell discharges, Q += mean((r-1) UH + (1-r) T): of a
+    // pattern of a few cells the mean of the cells is less than the face has, the face kept the rest, and with theta 0.5
+    // it grew: across a flume of four cells, in front of the wave maker, 12 % per step from round-off at a gravity Courant number
+    // of 4.4 (validation 74). With filters in the zones (B 98 6, B 99 6, open sides of a coast) as before
     LOOP
     {
-    dUH[PIJK] = d->UH[IJK] - dUH[PIJK];
-    dVH[PIJK] = (d->VH[IJK] - dVH[PIJK])*p->y_dir;
+    dUH[PIJK] = rf ? d->UH[IJK] + dUH[PIJK] : d->UH[IJK] - dUH[PIJK];
+    dVH[PIJK] = (rf ? d->VH[IJK] + dVH[PIJK] : d->VH[IJK] - dVH[PIJK])*p->y_dir;
     }
 
     pexchC(p,pgc,dUH);
@@ -5265,11 +5289,13 @@ void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(Hx(i,j)>0.0)
     {
     fnorm(p,1,i,j,nx,ny);
+    const double rq = rf ? 0.5*(tE(i,j) + tE(i+1,j)) : 1.0;
+    const double ct = rf ? cutx(i,j) : 1.0;
     qx(i,j) = 0.0;
 
         for(k=0;k<p->knoz;++k)
         {
-        Qx[PIJK] += 0.5*(dUH[PIJK] + dUH[PIp1JK])*nx + 0.5*(dVH[PIJK] + dVH[PIp1JK])*ny;
+        Qx[PIJK] = rq*Qx[PIJK] + ct*(0.5*(dUH[PIJK] + dUH[PIp1JK])*nx + 0.5*(dVH[PIJK] + dVH[PIp1JK])*ny);
         qx(i,j) += p->DZN[KP]*Qx[PIJK];
         }
     }
@@ -5279,11 +5305,13 @@ void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(Hy(i,j)>0.0)
     {
     fnorm(p,2,i,j,nx,ny);
+    const double rq = rf ? 0.5*(tE(i,j) + tE(i,j+1)) : 1.0;
+    const double ct = rf ? cuty(i,j) : 1.0;
     qy(i,j) = 0.0;
 
         for(k=0;k<p->knoz;++k)
         {
-        Qy[PIJK] += 0.5*(dUH[PIJK] + dUH[PIJp1K])*nx + 0.5*(dVH[PIJK] + dVH[PIJp1K])*ny;
+        Qy[PIJK] = rq*Qy[PIJK] + ct*(0.5*(dUH[PIJK] + dUH[PIJp1K])*nx + 0.5*(dVH[PIJK] + dVH[PIJp1K])*ny);
         qy(i,j) += p->DZN[KP]*Qy[PIJK];
         }
     }

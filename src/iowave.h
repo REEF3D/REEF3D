@@ -271,6 +271,7 @@ private:
     double relax_fac = 1.0;
     void relax_stage_factor(lexer*,double w=1.0);
     void beach_step(lexer*,double) override final;
+    bool relax_weight(lexer*,slice&) override final;
     double beach_fac = 1.0;
     bc_zone_set zones;      // generation and beach zones (B 96, B 107, B 108)
     

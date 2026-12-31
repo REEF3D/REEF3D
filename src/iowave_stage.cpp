@@ -84,6 +84,27 @@ void iowave::relax_stage_factor(lexer *p, double w)
     }
 }
 
+//  The weight of the zones on the velocities of a column (U_relax, V_relax), 1 outside
+bool iowave::relax_weight(lexer *p, slice &r)
+{
+    if(relax_lowpass())
+    return false;
+
+    SLICEBASELOOP
+    r(i,j) = 1.0;
+
+    SLICELOOP4
+    {
+        if(p->B98==2 && u_switch==1 && p->wet[IJ]==1 && p->deep[IJ]==1 && distgen(p)<1.0e20)
+        r(i,j) = relax4_wg(i,j);
+
+        if((p->B99==1 || p->B99==2 || beach_relax==1) && distbeach(p)<1.0e20)
+        r(i,j) *= relax4_nb(i,j);
+    }
+
+    return true;
+}
+
 //  The semi-implicit SFLOW step (A 210 11/12/13) relaxes once per step, over many steps of the explicit one: without B 95
 //  the beach takes its weights to the power f (sflow_momentum_SI::beach_factor), the generation zone keeps them
 void iowave::beach_step(lexer *p, double f)

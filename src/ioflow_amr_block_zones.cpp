@@ -339,6 +339,27 @@ void ioflow_amr_block::zone_columns(lexer *p, F &&fn)
     }
 }
 
+// the weight of the zones on the velocities of a column (U_relax, V_relax), 1 outside
+bool ioflow_amr_block::relax_weight(lexer *p, slice &r)
+{
+    if(rzone.empty())
+    return false;
+
+    SLICEBASELOOP
+    r(i,j) = 1.0;
+
+    zone_columns(p,[&](size_t q, double rg, double rb, int zg, int zb)
+    {
+        if(zg>=0 && rg<1.0 && p->wet[IJ]==1 && p->deep[IJ]==1)
+        r(i,j) *= rg;
+
+        if(zb>=0 && rb<1.0)
+        r(i,j) *= rb;
+    });
+
+    return true;
+}
+
 void ioflow_amr_block::zone_cells(lexer *p, const std::function<void(int,int)> &f)
 {
     if(rzone.empty())

@@ -91,6 +91,7 @@ public:
     void eta_relax(lexer*,ghostcell*,slice&) override;
     void um_relax(lexer*,ghostcell*,slice&,slice&,slice&) override;
     void beach_step(lexer*, double f) override {beach_fac = f;}
+    bool relax_weight(lexer*, slice&) override;
     double beach_fac = 1.0;
     void vm_relax(lexer*,ghostcell*,slice&,slice&,slice&) override;
     void wm_relax(lexer*,ghostcell*,slice&,slice&,slice&) override;
