@@ -262,7 +262,7 @@ private:
     void ext_connect(lexer*, ghostcell*);
     void motion_external(lexer*, fdm_fnpf*, ghostcell*, int, bool output=true);
     void ext_predict_copy(lexer*, ghostcell*, int, double, double);
-    void ext_loads(lexer*, double, bool, bool);
+    void ext_loads(lexer*, fdm_fnpf*, ghostcell*, double, bool, bool);
     void ext_stage_nodes(lexer*, int, double&, double&) const;
     sixdof_external *pext = nullptr;
     bool ext_checked = false;

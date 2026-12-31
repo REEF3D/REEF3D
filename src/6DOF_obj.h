@@ -148,6 +148,10 @@ public:
     // solver, the fluid loads and the added mass to it (6DOF_obj_external.cpp)
     void external_set_state(const Eigen::Vector3d&, const Eigen::Matrix3d&, const Eigen::Vector3d&, const Eigen::Vector3d&);
     void external_fluid_load(lexer*, Eigen::Matrix<double,6,1>&) const;
+    // the load models (ship module, X 350) in the loads F for the external solver, at the time t of the loads; A: the added
+    // mass blocks A[n6DOF*N + m] that go over with F (empty: none, a model with an added mass of its own makes them unless keep)
+    void external_load_models(lexer*, double t, sixdof_fluid*, Eigen::Matrix<double,6,1> &F, std::vector<Eigen::Matrix<double,6,6>> &A, int N, bool keep=false);
+    void external_unused(lexer*, const char*) const;
 
     // contacts with the particles of REEF3D::DEM (6DOF_obj_forces.cpp, see sixdof::contact_body)
     bool contact_body(sixdof::contact_hull&) const;

@@ -770,6 +770,8 @@ Architect: Hans Bihs
 //        out (more accurate). CFD reacts within a step with about the full added mass: a 1.5 kg box in waves
 //        (added mass about 4 kg) needed about once its added mass in heave and pitch (half of it was
 //        unstable), a 0.3 kg box (added mass 0.37 kg) was stable from zero to once (validation 10).
+//        A ship module of ctrl.txt (X 350 1, ship.dat: propeller, rudder, friction, MMG) acts on a two-way body as well, its loads come with
+//        those of the fluid; give a load once, there or here (hull_calm, roll_damping, dp, foil).
 //        one_way: REEF3D keeps its body fixed (X 11 0) or prescribed, only its loads act on the CORAL body,
 //        at the REEF3D CoG, which may be any CORAL body (FNPF, NHFLOW and CFD); excitation: without the load of
 //        the start (still water), e.g. with the hydrostatics and radiation of a hydro database)

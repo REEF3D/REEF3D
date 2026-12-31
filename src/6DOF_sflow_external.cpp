@@ -80,6 +80,9 @@ void sixdof_sflow::ext_connect(lexer *p, ghostcell *pgc)
     if(p->I45==1 || p->P48>0 || p->P48_dt>0.0)
     why = "not with checkpoints (P 48, I 45)";
 
+    if(p->X350==1 && p->mpirank==0)
+    cout<<"6DOF SFLOW: the ship module X 350 is not used with ship waves (X 10 3): propeller, rudder and drag in the external model"<<endl;
+
     pext = e;
     ext_time = p->simtime;
     ext_mass.assign(number6DOF,0.0);

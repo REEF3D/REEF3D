@@ -112,7 +112,7 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
         for (int nb=0; nb<number6DOF;++nb)
         fb_obj[nb]->hydrodynamic_forces_cfd(p,a,pgc,uvel,vvel,wvel,iter,finalize);
         
-        ext_stage(p,iter);
+        ext_stage(p,a,pgc,iter);
     }
     
     for (int nb=0; nb<number6DOF;++nb)
