@@ -138,6 +138,9 @@ enum fnf_array {FA_E0=0, FA_E1, FA_E2,          // eta of the time level and of 
                 FA_TSD,                         // the time step of the cut-off mode (fnk_rate): kx^2, pi/dx of the
                                                 // rows, ky^2, pi/dy of the columns, the table of the discrete
                                                 // Dirichlet-to-Neumann operator, umax and vmax, the cell of every row
+                FA_TSE, FA_TSF,                 // A 310 5, a step that is repeated (A 406): eta and Fifsf at t^n (double-
+                                                // float), Neo, Nfo, eko, fko of FA_TNEO .. and the breaking viscosity
+                FA_TSN, FA_TSM, FA_TSJ, FA_TSK, FA_TSV,
                 FA_N};
 
 //  arrays of bytes
@@ -242,6 +245,9 @@ public:
     void th_corr(lexer*,int E);
     void th_rs(lexer*,double TL);
     void th_end(lexer*);
+    void th_save();                                       // the state at t^n of a step that may be repeated (A 406)
+    void th_restore();                                    // ... back
+    bool finite() const;                                  // no nan or inf in the largest surface velocities of the rows
     void th_break(lexer*);
     void th_grid(lexer*,int E,int F);
     // ... the Robin problem of a pass on the device (N 60 1, 2): the sigma grid of E, the rows, the right-hand side
@@ -460,6 +466,7 @@ private:
     bool brk=false;
     long ngz=0, ng1=0;
     double vbmax=0.0, cgeo=0.0, wdc=0.0;
+    double sv_vbmax=0.0;         // vbmax of the state of th_save
     long nbrk=0, nsweep=0, ndamp=0;
     void breaking(lexer*,int s,int Eo);
     void damping(lexer*,int f,double alpha,double alpha_eta);

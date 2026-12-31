@@ -240,7 +240,9 @@ private:
     fnpf_device *pdev=nullptr;
     bool dev_off=false;           // the case stays on the CPU step
     bool device_step(lexer*, fdm_fnpf*, ghostcell*, solver*, ioflow*);
-    void step_device(lexer*, fdm_fnpf*, ghostcell*, ioflow*);          // N 60 1, 2: the whole step on the device
+    bool step_device(lexer*, fdm_fnpf*, ghostcell*, ioflow*);          // N 60 1, 2: the whole step on the device; false: failed (A 406)
+    bool dev_last=false;          // ... the last repeat of the step: a jump of the velocity is taken, as on the CPU
+    double dev_us=-1.0;           // the largest surface velocity at the end of the last step on the device, < 0: none yet
     void device_state(lexer*, fdm_fnpf*, ghostcell*, int);             // ... the state for the host on demand
     void device_fields(lexer*, fdm_fnpf*, ghostcell*);
     void device_report(lexer*, ghostcell*);

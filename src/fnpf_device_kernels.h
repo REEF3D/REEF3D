@@ -1724,7 +1724,7 @@ FNK_INL void fnk_rob(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
 //  a: [0] Fi (level 0), [1] A/D, [2] B/D (double-float slices), [3] sigz, [4] the weights, [9] Fs of the start of the
 //  pass (double-float slice, may be [5]); out: [5] Fs (double-float slice), [6] w, [7] two numbers per column: the
 //  change and the size; in, out: [8] Fi of the pass before (a float per cell, layer by layer).
-//  sv 1: only [8] = Fi (before pass 0)
+//  sv 1: only [8] = Fi (before pass 0); sv 2: only Fi = [8] (the start value of a repeated step)
 FNK_INL void fnk_unp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
 {
     const int i = fnk_ci(P,g), j = fnk_cj(P,g);
@@ -1736,6 +1736,16 @@ FNK_INL void fnk_unp(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, de
     {
         for(int k=0; k<nz; ++k)
         F[P.a[8]+k*P.ns+q] = fnk_val(fnk_ld(X,fnk_rq(P,i,j,k)));
+
+        return;
+    }
+
+    if(P.sv==2)
+    {
+        device sfr *Y = fnk_l0(P,F,B,0);
+
+        for(int k=0; k<nz; ++k)
+        fnk_st(Y,fnk_rq(P,i,j,k),fnk_dfv(F[P.a[8]+k*P.ns+q],0.0f));
 
         return;
     }
