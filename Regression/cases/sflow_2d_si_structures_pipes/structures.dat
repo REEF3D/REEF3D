@@ -1,0 +1,13 @@
+culvert culverts
+  from 100 90 0.2
+  to 300 90 0.1
+  box 2 1
+  barrels 20
+end
+pump pumps
+  from 100 40
+  to 300 40
+  capacity 10
+  start 0.5
+  stop 0.3
+end

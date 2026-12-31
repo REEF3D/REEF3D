@@ -1,0 +1,21 @@
+{
+ "np": 1,
+ "steps": 150,
+ "ctrl_set": {
+  "N 45": "150"
+ },
+ "description": "culverts of 20 barrels and a pump of 10 m3/s between single cells of 1.33 m: two levels that are nearly the same and an intake the pump empties; the iteration of the discharges ends below its limit of 15 in every step, before patch 0091 it reached it in every sixth step (needs patch Metal GPU/SFLOW/0091).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures"
+ ],
+ "covers": [
+  "sflow_structures: bracket, converged"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "structures.dat"
+ ]
+}
