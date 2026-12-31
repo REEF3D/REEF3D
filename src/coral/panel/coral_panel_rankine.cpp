@@ -1253,6 +1253,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
         // ships: the lines above the first ship (as the half grid's, outwards), between the ships (twice the rows of
         // the pair's half gap, evenly) and below the last (outwards)
         panel_mesh pm;
+        pm.cut_warped = false;
         auto quad = [&](std::vector<Vec3> v)
         {
             const size_t before = pm.p.size();
@@ -1294,6 +1295,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
     else
     {
         panel_mesh pm;
+        pm.cut_warped = false;
         // steady_surface: the nodes on zeta_s, the first line on the hull's moved waterline
         auto node = [&](int i, int j)
         {
@@ -1697,6 +1699,7 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
             std::vector<Vec3> v;
             for(int i = 0; i < q.nv; ++i) v.push_back(Vec3(q.v[i](0), q.v[i](1), 0.0));
             panel_mesh pm;
+            pm.cut_warped = false;
             pm.add(v, q.body);
             if(pm.p.size() == 1) q = pm.p[0];
         }

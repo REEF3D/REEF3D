@@ -21,7 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 // REEF3D::CORAL panel solver (src/coral/panel): special functions, Green functions, panel integrals, meshes, the
 // radiation and diffraction solution against Capytaine 3.0 on the same mesh, irregular frequencies with the lid,
-// finite depth, the hydro keyword; mean drift forces (far and near field against the exact solution of a bottom-mounted
+// finite depth, the hydro keyword; warped panels at the waterline; mean drift forces (far and near field against the exact solution of a bottom-mounted
 // cylinder, the energy balance of a free body), the drift coefficients in the database and in the time domain; the
 // steady wave resistance (Michell against a separate evaluation of the Wigley hull, Dawson's double-body flow and wave
 // pattern, the resistance keyword).
@@ -432,6 +432,19 @@ static void test_keyword()
     check(d3.has_drift && em < 1e-9, fmt("drift_mass: the drift of the system's mass properties, not the body's (%.1e)", em));
 }
 
+
+// a warped panel at the waterline is cut into two triangles: the waterline stays closed for the lid and the waterline integral
+static void test_warped_waterline()
+{
+    panel_mesh w;
+    const Vec3 p[8] = {{-2, -1, 0}, {2, -1.2, 0}, {2, 1.2, 0}, {-2, 1, 0}, {-2, -0.6, -1}, {2, -0.2, -1}, {2, 0.2, -1}, {-2, 0.6, -1}};
+    for(int i=0; i<4; ++i) w.add({p[i], p[4 + i], p[4 + (i + 1)%4], p[(i + 1)%4]}, 0);
+    int edges = 0;
+    for(const panel &k : w.p)
+        for(int i=0; i<k.nv; ++i)
+            if(std::fabs(k.v[i](2)) < 1.0e-9 && std::fabs(k.v[(i + 1)%k.nv](2)) < 1.0e-9) ++edges;
+    check(edges == 4 && w.p.size() == 6 && w.add_lid() > 0, fmt("warped panels at the waterline: %.0f edges at z = 0, %.0f panels", (double)edges, (double)w.p.size()));
+}
 
 // mean drift on a bottom-mounted cylinder R 1 in h 3 m (diffraction, MacCamy-Fuchs): exact by pressure integration
 // (validation 41, mf_drift.py) 47.749, 389.088, 3153.56 N/m^2 at 0.5, 1, 2 rad/s
@@ -1874,10 +1887,14 @@ static void test_resistance()
         const panel_hydrostatics h0 = rest.hydrostatics(0);
         bool out = true;
         for(const panel &q : rest.p) if(q.n(1)*q.c(1) < 0.0 || q.c(2) > 0.0) out = false;
+        int wl = 0;                                         // waterline edges: one per cell along the hull and side
+        for(const panel &q : rest.p)
+            for(int i=0; i<q.nv; ++i)
+                if(std::fabs(q.v[i](2)) < 1.0e-9 && std::fabs(q.v[(i + 1)%q.nv](2)) < 1.0e-9) ++wl;
         const double dz = 0.1*T, th = 0.01;
         const panel_hydrostatics h1 = full.below_water(-dz).hydrostatics(0), h2 = full.below_water(0.0, th).hydrostatics(0),
                                  h3 = full.below_water(0.0, -th).hydrostatics(0);
-        check(out && rest.size() == 2*nx*nz && std::fabs(h0.volume/(4.0/9.0*L*B*T) - 1.0) < 2e-2
+        check(out && wl == 2*nx && rest.size() >= 2*nx*nz && rest.size() <= 2*nx*(nz + 1) && std::fabs(h0.volume/(4.0/9.0*L*B*T) - 1.0) < 2e-2
               && std::fabs((h1.volume - h0.volume)/(h0.awp*dz) - 1.0) < 1e-9 && std::fabs(h1.awp/h0.awp - 1.0) < 1e-12,
               fmt("below_water: the hull at rest (V %.5f of the Wigley hull's), sunk by 0.1 T: dV/(Aw dz) - 1 = %.1e",
                   h0.volume/(4.0/9.0*L*B*T), (h1.volume - h0.volume)/(h0.awp*dz) - 1.0));
@@ -2930,6 +2947,7 @@ static void test_rankine_near_body()
     const double L = 3.0, g = 9.81, rho = 1000.0;
     // the beam 0.6 to 1.4 of the Wigley hull's from stern to bow: with fore-and-aft symmetry most terms cancel along x
     panel_mesh w;
+    w.cut_warped = false;
     for(const panel &q : panel_mesh::wigley(L, 0.3, 0.1875, 24, 5, 0.2).p)
     {
         std::vector<Vec3> v;
@@ -3613,7 +3631,8 @@ static void test_rankine_kochin_strip_all()
 static void test_waterline_warped()
 {
     // waterline edges of warped panels (coral 208): a side whose flare changes along the length, so that its panels are
-    // warped and their waterline vertices leave z = 0 when the panels are made planar
+    // warped and their waterline vertices leave z = 0 when the panels are made planar (cut_warped off: one panel per cell;
+    // on: the cells at the waterline are two triangles, whose edges stay at z = 0)
     const double L = 3.0, B = 0.3, T = 0.2;
     const int nx = 30, nz = 6;
     auto pt = [&](int i, int j)
@@ -3621,10 +3640,18 @@ static void test_waterline_warped()
         const double x = -0.5*L + L*i/nx, z = -T*j/nz, s = 2.0*x/L;
         return Vec3(x, 0.5*B*(1.0 - 0.9*s*s)*(1.0 - z*z/(T*T)) - z*(0.5 + 0.3*std::sin(4.0*x)), z);
     };
-    panel_mesh m;
+    panel_mesh m, mc;
+    m.cut_warped = false;
     for(int i = 0; i < nx; ++i)
-        for(int j = 0; j < nz; ++j) m.add({pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)}, 0);
-    int n1 = 0, n0 = 0;
+        for(int j = 0; j < nz; ++j)
+            for(panel_mesh *a : {&m, &mc}) a->add({pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)}, 0);
+    int n1 = 0, n0 = 0, nc = 0;
+    double zc = 0.0;
+    for(const panel &q : mc.p)
+        for(int k = 0; k < q.nv; ++k)
+            if(waterline_edge(q, k, 1.0e-3*q.size)) {++nc; zc = std::max(zc, std::max(std::fabs(q.v[k](2)), std::fabs(q.v[(k + 1)%q.nv](2))));}
+    check(m.size() == nx*nz && mc.size() == nx*(nz + 1) && nc == nx && zc < 1.0e-12,
+          fmt("warped panels: %.0f whole; cut at the waterline %.0f, %.0f edges, off z = 0 by %.1e", (double)m.size(), (double)mc.size(), (double)nc, zc));
     double dy = 0.0, zmax = 0.0, wmax = 0.0, len = 0.0;
     for(const panel &q : m.p)
         for(int k = 0; k < q.nv; ++k)
@@ -4252,6 +4279,7 @@ static void test_rankine_fs_cross()
             return Vec3(0.5*L*x, 0.5*B*e, d*z);
         };
         panel_mesh h;
+        h.cut_warped = false;
         for(int i = 0; i < nx; ++i)
             for(int j = 0; j < nz; ++j)
             {
@@ -4755,6 +4783,7 @@ int main()
     test_lid();
     test_finite_depth_solver();
     test_keyword();
+    test_warped_waterline();
     test_drift_fixed();
     test_drift_free();
     test_drift_rotation();

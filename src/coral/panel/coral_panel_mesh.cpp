@@ -61,6 +61,25 @@ void panel_mesh::add(const std::vector<Vec3> &vin, int body, bool lid, double wa
     Vec3 m = Vec3::Zero();
     for(const Vec3 &x : v) m += x;
     m /= (double)v.size();
+    // a warped quadrilateral with an edge at the waterline: the projection would lift the edge off z = 0, and the lid and the
+    // waterline integral of the drift forces would miss it; two triangles keep it (cut along the shorter diagonal, of two equal
+    // ones that at the waterline vertex farther from the origin: mirror images are cut as mirror images)
+    if(q.nv == 4 && !lid && cut_warped)
+    {
+        const double tol = 1.0e-6*(1.0 + ext);
+        for(int i=0; i<4; ++i)
+        {
+            const int j = (i + 1)%4;
+            if(std::fabs(v[i](2)) > tol || std::fabs(v[j](2)) > tol || (v[j] - v[i]).norm() <= tol) continue;
+            if(std::max(std::fabs((v[i] - m).dot(q.n)*q.n(2)), std::fabs((v[j] - m).dot(q.n)*q.n(2))) <= 0.1*tol) continue;
+            const double di = (v[(i + 2)%4] - v[i]).norm(), dj = (v[(j + 2)%4] - v[j]).norm();
+            const bool at_i = std::fabs(di - dj) > 1.0e-6*ext ? di < dj : std::hypot(v[i](0), v[i](1)) > std::hypot(v[j](0), v[j](1));
+            const int a = at_i ? i : j;
+            add({v[a], v[(a + 1)%4], v[(a + 2)%4]}, body, lid, warp);
+            add({v[a], v[(a + 2)%4], v[(a + 3)%4]}, body, lid, warp);
+            return;
+        }
+    }
     q.warp = warp;             // of a panel added again (moved, mirrored): what it was moved by before
     for(int i=0; i<q.nv; ++i)
     {
@@ -138,7 +157,7 @@ namespace
     }
 }
 
-panel_mesh panel_mesh::read_gdf(const std::string &file)
+panel_mesh panel_mesh::read_gdf(const std::string &file, bool cut)
 {
     std::ifstream in(file);
     if(!in) throw std::runtime_error("panel mesh: cannot open " + file);
@@ -149,6 +168,7 @@ panel_mesh panel_mesh::read_gdf(const std::string &file)
     const int isx = (int)num(t, 2, file), isy = (int)num(t, 3, file);
     const int np = (int)num(t, 4, file);
     panel_mesh m;
+    m.cut_warped = cut;
     size_t k = 5;
     for(int i=0; i<np; ++i)
     {
@@ -162,7 +182,7 @@ panel_mesh panel_mesh::read_gdf(const std::string &file)
     return m;
 }
 
-panel_mesh panel_mesh::read_nemoh(const std::string &file)
+panel_mesh panel_mesh::read_nemoh(const std::string &file, bool cut)
 {
     std::ifstream in(file);
     if(!in) throw std::runtime_error("panel mesh: cannot open " + file);
@@ -186,6 +206,7 @@ panel_mesh panel_mesh::read_nemoh(const std::string &file)
         node[id] = Vec3(x, y, z);
     }
     panel_mesh m;
+    m.cut_warped = cut;
     while(std::getline(in, line))
     {
         std::istringstream s(line);
@@ -317,13 +338,13 @@ panel_mesh panel_mesh::below_water(const std::vector<std::array<Vec3,3>> &tri)
     return m;
 }
 
-panel_mesh panel_mesh::read(const std::string &file)
+panel_mesh panel_mesh::read(const std::string &file, bool cut)
 {
     std::string e = file.substr(file.find_last_of('.') == std::string::npos ? file.size() : file.find_last_of('.'));
     std::transform(e.begin(), e.end(), e.begin(), ::tolower);
-    if(e == ".gdf") return read_gdf(file);
+    if(e == ".gdf") return read_gdf(file, cut);
     if(e == ".stl") return read_stl(file);
-    if(e == ".dat" || e == ".nemoh") return read_nemoh(file);
+    if(e == ".dat" || e == ".nemoh") return read_nemoh(file, cut);
     throw std::runtime_error("panel mesh " + file + ": unknown format (.gdf, .dat / .nemoh, .stl)");
 }
 
@@ -410,11 +431,12 @@ panel_mesh panel_mesh::box(double Lx, double Ly, double draft, int nx, int ny, i
     return s;
 }
 
-panel_mesh panel_mesh::wigley(double L, double B, double T, int nx, int nz, double a2, double freeboard, int nf)
+panel_mesh panel_mesh::wigley(double L, double B, double T, int nx, int nz, double a2, double freeboard, int nf, bool cut)
 {
     // y = +-B/2 (1 - xi^2)(1 + a2 xi^2)(1 - (z/T)^2), xi = 2x/L: x uniform (bow at x = L/2), z uniform; the panels at the
     // stem, stern and keel, where the two sides meet, are triangles (a repeated vertex)
     panel_mesh s;
+    s.cut_warped = cut;
     auto f = [&](double x, double z){const double q = 4.0*x*x/(L*L); return 0.5*B*(1.0 - q)*(1.0 + a2*q)*(1.0 - z*z/(T*T));};
     for(int sg : {-1, 1})
         for(int i=0; i<nx; ++i)
@@ -439,6 +461,7 @@ panel_mesh panel_mesh::wigley(double L, double B, double T, int nx, int nz, doub
 panel_mesh panel_mesh::below_water(double rise, double pitch) const
 {
     panel_mesh m;
+    m.cut_warped = cut_warped;
     double ext = 0.0;
     for(const panel &q : p) for(int i=0; i<q.nv; ++i) ext = std::max(ext, q.v[i].norm());
     const double snap = 2.0e-5*ext, cs = std::cos(pitch), sn = std::sin(pitch);

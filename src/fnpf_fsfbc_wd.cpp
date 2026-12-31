@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"fnpf_fsfbc_terms.h"
 #include "fnpf_fsfbc_wd.h"
+#include "fnpf_fx_mean.h"
 #include "lexer.h"
 #include "fdm_fnpf.h"
 #include "ghostcell.h"
@@ -146,6 +147,8 @@ void fnpf_fsfbc_wd::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
     // speeds of the size of that jump, so that its slope stays below that of the pressure itself (both ~1/dx); where the flow is
     // smooth the jump and with it the width vanish and the gradients are the upwinded ones.
     const bool lid = c->lidp!=nullptr;
+    // A 318 3: Fx, Fy the mean of both sides where the whole stencil is wet (fnpf_fx_mean.h)
+    const bool fxm = p->A318==3;
     auto blend = [&](double vel, double dx, double w, double Fm, double Fp, double Em, double Ep, double &F, double &E)
     {
         const double e = 1.0e-4*sqrt(fabs(p->W22)*dx) + fabs(Fp*Ep - Fm*Em - w*(Ep*Ep - Em*Em));
@@ -181,6 +184,10 @@ void fnpf_fsfbc_wd::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
                     c->Exu(i,j) = pconeta->dswenox_dq_sym(*dqE);
                 }
 
+                if(fxm && p->wet[Im3J]>0 && p->wet[Im2J]>0 && p->wet[Im1J]>0 && p->wet[Ip1J]>0 && p->wet[Ip2J]>0 && p->wet[Ip3J]>0)
+                    c->Fx(i,j) = fnpf_fx_mean(c->Fx(i,j),conv.dswenox_dq_wd(*dqF,1.0,zerosym,fallback),conv.dswenox_dq_wd(*dqF,-1.0,zerosym,fallback),
+                                              fnpf_front_x(eta,c->WL,i,j));
+
                 c->Exx(i,j) = ddx.sxx(p,eta);
 
                 c->Bx(i,j) = dx.sx(p,c->depth,1.0);
@@ -211,6 +218,10 @@ void fnpf_fsfbc_wd::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
                         c->Ey(i,j) = pconeta->dswenoy_dq(*dqE,c->Fy(i,j)!=0.0 ? c->Fy(i,j) : vvel);
                         c->Eyu(i,j) = pconeta->dswenoy_dq_sym(*dqE);
                     }
+
+                    if(fxm && p->wet[IJm3]>0 && p->wet[IJm2]>0 && p->wet[IJm1]>0 && p->wet[IJp1]>0 && p->wet[IJp2]>0 && p->wet[IJp3]>0)
+                        c->Fy(i,j) = fnpf_fx_mean(c->Fy(i,j),conv.dswenoy_dq_wd(*dqF,1.0,zerosym,fallback),conv.dswenoy_dq_wd(*dqF,-1.0,zerosym,fallback),
+                                                  fnpf_front_y(eta,c->WL,i,j));
 
                     c->Eyy(i,j) = ddx.syy(p,eta);
 
@@ -444,6 +455,8 @@ void fnpf_fsfbc_wd::fsfwvel(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, s
 
     if(p->count>0)
         coastline_Fz(p,c,pgc,c->Fz);
+
+    hull_jet(p,c,pgc);
 }
 
 void fnpf_fsfbc_wd::kfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc)

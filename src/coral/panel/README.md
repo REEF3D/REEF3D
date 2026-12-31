@@ -8,11 +8,11 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | file | content |
 |---|---|
 | `coral_panel_hmatrix` | hierarchical matrices for the influence of source panels at points: cluster trees (bisection of the bounding box), admissible blocks (max(diam) <= eta dist, with the image about y = 0) by adaptive cross approximation with partial pivoting and a stratified check of rows and columns (blocks such as [0 A; B 0] that partial pivoting alone misses), several kernels on one block structure; restarted GMRES with a right preconditioner, several right-hand sides stepped together; used by `solver iterative` of the Rankine method, of Dawson's method and of the zero-speed solver |
-| `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; lids against irregular frequencies; hydrostatics of each body; VTK output; `sections`: transverse cuts of a body (breadth, draught, area at n stations) for Ikeda's roll damping (hydro/, `roll_damping ... ikeda mesh`): a box exactly, Wigley 60 x 12 within 1 % |
+| `coral_panel_mesh` | panels (triangles and quadrilaterals, normals into the fluid) from WAMIT `.gdf` (ISX/ISY mirrored), NEMOH/Capytaine `.dat`, STL (cut at z = 0) and the shapes sphere, cylinder and box; with `cut_warped` (`hydro`) a warped quadrilateral at the waterline is cut into two triangles (its edge stays at z = 0, for the lid and the near-field drift; not for ships with speed, "Waterline edges of warped panels"); lids against irregular frequencies; hydrostatics of each body; VTK output; `sections`: transverse cuts of a body (breadth, draught, area at n stations) for Ikeda's roll damping (hydro/, `roll_damping ... ikeda mesh`): a box exactly, Wigley 60 x 12 within 1 % |
 | `coral_panel_control` | the control surface of the drift fitted to a hull close to others: a convex outline (12 half planes about the narrowest rectangle, cut half way to each neighbour), wall, bottom and waterline points with elements sized by the distance from the panels; the damping lid's part inside |
 | `coral_panel_farm` | the interaction of identical bodies (`interaction`, Kagemoto & Yue): the isolated body's diffraction transfer matrix, radiation characteristics and partial-wave forces, the bodies coupled by Graf's addition theorem (propagating partial waves); A, B, X of all bodies, the near-field drift and QTF per body |
-| `coral_panel_quay` | a hull beside a solid quay (`quay <y>`): the body and its mirror image as one problem, reduced to the body: added mass and damping beside the wall, the excitation with the reflected wave; damping against Haskind's relation over the half plane within 3.4 % (hemisphere, 324 panels, 5 m off the quay) |
-| `coral_panel_hull_potential` | `hull_potential`: a closed hull in any given flow, constant sources on its panels, the water plane as a mirror (no waves): velocities on and off the hull, the force by Lagally's theorem and by the pressures. For `hull_propeller` (`io/coral_hull_propeller`, numbers in `io/README.md`). Dense matrix, first order in the panel size |
+| `coral_panel_quay` | a hull beside a solid quay (`quay <y>`): the body and its mirror image as one problem, reduced to the body: added mass and damping beside the wall, the excitation with the reflected wave; damping against Haskind's relation over the half plane within 3.4 % (hemisphere, 324 panels, 5 m off the quay); `drift` and `qtf` too (near field, the part quadratic in the first-order solution; not `qtf_potential`): incident and reflected wave of both waves of a pair; `gap_lid` damps the water between hull and quay |
+| `coral_panel_hull_potential` | `hull_potential`: a closed hull in any given flow, constant sources on its panels, the water plane as a mirror (no waves): velocities on and off the hull, the force by Lagally's theorem and by the pressures; or, for motions much faster than waves, the potential 0 on the water plane, with the potential of the sources (half a sphere at the water: 0.8 % off the exact one with 1024 panels, 1.7 % with 256). For `hull_propeller` and `hull_pressure` (`io/coral_hull_propeller`, `io/coral_hull_pressure`, numbers in `io/README.md`). Dense matrix, first order in the panel size |
 | `coral_panel_hull_quay` | the weights along a hull beside a quay for `hull_flow ... quay <y>` (a passing ship): rigid water surface, images in the surface, the bed and the quay; the water of the passing ship is at rest at the quay. CORAL/validation/110 |
 | `coral_panel_green` | Bessel, Struve and modified Bessel functions; the Rankine panel integral (exact for flat panels, Newman 1986); the infinite-depth free-surface Green function and its gradient (Newman 1985, about 1e-12; tabulated with cubic interpolation and Gauss-Laguerre far below the surface, about 1e-6); the finite-depth Green function (wave-number integral with the closed-form images, or John's series; the remainder tabulated per frequency) |
 | `coral_panel_second` | the second-order potential's part of the difference-frequency QTF (indirect method): radiation potentials at the difference frequencies, the second-order incident potential, the body condition of moving bodies, the free-surface integral (window-summed) |
@@ -208,6 +208,10 @@ With the free-surface Green function only the source's own jump is left on z = 0
 the lid costs its panels and nothing else. `gap_elevation` writes |eta| per frequency and heading: the mean over the lid, the largest,
 at its middle (hulls held; with `drift free` also in their motions). Not with `solver iterative`, `interaction`, `qtf_potential` and the
 control-surface drift (several bodies then take the near field); with a lid the far-field drift takes the interaction term itself.
+
+Beside a quay (`quay <y0>`) the rectangle lies between the hull and the wall (y0 one of its sides) and is mirrored with the hull; `gap_elevation`
+is then that of the incident and the reflected wave together. Without it the slow sway of a container ship 3.9 m off a quay came out 2 to 3 times
+too large in a 10 s sea; epsilon 0.075, set from the measured wave forces, brought it to 1.06 to 1.66 (validation 150).
 
 epsilon comes from measurements or CFD and grows with the wave height (quadratic losses at the bilges). Measured
 (unit test `coral_multibody_test`; validation 60, two barges 2.47 x 0.6 x 0.18 m in beam seas):
@@ -1220,6 +1224,25 @@ that compared the Rankine method at zero speed with "the exact Green function, l
 they now ask for none (far below the first irregular frequency), with the numbers they had. Unit test `test_waterline_warped`: a
 side whose flare changes along the length, 30 x 6 panels: 30 of 30 edges found (3 without the warp; vertices off
 z = 0 by up to 0.0074 of the panel), the same after `append` with a scale and a rotation.
+
+Two triangles instead (coral 371): `panel_mesh::add` cuts a warped quadrilateral with an edge at the waterline, so that the
+edge stays at z = 0. This is on for `hydro ... panel` and off for the ships of `resistance`, `seakeeping` and
+`hull_propeller` (`cut_warped`; the readers and `wigley` take it as an argument). At zero speed, with the exact Green
+function, it brings the near field closer to the far field (KCS 160 stations, free, head waves, w 3 / 4 / 5 rad/s: -7.6 /
+-2.4 / -1.2 % -> -4.5 / -1.8 / -0.6 %; the far field stays the same). With speed the far field is wrong with it. KCS 220
+stations, Fn 0.26, head waves, added resistance in N/m2, whole -> cut:
+
+| lambda/L | far, held | near, held | far, free | near, free |
+|---|---|---|---|---|
+| 0.75 | 3367 -> 5334 | 2844 -> 2854 | 2916 -> 3459 | 5158 -> 5216 |
+| 1.15 | 3152 -> 5072 | 2982 -> 3006 | 8756 -> 9216 | 15001 -> 15262 |
+| 1.5 | 2855 -> 4540 | 3057 -> 3086 | 6688 -> 7739 | 8056 -> 8249 |
+
+The motions change in the fourth digit. Wigley hull with a beam of 0.6 to 1.4 from stern to bow, Fn 0.25, heading 150 deg,
+free, far field on 24 x 5 / 48 x 10 / 72 x 15 / 96 x 20 panels: whole 1691 / 1885 / 1952 / 1967, cut 1614 / 1834 / 1930 / -.
+A Wigley hull of 60 x 12 panels is cut for a warp of 1e-7 m and changes by 3 %: it is the shape of the triangles, not the
+warp, that matters. The free-surface grids are never cut: with the cut `steady_surface` stopped with "degenerate
+free-surface panel".
 
 ### The Kochin function next to flat waterline panels (`kochin_strip`; coral 211)
 

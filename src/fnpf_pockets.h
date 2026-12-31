@@ -32,7 +32,7 @@ Author: Hans Bihs
 // it at an arbitrary value. The pockets are found by a flood fill over the fluid nodes of one block (the
 // interior nodes of a rank or of a mesh-refinement patch), started at the fluid nodes next to the hull.
 // A search is open when it reaches the free surface (k = nz), a side of the block that is the edge of the
-// grid (or of a patch) or more than maxp nodes. A side towards a neighbour rank is not an edge: a search
+// grid (or of a patch; not a wall, block::wall) or more than maxp nodes. A side towards a neighbour rank is not an edge: a search
 // that reaches a fluid ghost node there is undecided, the neighbour rank decides (resolve_sweep with an
 // exchanged open marker). Before, every side of the block counted as open: a pocket that touched a rank
 // boundary was never closed (one fluid node with six body neighbours on two ranks, Windmoor decay U2_dyn
@@ -56,6 +56,9 @@ struct block
     // columns where a search may start (empty: every column). A search started inside may walk outside;
     // fnpf_6DOF::close_pockets restricts the starts to the device's band (columns near the body)
     std::function<bool(int,int)> start;
+    // node q beyond a side with edge 0: a wall, e.g. the symmetry plane of half a hull, no way out (empty: every
+    // edge is open)
+    std::function<bool(int)> wall;
 };
 
 struct undecided
@@ -140,7 +143,7 @@ int local_pass(const block &B, Idx idx, Fluid fluid, Fbf fbf, Shut shut, Set set
                 const int s = side(a,b);
                 if(s>=0)
                 {
-                    if(B.edge[s]==0) open=true;
+                    if(B.edge[s]==0) open = !B.wall || !B.wall(idx(a,b,e));
                     else if(fluid(idx(a,b,e))) rank=true;
                     continue;
                 }

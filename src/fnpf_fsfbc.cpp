@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"fnpf_fsfbc_terms.h"
 #include "fnpf_fsfbc.h"
+#include "fnpf_fx_mean.h"
 #include "lexer.h"
 #include "fdm_fnpf.h"
 #include "ghostcell.h"
@@ -110,6 +111,8 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
     // speeds of the size of that jump, so that its slope stays below that of the pressure itself (both ~1/dx); where the flow is
     // smooth the jump and with it the width vanish and the gradients are the upwinded ones.
     const bool lid = c->lidp!=nullptr;
+    // A 318 3: Fx, Fy the mean of both sides (fnpf_fx_mean.h)
+    const bool fxm = p->A318==3;
     auto blend = [&](double vel, double dx, double w, double Fm, double Fp, double Em, double Ep, double &F, double &E)
     {
         const double e = 1.0e-4*sqrt(fabs(p->W22)*dx) + fabs(Fp*Ep - Fm*Em - w*(Ep*Ep - Em*Em));
@@ -143,6 +146,9 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
                     c->Exu(i,j) = conv.dswenox_dq_sym(*dqE);
                 }
 
+                if(fxm)
+                    c->Fx(i,j) = fnpf_fx_mean(c->Fx(i,j),conv.dswenox_dq(*dqF,1.0),conv.dswenox_dq(*dqF,-1.0),fnpf_front_x(eta,c->WL,i,j));
+
                 c->Exx(i,j) = ddx.sxx(p,eta);
             }
 
@@ -168,6 +174,9 @@ void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
                         c->Ey(i,j) = conv.dswenoy_dq(*dqE,c->Fy(i,j)!=0.0 ? c->Fy(i,j) : vvel);
                         c->Eyu(i,j) = conv.dswenoy_dq_sym(*dqE);
                     }
+
+                    if(fxm)
+                        c->Fy(i,j) = fnpf_fx_mean(c->Fy(i,j),conv.dswenoy_dq(*dqF,1.0),conv.dswenoy_dq(*dqF,-1.0),fnpf_front_y(eta,c->WL,i,j));
 
                     c->Eyy(i,j) = ddx.syy(p,eta);
                 }
@@ -283,6 +292,8 @@ void fnpf_fsfbc::fsfwvel(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
             c->Fz(i,j) = 0.0;
         }
     }, pconvec);
+
+    hull_jet(p,c,pgc);
 }
 
 void fnpf_fsfbc::kfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc)

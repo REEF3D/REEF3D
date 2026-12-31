@@ -77,6 +77,9 @@ struct grid
 // start columns of a search in global (i,j); empty: every column
 std::function<bool(int,int)> start_cols;
 
+// the side j = 0 of the grid is a wall (flag7 <= 0 beyond it in the solver), the other sides are open
+bool wall_j0=false;
+
 rank_block make(grid &g, int i0, int nx, bool newrule)
 {
     rank_block r;
@@ -92,6 +95,11 @@ rank_block make(grid &g, int i0, int nx, bool newrule)
     r.B.edge[1] = (newrule && hi) ? 1 : 0;
     if(start_cols)
     r.B.start = [i0](int i, int j) {return start_cols(i0+i,j);};
+    if(wall_j0)
+    {
+    const int sx=r.sx(), sy=r.sy();
+    r.B.wall = [sx,sy](int q) {return (q%sx)/sy<G;};
+    }
     // interior and ghost nodes along i from the global marker (the exchange of FBF before the search)
     for(int i=-G;i<nx+G;++i) for(int j=0;j<NY;++j) for(int k=0;k<=NZ;++k)
     {
@@ -225,6 +233,18 @@ int main()
         g.at(2,0,2)=0.0;
         grid o = run(g,true);
         check(o.at(2,1,2)==0.0, "pocket open to the edge of the grid: fluid");
+
+        // the same edge a wall, e.g. the symmetry plane of half a hull: no way out; the edge j = NY-1 stays open
+        grid h = shell(6,6,NY-2,NY-2,2,2,1.0);
+        h.at(6,NY-1,2)=0.0;
+        h.box(1,3,0,2,1,3,1.0);
+        h.at(2,1,2)=0.0;
+        h.at(2,0,2)=0.0;
+        wall_j0=true;
+        o = run(h,true);
+        wall_j0=false;
+        check(o.at(2,1,2)==1.0 && o.at(2,0,2)==1.0, "same pocket at a wall: closed");
+        check(o.at(6,NY-2,2)==0.0, "same time, pocket at an open edge: fluid");
     }
     {
         // enclosed in rank 0, 2 x 10 x 6 = 120 nodes > maxp (64)

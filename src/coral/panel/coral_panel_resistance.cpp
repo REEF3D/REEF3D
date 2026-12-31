@@ -599,6 +599,7 @@ std::vector<panel> hull_band(const std::vector<panel> &h, const std::function<do
         if(!moved[i]) continue;
         std::vector<Vec3> v(out[i].v, out[i].v + h[i].nv);
         panel_mesh pm;
+        pm.cut_warped = false;
         pm.add(v, h[i].body, h[i].lid, h[i].warp);
         if(pm.p.size() != 1 || pm.p[0].n.dot(h[i].n) < 0.5)
         {
@@ -680,6 +681,7 @@ std::vector<panel> hull_cut(const std::vector<panel> &h, const std::function<dou
             std::vector<int> id;
             for(int k : pt) if(k >= 0) {w.push_back(p[k]); id.push_back(k);}
             panel_mesh pm;
+            pm.cut_warped = false;
             pm.add(w, q.body, q.lid, q.warp);
             if(pm.p.size() != 1) continue;               // degenerate (a vertex on the surface, a sliver)
             pm.p[0].damp = q.damp;
@@ -1032,6 +1034,7 @@ void dawson_solver::solve_nonlinear(double U, resistance_result &r)
                     v.push_back(x);
                 }
                 panel_mesh pm;
+                pm.cut_warped = false;
                 pm.add(v, fs0[k].body, fs0[k].lid, fs0[k].warp);
                 if(pm.p.size() != 1 || pm.p[0].n.dot(fs0[k].n) < 0.5)
                     throw std::runtime_error("resistance (nonlinear): a free-surface panel folds where the grid follows the cut waterline");
@@ -1369,6 +1372,7 @@ void dawson_solver::solve(double U, resistance_result &r)
     std::vector<panel> fs;
     {
         panel_mesh pm;
+        pm.cut_warped = false;
         auto node = [&](int i, int j)
         {
             const double x = x0 - i*dx, yw = wl.half_breadth(x);

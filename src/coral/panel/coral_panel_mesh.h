@@ -75,17 +75,19 @@ namespace coral
     {
     public:
         // a panel from 3 or 4 vertices; degenerate panels (area < 1e-12 of the size squared) are skipped
+        // (a quadrilateral is laid flat on its mean plane; a warped one with an edge at the waterline becomes two triangles, so
+        // that the edge stays at z = 0; not with cut_warped off)
         void add(const std::vector<Vec3> &v, int body, bool lid=false, double warp=0.0);
         // all panels of m, scaled, rotated about z by rotz [rad] and moved by shift, for body
         void append(const panel_mesh &m, int body, double scale=1.0, double rotz=0.0, const Vec3 &shift=Vec3::Zero());
 
-        // readers (throw on errors)
-        static panel_mesh read_gdf(const std::string &file);
-        static panel_mesh read_nemoh(const std::string &file);
+        // readers (throw on errors); cut: cut_warped of the mesh
+        static panel_mesh read_gdf(const std::string &file, bool cut=false);
+        static panel_mesh read_nemoh(const std::string &file, bool cut=false);
         static panel_mesh read_stl(const std::string &file);
         // all triangles of an STL file (ASCII or binary), as they are (read_stl keeps the part below z = 0)
         static std::vector<std::array<Vec3,3>> stl_triangles(const std::string &file);
-        static panel_mesh read(const std::string &file);           // by extension: .gdf, .dat / .nemoh, .stl
+        static panel_mesh read(const std::string &file, bool cut=false);           // by extension: .gdf, .dat / .nemoh, .stl
         // the part below z = 0 of triangles (cut at the still water level; triangles in the waterplane dropped)
         static panel_mesh below_water(const std::vector<std::array<Vec3,3>> &tri);
         // a hull (all of its triangles, afloat upright at z = 0) heeled by roll [rad] about the x axis through cog and moved
@@ -97,8 +99,9 @@ namespace coral
         static panel_mesh box(double Lx, double Ly, double draft, int nx, int ny, int nz);
         // the Wigley hull y = +-B/2 (1 - xi^2)(1 + a2 xi^2)(1 - (z/T)^2), xi = 2x/L, both sides, bow at x = L/2 (a2 = 0:
         // the parabolic hull of the ITTC cooperative tests; 0.2: the Delft models of Journee 1992); freeboard: vertical sides
-        // above the water, nf panels high
-        static panel_mesh wigley(double L, double B, double T, int nx, int nz, double a2=0.0, double freeboard=0.0, int nf=0);
+        // above the water, nf panels high; cut: cut_warped of the mesh
+        static panel_mesh wigley(double L, double B, double T, int nx, int nz, double a2=0.0, double freeboard=0.0, int nf=0,
+                                 bool cut=false);
 
         // the mesh of a hull given with its freeboard at another floating position: rotated about the y axis through the
         // origin by pitch [rad] (> 0: the +x end down) and raised by rise [m], the part below z = 0 kept (panels cut at
@@ -131,6 +134,11 @@ namespace coral
         void write_vtk(const std::string &file) const;
 
         std::vector<panel> p;
+        // off: one panel per quadrilateral, as the readers and wigley() make it if not asked otherwise ('hydro' asks). For ships
+        // with speed (waterline_edge finds the edges of whole panels, and the far-field added resistance is wrong with the
+        // triangles, README.md), for the cells of a free-surface grid and for a panel that takes the place of another one (a
+        // cell on the wave elevation with an edge at z = 0 is no waterline of a hull)
+        bool cut_warped = true;
     };
 
     // a field of values on panels for write_panel_fields: scalars (1 value per panel) or vectors (3 per panel)
