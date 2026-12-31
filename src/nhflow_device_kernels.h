@@ -273,6 +273,13 @@ NHF_INL void nhf_weno_face(const device sfr *c, const device sfr *f, int st, sfr
     fn = nhf_weno(c,3,f[-st],f[0],f[st],f[2*st],f[3*st],psi,eps);
 }
 
+//  one of the two states: the left one (lt) or the right one
+NHF_INL sfr nhf_weno_up(const device sfr *c, const device sfr *f, int st, sfr psi, sfr eps, bool lt)
+{
+    const device sfr *g = lt ? f : f+st;
+    return nhf_weno(c,lt ? 0 : 3,g[-2*st],g[-st],g[0],g[st],g[2*st],psi,eps);
+}
+
 //  the limited slope of nhflow_gradient / nhflow_fsf_f::limiter
 NHF_INL sfr nhf_lim2(sfr v1, sfr v2)
 {

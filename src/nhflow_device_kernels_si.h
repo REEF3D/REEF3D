@@ -1185,19 +1185,15 @@ NHF_INL void nhk_sadvx(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     if(i>=0 && i<P.knox-P.ulast && B[P.a[9]+q]>0 && F[P.a[4]+q]>0.0f)
     {
     const sfr t = F[P.a[3]+n];
-    sfr us=0.0f, un=0.0f, vs=0.0f, vn=0.0f, ws=0.0f, wn=0.0f;
 
+        // the state on the side the transport comes from
         if(B[P.a[10]+n]>0)
         {
         const device sfr *c = F + P.a[5] + 36*(i + P.mg);
-        nhf_weno_face(c,F+P.a[0]+n,P.sjk,P.psi,P.eps,us,un);
-        nhf_weno_face(c,F+P.a[1]+n,P.sjk,P.psi,P.eps,vs,vn);
-        nhf_weno_face(c,F+P.a[2]+n,P.sjk,P.psi,P.eps,ws,wn);
+        fu = t*nhf_weno_up(c,F+P.a[0]+n,P.sjk,P.psi,P.eps,t>=0.0f);
+        fv = t*nhf_weno_up(c,F+P.a[1]+n,P.sjk,P.psi,P.eps,t>=0.0f);
+        fw = t*nhf_weno_up(c,F+P.a[2]+n,P.sjk,P.psi,P.eps,t>=0.0f);
         }
-
-    fu = t>=0.0f ? t*us : t*un;
-    fv = t>=0.0f ? t*vs : t*vn;
-    fw = t>=0.0f ? t*ws : t*wn;
     }
 
     F[P.a[6]+n] = fu;
@@ -1219,19 +1215,15 @@ NHF_INL void nhk_sadvy(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     if(j>=0 && j<P.knoy-P.vlast && B[P.a[9]+q]>0 && F[P.a[4]+q]>0.0f)
     {
     const sfr t = F[P.a[3]+n];
-    sfr us=0.0f, un=0.0f, vs=0.0f, vn=0.0f, ws=0.0f, wn=0.0f;
 
+        // the state on the side the transport comes from
         if(B[P.a[10]+n]>0)
         {
         const device sfr *c = F + P.a[5] + 36*(j + P.mg);
-        nhf_weno_face(c,F+P.a[0]+n,P.kmax,P.psi,P.eps,us,un);
-        nhf_weno_face(c,F+P.a[1]+n,P.kmax,P.psi,P.eps,vs,vn);
-        nhf_weno_face(c,F+P.a[2]+n,P.kmax,P.psi,P.eps,ws,wn);
+        fu = t*nhf_weno_up(c,F+P.a[0]+n,P.kmax,P.psi,P.eps,t>=0.0f);
+        fv = t*nhf_weno_up(c,F+P.a[1]+n,P.kmax,P.psi,P.eps,t>=0.0f);
+        fw = t*nhf_weno_up(c,F+P.a[2]+n,P.kmax,P.psi,P.eps,t>=0.0f);
         }
-
-    fu = t>=0.0f ? t*us : t*un;
-    fv = t>=0.0f ? t*vs : t*vn;
-    fw = t>=0.0f ? t*ws : t*wn;
     }
 
     F[P.a[6]+n] = fu;
