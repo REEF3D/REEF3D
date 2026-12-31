@@ -678,6 +678,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.fall=(si || p->geo_curv!=1) ? 1 : 0;
     P.bri=(!si && p->B60>0 && (p->F50==2 || p->F50==3) && p->geo_curv!=1) ? 1 : 0;
     nh=si && (p->A220==2 || p->A220==3);
+    //  hydraulic structures (A 238 1): their faces and cells
+    if(si && b->struc!=nullptr)
+    struc_lists(p,b);
     xnh=!si && (p->A220==2 || p->A220==3);
     P.xps=(!si && p->X10==3 && p->X402>=1) ? 1 : 0;
     P.rig=(!si && p->X10==3 && p->X402>=2) ? 1 : 0;
@@ -941,6 +944,16 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_LID) n=w;
             if(a==SIA_HK || a==SIA_HS) n=hull!=0 ? N*w : w;
             if(a==SIA_SPN) n=shn_on ? N*w : w;
+            //  hydraulic structures (A 238 1)
+            if(a>=SIA_STF && a<=SIA_STQ) n=0;
+            if(sth!=nullptr)
+            {
+            if(a==SIA_STF) n=5L*P.nst*w;
+            if(a==SIA_STV) n=(long)P.nst*w;
+            if(a==SIA_STC) n=struc_bytes(w);
+            if(a==SIA_STS) n=N;
+            if(a==SIA_STQ) n=N*w;
+            }
             if(a==SIA_SEX) n=28L*ny*w;
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;

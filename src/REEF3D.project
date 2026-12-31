@@ -2332,6 +2332,7 @@
         <File Name="sflow_device_brk.cpp"/>
         <File Name="sflow_device_ex.cpp"/>
         <File Name="sflow_device_hull.cpp"/>
+        <File Name="sflow_device_struc.cpp"/>
         <File Name="sflow_device_nh.cpp"/>
         <File Name="sflow_device_metal.cpp"/>
         <VirtualDirectory Name="Turbulence">

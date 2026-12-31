@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"sflow_device_waves.h"
 #include <string>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include<vector>
@@ -152,6 +153,11 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_LID,                         // X 402 2/3 (sflow_device_hull.cpp): the draft of the rigid hulls (explicit step)
                    SIA_HK, SIA_HS,                  // ... their storage in the eta system (sis_hull)
                    SIA_SPN,                         // X 10 3, semi-implicit step: SIA_SPS at t^n (sflow_momentum_SI::src_lev)
+                   SIA_STF, SIA_STV,                // hydraulic structures (A 238 1, sflow_device_struc.cpp): 5 numbers per face (i, j,
+                                                    //     0 x 1 y, 1 closed, dt gamma of an open bridge), the discharge of the step
+                   SIA_STC,                         // ... 4 numbers per cell next to them (i, j, dt gamma, 1 next to a closed face)
+                   SIA_STS, SIA_STQ,                // ... the closed sides of the cells (bytes: 1 x-, 2 x+, 4 y-, 8 y+), their
+                                                    //     source of the step [m/s]
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -204,6 +210,7 @@ struct sfl_host_par
     double gr=0.0;
     int io=0, fall=0;
     int curv=0;
+    int nst=0;                  // hydraulic structures (A 238 1; sflow_device_struc.cpp)
     int tg=1, nlv=0, nnu=0, nnc=0, gno=0;
     int mw=0;
     int mev=0, mlaw=0, mnw=0, mcurv=0;
@@ -239,7 +246,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.gwm=H.gwm; Q.gwl=H.gwl; Q.gwd=REAL(H.gwd); Q.gwpad=REAL(0.0);
     Q.ngen=H.ngen; Q.gsw=H.gsw; Q.gr=REAL(H.gr); Q.gpad=REAL(0.0);
     Q.io=H.io; Q.fall=H.fall;
-    Q.curv=H.curv; Q.cvpad=0;
+    Q.curv=H.curv; Q.nst=H.nst;
     Q.tg=H.tg; Q.nlv=H.nlv; Q.nnu=H.nnu; Q.nnc=H.nnc; Q.gno=H.gno; Q.gnpad=0;
     Q.mw=H.mw; Q.mwpad=0;
     Q.mev=H.mev; Q.mlaw=H.mlaw; Q.mnw=H.mnw; Q.mcurv=H.mcurv;
@@ -784,6 +791,8 @@ private:
     //  the semi-implicit step: the level of the pressure at t^n
     int shn() const {return shn_on ? SIA_SPN : SIA_SPS;}
     bool shn_on=false;
+    //  the sides hydraulic structures close (A 238 1); otherwise bytes the kernels do not read
+    int sts() const {return sth!=nullptr ? SIA_STS : SFA_WET0;}
 
     //  X 402 2/3 (sflow_device_hull.cpp): the hull rigid on the water and the cross flow below it.  The position of a hull
     //  and the impulses of its stations come from the CPU code (6DOF_sflow_rigid.cpp, 6DOF_sflow_cross.cpp) in the
@@ -819,8 +828,23 @@ private:
     //  ... the water at the end of the step, before the sweep; the change of the discharge to the cells and the faces
     void hull_get_si(lexer*,fdm2D*,const win&) const;
     void hull_put_si(const win&,const double *WL,double *UH,double *VH);
+
+    //  hydraulic structures (A 238 1, sflow_device_struc.cpp): their laws, the iteration of their discharges and their log
+    //  are those of the CPU step (sflow_structures), on the few cells next to them in the memory of the device; struc_log
+    //  after the step (the device waited for), t the time of its end
+    void struc_ini(lexer*,fdm2D*,ghostcell*);
+    void struc_log(lexer*,ghostcell*,double t);
   private:
     int hull=0;              // X 402 2/3
+    struct struc_host;       // the structures on the host, their lists of faces and cells
+    std::shared_ptr<struc_host> sth;
+    void struc_lists(lexer*,fdm2D*);
+    long struc_bytes(int w) const;
+    void struc_begin();
+    void struc_faces();
+    void struc_solve();
+    int stpred=0;            // the predicted iterations of the solves after the first one of a step
+    int smin=0;              // the iterations the next solve makes at least (si_cg)
     bool hstore=false;
     std::vector<double> hfc; // the stress of the wind in the cells of the hulls
     int hpred=0;             // the predicted iterations of the second solve

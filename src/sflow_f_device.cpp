@@ -136,6 +136,10 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     device_hull_ini(p,b,pgc);
 
+    // hydraulic structures (A 238 1)
+    if(b->struc!=nullptr)
+    pdev->struc_ini(p,b,pgc);
+
     // the relaxation wave generation (B 98 2): the cells (the semi-implicit step gets beach weights 1, replaced by those of a
     // numerical beach below)
     if(gen)
@@ -746,6 +750,10 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     device_mb_ts_launch();
 
     good = pdev->si_timestep(p,pgc);
+
+    // hydraulic structures (A 238 1): their discharge and levels at the end of the step
+    if(b->struc!=nullptr)
+    pdev->struc_log(p,pgc,p->simtime);
 
     if(pdmb!=nullptr)
     good = device_mb_si_timestep(p,pgc) && good;
