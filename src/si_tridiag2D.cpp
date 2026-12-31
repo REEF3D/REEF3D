@@ -20,14 +20,14 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"si_tridiag2D.h"
-#include"lexer.h"
-#include"ghostcell.h"
-#include"slice.h"
-#include"matrix2D.h"
-#include"vec2D.h"
+#include "si_tridiag2D.h"
+#include "ghostcell.h"
+#include "lexer.h"
+#include "matrix2D.h"
+#include "slice.h"
+#include "vec2D.h"
 
-si_tridiag2D::si_tridiag2D(lexer *p, ghostcell *pgc, solver2D *fallback) : fb(fallback)
+si_tridiag2D::si_tridiag2D(lexer *p, ghostcell *pgc, std::function<solver2D *()> fallback) : make_fb(fallback)
 {
 }
 
@@ -46,44 +46,46 @@ void si_tridiag2D::start(lexer *p, ghostcell *pgc, slice &f, matrix2D &M, vec2D 
     const int N = (int)ci.size();
     bool tri = true;
 
-    for(int n=0; n<N && tri; ++n)
+    for(int n = 0; n < N && tri; ++n)
     {
-        if(M.w[n]!=0.0 || M.e[n]!=0.0)
-        tri = false;
+        if(M.w[n] != 0.0 || M.e[n] != 0.0)
+            tri = false;
 
-        if(M.n[n]!=0.0 && (n+1>=N || ci[n+1]!=ci[n]+1))
-        tri = false;
+        if(M.n[n] != 0.0 && (n + 1 >= N || ci[n + 1] != ci[n] + 1))
+            tri = false;
 
-        if(M.s[n]!=0.0 && (n==0 || ci[n-1]!=ci[n]-1))
-        tri = false;
+        if(M.s[n] != 0.0 && (n == 0 || ci[n - 1] != ci[n] - 1))
+            tri = false;
     }
 
     if(!tri)
     {
-    fb->start(p,pgc,f,M,xvec,rhsvec,var);
-    return;
+        if(fb == nullptr)
+            fb = make_fb();
+        fb->start(p, pgc, f, M, xvec, rhsvec, var);
+        return;
     }
 
     // Thomas: a_n x_{n-1} + b_n x_n + c_n x_{n+1} = r_n (diagonally dominant: b = r + cn + cs >= |a| + |c|)
     c.resize(N);
     d.resize(N);
 
-    for(int n=0; n<N; ++n)
+    for(int n = 0; n < N; ++n)
     {
-        const double a = n>0 ? M.s[n] : 0.0;
-        const double den = M.p[n] - (n>0 ? a*c[n-1] : 0.0);
-        c[n] = M.n[n]/den;
-        d[n] = (rhsvec.V[n] - (n>0 ? a*d[n-1] : 0.0))/den;
+        const double a = n > 0 ? M.s[n] : 0.0;
+        const double den = M.p[n] - (n > 0 ? a * c[n - 1] : 0.0);
+        c[n] = M.n[n] / den;
+        d[n] = (rhsvec.V[n] - (n > 0 ? a * d[n - 1] : 0.0)) / den;
     }
 
-    for(int n=N-2; n>=0; --n)
-    d[n] -= c[n]*d[n+1];
+    for(int n = N - 2; n >= 0; --n)
+        d[n] -= c[n] * d[n + 1];
 
-    int n=0;
+    int n = 0;
     SLICELOOP4
     {
-    f(i,j) = d[n];
-    ++n;
+        f(i, j) = d[n];
+        ++n;
     }
 
     p->solveriter = 1;

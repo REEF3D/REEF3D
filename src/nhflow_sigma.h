@@ -23,10 +23,10 @@ Author: Hans Bihs
 #ifndef NHFLOW_SIGMA_H_
 #define NHFLOW_SIGMA_H_
 
-#include"fnpf.h"
-#include"slice4.h"
-#include"nhflow_gradient.h"
-#include"nhflow_filter.h"
+#include "fnpf.h"
+#include "nhflow_filter.h"
+#include "nhflow_gradient.h"
+#include "slice4.h"
 
 class lexer;
 class fdm_nhf;
@@ -39,27 +39,32 @@ using namespace std;
 class nhflow_sigma : public nhflow_gradient, public nhflow_filter
 {
 public:
-	nhflow_sigma(lexer*);
-	virtual ~nhflow_sigma();
-    
-    void sigma_ini(lexer*, fdm_nhf*, ghostcell*, slice&);
-    void sigma_update(lexer*, fdm_nhf*, ghostcell*, slice&);
-    
-    void omega_update(lexer*,fdm_nhf*,ghostcell*,slice&,double*,double*,double*);
-    
-    
+    nhflow_sigma(lexer *);
+    virtual ~nhflow_sigma();
+
+    void sigma_ini(lexer *, fdm_nhf *, ghostcell *, slice &);
+    void sigma_update(lexer *, fdm_nhf *, ghostcell *, slice &);
+
+    void omega_update(lexer *, fdm_nhf *, ghostcell *, slice &, double *, double *, double *);
+
+    // mesh refinement patch (nhflow_amr): the cells beyond the computed range of the grid hold the filled eta and depth
+    // up to this many cells (the margin), the filter slices take them (0: a single grid, the ghost cells from the
+    // boundary conditions and the partition exchange)
+    void sigma_margin(int m) { sgext = m; }
+
 private:
-    
-    slice4 ef,df;
+    int sgext = 0;
+
+    slice4 ef, df;
 
     // the filtered depth (df) of the last call and the depth slice it came from (with its ghost cells) and the number
     // of bed forcing cells: the filter again only when one of them changed
     std::vector<double> dprev, dfilt;
     int dprev_bed = -1;
-    
-    void disc_bed(lexer*, fdm_nhf*, ghostcell*);
-    void disc_eta(lexer*, fdm_nhf*, ghostcell*);
-    
+
+    void disc_bed(lexer *, fdm_nhf *, ghostcell *);
+    void disc_eta(lexer *, fdm_nhf *, ghostcell *);
+
     double sig;
 };
 

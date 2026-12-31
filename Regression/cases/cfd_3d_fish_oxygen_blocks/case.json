@@ -1,0 +1,20 @@
+{
+ "description": "As cfd_3d_fish_oxygen_time with a fish at all times and a school whose uptake is given at three times (time blocks of fish_oxygen.dat, Fish Swimming patch 0053): the sink linear in the simulation time between the blocks, held after the last, times f(t) and below crit 0.35 in proportion to the concentration.",
+ "np": 2,
+ "steps": 30,
+ "files": [
+  "fish_oxygen.dat"
+ ],
+ "tags": [
+  "3d",
+  "fish",
+  "concentration",
+  "inflow",
+  "mpi",
+  "time",
+  "blocks"
+ ],
+ "covers": [
+  "concentration_io::source_ini (time lines in fish_oxygen.dat), add_source with the time blocks, block_weights"
+ ]
+}

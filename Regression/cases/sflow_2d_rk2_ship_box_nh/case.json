@@ -1,0 +1,16 @@
+{
+ "description": "The box pressure of sflow_2d_si_nh_ship (X 10 3, X 400 2, X 402 1, moving at 2.19 m/s after a ramp of 4 s) with the explicit step A 210 2, with the non-hydrostatic pressure A 220 3 and dry land as walls (A 221 2), the implicit diffusion A 212 2 with W 2 0.01, no breaking; N 44 1e-20; 120 steps. The CPU run of the device cases sflow_2d_rk2_ship_box_nh_a270_*.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 120,
+ "tags": [
+  "2d",
+  "sflow",
+  "ship",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "SFLOW explicit step with the ship pressure (X 402 1: the pre-balanced HLL fluxes) and the implicit diffusion A 212 2, with the non-hydrostatic pressure (the CPU run of the device cases)"
+ ],
+ "architect": "Hans Bihs"
+}

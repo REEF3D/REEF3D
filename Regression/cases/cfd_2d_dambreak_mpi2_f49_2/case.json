@@ -1,0 +1,12 @@
+{
+ "base": "cfd_2d_dambreak",
+ "np": 2,
+ "ctrl_add": [
+  "F 49 2"
+ ],
+ "same_as": "cfd_2d_dambreak_mpi2",
+ "same_as_rtol": 0.01,
+ "description": "cfd_2d_dambreak_mpi2 with the reinitialisation on the reference device (F 49 2): a closed tank, zero gradient on all sides, a violent free surface; `same_as` the CPU run within 1e-2",
+ "tags": ["2d", "dambreak", "levelset", "device", "mpi"],
+ "covers": ["level set device path (F 49), closed tank on 2 ranks"]
+}

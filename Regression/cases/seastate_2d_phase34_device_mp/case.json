@@ -1,0 +1,19 @@
+{
+ "base": "seastate_2d_phase26_mp_komen_dt900",
+ "ctrl_add": [
+  "A 767 1",
+  "A 759 2"
+ ],
+ "same_as": "seastate_2d_phase29_mp_once",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase29_mp_once (Komen, A 769 2, growth from rest at 15 m/s, 16 steps of 900 s, the conservative DIA once per iteration) with the DIA on the reference device (A 759 2, Phase 34): the gains and loss rates of all cells with ratios 1, the ratios of the second pass per cell on the CPU, the gains with them on the device again; within 1e-4 of the CPU run (regression.py ranks)",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device (A 759) with A 769 2: sdk_mp_all, sdk_mp_gather, seastate_device::gains",
+  "seastate_implicit::device_cell, device_add"
+ ]
+}

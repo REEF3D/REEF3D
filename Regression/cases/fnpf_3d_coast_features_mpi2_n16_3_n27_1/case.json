@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_coast_features_mpi2_n27_1",
+ "np": 2,
+ "ctrl_add": [
+  "N 16 3"
+ ],
+ "same_as": "fnpf_3d_coast_features_mpi2_n27_1",
+ "same_as_rtol": 1e-05,
+ "description": "fnpf_3d_coast_features_mpi2_n27_1 with the V-cycle on the reference device (N 16 3): level 0 from the column data next to dry land and its wet-dry pattern; within 1e-5 of the CPU V-cycle (a different preconditioner: other iterations; patch FNPF_matrix_free/0008)",
+ "tags": [
+  "3d",
+  "fnpf",
+  "solver",
+  "mpi",
+  "device"
+ ],
+ "covers": [
+  "N 27 1 with the device and dry columns"
+ ]
+}

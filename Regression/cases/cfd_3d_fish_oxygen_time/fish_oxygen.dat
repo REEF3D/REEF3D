@@ -1,0 +1,8 @@
+# the oxygen taken by a few fish [kg/s] (Regression: cfd_3d_fish_oxygen_time): x y z m; the sink times f(t) (factor
+# lines, linear between them) and, below the concentration 0.35 (crit), in proportion to the concentration
+factor 0.0 0.5
+factor 2.0 2.0
+crit 0.35
+0.60 0.30 0.20 2.0e-7
+0.70 0.50 0.15 3.0e-7
+0.75 0.70 0.25 1.0e-7

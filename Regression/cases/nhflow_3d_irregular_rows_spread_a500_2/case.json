@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_irregular_rows_spread",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_3d_irregular_rows_spread",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_3d_irregular_rows_spread on the reference device in single precision (A 500 2): the irregular waves with directional spreading on the device on 1 rank (the CPU case on 2: the gauges), within 0.0001 of the CPU run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "iowave",
+  "irregular",
+  "mpi",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): first-order irregular waves in the generation zone (nhk_wtarget)"
+ ],
+ "architect": "Hans Bihs",
+ "np": 1
+}

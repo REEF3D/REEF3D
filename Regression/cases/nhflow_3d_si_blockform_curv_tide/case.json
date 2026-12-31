@@ -1,0 +1,30 @@
+{
+ "base": "nhflow_3d_curv_tide_rot30",
+ "ctrl_set": {
+  "A 520": "0",
+  "A 510": "12",
+  "A 535": "0.55",
+  "A 536": "30.0",
+  "A 519": "1",
+  "B 50": "0.02",
+  "W 211": "1",
+  "W 212": "1.0e-4"
+ },
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "steps": 100,
+ "description": "nhflow_3d_curv_tide_rot30 hydrostatic with the semi-implicit step in the form of the blocks (REEF3D_NHFLOW_SI_BLOCKFORM=1), A 510 12: the tide through the Riemann and Flather edges of the grid turned by 30 degrees, the Coriolis force W 211 1 and the bed friction A 519 1: the CPU run of the device cases `_a500_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "tide"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::bc_setup on a curvilinear grid: Riemann and Flather edges (radiating faces, bdiag)",
+  "the Coriolis force in the predictor"
+ ],
+ "architect": "Hans Bihs"
+}

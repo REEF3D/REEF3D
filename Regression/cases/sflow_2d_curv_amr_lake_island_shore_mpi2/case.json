@@ -10,7 +10,7 @@
   "wetdry",
   "mpi"
  ],
- "description": "sflow_2d_curv_lake_island with two levels along the shoreline (G 22 1), regrid every 5 steps, two ranks: the restricted surface in the level-0 halo.",
+ "description": "sflow_2d_curv_lake_island with two levels along the shoreline (G 22 2, every shoreline), regrid every 5 steps, two ranks: the restricted surface in the level-0 halo.",
  "covers": [
   "sflow_amr shoreline on several ranks (sfs0 halo), regridding along the shoreline"
  ],
@@ -19,6 +19,6 @@
   "G 2 5",
   "G 3 2",
   "G 4 8",
-  "G 22 1"
+  "G 22 2"
  ]
 }

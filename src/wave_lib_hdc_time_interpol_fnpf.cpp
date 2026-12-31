@@ -20,21 +20,21 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"wave_lib_hdc.h"
-#include"lexer.h"
+#include "lexer.h"
+#include "wave_lib_hdc.h"
 
 void wave_lib_hdc::time_interpol_fnpf(lexer *p)
 {
-    for(i=0; i<Nx; ++i)
-    for(j=0; j<Ny; ++j)
-    E[i][j] = E1[i][j]*t1 + E2[i][j]*t2;
-    
-    for(i=0; i<Nx; ++i)
-    for(j=0; j<Ny; ++j)
-    F[i][j] = F1[i][j]*t1 + F2[i][j]*t2;
-    
-    for(i=0; i<Nx; ++i)
-    for(j=0; j<Ny; ++j)
-    for(k=0; k<Nz; ++k)
-    Z[i][j][k] = Zsig[k]*(E[i][j]+p->wd-B[i][j]) + B[i][j];
+    for(i = 0; i < Nx; ++i)
+        for(j = 0; j < Ny; ++j)
+            E[i][j] = E1[i][j] * t1 + E2[i][j] * t2;
+
+    for(i = 0; i < Nx; ++i)
+        for(j = 0; j < Ny; ++j)
+            F[i][j] = F1[i][j] * t1 + F2[i][j] * t2;
+
+    for(i = 0; i < Nx; ++i)
+        for(j = 0; j < Ny; ++j)
+            for(k = 0; k < Nz; ++k)
+                Z[i][j][k] = Zsig[k] * (E[i][j] + wdC - B[i][j]) + B[i][j];
 }

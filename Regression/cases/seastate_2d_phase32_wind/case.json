@@ -1,0 +1,16 @@
+{
+ "base": "seastate_2d_wind",
+ "ctrl_set": {
+  "A 707": "60",
+  "A 783": "0"
+ },
+ "description": "seastate_2d_wind (fetch-limited growth, Komen, DIA quadruplets, action limiter, A 708 1e-4) with A 783 0 (the base has A 783 1): no time term, at most 60 iterations. Validation in Dropbox SEASTATE/validation/87_widar_pseudo_step.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "A 783 0 with the DIA and the limiter"
+ ]
+}

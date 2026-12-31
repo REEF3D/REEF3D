@@ -1,0 +1,16 @@
+{
+ "description": "sflow_2d_si12_solids_hs with the explicit SSP-RK2 step A 210 2: solids inside the grid (a block, a thin wall of 2 cells, a bank up to dry land, a hump of 0.1 m), A 220 0, 40 steps. The CPU run of the device cases sflow_2d_rk2_solids_hs_a270_*.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 40,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "solids"
+ ],
+ "covers": [
+  "SFLOW explicit step with solids inside the grid (the CPU run of the device cases)"
+ ],
+ "architect": "Hans Bihs"
+}

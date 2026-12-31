@@ -1,0 +1,23 @@
+{
+ "description": "NHFLOW hydrostatic semi-implicit step with the met forcing on a curvgrid.dat grid (W 200 1 with G 50 2; needs patch v53): closed basin 10 km x 400 m, d 10 m, 100 x 4 x 10 cells, turned by 30 deg, uniform wind 20 m/s along the basin (W 201 20 30), parabolic eddy viscosity (A 547 1 0), A 510 11, dt 5 s. Gauges P 51 in physical coordinates. Reference made with v53 alone: eta within 5.5e-5 m of the Cartesian run after 7200 s, the depth-mean velocity of the wall cells 9 % off; with the optional patch v54 (the explicit fourth-order part in the cell mean of the gravity term) 5e-13 m.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 240,
+ "files": [
+  "curvgrid.dat"
+ ],
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "met"
+ ],
+ "covers": [
+  "met_provider::check: W 200 with G 50 2",
+  "met_forcing on the physical cell centres of a curvgrid.dat grid",
+  "nhflow_print_wsf::ini_location on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

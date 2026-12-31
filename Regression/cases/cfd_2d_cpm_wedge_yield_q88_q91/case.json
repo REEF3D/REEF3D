@@ -1,0 +1,8 @@
+{
+ "base": "cfd_2d_cpm_wedge_yield_q88",
+ "ctrl_add": ["Q 91 0.5"],
+ "steps": 300,
+ "tags": ["quick", "2d", "cpm"],
+ "description": "the 40 degree sand wedge of cfd_2d_cpm_wedge_yield_q88 (Q 67 1, Q 88 1e-4) with sleeping grains where the yield ratio of the column is at most 0.5 (Q 91 0.5)",
+ "covers": ["CPM bed_asleep with Q 67 and Q 91 0.5: grains below the surface layer sleep where the yield ratio of their column is at most Q 91, rigid cells of the Q 88 solve"]
+}

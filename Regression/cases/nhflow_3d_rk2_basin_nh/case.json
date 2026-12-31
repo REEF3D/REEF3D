@@ -1,0 +1,15 @@
+{
+ "description": "Explicit NHFLOW (SSP-RK2), non-hydrostatic, the incremental projection (A 520 2): a closed basin 2.4 m x 1.6 m, 0.4 m deep with a bed step of 0.1 m (T 10) in one half, 24 x 16 x 6 cells, a hump of 0.06 m in one corner (F 72); 120 steps. The CPU run of the device cases nhflow_3d_rk2_basin_nh_a500_*.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 120,
+ "tags": [
+  "3d",
+  "nhflow",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "NHFLOW explicit non-hydrostatic (A 520 2) step on a closed basin with a bed step (the CPU run of the device cases)"
+ ],
+ "architect": "Hans Bihs"
+}

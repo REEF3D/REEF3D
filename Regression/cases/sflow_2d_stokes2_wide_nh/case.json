@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_stokes2_wide_hs",
+ "ctrl_set": {
+  "A 220": "2",
+  "A 246": "0"
+ },
+ "description": "sflow_2d_stokes2_wide_hs with explicit SSP-RK3 with the non-hydrostatic pressure (A 220 2, A 246 0: wm_relax): the relaxation wave generation (B 98 2) and the beach (B 99 1); the CPU run of the device cases sflow_2d_stokes2_wide_nh_a270_*",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "waves",
+  "iowave",
+  "relaxation",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "iowave_sflow_relax (B 98 2) with explicit SSP-RK3 with the non-hydrostatic pressure (A 220 2, A 246 0: wm_relax)"
+ ],
+ "architect": "Hans Bihs"
+}

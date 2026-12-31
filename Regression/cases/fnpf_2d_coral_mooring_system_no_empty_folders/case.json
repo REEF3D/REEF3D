@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_2d_coral_mooring_system",
+ "steps": 20,
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "coral",
+  "folders"
+ ],
+ "description": "fnpf_2d_coral_mooring_system for 20 steps: FNPF floating body on CORAL mooring lines, P 18 0; no empty REEF3D_* folder (patch 0036)",
+ "covers": [
+  "output_folder_of (output_folder.h)"
+ ],
+ "no_empty_folders": true,
+ "folders_present": [
+  "REEF3D_FNPF_WSF",
+  "REEF3D_FNPF_6DOF",
+  "REEF3D_CORAL"
+ ]
+}

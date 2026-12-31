@@ -1,0 +1,23 @@
+{
+ "base": "cfd_2d_still_amr_place_mpi2_singlephase_g18",
+ "np": 2,
+ "steps": 120,
+ "ctrl_add": [
+  "G 19 1"
+ ],
+ "description": "cfd_2d_still_amr_place_mpi2_singlephase_g18 with G 19 1 on 2 ranks with the placement (G 40 1): the faces around the patches in the air from the coarser level (the shadows) after its extension (validation CFD AMR speed/29).",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "amr",
+  "singlephase",
+  "still",
+  "mpi",
+  "place"
+ ],
+ "covers": [
+  "cfd_amr::single_extend with G 19 and G 40"
+ ],
+ "architect": "Hans Bihs"
+}

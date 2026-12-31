@@ -20,96 +20,124 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"momentum_rk.h"
-#include"lexer.h"
-#include"ckpt_registry.h"
-#include"fdm.h"
-#include"ghostcell.h"
-#include"bcmom.h"
-#include"convection.h"
-#include"godunov.h"
-#include"cfd_singlephase.h"
-#include"diffusion.h"
-#include"pressure.h"
-#include"6DOF.h"
-#include"poisson.h"
-#include"ioflow.h"
-#include"turbulence.h"
-#include"vrans.h"
-#include"solver.h"
-#include"reini.h"
-#include"levelset_band.h"
-#include"levelset_solid_extend.h"
-#include"picard.h"
-#include"picard_f.h"
-#include"picard_lsm.h"
-#include"picard_void.h"
-#include"fluid_update_fsf.h"
-#include"fluid_update_fsf_heat.h"
-#include"fluid_update_fsf_heat_Bouss.h"
-#include"fluid_update_fsf_comp.h"
-#include"fluid_update_fsf_concentration.h"
-#include"fluid_update_rheology.h"
-#include"fluid_update_void.h"
-#include"pic.h"
-#include"heat.h"
-#include"concentration.h"
-#include"density_f.h"
-#include"density_df.h"
-#include"density_comp.h"
-#include"density_conc.h"
-#include"density_heat.h"
-#include"density_vof.h"
-#include"density_rheo.h"
+#include "momentum_rk.h"
+#include "6DOF.h"
+#include "bcmom.h"
+#include "cell_index.h"
+#include "cfd_singlephase.h"
+#include "ckpt_registry.h"
+#include "concentration.h"
+#include "convection.h"
+#include "density_comp.h"
+#include "density_conc.h"
+#include "density_df.h"
+#include "density_f.h"
+#include "density_heat.h"
+#include "density_rheo.h"
+#include "density_vof.h"
+#include "diffusion.h"
+#include "fdm.h"
+#include "fluid_update_fsf.h"
+#include "fluid_update_fsf_comp.h"
+#include "fluid_update_fsf_concentration.h"
+#include "fluid_update_fsf_heat.h"
+#include "fluid_update_fsf_heat_Bouss.h"
+#include "fluid_update_rheology.h"
+#include "fluid_update_void.h"
+#include "ghostcell.h"
+#include "godunov.h"
+#include "heat.h"
+#include "heaviside.h"
+#include "interface_width.h"
+#include "ioflow.h"
+#include "levelset_band.h"
+#include "levelset_solid_extend.h"
+#include "lexer.h"
+#include "pic.h"
+#include "picard.h"
+#include "picard_f.h"
+#include "picard_lsm.h"
+#include "picard_void.h"
+#include "poisson.h"
+#include "pressure.h"
+#include "reini.h"
+#include "rheology_cfd_wall.h"
+#include "solver.h"
+#include "turbulence.h"
+#include "vrans.h"
 
 // loop over the cells of velocity component c (0 u, 1 v, 2 w); cpor is the porosity factor CPOR1/2/3
-#define MOMRK_LOOP(c, ...) \
-    if((c)==0)      {ULOOP {const double cpor=CPOR1; (void)cpor; __VA_ARGS__}} \
-    else if((c)==1) {VLOOP {const double cpor=CPOR2; (void)cpor; __VA_ARGS__}} \
-    else            {WLOOP {const double cpor=CPOR3; (void)cpor; __VA_ARGS__}}
-
-momentum_rk::momentum_rk(lexer *p, fdm *a, ghostcell *pgc, convection *pconvection, convection *ppfsfdisc, diffusion *pdiffusion,
-                         pressure* ppressure, poisson* ppoisson, turbulence *pturbulence, solver *psolver, solver *ppoissonsolver,
-                         ioflow *pioflow, heat *&pheat, concentration *&pconc, reini *ppreini, fsi *ppfsi)
-                        :momentum_forcing(p),bcmom(p),urk1(p),urk2(p),fx(p),vrk1(p),vrk2(p),fy(p),wrk1(p),wrk2(p),fz(p),
-                         ls(nullptr),frk1(nullptr),frk2(nullptr),ur(nullptr),vr(nullptr),wr(nullptr),pd(nullptr),
-                         Dtmp(nullptr),Du(nullptr),Dv(nullptr),Dw(nullptr),
-                         pupdate(nullptr),ppicard(nullptr)
-{
-    for(int q=0; q<3; ++q)
-    {
-    Mx[q]=rox[q]=nullptr;
-    My[q]=roy[q]=nullptr;
-    Mz[q]=roz[q]=nullptr;
+#define MOMRK_LOOP(c, ...)             \
+    if((c) == 0)                       \
+    {                                  \
+        ULOOP                          \
+        {                              \
+            const double cpor = CPOR1; \
+            (void)cpor;                \
+            __VA_ARGS__                \
+        }                              \
+    }                                  \
+    else if((c) == 1)                  \
+    {                                  \
+        VLOOP                          \
+        {                              \
+            const double cpor = CPOR2; \
+            (void)cpor;                \
+            __VA_ARGS__                \
+        }                              \
+    }                                  \
+    else                               \
+    {                                  \
+        WLOOP                          \
+        {                              \
+            const double cpor = CPOR3; \
+            (void)cpor;                \
+            __VA_ARGS__                \
+        }                              \
     }
 
-	gcval_u=10;
-	gcval_v=11;
-	gcval_w=12;
+momentum_rk::momentum_rk(lexer *p, fdm *a, ghostcell *pgc, convection *pconvection, convection *ppfsfdisc, diffusion *pdiffusion,
+                         pressure *ppressure, poisson *ppoisson, turbulence *pturbulence, solver *psolver, solver *ppoissonsolver,
+                         ioflow *pioflow, heat *&pheat, concentration *&pconc, reini *ppreini, fsi *ppfsi)
+    : momentum_forcing(p), bcmom(p), urk1(p), urk2(p), fx(p), vrk1(p), vrk2(p), fy(p), wrk1(p), wrk2(p), fz(p),
+      ls(nullptr), frk1(nullptr), frk2(nullptr), ur(nullptr), vr(nullptr), wr(nullptr), pd(nullptr),
+      Dtmp(nullptr), Du(nullptr), Dv(nullptr), Dw(nullptr),
+      pupdate(nullptr), ppicard(nullptr)
+{
+    for(int q = 0; q < 3; ++q)
+    {
+        Mx[q] = rox[q] = nullptr;
+        My[q] = roy[q] = nullptr;
+        Mz[q] = roz[q] = nullptr;
+    }
 
-    gcval_phi=51;
+    gcval_u = 10;
+    gcval_v = 11;
+    gcval_w = 12;
 
-    if(p->F50==2)
-    gcval_phi=52;
+    gcval_phi = 51;
 
-    if(p->F50==3)
-    gcval_phi=53;
+    if(p->F50 == 2)
+        gcval_phi = 52;
 
-    if(p->F50==4)
-    gcval_phi=54;
+    if(p->F50 == 3)
+        gcval_phi = 53;
 
-	pconvec=pconvection;
-    pfsfdisc=ppfsfdisc;
-	pdiff=pdiffusion;
-	ppress=ppressure;
-	ppois=ppoisson;
-	pturb=pturbulence;
-	psolv=psolver;
-    ppoissonsolv=ppoissonsolver;
-	pflow=pioflow;
-    preini=ppreini;
-    pfsi=ppfsi;
-    p6dof=nullptr;
+    if(p->F50 == 4)
+        gcval_phi = 54;
+
+    pconvec = pconvection;
+    pfsfdisc = ppfsfdisc;
+    pdiff = pdiffusion;
+    ppress = ppressure;
+    ppois = ppoisson;
+    pturb = pturbulence;
+    psolv = psolver;
+    ppoissonsolv = ppoissonsolver;
+    pflow = pioflow;
+    preini = ppreini;
+    pfsi = ppfsi;
+    p6dof = nullptr;
 
     // time integration
     scheme = SSP;
@@ -117,179 +145,205 @@ momentum_rk::momentum_rk(lexer *p, fdm *a, ghostcell *pgc, convection *pconvecti
     twoproj = false;
     levelset = false;
 
-    if(p->N40==2 || p->N40==22 || p->N40==12)
-    stages = 2;
+    if(p->N40 == 2 || p->N40 == 22 || p->N40 == 12)
+        stages = 2;
 
     // the one-step scheme (P9 of the CFD AMR performance plan): one stage, the Godunov convection
     // (godunov) of the momentum and the level set, one projection (N 40 5)
-    if(p->N40==5)
-    stages = 1;
+    if(p->N40 == 5)
+        stages = 1;
 
     // the one-step scheme with two projections (N 40 6): the half step u(n+1/2), p(n+1/2) is
     // projected, the level set moves with it, then the full step (step_twoproj)
-    if(p->N40==6)
+    if(p->N40 == 6)
     {
-    stages = 1;
-    twoproj = true;
+        stages = 1;
+        twoproj = true;
     }
 
-    if(p->N40==4 || p->N40==24 || p->N40==44)
-    scheme = LOWSTORAGE;
+    if(p->N40 == 4 || p->N40 == 24 || p->N40 == 44)
+        scheme = LOWSTORAGE;
 
-    if(p->N40==5 || p->N40==6 || p->N40==2 || p->N40==22 || p->N40==3 || p->N40==23 || p->N40==4 || p->N40==24 || p->N40==33)
-    levelset = true;
+    if(p->N40 == 5 || p->N40 == 6 || p->N40 == 2 || p->N40 == 22 || p->N40 == 3 || p->N40 == 23 || p->N40 == 4 || p->N40 == 24 || p->N40 == 33)
+        levelset = true;
 
     // PIC (F 81 1, 2): the free surface comes from the particles (pic_f), not from the level set
-    if(p->F81==1 || p->F81==2)
-    levelset = false;
+    if(p->F81 == 1 || p->F81 == 2)
+        levelset = false;
 
-    conservative = (p->N40==33);
+    conservative = (p->N40 == 33);
 
     // one step (the convection is time-centred), SSP-RK2 (Heun) and SSP-RK3 (Shu-Osher)
-    if(stages==1)
+    if(stages == 1)
     {
-    ssp_a[0]=0.0;       ssp_b[0]=1.0;
-    ssp_a[1]=0.0;       ssp_b[1]=0.0;
-    ssp_a[2]=0.0;       ssp_b[2]=0.0;
+        ssp_a[0] = 0.0;
+        ssp_b[0] = 1.0;
+        ssp_a[1] = 0.0;
+        ssp_b[1] = 0.0;
+        ssp_a[2] = 0.0;
+        ssp_b[2] = 0.0;
     }
 
-    if(stages==2)
+    if(stages == 2)
     {
-    ssp_a[0]=0.0;       ssp_b[0]=1.0;
-    ssp_a[1]=0.5;       ssp_b[1]=0.5;
-    ssp_a[2]=0.0;       ssp_b[2]=0.0;
+        ssp_a[0] = 0.0;
+        ssp_b[0] = 1.0;
+        ssp_a[1] = 0.5;
+        ssp_b[1] = 0.5;
+        ssp_a[2] = 0.0;
+        ssp_b[2] = 0.0;
     }
 
-    if(stages==3)
+    if(stages == 3)
     {
-    ssp_a[0]=0.0;       ssp_b[0]=1.0;
-    ssp_a[1]=0.75;      ssp_b[1]=0.25;
-    ssp_a[2]=1.0/3.0;   ssp_b[2]=2.0/3.0;
+        ssp_a[0] = 0.0;
+        ssp_b[0] = 1.0;
+        ssp_a[1] = 0.75;
+        ssp_b[1] = 0.25;
+        ssp_a[2] = 1.0 / 3.0;
+        ssp_b[2] = 2.0 / 3.0;
     }
 
     // low-storage RK3 (Spalart, Moser, Rogers 1991)
-    ls_alpha[0]=4.0/15.0;   ls_alpha[1]=1.0/15.0;    ls_alpha[2]=1.0/6.0;
-    ls_gamma[0]=8.0/15.0;   ls_gamma[1]=5.0/12.0;    ls_gamma[2]=3.0/4.0;
-    ls_zeta[0] =0.0;        ls_zeta[1] =-17.0/60.0;  ls_zeta[2] =-5.0/12.0;
+    ls_alpha[0] = 4.0 / 15.0;
+    ls_alpha[1] = 1.0 / 15.0;
+    ls_alpha[2] = 1.0 / 6.0;
+    ls_gamma[0] = 8.0 / 15.0;
+    ls_gamma[1] = 5.0 / 12.0;
+    ls_gamma[2] = 3.0 / 4.0;
+    ls_zeta[0] = 0.0;
+    ls_zeta[1] = -17.0 / 60.0;
+    ls_zeta[2] = -5.0 / 12.0;
 
     // level set inside the stages
     if(levelset)
     {
-    ls = new field4(p);
-    frk1 = new field4(p);
-    frk2 = new field4(p);
+        ls = new field4(p);
+        frk1 = new field4(p);
+        frk2 = new field4(p);
 
         // N 63 2, 3: the stages of the level set of the one-step schemes (the scheme of F 35)
-        if(stages==1 && (p->N63==2 || p->N63==3))
+        if(stages == 1 && (p->N63 == 2 || p->N63 == 3))
         {
-        lsrk_n = p->N63;
-        lsrk = new field4(p);
+            lsrk_n = p->N63;
+            lsrk = new field4(p);
         }
 
-        if(p->F30>0 && p->H10==0 && p->W30==0 && p->F300==0 && p->W90==0)
-        pupdate = new fluid_update_fsf(p,a,pgc);
+        if(p->F30 > 0 && p->H10 == 0 && p->W30 == 0 && p->F300 == 0 && p->W90 == 0)
+            pupdate = new fluid_update_fsf(p, a, pgc);
 
-        if(p->F30>0 && p->H10==0 && p->W30==1 && p->F300==0 && p->W90==0)
-        pupdate = new fluid_update_fsf_comp(p,a,pgc);
+        if(p->F30 > 0 && p->H10 == 0 && p->W30 == 1 && p->F300 == 0 && p->W90 == 0)
+            pupdate = new fluid_update_fsf_comp(p, a, pgc);
 
-        if(p->F30>0 && p->H10>0 && p->W90==0 && p->F300==0 && p->H3==1)
-        pupdate = new fluid_update_fsf_heat(p,a,pgc,pheat);
+        if(p->F30 > 0 && p->H10 > 0 && p->W90 == 0 && p->F300 == 0 && p->H3 == 1)
+            pupdate = new fluid_update_fsf_heat(p, a, pgc, pheat);
 
-        if(p->F30>0 && p->H10>0 && p->W90==0 && p->F300==0 && p->H3==2)
-        pupdate = new fluid_update_fsf_heat_Bouss(p,a,pgc,pheat);
+        if(p->F30 > 0 && p->H10 > 0 && p->W90 == 0 && p->F300 == 0 && p->H3 == 2)
+            pupdate = new fluid_update_fsf_heat_Bouss(p, a, pgc, pheat);
 
-        if(p->F30>0 && p->C10>0 && p->W90==0 && p->F300==0)
-        pupdate = new fluid_update_fsf_concentration(p,a,pgc,pconc);
+        if(p->F30 > 0 && p->C10 > 0 && p->W90 == 0 && p->F300 == 0)
+            pupdate = new fluid_update_fsf_concentration(p, a, pgc, pconc);
 
-        if(p->F30>0 && p->H10==0 && p->W30==0 && p->F300==0 && p->W90>0)
-        pupdate = new fluid_update_rheology(p);
+        if(p->F30 > 0 && p->H10 == 0 && p->W30 == 0 && p->F300 == 0 && p->W90 > 0)
+            pupdate = new fluid_update_rheology(p);
 
         // single phase (F 30 0) or multiphase: no density/viscosity update from the level set
-        if(p->F300>0 || p->F30==0 || pupdate==nullptr)
-        pupdate = new fluid_update_void();
+        if(p->F300 > 0 || p->F30 == 0 || pupdate == nullptr)
+            pupdate = new fluid_update_void();
 
-        if(p->F46==2)
-        ppicard = new picard_f(p);
+        if(p->F46 == 2)
+            ppicard = new picard_f(p);
 
-        if(p->F46==3)
-        ppicard = new picard_lsm(p);
+        if(p->F46 == 3)
+            ppicard = new picard_lsm(p);
 
-        if(p->F46!=2 && p->F46!=3)
-        ppicard = new picard_void(p);
+        if(p->F46 != 2 && p->F46 != 3)
+            ppicard = new picard_void(p);
     }
 
     // second-order implicit diffusion
-    imex = (p->D20==2 && p->D23==2 && pdiff->apply_available());
+    imex = (p->D20 == 2 && p->D23 == 2 && pdiff->apply_available());
     imex_valid = 0.0;
-    ckid_imex = ckpt_registry::add_raw(p,&imex_valid,1);
+    ckid_imex = ckpt_registry::add_raw(p, &imex_valid, 1);
 
     // N 59 with the one-step scheme (N 40 5): the level set before its last transport
-    phiold = (stages==1 && !twoproj && levelset && p->N59>0 && p->F30>0);
+    phiold = (stages == 1 && !twoproj && levelset && p->N59 > 0 && p->F30 > 0);
 
     // F 41 1, 2: the single-phase level set
-    if((p->F41==1 || p->F41==2) && p->F30>0 && p->F81==0)
-    psingle = new cfd_singlephase(p);
+    if((p->F41 == 1 || p->F41 == 2) && p->F30 > 0 && p->F81 == 0)
+        psingle = new cfd_singlephase(p);
+
+    // W 135: side-wall friction of the rheological phase in a channel the grid does not resolve
+    if(p->W130 > 0 && p->W135_dw > 0.0 && p->W135_b > 0.0)
+        pwall = new rheology_cfd_wall(p);
+
+    // N 67 1 with N 40 5: the pressure gradient of the momentum step with the face density of the
+    // level set before its last transport (frk1), the one the projection of p(n) divided by
+    pgold = (stages == 1 && !twoproj && levelset && p->N67 == 1 && p->F30 > 0);
+
+    keepold = (phiold || pgold);
     phiold_valid = 0.0;
-    ckid_phiold = phiold ? ckpt_registry::add_raw(p,&phiold_valid,1) : 0;
+    ckid_phiold = keepold ? ckpt_registry::add_raw(p, &phiold_valid, 1) : 0;
 
     if(imex)
     {
-    Dtmp = new field1(p);
-    Du = new field1(p);
-    Dv = new field2(p);
-    Dw = new field3(p);
+        Dtmp = new field1(p);
+        Du = new field1(p);
+        Dv = new field2(p);
+        Dw = new field3(p);
     }
 
     // conservative form
-    gcval_ro=1;
-    ro_threshold = p->F91*p->W1 + p->W3;
+    gcval_ro = 1;
+    ro_threshold = p->F91 * p->W1 + p->W3;
 
     if(conservative)
     {
-    ur = new field1(p);
-    vr = new field2(p);
-    wr = new field3(p);
+        ur = new field1(p);
+        vr = new field2(p);
+        wr = new field3(p);
 
-        for(int q=0; q<3; ++q)
+        for(int q = 0; q < 3; ++q)
         {
-        Mx[q] = new field1(p);
-        My[q] = new field2(p);
-        Mz[q] = new field3(p);
-        rox[q] = new field1(p);
-        roy[q] = new field2(p);
-        roz[q] = new field3(p);
+            Mx[q] = new field1(p);
+            My[q] = new field2(p);
+            Mz[q] = new field3(p);
+            rox[q] = new field1(p);
+            roy[q] = new field2(p);
+            roz[q] = new field3(p);
         }
 
         // face density
-        if((p->F80==0) && p->H10==0 && p->W30==0  && p->F300==0 && p->W90==0 && p->X10==0)
-        pd = new density_f(p);
+        if((p->F80 == 0) && p->H10 == 0 && p->W30 == 0 && p->F300 == 0 && p->W90 == 0 && p->X10 == 0)
+            pd = new density_f(p);
 
-        if((p->F80==0) && p->H10==0 && p->W30==0  && p->F300==0 && p->W90==0 && p->X10==1)
-        pd = new density_df(p);
+        if((p->F80 == 0) && p->H10 == 0 && p->W30 == 0 && p->F300 == 0 && p->W90 == 0 && p->X10 == 1)
+            pd = new density_df(p);
 
-        if(p->F80==0 && p->H10==0 && p->W30==1  && p->F300==0 && p->W90==0)
-        pd = new density_comp(p);
+        if(p->F80 == 0 && p->H10 == 0 && p->W30 == 1 && p->F300 == 0 && p->W90 == 0)
+            pd = new density_comp(p);
 
-        if(p->F80==0 && p->H10>0 && p->F300==0 && p->W90==0)
-        pd = new density_heat(p,pheat);
+        if(p->F80 == 0 && p->H10 > 0 && p->F300 == 0 && p->W90 == 0)
+            pd = new density_heat(p, pheat);
 
-        if(p->F80==0 && p->C10>0 && p->F300==0 && p->W90==0)
-        pd = new density_conc(p,pconc);
+        if(p->F80 == 0 && p->C10 > 0 && p->F300 == 0 && p->W90 == 0)
+            pd = new density_conc(p, pconc);
 
-        if(p->F80>0 && p->H10==0 && p->W30==0  && p->F300==0 && p->W90==0)
-        pd = new density_vof(p);
+        if(p->F80 > 0 && p->H10 == 0 && p->W30 == 0 && p->F300 == 0 && p->W90 == 0)
+            pd = new density_vof(p);
 
-        if((p->F30>0 && p->H10==0 && p->W30==0  && p->F300==0 && p->W90>0) || p->F300>=1)
-        pd = new density_rheo(p);
+        if((p->F30 > 0 && p->H10 == 0 && p->W30 == 0 && p->F300 == 0 && p->W90 > 0) || p->F300 >= 1)
+            pd = new density_rheo(p);
     }
 }
 
 momentum_rk::~momentum_rk()
 {
     delete psingle;
+    delete pwall;
     ckpt_registry::remove(ckid_imex);
-    if(phiold)
-    ckpt_registry::remove(ckid_phiold);
+    if(keepold)
+        ckpt_registry::remove(ckid_phiold);
     delete ls;
     delete frk1;
     delete frk2;
@@ -302,14 +356,14 @@ momentum_rk::~momentum_rk()
     delete Dv;
     delete Dw;
 
-    for(int q=0; q<3; ++q)
+    for(int q = 0; q < 3; ++q)
     {
-    delete Mx[q];
-    delete My[q];
-    delete Mz[q];
-    delete rox[q];
-    delete roy[q];
-    delete roz[q];
+        delete Mx[q];
+        delete My[q];
+        delete Mz[q];
+        delete rox[q];
+        delete roy[q];
+        delete roz[q];
     }
 }
 
@@ -318,16 +372,16 @@ void momentum_rk::start(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     p6dof = pp6dof;
 
     // (the SSP step sets the weights of the implicit diffusion in amr_step_begin)
-    if(scheme==SSP && twoproj)
-    step_twoproj(p,a,pgc,pvrans,p6dof);
+    if(scheme == SSP && twoproj)
+        step_twoproj(p, a, pgc, pvrans, p6dof);
 
-    if(scheme==SSP && !twoproj)
-    step_ssp(p,a,pgc,pvrans,p6dof);
+    if(scheme == SSP && !twoproj)
+        step_ssp(p, a, pgc, pvrans, p6dof);
 
-    if(scheme==LOWSTORAGE)
+    if(scheme == LOWSTORAGE)
     {
-    imex_step_setup(p);
-    step_lowstorage(p,a,pgc,pvrans,p6dof);
+        imex_step_setup(p);
+        step_lowstorage(p, a, pgc, pvrans, p6dof);
     }
 }
 
@@ -337,57 +391,57 @@ void momentum_rk::start(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
 
 void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
 {
-    amr_step_begin(p,a,pgc);
+    amr_step_begin(p, a, pgc);
 
     // one step: the momentum and the projection first, with the density of the level set as it is;
     // the level set then moves with the projected u(n+1). The level set is thus half a step ahead of
     // the velocities, as in the leapfrog (Stoermer-Verlet) scheme: the waves of the interface keep
     // their amplitude and phase. With the level set moved by u(n) the scheme would be the forward Euler
     // step, with the mean of u(n) and the predicted u* it amplifies the waves; both were tried.
-    if(stages==1)
+    if(stages == 1)
     {
-        amr_momentum(p,a,pgc,pvrans,p6dof,0,1);
+        amr_momentum(p, a, pgc, pvrans, p6dof, 0, 1);
 
-        projection(p,a,pgc,a->u,a->v,a->w,1.0);
+        projection(p, a, pgc, a->u, a->v, a->w, 1.0);
 
-        amr_ls_transport(p,a,pgc,0);
+        amr_ls_transport(p, a, pgc, 0);
 
         if(levelset)
-        amr_ls_finish(p,a,pgc,0,true,-1);
+            amr_ls_finish(p, a, pgc, 0, true, -1);
 
-        amr_stage_end(p,a,pgc,0);
+        amr_stage_end(p, a, pgc, 0);
 
         return;
     }
 
-    for(int s=0; s<stages; ++s)
+    for(int s = 0; s < stages; ++s)
     {
-        amr_ls_transport(p,a,pgc,s);
+        amr_ls_transport(p, a, pgc, s);
 
         if(levelset)
-        amr_ls_finish(p,a,pgc,s,true,-1);
+            amr_ls_finish(p, a, pgc, s, true, -1);
 
         // PIC (F 81 1, 2, F 76 1): the particles and their surface to the time of the stage
-        if(ppic!=nullptr && stages==3 && s>0)
-        ppic->stage(p,a,pgc,s,vel(a,0,s-1),vel(a,1,s-1),vel(a,2,s-1));
+        if(ppic != nullptr && stages == 3 && s > 0)
+            ppic->stage(p, a, pgc, s, vel(a, 0, s - 1), vel(a, 1, s - 1), vel(a, 2, s - 1));
 
-        amr_momentum(p,a,pgc,pvrans,p6dof,s,1);
+        amr_momentum(p, a, pgc, pvrans, p6dof, s, 1);
 
-        projection(p,a,pgc,velout(a,0,s),velout(a,1,s),velout(a,2,s),ssp_b[s]);
-        
+        projection(p, a, pgc, velout(a, 0, s), velout(a, 1, s), velout(a, 2, s), ssp_b[s]);
+
         // X 198 2: the bodies refitted to the projected velocity, the hulls forced again, a second projection
-        if(p->X198==2 && p->X10>0)
+        if(p->X198 == 2 && p->X10 > 0)
         {
-        p6dof->refit_cfd(p,a,pgc,s,velout(a,0,s),velout(a,1,s),velout(a,2,s),fx,fy,fz,ssp_b[s]);
-        projection(p,a,pgc,velout(a,0,s),velout(a,1,s),velout(a,2,s),ssp_b[s]);
+            p6dof->refit_cfd(p, a, pgc, s, velout(a, 0, s), velout(a, 1, s), velout(a, 2, s), fx, fy, fz, ssp_b[s]);
+            projection(p, a, pgc, velout(a, 0, s), velout(a, 1, s), velout(a, 2, s), ssp_b[s]);
         }
 
-        amr_stage_end(p,a,pgc,s);
+        amr_stage_end(p, a, pgc, s);
     }
 
     // PIC (F 76 1): the particles to the end of the step with the input velocity of the last stage
-    if(ppic!=nullptr && stages==3)
-    ppic->stage(p,a,pgc,3,vel(a,0,2),vel(a,1,2),vel(a,2,2));
+    if(ppic != nullptr && stages == 3)
+        ppic->stage(p, a, pgc, 3, vel(a, 0, 2), vel(a, 1, 2), vel(a, 2, 2));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -397,29 +451,29 @@ void momentum_rk::step_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixd
 
 void momentum_rk::step_twoproj(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
 {
-    amr_step_begin(p,a,pgc);
+    amr_step_begin(p, a, pgc);
 
     // 1. the half step: u(n) -> u*, projected with dt/2: u(n+1/2), divergence free, and p(n+1/2)
-    amr_twoproj_momentum(p,a,pgc,pvrans,p6dof,true,1);
+    amr_twoproj_momentum(p, a, pgc, pvrans, p6dof, true, 1);
 
-    projection(p,a,pgc,urk2,vrk2,wrk2,0.5);
+    projection(p, a, pgc, urk2, vrk2, wrk2, 0.5);
 
     // 2. the level set from n to n+1 with u(n+1/2), reinitialised, the volume correction (F 46);
     // the density and viscosity of the mid-step level set (phi(n) + phi(n+1))/2 for the full step
     if(levelset)
     {
-        amr_ls_transport(p,a,pgc,0);
-        levelset_finish(p,a,pgc,0,true,-1);
-        amr_twoproj_mid(p,a,pgc);
+        amr_ls_transport(p, a, pgc, 0);
+        levelset_finish(p, a, pgc, 0, true, -1);
+        amr_twoproj_mid(p, a, pgc);
     }
 
     // 3. the full step: u(n) -> u*, projected with dt: u(n+1), p(n+1)
-    amr_twoproj_momentum(p,a,pgc,pvrans,p6dof,false,1);
+    amr_twoproj_momentum(p, a, pgc, pvrans, p6dof, false, 1);
 
-    projection(p,a,pgc,a->u,a->v,a->w,1.0);
+    projection(p, a, pgc, a->u, a->v, a->w, 1.0);
 
     // 4. the level set, density and viscosity of n+1
-    amr_stage_end(p,a,pgc,0);
+    amr_stage_end(p, a, pgc, 0);
 }
 
 // the momentum of a step of N 40 6 (step_twoproj; the mesh refinement calls it grid by grid)
@@ -434,25 +488,25 @@ void momentum_rk::step_twoproj(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
 // start of the full step
 void momentum_rk::amr_twoproj_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof, bool half, int forcing)
 {
-    godunov *pgod = (p->N59>0 && levelset) ? dynamic_cast<godunov*>(pconvec) : nullptr;
+    godunov *pgod = (p->N59 > 0 && levelset) ? dynamic_cast<godunov *>(pconvec) : nullptr;
 
     if(half)
     {
-        if(pgod!=nullptr)
+        if(pgod != nullptr)
         {
-            const size_t nn = size_t(p->imax)*p->jmax*p->kmax;
+            const size_t nn = size_t(p->imax) * p->jmax * p->kmax;
             std::copy(a->phi.V, a->phi.V + nn, frk1->V);
 
-            pgod->consistent_set(nullptr,0.5*p->dt);
+            pgod->consistent_set(nullptr, 0.5 * p->dt);
         }
 
-        for(int c=0; c<3; ++c)
-        component_onestep(p,a,pgc,pvrans,c,comp(a,urk1,vrk1,wrk1,c),urk1,vrk1,wrk1,comp(a,urk2,vrk2,wrk2,c),0.5,false);
+        for(int c = 0; c < 3; ++c)
+            component_onestep(p, a, pgc, pvrans, c, comp(a, urk1, vrk1, wrk1, c), urk1, vrk1, wrk1, comp(a, urk2, vrk2, wrk2, c), 0.5, false);
 
-        if(pgod!=nullptr)
-        pgod->consistent_set(nullptr,0.0);
+        if(pgod != nullptr)
+            pgod->consistent_set(nullptr, 0.0);
 
-        twoproj_forcing(p,a,pgc,p6dof,urk2,vrk2,wrk2,0.5,false,forcing);
+        twoproj_forcing(p, a, pgc, p6dof, urk2, vrk2, wrk2, 0.5, false, forcing);
 
         return;
     }
@@ -461,25 +515,25 @@ void momentum_rk::amr_twoproj_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *
 
     if(cn)
     {
-        pdiff->apply_u(p,a,pgc,DC(0),urk1,vrk1,wrk1);
+        pdiff->apply_u(p, a, pgc, DC(0), urk1, vrk1, wrk1);
 
-        if(p->j_dir==1)
-        pdiff->apply_v(p,a,pgc,DC(1),urk1,vrk1,wrk1);
+        if(p->j_dir == 1)
+            pdiff->apply_v(p, a, pgc, DC(1), urk1, vrk1, wrk1);
 
-        pdiff->apply_w(p,a,pgc,DC(2),urk1,vrk1,wrk1);
+        pdiff->apply_w(p, a, pgc, DC(2), urk1, vrk1, wrk1);
     }
 
     // N 59: the full step from the density of phi(n)
-    if(pgod!=nullptr)
-    pgod->consistent_set(frk1,p->dt);
+    if(pgod != nullptr)
+        pgod->consistent_set(frk1, p->dt);
 
-    for(int c=0; c<3; ++c)
-    component_onestep(p,a,pgc,pvrans,c,comp(a,urk1,vrk1,wrk1,c),urk2,vrk2,wrk2,comp(a,a->u,a->v,a->w,c),1.0,cn);
+    for(int c = 0; c < 3; ++c)
+        component_onestep(p, a, pgc, pvrans, c, comp(a, urk1, vrk1, wrk1, c), urk2, vrk2, wrk2, comp(a, a->u, a->v, a->w, c), 1.0, cn);
 
-    if(pgod!=nullptr)
-    pgod->consistent_set(nullptr,0.0);
+    if(pgod != nullptr)
+        pgod->consistent_set(nullptr, 0.0);
 
-    twoproj_forcing(p,a,pgc,p6dof,a->u,a->v,a->w,1.0,true,forcing);
+    twoproj_forcing(p, a, pgc, p6dof, a->u, a->v, a->w, 1.0, true, forcing);
 }
 
 // the forcing of a step of N 40 6 (1: all, as momentum_forcing_start; 2: solids and topography only,
@@ -489,11 +543,11 @@ void momentum_rk::twoproj_forcing(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6do
 {
     // the floating bodies (X 10 1): stage 0 the half step, stage 1 the full step (position Verlet,
     // sixdof_obj::rkmid)
-    if(forcing==1)
-    momentum_forcing_start(a, p, pgc, p6dof, pfsi, u, v, w, fx, fy, fz, final ? 1 : 0, alpha, final);
+    if(forcing == 1)
+        momentum_forcing_start(a, p, pgc, p6dof, pfsi, u, v, w, fx, fy, fz, final ? 1 : 0, alpha, final);
 
-    if(forcing==2)
-    amr_solid_forcing(p,a,pgc,u,v,w,alpha);
+    if(forcing == 2)
+        amr_solid_forcing(p, a, pgc, u, v, w, alpha);
 }
 
 // the middle of a step of N 40 6: the level set (phi(n) + phi(n+1))/2 with phi(n+1) in ls, its
@@ -502,13 +556,13 @@ void momentum_rk::twoproj_forcing(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6do
 void momentum_rk::amr_twoproj_mid(lexer *p, fdm *a, ghostcell *pgc)
 {
     if(!levelset)
-    return;
+        return;
 
     LOOP
-    a->phi(i,j,k) = 0.5*(a->phi(i,j,k) + (*ls)(i,j,k));
+        a->phi(i, j, k) = 0.5 * (a->phi(i, j, k) + (*ls)(i, j, k));
 
-    pgc->start4(p,a->phi,gcval_phi);
-    pupdate->start(p,a,pgc,urk2,vrk2,wrk2);
+    pgc->start4(p, a->phi, gcval_phi);
+    pupdate->start(p, a, pgc, urk2, vrk2, wrk2);
 }
 
 // one component of a step of the one-step schemes with the weight w of dt:
@@ -517,40 +571,42 @@ void momentum_rk::amr_twoproj_mid(lexer *p, fdm *a, ghostcell *pgc)
 void momentum_rk::component_onestep(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, field &uin,
                                     field &U, field &V, field &W, field &out, double w, bool cn)
 {
-	starttime=pgc->timer();
+    starttime = pgc->timer();
 
-    field &F = FGH(a,c);
+    field &F = FGH(a, c);
 
-	sources(p,a,pgc,pvrans,c,uin);
-	rhs(p,a,c);
-    convection_start(p,a,c,uin,U,V,W);
+    sources(p, a, pgc, pvrans, c, uin);
+    rhs(p, a, c);
+    convection_start(p, a, c, uin, U, V, W);
 
-    MOMRK_LOOP(c, out(i,j,k) = uin(i,j,k) + w*p->dt*cpor*F(i,j,k); )
+    MOMRK_LOOP(c, out(i, j, k) = uin(i, j, k) + w * p->dt * cpor * F(i, j, k);)
 
     if(cn)
     {
-    field &D = DC(c);
-    MOMRK_LOOP(c, out(i,j,k) += 0.5*w*p->dt*D(i,j,k); )
+        field &D = DC(c);
+        MOMRK_LOOP(c, out(i, j, k) += 0.5 * w * p->dt * D(i, j, k);)
     }
 
     // VRANS resistance, point-implicit with the weight of the step (B 268 1)
-    pvrans->implicit_drag(p,a,c,w,out,U,V,W);
+    pvrans->implicit_drag(p, a, c, w, out, U, V, W);
+    if(pwall != nullptr)
+        pwall->implicit(p, a, c, w, out, U, V, W);
 
-    MOMRK_LOOP(c, F(i,j,k) = 0.0; )
+    MOMRK_LOOP(c, F(i, j, k) = 0.0;)
 
-    diffusion_start(p,a,pgc,c,out,U,V,W,cn ? 0.5*w : w);
+    diffusion_start(p, a, pgc, c, out, U, V, W, cn ? 0.5 * w : w);
 
-	// explicit diffusion (D 20 1) adds to F; zero for the implicit schemes
-    MOMRK_LOOP(c, out(i,j,k) += w*p->dt*cpor*F(i,j,k); )
+    // explicit diffusion (D 20 1) adds to F; zero for the implicit schemes
+    MOMRK_LOOP(c, out(i, j, k) += w * p->dt * cpor * F(i, j, k);)
 
-    MOMRK_LOOP(c, F(i,j,k) = 0.0; )
+    MOMRK_LOOP(c, F(i, j, k) = 0.0;)
 
-    double &t = (c==0) ? p->utime : ((c==1) ? p->vtime : p->wtime);
+    double &t = (c == 0) ? p->utime : ((c == 1) ? p->vtime : p->wtime);
 
-    if(w<1.0)
-    t = pgc->timer()-starttime;
+    if(w < 1.0)
+        t = pgc->timer() - starttime;
     else
-    t += pgc->timer()-starttime;
+        t += pgc->timer() - starttime;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -564,25 +620,25 @@ void momentum_rk::amr_step_begin(lexer *p, fdm *a, ghostcell *pgc)
     // refinement, which call the parts of the step without start)
     imex_step_setup(p);
 
-    pflow->discharge(p,a,pgc);
-    pflow->inflow(p,a,pgc,a->u,a->v,a->w);
-	pflow->rkinflow(p,a,pgc,urk1,vrk1,wrk1);
+    pflow->discharge(p, a, pgc);
+    pflow->inflow(p, a, pgc, a->u, a->v, a->w);
+    pflow->rkinflow(p, a, pgc, urk1, vrk1, wrk1);
 
     // one step: u(n) with its ghost cells as the input of the stage
-    if(stages==1)
+    if(stages == 1)
     {
-    const size_t nn = size_t(p->imax)*p->jmax*p->kmax;
-    std::copy(a->u.V, a->u.V + nn, urk1.V);
-    std::copy(a->v.V, a->v.V + nn, vrk1.V);
-    std::copy(a->w.V, a->w.V + nn, wrk1.V);
+        const size_t nn = size_t(p->imax) * p->jmax * p->kmax;
+        std::copy(a->u.V, a->u.V + nn, urk1.V);
+        std::copy(a->v.V, a->v.V + nn, vrk1.V);
+        std::copy(a->w.V, a->w.V + nn, wrk1.V);
     }
 
-    if(stages==3 || twoproj)
-	pflow->rkinflow(p,a,pgc,urk2,vrk2,wrk2);
+    if(stages == 3 || twoproj)
+        pflow->rkinflow(p, a, pgc, urk2, vrk2, wrk2);
 
     // reference volume of the level set at the start of the step (F 46)
     if(levelset)
-    ppicard->volcalc(p,a,pgc,a->phi);
+        ppicard->volcalc(p, a, pgc, a->phi);
 }
 
 // face density of the stage (conservative form) and the level-set transport into the stage output
@@ -591,48 +647,48 @@ void momentum_rk::amr_ls_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
     // face density of the stage, before the level set is advanced
     if(conservative)
     {
-    pgc->start4(p,a->ro,gcval_ro);
-    face_density(p,a,pgc,RO(0,s),RO(1,s),RO(2,s));
+        pgc->start4(p, a->ro, gcval_ro);
+        face_density(p, a, pgc, RO(0, s), RO(1, s), RO(2, s));
     }
 
     // N 59 with N 40 5: the level set before the transport (with the projected u(n+1), which is the
     // advecting velocity of the next momentum step); the next momentum step starts its mass transport
     // from it
-    if(phiold)
+    if(keepold)
     {
-    std::copy(a->phi.V, a->phi.V + size_t(p->imax)*p->jmax*p->kmax, frk1->V);
-    phiold_valid = 1.0;
+        std::copy(a->phi.V, a->phi.V + size_t(p->imax) * p->jmax * p->kmax, frk1->V);
+        phiold_valid = 1.0;
     }
 
     if(levelset)
-    levelset_transport(p,a,pgc,s);
+        levelset_transport(p, a, pgc, s);
 }
 
 void momentum_rk::amr_ls_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool picard, int iters)
 {
-    levelset_finish(p,a,pgc,s,picard,iters);
+    levelset_finish(p, a, pgc, s, picard, iters);
 }
 
 // iterations of the reinitialisation of the stage output (iters > 0)
 void momentum_rk::amr_ls_reini(lexer *p, fdm *a, ghostcell *pgc, int s, int iters)
 {
     p->reini_iter = iters;
-    preini->start(a,p,amr_phi_out(s),pgc,pflow);
+    preini->start(a, p, amr_phi_out(s), pgc, pflow);
 }
 
 int momentum_rk::amr_reini_iters(lexer *p, int s) const
 {
-    return (s==stages-1) ? p->F44 : MAX(p->F44-1,1);
+    return (s == stages - 1) ? p->F44 : MAX(p->F44 - 1, 1);
 }
 
 // convection, sources, diffusion of the three components and the direct forcing of stage s
 // (forcing 1: all, as step_ssp; 2: solids and topography only, the grids of the mesh refinement)
 void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof, int s, int forcing)
 {
-    const bool final = (s==stages-1);
+    const bool final = (s == stages - 1);
 
     if(conservative)
-    convection_conservative(p,a,pgc,s);
+        convection_conservative(p, a, pgc, s);
 
     // N 59 with N 40 5: the level set is half a step ahead of the velocities; the current one was
     // moved by u(n), the advecting velocity of this step. The density of the control volumes at the
@@ -641,123 +697,123 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     // projection divides (with the current level set, rho* moved the water a second time: the
     // momentum of the interface was off by the distance the interface moves in a step, which grew
     // with N 47). Without it (the first step, a new patch) the current level set.
-    godunov *pgod = (phiold && phiold_valid>0.5) ? dynamic_cast<godunov*>(pconvec) : nullptr;
+    godunov *pgod = (phiold && phiold_valid > 0.5) ? dynamic_cast<godunov *>(pconvec) : nullptr;
 
-    if(pgod!=nullptr)
-    pgod->consistent_set(frk1,0.0);
+    if(pgod != nullptr)
+        pgod->consistent_set(frk1, 0.0);
 
-    for(int c=0; c<3; ++c)
-    component_ssp(p,a,pgc,pvrans,c,s);
+    for(int c = 0; c < 3; ++c)
+        component_ssp(p, a, pgc, pvrans, c, s);
 
-    if(pgod!=nullptr)
-    pgod->consistent_set(nullptr,0.0);
+    if(pgod != nullptr)
+        pgod->consistent_set(nullptr, 0.0);
 
-    field &uout = velout(a,0,s);
-    field &vout = velout(a,1,s);
-    field &wout = velout(a,2,s);
+    field &uout = velout(a, 0, s);
+    field &vout = velout(a, 1, s);
+    field &wout = velout(a, 2, s);
 
     if(conservative)
     {
-    pgc->start1(p,uout,gcval_u);
-    pgc->start2(p,vout,gcval_v);
-    pgc->start3(p,wout,gcval_w);
+        pgc->start1(p, uout, gcval_u);
+        pgc->start2(p, vout, gcval_v);
+        pgc->start3(p, wout, gcval_w);
     }
 
-    if(forcing==1)
-    momentum_forcing_start(a, p, pgc, p6dof, pfsi,
-                           uout, vout, wout, fx, fy, fz, s, ssp_b[s], final);
+    if(forcing == 1)
+        momentum_forcing_start(a, p, pgc, p6dof, pfsi,
+                               uout, vout, wout, fx, fy, fz, s, ssp_b[s], final);
 
-    if(forcing==2)
-    amr_solid_forcing(p,a,pgc,uout,vout,wout,ssp_b[s]);
+    if(forcing == 2)
+        amr_solid_forcing(p, a, pgc, uout, vout, wout, ssp_b[s]);
 }
 
 void momentum_rk::amr_forcing(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, int s)
 {
     momentum_forcing_start(a, p, pgc, p6dof, pfsi,
-                           velout(a,0,s), velout(a,1,s), velout(a,2,s), fx, fy, fz, s, ssp_b[s], s==stages-1);
+                           velout(a, 0, s), velout(a, 1, s), velout(a, 2, s), fx, fy, fz, s, ssp_b[s], s == stages - 1);
 }
 
 // the direct forcing of solids and topography alone (as momentum_forcing_start), and the drag of the parcels of
 // CPM on the mesh refinement
 void momentum_rk::amr_solid_forcing(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w, double alpha)
 {
-    std::fill(fx.V, fx.V + p->imax*p->jmax*p->kmax, 0.0);
-    std::fill(fy.V, fy.V + p->imax*p->jmax*p->kmax, 0.0);
-    std::fill(fz.V, fz.V + p->imax*p->jmax*p->kmax, 0.0);
+    std::fill(fx.V, fx.V + p->imax * p->jmax * p->kmax, 0.0);
+    std::fill(fy.V, fy.V + p->imax * p->jmax * p->kmax, 0.0);
+    std::fill(fz.V, fz.V + p->imax * p->jmax * p->kmax, 0.0);
 
-    pgc->solid_forcing(p,a,alpha,u,v,w,fx,fy,fz);
+    pgc->solid_forcing(p, a, alpha, u, v, w, fx, fy, fz);
 
     ULOOP
-    u(i,j,k) += alpha*p->dt*CPOR1*fx(i,j,k);
+    u(i, j, k) += alpha * p->dt * CPOR1 * fx(i, j, k);
 
     VLOOP
-    v(i,j,k) += alpha*p->dt*CPOR2*fy(i,j,k);
+    v(i, j, k) += alpha * p->dt * CPOR2 * fy(i, j, k);
 
     WLOOP
-    w(i,j,k) += alpha*p->dt*CPOR3*fz(i,j,k);
+    w(i, j, k) += alpha * p->dt * CPOR3 * fz(i, j, k);
 
     // CPM on the mesh refinement, two-way coupling (Q 50 1): the drag of the parcels
     if(amr_psed)
-    amr_psed(p,a,alpha,u,v,w);
+        amr_psed(p, a, alpha, u, v, w);
 }
 
 // after the projection: the level set of the stage, density and viscosity, the explicit diffusion
 // of the second-order implicit scheme
 void momentum_rk::amr_stage_end(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
-    const bool final = (s==stages-1);
+    const bool final = (s == stages - 1);
 
     if(conservative)
-    clear_FGH(p,a);
+        clear_FGH(p, a);
 
     if(levelset)
     {
-        field4 &fout = final ? *ls : (s==0 ? *frk1 : *frk2);
+        field4 &fout = final ? *ls : (s == 0 ? *frk1 : *frk2);
 
         LOOP
-        a->phi(i,j,k) = fout(i,j,k);
+            a->phi(i, j, k) = fout(i, j, k);
 
-        pgc->start4(p,a->phi,gcval_phi);
-        pupdate->start(p,a,pgc,velout(a,0,s),velout(a,1,s),velout(a,2,s));
+        pgc->start4(p, a->phi, gcval_phi);
+        pupdate->start(p, a, pgc, velout(a, 0, s), velout(a, 1, s), velout(a, 2, s));
     }
 
-    imex_accumulate(p,a,pgc,s,velout(a,0,s),velout(a,1,s),velout(a,2,s));
+    imex_accumulate(p, a, pgc, s, velout(a, 0, s), velout(a, 1, s), velout(a, 2, s));
 }
 
-field& momentum_rk::amr_vel(fdm *a, int c, int s)
+field &momentum_rk::amr_vel(fdm *a, int c, int s)
 {
     // N 40 6: both steps start from u(n) in urk1
     if(twoproj)
-    return comp(a,urk1,vrk1,wrk1,c);
+        return comp(a, urk1, vrk1, wrk1, c);
 
-    return vel(a,c,s);
+    return vel(a, c, s);
 }
 
 // N 40 6: the half step (s 0) into urk2, the full step (s 1) into a->u; the input of both is u(n)
 // in urk1 (vel)
-field& momentum_rk::amr_velout(fdm *a, int c, int s)
+field &momentum_rk::amr_velout(fdm *a, int c, int s)
 {
     if(twoproj)
-    return (s==0) ? comp(a,urk2,vrk2,wrk2,c) : comp(a,a->u,a->v,a->w,c);
+        return (s == 0) ? comp(a, urk2, vrk2, wrk2, c) : comp(a, a->u, a->v, a->w, c);
 
-    return velout(a,c,s);
+    return velout(a, c, s);
 }
 
 // N 40 6: the level set of both steps in ls
-field4& momentum_rk::amr_phi_in(int s)
+field4 &momentum_rk::amr_phi_in(int s)
 {
     if(twoproj)
-    return *ls;
+        return *ls;
 
-    return (s==0) ? *ls : (s==1 ? *frk1 : *frk2);
+    return (s == 0) ? *ls : (s == 1 ? *frk1 : *frk2);
 }
 
-field4& momentum_rk::amr_phi_out(int s)
+field4 &momentum_rk::amr_phi_out(int s)
 {
     if(twoproj)
-    return *ls;
+        return *ls;
 
-    return (s==stages-1) ? *ls : (s==0 ? *frk1 : *frk2);
+    return (s == stages - 1) ? *ls : (s == 0 ? *frk1 : *frk2);
 }
 
 // N 63 2, 3: the level set of the one-step schemes in SSP-RK2 (Heun) or SSP-RK3 (Shu-Osher) stages of
@@ -767,16 +823,16 @@ void momentum_rk::ls_rk_begin(lexer *p, fdm *a)
 {
     // N 59 with N 40 5: the level set before the transport, as amr_ls_transport keeps it (the stages
     // of the mesh refinement start here and do not pass amr_ls_transport)
-    if(phiold)
+    if(keepold)
     {
-    std::copy(a->phi.V, a->phi.V + size_t(p->imax)*p->jmax*p->kmax, frk1->V);
-    phiold_valid = 1.0;
+        std::copy(a->phi.V, a->phi.V + size_t(p->imax) * p->jmax * p->kmax, frk1->V);
+        phiold_valid = 1.0;
     }
 
     LOOP
     {
-    (*ls)(i,j,k) = a->phi(i,j,k);
-    (*lsrk)(i,j,k) = a->phi(i,j,k);
+        (*ls)(i, j, k) = a->phi(i, j, k);
+        (*lsrk)(i, j, k) = a->phi(i, j, k);
     }
 }
 
@@ -784,167 +840,378 @@ void momentum_rk::ls_rk_begin(lexer *p, fdm *a)
 void momentum_rk::ls_band_begin(lexer *p, field &f)
 {
     lsband_w = p->F48;
-    if(lsband_w>0.0)
-    levelset_band_mask(p,f,lsband_w,lsband,lsband_work);
+    if(lsband_w > 0.0)
+        levelset_band_mask(p, f, lsband_w, lsband, lsband_work);
 }
 
 void momentum_rk::ls_rk_stage(lexer *p, fdm *a, int st, field &U, field &V, field &W)
 {
-    static const double a2[2] = {0.0, 0.5},       b2[2] = {1.0, 0.5};
-    static const double a3[3] = {0.0, 0.75, 1.0/3.0}, b3[3] = {1.0, 0.25, 2.0/3.0};
-    const double ak = (lsrk_n==3) ? a3[st] : a2[st];
-    const double bk = (lsrk_n==3) ? b3[st] : b2[st];
+    static const double a2[2] = {0.0, 0.5}, b2[2] = {1.0, 0.5};
+    static const double a3[3] = {0.0, 0.75, 1.0 / 3.0}, b3[3] = {1.0, 0.25, 2.0 / 3.0};
+    const double ak = (lsrk_n == 3) ? a3[st] : a2[st];
+    const double bk = (lsrk_n == 3) ? b3[st] : b2[st];
 
     LOOP
-    a->L(i,j,k)=0.0;
+        a->L(i, j, k) = 0.0;
 
-    if(st==0)
-    ls_band_begin(p,*ls);
-    if(lsband_w>0.0)
-    levelset_band_active = lsband.data();
-    pfsfdisc->start(p,a,*ls,4,U,V,W);
+    if(st == 0)
+        ls_band_begin(p, *ls);
+    if(lsband_w > 0.0)
+        levelset_band_active = lsband.data();
+    pfsfdisc->start(p, a, *ls, 4, U, V, W);
     levelset_band_active = nullptr;
 
-    LOOP
-    (*ls)(i,j,k) = ak*(*lsrk)(i,j,k) + bk*((*ls)(i,j,k) + p->dt*a->L(i,j,k));
+    LOOP (*ls)(i, j, k) = ak * (*lsrk)(i, j, k) + bk * ((*ls)(i, j, k) + p->dt * a->L(i, j, k));
 }
 
 // the velocity that moves the level set of the one-step schemes: N 40 5 the projected u(n+1), N 40 6
 // the projected half-step velocity u(n+1/2)
-field& momentum_rk::ls_vel(fdm *a, int c)
+field &momentum_rk::ls_vel(fdm *a, int c)
 {
-    return twoproj ? comp(a,urk2,vrk2,wrk2,c) : comp(a,a->u,a->v,a->w,c);
+    return twoproj ? comp(a, urk2, vrk2, wrk2, c) : comp(a, a->u, a->v, a->w, c);
 }
 
 void momentum_rk::ls_rk_ghost(lexer *p, ghostcell *pgc)
 {
-    pgc->start4(p,*ls,gcval_phi);
+    pgc->start4(p, *ls, gcval_phi);
 }
 
 // all stages on one grid (a uniform grid, level 0 with subcycling)
 void momentum_rk::ls_rk_all(lexer *p, fdm *a, ghostcell *pgc, field &U, field &V, field &W)
 {
-    ls_rk_begin(p,a);
-    for(int st=0; st<lsrk_n; ++st)
+    ls_rk_begin(p, a);
+    for(int st = 0; st < lsrk_n; ++st)
     {
-        if(st>0)
-        ls_rk_ghost(p,pgc);
-        ls_rk_stage(p,a,st,U,V,W);
+        if(st > 0)
+            ls_rk_ghost(p, pgc);
+        ls_rk_stage(p, a, st, U, V, W);
     }
 }
 
 void momentum_rk::levelset_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
-    const bool final = (s==stages-1);
-    field4 &fout = final ? *ls : (s==0 ? *frk1 : *frk2);
+    // F 69: H(phi) at the start of the step, for the conservative transport of the local volume
+    // correction (levelset_volume_local)
+    if(p->F69 > 0 && p->G1 == 0 && s == 0)
+    {
+        const int n = p->imax * p->jmax * p->kmax;
+        lvc_h.assign(n, 0.0);
+        for(int i = -p->margin; i < p->knox + p->margin; ++i)
+            for(int j = (p->j_dir == 1 ? -p->margin : 0); j < (p->j_dir == 1 ? p->knoy + p->margin : 1); ++j)
+                for(int k = -p->margin; k < p->knoz + p->margin; ++k)
+                    lvc_h[cell_index(p, i, j, k)] = heaviside(a->phi(i, j, k), interface_width(p, a->phi, i, j, k));
+    }
 
-    if(s==0)
+    const bool final = (s == stages - 1);
+    field4 &fout = final ? *ls : (s == 0 ? *frk1 : *frk2);
+
+    if(s == 0)
     {
         LOOP
         {
-        a->L(i,j,k)=0.0;
-        (*ls)(i,j,k)=a->phi(i,j,k);
+            a->L(i, j, k) = 0.0;
+            (*ls)(i, j, k) = a->phi(i, j, k);
         }
 
         // (the one-step scheme N 40 5: a->u is the projected u(n+1) here; N 40 6: phi(n+1) = phi(n)
         // + dt L(phi(n); u(n+1/2)) with the projected half-step velocity in urk2); N 63 2, 3: the
         // SSP-RK stages with that velocity
         if(twoproj)
-        pgc->start4(p,*ls,gcval_phi);
+            pgc->start4(p, *ls, gcval_phi);
 
-        if(lsrk_n>1)
-        ls_rk_all(p,a,pgc,ls_vel(a,0),ls_vel(a,1),ls_vel(a,2));
+        if(lsrk_n > 1)
+            ls_rk_all(p, a, pgc, ls_vel(a, 0), ls_vel(a, 1), ls_vel(a, 2));
         else
         {
-        ls_band_begin(p,*ls);
-        if(lsband_w>0.0)
-        levelset_band_active = lsband.data();
-        pfsfdisc->start(p,a,*ls,4,ls_vel(a,0),ls_vel(a,1),ls_vel(a,2));
-        levelset_band_active = nullptr;
+            ls_band_begin(p, *ls);
+            if(lsband_w > 0.0)
+                levelset_band_active = lsband.data();
+            pfsfdisc->start(p, a, *ls, 4, ls_vel(a, 0), ls_vel(a, 1), ls_vel(a, 2));
+            levelset_band_active = nullptr;
 
-        LOOP
-        fout(i,j,k) = (*ls)(i,j,k)
-                    + p->dt*a->L(i,j,k);
+            LOOP
+                fout(i, j, k) = (*ls)(i, j, k) + p->dt * a->L(i, j, k);
         }
     }
 
-    if(s>0)
+    if(s > 0)
     {
-        field4 &fin = (s==1) ? *frk1 : *frk2;
+        field4 &fin = (s == 1) ? *frk1 : *frk2;
 
         LOOP
-        a->L(i,j,k)=0.0;
+            a->L(i, j, k) = 0.0;
 
-        ls_band_begin(p,fin);
-        if(lsband_w>0.0)
-        levelset_band_active = lsband.data();
-        pfsfdisc->start(p,a,fin,4,vel(a,0,s),vel(a,1,s),vel(a,2,s));
+        ls_band_begin(p, fin);
+        if(lsband_w > 0.0)
+            levelset_band_active = lsband.data();
+        pfsfdisc->start(p, a, fin, 4, vel(a, 0, s), vel(a, 1, s), vel(a, 2, s));
         levelset_band_active = nullptr;
 
-        const double as=ssp_a[s];
-        const double bs=ssp_b[s];
+        const double as = ssp_a[s];
+        const double bs = ssp_b[s];
 
         LOOP
-        fout(i,j,k) = as*(*ls)(i,j,k)
-                    + bs*fin(i,j,k)
-                    + bs*p->dt*a->L(i,j,k);
+            fout(i, j, k) = as * (*ls)(i, j, k) + bs * fin(i, j, k) + bs * p->dt * a->L(i, j, k);
     }
 }
 
 void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool picard, int iters)
 {
-    const bool final = (s==stages-1);
-    field4 &fout = final ? *ls : (s==0 ? *frk1 : *frk2);
+    const bool final = (s == stages - 1);
+    field4 &fout = final ? *ls : (s == 0 ? *frk1 : *frk2);
 
-    pflow->phi_relax(p,pgc,fout);
+    // F 69: the change of the volume by the relaxation zones, the boundary values of phi and the level
+    // set inside the solids is no loss of the transport: it goes into the target of the local volume correction
+    if(final && p->F69 > 0 && p->G1 == 0)
+        levelset_h(p, fout, lvc_r0);
 
-    pgc->start4(p,fout,gcval_phi);
+    pflow->phi_relax(p, pgc, fout);
+
+    pgc->start4(p, fout, gcval_phi);
 
     // the level set inside the solids of the direct forcing from the fluid around (X 48 2)
-    levelset_solid_extend(p,a,pgc,fout,gcval_phi);
+    levelset_solid_extend(p, a, pgc, fout, gcval_phi);
+
+    if(final && p->F69 > 0 && p->G1 == 0)
+        levelset_h(p, fout, lvc_r1);
 
     // F44 iterations in the final stage, one less in the others (default 3 / 2)
-    p->reini_iter = final ? p->F44 : MAX(p->F44-1,1);
-    if(iters>0)
-    p->reini_iter = iters;
-    preini->start(a,p,fout,pgc,pflow);
-    
+    p->reini_iter = final ? p->F44 : MAX(p->F44 - 1, 1);
+    if(iters > 0)
+        p->reini_iter = iters;
+    preini->start(a, p, fout, pgc, pflow);
+
+    // F 69: the local volume correction, after the reinitialisation of the step
+    if(final && p->F69 > 0 && p->G1 == 0 && !lvc_h.empty())
+        levelset_volume_local(p, a, pgc, fout);
+
     // volume correction once per time step (it also adds Qi*dt-Qo*dt to the target volume)
     if(final && picard)
-    ppicard->correct_ls(p,a,pgc,fout);
+        ppicard->correct_ls(p, a, pgc, fout);
+}
+
+// F 69: H(phi) of the cells of the grid (the fluid cells, 0 elsewhere)
+void momentum_rk::levelset_h(lexer *p, field &f, std::vector<double> &h)
+{
+    h.assign(p->imax * p->jmax * p->kmax, 0.0);
+    for(int i = 0; i < p->knox; ++i)
+        for(int j = 0; j < p->knoy; ++j)
+            for(int k = 0; k < p->knoz; ++k)
+                h[cell_index(p, i, j, k)] = heaviside(f(i, j, k), interface_width(p, f, i, j, k));
+}
+
+// F 69: the water volume of a level set (as fluid_update_fsf: the fluid cells, not those of the solids of the direct forcing)
+double momentum_rk::levelset_volume(lexer *p, ghostcell *pgc, field &f)
+{
+    const int m = p->margin;
+    double v = 0.0;
+    for(int i = 0; i < p->knox; ++i)
+        for(int j = 0; j < p->knoy; ++j)
+            for(int k = 0; k < p->knoz; ++k)
+                if(p->flag4[cell_index(p, i, j, k)] > 0 && p->flagsf4[cell_index(p, i, j, k)] > 0)
+                    v += p->DXN[i + m] * p->DYN[j + m] * p->DZN[k + m] * heaviside(f(i, j, k), interface_width(p, f, i, j, k));
+    return pgc->globalsum(v);
+}
+
+// F 69: the water volume of the step from a conservative transport of H(phi) of the start of the step
+// (first-order upwind fluxes with the velocity of the transport, ls_vel; the faces to a non-fluid cell
+// with the velocity there, 0 at a wall, the in- and outflow with the ghost values of phi), and the
+// difference to the volume of the level set after the transport and the reinitialisation put back
+// where the surface is curved: phi += lambda w h in the cells of the interface band, w = min(|kappa| h, 1).
+// The level set loses its water at the tips of tongues, jets and breakers (|kappa| h >= 0.3: the defect
+// against the conservative transport of the dam break, validation CFD AMR speed/32); a flat surface
+// (w = 0) is not moved. lambda by three Newton steps on the volume; with |lambda| > 0.5 the step is not corrected
+void momentum_rk::levelset_volume_local(lexer *p, fdm *a, ghostcell *pgc, field &f)
+{
+    const int m = p->margin;
+    const bool y = p->j_dir == 1;
+    field &U = ls_vel(a, 0), &V = ls_vel(a, 1), &W = ls_vel(a, 2);
+    // the fluid: not a solid of the direct forcing either (flagsf4, as the volume of fluid_update_fsf); the
+    // faces to such a cell closed (the level set there is extended from the fluid, not transported)
+    auto fluid = [&](int i, int j, int k)
+    { const int q = cell_index(p,i,j,k); return p->flag4[q]>0 && p->flagsf4[q]>0; };
+    auto Hn = [&](int i, int j, int k)
+    { return lvc_h[cell_index(p, i, j, k)]; };
+
+    // the cells next to an open boundary (a face to a cell outside the domain with a velocity: in- and
+    // outflow) and those the relaxation zones, the boundary values or the solids changed, and 4 cells
+    // around them, are left out of the defect and of the correction: the level set there follows the
+    // boundary values of the ghost cells (an outflow level drawn down, an inflow level) or the zones,
+    // which a conservative transport does not see
+    const int n = p->imax * p->jmax * p->kmax;
+    std::vector<char> ex(n, 0);
+    for(int i = 0; i < p->knox; ++i)
+        for(int j = 0; j < p->knoy; ++j)
+            for(int k = 0; k < p->knoz; ++k)
+            {
+                auto out = [&](int ii, int jj, int kk)
+                { return p->flag4[cell_index(p, ii, jj, kk)] < 0; };
+                if((out(i - 1, j, k) && fabs(U(i - 1, j, k)) > 0.0) || (out(i + 1, j, k) && fabs(U(i, j, k)) > 0.0) || (out(i, j, k - 1) && fabs(W(i, j, k - 1)) > 0.0) || (out(i, j, k + 1) && fabs(W(i, j, k)) > 0.0) || (y && ((out(i, j - 1, k) && fabs(V(i, j - 1, k)) > 0.0) || (out(i, j + 1, k) && fabs(V(i, j, k)) > 0.0))))
+                    ex[cell_index(p, i, j, k)] = 1;
+
+                // the cells whose level set the relaxation zones, the boundary values or the solids changed in
+                // this step: the zones generate and absorb the waves there
+                const int q = cell_index(p, i, j, k);
+                if(!lvc_r0.empty() && !lvc_r1.empty() && fabs(lvc_r1[q] - lvc_r0[q]) > 1.0e-12)
+                    ex[q] = 1;
+            }
+    for(int it = 0; it < 4; ++it)
+    {
+        std::vector<char> e2 = ex;
+        for(int i = 0; i < p->knox; ++i)
+            for(int j = 0; j < p->knoy; ++j)
+                for(int k = 0; k < p->knoz; ++k)
+                {
+                    const int q = cell_index(p, i, j, k);
+                    if(ex[q])
+                        continue;
+                    bool nb = (i > 0 && ex[cell_index(p, i - 1, j, k)]) || (i < p->knox - 1 && ex[cell_index(p, i + 1, j, k)]) || (k > 0 && ex[cell_index(p, i, j, k - 1)]) || (k < p->knoz - 1 && ex[cell_index(p, i, j, k + 1)]);
+                    if(y)
+                        nb = nb || (j > 0 && ex[cell_index(p, i, j - 1, k)]) || (j < p->knoy - 1 && ex[cell_index(p, i, j + 1, k)]);
+                    if(nb)
+                        e2[q] = 1;
+                }
+        ex.swap(e2);
+    }
+
+    // the target: the conservative transport of H(phi(n)), and the volume of the level set now, over the
+    // fluid cells away from the open boundaries
+    double Vt = 0.0, Vn = 0.0, Vr = 0.0;
+    for(int i = 0; i < p->knox; ++i)
+        for(int j = 0; j < p->knoy; ++j)
+            for(int k = 0; k < p->knoz; ++k)
+            {
+                if(!fluid(i, j, k) || ex[cell_index(p, i, j, k)])
+                    continue;
+                // (a face to a cell of a solid of the direct forcing closed; to a cell outside the domain, the in-
+                // and outflow, with its ghost value)
+                auto up = [&](double u, double hl, double hr, bool open)
+                { return open ? u * (u > 0.0 ? hl : hr) : 0.0; };
+                auto op = [&](int ii, int jj, int kk)
+                {
+                    if(ii < 0 || ii >= p->knox || jj < 0 || jj >= p->knoy || kk < 0 || kk >= p->knoz)
+                        return true;
+                    return p->flagsf4[cell_index(p, ii, jj, kk)] > 0;
+                };
+                double div = (up(U(i, j, k), Hn(i, j, k), Hn(i + 1, j, k), op(i + 1, j, k)) - up(U(i - 1, j, k), Hn(i - 1, j, k), Hn(i, j, k), op(i - 1, j, k))) / p->DXN[i + m] + (up(W(i, j, k), Hn(i, j, k), Hn(i, j, k + 1), op(i, j, k + 1)) - up(W(i, j, k - 1), Hn(i, j, k - 1), Hn(i, j, k), op(i, j, k - 1))) / p->DZN[k + m];
+                if(y)
+                    div += (up(V(i, j, k), Hn(i, j, k), Hn(i, j + 1, k), op(i, j + 1, k)) - up(V(i, j - 1, k), Hn(i, j - 1, k), Hn(i, j, k), op(i, j - 1, k))) / p->DYN[j + m];
+                Vt += p->DXN[i + m] * p->DYN[j + m] * p->DZN[k + m] * (Hn(i, j, k) - p->dt * div);
+                Vn += p->DXN[i + m] * p->DYN[j + m] * p->DZN[k + m] * heaviside(f(i, j, k), interface_width(p, f, i, j, k));
+                // the change by the relaxation zones, the boundary values and the solids
+                if(!lvc_r0.empty() && !lvc_r1.empty())
+                    Vr += p->DXN[i + m] * p->DYN[j + m] * p->DZN[k + m] * (lvc_r1[cell_index(p, i, j, k)] - lvc_r0[cell_index(p, i, j, k)]);
+            }
+    // the volume the step lost (over the cells away from the open boundaries), the change of the
+    // relaxation, the boundary values and the solids not counted
+    const double dVr = pgc->globalsum(Vr);
+    const double dVl = pgc->globalsum(Vt) - pgc->globalsum(Vn) + dVr;
+
+    // the weights: |kappa| h in the interface band
+    std::vector<double> wh(n, 0.0);
+    for(int i = 0; i < p->knox; ++i)
+        for(int j = 0; j < p->knoy; ++j)
+            for(int k = 0; k < p->knoz; ++k)
+            {
+                if(!fluid(i, j, k) || ex[cell_index(p, i, j, k)])
+                    continue;
+                const double eps = interface_width(p, f, i, j, k);
+                if(fabs(f(i, j, k)) >= eps)
+                    continue;
+                const double dx = p->DXN[i + m], dz = p->DZN[k + m], dy = p->DYN[j + m];
+                const double fx = (f(i + 1, j, k) - f(i - 1, j, k)) / (2.0 * dx), fz = (f(i, j, k + 1) - f(i, j, k - 1)) / (2.0 * dz);
+                const double fxx = (f(i + 1, j, k) - 2.0 * f(i, j, k) + f(i - 1, j, k)) / (dx * dx), fzz = (f(i, j, k + 1) - 2.0 * f(i, j, k) + f(i, j, k - 1)) / (dz * dz);
+                const double fxz = (f(i + 1, j, k + 1) - f(i + 1, j, k - 1) - f(i - 1, j, k + 1) + f(i - 1, j, k - 1)) / (4.0 * dx * dz);
+                double fy = 0.0, fyy = 0.0, fxy = 0.0, fyz = 0.0;
+                if(y)
+                {
+                    fy = (f(i, j + 1, k) - f(i, j - 1, k)) / (2.0 * dy);
+                    fyy = (f(i, j + 1, k) - 2.0 * f(i, j, k) + f(i, j - 1, k)) / (dy * dy);
+                    fxy = (f(i + 1, j + 1, k) - f(i + 1, j - 1, k) - f(i - 1, j + 1, k) + f(i - 1, j - 1, k)) / (4.0 * dx * dy);
+                    fyz = (f(i, j + 1, k + 1) - f(i, j + 1, k - 1) - f(i, j - 1, k + 1) + f(i, j - 1, k - 1)) / (4.0 * dy * dz);
+                }
+                const double g2 = fx * fx + fy * fy + fz * fz;
+                if(g2 < 1.0e-12)
+                    continue;
+                // the mean curvature (sum of the principal curvatures) of the level sets of phi
+                const double num = fxx * (fy * fy + fz * fz) + fyy * (fx * fx + fz * fz) + fzz * (fx * fx + fy * fy) - 2.0 * (fx * fy * fxy + fx * fz * fxz + fy * fz * fyz);
+                const double h = y ? cbrt(dx * dy * dz) : sqrt(dx * dz);
+                const double kap = fabs(num) / pow(g2, 1.5);
+                wh[cell_index(p, i, j, k)] = MIN(kap * h, 1.0) * h;
+            }
+
+    // lambda: the volume of phi + lambda w h (all fluid cells) equal to its volume now plus the loss
+    const double Vt0 = levelset_volume(p, pgc, f) + dVl;
+    double lam = 0.0;
+    for(int it = 0; it < 3; ++it)
+    {
+        double Vl = 0.0, dV = 0.0;
+        for(int i = 0; i < p->knox; ++i)
+            for(int j = 0; j < p->knoy; ++j)
+                for(int k = 0; k < p->knoz; ++k)
+                {
+                    if(!fluid(i, j, k))
+                        continue;
+                    const double vol = p->DXN[i + m] * p->DYN[j + m] * p->DZN[k + m];
+                    const double w = wh[cell_index(p, i, j, k)];
+                    const double eps = interface_width(p, f, i, j, k);
+                    const double ph = f(i, j, k) + lam * w;
+                    Vl += vol * heaviside(ph, eps);
+                    if(w > 0.0)
+                        dV += vol * w * heaviside_delta(ph, eps);
+                }
+        Vl = pgc->globalsum(Vl);
+        dV = pgc->globalsum(dV);
+        if(dV <= 1.0e-30)
+            return;
+        lam += (Vt0 - Vl) / dV;
+    }
+
+    // a lambda beyond 0.5: the loss cannot be put back where the surface is curved (a flat surface, waves:
+    // the defect is that of the upwind transport against the level set at the edge of the cells left out,
+    // not a loss at a tip); no correction in this step
+    if(fabs(lam) > 0.5)
+        return;
+
+    for(int i = 0; i < p->knox; ++i)
+        for(int j = 0; j < p->knoy; ++j)
+            for(int k = 0; k < p->knoz; ++k)
+                f(i, j, k) += lam * wh[cell_index(p, i, j, k)];
+
+    pgc->start4(p, f, gcval_phi);
 }
 
 void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, int s)
 {
-	starttime=pgc->timer();
+    starttime = pgc->timer();
 
-    field &un  = comp(a,a->u,a->v,a->w,c);     // u(n)
-    field &uin = vel(a,c,s);                    // u(s)
-    field &out = velout(a,c,s);                 // u(s+1)
-    field &U = vel(a,0,s);
-    field &V = vel(a,1,s);
-    field &W = vel(a,2,s);
-    field &F = FGH(a,c);
+    field &un = comp(a, a->u, a->v, a->w, c);  // u(n)
+    field &uin = vel(a, c, s);                 // u(s)
+    field &out = velout(a, c, s);              // u(s+1)
+    field &U = vel(a, 0, s);
+    field &V = vel(a, 1, s);
+    field &W = vel(a, 2, s);
+    field &F = FGH(a, c);
 
-    const double as=ssp_a[s];
-    const double bs=ssp_b[s];
+    const double as = ssp_a[s];
+    const double bs = ssp_b[s];
 
-	sources(p,a,pgc,pvrans,c,uin);
-	rhs(p,a,c);
+    sources(p, a, pgc, pvrans, c, uin);
+    rhs(p, a, c);
 
-	// combine the explicit terms first, then solve the implicit diffusion with the stage weight
+    // combine the explicit terms first, then solve the implicit diffusion with the stage weight
     if(!conservative)
     {
-        convection_start(p,a,c,uin,U,V,W);
+        convection_start(p, a, c, uin, U, V, W);
 
-        if(s==0)
+        if(s == 0)
         {
-        MOMRK_LOOP(c, out(i,j,k) = un(i,j,k) + p->dt*cpor*F(i,j,k); )
+            MOMRK_LOOP(c, out(i, j, k) = un(i, j, k) + p->dt * cpor * F(i, j, k);)
         }
 
-        if(s>0)
+        if(s > 0)
         {
-        MOMRK_LOOP(c, out(i,j,k) = as*un(i,j,k) + bs*uin(i,j,k) + bs*p->dt*cpor*F(i,j,k); )
+            MOMRK_LOOP(c, out(i, j, k) = as * un(i, j, k) + bs * uin(i, j, k) + bs * p->dt * cpor * F(i, j, k);)
         }
     }
 
@@ -953,168 +1220,170 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     {
         field &urc = UR(c);
 
-        if(s==0)
+        if(s == 0)
         {
-        MOMRK_LOOP(c, out(i,j,k) = urc(i,j,k) + p->dt*cpor*F(i,j,k); )
+            MOMRK_LOOP(c, out(i, j, k) = urc(i, j, k) + p->dt * cpor * F(i, j, k);)
         }
 
-        if(s>0)
+        if(s > 0)
         {
-        MOMRK_LOOP(c, out(i,j,k) = urc(i,j,k) + bs*p->dt*cpor*F(i,j,k); )
+            MOMRK_LOOP(c, out(i, j, k) = urc(i, j, k) + bs * p->dt * cpor * F(i, j, k);)
         }
     }
 
     // VRANS resistance, point-implicit with the stage weight (B 268 1)
-    pvrans->implicit_drag(p,a,c,bs,out,U,V,W);
+    pvrans->implicit_drag(p, a, c, bs, out, U, V, W);
+    if(pwall != nullptr)
+        pwall->implicit(p, a, c, bs, out, U, V, W);
 
-    MOMRK_LOOP(c, F(i,j,k) = 0.0; )
+    MOMRK_LOOP(c, F(i, j, k) = 0.0;)
 
-    imex_pre(p,a,c,s,out);
-    diffusion_start(p,a,pgc,c,out,U,V,W,imex ? imex_g[s] : bs);
+    imex_pre(p, a, c, s, out);
+    diffusion_start(p, a, pgc, c, out, U, V, W, imex ? imex_g[s] : bs);
 
-	// explicit diffusion (D 20 1) adds to F; zero for the implicit schemes
-    if(s==0)
+    // explicit diffusion (D 20 1) adds to F; zero for the implicit schemes
+    if(s == 0)
     {
-    MOMRK_LOOP(c, out(i,j,k) += p->dt*cpor*F(i,j,k); )
+        MOMRK_LOOP(c, out(i, j, k) += p->dt * cpor * F(i, j, k);)
     }
 
-    if(s>0)
+    if(s > 0)
     {
-    MOMRK_LOOP(c, out(i,j,k) += bs*p->dt*cpor*F(i,j,k); )
+        MOMRK_LOOP(c, out(i, j, k) += bs * p->dt * cpor * F(i, j, k);)
     }
 
-    double &t = (c==0) ? p->utime : ((c==1) ? p->vtime : p->wtime);
+    double &t = (c == 0) ? p->utime : ((c == 1) ? p->vtime : p->wtime);
 
-    if(s==0)
-    t = pgc->timer()-starttime;
+    if(s == 0)
+        t = pgc->timer() - starttime;
 
-    if(s>0)
-    t += pgc->timer()-starttime;
+    if(s > 0)
+        t += pgc->timer() - starttime;
 }
 
 // conservative form: advance u, rho u and the face density rho with the convection of the stage,
 // then reconstruct the velocity ur = rho u / rho (limited in the interface region)
 void momentum_rk::convection_conservative(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
-    field &U = vel(a,0,s);
-    field &V = vel(a,1,s);
-    field &W = vel(a,2,s);
+    field &U = vel(a, 0, s);
+    field &V = vel(a, 1, s);
+    field &W = vel(a, 2, s);
 
-    const double as=ssp_a[s];
-    const double bs=ssp_b[s];
-    const int so = (s==stages-1) ? 0 : s+1;     // index of the stage output in M, RO
+    const double as = ssp_a[s];
+    const double bs = ssp_b[s];
+    const int so = (s == stages - 1) ? 0 : s + 1;  // index of the stage output in M, RO
 
-    if(s==0)
+    if(s == 0)
     {
-    pgc->start1(p,a->u,gcval_u);
-	pgc->start2(p,a->v,gcval_v);
-	pgc->start3(p,a->w,gcval_w);
+        pgc->start1(p, a->u, gcval_u);
+        pgc->start2(p, a->v, gcval_v);
+        pgc->start3(p, a->w, gcval_w);
     }
 
     // u: convected velocity, into the stage output
-    for(int c=0; c<3; ++c)
-    convection_start(p,a,c,vel(a,c,s),U,V,W);
+    for(int c = 0; c < 3; ++c)
+        convection_start(p, a, c, vel(a, c, s), U, V, W);
 
-    for(int c=0; c<3; ++c)
+    for(int c = 0; c < 3; ++c)
     {
-    field &un  = comp(a,a->u,a->v,a->w,c);
-    field &uin = vel(a,c,s);
-    field &out = velout(a,c,s);
-    field &F = FGH(a,c);
+        field &un = comp(a, a->u, a->v, a->w, c);
+        field &uin = vel(a, c, s);
+        field &out = velout(a, c, s);
+        field &F = FGH(a, c);
 
-        if(s==0)
+        if(s == 0)
         {
-        MOMRK_LOOP(c, out(i,j,k) = un(i,j,k) + p->dt*cpor*F(i,j,k); )
+            MOMRK_LOOP(c, out(i, j, k) = un(i, j, k) + p->dt * cpor * F(i, j, k);)
         }
 
-        if(s>0)
+        if(s > 0)
         {
-        MOMRK_LOOP(c, out(i,j,k) = as*un(i,j,k) + bs*uin(i,j,k) + bs*p->dt*cpor*F(i,j,k); )
+            MOMRK_LOOP(c, out(i, j, k) = as * un(i, j, k) + bs * uin(i, j, k) + bs * p->dt * cpor * F(i, j, k);)
         }
     }
 
-    clear_FGH(p,a);
+    clear_FGH(p, a);
 
     // rho u
-    for(int c=0; c<3; ++c)
+    for(int c = 0; c < 3; ++c)
     {
-    field &Ms = M(c,s);
-    field &ros = RO(c,s);
-    field &uin = vel(a,c,s);
+        field &Ms = M(c, s);
+        field &ros = RO(c, s);
+        field &uin = vel(a, c, s);
 
-    MOMRK_LOOP(c, Ms(i,j,k) = ros(i,j,k)*uin(i,j,k); )
+        MOMRK_LOOP(c, Ms(i, j, k) = ros(i, j, k) * uin(i, j, k);)
     }
 
-    pgc->start1(p,M(0,s),gcval_u);
-	pgc->start2(p,M(1,s),gcval_v);
-	pgc->start3(p,M(2,s),gcval_w);
+    pgc->start1(p, M(0, s), gcval_u);
+    pgc->start2(p, M(1, s), gcval_v);
+    pgc->start3(p, M(2, s), gcval_w);
 
-    for(int c=0; c<3; ++c)
-    convection_start(p,a,c,M(c,s),U,V,W);
+    for(int c = 0; c < 3; ++c)
+        convection_start(p, a, c, M(c, s), U, V, W);
 
-    for(int c=0; c<3; ++c)
+    for(int c = 0; c < 3; ++c)
     {
-    field &Mn = M(c,0);
-    field &Ms = M(c,s);
-    field &Mo = M(c,so);
-    field &F = FGH(a,c);
+        field &Mn = M(c, 0);
+        field &Ms = M(c, s);
+        field &Mo = M(c, so);
+        field &F = FGH(a, c);
 
-        if(s==0)
+        if(s == 0)
         {
-        MOMRK_LOOP(c, Mo(i,j,k) = Mn(i,j,k) + p->dt*cpor*F(i,j,k); )
+            MOMRK_LOOP(c, Mo(i, j, k) = Mn(i, j, k) + p->dt * cpor * F(i, j, k);)
         }
 
-        if(s>0)
+        if(s > 0)
         {
-        MOMRK_LOOP(c, Mo(i,j,k) = as*Mn(i,j,k) + bs*Ms(i,j,k) + bs*p->dt*cpor*F(i,j,k); )
+            MOMRK_LOOP(c, Mo(i, j, k) = as * Mn(i, j, k) + bs * Ms(i, j, k) + bs * p->dt * cpor * F(i, j, k);)
         }
     }
 
-    clear_FGH(p,a);
+    clear_FGH(p, a);
 
     // rho
-    pgc->start1(p,RO(0,s),gcval_u);
-    pgc->start2(p,RO(1,s),gcval_v);
-    pgc->start3(p,RO(2,s),gcval_w);
+    pgc->start1(p, RO(0, s), gcval_u);
+    pgc->start2(p, RO(1, s), gcval_v);
+    pgc->start3(p, RO(2, s), gcval_w);
 
-    for(int c=0; c<3; ++c)
-    convection_start(p,a,c,RO(c,s),U,V,W);
+    for(int c = 0; c < 3; ++c)
+        convection_start(p, a, c, RO(c, s), U, V, W);
 
-    for(int c=0; c<3; ++c)
+    for(int c = 0; c < 3; ++c)
     {
-    field &ron = RO(c,0);
-    field &ros = RO(c,s);
-    field &roo = RO(c,so);
-    field &F = FGH(a,c);
+        field &ron = RO(c, 0);
+        field &ros = RO(c, s);
+        field &roo = RO(c, so);
+        field &F = FGH(a, c);
 
-        if(s==0)
+        if(s == 0)
         {
-        MOMRK_LOOP(c, roo(i,j,k) = ron(i,j,k) + p->dt*cpor*F(i,j,k); )
+            MOMRK_LOOP(c, roo(i, j, k) = ron(i, j, k) + p->dt * cpor * F(i, j, k);)
         }
 
-        if(s>0)
+        if(s > 0)
         {
-        MOMRK_LOOP(c, roo(i,j,k) = as*ron(i,j,k) + bs*ros(i,j,k) + bs*p->dt*cpor*F(i,j,k); )
+            MOMRK_LOOP(c, roo(i, j, k) = as * ron(i, j, k) + bs * ros(i, j, k) + bs * p->dt * cpor * F(i, j, k);)
         }
     }
 
-    clear_FGH(p,a);
+    clear_FGH(p, a);
 
     // reconstruct u
-    for(int c=0; c<3; ++c)
+    for(int c = 0; c < 3; ++c)
     {
-    field &urc = UR(c);
-    field &out = velout(a,c,s);
-    field &Mo = M(c,so);
-    field &roo = RO(c,so);
-    field &ros = RO(c,s);
+        field &urc = UR(c);
+        field &out = velout(a, c, s);
+        field &Mo = M(c, so);
+        field &roo = RO(c, so);
+        field &ros = RO(c, s);
 
-    MOMRK_LOOP(c, urc(i,j,k) = vel_limiter(p,a,out,Mo,roo,ros); )
+        MOMRK_LOOP(c, urc(i, j, k) = vel_limiter(p, a, out, Mo, roo, ros);)
     }
 
-    pgc->start1(p,*ur,gcval_u);
-	pgc->start2(p,*vr,gcval_v);
-	pgc->start3(p,*wr,gcval_w);
+    pgc->start1(p, *ur, gcval_u);
+    pgc->start2(p, *vr, gcval_v);
+    pgc->start3(p, *wr, gcval_w);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1123,144 +1392,146 @@ void momentum_rk::convection_conservative(lexer *p, fdm *a, ghostcell *pgc, int 
 
 void momentum_rk::step_lowstorage(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
 {
-    pflow->discharge(p,a,pgc);
-    pflow->inflow(p,a,pgc,a->u,a->v,a->w);
+    pflow->discharge(p, a, pgc);
+    pflow->inflow(p, a, pgc, a->u, a->v, a->w);
 
     // reference volume of the level set at the start of the step (F 46)
     if(levelset)
-    ppicard->volcalc(p,a,pgc,a->phi);
+        ppicard->volcalc(p, a, pgc, a->phi);
 
-    for(int s=0; s<3; ++s)
+    for(int s = 0; s < 3; ++s)
     {
-        const bool final = (s==2);
-        const double al2 = 2.0*ls_alpha[s];
+        const bool final = (s == 2);
+        const double al2 = 2.0 * ls_alpha[s];
 
-        pflow->rkinflow(p,a,pgc,urk1,vrk1,wrk1);
+        pflow->rkinflow(p, a, pgc, urk1, vrk1, wrk1);
 
         if(levelset)
-        levelset_lowstorage(p,a,pgc,s);
+            levelset_lowstorage(p, a, pgc, s);
 
-        for(int c=0; c<3; ++c)
-        component_lowstorage(p,a,pgc,pvrans,c,s);
+        for(int c = 0; c < 3; ++c)
+            component_lowstorage(p, a, pgc, pvrans, c, s);
 
         momentum_forcing_start(a, p, pgc, p6dof, pfsi,
                                urk1, vrk1, wrk1, fx, fy, fz, s, al2, final);
 
         ULOOP
         {
-        a->u(i,j,k) = urk1(i,j,k);
+            a->u(i, j, k) = urk1(i, j, k);
 
-        if(p->count<10)
-        a->maxF = MAX(fabs(al2*CPOR1*fx(i,j,k)), a->maxF);
+            if(p->count < 10)
+                a->maxF = MAX(fabs(al2 * CPOR1 * fx(i, j, k)), a->maxF);
 
-        p->sfmax = MAX(fabs(al2*CPOR1*fx(i,j,k)), p->sfmax);
+            p->sfmax = MAX(fabs(al2 * CPOR1 * fx(i, j, k)), p->sfmax);
         }
 
         VLOOP
         {
-        a->v(i,j,k) = vrk1(i,j,k);
+            a->v(i, j, k) = vrk1(i, j, k);
 
-        if(p->count<10)
-        a->maxG = MAX(fabs(al2*CPOR2*fy(i,j,k)), a->maxG);
+            if(p->count < 10)
+                a->maxG = MAX(fabs(al2 * CPOR2 * fy(i, j, k)), a->maxG);
 
-        p->sfmax = MAX(fabs(al2*CPOR2*fy(i,j,k)), p->sfmax);
+            p->sfmax = MAX(fabs(al2 * CPOR2 * fy(i, j, k)), p->sfmax);
         }
 
         WLOOP
         {
-        a->w(i,j,k) = wrk1(i,j,k);
+            a->w(i, j, k) = wrk1(i, j, k);
 
-        if(p->count<10)
-        a->maxH = MAX(fabs(al2*CPOR3*fz(i,j,k)), a->maxH);
+            if(p->count < 10)
+                a->maxH = MAX(fabs(al2 * CPOR3 * fz(i, j, k)), a->maxH);
 
-        p->sfmax = MAX(fabs(al2*CPOR3*fz(i,j,k)), p->sfmax);
+            p->sfmax = MAX(fabs(al2 * CPOR3 * fz(i, j, k)), p->sfmax);
         }
 
-        projection(p,a,pgc,a->u,a->v,a->w,al2);
+        projection(p, a, pgc, a->u, a->v, a->w, al2);
 
-        imex_accumulate(p,a,pgc,s,a->u,a->v,a->w);
+        imex_accumulate(p, a, pgc, s, a->u, a->v, a->w);
     }
 }
 
 void momentum_rk::levelset_lowstorage(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
-    field4 &Cf = *frk1;     // convection of the previous stage
+    field4 &Cf = *frk1;  // convection of the previous stage
 
     // the convection adds to L, and the reinitialisation leaves its last right-hand side in L
     LOOP
-    a->L(i,j,k)=0.0;
+        a->L(i, j, k) = 0.0;
 
-    pfsfdisc->start(p,a,a->phi,4,a->u,a->v,a->w);
-
-    LOOP
-    a->phi(i,j,k) += ls_gamma[s]*p->dt*a->L(i,j,k) + ls_zeta[s]*p->dt*Cf(i,j,k);
+    pfsfdisc->start(p, a, a->phi, 4, a->u, a->v, a->w);
 
     LOOP
-    Cf(i,j,k)=a->L(i,j,k);
+        a->phi(i, j, k) += ls_gamma[s] * p->dt * a->L(i, j, k) + ls_zeta[s] * p->dt * Cf(i, j, k);
 
-    pflow->phi_relax(p,pgc,a->phi);
+    LOOP
+        Cf(i, j, k) = a->L(i, j, k);
 
-    pgc->start4(p,a->phi,gcval_phi);
+    pflow->phi_relax(p, pgc, a->phi);
+
+    pgc->start4(p, a->phi, gcval_phi);
 
     // the level set inside the solids of the direct forcing from the fluid around (X 48 2)
-    levelset_solid_extend(p,a,pgc,a->phi,gcval_phi);
+    levelset_solid_extend(p, a, pgc, a->phi, gcval_phi);
 
     // F44 iterations in the final stage, one less in the others (default 3 / 2)
-    p->reini_iter = (s==2) ? p->F44 : MAX(p->F44-1,1);
-    preini->start(a,p,a->phi,pgc,pflow);
-    
-    // volume correction once per time step (it also adds Qi*dt-Qo*dt to the target volume)
-    if(s==2)
-    ppicard->correct_ls(p,a,pgc,a->phi);
+    p->reini_iter = (s == 2) ? p->F44 : MAX(p->F44 - 1, 1);
+    preini->start(a, p, a->phi, pgc, pflow);
 
-    pupdate->start(p,a,pgc,a->u,a->v,a->w);
+    // volume correction once per time step (it also adds Qi*dt-Qo*dt to the target volume)
+    if(s == 2)
+        ppicard->correct_ls(p, a, pgc, a->phi);
+
+    pupdate->start(p, a, pgc, a->u, a->v, a->w);
 }
 
 void momentum_rk::component_lowstorage(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, int s)
 {
-    starttime=pgc->timer();
+    starttime = pgc->timer();
 
-    field &un = comp(a,a->u,a->v,a->w,c);      // u(s)
-    field &uk = comp(a,urk1,vrk1,wrk1,c);       // u(s+1)
-    field &C  = comp(a,urk2,vrk2,wrk2,c);       // convection of the previous stage
-    field &F  = FGH(a,c);
+    field &un = comp(a, a->u, a->v, a->w, c);  // u(s)
+    field &uk = comp(a, urk1, vrk1, wrk1, c);  // u(s+1)
+    field &C = comp(a, urk2, vrk2, wrk2, c);   // convection of the previous stage
+    field &F = FGH(a, c);
 
-    const double al2 = 2.0*ls_alpha[s];
+    const double al2 = 2.0 * ls_alpha[s];
     const double gs = ls_gamma[s];
     const double zs = ls_zeta[s];
 
-    sources(p,a,pgc,pvrans,c,un);
-    rhs(p,a,c);
+    sources(p, a, pgc, pvrans, c, un);
+    rhs(p, a, c);
 
     // combine the explicit terms first (sources, pressure, convection), then solve the implicit diffusion
-    MOMRK_LOOP(c, uk(i,j,k) = un(i,j,k) + al2*p->dt*cpor*F(i,j,k); )
+    MOMRK_LOOP(c, uk(i, j, k) = un(i, j, k) + al2 * p->dt * cpor * F(i, j, k);)
 
-    MOMRK_LOOP(c, F(i,j,k) = 0.0; )
+    MOMRK_LOOP(c, F(i, j, k) = 0.0;)
 
-    convection_start(p,a,c,un,a->u,a->v,a->w);
+    convection_start(p, a, c, un, a->u, a->v, a->w);
 
-    MOMRK_LOOP(c, uk(i,j,k) += gs*p->dt*cpor*F(i,j,k) + zs*p->dt*cpor*C(i,j,k); )
+    MOMRK_LOOP(c, uk(i, j, k) += gs * p->dt * cpor * F(i, j, k) + zs * p->dt * cpor * C(i, j, k);)
 
     // VRANS resistance, point-implicit with the source weight 2 alpha_s (B 268 1)
-    pvrans->implicit_drag(p,a,c,al2,uk,a->u,a->v,a->w);
+    pvrans->implicit_drag(p, a, c, al2, uk, a->u, a->v, a->w);
+    if(pwall != nullptr)
+        pwall->implicit(p, a, c, al2, uk, a->u, a->v, a->w);
 
-    MOMRK_LOOP(c, C(i,j,k) = F(i,j,k); )
+    MOMRK_LOOP(c, C(i, j, k) = F(i, j, k);)
 
-    MOMRK_LOOP(c, F(i,j,k) = 0.0; )
+    MOMRK_LOOP(c, F(i, j, k) = 0.0;)
 
-    imex_pre(p,a,c,s,uk);
-    diffusion_start(p,a,pgc,c,uk,a->u,a->v,a->w,imex ? imex_g[s] : al2);
+    imex_pre(p, a, c, s, uk);
+    diffusion_start(p, a, pgc, c, uk, a->u, a->v, a->w, imex ? imex_g[s] : al2);
 
     // explicit diffusion (D 20 1) adds to F; zero for the implicit schemes
-    MOMRK_LOOP(c, uk(i,j,k) += al2*p->dt*cpor*F(i,j,k); )
+    MOMRK_LOOP(c, uk(i, j, k) += al2 * p->dt * cpor * F(i, j, k);)
 
-    double &t = (c==0) ? p->utime : ((c==1) ? p->vtime : p->wtime);
+    double &t = (c == 0) ? p->utime : ((c == 1) ? p->vtime : p->wtime);
 
-    if(s==0)
-    t = pgc->timer()-starttime;
+    if(s == 0)
+        t = pgc->timer() - starttime;
 
-    if(s>0)
-    t += pgc->timer()-starttime;
+    if(s > 0)
+        t += pgc->timer() - starttime;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1270,81 +1541,97 @@ void momentum_rk::component_lowstorage(lexer *p, fdm *a, ghostcell *pgc, vrans *
 // ust: the velocity component c of the stage, used by the explicit wall shear
 void momentum_rk::sources(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, int c, field &ust)
 {
-    if(c==0)
+    // N 67 1 (N 40 5): the pressure gradient of p(n) over the face density of the level set before its
+    // last transport (frk1), the one the projection of p(n) divided by. With the current level set the
+    // faces the interface crossed in the last step take p(n), balanced over the density of the other
+    // fluid, over their new density: (1/rho_new - 1/rho_old) grad p(n) is not a gradient, the projection
+    // does not remove it, and it grows with the distance the interface moves in a step (N 47). Without
+    // it (the first step, a new patch of the mesh refinement) the current level set.
+    const bool pold = (pgold && phiold_valid > 0.5);
+    auto pswap = [&]()
+    { if(pold) std::swap(a->phi.V,frk1->V); };
+
+    if(c == 0)
     {
-	pturb->isource(p,a);
-	pflow->isource(p,a,pgc,pvrans);
-	bcmom_start(a,p,pgc,pturb,ust,gcval_u);
-	ppress->upgrad(p,a,a->eta,a->eta_n);
+        pturb->isource(p, a);
+        pflow->isource(p, a, pgc, pvrans);
+        bcmom_start(a, p, pgc, pturb, ust, gcval_u);
+        pswap();
+        ppress->upgrad(p, a, a->eta, a->eta_n);
+        pswap();
     }
 
-    if(c==1)
+    if(c == 1)
     {
-	pturb->jsource(p,a);
-	pflow->jsource(p,a,pgc,pvrans);
-	bcmom_start(a,p,pgc,pturb,ust,gcval_v);
-	ppress->vpgrad(p,a,a->eta,a->eta_n);
+        pturb->jsource(p, a);
+        pflow->jsource(p, a, pgc, pvrans);
+        bcmom_start(a, p, pgc, pturb, ust, gcval_v);
+        pswap();
+        ppress->vpgrad(p, a, a->eta, a->eta_n);
+        pswap();
     }
 
-    if(c==2)
+    if(c == 2)
     {
-	pturb->ksource(p,a);
-	pflow->ksource(p,a,pgc,pvrans);
-	bcmom_start(a,p,pgc,pturb,ust,gcval_w);
-	ppress->wpgrad(p,a,a->eta,a->eta_n);
+        pturb->ksource(p, a);
+        pflow->ksource(p, a, pgc, pvrans);
+        bcmom_start(a, p, pgc, pturb, ust, gcval_w);
+        pswap();
+        ppress->wpgrad(p, a, a->eta, a->eta_n);
+        pswap();
     }
 }
 
 // gravity, external forces and the source terms collected in rhsvec, added to F, G, H
-// the acceleration term of the time step (maxF, maxG, maxH): the sources and gravity; with N 54 the
-// sources alone: gravity is balanced by the pressure of the projection (the gravity-wave limit of the
-// time step takes its place)
+// the acceleration term of the time step (maxF, maxG, maxH): the sources, the pressure gradient W 29 and
+// gravity; with N 54 without gravity: gravity is balanced by the pressure of the projection (the
+// gravity-wave limit of the time step takes its place)
 void momentum_rk::rhs(lexer *p, fdm *a, int c)
 {
-	n=0;
-    const bool nog = (p->N54>0.0);
+    n = 0;
+    const bool nog = (p->N54 > 0.0);
 
-    if(c==0)
-	ULOOP
-	{
-    if(nog)
-    a->maxF=MAX(fabs(a->rhsvec.V[n]),a->maxF);
-    else
-    a->maxF=MAX(fabs(a->rhsvec.V[n] + a->gi),a->maxF);
-	a->F(i,j,k) += (a->rhsvec.V[n] + a->gi + p->W29_x + a->Fext(i,j,k))*PORVAL1;
+    if(c == 0)
+        ULOOP
+        {
+            if(nog)
+                a->maxF = MAX(fabs(a->rhsvec.V[n] + p->W29_x), a->maxF);
+            else
+                a->maxF = MAX(fabs(a->rhsvec.V[n] + a->gi + p->W29_x), a->maxF);
+            a->F(i, j, k) += (a->rhsvec.V[n] + a->gi + p->W29_x + a->Fext(i, j, k)) * PORVAL1;
 
-	a->rhsvec.V[n]=0.0;
-    a->Fext(i,j,k)=0.0;
-	++n;
-	}
+            a->rhsvec.V[n] = 0.0;
+            a->Fext(i, j, k) = 0.0;
+            ++n;
+        }
 
-    if(c==1)
-	VLOOP
-	{
-    if(nog)
-    a->maxG=MAX(fabs(a->rhsvec.V[n]),a->maxG);
-    else
-    a->maxG=MAX(fabs(a->rhsvec.V[n] + a->gj),a->maxG);
-	a->G(i,j,k) += (a->rhsvec.V[n] + a->gj + p->W29_y + a->Gext(i,j,k))*PORVAL2;
+    if(c == 1)
+        VLOOP
+        {
+            if(nog)
+                a->maxG = MAX(fabs(a->rhsvec.V[n] + p->W29_y), a->maxG);
+            else
+                a->maxG = MAX(fabs(a->rhsvec.V[n] + a->gj + p->W29_y), a->maxG);
+            a->G(i, j, k) += (a->rhsvec.V[n] + a->gj + p->W29_y + a->Gext(i, j, k)) * PORVAL2;
 
-	a->rhsvec.V[n] = 0.0;
-    a->Gext(i,j,k) = 0.0;
-	++n;
-	}
+            a->rhsvec.V[n] = 0.0;
+            a->Gext(i, j, k) = 0.0;
+            ++n;
+        }
 
-    if(c==2)
-	WLOOP
-	{
-    if(nog)
-    a->maxH=MAX(fabs(a->rhsvec.V[n]),a->maxH);
-    else
-    a->maxH=MAX(fabs(a->rhsvec.V[n] + a->gk),a->maxH);
-	a->H(i,j,k) += (a->rhsvec.V[n] + a->gk + p->W29_z + a->Hext(i,j,k))*PORVAL3;
+    if(c == 2)
+        WLOOP
+        {
+            if(nog)
+                a->maxH = MAX(fabs(a->rhsvec.V[n] + p->W29_z), a->maxH);
+            else
+                a->maxH = MAX(fabs(a->rhsvec.V[n] + a->gk + p->W29_z), a->maxH);
+            a->H(i, j, k) += (a->rhsvec.V[n] + a->gk + p->W29_z + a->Hext(i, j, k)) * PORVAL3;
 
-	a->rhsvec.V[n] = 0.0;
-    a->Hext(i,j,k) = 0.0;
-	++n;
-	}
+            a->rhsvec.V[n] = 0.0;
+            a->Hext(i, j, k) = 0.0;
+            ++n;
+        }
 }
 
 // PIC (F 81 1, 2): no convection on the faces in the water, the particles carry the momentum there
@@ -1356,70 +1643,70 @@ void momentum_rk::convection_start(lexer *p, fdm *a, int c, field &f, field &U, 
     // next to the water (by the mean of phi, as for F 81 2, the faces from the water to the air
     // got the convection with the extended velocities: 0.2 % more decay per period in the sloshing
     // tank), and those in the air are extended from the water after the projection (pic_f::air_velocity)
-    if(ppic!=nullptr && ppic->singlephase())
-    return;
+    if(ppic != nullptr && ppic->singlephase())
+        return;
 
-    if(ppic!=nullptr && ppic->flip())
+    if(ppic != nullptr && ppic->flip())
     {
-        field &F = FGH(a,c);
-        csave.assign(F.V, F.V + size_t(p->imax)*p->jmax*p->kmax);
-        pconvec->start(p,a,f,c+1,U,V,W);
-        ppic->mask_convection(p,a,c,csave.data(),F);
+        field &F = FGH(a, c);
+        csave.assign(F.V, F.V + size_t(p->imax) * p->jmax * p->kmax);
+        pconvec->start(p, a, f, c + 1, U, V, W);
+        ppic->mask_convection(p, a, c, csave.data(), F);
         return;
     }
 
-    pconvec->start(p,a,f,c+1,U,V,W);
+    pconvec->start(p, a, f, c + 1, U, V, W);
 }
 
 void momentum_rk::diffusion_start(lexer *p, fdm *a, ghostcell *pgc, int c, field &f, field &U, field &V, field &W, double weight)
 {
-    if(c==0)
-    pdiff->diff_u(p,a,pgc,psolv,f,f,U,V,W,weight);
+    if(c == 0)
+        pdiff->diff_u(p, a, pgc, psolv, f, f, U, V, W, weight);
 
-    if(c==1)
-    pdiff->diff_v(p,a,pgc,psolv,f,f,U,V,W,weight);
+    if(c == 1)
+        pdiff->diff_v(p, a, pgc, psolv, f, f, U, V, W, weight);
 
-    if(c==2)
-    pdiff->diff_w(p,a,pgc,psolv,f,f,U,V,W,weight);
+    if(c == 2)
+        pdiff->diff_w(p, a, pgc, psolv, f, f, U, V, W, weight);
 }
 
 void momentum_rk::projection(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w, double weight)
 {
-    pflow->pressure_io(p,a,pgc);
-	ppress->start(a,p,ppois,ppoissonsolv,pgc,pflow,u,v,w,weight);
+    pflow->pressure_io(p, a, pgc);
+    ppress->start(a, p, ppois, ppoissonsolv, pgc, pflow, u, v, w, weight);
 
     // X 14 11: the added mass of the hull on the grid, with the matrix of this projection
-    if(p->X14==11 && p->X10>0 && p->G1==0 && p6dof!=nullptr)
-    p6dof->added_mass_cfd(p,a,pgc,ppoissonsolv);
+    if(p->X14 == 11 && p->X10 > 0 && p->G1 == 0 && p6dof != nullptr)
+        p6dof->added_mass_cfd(p, a, pgc, ppoissonsolv);
 
-    amr_project_after(p,a,pgc,u,v,w);
+    amr_project_after(p, a, pgc, u, v, w);
 }
 
 // the projection of the SSP stage s (as step_ssp)
 void momentum_rk::amr_projection(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
-    projection(p,a,pgc,velout(a,0,s),velout(a,1,s),velout(a,2,s),ssp_b[s]);
+    projection(p, a, pgc, velout(a, 0, s), velout(a, 1, s), velout(a, 2, s), ssp_b[s]);
 }
 
 // after the pressure correction: relaxation zones and the ghost cells of the velocities
 void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w)
 {
-	pflow->u_relax(p,a,pgc,u);
-	pflow->v_relax(p,a,pgc,v);
-	pflow->w_relax(p,a,pgc,w);
-	pflow->p_relax(p,a,pgc,a->press);
+    pflow->u_relax(p, a, pgc, u);
+    pflow->v_relax(p, a, pgc, v);
+    pflow->w_relax(p, a, pgc, w);
+    pflow->p_relax(p, a, pgc, a->press);
 
-	pgc->start1(p,u,gcval_u);
-	pgc->start2(p,v,gcval_v);
-	pgc->start3(p,w,gcval_w);
+    pgc->start1(p, u, gcval_u);
+    pgc->start2(p, v, gcval_v);
+    pgc->start3(p, w, gcval_w);
 
     // PIC single phase (F 81 1): the faces in the air from the water
-    if(ppic!=nullptr && ppic->singlephase())
-    ppic->air_velocity(p,a,pgc,u,v,w);
+    if(ppic != nullptr && ppic->singlephase())
+        ppic->air_velocity(p, a, pgc, u, v, w);
 
     // the single-phase level set (F 41 1): the faces in the air from the water
-    if(psingle!=nullptr)
-    psingle->air_velocity(p,a,pgc,u,v,w);
+    if(psingle != nullptr)
+        psingle->air_velocity(p, a, pgc, u, v, w);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1429,130 +1716,136 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
 void momentum_rk::imex_step_setup(lexer *p)
 {
     if(!imex)
-    return;
+        return;
 
-    for(int s=0; s<3; ++s)
+    for(int s = 0; s < 3; ++s)
     {
-    imex_use[s]=false;
-    imex_w[s]=0.0;
+        imex_use[s] = false;
+        imex_w[s] = 0.0;
     }
 
     // one step: Crank-Nicolson, u(n+1) = u* + dt/2 D(u(n)) + dt/2 D(u(n+1)); D(u(n)) from the end of
     // the step before (imex_w[0]); the first step, and the first step of a new patch, backward Euler.
     // N 40 6 takes D(u(n)) of the step itself (step_twoproj), so nothing is kept for it
-    if(scheme==SSP && stages==1 && !twoproj)
+    if(scheme == SSP && stages == 1 && !twoproj)
     {
         if(imex_valid)
         {
-        imex_g[0]=0.5;      imex_use[0]=true;
+            imex_g[0] = 0.5;
+            imex_use[0] = true;
         }
 
         if(!imex_valid)
-        imex_g[0]=1.0;
+            imex_g[0] = 1.0;
 
-    imex_w[0]=0.5;      // D(u(n+1)) for the next step
+        imex_w[0] = 0.5;  // D(u(n+1)) for the next step
     }
 
-    if(scheme==SSP && stages==3)
+    if(scheme == SSP && stages == 3)
     {
-    // (u1, u2, u3): [1], [1/4, 1/4], [-1/2, 1, 1/2]; Shu-Osher inherits b3*(row 2) = [1/6, 1/6]
-    imex_g[0]=1.0;      imex_w[0]=-2.0/3.0;
-    imex_g[1]=0.25;     imex_w[1]=5.0/6.0;
-    imex_g[2]=0.5;      imex_use[2]=true;
+        // (u1, u2, u3): [1], [1/4, 1/4], [-1/2, 1, 1/2]; Shu-Osher inherits b3*(row 2) = [1/6, 1/6]
+        imex_g[0] = 1.0;
+        imex_w[0] = -2.0 / 3.0;
+        imex_g[1] = 0.25;
+        imex_w[1] = 5.0 / 6.0;
+        imex_g[2] = 0.5;
+        imex_use[2] = true;
     }
 
-    if(scheme==SSP && stages==2)
+    if(scheme == SSP && stages == 2)
     {
         // (u0, u1, u2): [0, 1], [1/2, -1/2, 1]; Shu-Osher inherits b2*(row 1) = [0, 1/2]
         if(imex_valid)
         {
-        imex_g[0]=1.0;      imex_w[0]=-1.0;
-        imex_g[1]=1.0;      imex_use[1]=true;
+            imex_g[0] = 1.0;
+            imex_w[0] = -1.0;
+            imex_g[1] = 1.0;
+            imex_use[1] = true;
         }
 
         if(!imex_valid)
         {
-        imex_g[0]=1.0;
-        imex_g[1]=0.5;
+            imex_g[0] = 1.0;
+            imex_g[1] = 0.5;
         }
 
-    imex_w[1]=0.5;      // D(u(n+1)) for the next step
+        imex_w[1] = 0.5;  // D(u(n+1)) for the next step
     }
 
-    if(scheme==LOWSTORAGE)
+    if(scheme == LOWSTORAGE)
     {
-    // stage s: beta_s D(u_s) + (2 alpha_s - beta_s) D(u_s+1)
-    const double beta[3] = {4.0/15.0, 0.0, 29.0/150.0};
+        // stage s: beta_s D(u_s) + (2 alpha_s - beta_s) D(u_s+1)
+        const double beta[3] = {4.0 / 15.0, 0.0, 29.0 / 150.0};
 
-        for(int s=0; s<3; ++s)
+        for(int s = 0; s < 3; ++s)
         {
-        double b = beta[s];
+            double b = beta[s];
 
-        if(s==0 && !imex_valid)
-        b = 0.0;
+            if(s == 0 && !imex_valid)
+                b = 0.0;
 
-        imex_g[s] = 2.0*ls_alpha[s] - b;
-        imex_use[s] = (b!=0.0);
-        imex_w[s] = beta[(s+1)%3];
+            imex_g[s] = 2.0 * ls_alpha[s] - b;
+            imex_use[s] = (b != 0.0);
+            imex_w[s] = beta[(s + 1) % 3];
         }
     }
 
-    imex_valid = (scheme==LOWSTORAGE || stages==2 || stages==1) ? 1.0 : 0.0;
+    imex_valid = (scheme == LOWSTORAGE || stages == 2 || stages == 1) ? 1.0 : 0.0;
 }
 
 // before the implicit solve of stage s: add the accumulated explicit diffusion of earlier stages
 void momentum_rk::imex_pre(lexer *p, fdm *a, int c, int s, field &f)
 {
     if(!imex || !imex_use[s])
-    return;
+        return;
 
     field &D = DC(c);
 
-    MOMRK_LOOP(c, f(i,j,k) += p->dt*D(i,j,k); )
+    MOMRK_LOOP(c, f(i, j, k) += p->dt * D(i, j, k);)
 
     // used: clear all cells (also those that are not fluid in this stage)
     ILOOP
     JLOOP
     KLOOP
-    D(i,j,k) = 0.0;
+    D(i, j, k) = 0.0;
 }
 
 // end of stage s: accumulate the weighted diffusion of the projected stage velocities for later stages
 void momentum_rk::imex_accumulate(lexer *p, fdm *a, ghostcell *pgc, int s, field &U, field &V, field &W)
 {
-    if(!imex || imex_w[s]==0.0)
-    return;
+    if(!imex || imex_w[s] == 0.0)
+        return;
 
     const double ws = imex_w[s];
 
-    for(int c=0; c<3; ++c)
+    for(int c = 0; c < 3; ++c)
     {
-        if(c==1 && p->j_dir==0)
-        continue;
+        if(c == 1 && p->j_dir == 0)
+            continue;
 
-        if(c==0)
-        pdiff->apply_u(p,a,pgc,*Dtmp,U,V,W);
+        if(c == 0)
+            pdiff->apply_u(p, a, pgc, *Dtmp, U, V, W);
 
-        if(c==1)
-        pdiff->apply_v(p,a,pgc,*Dtmp,U,V,W);
+        if(c == 1)
+            pdiff->apply_v(p, a, pgc, *Dtmp, U, V, W);
 
-        if(c==2)
-        pdiff->apply_w(p,a,pgc,*Dtmp,U,V,W);
+        if(c == 2)
+            pdiff->apply_w(p, a, pgc, *Dtmp, U, V, W);
 
-    field &D = DC(c);
-    field &T = *Dtmp;
+        field &D = DC(c);
+        field &T = *Dtmp;
 
-    MOMRK_LOOP(c, D(i,j,k) += ws*T(i,j,k); )
+        MOMRK_LOOP(c, D(i, j, k) += ws * T(i, j, k);)
     }
 }
 
-field& momentum_rk::DC(int c)
+field &momentum_rk::DC(int c)
 {
-    if(c==0)
-    return *Du;
+    if(c == 0)
+        return *Du;
 
-    if(c==1)
-    return *Dv;
+    if(c == 1)
+        return *Dv;
 
     return *Dw;
 }
@@ -1561,51 +1854,51 @@ field& momentum_rk::DC(int c)
 // stage fields
 // ---------------------------------------------------------------------------------------------
 
-field& momentum_rk::comp(fdm *a, field &u, field &v, field &w, int c)
+field &momentum_rk::comp(fdm *a, field &u, field &v, field &w, int c)
 {
-    if(c==0)
-    return u;
+    if(c == 0)
+        return u;
 
-    if(c==1)
-    return v;
+    if(c == 1)
+        return v;
 
     return w;
 }
 
-field& momentum_rk::vel(fdm *a, int c, int s)
+field &momentum_rk::vel(fdm *a, int c, int s)
 {
     // one step: the output is a->u, the input the copy of u(n) in urk1 (amr_step_begin), so that
     // the convection of v and w sees u(n)
-    if(s==0 && stages==1)
-    return comp(a,urk1,vrk1,wrk1,c);
+    if(s == 0 && stages == 1)
+        return comp(a, urk1, vrk1, wrk1, c);
 
-    if(s==0)
-    return comp(a,a->u,a->v,a->w,c);
+    if(s == 0)
+        return comp(a, a->u, a->v, a->w, c);
 
-    if(s==1)
-    return comp(a,urk1,vrk1,wrk1,c);
+    if(s == 1)
+        return comp(a, urk1, vrk1, wrk1, c);
 
-    return comp(a,urk2,vrk2,wrk2,c);
+    return comp(a, urk2, vrk2, wrk2, c);
 }
 
-field& momentum_rk::velout(fdm *a, int c, int s)
+field &momentum_rk::velout(fdm *a, int c, int s)
 {
-    if(s==stages-1)
-    return comp(a,a->u,a->v,a->w,c);
+    if(s == stages - 1)
+        return comp(a, a->u, a->v, a->w, c);
 
-    if(s==0)
-    return comp(a,urk1,vrk1,wrk1,c);
+    if(s == 0)
+        return comp(a, urk1, vrk1, wrk1, c);
 
-    return comp(a,urk2,vrk2,wrk2,c);
+    return comp(a, urk2, vrk2, wrk2, c);
 }
 
-field& momentum_rk::FGH(fdm *a, int c)
+field &momentum_rk::FGH(fdm *a, int c)
 {
-    if(c==0)
-    return a->F;
+    if(c == 0)
+        return a->F;
 
-    if(c==1)
-    return a->G;
+    if(c == 1)
+        return a->G;
 
     return a->H;
 }
@@ -1613,48 +1906,48 @@ field& momentum_rk::FGH(fdm *a, int c)
 void momentum_rk::clear_FGH(lexer *p, fdm *a)
 {
     ULOOP
-    a->F(i,j,k) = 0.0;
+    a->F(i, j, k) = 0.0;
 
     VLOOP
-    a->G(i,j,k) = 0.0;
+    a->G(i, j, k) = 0.0;
 
     WLOOP
-    a->H(i,j,k) = 0.0;
+    a->H(i, j, k) = 0.0;
 }
 
 // ---------------------------------------------------------------------------------------------
 // conservative form
 // ---------------------------------------------------------------------------------------------
 
-field& momentum_rk::M(int c, int idx)
+field &momentum_rk::M(int c, int idx)
 {
-    if(c==0)
-    return *Mx[idx];
+    if(c == 0)
+        return *Mx[idx];
 
-    if(c==1)
-    return *My[idx];
+    if(c == 1)
+        return *My[idx];
 
     return *Mz[idx];
 }
 
-field& momentum_rk::RO(int c, int idx)
+field &momentum_rk::RO(int c, int idx)
 {
-    if(c==0)
-    return *rox[idx];
+    if(c == 0)
+        return *rox[idx];
 
-    if(c==1)
-    return *roy[idx];
+    if(c == 1)
+        return *roy[idx];
 
     return *roz[idx];
 }
 
-field& momentum_rk::UR(int c)
+field &momentum_rk::UR(int c)
 {
-    if(c==0)
-    return *ur;
+    if(c == 0)
+        return *ur;
 
-    if(c==1)
-    return *vr;
+    if(c == 1)
+        return *vr;
 
     return *wr;
 }
@@ -1662,38 +1955,37 @@ field& momentum_rk::UR(int c)
 void momentum_rk::face_density(lexer *p, fdm *a, ghostcell *pgc, field &rx, field &ry, field &rz)
 {
     ULOOP
-    rx(i,j,k) = pd->roface(p,a,1,0,0);
+    rx(i, j, k) = pd->roface(p, a, 1, 0, 0);
 
     VLOOP
-    ry(i,j,k) = pd->roface(p,a,0,1,0);
+    ry(i, j, k) = pd->roface(p, a, 0, 1, 0);
 
     WLOOP
-    rz(i,j,k) = pd->roface(p,a,0,0,1);
+    rz(i, j, k) = pd->roface(p, a, 0, 0, 1);
 
-    pgc->start1(p,rx,50);
-	pgc->start2(p,ry,50);
-	pgc->start3(p,rz,50);
+    pgc->start1(p, rx, 50);
+    pgc->start2(p, ry, 50);
+    pgc->start3(p, rz, 50);
 }
 
 double momentum_rk::vel_limiter(lexer *p, fdm *a, field &vel, field &Mf, field &ro, field &ro_n)
 {
-    if(ro(i,j,k)>=ro_threshold)
-    val = Mf(i,j,k)/ro(i,j,k);
+    if(ro(i, j, k) >= ro_threshold)
+        val = Mf(i, j, k) / ro(i, j, k);
+
+    else if(ro(i, j, k) > p->W3 && ro(i, j, k) < ro_threshold && ro(i, j, k) < ro_n(i, j, k))
+        val = (Mf(i, j, k) / ro_filter(p, a, ro)) * (ro_filter(p, a, ro) / ro_threshold) + vel(i, j, k) * (ro_threshold - ro_filter(p, a, ro)) / ro_threshold;
 
     else
-    if(ro(i,j,k)>p->W3 && ro(i,j,k)<ro_threshold && ro(i,j,k)<ro_n(i,j,k))
-    val = (Mf(i,j,k)/ro_filter(p,a,ro))*(ro_filter(p,a,ro)/ro_threshold) + vel(i,j,k)*(ro_threshold-ro_filter(p,a,ro))/ro_threshold;
-
-    else
-    val = vel(i,j,k);
+        val = vel(i, j, k);
 
     return val;
 }
 
 double momentum_rk::ro_filter(lexer *p, fdm *a, field &ro)
 {
-    if(ro(i,j,k)<p->W3)
-    return p->W3;
+    if(ro(i, j, k) < p->W3)
+        return p->W3;
 
-    return ro(i,j,k);
+    return ro(i, j, k);
 }

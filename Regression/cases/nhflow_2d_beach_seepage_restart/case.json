@@ -1,0 +1,32 @@
+{
+ "base": "nhflow_2d_beach_seepage_ckpt",
+ "np": 2,
+ "steps": 1200,
+ "same_as": "nhflow_2d_beach_seepage_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_2d_beach_seepage_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "800"
+ },
+ "description": "the restart of nhflow_2d_beach_seepage_ckpt from its checkpoint at step 800 (I 45 800): the water table and seepage velocity (S 150), the pore head and its gradient (S 156), the previous velocities and accelerations of the phase lead (S 37 2); the final state bitwise that of the uninterrupted run (before: the three started again from rest, the concentration differed by 4 %).",
+ "tags": [
+  "2d",
+  "nhflow",
+  "sediment",
+  "suspended",
+  "waves",
+  "wetdry",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "sediment_f::ckpt_restore version 2, ckpt_rank_restore with the pore head (S 156)",
+  "the slices of S 37 2, S 150, S 156 in the registry (tag reg)"
+ ]
+}

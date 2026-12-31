@@ -20,35 +20,35 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"cfd_amr.h"
-#include"cell_index.h"
-#include"reef3d_mpmd.h"
-#include<map>
-#include<unordered_map>
-#include<tuple>
-#include"lexer.h"
-#include"fdm.h"
-#include"solid_closed.h"
-#include"solid_aperture.h"
-#include"ghostcell.h"
-#include"heaviside.h"
-#include"interface_width.h"
-#include"momentum_rk.h"
-#include"pjm_corr.h"
-#include"pic_gfm.h"
-#include"cfd_singlephase.h"
-#include<set>
-#include<array>
-#include"ioflow.h"
-#include"reefmg_core.h"
-#include"reefamr_krylov.h"
-#include<cmath>
-#include<iostream>
-#include<iomanip>
-#include<algorithm>
-#include<limits>
-#include"definitions.h"
-#include"forcing_share.h"
+#include "cell_index.h"
+#include "cfd_amr.h"
+#include "cfd_singlephase.h"
+#include "definitions.h"
+#include "fdm.h"
+#include "forcing_share.h"
+#include "ghostcell.h"
+#include "heaviside.h"
+#include "interface_width.h"
+#include "ioflow.h"
+#include "lexer.h"
+#include "momentum_rk.h"
+#include "pic_gfm.h"
+#include "pjm_corr.h"
+#include "reef3d_mpmd.h"
+#include "reefamr_krylov.h"
+#include "reefmg_core.h"
+#include "solid_aperture.h"
+#include "solid_closed.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <set>
+#include <tuple>
+#include <unordered_map>
 
 using PRS = amr_phase<cfd_amr::PR_NPART>;
 
@@ -56,11 +56,11 @@ using PRS = amr_phase<cfd_amr::PR_NPART>;
 // fine cell and the cell around the patch across the face
 static bool cf_closed(lexer *pp, fdm *a, const cfd_amr_cf &F)
 {
-    if(pp->D32<=0 && pp->D1!=2)
-    return false;
-    int e[3] = {0,0,0};
+    if(pp->D32 <= 0 && pp->D1 != 2)
+        return false;
+    int e[3] = {0, 0, 0};
     e[F.d] = F.dir;
-    return solid_face_closed(pp,a,F.fi[0],F.fi[1],F.fi[2],e[0],e[1],e[2]);
+    return solid_face_closed(pp, a, F.fi[0], F.fi[1], F.fi[2], e[0], e[1], e[2]);
 }
 
 // D 32: the face of a patch edge closed on the grid of the fine cell (cf_closed) or on the coarser
@@ -82,14 +82,14 @@ static bool cf_closed(lexer *pp, fdm *a, const cfd_amr_cf &F)
 // (pr_apertures).
 bool cfd_amr::cf_shut(const cfd_amr_cf &F)
 {
-    if(cf_closed(CP(F.pid)->pp,CP(F.pid)->a,F))
-    return true;
-    if(p0->D32<=0 || (p0->solidread<=0 && p0->topoforcing<=0))
-    return false;
+    if(cf_closed(CP(F.pid)->pp, CP(F.pid)->a, F))
+        return true;
+    if(p0->D32 <= 0 || (p0->solidread <= 0 && p0->topoforcing <= 0))
+        return false;
 
-    const bool A = solid_closed_inside(p0,gfd(F.gc),F.ci[0],F.ci[1],F.ci[2]);
-    const bool B = solid_closed_inside(p0,gfd(F.gp),F.pi[0],F.pi[1],F.pi[2]);
-    return (p0->D32==1) ? (A && B) : (A || B);
+    const bool A = solid_closed_inside(p0, gfd(F.gc), F.ci[0], F.ci[1], F.ci[2]);
+    const bool B = solid_closed_inside(p0, gfd(F.gp), F.pi[0], F.pi[1], F.pi[2]);
+    return (p0->D32 == 1) ? (A && B) : (A || B);
 }
 
 //  The composite pressure projection of REEF3D::CFD with mesh refinement.
@@ -121,62 +121,84 @@ bool cfd_amr::cf_shut(const cfd_amr_cf &F)
 //  reach three cells into them (their rows and right-hand side, the correction kept inside:
 //  pr_ras, the overlap).
 
-namespace
-{
+namespace {
 struct pr_fineop : public sc_operator
 {
-    void fine_apply(const sc_level&, const double*, double*) override
+    void fine_apply(const sc_level &, const double *, double *) override
     {
-        cout<<"CFD AMR: fine operator of the preconditioner called"<<endl;
-        MPI_Abort(MPI_COMM_WORLD,-3121);
+        cout << "CFD AMR: fine operator of the preconditioner called" << endl;
+        MPI_Abort(MPI_COMM_WORLD, -3121);
     }
 };
 pr_fineop pr_fineop_none;
 
 inline void pr_coef(reefmg_core *mg, sc_level &L, long lq, double p, double n, double s, double w, double e, double t, double b)
 {
-    if(mg->precision()==32)
+    if(mg->precision() == 32)
     {
-        L.pf[lq]=(float)p; L.nf[lq]=(float)n; L.sf[lq]=(float)s; L.wf[lq]=(float)w; L.ef[lq]=(float)e; L.tf[lq]=(float)t; L.bf[lq]=(float)b;
+        L.pf[lq] = (float)p;
+        L.nf[lq] = (float)n;
+        L.sf[lq] = (float)s;
+        L.wf[lq] = (float)w;
+        L.ef[lq] = (float)e;
+        L.tf[lq] = (float)t;
+        L.bf[lq] = (float)b;
     }
     else
     {
-        L.p[lq]=p; L.n[lq]=n; L.s[lq]=s; L.w[lq]=w; L.e[lq]=e; L.t[lq]=t; L.b[lq]=b;
+        L.p[lq] = p;
+        L.n[lq] = n;
+        L.s[lq] = s;
+        L.w[lq] = w;
+        L.e[lq] = e;
+        L.t[lq] = t;
+        L.b[lq] = b;
     }
 }
 
 void pr_clear(sc_level &L)
 {
-    std::fill(L.p.begin(),L.p.end(),0.0);
-    std::fill(L.n.begin(),L.n.end(),0.0); std::fill(L.s.begin(),L.s.end(),0.0);
-    std::fill(L.w.begin(),L.w.end(),0.0); std::fill(L.e.begin(),L.e.end(),0.0);
-    std::fill(L.t.begin(),L.t.end(),0.0); std::fill(L.b.begin(),L.b.end(),0.0);
-    std::fill(L.pf.begin(),L.pf.end(),0.0f);
-    std::fill(L.nf.begin(),L.nf.end(),0.0f); std::fill(L.sf.begin(),L.sf.end(),0.0f);
-    std::fill(L.wf.begin(),L.wf.end(),0.0f); std::fill(L.ef.begin(),L.ef.end(),0.0f);
-    std::fill(L.tf.begin(),L.tf.end(),0.0f); std::fill(L.bf.begin(),L.bf.end(),0.0f);
-    std::fill(L.u.begin(),L.u.end(),0.0); std::fill(L.f.begin(),L.f.end(),0.0);
-    std::fill(L.act.begin(),L.act.end(),0);
+    std::fill(L.p.begin(), L.p.end(), 0.0);
+    std::fill(L.n.begin(), L.n.end(), 0.0);
+    std::fill(L.s.begin(), L.s.end(), 0.0);
+    std::fill(L.w.begin(), L.w.end(), 0.0);
+    std::fill(L.e.begin(), L.e.end(), 0.0);
+    std::fill(L.t.begin(), L.t.end(), 0.0);
+    std::fill(L.b.begin(), L.b.end(), 0.0);
+    std::fill(L.pf.begin(), L.pf.end(), 0.0f);
+    std::fill(L.nf.begin(), L.nf.end(), 0.0f);
+    std::fill(L.sf.begin(), L.sf.end(), 0.0f);
+    std::fill(L.wf.begin(), L.wf.end(), 0.0f);
+    std::fill(L.ef.begin(), L.ef.end(), 0.0f);
+    std::fill(L.tf.begin(), L.tf.end(), 0.0f);
+    std::fill(L.bf.begin(), L.bf.end(), 0.0f);
+    std::fill(L.u.begin(), L.u.end(), 0.0);
+    std::fill(L.f.begin(), L.f.end(), 0.0);
+    std::fill(L.act.begin(), L.act.end(), 0);
 }
 
 // the coefficient of row n towards the neighbour at side dir (+1, -1) of direction d
-inline double& mcoef(matrix_diag &M, int n, int d, int dir)
+inline double &mcoef(matrix_diag &M, int n, int d, int dir)
 {
-    if(d==0) return dir>0 ? M.n[n] : M.s[n];
-    if(d==1) return dir>0 ? M.w[n] : M.e[n];
-    return dir>0 ? M.t[n] : M.b[n];
+    if(d == 0)
+        return dir > 0 ? M.n[n] : M.s[n];
+    if(d == 1)
+        return dir > 0 ? M.w[n] : M.e[n];
+    return dir > 0 ? M.t[n] : M.b[n];
 }
 
 // the coefficient of multigrid row q towards its neighbour in direction d (dir > 0: up)
 template<class T>
-inline T& mcoef_mg(std::vector<T> &n, std::vector<T> &s, std::vector<T> &w, std::vector<T> &e, std::vector<T> &t, std::vector<T> &b, long q, int d, int dir)
+inline T &mcoef_mg(std::vector<T> &n, std::vector<T> &s, std::vector<T> &w, std::vector<T> &e, std::vector<T> &t, std::vector<T> &b, long q, int d, int dir)
 {
-    if(d==0) return dir>0 ? n[q] : s[q];
-    if(d==1) return dir>0 ? w[q] : e[q];
-    return dir>0 ? t[q] : b[q];
+    if(d == 0)
+        return dir > 0 ? n[q] : s[q];
+    if(d == 1)
+        return dir > 0 ? w[q] : e[q];
+    return dir > 0 ? t[q] : b[q];
 }
 
-static bool mg_closed_scaled = false;     // D 32 2: a closed row keeps the size of its diagonal (poisson_pcorr)
+static bool mg_closed_scaled = false;  // D 32 2: a closed row keeps the size of its diagonal (poisson_pcorr)
 
 // D 32: a multigrid row that lost its last coupling (the fine faces of its patch-edge face all closed
 // in a solid, K = 0, and its other faces closed in poisson_pcorr): the row 1 x = 0, as a cell with
@@ -185,74 +207,74 @@ static bool mg_closed_scaled = false;     // D 32 2: a closed row keeps the size
 template<class T>
 inline void mg_row_closed(std::vector<T> &p, std::vector<T> &n, std::vector<T> &s, std::vector<T> &w, std::vector<T> &e, std::vector<T> &t, std::vector<T> &b, long q, double sc)
 {
-    if(n[q]==T(0) && s[q]==T(0) && w[q]==T(0) && e[q]==T(0) && t[q]==T(0) && b[q]==T(0))
-    p[q] = (mg_closed_scaled && sc>0.0) ? T(sc) : T(1);
+    if(n[q] == T(0) && s[q] == T(0) && w[q] == T(0) && e[q] == T(0) && t[q] == T(0) && b[q] == T(0))
+        p[q] = (mg_closed_scaled && sc > 0.0) ? T(sc) : T(1);
 }
 
 // (sc: the coupling the row lost, the size of its diagonal, as poisson_pcorr keeps it for a closed row)
 inline void mg_row_closed(reefmg_core *mg, sc_level &L, long q, double sc)
 {
-    if(mg->precision()==32)
-    mg_row_closed(L.pf,L.nf,L.sf,L.wf,L.ef,L.tf,L.bf,q,sc);
+    if(mg->precision() == 32)
+        mg_row_closed(L.pf, L.nf, L.sf, L.wf, L.ef, L.tf, L.bf, q, sc);
     else
-    mg_row_closed(L.p,L.n,L.s,L.w,L.e,L.t,L.b,q,sc);
+        mg_row_closed(L.p, L.n, L.s, L.w, L.e, L.t, L.b, q, sc);
 }
 
 // G 40: one row of ks_apply on its rank (the other cell on another rank): h 1 the coarse cell c (its
 // coupling towards -dir), h 2 the covered cell c (towards dir)
 void ks_half(reefmg_core *mg, const int *c, int d, int dir, int h, const int *n, double K)
 {
-    for(int e=0; e<3; ++e)
-    if(c[e]<0 || c[e]>=n[e])
-    return;
+    for(int e = 0; e < 3; ++e)
+        if(c[e] < 0 || c[e] >= n[e])
+            return;
     sc_level &L = mg->fine();
-    const long lq = L.idx(c[0],c[1],c[2]);
+    const long lq = L.idx(c[0], c[1], c[2]);
     if(!L.act[lq])
-    return;
-    const int s = (h==1) ? -dir : dir;
-    double sc = 0.0;
-    if(mg->precision()==32)
-    {
-        float &a = mcoef_mg(L.nf,L.sf,L.wf,L.ef,L.tf,L.bf,lq,d,s);
-        if(a==0.0f)
         return;
+    const int s = (h == 1) ? -dir : dir;
+    double sc = 0.0;
+    if(mg->precision() == 32)
+    {
+        float &a = mcoef_mg(L.nf, L.sf, L.wf, L.ef, L.tf, L.bf, lq, d, s);
+        if(a == 0.0f)
+            return;
         sc = fabs(double(a));
         L.pf[lq] += a + (float)K;
         a = -(float)K;
     }
     else
     {
-        double &a = mcoef_mg(L.n,L.s,L.w,L.e,L.t,L.b,lq,d,s);
-        if(a==0.0)
-        return;
+        double &a = mcoef_mg(L.n, L.s, L.w, L.e, L.t, L.b, lq, d, s);
+        if(a == 0.0)
+            return;
         sc = fabs(a);
         L.p[lq] += a + K;
         a = -K;
     }
-    if(K==0.0)
-    mg_row_closed(mg,L,lq,sc);
+    if(K == 0.0)
+        mg_row_closed(mg, L, lq, sc);
 }
 
 // the couplings of a coarse cell ci of multigrid mg next to a patch to the covered cell across the
 // face (side dir of direction d) from the fine faces: the sum K of their kc (n: the cells of the grid)
 void ks_apply(reefmg_core *mg, const int *ci, int d, int dir, const int *n, double K)
 {
-    int pi[3] = {ci[0],ci[1],ci[2]};
+    int pi[3] = {ci[0], ci[1], ci[2]};
     pi[d] -= dir;
-    if(pi[d]<0 || pi[d]>=n[d] || ci[d]<0 || ci[d]>=n[d])
-    return;
+    if(pi[d] < 0 || pi[d] >= n[d] || ci[d] < 0 || ci[d] >= n[d])
+        return;
 
     sc_level &L = mg->fine();
-    const long lc = L.idx(ci[0],ci[1],ci[2]), lp = L.idx(pi[0],pi[1],pi[2]);
+    const long lc = L.idx(ci[0], ci[1], ci[2]), lp = L.idx(pi[0], pi[1], pi[2]);
     if(!L.act[lc] || !L.act[lp])
-    return;
-    double scc = 0.0, scb = 0.0;
-    if(mg->precision()==32)
-    {
-        float &c = mcoef_mg(L.nf,L.sf,L.wf,L.ef,L.tf,L.bf,lc,d,-dir);
-        float &b = mcoef_mg(L.nf,L.sf,L.wf,L.ef,L.tf,L.bf,lp,d,dir);
-        if(c==0.0f || b==0.0f)
         return;
+    double scc = 0.0, scb = 0.0;
+    if(mg->precision() == 32)
+    {
+        float &c = mcoef_mg(L.nf, L.sf, L.wf, L.ef, L.tf, L.bf, lc, d, -dir);
+        float &b = mcoef_mg(L.nf, L.sf, L.wf, L.ef, L.tf, L.bf, lp, d, dir);
+        if(c == 0.0f || b == 0.0f)
+            return;
         scc = fabs(double(c));
         scb = fabs(double(b));
         L.pf[lc] += c + (float)K;
@@ -262,10 +284,10 @@ void ks_apply(reefmg_core *mg, const int *ci, int d, int dir, const int *n, doub
     }
     else
     {
-        double &c = mcoef_mg(L.n,L.s,L.w,L.e,L.t,L.b,lc,d,-dir);
-        double &b = mcoef_mg(L.n,L.s,L.w,L.e,L.t,L.b,lp,d,dir);
-        if(c==0.0 || b==0.0)
-        return;
+        double &c = mcoef_mg(L.n, L.s, L.w, L.e, L.t, L.b, lc, d, -dir);
+        double &b = mcoef_mg(L.n, L.s, L.w, L.e, L.t, L.b, lp, d, dir);
+        if(c == 0.0 || b == 0.0)
+            return;
         scc = fabs(c);
         scb = fabs(b);
         L.p[lc] += c + K;
@@ -273,36 +295,43 @@ void ks_apply(reefmg_core *mg, const int *ci, int d, int dir, const int *n, doub
         c = -K;
         b = -K;
     }
-    if(K==0.0)
+    if(K == 0.0)
     {
-    mg_row_closed(mg,L,lc,scc);
-    mg_row_closed(mg,L,lp,scb);
+        mg_row_closed(mg, L, lc, scc);
+        mg_row_closed(mg, L, lp, scb);
     }
 }
 
-enum { NR=REEFAMR_NR, NRH=REEFAMR_NRH, NPV=REEFAMR_NPV, NVV=REEFAMR_NVV, NS=REEFAMR_NS, NT=REEFAMR_NT,
-       NPH=REEFAMR_NPH, NSH=REEFAMR_NSH, NVEC=REEFAMR_NVEC };
-}
+enum { NR = REEFAMR_NR,
+       NRH = REEFAMR_NRH,
+       NPV = REEFAMR_NPV,
+       NVV = REEFAMR_NVV,
+       NS = REEFAMR_NS,
+       NT = REEFAMR_NT,
+       NPH = REEFAMR_NPH,
+       NSH = REEFAMR_NSH,
+       NVEC = REEFAMR_NVEC };
+}  // namespace
 
 // D 32: the centre of cell q of grid g (a patch, level 0 or a shadow) in a solid or the bed
 // (solid_closed_inside with the keys of level 0)
 bool cfd_amr::d32_inside(int g, const int *q)
 {
     fdm *a = gfd(g);
-    return (p0->solidread>0 && a->solid(q[0],q[1],q[2])<-1.0e-9) || (p0->topoforcing>0 && a->topo(q[0],q[1],q[2])<-1.0e-9);
+    return (p0->solidread > 0 && a->solid(q[0], q[1], q[2]) < -1.0e-9) || (p0->topoforcing > 0 && a->topo(q[0], q[1], q[2]) < -1.0e-9);
 }
 
-field& cfd_amr::pfield(int g, int k)
+field &cfd_amr::pfield(int g, int k)
 {
-    if(k<0)
-    return (g<0) ? press0->pcorr : CP(g)->ppress->pcorr;
+    if(k < 0)
+        return (g < 0) ? press0->pcorr : CP(g)->ppress->pcorr;
 
-    return (g<0) ? *kv0[k] : *CP(g)->kv[k];
+    return (g < 0) ? *kv0[k] : *CP(g)->kv[k];
 }
 
-double* cfd_amr::pvec(int g, int k)
+double *cfd_amr::pvec(int g, int k)
 {
-    return pfield(g,k).V;
+    return pfield(g, k).V;
 }
 
 // rows, leaf cells, the faces at the patch edges, vectors and multigrids
@@ -310,55 +339,55 @@ void cfd_amr::pr_setup()
 {
     auto number = [&](lexer *q, vector<int> &row)
     {
-        row.assign(q->imax*q->jmax*q->kmax,-1);
-        int n=0;
-        for(int i=0; i<q->knox; ++i)
-        for(int j=0; j<q->knoy; ++j)
-        for(int k=0; k<q->knoz; ++k)
-        if(q->flag4[cell_index(q,i,j,k)]>0)
-        row[cell_index(q,i,j,k)] = n++;
+        row.assign(q->imax * q->jmax * q->kmax, -1);
+        int n = 0;
+        for(int i = 0; i < q->knox; ++i)
+            for(int j = 0; j < q->knoy; ++j)
+                for(int k = 0; k < q->knoz; ++k)
+                    if(q->flag4[cell_index(q, i, j, k)] > 0)
+                        row[cell_index(q, i, j, k)] = n++;
     };
 
-    number(p0,row0);
-    for(int id=0; id<(int)P.size(); ++id)
-    number(CP(id)->pp,CP(id)->row);
+    number(p0, row0);
+    for(int id = 0; id < (int)P.size(); ++id)
+        number(CP(id)->pp, CP(id)->row);
 
-    lq.assign(P.size()+1,vector<int>());
-    lr.assign(P.size()+1,vector<int>());
-    cq.assign(P.size()+1,vector<int>());
-    aq.assign(P.size()+1,vector<int>());
-    ar.assign(P.size()+1,vector<int>());
+    lq.assign(P.size() + 1, vector<int>());
+    lr.assign(P.size() + 1, vector<int>());
+    cq.assign(P.size() + 1, vector<int>());
+    aq.assign(P.size() + 1, vector<int>());
+    ar.assign(P.size() + 1, vector<int>());
     prl = -1;
     prg.clear();
-    for(int g=-1; g<npat; ++g)
-    prg.push_back(g);
+    for(int g = -1; g < npat; ++g)
+        prg.push_back(g);
 
-    for(int g=-1; g<npat; ++g)
+    for(int g = -1; g < npat; ++g)
     {
         lexer *q = glex(g);
-        const vector<int> &row = (g<0) ? row0 : CP(g)->row;
+        const vector<int> &row = (g < 0) ? row0 : CP(g)->row;
         const int l = glevel(g);
         int og[3];
-        goff(g,og);
+        goff(g, og);
 
-        for(int i=0; i<q->knox; ++i)
-        for(int j=0; j<q->knoy; ++j)
-        for(int k=0; k<q->knoz; ++k)
-        {
-            const int qq = cell_index(q,i,j,k);
-            if(row[qq]<0)
-            continue;
-            const int I[3] = {i+og[0],j+og[1],k+og[2]};
-            aq[g+1].push_back(qq);
-            ar[g+1].push_back(row[qq]);
-            if(covered(l,I))
-            cq[g+1].push_back(qq);
-            else
-            {
-                lq[g+1].push_back(qq);
-                lr[g+1].push_back(row[qq]);
-            }
-        }
+        for(int i = 0; i < q->knox; ++i)
+            for(int j = 0; j < q->knoy; ++j)
+                for(int k = 0; k < q->knoz; ++k)
+                {
+                    const int qq = cell_index(q, i, j, k);
+                    if(row[qq] < 0)
+                        continue;
+                    const int I[3] = {i + og[0], j + og[1], k + og[2]};
+                    aq[g + 1].push_back(qq);
+                    ar[g + 1].push_back(row[qq]);
+                    if(covered(l, I))
+                        cq[g + 1].push_back(qq);
+                    else
+                    {
+                        lq[g + 1].push_back(qq);
+                        lr[g + 1].push_back(row[qq]);
+                    }
+                }
     }
 
     // the local grid of level lv whose interior holds the global cell I (-1: level 0; G 40: the
@@ -366,30 +395,30 @@ void cfd_amr::pr_setup()
     int sh = -1;
     auto grid_of = [&](int lv, const int *I, int *loc) -> int
     {
-        if(lv==0 && place)
+        if(lv == 0 && place)
         {
             const r3patch *c = P[sh];
-            for(int d=0; d<3; ++d)
+            for(int d = 0; d < 3; ++d)
             {
-                loc[d] = I[d]-c->lo[d];
-                if(loc[d]<0 || loc[d]>=c->n[d])
-                return -2;
+                loc[d] = I[d] - c->lo[d];
+                if(loc[d] < 0 || loc[d] >= c->n[d])
+                    return -2;
             }
             return sh;
         }
-        if(lv==0)
+        if(lv == 0)
         {
-            for(int d=0; d<3; ++d)
-            loc[d] = I[d]-org[d];
+            for(int d = 0; d < 3; ++d)
+                loc[d] = I[d] - org[d];
             return -1;
         }
         for(int g : lev[lv])
         {
             r3patch *c = P[g];
-            if(I[0]>=c->lo[0] && I[0]<=c->hi[0] && I[1]>=c->lo[1] && I[1]<=c->hi[1] && I[2]>=c->lo[2] && I[2]<=c->hi[2])
+            if(I[0] >= c->lo[0] && I[0] <= c->hi[0] && I[1] >= c->lo[1] && I[1] <= c->hi[1] && I[2] >= c->lo[2] && I[2] <= c->hi[2])
             {
-                for(int d=0; d<3; ++d)
-                loc[d] = I[d]-c->lo[d];
+                for(int d = 0; d < 3; ++d)
+                    loc[d] = I[d] - c->lo[d];
                 return g;
             }
         }
@@ -400,177 +429,187 @@ void cfd_amr::pr_setup()
     cf.clear();
     int bad = 0;
 
-    for(int id=0; id<npat; ++id)
+    for(int id = 0; id < npat; ++id)
     {
         cfd_amr_patch *c = CP(id);
         lexer *pp = c->pp;
         const int l = c->lev;
         sh = c->sh;
 
-        for(int i=0; i<pp->knox; ++i)
-        for(int j=0; j<pp->knoy; ++j)
-        for(int k=0; k<pp->knoz; ++k)
-        {
-            const int qf = cell_index(pp,i,j,k);
-            if(c->row[qf]<0)
-            continue;
-
-            const int fi[3] = {i,j,k};
-            for(int d=0; d<3; ++d)
-            {
-                if(rr[d]!=2)
-                continue;
-                for(int dir=-1; dir<=1; dir+=2)
+        for(int i = 0; i < pp->knox; ++i)
+            for(int j = 0; j < pp->knoy; ++j)
+                for(int k = 0; k < pp->knoz; ++k)
                 {
-                    int mi[3] = {i,j,k};
-                    mi[d] += dir;
-                    const int qm = cell_index(pp,mi[0],mi[1],mi[2]);
-                    if(c->mkind[qm]!=1 || pp->flag4[qm]<=0)
-                    continue;
+                    const int qf = cell_index(pp, i, j, k);
+                    if(c->row[qf] < 0)
+                        continue;
 
-                    cfd_amr_cf F;
-                    F.pid = id;
-                    F.d = d;
-                    F.dir = dir;
-                    F.qf = qf;
-                    F.nf = c->row[qf];
-                    F.qm = qm;
-
-                    int I[3], Pg[3], Cg[3];
-                    for(int e=0; e<3; ++e)
+                    const int fi[3] = {i, j, k};
+                    for(int d = 0; d < 3; ++d)
                     {
-                        I[e] = c->lo[e]+fi[e];
-                        Pg[e] = floor_div(I[e],rr[e]);
-                        F.o[e] = I[e]-Pg[e]*rr[e];
-                        Cg[e] = Pg[e];
-                        F.ff[e] = fi[e];
-                    }
-                    Cg[d] += dir;
-                    if(dir<0)
-                    F.ff[d] -= 1;
-
-                    int pl[3], cl[3];
-                    F.gp = grid_of(l-1,Pg,pl);
-                    F.gc = grid_of(l-1,Cg,cl);
-                    if(F.gp<-1 || F.gc<-1)
-                    {
-                        if(bad<4)
+                        if(rr[d] != 2)
+                            continue;
+                        for(int dir = -1; dir <= 1; dir += 2)
                         {
-                            const int gq = gpatch_at(l-1,Cg), gpp = gpatch_at(l-1,Pg);
-                            cout<<"CFD AMR: rank "<<myrank<<": the face "<<d<<" "<<dir<<" of cell ("<<I[0]<<","<<I[1]<<","<<I[2]<<") of the level-"<<l
-                                <<" patch "<<c->gid<<" (unit "<<GP[c->gid].unit<<"): its coarse cell ("<<Cg[0]<<","<<Cg[1]<<","<<Cg[2]<<") in patch "<<gq
-                                <<(gq>=0 ? " of unit " : "")<<(gq>=0 ? GP[gq].unit : -1)<<" on rank "<<(gq>=0 ? GP[gq].rank : -1)<<", its parent in "<<gpp<<endl;
+                            int mi[3] = {i, j, k};
+                            mi[d] += dir;
+                            const int qm = cell_index(pp, mi[0], mi[1], mi[2]);
+                            if(c->mkind[qm] != 1 || pp->flag4[qm] <= 0)
+                                continue;
+
+                            cfd_amr_cf F;
+                            F.pid = id;
+                            F.d = d;
+                            F.dir = dir;
+                            F.qf = qf;
+                            F.nf = c->row[qf];
+                            F.qm = qm;
+
+                            int I[3], Pg[3], Cg[3];
+                            for(int e = 0; e < 3; ++e)
+                            {
+                                I[e] = c->lo[e] + fi[e];
+                                Pg[e] = floor_div(I[e], rr[e]);
+                                F.o[e] = I[e] - Pg[e] * rr[e];
+                                Cg[e] = Pg[e];
+                                F.ff[e] = fi[e];
+                            }
+                            Cg[d] += dir;
+                            if(dir < 0)
+                                F.ff[d] -= 1;
+
+                            int pl[3], cl[3];
+                            F.gp = grid_of(l - 1, Pg, pl);
+                            F.gc = grid_of(l - 1, Cg, cl);
+                            if(F.gp < -1 || F.gc < -1)
+                            {
+                                if(bad < 4)
+                                {
+                                    const int gq = gpatch_at(l - 1, Cg), gpp = gpatch_at(l - 1, Pg);
+                                    cout << "CFD AMR: rank " << myrank << ": the face " << d << " " << dir << " of cell (" << I[0] << "," << I[1] << "," << I[2] << ") of the level-" << l
+                                         << " patch " << c->gid << " (unit " << GP[c->gid].unit << "): its coarse cell (" << Cg[0] << "," << Cg[1] << "," << Cg[2] << ") in patch " << gq
+                                         << (gq >= 0 ? " of unit " : "") << (gq >= 0 ? GP[gq].unit : -1) << " on rank " << (gq >= 0 ? GP[gq].rank : -1) << ", its parent in " << gpp << endl;
+                                }
+                                ++bad;
+                                continue;
+                            }
+                            lexer *qp = glex(F.gp);
+                            lexer *qc = glex(F.gc);
+                            F.qp = cell_index(qp, pl[0], pl[1], pl[2]);
+                            F.qc = cell_index(qc, cl[0], cl[1], cl[2]);
+                            const vector<int> &rowc = (F.gc < 0) ? row0 : CP(F.gc)->row;  // (a shadow: the cells with fluid)
+                            F.nc = rowc[F.qc];
+                            if(F.nc < 0)
+                            {
+                                ++bad;
+                                continue;
+                            }
+
+                            for(int e = 0; e < 3; ++e)
+                            {
+                                F.fi[e] = fi[e];
+                                F.ci[e] = cl[e];
+                                F.pi[e] = pl[e];
+                            }
+
+                            F.gface = (dir > 0) ? F.gp : F.gc;
+                            for(int e = 0; e < 3; ++e)
+                                F.cf[e] = (dir > 0) ? pl[e] : cl[e];
+
+                            cc[0] = pp->XP;
+                            cc[1] = pp->YP;
+                            cc[2] = pp->ZP;
+                            dn[0] = pp->DXN;
+                            dn[1] = pp->DYN;
+                            dn[2] = pp->DZN;
+                            const double xf = cc[d][fi[d] + marge];
+                            F.dxnf = dn[d][fi[d] + marge];
+                            cc[0] = qc->XP;
+                            cc[1] = qc->YP;
+                            cc[2] = qc->ZP;
+                            dn[0] = qc->DXN;
+                            dn[1] = qc->DYN;
+                            dn[2] = qc->DZN;
+                            const double xc = cc[d][cl[d] + marge];
+                            F.dxnc = dn[d][cl[d] + marge];
+                            F.dist = fabs(xc - xf);
+
+                            F.area = 1.0;
+                            for(int e = 0; e < 3; ++e)
+                                if(e != d)
+                                    F.area /= double(rr[e]);
+
+                            F.ustar = F.kf = F.kc = 0.0;
+                            F.ap = 1.0;
+                            F.gs = F.gf = 1.0;
+                            F.fw = F.cw = true;
+                            cf.push_back(F);
                         }
-                        ++bad;
-                        continue;
                     }
-                    lexer *qp = glex(F.gp);
-                    lexer *qc = glex(F.gc);
-                    F.qp = cell_index(qp,pl[0],pl[1],pl[2]);
-                    F.qc = cell_index(qc,cl[0],cl[1],cl[2]);
-                    const vector<int> &rowc = (F.gc<0) ? row0 : CP(F.gc)->row;     // (a shadow: the cells with fluid)
-                    F.nc = rowc[F.qc];
-                    if(F.nc<0)
-                    {
-                        ++bad;
-                        continue;
-                    }
-
-                    for(int e=0; e<3; ++e)
-                    {
-                        F.fi[e] = fi[e];
-                        F.ci[e] = cl[e];
-                        F.pi[e] = pl[e];
-                    }
-
-                    F.gface = (dir>0) ? F.gp : F.gc;
-                    for(int e=0; e<3; ++e)
-                    F.cf[e] = (dir>0) ? pl[e] : cl[e];
-
-                    cc[0]=pp->XP; cc[1]=pp->YP; cc[2]=pp->ZP;
-                    dn[0]=pp->DXN; dn[1]=pp->DYN; dn[2]=pp->DZN;
-                    const double xf = cc[d][fi[d]+marge];
-                    F.dxnf = dn[d][fi[d]+marge];
-                    cc[0]=qc->XP; cc[1]=qc->YP; cc[2]=qc->ZP;
-                    dn[0]=qc->DXN; dn[1]=qc->DYN; dn[2]=qc->DZN;
-                    const double xc = cc[d][cl[d]+marge];
-                    F.dxnc = dn[d][cl[d]+marge];
-                    F.dist = fabs(xc-xf);
-
-                    F.area = 1.0;
-                    for(int e=0; e<3; ++e)
-                    if(e!=d)
-                    F.area /= double(rr[e]);
-
-                    F.ustar = F.kf = F.kc = 0.0;
-                    F.ap = 1.0;
-                    F.gs = F.gf = 1.0;
-                    F.fw = F.cw = true;
-                    cf.push_back(F);
                 }
-            }
-        }
     }
 
     pr_stencils();
     pr_components();
 
     bad = pgc0->globalimax(bad);
-    if(bad>0)
+    if(bad > 0)
     {
-        if(myrank==0 && !place)
-        cout<<"CFD AMR: a patch edge lies on a partition edge of level 0 (the coarse cell across it is on another rank); "
-              "move the refinement box (G 15) or change the partition"<<endl;
-        if(myrank==0 && place)
-        cout<<"CFD AMR (G 40): the coarse cell across a patch edge is not on the rank of the patch (the units)"<<endl;
-        MPI_Abort(MPI_COMM_WORLD,-3120);
+        if(myrank == 0 && !place)
+            cout << "CFD AMR: a patch edge lies on a partition edge of level 0 (the coarse cell across it is on another rank); "
+                    "move the refinement box (G 15) or change the partition"
+                 << endl;
+        if(myrank == 0 && place)
+            cout << "CFD AMR (G 40): the coarse cell across a patch edge is not on the rank of the patch (the units)" << endl;
+        MPI_Abort(MPI_COMM_WORLD, -3120);
     }
 
     // vectors (a regrid keeps those of the kept patches)
     if(kv0.empty())
-    for(int k=0; k<NVEC+1; ++k)
-    kv0.push_back(new field4(p0));
-    for(int id=0; id<(int)P.size(); ++id)
-    if(CP(id)->kv.empty())
-    for(int k=0; k<NVEC+1; ++k)
-    CP(id)->kv.push_back(new field4(CP(id)->pp));
+        for(int k = 0; k < NVEC + 1; ++k)
+            kv0.push_back(new field4(p0));
+    for(int id = 0; id < (int)P.size(); ++id)
+        if(CP(id)->kv.empty())
+            for(int k = 0; k < NVEC + 1; ++k)
+                CP(id)->kv.push_back(new field4(CP(id)->pp));
 
     // multigrids
-    if(mg0==nullptr)
+    if(mg0 == nullptr)
     {
-    mg0 = new reefmg_core;
-    mg0->set_precision(p0->N14==32 ? 32 : 64);
-    mg0->set_fine_operator(&pr_fineop_none);
-    // N 15 1: the coarsest level of the level-0 multigrid gathered onto every rank and solved by a
-    // serial hierarchy, as the uniform solver (reefmg.cpp).  The level-0 problem of a closed domain
-    // is the Neumann problem with one pinned face (poisson_pcorr): its smooth modes are left to the
-    // coarsest level, which stops at 4-7 columns per rank and grows with the ranks (2D wave tank,
-    // level 0 1600 x 80 cells with a refined band at the free surface: 11.3 and 17.0 iterations per
-    // projection on 8 and 16 ranks, with N 15 1 9.3 and 10.7).  Not with periodic boundaries
-    // (reefmg_core::setup)
-    mg0->set_agglomeration(p0->N15==1 ? 1 : 0);
-    // N 16: the level-0 V-cycle on a device (the Apple GPU), as the uniform solver (reefmg.cpp);
-    // the patch and level multigrids stay on the CPU
-    mg0->set_device(reefmg_core::vcycle_device(p0->N16));   // N 16 2, 4: the V-cycle device
-    mg0->set_device_cycle(p0->N17,p0->N19);
-    mg0->set_device_precision(p0->N21);
-    if(!mg0->setup(pgc0->cart(),p0->knox,p0->knoy,p0->knoz,p0->gknox,p0->gknoy,p0->N13,p0->DXN+marge-1,p0->DYN+marge-1,
-                   p0->periodic1>0,p0->periodic2>0 && p0->j_dir==1))
-    {
-        if(p0->mpirank==0)
-        cout<<"CFD AMR: level-0 multigrid "<<mg0->err()<<endl;
-        MPI_Abort(MPI_COMM_WORLD,-3122);
-    }
-    if(p0->mpirank==0 && p0->N16>0)
-    cout<<"CFD AMR: level-0 multigrid: "<<mg0->device_status()<<endl;
-    if(p0->mpirank==0 && p0->N15==1 && p0->M10>1 && !mg0->on_device())
-    {
-        if(mg0->agglomerated())
-        cout<<"CFD AMR: level-0 multigrid: coarse-grid agglomeration, "<<mg0->agglomerated_cells()<<" cells gathered on every rank"<<endl;
-        else
-        cout<<"CFD AMR: level-0 multigrid: coarse-grid agglomeration (N 15) not used"
-            <<((p0->periodic1>0 || p0->periodic2>0) ? " with periodic boundaries" : ": the gathered problem is too large to hold on every rank")<<endl;
-    }
+        mg0 = new reefmg_core;
+        mg0->set_precision(p0->N14 == 32 ? 32 : 64);
+        mg0->set_fine_operator(&pr_fineop_none);
+        // N 15 1: the coarsest level of the level-0 multigrid gathered onto every rank and solved by a
+        // serial hierarchy, as the uniform solver (reefmg.cpp).  The level-0 problem of a closed domain
+        // is the Neumann problem with one pinned face (poisson_pcorr): its smooth modes are left to the
+        // coarsest level, which stops at 4-7 columns per rank and grows with the ranks (2D wave tank,
+        // level 0 1600 x 80 cells with a refined band at the free surface: 11.3 and 17.0 iterations per
+        // projection on 8 and 16 ranks, with N 15 1 9.3 and 10.7).  Not with periodic boundaries
+        // (reefmg_core::setup)
+        mg0->set_agglomeration(p0->N15 == 1 ? 1 : 0);
+        // N 16: the level-0 V-cycle on a device (the Apple GPU), as the uniform solver (reefmg.cpp);
+        // the patch and level multigrids stay on the CPU
+        mg0->set_device(reefmg_core::vcycle_device(reefmg_core::device_key(p0->N16, -1)));  // N 16 2, 4: the V-cycle device
+        mg0->set_device_cycle(p0->N17, p0->N19);
+        mg0->set_device_precision(p0->N21);
+        if(!mg0->setup(pgc0->cart(), p0->knox, p0->knoy, p0->knoz, p0->gknox, p0->gknoy, p0->N13, p0->DXN + marge - 1, p0->DYN + marge - 1,
+                       p0->periodic1 > 0, p0->periodic2 > 0 && p0->j_dir == 1))
+        {
+            if(p0->mpirank == 0)
+                cout << "CFD AMR: level-0 multigrid " << mg0->err() << endl;
+            MPI_Abort(MPI_COMM_WORLD, -3122);
+        }
+        if(p0->mpirank == 0 && reefmg_core::device_key(p0->N16, -1) > 0)
+            cout << "CFD AMR: level-0 multigrid: " << mg0->device_status() << endl;
+        if(p0->mpirank == 0 && p0->N15 == 1 && p0->M10 > 1 && !mg0->on_device())
+        {
+            if(mg0->agglomerated())
+                cout << "CFD AMR: level-0 multigrid: coarse-grid agglomeration, coarsest grid " << mg0->agglomerated_cells()
+                     << " cells, " << mg0->agglomeration_info() << endl;
+            else
+                cout << "CFD AMR: level-0 multigrid: coarse-grid agglomeration (N 15) not used"
+                     << ((p0->periodic1 > 0 || p0->periodic2 > 0) ? " with periodic boundaries" : ": it could not be set up") << endl;
+        }
     }
 
     // the joint multigrids of the levels (the patches of a rank next to each other), then the overlap
@@ -580,72 +619,72 @@ void cfd_amr::pr_setup()
     pr_overlap();
     {
         int any = 0;
-        for(int id=0; id<npat; ++id)
-        for(int d=0; d<3; ++d)
-        if(CP(id)->olo[d]>0 || CP(id)->ohi[d]>0)
-        any = 1;
+        for(int id = 0; id < npat; ++id)
+            for(int d = 0; d < 3; ++d)
+                if(CP(id)->olo[d] > 0 || CP(id)->ohi[d] > 0)
+                    any = 1;
         for(const cfd_amr_lmg &M : lmg)
-        if(!M.ovm.empty())
-        any = 1;
-        MPI_Allreduce(MPI_IN_PLACE,&any,1,MPI_INT,MPI_MAX,reef3d_comm());
-        pr_ovl = (any>0);
+            if(!M.ovm.empty())
+                any = 1;
+        MPI_Allreduce(MPI_IN_PLACE, &any, 1, MPI_INT, MPI_MAX, reef3d_comm());
+        pr_ovl = (any > 0);
     }
 
-    for(int id=0; id<npat; ++id)
+    for(int id = 0; id < npat; ++id)
     {
         cfd_amr_patch *c = CP(id);
         lexer *pp = c->pp;
         bool same = true;
-        for(int d=0; d<3; ++d)
-        if(c->mlo[d]!=c->olo[d] || c->mhi[d]!=c->ohi[d])
-        same = false;
-        if(c->mg!=nullptr && same)
-        continue;
+        for(int d = 0; d < 3; ++d)
+            if(c->mlo[d] != c->olo[d] || c->mhi[d] != c->ohi[d])
+                same = false;
+        if(c->mg != nullptr && same)
+            continue;
         delete c->mg;
-        for(int d=0; d<3; ++d)
+        for(int d = 0; d < 3; ++d)
         {
             c->mlo[d] = c->olo[d];
             c->mhi[d] = c->ohi[d];
         }
-        const int nx = pp->knox+c->olo[0]+c->ohi[0], ny = pp->knoy+c->olo[1]+c->ohi[1], nz = pp->knoz+c->olo[2]+c->ohi[2];
+        const int nx = pp->knox + c->olo[0] + c->ohi[0], ny = pp->knoy + c->olo[1] + c->ohi[1], nz = pp->knoz + c->olo[2] + c->ohi[2];
         // the cell widths of the box with one cell beyond it (the array of the patch: its margin,
         // the last width repeated beyond)
         auto widths = [&](const double *DN, int n, int lo, int nb) -> vector<double>
         {
-            vector<double> w(nb+2);
-            for(int b=0; b<nb+2; ++b)
+            vector<double> w(nb + 2);
+            for(int b = 0; b < nb + 2; ++b)
             {
-                const int i = MIN(MAX(b-1-lo,-marge),n+marge-1);
-                w[b] = DN[i+marge];
+                const int i = MIN(MAX(b - 1 - lo, -marge), n + marge - 1);
+                w[b] = DN[i + marge];
             }
             return w;
         };
-        const vector<double> wx = widths(pp->DXN,pp->knox,c->olo[0],nx), wy = widths(pp->DYN,pp->knoy,c->olo[1],ny);
+        const vector<double> wx = widths(pp->DXN, pp->knox, c->olo[0], nx), wy = widths(pp->DYN, pp->knoy, c->olo[1], ny);
         c->mg = new reefmg_core;
-        c->mg->set_precision(pp->N14==32 ? 32 : 64);
+        c->mg->set_precision(pp->N14 == 32 ? 32 : 64);
         c->mg->set_fine_operator(&pr_fineop_none);
         // (a patch over the whole length of a periodic direction: periodic there)
-        if(!c->mg->setup(MPI_COMM_SELF,nx,ny,nz,nx,ny,0,wx.data(),wy.data(),pr_wrap(id,0),pr_wrap(id,1)))
-        cout<<"CFD AMR: patch multigrid "<<c->mg->err()<<endl;
+        if(!c->mg->setup(MPI_COMM_SELF, nx, ny, nz, nx, ny, 0, wx.data(), wy.data(), pr_wrap(id, 0), pr_wrap(id, 1)))
+            cout << "CFD AMR: patch multigrid " << c->mg->err() << endl;
     }
     if(pr_ovl)
-    for(int id=0; id<npat; ++id)
-    if(CP(id)->kc7.empty())
-    for(int m=0; m<7; ++m)
-    CP(id)->kc7.push_back(new field4(CP(id)->pp));
+        for(int id = 0; id < npat; ++id)
+            if(CP(id)->kc7.empty())
+                for(int m = 0; m < 7; ++m)
+                    CP(id)->kc7.push_back(new field4(CP(id)->pp));
 
     l0a.clear();
     l0f.clear();
     {
         const sc_level &L = mg0->fine();
-        for(int i=0; i<p0->knox; ++i)
-        for(int j=0; j<p0->knoy; ++j)
-        for(int k=0; k<p0->knoz; ++k)
-        if(row0[cell_index(p0,i,j,k)]>=0)
-        {
-            l0a.push_back(L.idx(i,j,k));
-            l0f.push_back(cell_index(p0,i,j,k));
-        }
+        for(int i = 0; i < p0->knox; ++i)
+            for(int j = 0; j < p0->knoy; ++j)
+                for(int k = 0; k < p0->knoz; ++k)
+                    if(row0[cell_index(p0, i, j, k)] >= 0)
+                    {
+                        l0a.push_back(L.idx(i, j, k));
+                        l0f.push_back(cell_index(p0, i, j, k));
+                    }
     }
 }
 
@@ -660,60 +699,64 @@ void cfd_amr::pr_setup()
 void cfd_amr::pr_level_mg_setup()
 {
     for(cfd_amr_lmg &M : lmg)
-    delete M.mg;
+        delete M.mg;
     lmg.clear();
-    lmg_of.assign(P.size(),-1);
+    lmg_of.assign(P.size(), -1);
 
     // G 40: the patch multigrids with their overlap instead
     if(place)
-    return;
+        return;
 
-    for(int l=1; l<=maxlev; ++l)
+    for(int l = 1; l <= maxlev; ++l)
     {
         // the patches of the level on this rank next to each other (sharing a face): together
         vector<int> up(P.size());
         for(int id : lev[l])
-        up[id] = id;
-        std::function<int(int)> root = [&](int g) { while(up[g]!=g) { up[g] = up[up[g]]; g = up[g]; } return g; };
+            up[id] = id;
+        std::function<int(int)> root = [&](int g)
+        { while(up[g]!=g) { up[g] = up[up[g]]; g = up[g]; } return g; };
         // (and across a periodic edge: the shift of b against a, +-1 length of the level)
-        struct jn { int a, b, d, s; };
+        struct jn
+        {
+            int a, b, d, s;
+        };
         vector<jn> join;
         for(int a : lev[l])
-        for(int b : lev[l])
-        {
-            if(b<=a)
-            continue;
-            const r3patch *A = P[a], *B = P[b];
-            for(int d=0; d<3; ++d)
+            for(int b : lev[l])
             {
-                int sft = 0;
-                if(A->hi[d]+1==B->lo[d] || B->hi[d]+1==A->lo[d])
-                sft = 0;
-                else if(d<2 && per[d] && A->hi[d]==gn(l,d)-1 && B->lo[d]==0)
-                sft = 1;
-                else if(d<2 && per[d] && B->hi[d]==gn(l,d)-1 && A->lo[d]==0)
-                sft = -1;
-                else
-                continue;
-                bool ov = true;
-                for(int e=0; e<3; ++e)
-                if(e!=d && (A->lo[e]>B->hi[e] || B->lo[e]>A->hi[e]))
-                ov = false;
-                if(ov)
+                if(b <= a)
+                    continue;
+                const r3patch *A = P[a], *B = P[b];
+                for(int d = 0; d < 3; ++d)
                 {
-                    up[root(a)] = root(b);
-                    join.push_back({a,b,d,sft});
+                    int sft = 0;
+                    if(A->hi[d] + 1 == B->lo[d] || B->hi[d] + 1 == A->lo[d])
+                        sft = 0;
+                    else if(d < 2 && per[d] && A->hi[d] == gn(l, d) - 1 && B->lo[d] == 0)
+                        sft = 1;
+                    else if(d < 2 && per[d] && B->hi[d] == gn(l, d) - 1 && A->lo[d] == 0)
+                        sft = -1;
+                    else
+                        continue;
+                    bool ov = true;
+                    for(int e = 0; e < 3; ++e)
+                        if(e != d && (A->lo[e] > B->hi[e] || B->lo[e] > A->hi[e]))
+                            ov = false;
+                    if(ov)
+                    {
+                        up[root(a)] = root(b);
+                        join.push_back({a, b, d, sft});
+                    }
                 }
             }
-        }
-        std::map<int,vector<int>> groups;
+        std::map<int, vector<int>> groups;
         for(int id : lev[l])
-        groups[root(id)].push_back(id);
+            groups[root(id)].push_back(id);
 
         for(auto &G : groups)
         {
-            if(G.second.size()<2)
-            continue;
+            if(G.second.size() < 2)
+                continue;
 
             cfd_amr_lmg M;
             M.ids = G.second;
@@ -721,28 +764,28 @@ void cfd_amr::pr_level_mg_setup()
             // the positions: the patches joined across a periodic edge shifted by the length of
             // the level, so the box is contiguous; a group around the whole length (the shifts do not
             // agree) or with a patch over it: the box over the whole length, periodic
-            std::map<int,vector<int>> shift;
+            std::map<int, vector<int>> shift;
             for(int id : M.ids)
-            for(int d=0; d<2; ++d)
-            if(per[d] && P[id]->lo[d]==0 && P[id]->hi[d]==gn(l,d)-1)
-            M.wrap[d] = true;
-            for(int pass=0; pass<2; ++pass)
+                for(int d = 0; d < 2; ++d)
+                    if(per[d] && P[id]->lo[d] == 0 && P[id]->hi[d] == gn(l, d) - 1)
+                        M.wrap[d] = true;
+            for(int pass = 0; pass < 2; ++pass)
             {
                 shift.clear();
-                shift[M.ids[0]] = vector<int>(3,0);
+                shift[M.ids[0]] = vector<int>(3, 0);
                 bool grown = true, clash = false;
                 while(grown)
                 {
                     grown = false;
                     for(const jn &J : join)
                     {
-                        const bool ha = shift.count(J.a)>0, hb = shift.count(J.b)>0;
-                        if(ha==hb && !ha)
-                        continue;
-                        const int L = M.wrap[J.d] ? 0 : J.s*gn(l,J.d);
+                        const bool ha = shift.count(J.a) > 0, hb = shift.count(J.b) > 0;
+                        if(ha == hb && !ha)
+                            continue;
+                        const int L = M.wrap[J.d] ? 0 : J.s * gn(l, J.d);
                         if(ha && hb)
                         {
-                            if(shift[J.b][J.d]!=shift[J.a][J.d]+L)
+                            if(shift[J.b][J.d] != shift[J.a][J.d] + L)
                             {
                                 clash = true;
                                 M.wrap[J.d] = true;
@@ -763,48 +806,51 @@ void cfd_amr::pr_level_mg_setup()
                     }
                 }
                 if(!clash)
-                break;
+                    break;
             }
 
             int hi[3];
             size_t ncell = 0;
-            for(int d=0; d<3; ++d)
+            for(int d = 0; d < 3; ++d)
             {
                 M.lo[d] = std::numeric_limits<int>::max();
                 hi[d] = std::numeric_limits<int>::min();
             }
             for(int id : M.ids)
             {
-                ncell += (size_t)P[id]->n[0]*P[id]->n[1]*P[id]->n[2];
-                for(int d=0; d<3; ++d)
+                ncell += (size_t)P[id]->n[0] * P[id]->n[1] * P[id]->n[2];
+                for(int d = 0; d < 3; ++d)
                 {
-                    M.lo[d] = MIN(M.lo[d],P[id]->lo[d]+shift[id][d]);
-                    hi[d] = MAX(hi[d],P[id]->hi[d]+shift[id][d]);
+                    M.lo[d] = MIN(M.lo[d], P[id]->lo[d] + shift[id][d]);
+                    hi[d] = MAX(hi[d], P[id]->hi[d] + shift[id][d]);
                 }
             }
-            for(int d=0; d<3; ++d)
+            for(int d = 0; d < 3; ++d)
             {
                 if(M.wrap[d])
                 {
                     M.lo[d] = 0;
-                    hi[d] = gn(l,d)-1;
+                    hi[d] = gn(l, d) - 1;
                 }
-                M.n[d] = hi[d]-M.lo[d]+1;
+                M.n[d] = hi[d] - M.lo[d] + 1;
             }
             for(int id : M.ids)
             {
                 M.off[id] = vector<int>(3);
-                for(int d=0; d<3; ++d)
-                M.off[id][d] = P[id]->lo[d]+shift[id][d]-M.lo[d];
+                for(int d = 0; d < 3; ++d)
+                    M.off[id][d] = P[id]->lo[d] + shift[id][d] - M.lo[d];
             }
 
             // a box mostly outside the patches (a long thin component): the patch-local V-cycles
-            if((size_t)M.n[0]*M.n[1]*M.n[2] > 4*ncell)
-            continue;
+            if((size_t)M.n[0] * M.n[1] * M.n[2] > 4 * ncell)
+                continue;
 
             // the overlap (pr_ras): the overlap cells (the margin of a member next to a patch of
             // another rank, OV cells deep across a side); the box grows to hold them
-            struct ovc { int id, qq, b[3]; };
+            struct ovc
+            {
+                int id, qq, b[3];
+            };
             vector<ovc> ovl;
             if(pr_ras())
             {
@@ -813,87 +859,88 @@ void cfd_amr::pr_level_mg_setup()
                 {
                     cfd_amr_patch *c = CP(id);
                     lexer *pp = c->pp;
-                    const int nn[3] = {pp->knox,pp->knoy,pp->knoz};
-                    for(int i=-OV; i<nn[0]+OV; ++i)
-                    for(int j=-OV; j<nn[1]+OV; ++j)
-                    for(int k=-OV; k<nn[2]+OV; ++k)
-                    {
-                        const int q[3] = {i,j,k};
-                        int out = 0;
-                        for(int d=0; d<3; ++d)
-                        if(q[d]<0 || q[d]>=nn[d])
-                        ++out;
-                        if(out!=1)
-                        continue;
-                        bool skip = false;
-                        for(int d=0; d<3; ++d)
-                        if((q[d]<0 || q[d]>=nn[d]) && (rr[d]!=2 || pr_wrap(id,d) || M.wrap[d]))
-                        skip = true;
-                        const int qq = cell_index(pp,i,j,k);
-                        if(skip || c->mkind[qq]!=2 || pp->flag4[qq]<=0)
-                        continue;
-                        ovc v;
-                        v.id = id;
-                        v.qq = qq;
-                        for(int d=0; d<3; ++d)
-                        v.b[d] = M.o(id,d)+q[d];
-                        ovl.push_back(v);
-                    }
+                    const int nn[3] = {pp->knox, pp->knoy, pp->knoz};
+                    for(int i = -OV; i < nn[0] + OV; ++i)
+                        for(int j = -OV; j < nn[1] + OV; ++j)
+                            for(int k = -OV; k < nn[2] + OV; ++k)
+                            {
+                                const int q[3] = {i, j, k};
+                                int out = 0;
+                                for(int d = 0; d < 3; ++d)
+                                    if(q[d] < 0 || q[d] >= nn[d])
+                                        ++out;
+                                if(out != 1)
+                                    continue;
+                                bool skip = false;
+                                for(int d = 0; d < 3; ++d)
+                                    if((q[d] < 0 || q[d] >= nn[d]) && (rr[d] != 2 || pr_wrap(id, d) || M.wrap[d]))
+                                        skip = true;
+                                const int qq = cell_index(pp, i, j, k);
+                                if(skip || c->mkind[qq] != 2 || pp->flag4[qq] <= 0)
+                                    continue;
+                                ovc v;
+                                v.id = id;
+                                v.qq = qq;
+                                for(int d = 0; d < 3; ++d)
+                                    v.b[d] = M.o(id, d) + q[d];
+                                ovl.push_back(v);
+                            }
                 }
-                int glo[3] = {0,0,0}, ghi[3];
-                for(int d=0; d<3; ++d)
-                ghi[d] = M.n[d]-1;
+                int glo[3] = {0, 0, 0}, ghi[3];
+                for(int d = 0; d < 3; ++d)
+                    ghi[d] = M.n[d] - 1;
                 for(const ovc &v : ovl)
-                for(int d=0; d<3; ++d)
-                {
-                    glo[d] = MIN(glo[d],v.b[d]);
-                    ghi[d] = MAX(ghi[d],v.b[d]);
-                }
-                for(int d=0; d<3; ++d)
+                    for(int d = 0; d < 3; ++d)
+                    {
+                        glo[d] = MIN(glo[d], v.b[d]);
+                        ghi[d] = MAX(ghi[d], v.b[d]);
+                    }
+                for(int d = 0; d < 3; ++d)
                 {
                     M.lo[d] += glo[d];
-                    M.n[d] = ghi[d]-glo[d]+1;
+                    M.n[d] = ghi[d] - glo[d] + 1;
                     for(int id : M.ids)
-                    M.off[id][d] -= glo[d];
+                        M.off[id][d] -= glo[d];
                     for(ovc &v : ovl)
-                    v.b[d] -= glo[d];
+                        v.b[d] -= glo[d];
                 }
             }
 
             // the multigrid is 2D in x, y with full columns in z: the box layout of sc_level
-            M.own.assign((size_t)M.n[0]*M.n[1]*M.n[2],-1);
-            auto bix = [&](int i, int j, int k) { return ((size_t)i*M.n[1] + j)*M.n[2] + k; };
-            vector<double> wx(M.n[0]+2,-1.0), wy(M.n[1]+2,-1.0);
+            M.own.assign((size_t)M.n[0] * M.n[1] * M.n[2], -1);
+            auto bix = [&](int i, int j, int k)
+            { return ((size_t)i * M.n[1] + j) * M.n[2] + k; };
+            vector<double> wx(M.n[0] + 2, -1.0), wy(M.n[1] + 2, -1.0);
             for(int id : M.ids)
             {
                 r3patch *c = P[id];
                 lexer *pp = c->pp;
-                for(int i=0; i<c->n[0]; ++i)
-                for(int j=0; j<c->n[1]; ++j)
-                for(int k=0; k<c->n[2]; ++k)
-                M.own[bix(M.o(id,0)+i,M.o(id,1)+j,M.o(id,2)+k)] = id;
-                for(int i=-1; i<=c->n[0]; ++i)
+                for(int i = 0; i < c->n[0]; ++i)
+                    for(int j = 0; j < c->n[1]; ++j)
+                        for(int k = 0; k < c->n[2]; ++k)
+                            M.own[bix(M.o(id, 0) + i, M.o(id, 1) + j, M.o(id, 2) + k)] = id;
+                for(int i = -1; i <= c->n[0]; ++i)
                 {
-                    const int b = M.o(id,0)+i;
-                    if(b>=-1 && b<=M.n[0] && (wx[b+1]<0.0 || (i>=0 && i<c->n[0])))
-                    wx[b+1] = pp->DXN[i+marge];
+                    const int b = M.o(id, 0) + i;
+                    if(b >= -1 && b <= M.n[0] && (wx[b + 1] < 0.0 || (i >= 0 && i < c->n[0])))
+                        wx[b + 1] = pp->DXN[i + marge];
                 }
-                for(int j=-1; j<=c->n[1]; ++j)
+                for(int j = -1; j <= c->n[1]; ++j)
                 {
-                    const int b = M.o(id,1)+j;
-                    if(b>=-1 && b<=M.n[1] && (wy[b+1]<0.0 || (j>=0 && j<c->n[1])))
-                    wy[b+1] = pp->DYN[j+marge];
+                    const int b = M.o(id, 1) + j;
+                    if(b >= -1 && b <= M.n[1] && (wy[b + 1] < 0.0 || (j >= 0 && j < c->n[1])))
+                        wy[b + 1] = pp->DYN[j + marge];
                 }
             }
             if(!ovl.empty())
             {
-                M.ovm.assign(M.own.size(),-1);
-                M.ovq.assign(M.own.size(),-1);
+                M.ovm.assign(M.own.size(), -1);
+                M.ovq.assign(M.own.size(), -1);
                 for(const ovc &v : ovl)
                 {
-                    const size_t b = bix(v.b[0],v.b[1],v.b[2]);
-                    if(M.own[b]!=-1)
-                    continue;
+                    const size_t b = bix(v.b[0], v.b[1], v.b[2]);
+                    if(M.own[b] != -1)
+                        continue;
                     M.own[b] = -2;
                     M.ovm[b] = v.id;
                     M.ovq[b] = v.qq;
@@ -902,35 +949,35 @@ void cfd_amr::pr_level_mg_setup()
 
             // the columns of no patch: the width of level 0 refined
             double f = 1.0, fy = 1.0;
-            for(int m=0; m<l; ++m)
+            for(int m = 0; m < l; ++m)
             {
                 f /= rr[0];
                 fy /= rr[1];
             }
-            for(int b=-1; b<=M.n[0]; ++b)
-            if(wx[b+1]<0.0)
-            {
-                const int I = (int)std::floor(double(M.lo[0]+b)*f) - org[0];
-                wx[b+1] = p0->DXN[MIN(MAX(I,-1),p0->knox)+marge]*f;
-            }
-            for(int b=-1; b<=M.n[1]; ++b)
-            if(wy[b+1]<0.0)
-            {
-                const int J = (int)std::floor(double(M.lo[1]+b)*fy) - org[1];
-                wy[b+1] = p0->DYN[MIN(MAX(J,-1),p0->knoy)+marge]*fy;
-            }
+            for(int b = -1; b <= M.n[0]; ++b)
+                if(wx[b + 1] < 0.0)
+                {
+                    const int I = (int)std::floor(double(M.lo[0] + b) * f) - org[0];
+                    wx[b + 1] = p0->DXN[MIN(MAX(I, -1), p0->knox) + marge] * f;
+                }
+            for(int b = -1; b <= M.n[1]; ++b)
+                if(wy[b + 1] < 0.0)
+                {
+                    const int J = (int)std::floor(double(M.lo[1] + b) * fy) - org[1];
+                    wy[b + 1] = p0->DYN[MIN(MAX(J, -1), p0->knoy) + marge] * fy;
+                }
 
             M.mg = new reefmg_core;
-            M.mg->set_precision(p0->N14==32 ? 32 : 64);
+            M.mg->set_precision(p0->N14 == 32 ? 32 : 64);
             M.mg->set_fine_operator(&pr_fineop_none);
-            if(!M.mg->setup(MPI_COMM_SELF,M.n[0],M.n[1],M.n[2],M.n[0],M.n[1],0,wx.data(),wy.data(),M.wrap[0],M.wrap[1]))
+            if(!M.mg->setup(MPI_COMM_SELF, M.n[0], M.n[1], M.n[2], M.n[0], M.n[1], 0, wx.data(), wy.data(), M.wrap[0], M.wrap[1]))
             {
-                cout<<"CFD AMR: level multigrid "<<M.mg->err()<<" (level "<<l<<"), the patch-local ones"<<endl;
+                cout << "CFD AMR: level multigrid " << M.mg->err() << " (level " << l << "), the patch-local ones" << endl;
                 delete M.mg;
                 continue;
             }
             for(int id : M.ids)
-            lmg_of[id] = (int)lmg.size();
+                lmg_of[id] = (int)lmg.size();
             lmg.push_back(std::move(M));
         }
     }
@@ -945,58 +992,59 @@ void cfd_amr::pr_level_mg_fill(int m)
     cfd_amr_lmg &M = lmg[m];
     sc_level &L = M.mg->fine();
     pr_clear(L);
-    auto bix = [&](int i, int j, int k) { return ((size_t)i*M.n[1] + j)*M.n[2] + k; };
+    auto bix = [&](int i, int j, int k)
+    { return ((size_t)i * M.n[1] + j) * M.n[2] + k; };
 
-    for(int i=0; i<M.n[0]; ++i)
-    for(int j=0; j<M.n[1]; ++j)
-    for(int k=0; k<M.n[2]; ++k)
-    pr_coef(M.mg,L,L.idx(i,j,k),1.0,0.0,0.0,0.0,0.0,0.0,0.0);
+    for(int i = 0; i < M.n[0]; ++i)
+        for(int j = 0; j < M.n[1]; ++j)
+            for(int k = 0; k < M.n[2]; ++k)
+                pr_coef(M.mg, L, L.idx(i, j, k), 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
     for(int id : M.ids)
     {
         cfd_amr_patch *c = CP(id);
         lexer *pp = c->pp;
         const matrix_diag &A = c->a->M;
-        const int o[3] = {M.o(id,0), M.o(id,1), M.o(id,2)};
+        const int o[3] = {M.o(id, 0), M.o(id, 1), M.o(id, 2)};
         // the neighbour at side dir of direction d of patch cell (i,j,k): in the patch, or a cell
         // of another patch of the level with a row
         auto nb = [&](int i, int j, int k, int d, int dir) -> bool
         {
-            int q[3] = {i,j,k};
+            int q[3] = {i, j, k};
             q[d] += dir;
-            if(q[d]>=0 && q[d]<pp->knox*(d==0) + pp->knoy*(d==1) + pp->knoz*(d==2))
-            return true;
-            int b[3] = {q[0]+o[0],q[1]+o[1],q[2]+o[2]};
+            if(q[d] >= 0 && q[d] < pp->knox * (d == 0) + pp->knoy * (d == 1) + pp->knoz * (d == 2))
+                return true;
+            int b[3] = {q[0] + o[0], q[1] + o[1], q[2] + o[2]};
             if(M.wrap[d])
-            b[d] = (b[d]+M.n[d])%M.n[d];
-            if(b[d]<0 || b[d]>=M.n[d])
-            return false;
-            const int g = M.own[bix(b[0],b[1],b[2])];
-            if(g==-2)
-            return true;
-            if(g<0 || g==id)
-            return false;
+                b[d] = (b[d] + M.n[d]) % M.n[d];
+            if(b[d] < 0 || b[d] >= M.n[d])
+                return false;
+            const int g = M.own[bix(b[0], b[1], b[2])];
+            if(g == -2)
+                return true;
+            if(g < 0 || g == id)
+                return false;
             cfd_amr_patch *e = CP(g);
-            const int qi = b[0]-M.o(g,0), qj = b[1]-M.o(g,1), qk = b[2]-M.o(g,2);
-            return e->row[cell_index(e->pp,qi,qj,qk)]>=0;
+            const int qi = b[0] - M.o(g, 0), qj = b[1] - M.o(g, 1), qk = b[2] - M.o(g, 2);
+            return e->row[cell_index(e->pp, qi, qj, qk)] >= 0;
         };
 
-        for(int i=0; i<pp->knox; ++i)
-        for(int j=0; j<pp->knoy; ++j)
-        for(int k=0; k<pp->knoz; ++k)
-        {
-            const long q = L.idx(i+o[0],j+o[1],k+o[2]);
-            const int r = c->row[cell_index(pp,i,j,k)];
-            if(r<0)
-            continue;
-            pr_coef(M.mg,L,q,A.p[r]*(1.0+1.0e-6),
-                    nb(i,j,k,0,1) ? A.n[r] : 0.0, nb(i,j,k,0,-1) ? A.s[r] : 0.0,
-                    nb(i,j,k,1,1) ? A.w[r] : 0.0, nb(i,j,k,1,-1) ? A.e[r] : 0.0,
-                    nb(i,j,k,2,1) ? A.t[r] : 0.0, nb(i,j,k,2,-1) ? A.b[r] : 0.0);
-            L.act[q] = 1;
-        }
+        for(int i = 0; i < pp->knox; ++i)
+            for(int j = 0; j < pp->knoy; ++j)
+                for(int k = 0; k < pp->knoz; ++k)
+                {
+                    const long q = L.idx(i + o[0], j + o[1], k + o[2]);
+                    const int r = c->row[cell_index(pp, i, j, k)];
+                    if(r < 0)
+                        continue;
+                    pr_coef(M.mg, L, q, A.p[r] * (1.0 + 1.0e-6),
+                            nb(i, j, k, 0, 1) ? A.n[r] : 0.0, nb(i, j, k, 0, -1) ? A.s[r] : 0.0,
+                            nb(i, j, k, 1, 1) ? A.w[r] : 0.0, nb(i, j, k, 1, -1) ? A.e[r] : 0.0,
+                            nb(i, j, k, 2, 1) ? A.t[r] : 0.0, nb(i, j, k, 2, -1) ? A.b[r] : 0.0);
+                    L.act[q] = 1;
+                }
     }
-    pr_level_mg_ovrows(m,1.0+1.0e-6);
+    pr_level_mg_ovrows(m, 1.0 + 1.0e-6);
     M.mg->coarsen();
 }
 
@@ -1007,48 +1055,49 @@ void cfd_amr::pr_level_mg_ovrows(int m, double dshift)
 {
     cfd_amr_lmg &M = lmg[m];
     if(M.ovm.empty())
-    return;
+        return;
     sc_level &L = M.mg->fine();
-    auto bix = [&](int i, int j, int k) { return ((size_t)i*M.n[1] + j)*M.n[2] + k; };
+    auto bix = [&](int i, int j, int k)
+    { return ((size_t)i * M.n[1] + j) * M.n[2] + k; };
     auto has_row = [&](int i, int j, int k) -> bool
     {
-        int b[3] = {i,j,k};
-        for(int d=0; d<3; ++d)
+        int b[3] = {i, j, k};
+        for(int d = 0; d < 3; ++d)
         {
             if(M.wrap[d])
-            b[d] = (b[d]+M.n[d])%M.n[d];
-            if(b[d]<0 || b[d]>=M.n[d])
-            return false;
+                b[d] = (b[d] + M.n[d]) % M.n[d];
+            if(b[d] < 0 || b[d] >= M.n[d])
+                return false;
         }
-        const int g = M.own[bix(b[0],b[1],b[2])];
-        if(g==-2)
-        return true;
-        if(g<0)
-        return false;
+        const int g = M.own[bix(b[0], b[1], b[2])];
+        if(g == -2)
+            return true;
+        if(g < 0)
+            return false;
         cfd_amr_patch *e = CP(g);
-        return e->row[cell_index(e->pp,b[0]-M.o(g,0),b[1]-M.o(g,1),b[2]-M.o(g,2))]>=0;
+        return e->row[cell_index(e->pp, b[0] - M.o(g, 0), b[1] - M.o(g, 1), b[2] - M.o(g, 2))] >= 0;
     };
-    for(int i=0; i<M.n[0]; ++i)
-    for(int j=0; j<M.n[1]; ++j)
-    for(int k=0; k<M.n[2]; ++k)
-    {
-        const size_t b = bix(i,j,k);
-        if(M.own[b]!=-2)
-        continue;
-        cfd_amr_patch *c = CP(M.ovm[b]);
-        const int qq = M.ovq[b];
-        double cc[7];
-        for(int n=0; n<7; ++n)
-        cc[n] = c->kc7[n]->V[qq];
-        if(cc[0]==0.0)
-        continue;
-        const long q = L.idx(i,j,k);
-        pr_coef(M.mg,L,q,cc[0]*dshift,
-                has_row(i+1,j,k) ? cc[1] : 0.0, has_row(i-1,j,k) ? cc[2] : 0.0,
-                has_row(i,j+1,k) ? cc[3] : 0.0, has_row(i,j-1,k) ? cc[4] : 0.0,
-                has_row(i,j,k+1) ? cc[5] : 0.0, has_row(i,j,k-1) ? cc[6] : 0.0);
-        L.act[q] = 1;
-    }
+    for(int i = 0; i < M.n[0]; ++i)
+        for(int j = 0; j < M.n[1]; ++j)
+            for(int k = 0; k < M.n[2]; ++k)
+            {
+                const size_t b = bix(i, j, k);
+                if(M.own[b] != -2)
+                    continue;
+                cfd_amr_patch *c = CP(M.ovm[b]);
+                const int qq = M.ovq[b];
+                double cc[7];
+                for(int n = 0; n < 7; ++n)
+                    cc[n] = c->kc7[n]->V[qq];
+                if(cc[0] == 0.0)
+                    continue;
+                const long q = L.idx(i, j, k);
+                pr_coef(M.mg, L, q, cc[0] * dshift,
+                        has_row(i + 1, j, k) ? cc[1] : 0.0, has_row(i - 1, j, k) ? cc[2] : 0.0,
+                        has_row(i, j + 1, k) ? cc[3] : 0.0, has_row(i, j - 1, k) ? cc[4] : 0.0,
+                        has_row(i, j, k + 1) ? cc[5] : 0.0, has_row(i, j, k - 1) ? cc[6] : 0.0);
+                L.act[q] = 1;
+            }
 }
 
 // the level multigrid of the composite projection (pr_matrix): the rows of the patch multigrids
@@ -1060,13 +1109,14 @@ void cfd_amr::pr_level_mg_fill_comp(int m)
     reefmg_core *U = M.mg;
     sc_level &L = U->fine();
     pr_clear(L);
-    const bool f32 = U->precision()==32;
-    auto bix = [&](int i, int j, int k) { return ((size_t)i*M.n[1] + j)*M.n[2] + k; };
+    const bool f32 = U->precision() == 32;
+    auto bix = [&](int i, int j, int k)
+    { return ((size_t)i * M.n[1] + j) * M.n[2] + k; };
 
-    for(int i=0; i<M.n[0]; ++i)
-    for(int j=0; j<M.n[1]; ++j)
-    for(int k=0; k<M.n[2]; ++k)
-    pr_coef(U,L,L.idx(i,j,k),1.0,0.0,0.0,0.0,0.0,0.0,0.0);
+    for(int i = 0; i < M.n[0]; ++i)
+        for(int j = 0; j < M.n[1]; ++j)
+            for(int k = 0; k < M.n[2]; ++k)
+                pr_coef(U, L, L.idx(i, j, k), 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
     for(int id : M.ids)
     {
@@ -1074,57 +1124,75 @@ void cfd_amr::pr_level_mg_fill_comp(int m)
         lexer *pp = c->pp;
         const matrix_diag &A = c->a->M;
         const sc_level &S = c->mg->fine();
-        const int o[3] = {M.o(id,0), M.o(id,1), M.o(id,2)};
-        const int nn[3] = {pp->knox,pp->knoy,pp->knoz};
+        const int o[3] = {M.o(id, 0), M.o(id, 1), M.o(id, 2)};
+        const int nn[3] = {pp->knox, pp->knoy, pp->knoz};
         auto sib = [&](int i, int j, int k, int d, int dir) -> bool
         {
-            int q[3] = {i,j,k};
+            int q[3] = {i, j, k};
             q[d] += dir;
-            if(q[d]>=0 && q[d]<nn[d])
-            return false;
-            int b[3] = {q[0]+o[0],q[1]+o[1],q[2]+o[2]};
+            if(q[d] >= 0 && q[d] < nn[d])
+                return false;
+            int b[3] = {q[0] + o[0], q[1] + o[1], q[2] + o[2]};
             if(M.wrap[d])
-            b[d] = (b[d]+M.n[d])%M.n[d];
-            if(b[d]<0 || b[d]>=M.n[d])
-            return false;
-            const int g = M.own[bix(b[0],b[1],b[2])];
-            if(g==-2)
-            return true;
-            if(g<0 || g==id)
-            return false;
+                b[d] = (b[d] + M.n[d]) % M.n[d];
+            if(b[d] < 0 || b[d] >= M.n[d])
+                return false;
+            const int g = M.own[bix(b[0], b[1], b[2])];
+            if(g == -2)
+                return true;
+            if(g < 0 || g == id)
+                return false;
             cfd_amr_patch *e = CP(g);
-            return e->row[cell_index(e->pp,b[0]-M.o(g,0),b[1]-M.o(g,1),b[2]-M.o(g,2))]>=0;
+            return e->row[cell_index(e->pp, b[0] - M.o(g, 0), b[1] - M.o(g, 1), b[2] - M.o(g, 2))] >= 0;
         };
 
-        for(int i=0; i<nn[0]; ++i)
-        for(int j=0; j<nn[1]; ++j)
-        for(int k=0; k<nn[2]; ++k)
-        {
-            const long q = L.idx(i+o[0],j+o[1],k+o[2]), s = S.idx(i,j,k);
-            double cc[7];
-            if(f32)
-            {
-                cc[0]=S.pf[s]; cc[1]=S.nf[s]; cc[2]=S.sf[s]; cc[3]=S.wf[s]; cc[4]=S.ef[s]; cc[5]=S.tf[s]; cc[6]=S.bf[s];
-            }
-            else
-            {
-                cc[0]=S.p[s]; cc[1]=S.n[s]; cc[2]=S.s[s]; cc[3]=S.w[s]; cc[4]=S.e[s]; cc[5]=S.t[s]; cc[6]=S.b[s];
-            }
-            const int r = c->row[cell_index(pp,i,j,k)];
-            if(r>=0)
-            {
-                if(sib(i,j,k,0,1))  cc[1] = A.n[r];
-                if(sib(i,j,k,0,-1)) cc[2] = A.s[r];
-                if(sib(i,j,k,1,1))  cc[3] = A.w[r];
-                if(sib(i,j,k,1,-1)) cc[4] = A.e[r];
-                if(sib(i,j,k,2,1))  cc[5] = A.t[r];
-                if(sib(i,j,k,2,-1)) cc[6] = A.b[r];
-            }
-            pr_coef(U,L,q,cc[0],cc[1],cc[2],cc[3],cc[4],cc[5],cc[6]);
-            L.act[q] = S.act[s];
-        }
+        for(int i = 0; i < nn[0]; ++i)
+            for(int j = 0; j < nn[1]; ++j)
+                for(int k = 0; k < nn[2]; ++k)
+                {
+                    const long q = L.idx(i + o[0], j + o[1], k + o[2]), s = S.idx(i, j, k);
+                    double cc[7];
+                    if(f32)
+                    {
+                        cc[0] = S.pf[s];
+                        cc[1] = S.nf[s];
+                        cc[2] = S.sf[s];
+                        cc[3] = S.wf[s];
+                        cc[4] = S.ef[s];
+                        cc[5] = S.tf[s];
+                        cc[6] = S.bf[s];
+                    }
+                    else
+                    {
+                        cc[0] = S.p[s];
+                        cc[1] = S.n[s];
+                        cc[2] = S.s[s];
+                        cc[3] = S.w[s];
+                        cc[4] = S.e[s];
+                        cc[5] = S.t[s];
+                        cc[6] = S.b[s];
+                    }
+                    const int r = c->row[cell_index(pp, i, j, k)];
+                    if(r >= 0)
+                    {
+                        if(sib(i, j, k, 0, 1))
+                            cc[1] = A.n[r];
+                        if(sib(i, j, k, 0, -1))
+                            cc[2] = A.s[r];
+                        if(sib(i, j, k, 1, 1))
+                            cc[3] = A.w[r];
+                        if(sib(i, j, k, 1, -1))
+                            cc[4] = A.e[r];
+                        if(sib(i, j, k, 2, 1))
+                            cc[5] = A.t[r];
+                        if(sib(i, j, k, 2, -1))
+                            cc[6] = A.b[r];
+                    }
+                    pr_coef(U, L, q, cc[0], cc[1], cc[2], cc[3], cc[4], cc[5], cc[6]);
+                    L.act[q] = S.act[s];
+                }
     }
-    pr_level_mg_ovrows(m,1.0);
+    pr_level_mg_ovrows(m, 1.0);
     U->coarsen();
 }
 
@@ -1135,71 +1203,72 @@ void cfd_amr::pr_level_vcycle(int m, int kr, int kz, int kc)
     const double t0 = MPI_Wtime();
     cfd_amr_lmg &M = lmg[m];
     sc_level &L = M.mg->fine();
-    std::fill(L.u.begin(),L.u.end(),0.0);
-    std::fill(L.f.begin(),L.f.end(),0.0);
+    std::fill(L.u.begin(), L.u.end(), 0.0);
+    std::fill(L.f.begin(), L.f.end(), 0.0);
     for(int g : M.ids)
     {
         cfd_amr_patch *c = CP(g);
         lexer *pp = c->pp;
-        const double *t = pvec(g,kr);
-        const int o[3] = {M.o(g,0), M.o(g,1), M.o(g,2)};
-        for(int i=0; i<pp->knox; ++i)
-        for(int j=0; j<pp->knoy; ++j)
-        for(int k=0; k<pp->knoz; ++k)
-        {
-            const int qq = cell_index(pp,i,j,k);
-            if(c->row[qq]>=0)
-            L.f[L.idx(i+o[0],j+o[1],k+o[2])] = t[qq];
-        }
+        const double *t = pvec(g, kr);
+        const int o[3] = {M.o(g, 0), M.o(g, 1), M.o(g, 2)};
+        for(int i = 0; i < pp->knox; ++i)
+            for(int j = 0; j < pp->knoy; ++j)
+                for(int k = 0; k < pp->knoz; ++k)
+                {
+                    const int qq = cell_index(pp, i, j, k);
+                    if(c->row[qq] >= 0)
+                        L.f[L.idx(i + o[0], j + o[1], k + o[2])] = t[qq];
+                }
     }
     // (periodic: the right-hand side in the overlap, filled into the margins of the members)
     if(!M.ovm.empty())
-    for(size_t b=0; b<M.own.size(); ++b)
-    if(M.own[b]==-2)
-    {
-        const int i = (int)(b/((size_t)M.n[1]*M.n[2])), j = (int)((b/M.n[2])%M.n[1]), k = (int)(b%M.n[2]);
-        L.f[L.idx(i,j,k)] = pvec(M.ovm[b],kr)[M.ovq[b]];
-    }
-    M.mg->vcycle(0,2,2);
+        for(size_t b = 0; b < M.own.size(); ++b)
+            if(M.own[b] == -2)
+            {
+                const int i = (int)(b / ((size_t)M.n[1] * M.n[2])), j = (int)((b / M.n[2]) % M.n[1]), k = (int)(b % M.n[2]);
+                L.f[L.idx(i, j, k)] = pvec(M.ovm[b], kr)[M.ovq[b]];
+            }
+    M.mg->vcycle(0, 2, 2);
     for(int g : M.ids)
     {
         cfd_amr_patch *c = CP(g);
         lexer *pp = c->pp;
-        double *z = pvec(g,kz);
-        double *cc = (kc>=0) ? pvec(g,kc) : nullptr;
-        const int o[3] = {M.o(g,0), M.o(g,1), M.o(g,2)};
-        for(int i=0; i<pp->knox; ++i)
-        for(int j=0; j<pp->knoy; ++j)
-        for(int k=0; k<pp->knoz; ++k)
-        {
-            const int qq = cell_index(pp,i,j,k);
-            if(c->row[qq]<0)
-            continue;
-            const double u = L.u[L.idx(i+o[0],j+o[1],k+o[2])];
-            z[qq] += u;
-            if(cc)
-            cc[qq] += u;
-        }
+        double *z = pvec(g, kz);
+        double *cc = (kc >= 0) ? pvec(g, kc) : nullptr;
+        const int o[3] = {M.o(g, 0), M.o(g, 1), M.o(g, 2)};
+        for(int i = 0; i < pp->knox; ++i)
+            for(int j = 0; j < pp->knoy; ++j)
+                for(int k = 0; k < pp->knoz; ++k)
+                {
+                    const int qq = cell_index(pp, i, j, k);
+                    if(c->row[qq] < 0)
+                        continue;
+                    const double u = L.u[L.idx(i + o[0], j + o[1], k + o[2])];
+                    z[qq] += u;
+                    if(cc)
+                        cc[qq] += u;
+                }
     }
-    tp[0] += MPI_Wtime()-t0;
+    tp[0] += MPI_Wtime() - t0;
 }
 
 void cfd_amr::pr_level_solve(int l, int kr, int kz, int kc)
 {
-    PRS ps_(prc,PR_LCYCLE);
+    PRS ps_(prc, PR_LCYCLE);
     // the overlap (pr_ras): the right-hand side in the overlap of the patch multigrids (the patches next
     // to them)
     if(pr_ovl)
     {
-        PRS po_(prc,PR_OVFILL);
-        fill_cells(l,1,[this,kr](int,int g) -> double* { return pvec(g,kr); },true);
+        PRS po_(prc, PR_OVFILL);
+        fill_cells(l, 1, [this, kr](int, int g) -> double *
+                   { return pvec(g, kr); }, true);
     }
-    for(int m=0; m<(int)lmg.size(); ++m)
-    if(P[lmg[m].ids[0]]->lev==l)
-    pr_level_vcycle(m,kr,kz,kc);
+    for(int m = 0; m < (int)lmg.size(); ++m)
+        if(P[lmg[m].ids[0]]->lev == l)
+            pr_level_vcycle(m, kr, kz, kc);
     for(int id : lev[l])
-    if(lmg_of[id]<0)
-    pr_patch_solve(id,kr,kz,kc);
+        if(lmg_of[id] < 0)
+            pr_patch_solve(id, kr, kz, kc);
 }
 
 // the coarse value at the position of the fine cell of a face at a patch edge: from the coarse cell
@@ -1208,48 +1277,48 @@ void cfd_amr::pr_stencils()
 {
     // D 1 2: the open fractions of the faces (the cells of the solids below)
     pr_apertures();
-    const bool walls = p0->D1==2 && (p0->solidread>0 || p0->topoforcing>0);
+    const bool walls = p0->D1 == 2 && (p0->solidread > 0 || p0->topoforcing > 0);
 
     for(cfd_amr_cf &F : cf)
     {
-        const int lc = CP(F.pid)->lev-1;
+        const int lc = CP(F.pid)->lev - 1;
         lexer *qc = glex(F.gc);
         int og[3];
-        goff(F.gc,og);
+        goff(F.gc, og);
 
         // (past a periodic edge: the cell at the other end; on level 0 of one rank its own index)
         auto leaf = [&](int *cl) -> bool
         {
-            const int G[3] = {cl[0]+og[0],cl[1]+og[1],cl[2]+og[2]};
+            const int G[3] = {cl[0] + og[0], cl[1] + og[1], cl[2] + og[2]};
             int Gw[3];
-            if(!wrap(lc,G,Gw))
-            return false;
-            if(lc>0 && !refined(lc,Gw))
-            return false;
-            if(covered(lc,Gw))
-            return false;
-            if(Gw[0]!=G[0] || Gw[1]!=G[1] || Gw[2]!=G[2])
+            if(!wrap(lc, G, Gw))
+                return false;
+            if(lc > 0 && !refined(lc, Gw))
+                return false;
+            if(covered(lc, Gw))
+                return false;
+            if(Gw[0] != G[0] || Gw[1] != G[1] || Gw[2] != G[2])
             {
                 int Lw[3];
-                if(lc>0 || F.gc!=-1)
-                return false;
-                if(wrap_local0(G,Lw))
-                for(int d=0; d<3; ++d)
-                cl[d] = Lw[d];
+                if(lc > 0 || F.gc != -1)
+                    return false;
+                if(wrap_local0(G, Lw))
+                    for(int d = 0; d < 3; ++d)
+                        cl[d] = Lw[d];
             }
-            if(cl[0]<-1 || cl[0]>qc->knox || cl[1]<-1 || cl[1]>qc->knoy || cl[2]<-1 || cl[2]>qc->knoz)
-            return false;
-            return qc->flag4[cell_index(qc,cl[0],cl[1],cl[2])]>0;
+            if(cl[0] < -1 || cl[0] > qc->knox || cl[1] < -1 || cl[1] > qc->knoy || cl[2] < -1 || cl[2] > qc->knoz)
+                return false;
+            return qc->flag4[cell_index(qc, cl[0], cl[1], cl[2])] > 0;
         };
 
-        for(int t=0; t<3; ++t)
+        for(int t = 0; t < 3; ++t)
         {
             F.tq[t][0] = F.tq[t][1] = -1;
             F.tdel[t] = 0.0;
-            if(t==F.d || rr[t]!=2)
-            continue;
-            F.tdel[t] = (F.o[t]==0) ? -0.25 : 0.25;
-            int cm[3] = {F.ci[0],F.ci[1],F.ci[2]}, cp[3] = {F.ci[0],F.ci[1],F.ci[2]};
+            if(t == F.d || rr[t] != 2)
+                continue;
+            F.tdel[t] = (F.o[t] == 0) ? -0.25 : 0.25;
+            int cm[3] = {F.ci[0], F.ci[1], F.ci[2]}, cp[3] = {F.ci[0], F.ci[1], F.ci[2]};
             cm[t] -= 1;
             cp[t] += 1;
             // D 1 2: not a cell of a solid (all faces closed: its pressure is not one of the flow,
@@ -1259,27 +1328,26 @@ void cfd_amr::pr_stencils()
             auto fluid = [&](int *cl, int dir) -> bool
             {
                 if(!walls)
-                return true;
-                int e[3] = {0,0,0};
+                    return true;
+                int e[3] = {0, 0, 0};
                 e[t] = dir;
                 fdm *fc = gfd(F.gc);
-                return !solid_cell_closed(qc,fc,cl[0],cl[1],cl[2]) && !solid_face_closed(qc,fc,F.ci[0],F.ci[1],F.ci[2],e[0],e[1],e[2]);
+                return !solid_cell_closed(qc, fc, cl[0], cl[1], cl[2]) && !solid_face_closed(qc, fc, F.ci[0], F.ci[1], F.ci[2], e[0], e[1], e[2]);
             };
-            if(leaf(cm) && fluid(cm,-1))
-            F.tq[t][0] = cell_index(qc,cm[0],cm[1],cm[2]);
-            if(leaf(cp) && fluid(cp,1))
-            F.tq[t][1] = cell_index(qc,cp[0],cp[1],cp[2]);
+            if(leaf(cm) && fluid(cm, -1))
+                F.tq[t][0] = cell_index(qc, cm[0], cm[1], cm[2]);
+            if(leaf(cp) && fluid(cp, 1))
+                F.tq[t][1] = cell_index(qc, cp[0], cp[1], cp[2]);
         }
     }
 }
 
-namespace
-{
+namespace {
 // the porosity factor CPOR n of the pressure gradient (and of every momentum source) at a face of
 // porosity n (B 200 1; looping.h, pjm_corr): 1 in open flow
 inline double porfac(const lexer *p, double n)
 {
-    return (n<1.0 ? 1.0/(1.0 + p->B260*(p->B266==1 ? (1.0-n)/n : 1.0)) : 1.0)*n;
+    return (n < 1.0 ? 1.0 / (1.0 + p->B260 * (p->B266 == 1 ? (1.0 - n) / n : 1.0)) : 1.0) * n;
 }
 
 // R(phi) = int_0^phi rho ds with the density of the smoothed level set (half width e)
@@ -1287,22 +1355,24 @@ inline double rint(double phi, double e, double row, double roa)
 {
     auto I = [&](double x) -> double
     {
-        if(x>=e) return x;
-        if(x<=-e) return 0.0;
-        return 0.5*((x+e) + (x*x-e*e)/(2.0*e) - (e/(PI*PI))*(cos(PI*x/e)+1.0));
+        if(x >= e)
+            return x;
+        if(x <= -e)
+            return 0.0;
+        return 0.5 * ((x + e) + (x * x - e * e) / (2.0 * e) - (e / (PI * PI)) * (cos(PI * x / e) + 1.0));
     };
-    return roa*phi + (row-roa)*(I(phi)-I(0.0));
+    return roa * phi + (row - roa) * (I(phi) - I(0.0));
 }
 
 // int rho ds between two points at the distance ds with the level set phi1, phi2 (linear between)
 inline double rmass(double phi1, double phi2, double ds, double e, double row, double roa)
 {
-    if(fabs(phi2-phi1)>1.0e-6*fabs(ds))
-    return ds*(rint(phi2,e,row,roa)-rint(phi1,e,row,roa))/(phi2-phi1);
-    const double H = heaviside(0.5*(phi1+phi2),e);
-    return ds*(row*H + roa*(1.0-H));
+    if(fabs(phi2 - phi1) > 1.0e-6 * fabs(ds))
+        return ds * (rint(phi2, e, row, roa) - rint(phi1, e, row, roa)) / (phi2 - phi1);
+    const double H = heaviside(0.5 * (phi1 + phi2), e);
+    return ds * (row * H + roa * (1.0 - H));
 }
-}
+}  // namespace
 
 // the weights of the coarse value at the position of the fine cell, for the stage: linear in the
 // transverse directions in the density-weighted distance (the acceleration (dp/ds)/rho is taken
@@ -1323,9 +1393,9 @@ void cfd_amr::pr_weights()
     for(cfd_amr_cf &F : cf)
     {
         cfd_amr_patch *c = CP(F.pid);
-        int o[3] = {0,0,0};
+        int o[3] = {0, 0, 0};
         o[F.d] = F.dir;
-        double w = interface_width_face(c->pp,c->a->phi,F.fi[0],F.fi[1],F.fi[2],o[0],o[1],o[2]);
+        double w = interface_width_face(c->pp, c->a->phi, F.fi[0], F.fi[1], F.fi[2], o[0], o[1], o[2]);
 
         // G 9: the face lies between a fine and a coarse cell, and the pressure across it is that
         // of the coarse cell, which belongs to the density in the interface width of the coarse
@@ -1333,17 +1403,34 @@ void cfd_amr::pr_weights()
         // cell is still inside its band: a pressure difference of a mixture on a face of air,
         // 10 m/s in a step at the edge of a patch (2D weir, validation CFD AMR speed/17).
         // 1: the mean of the fine and the coarse width, 2: the coarse width
-        if(p0->G9>0)
+        if(p0->G9 > 0)
         {
-            const double wc = interface_width(glex(F.gc),gfd(F.gc)->phi,F.ci[0],F.ci[1],F.ci[2]);
-            w = p0->G9==1 ? 0.5*(w+wc) : wc;
+            const double wc = interface_width(glex(F.gc), gfd(F.gc)->phi, F.ci[0], F.ci[1], F.ci[2]);
+            // Not next to a solid or the bed (the coarse cell within two of its cells of the
+            // surface): there the faces of the patch edge lie in gaps and corners, and a face in
+            // the air that carries the density of a mixture holds the air back that has to come
+            // in for the water to leave.  A level-2 box ending 15 mm behind a cap beam under a
+            // closed deck (D 32 1), water hanging in the bay behind it: the water stayed in the
+            // corner of the beam and the deck, the air came in under the beam at 25 m/s with
+            // -10 kPa (11 m/s and -0.8 kPa with G 9 0), the water under the beam rose into the
+            // jet, and with the compressible air (W 32 2) 500 m/s after 0.5 s
+            // (Regression: cfd_2d_deck_hanging_water_amr)
+            fdm *ac = gfd(F.gc);
+            lexer *qc = glex(F.gc);
+            double hc = MAX(qc->DXN[F.ci[0] + marge], qc->DZN[F.ci[2] + marge]);
+            if(qc->j_dir == 1)
+                hc = MAX(hc, qc->DYN[F.ci[1] + marge]);
+            const bool wall = (p0->solidread > 0 && ac->solid(F.ci[0], F.ci[1], F.ci[2]) < 2.0 * hc) || (p0->topoforcing > 0 && ac->topo(F.ci[0], F.ci[1], F.ci[2]) < 2.0 * hc);
+            if(!wall)
+                w = p0->G9 == 1 ? 0.5 * (w + wc) : wc;
         }
-        const double H = heaviside(0.5*(c->a->phi.V[F.qf] + c->a->phi.V[F.qm]),w);
-        F.rof = rmix(c->pp,H,0.5*(sval(F.pid,F.qf) + sval(F.pid,F.qm)));
+        const double H = heaviside(0.5 * (c->a->phi.V[F.qf] + c->a->phi.V[F.qm]), w);
+        F.rof = rmix(c->pp, H, 0.5 * (sval(F.pid, F.qf) + sval(F.pid, F.qm)));
+        F.rog = F.rof;  // the density of the face without the porosity factor (G 17)
 
         // porous structures: the face density divided by the porosity factor of the face (all
         // the fluxes of the face, kf, kc and the corrections, carry it as pjm_corr / poisson_pcorr)
-        F.rof /= porfac(c->pp,0.5*(c->a->porosity.V[F.qm] + c->a->porosity.V[F.qf]));
+        F.rof /= porfac(c->pp, 0.5 * (c->a->porosity.V[F.qm] + c->a->porosity.V[F.qf]));
     }
 
     for(cfd_amr_cf &F : cf)
@@ -1351,7 +1438,7 @@ void cfd_amr::pr_weights()
         lexer *qc = glex(F.gc);
         fdm *ac = gfd(F.gc);
         const double e = interface_band(qc), row = qc->W1, roa = qc->W3;
-        const double *dn[3] = {qc->DXN,qc->DYN,qc->DZN};
+        const double *dn[3] = {qc->DXN, qc->DYN, qc->DZN};
         const double phC = ac->phi.V[F.qc];
         const double phf = CP(F.pid)->a->phi.V[F.qf];
 
@@ -1359,23 +1446,25 @@ void cfd_amr::pr_weights()
         F.sg[0] = F.gc;
         F.sq[0] = F.qc;
         F.sw[0] = 1.0;
-        for(int e=0; e<3; ++e)
-        F.sc[0][e] = F.ci[e];
+        for(int e = 0; e < 3; ++e)
+            F.sc[0][e] = F.ci[e];
 
         auto put = [&](int q, double w, int t, int off)
         {
-            F.sg[F.ns] = F.gc; F.sq[F.ns] = q; F.sw[F.ns] = w;
-            for(int e=0; e<3; ++e)
-            F.sc[F.ns][e] = F.ci[e];
+            F.sg[F.ns] = F.gc;
+            F.sq[F.ns] = q;
+            F.sw[F.ns] = w;
+            for(int e = 0; e < 3; ++e)
+                F.sc[F.ns][e] = F.ci[e];
             F.sc[F.ns][t] += off;
             ++F.ns;
         };
 
-        for(int t=0; t<3; ++t)
+        for(int t = 0; t < 3; ++t)
         {
-            if(F.tdel[t]==0.0)
-            continue;
-            const double h = dn[t][F.ci[t]+marge];
+            if(F.tdel[t] == 0.0)
+                continue;
+            const double h = dn[t][F.ci[t] + marge];
             int qm = F.tq[t][0], qp = F.tq[t][1];
 
             // D 32: not across a face of the coarse cell closed in a solid (the pressure behind it
@@ -1384,51 +1473,73 @@ void cfd_amr::pr_weights()
             // faces of a patch edge next to a solid took coarse values that differed by a few Pa
             // from face to face, in the air a flow in and out of the patch (a level-2 box ending
             // across a pile, D 32 2: 2.7 m/s after two steps of still water)
-            if(p0->D32>0)
+            if(p0->D32 > 0)
             {
-                const bool A = d32_inside(F.gc,F.ci);
-                for(int sd=-1; sd<=1; sd+=2)
+                const bool A = d32_inside(F.gc, F.ci);
+                for(int sd = -1; sd <= 1; sd += 2)
                 {
-                    if((sd<0 ? qm : qp)<0)
-                    continue;
-                    int cn[3] = {F.ci[0],F.ci[1],F.ci[2]};
+                    if((sd < 0 ? qm : qp) < 0)
+                        continue;
+                    int cn[3] = {F.ci[0], F.ci[1], F.ci[2]};
                     cn[t] += sd;
-                    const bool B = d32_inside(F.gc,cn);
-                    if((p0->D32==1) ? (A && B) : (A || B))
-                    (sd<0 ? qm : qp) = -1;
+                    const bool B = d32_inside(F.gc, cn);
+                    if((p0->D32 == 1) ? (A && B) : (A || B))
+                        (sd < 0 ? qm : qp) = -1;
                 }
             }
+            // The direct forcing (D 32 0, 1): not a cell in a solid or the bed for a coarse cell in
+            // the fluid (D 32 1 above keeps it: its face is open).  The pressure in a solid is not that
+            // of the fluid column (the forcing holds its faces, the hydrostatic balance is not kept
+            // there), and the coarse value at the height of a fine cell next to the surface took it:
+            // in still water 1-2 mm/s in and out of the fine faces of a patch edge at the surface of
+            // a body (in the air over a pile 0.007 Pa are 3 mm/s).
+            if(p0->D32 != 2 && p0->D1 != 2 && p0->G505 == 0 && (p0->solidread > 0 || p0->topoforcing > 0))
+            {
+                if(!d32_inside(F.gc, F.ci))
+                    for(int sd = -1; sd <= 1; sd += 2)
+                    {
+                        if((sd < 0 ? qm : qp) < 0)
+                            continue;
+                        int cn[3] = {F.ci[0], F.ci[1], F.ci[2]};
+                        cn[t] += sd;
+                        if(d32_inside(F.gc, cn))
+                            (sd < 0 ? qm : qp) = -1;
+                    }
+            }
             double phs = phf;
-            if(p0->G8==1)
+            if(p0->G8 == 1)
             {
-                if(qm>=0 && qp>=0)
-                phs = phC + F.tdel[t]*0.5*(ac->phi.V[qp]-ac->phi.V[qm]);
-                else if(qp>=0)
-                phs = phC + F.tdel[t]*(ac->phi.V[qp]-phC);
-                else if(qm>=0)
-                phs = phC + F.tdel[t]*(phC-ac->phi.V[qm]);
+                if(qm >= 0 && qp >= 0)
+                    phs = phC + F.tdel[t] * 0.5 * (ac->phi.V[qp] - ac->phi.V[qm]);
+                else if(qp >= 0)
+                    phs = phC + F.tdel[t] * (ac->phi.V[qp] - phC);
+                else if(qm >= 0)
+                    phs = phC + F.tdel[t] * (phC - ac->phi.V[qm]);
             }
-            const double mf = rmass(phC,phs,F.tdel[t]*h,e,row,roa);
+            const double mf = rmass(phC, phs, F.tdel[t] * h, e, row, roa);
 
-            if(qm>=0 && qp>=0)
+            if(qm >= 0 && qp >= 0)
             {
-                const double mm = rmass(ac->phi.V[qm],ac->phi.V[qp],2.0*h,e,row,roa);
-                put(qp,mf/mm,t,1);
-                put(qm,-mf/mm,t,-1);
+                const double mm = rmass(ac->phi.V[qm], ac->phi.V[qp], 2.0 * h, e, row, roa);
+                put(qp, mf / mm, t, 1);
+                put(qm, -mf / mm, t, -1);
             }
-            else if(qp>=0)
+            else if(qp >= 0)
             {
-                const double mp = rmass(phC,ac->phi.V[qp],h,e,row,roa);
-                put(qp,mf/mp,t,1);
-                F.sw[0] -= mf/mp;
+                const double mp = rmass(phC, ac->phi.V[qp], h, e, row, roa);
+                put(qp, mf / mp, t, 1);
+                F.sw[0] -= mf / mp;
             }
-            else if(qm>=0)
+            else if(qm >= 0)
             {
-                const double mm = rmass(phC,ac->phi.V[qm],-h,e,row,roa);
-                put(qm,mf/mm,t,-1);
-                F.sw[0] -= mf/mm;
+                const double mm = rmass(phC, ac->phi.V[qm], -h, e, row, roa);
+                put(qm, mf / mm, t, -1);
+                F.sw[0] -= mf / mm;
             }
         }
+
+        for(int m = 0; m < F.ns; ++m)
+            F.sh[m] = F.sw[m];
     }
 
     // F 41 1: p = 0 at the free surface by the ghost fluid method across the faces at the patch
@@ -1442,30 +1553,86 @@ void cfd_amr::pr_weights()
         F.gs = F.gf = 1.0;
         F.fw = F.cw = true;
         if(!gfm)
-        continue;
+            continue;
 
         const double phf = CP(F.pid)->a->phi.V[F.qf];
         double phs = 0.0;
-        for(int m=0; m<F.ns; ++m)
-        phs += F.sw[m]*gfd(F.sg[m])->phi.V[F.sq[m]];
+        for(int m = 0; m < F.ns; ++m)
+            phs += F.sw[m] * gfd(F.sg[m])->phi.V[F.sq[m]];
 
-        F.fw = phf>=0.0;
-        F.cw = gfd(F.gc)->phi.V[F.qc]>=0.0;
+        // (F 66: a cell counts as water from the level of its grid, pic_gfm_water)
+        const double wf = pic_gfm_wet41_level(CP(F.pid)->pp), wc = pic_gfm_wet41_level(glex(F.gc));
+        F.fw = phf >= wf;
+        F.cw = gfd(F.gc)->phi.V[F.qc] >= wc;
 
-        if(phf>=0.0 && phs>=0.0)
-        continue;
-        if(phf>=0.0)
+        // G 18: the coarse value at the position of the fine cell from the water only (where that
+        // position lies in the water).  A neighbour in the air has the row p = 0; linear with it, the
+        // value of a fine cell next to the surface was not hydrostatic, and still water moved in and
+        // out of the patch there (0.06 m/s).  A neighbour in the air takes the ghost value of the
+        // ghost fluid method of its grid, p of the coarse cell extrapolated to p = 0 at the surface;
+        // a coarse cell in the air the value on the line from its neighbour in the water to the
+        // surface.  Linear pressures are then exact
+        if(p0->G18 == 1 && phs >= wc)
+        {
+            field &fc = gfd(F.gc)->phi;
+            const double phC = fc.V[F.qc];
+            if(phC >= wc)
+            {
+                for(int m = 1; m < F.ns; ++m)
+                {
+                    const double phm = fc.V[F.sq[m]];
+                    if(phm >= wc)
+                        continue;
+                    // x_m = x_C (1 - 1/theta)
+                    F.sw[0] += F.sw[m] * (1.0 - 1.0 / pic_gfm_theta(phC, phm));
+                    F.sw[m] = 0.0;
+                }
+            }
+            else
+            {
+                // the coarse cell in the air: from the neighbour in the water with the largest level
+                // set, along its direction (the other directions without slope)
+                int mb = -1, tb = -1, sb = 0;
+                for(int m = 1; m < F.ns; ++m)
+                {
+                    const double phm = fc.V[F.sq[m]];
+                    if(phm < wc || (mb >= 0 && phm <= fc.V[F.sq[mb]]))
+                        continue;
+                    for(int t = 0; t < 3; ++t)
+                        if(F.sc[m][t] != F.ci[t])
+                        {
+                            tb = t;
+                            sb = F.sc[m][t] - F.ci[t];
+                        }
+                    mb = m;
+                }
+                if(mb >= 0 && tb >= 0)
+                {
+                    // the line from the neighbour (at sb) to the surface (theta from it towards the
+                    // coarse cell), at the offset tdel of the fine cell
+                    const double a = F.tdel[tb] / double(sb);
+                    const double wv = MAX(0.0, 1.0 - (1.0 - a) / pic_gfm_theta(fc.V[F.sq[mb]], phC));
+                    for(int m = 0; m < F.ns; ++m)
+                        F.sw[m] = 0.0;
+                    F.sw[mb] = wv;
+                }
+            }
+        }
+
+        if(phf >= wf && phs >= wc)
+            continue;
+        if(phf >= wf)
         {
             F.gs = 0.0;
-            F.gf = 1.0/pic_gfm_theta(phf,phs);
+            F.gf = 1.0 / pic_gfm_theta(phf, phs);
         }
-        else if(phs>=0.0)
+        else if(phs >= wc)
         {
-            F.gs = 1.0/pic_gfm_theta(phs,phf);
+            F.gs = 1.0 / pic_gfm_theta(phs, phf);
             F.gf = 0.0;
         }
         else
-        F.gs = F.gf = 0.0;
+            F.gs = F.gf = 0.0;
     }
 }
 
@@ -1480,11 +1647,11 @@ void cfd_amr::pr_hydro(int lsub)
 {
     // the level set of grid gg: with subcycling the coarser grids at the time of the stage (as
     // their pressure, tsf), the grids of the level their own
-    auto lsf = [&](int gg) -> field& { return (lsub>=0 && glevel(gg)<lsub) ? tsf(gg,tl_phi) : gfd(gg)->phi; };
+    auto lsf = [&](int gg) -> field &
+    { return (lsub >= 0 && glevel(gg) < lsub) ? tsf(gg, tl_phi) : gfd(gg)->phi; };
 
-    const bool zgrav = (p0->W20==0.0 && p0->W21==0.0 && p0->W22!=0.0);
+    const bool zgrav = (p0->W20 == 0.0 && p0->W21 == 0.0 && p0->W22 != 0.0);
     const double g = fabs(p0->W22);
-
 
     // grid gg, column (i,j): p_h of cell kc, from the plane on top of cell ktop-1 (kc <= ktop).
     // The sum down a column is kept (cols): the faces of a patch edge share their columns (every
@@ -1493,62 +1660,132 @@ void cfd_amr::pr_hydro(int lsub)
     // widths per face).  The same terms in the same order: the same values
     struct hcol
     {
-        int kdone;              // the sum holds the faces down to cell kdone
-        bool bad;               // a cell without flag below kdone: no value further down
-        double h;               // the sum at kdone
-        vector<double> hk;      // the sums of the cells ktop-1, ktop-2, ..
+        int kdone;          // the sum holds the faces down to cell kdone
+        bool bad;           // a cell without flag below kdone: no value further down
+        double h;           // the sum at kdone
+        vector<double> hk;  // the sums of the cells ktop-1, ktop-2, ..
     };
-    std::unordered_map<unsigned long long,hcol> cols;
+    std::unordered_map<unsigned long long, hcol> cols;
+
+    // G 17: where the two columns start.  Both start at the plane on top of the patch, each with half
+    // of its first cell and the density at the centre of that cell.  With the free surface near that
+    // plane the two half cells do not weigh the same: the coarse one reaches twice as far down and has
+    // the interface width of the coarse grid, and the value of the coarse cell above the plane, one
+    // coarse face up from there, came out several Pa off (3.6 Pa on a face in the air, with the
+    // surface 1.5 cm below the plane).  At rest that is the same along the edge and the pressure of
+    // the patch takes it up; under a surface that is not level it changes along the edge, and the fine
+    // row below the edge took a pressure gradient in the air (2.7 m/s against 0.3 m/s on one grid, a
+    // sloshing surface through the top of a band).
+    // G 17 1: the coarse column of a patch starts at the coarse cell above the plane, whose value is
+    // that of the fine cell below it less the weight between the two centres with the density of the
+    // face between them (the face of the patch edge then has the gravity of its own density, as any
+    // face of a grid); the mean over the fine columns under the coarse one.  Down from there the
+    // columns are as before.  With one phase at the plane both are the same (kept to the last digit).
+    std::unordered_map<unsigned long long, std::pair<double, int>> anch;
+    auto akey = [&](int gg, int i, int j, int k) -> unsigned long long
+    {
+        int og[3];
+        goff(gg, og);
+        return ((unsigned long long)(glevel(gg) + 1) << 56) | ((unsigned long long)(i + og[0] + 64) << 38) | ((unsigned long long)(j + og[1] + 64) << 20) | (unsigned long long)(k + og[2] + 64);
+    };
+    if(p0->G17 == 1 && zgrav && rr[2] == 2)
+        for(cfd_amr_cf &F : cf)
+            if(F.d == 2 && F.dir > 0)
+            {
+                lexer *pp = CP(F.pid)->pp;
+                field &pf = lsf(F.pid);
+                const int i = F.fi[0], j = F.fi[1], kt = F.fi[2];
+                if(kt != pp->knoz - 1)
+                    continue;
+                const double Hf = heaviside(pf(i, j, kt), interface_width(pp, pf, i, j, kt));
+                auto &a = anch[akey(F.gc, F.ci[0], F.ci[1], F.ci[2])];
+                a.first += g * (pp->W1 * Hf + pp->W3 * (1.0 - Hf)) * 0.5 * pp->DZN[kt + marge] - g * F.rog * F.dist;
+                a.second += 1;
+            }
 
     auto column = [&](int gg, int i, int j, int ktop, int kc, double &val) -> bool
     {
         lexer *q = glex(gg);
         field &phi = lsf(gg);
         const int m = q->margin;
-        const int k0 = MIN(kc,ktop-1);
-        if(k0<-m || ktop>q->knoz+m-1 || i<-m || i>q->knox+m-1 || j<-m || j>q->knoy+m-1)
-        return false;
+        const int k0 = MIN(kc, ktop - 1);
+        if(k0 < -m || ktop > q->knoz + m - 1 || i < -m || i > q->knox + m - 1 || j < -m || j > q->knoy + m - 1)
+            return false;
         // densities as the grid has them: the local interface width (interface_width.h)
-        auto rho = [&](double ph, double e) { const double H = heaviside(ph,e); return q->W1*H + q->W3*(1.0-H); };
-        for(int k=k0; k<=MIN(kc+1,ktop); ++k)
-        if(q->flag4[cell_index(q,i,j,k)]<=0 && k<ktop)
-        return false;
+        auto rho = [&](double ph, double e)
+        { const double H = heaviside(ph,e); return q->W1*H + q->W3*(1.0-H); };
+        for(int k = k0; k <= MIN(kc + 1, ktop); ++k)
+            if(q->flag4[cell_index(q, i, j, k)] <= 0 && k < ktop)
+                return false;
 
-        const unsigned long long key = ((unsigned long long)(gg+1)<<50) | ((unsigned long long)(i+m)<<32) | ((unsigned long long)(j+m)<<14) | (unsigned long long)(ktop+m);   // (18 bits for i and j, 14 for k)
+        const unsigned long long key = ((unsigned long long)(gg + 1) << 50) | ((unsigned long long)(i + m) << 32) | ((unsigned long long)(j + m) << 14) | (unsigned long long)(ktop + m);  // (18 bits for i and j, 14 for k)
         auto it = cols.find(key);
-        if(it==cols.end())
+        if(it == cols.end())
         {
             hcol c;
-            c.kdone = ktop-1;
+            c.kdone = ktop - 1;
             c.bad = false;
-            c.h = g*rho(phi(i,j,ktop-1),interface_width(q,phi,i,j,ktop-1))*0.5*q->DZN[ktop-1+marge];   // cell ktop-1
+            c.h = g * rho(phi(i, j, ktop - 1), interface_width(q, phi, i, j, ktop - 1)) * 0.5 * q->DZN[ktop - 1 + marge];  // cell ktop-1
+            if(p0->G17 == 1)
+            {
+                // G 17: from the coarse cell above the plane (its value: the anchor), one face down
+                const double hold = c.h;
+                auto start = [&](int ii, int jj, double &h0, double &h1) -> bool
+                {
+                    auto ia = anch.find(akey(gg, ii, jj, ktop));
+                    if(ia == anch.end())
+                        return false;
+                    h0 = g * rho(phi(ii, jj, ktop - 1), interface_width(q, phi, ii, jj, ktop - 1)) * 0.5 * q->DZN[ktop - 1 + marge];
+                    h1 = ia->second.first / double(ia->second.second) + g * rho(0.5 * (phi(ii, jj, ktop - 1) + phi(ii, jj, ktop)), interface_width_face(q, phi, ii, jj, ktop - 1, 0, 0, 1)) * q->DZP[ktop - 1 + marge];
+                    return true;
+                };
+                double h0, h1;
+                if(start(i, j, h0, h1))
+                    c.h = h1;
+                else
+                {
+                    // a column beside the patch (the neighbour of a face at a corner of the patch):
+                    // the shift of the column next to it under the patch
+                    bool found = false;
+                    for(int di = -1; di <= 1 && !found; ++di)
+                        for(int dj = -1; dj <= 1 && !found; ++dj)
+                            if((di != 0 || dj != 0) && i + di >= -m && i + di <= q->knox + m - 1 && j + dj >= -m && j + dj <= q->knoy + m - 1 && start(i + di, j + dj, h0, h1))
+                            {
+                                c.h = hold + (h1 - h0);
+                                found = true;
+                            }
+                }
+                // one phase at the plane: the same value, kept as it was
+                if(fabs(c.h - hold) <= 1.0e-12 * (fabs(hold) + 1.0e-30))
+                    c.h = hold;
+            }
             c.hk.push_back(c.h);
-            it = cols.emplace(key,std::move(c)).first;
+            it = cols.emplace(key, std::move(c)).first;
         }
         hcol &c = it->second;
 
-        if(kc==ktop)
+        if(kc == ktop)
         {
-            if(q->flag4[cell_index(q,i,j,ktop)]<=0)
-            return false;
-            val = c.hk[0] - g*rho(0.5*(phi(i,j,ktop-1)+phi(i,j,ktop)),interface_width_face(q,phi,i,j,ktop-1,0,0,1))*q->DZP[ktop-1+marge];
+            if(q->flag4[cell_index(q, i, j, ktop)] <= 0)
+                return false;
+            val = c.hk[0] - g * rho(0.5 * (phi(i, j, ktop - 1) + phi(i, j, ktop)), interface_width_face(q, phi, i, j, ktop - 1, 0, 0, 1)) * q->DZP[ktop - 1 + marge];
             return true;
         }
-        while(c.kdone>kc && !c.bad)
+        while(c.kdone > kc && !c.bad)
         {
-            const int k = c.kdone-1;
-            if(q->flag4[cell_index(q,i,j,k)]<=0)
+            const int k = c.kdone - 1;
+            if(q->flag4[cell_index(q, i, j, k)] <= 0)
             {
                 c.bad = true;
                 break;
             }
-            c.h += g*rho(0.5*(phi(i,j,k)+phi(i,j,k+1)),interface_width_face(q,phi,i,j,k,0,0,1))*q->DZP[k+marge];
+            c.h += g * rho(0.5 * (phi(i, j, k) + phi(i, j, k + 1)), interface_width_face(q, phi, i, j, k, 0, 0, 1)) * q->DZP[k + marge];
             c.hk.push_back(c.h);
             c.kdone = k;
         }
-        if(c.kdone>kc)
-        return false;
-        val = c.hk[ktop-1-kc];
+        if(c.kdone > kc)
+            return false;
+        val = c.hk[ktop - 1 - kc];
         return true;
     };
 
@@ -1556,16 +1793,16 @@ void cfd_amr::pr_hydro(int lsub)
     {
         F.hf = F.hs = 0.0;
         F.hok = false;
-        if(!zgrav || rr[2]!=2)
-        continue;
+        if(!zgrav || rr[2] != 2)
+            continue;
 
         cfd_amr_patch *c = CP(F.pid);
         lexer *pp = c->pp;
 
         // fine column
         double hfine;
-        if(!column(F.pid,F.fi[0],F.fi[1],pp->knoz,F.fi[2],hfine))
-        continue;
+        if(!column(F.pid, F.fi[0], F.fi[1], pp->knoz, F.fi[2], hfine))
+            continue;
 
         // the coarse hydrostatic pressure at the position of the fine cell, up to the same plane:
         // for a face normal to x or y in the column of the covered parent (its level set restricted
@@ -1573,31 +1810,31 @@ void cfd_amr::pr_hydro(int lsub)
         // of the hydrostatic pressure between the coarse and the fine column, the slope of the
         // free surface, stays in the gradient), for a face normal to z in the column of the
         // coarse cell (the same column)
-        const int gh = (F.d==2) ? F.gc : F.gp;
-        const int *ch = (F.d==2) ? F.ci : F.pi;
+        const int gh = (F.d == 2) ? F.gc : F.gp;
+        const int *ch = (F.d == 2) ? F.ci : F.pi;
         int og[3];
-        goff(gh,og);
-        const int ktop = floor_div(c->hi[2]+1,rr[2]) - og[2];
+        goff(gh, og);
+        const int ktop = floor_div(c->hi[2] + 1, rr[2]) - og[2];
         double hs = 0.0;
         bool ok = true;
-        for(int m=0; m<F.ns && ok; ++m)
+        for(int m = 0; m < F.ns && ok; ++m)
         {
             int sc[3];
-            for(int e=0; e<3; ++e)
-            sc[e] = ch[e] + F.sc[m][e] - F.ci[e];
-            if(sc[2]>ktop)
+            for(int e = 0; e < 3; ++e)
+                sc[e] = ch[e] + F.sc[m][e] - F.ci[e];
+            if(sc[2] > ktop)
             {
                 ok = false;
                 break;
             }
             double hc;
-            if(!column(gh,sc[0],sc[1],ktop,sc[2],hc))
-            ok = false;
+            if(!column(gh, sc[0], sc[1], ktop, sc[2], hc))
+                ok = false;
             else
-            hs += F.sw[m]*hc;
+                hs += F.sh[m] * hc;
         }
         if(!ok)
-        continue;
+            continue;
 
         F.hf = hfine;
         F.hs = hs;
@@ -1608,16 +1845,16 @@ void cfd_amr::pr_hydro(int lsub)
 double cfd_amr::pr_xs(const cfd_amr_cf &F, int k)
 {
     double v = 0.0;
-    for(int m=0; m<F.ns; ++m)
-    v += F.sw[m]*pvec(F.sg[m],k)[F.sq[m]];
+    for(int m = 0; m < F.ns; ++m)
+        v += F.sw[m] * pvec(F.sg[m], k)[F.sq[m]];
     return v;
 }
 
 double cfd_amr::pr_ps(const cfd_amr_cf &F)
 {
     double v = 0.0;
-    for(int m=0; m<F.ns; ++m)
-    v += F.sw[m]*gfd(F.sg[m])->press.V[F.sq[m]];
+    for(int m = 0; m < F.ns; ++m)
+        v += F.sw[m] * gfd(F.sg[m])->press.V[F.sq[m]];
     return v;
 }
 
@@ -1631,59 +1868,59 @@ double cfd_amr::forced_share(int g, const int *c, int d)
 {
     lexer *q = glex(g);
     fdm *f = gfd(g);
-    const int e[3] = {d==0 ? 1 : 0, d==1 ? 1 : 0, d==2 ? 1 : 0};
+    const int e[3] = {d == 0 ? 1 : 0, d == 1 ? 1 : 0, d == 2 ? 1 : 0};
     const int i0 = c[0], j0 = c[1], k0 = c[2];
 
     // X 46 1: the share continuous across the surface, one definition for all grids (forcing_share.h)
-    if(q->X46>=1)
-    return forcing_share_face(q,f,i0,j0,k0,d);
-    const int i1 = i0+e[0], j1 = j0+e[1], k1 = k0+e[2];
+    if(q->X46 >= 1)
+        return forcing_share_face(q, f, i0, j0, k0, d);
+    const int i1 = i0 + e[0], j1 = j0 + e[1], k1 = k0 + e[2];
 
     // |n_d| of the level set ls at cell c (central differences, as the forcing)
     auto normal_d = [&](field &ls) -> double
     {
-        const double nx = (ls(i0+1,j0,k0) - ls(i0-1,j0,k0))/(2.0*q->DXN[i0+marge]);
-        const double ny = (ls(i0,j0+1,k0) - ls(i0,j0-1,k0))/(2.0*q->DYN[j0+marge]);
-        const double nz = (ls(i0,j0,k0+1) - ls(i0,j0,k0-1))/(2.0*q->DZN[k0+marge]);
-        const double norm = sqrt(nx*nx + ny*ny + nz*nz);
-        if(norm<=1.0e-20)
-        return 0.0;
-        return fabs(d==0 ? nx : (d==1 ? ny : nz))/norm;
+        const double nx = (ls(i0 + 1, j0, k0) - ls(i0 - 1, j0, k0)) / (2.0 * q->DXN[i0 + marge]);
+        const double ny = (ls(i0, j0 + 1, k0) - ls(i0, j0 - 1, k0)) / (2.0 * q->DYN[j0 + marge]);
+        const double nz = (ls(i0, j0, k0 + 1) - ls(i0, j0, k0 - 1)) / (2.0 * q->DZN[k0 + marge]);
+        const double norm = sqrt(nx * nx + ny * ny + nz * nz);
+        if(norm <= 1.0e-20)
+            return 0.0;
+        return fabs(d == 0 ? nx : (d == 1 ? ny : nz)) / norm;
     };
 
     double H = 0.0;
     // (D 1 2: no forcing at the solids and the bed, they are walls of the projection)
-    if(q->G505==0 && q->D1!=2 && (q->solidread>0 || q->topoforcing>0))
+    if(q->G505 == 0 && q->D1 != 2 && (q->solidread > 0 || q->topoforcing > 0))
     {
-        const double phs = 0.5*(f->solid(i0,j0,k0)+f->solid(i1,j1,k1));
-        const double pht = 0.5*(f->topo(i0,j0,k0)+f->topo(i1,j1,k1));
+        const double phs = 0.5 * (f->solid(i0, j0, k0) + f->solid(i1, j1, k1));
+        const double pht = 0.5 * (f->topo(i0, j0, k0) + f->topo(i1, j1, k1));
         double ph;
-        if(q->topoforcing>0 && q->solidread>0)
-        ph = MIN(phs,pht);
-        else if(q->topoforcing>0)
-        ph = pht;
+        if(q->topoforcing > 0 && q->solidread > 0)
+            ph = MIN(phs, pht);
+        else if(q->topoforcing > 0)
+            ph = pht;
         else
-        ph = phs;
+            ph = phs;
 
-        const double psi = (q->j_dir==1) ? q->X41*(1.0/3.0)*(q->DXN[i0+marge]+q->DYN[j0+marge]+q->DZN[k0+marge])
-                                         : q->X41*0.5*(q->DXN[i0+marge]+q->DZN[k0+marge]);
-        double Hs = heaviside(-ph,psi);
-        if(q->B21==1 && ph>=0.0)
+        const double psi = (q->j_dir == 1) ? q->X41 * (1.0 / 3.0) * (q->DXN[i0 + marge] + q->DYN[j0 + marge] + q->DZN[k0 + marge])
+                                           : q->X41 * 0.5 * (q->DXN[i0 + marge] + q->DZN[k0 + marge]);
+        double Hs = heaviside(-ph, psi);
+        if(q->B21 == 1 && ph >= 0.0)
         {
-            const bool topo_normal = q->topoforcing>0 && (q->solidread==0 || phs>=pht);
-            Hs *= normal_d(topo_normal ? (field&)f->topo : (field&)f->solid);
+            const bool topo_normal = q->topoforcing > 0 && (q->solidread == 0 || phs >= pht);
+            Hs *= normal_d(topo_normal ? (field &)f->topo : (field &)f->solid);
         }
         H += Hs;
     }
     if(bodies)
     {
-        field &fbh = (d==0) ? (field&)f->fbh1 : (d==1 ? (field&)f->fbh2 : (field&)f->fbh3);
-        double Hb = fbh(i0,j0,k0);
-        if(q->X14!=0 && 0.5*(f->fb(i0,j0,k0)+f->fb(i1,j1,k1))>0.0)
-        Hb *= normal_d(f->fb);
+        field &fbh = (d == 0) ? (field &)f->fbh1 : (d == 1 ? (field &)f->fbh2 : (field &)f->fbh3);
+        double Hb = fbh(i0, j0, k0);
+        if(q->X14 != 0 && 0.5 * (f->fb(i0, j0, k0) + f->fb(i1, j1, k1)) > 0.0)
+            Hb *= normal_d(f->fb);
         H += Hb;
     }
-    return MAX(0.0,MIN(1.0,H));
+    return MAX(0.0, MIN(1.0, H));
 }
 
 // D 1 2: the open fractions of the faces at the patch edges (solid_aperture.h).
@@ -1698,40 +1935,41 @@ double cfd_amr::forced_share(int g, const int *c, int d)
 // operator is conservative across it.  A coarse face whose fine faces are all closed is closed.
 void cfd_amr::pr_apertures()
 {
-    if(p0->D1!=2 || (p0->solidread<=0 && p0->topoforcing<=0))
-    return;
+    if(p0->D1 != 2 || (p0->solidread <= 0 && p0->topoforcing <= 0))
+        return;
 
-    solid_aperture_update(p0,a0,pgc0);
-    for(int id=0; id<npat; ++id)
+    solid_aperture_update(p0, a0, pgc0);
+    for(int id = 0; id < npat; ++id)
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc0,c->a,a0);
-        solid_aperture_update(c->pp,c->a,pgc0);
+        cfd_amr_scope ps(pgc0, c->a, a0);
+        solid_aperture_update(c->pp, c->a, pgc0);
     }
 
-    auto apf = [](fdm *f, int d) -> field& { return (d==0) ? (field&)f->apx : (d==1 ? (field&)f->apy : (field&)f->apz); };
+    auto apf = [](fdm *f, int d) -> field &
+    { return (d == 0) ? (field &)f->apx : (d == 1 ? (field &)f->apy : (field &)f->apz); };
 
     for(cfd_amr_cf &F : cf)
     {
         cfd_amr_patch *c = CP(F.pid);
-        F.ap = apf(c->a,F.d)(F.ff[0],F.ff[1],F.ff[2]);
+        F.ap = apf(c->a, F.d)(F.ff[0], F.ff[1], F.ff[2]);
 
-        apf(gfd(F.gface),F.d)(F.cf[0],F.cf[1],F.cf[2]) = 0.0;
-        if(F.dir>0 && F.gc!=F.gface)
+        apf(gfd(F.gface), F.d)(F.cf[0], F.cf[1], F.cf[2]) = 0.0;
+        if(F.dir > 0 && F.gc != F.gface)
         {
-            int cc[3] = {F.ci[0],F.ci[1],F.ci[2]};
+            int cc[3] = {F.ci[0], F.ci[1], F.ci[2]};
             cc[F.d] -= 1;
-            apf(gfd(F.gc),F.d)(cc[0],cc[1],cc[2]) = 0.0;
+            apf(gfd(F.gc), F.d)(cc[0], cc[1], cc[2]) = 0.0;
         }
     }
     for(cfd_amr_cf &F : cf)
     {
-        apf(gfd(F.gface),F.d)(F.cf[0],F.cf[1],F.cf[2]) += F.area*F.ap;
-        if(F.dir>0 && F.gc!=F.gface)
+        apf(gfd(F.gface), F.d)(F.cf[0], F.cf[1], F.cf[2]) += F.area * F.ap;
+        if(F.dir > 0 && F.gc != F.gface)
         {
-            int cc[3] = {F.ci[0],F.ci[1],F.ci[2]};
+            int cc[3] = {F.ci[0], F.ci[1], F.ci[2]};
             cc[F.d] -= 1;
-            apf(gfd(F.gc),F.d)(cc[0],cc[1],cc[2]) += F.area*F.ap;
+            apf(gfd(F.gc), F.d)(cc[0], cc[1], cc[2]) += F.area * F.ap;
         }
     }
 }
@@ -1740,41 +1978,41 @@ void cfd_amr::pr_apertures()
 // over the open area of the coarse face (pr_apertures)
 double cfd_amr::cf_weight(const cfd_amr_cf &F)
 {
-    if(p0->D1!=2 || (p0->solidread<=0 && p0->topoforcing<=0))
-    return F.area;
+    if(p0->D1 != 2 || (p0->solidread <= 0 && p0->topoforcing <= 0))
+        return F.area;
 
     fdm *f = gfd(F.gface);
-    const double Ac = (F.d==0) ? f->apx(F.cf[0],F.cf[1],F.cf[2]) : (F.d==1 ? f->apy(F.cf[0],F.cf[1],F.cf[2]) : f->apz(F.cf[0],F.cf[1],F.cf[2]));
+    const double Ac = (F.d == 0) ? f->apx(F.cf[0], F.cf[1], F.cf[2]) : (F.d == 1 ? f->apy(F.cf[0], F.cf[1], F.cf[2]) : f->apz(F.cf[0], F.cf[1], F.cf[2]));
 
-    return (Ac>0.0) ? F.area*F.ap/Ac : 0.0;
+    return (Ac > 0.0) ? F.area * F.ap / Ac : 0.0;
 }
 
 // D 1 2: the coarse faces at the patch edges from the velocities of their fine faces (after the
 // restriction, which takes their mean: the flux through the open fractions instead)
 void cfd_amr::cf_coarse_faces(int s)
 {
-    if(p0->D1!=2 || (p0->solidread<=0 && p0->topoforcing<=0))
-    return;
+    if(p0->D1 != 2 || (p0->solidread <= 0 && p0->topoforcing <= 0))
+        return;
 
     for(cfd_amr_cf &F : cf)
     {
-        gmom(F.gface)->amr_velout(gfd(F.gface),F.d,s)(F.cf[0],F.cf[1],F.cf[2]) = 0.0;
-        if(F.dir>0 && F.gc!=F.gface)
+        gmom(F.gface)->amr_velout(gfd(F.gface), F.d, s)(F.cf[0], F.cf[1], F.cf[2]) = 0.0;
+        if(F.dir > 0 && F.gc != F.gface)
         {
-            int c[3] = {F.ci[0],F.ci[1],F.ci[2]};
+            int c[3] = {F.ci[0], F.ci[1], F.ci[2]};
             c[F.d] -= 1;
-            gmom(F.gc)->amr_velout(gfd(F.gc),F.d,s)(c[0],c[1],c[2]) = 0.0;
+            gmom(F.gc)->amr_velout(gfd(F.gc), F.d, s)(c[0], c[1], c[2]) = 0.0;
         }
     }
     for(cfd_amr_cf &F : cf)
     {
-        const double v = cf_weight(F)*CP(F.pid)->pmom->amr_velout(CP(F.pid)->a,F.d,s)(F.ff[0],F.ff[1],F.ff[2]);
-        gmom(F.gface)->amr_velout(gfd(F.gface),F.d,s)(F.cf[0],F.cf[1],F.cf[2]) += v;
-        if(F.dir>0 && F.gc!=F.gface)
+        const double v = cf_weight(F) * CP(F.pid)->pmom->amr_velout(CP(F.pid)->a, F.d, s)(F.ff[0], F.ff[1], F.ff[2]);
+        gmom(F.gface)->amr_velout(gfd(F.gface), F.d, s)(F.cf[0], F.cf[1], F.cf[2]) += v;
+        if(F.dir > 0 && F.gc != F.gface)
         {
-            int c[3] = {F.ci[0],F.ci[1],F.ci[2]};
+            int c[3] = {F.ci[0], F.ci[1], F.ci[2]};
             c[F.d] -= 1;
-            gmom(F.gc)->amr_velout(gfd(F.gc),F.d,s)(c[0],c[1],c[2]) += v;
+            gmom(F.gc)->amr_velout(gfd(F.gc), F.d, s)(c[0], c[1], c[2]) += v;
         }
     }
 }
@@ -1786,13 +2024,17 @@ void cfd_amr::pr_predict(int s)
     // G 40: the coarse data of the faces at the edges of the level-1 patches in the shadows
     if(place)
     {
-        vector<std::function<field&(int)>> f;
-        f.push_back([this](int g) -> field& { return gfd(g)->phi; });
-        f.push_back([this](int g) -> field& { return gfd(g)->press; });
-        for(int c=0; c<3; ++c)
-        f.push_back([this,s,c](int g) -> field& { return gmom(g)->amr_velout(gfd(g),c,s); });
+        vector<std::function<field &(int)>> f;
+        f.push_back([this](int g) -> field &
+                    { return gfd(g)->phi; });
+        f.push_back([this](int g) -> field &
+                    { return gfd(g)->press; });
+        for(int c = 0; c < 3; ++c)
+            f.push_back([this, s, c](int g) -> field &
+                        { return gmom(g)->amr_velout(gfd(g), c, s); });
         if(scal)
-        f.push_back([this](int g) -> field& { return sfield(g); });
+            f.push_back([this](int g) -> field &
+                        { return sfield(g); });
         sh_down_f(f);
     }
 
@@ -1802,11 +2044,11 @@ void cfd_amr::pr_predict(int s)
 
     for(cfd_amr_cf &F : cf)
     {
-        field &fc = gmom(F.gface)->amr_velout(gfd(F.gface),F.d,s);
-        double v = fc(F.cf[0],F.cf[1],F.cf[2]);
-        for(int t=0; t<3; ++t)
-        if(t!=F.d)
-        v += cell_slope(fc,F.gface,F.cf,t,1)*(F.o[t]==0 ? -0.25 : 0.25);
+        field &fc = gmom(F.gface)->amr_velout(gfd(F.gface), F.d, s);
+        double v = fc(F.cf[0], F.cf[1], F.cf[2]);
+        for(int t = 0; t < 3; ++t)
+            if(t != F.d)
+                v += cell_slope(fc, F.gface, F.cf, t, 1) * (F.o[t] == 0 ? -0.25 : 0.25);
 
         // the pressure gradient of the coarse face (in the coarse stage velocity) replaced by the
         // one across the fine face: the fine cell and the coarse cell, the coarse pressure taken
@@ -1821,29 +2063,29 @@ void cfd_amr::pr_predict(int s)
             lexer *qc = glex(F.gc);
             const double bs = mom0->amr_alpha(s);
 
-            const double pC = ac->press(F.ci[0],F.ci[1],F.ci[2]);
-            const double pP = ap->press(F.pi[0],F.pi[1],F.pi[2]);
+            const double pC = ac->press(F.ci[0], F.ci[1], F.ci[2]);
+            const double pP = ap->press(F.pi[0], F.pi[1], F.pi[2]);
             const double pCs = pr_ps(F) - F.hs;
-            const double pf = af->press(F.fi[0],F.fi[1],F.fi[2]) - F.hf;
+            const double pf = af->press(F.fi[0], F.fi[1], F.fi[2]) - F.hf;
 
-            const double phC = ac->phi(F.ci[0],F.ci[1],F.ci[2]);
-            const double phP = ap->phi(F.pi[0],F.pi[1],F.pi[2]);
+            const double phC = ac->phi(F.ci[0], F.ci[1], F.ci[2]);
+            const double phP = ap->phi(F.pi[0], F.pi[1], F.pi[2]);
             lexer *qp = glex(F.gp);
-            const double wc = 0.5*(interface_width(qc,ac->phi,F.ci[0],F.ci[1],F.ci[2]) + interface_width(qp,ap->phi,F.pi[0],F.pi[1],F.pi[2]));
-            const double Hc = heaviside(0.5*(phC+phP),wc);
+            const double wc = 0.5 * (interface_width(qc, ac->phi, F.ci[0], F.ci[1], F.ci[2]) + interface_width(qp, ap->phi, F.pi[0], F.pi[1], F.pi[2]));
+            const double Hc = heaviside(0.5 * (phC + phP), wc);
             // the coarse face with its porosity factor (the coarse stage velocity has it on its
             // pressure gradient and its gravity)
-            const double fpc = porfac(qc,0.5*(ac->porosity(F.ci[0],F.ci[1],F.ci[2]) + ap->porosity(F.pi[0],F.pi[1],F.pi[2])));
-            const double roc = rmix(qc,Hc,0.5*(sval(F.gc,F.qc) + sval(F.gp,F.qp)))/fpc;
+            const double fpc = porfac(qc, 0.5 * (ac->porosity(F.ci[0], F.ci[1], F.ci[2]) + ap->porosity(F.pi[0], F.pi[1], F.pi[2])));
+            const double roc = rmix(qc, Hc, 0.5 * (sval(F.gc, F.qc) + sval(F.gp, F.qp))) / fpc;
             const double rof = F.rof;
 
             // the spacing of the centres across the coarse face, on the grid that holds it (the
             // parent and the coarse cell may lie on different patches of the coarser level)
-            lexer *ql = (F.dir>0) ? qp : qc;
-            const double *dp[3] = {ql->DXP,ql->DYP,ql->DZP};
-            const int Lc = (F.dir>0) ? F.pi[F.d] : F.ci[F.d];
-            double Gc = double(F.dir)*(pC-pP)/(dp[F.d][Lc+marge]*roc);
-            double Gf = double(F.dir)*(pCs-pf)/(F.dist*rof);
+            lexer *ql = (F.dir > 0) ? qp : qc;
+            const double *dp[3] = {ql->DXP, ql->DYP, ql->DZP};
+            const int Lc = (F.dir > 0) ? F.pi[F.d] : F.ci[F.d];
+            double Gc = double(F.dir) * (pC - pP) / (dp[F.d][Lc + marge] * roc);
+            double Gf = double(F.dir) * (pCs - pf) / (F.dist * rof);
 
             // F 41 1: the gradients of the ghost fluid method.  The coarse face as the coarse
             // momentum took it (pjm_corr::upgrad, pic_gfm_grad); the fine face with the factors of
@@ -1854,37 +2096,38 @@ void cfd_amr::pr_predict(int s)
             {
                 // (F 41 2: the pressure of the surface is that of the air pocket of the cell in the
                 // air, pic_gfm_air)
-                const double pm = (F.dir>0) ? pP : pC, fm = (F.dir>0) ? phP : phC;
-                const double pl = (F.dir>0) ? pC : pP, fl = (F.dir>0) ? phC : phP;
-                const double am = (F.dir>0) ? pic_gfm_air(qp,F.pi[0],F.pi[1],F.pi[2]) : pic_gfm_air(qc,F.ci[0],F.ci[1],F.ci[2]);
-                const double al = (F.dir>0) ? pic_gfm_air(qc,F.ci[0],F.ci[1],F.ci[2]) : pic_gfm_air(qp,F.pi[0],F.pi[1],F.pi[2]);
-                const double dx = dp[F.d][Lc+marge];
+                const double pm = (F.dir > 0) ? pP : pC, fm = (F.dir > 0) ? phP : phC;
+                const double pl = (F.dir > 0) ? pC : pP, fl = (F.dir > 0) ? phC : phP;
+                const double am = (F.dir > 0) ? pic_gfm_air(qp, F.pi[0], F.pi[1], F.pi[2]) : pic_gfm_air(qc, F.ci[0], F.ci[1], F.ci[2]);
+                const double al = (F.dir > 0) ? pic_gfm_air(qc, F.ci[0], F.ci[1], F.ci[2]) : pic_gfm_air(qp, F.pi[0], F.pi[1], F.pi[2]);
+                const double dx = dp[F.d][Lc + marge];
+                const double wm = pic_gfm_wet41_level((F.dir > 0) ? qp : qc), wl = pic_gfm_wet41_level((F.dir > 0) ? qc : qp);
                 double g = 0.0;
-                if(fm>=0.0 && fl>=0.0)
-                g = (pl-pm)/dx;
-                else if(fm>=0.0)
-                g = (al-pm)/(pic_gfm_theta(fm,fl)*dx);
-                else if(fl>=0.0)
-                g = (pl-am)/(pic_gfm_theta(fl,fm)*dx);
-                Gc = g/roc;
+                if(fm >= wm && fl >= wl)
+                    g = (pl - pm) / dx;
+                else if(fm >= wm)
+                    g = (al - pm) / (pic_gfm_theta(fm, fl) * dx);
+                else if(fl >= wl)
+                    g = (pl - am) / (pic_gfm_theta(fl, fm) * dx);
+                Gc = g / roc;
 
-                if(F.gs!=1.0 || F.gf!=1.0)
+                if(F.gs != 1.0 || F.gf != 1.0)
                 {
                     hyd = false;
                     double I = 0.0;
-                    if(F.gs==0.0 && F.gf>0.0)
+                    if(F.gs == 0.0 && F.gf > 0.0)
                     {
                         // the fine cell in the water: the pocket of a cell in the air of the coarse value
-                        for(int m=0; m<F.ns; ++m)
-                        if(gfd(F.sg[m])->phi.V[F.sq[m]]<0.0)
-                        {
-                            I = F.gf*pic_gfm_air(glex(F.sg[m]),F.sc[m][0],F.sc[m][1],F.sc[m][2]);
-                            break;
-                        }
+                        for(int m = 0; m < F.ns; ++m)
+                            if(gfd(F.sg[m])->phi.V[F.sq[m]] < 0.0)
+                            {
+                                I = F.gf * pic_gfm_air(glex(F.sg[m]), F.sc[m][0], F.sc[m][1], F.sc[m][2]);
+                                break;
+                            }
                     }
-                    else if(F.gf==0.0 && F.gs>0.0)
-                    I = -F.gs*pic_gfm_air(pp,F.fi[0],F.fi[1],F.fi[2]);
-                    Gf = double(F.dir)*(F.gs*pr_ps(F) - F.gf*af->press(F.fi[0],F.fi[1],F.fi[2]) + I)/(F.dist*rof);
+                    else if(F.gf == 0.0 && F.gs > 0.0)
+                        I = -F.gs * pic_gfm_air(pp, F.fi[0], F.fi[1], F.fi[2]);
+                    Gf = double(F.dir) * (F.gs * pr_ps(F) - F.gf * af->press(F.fi[0], F.fi[1], F.fi[2]) + I) / (F.dist * rof);
                 }
             }
 
@@ -1893,23 +2136,33 @@ void cfd_amr::pr_predict(int s)
             // replaced on the share 1-H only.  Replaced on the whole face, a face deep in a solid
             // took dt (Gc-Gf) with the densities of the level set extended into the solid (X 48 2,
             // 3), in the air above the free surface there 1000 times the velocity of water
-            const double Hf = MAX(forced_share(F.gface,F.cf,F.d),forced_share(F.pid,F.ff,F.d));
+            const double Hcs = forced_share(F.gface, F.cf, F.d);
+            const double Hf = MAX(Hcs, forced_share(F.pid, F.ff, F.d));
 
-            v += (1.0-Hf)*bs*p0->dt*(Gc-Gf);
+            // The fine face lies deeper in a solid than the coarse face (its share is larger): the
+            // coarse stage velocity holds the share 1-Hcs of its own terms, the fine face takes 1-Hf
+            // of them.  Without this the share Hf-Hcs of the coarse pressure gradient stayed in
+            // the fine face: under a patch the pressure of a coarse cell at the surface of a solid
+            // is the mean of fine cells in the solid and in the fluid, in the air its gradient is
+            // some m/s per stage.  (The solids and the bed, target velocity 0; not with bodies.)
+            if(!bodies && Hf > Hcs)
+                v *= (1.0 - Hf) / (1.0 - Hcs);
+
+            v += (1.0 - Hf) * bs * p0->dt * (Gc - Gf);
 
             // a face normal to gravity: the hydrostatic part of the pressure gradient balances the
             // gravity of the coarse stage velocity, both out
-            if(hyd && F.d==2)
-            v -= (1.0-Hf)*bs*p0->dt*p0->W22*fpc;
+            if(hyd && F.d == 2)
+                v -= (1.0 - Hf) * bs * p0->dt * p0->W22 * fpc;
         }
 
         // D 32: a face closed in a solid (on the fine or the coarse grid, cf_shut) takes no flux
         if(cf_shut(F))
-        v = 0.0;
+            v = 0.0;
 
         F.ustar = v;
-        field &ff = CP(F.pid)->pmom->amr_velout(CP(F.pid)->a,F.d,s);
-        ff(F.ff[0],F.ff[1],F.ff[2]) = v;
+        field &ff = CP(F.pid)->pmom->amr_velout(CP(F.pid)->a, F.d, s);
+        ff(F.ff[0], F.ff[1], F.ff[2]) = v;
     }
 
     // the coarse faces: the mean of their fine faces (the right-hand sides of both sides see the
@@ -1918,32 +2171,33 @@ void cfd_amr::pr_predict(int s)
     // own copy (in the cells around that patch): set as well
     for(cfd_amr_cf &F : cf)
     {
-        gmom(F.gface)->amr_velout(gfd(F.gface),F.d,s)(F.cf[0],F.cf[1],F.cf[2]) = 0.0;
-        if(F.dir>0 && F.gc!=F.gface)
+        gmom(F.gface)->amr_velout(gfd(F.gface), F.d, s)(F.cf[0], F.cf[1], F.cf[2]) = 0.0;
+        if(F.dir > 0 && F.gc != F.gface)
         {
-            int c[3] = {F.ci[0],F.ci[1],F.ci[2]};
+            int c[3] = {F.ci[0], F.ci[1], F.ci[2]};
             c[F.d] -= 1;
-            gmom(F.gc)->amr_velout(gfd(F.gc),F.d,s)(c[0],c[1],c[2]) = 0.0;
+            gmom(F.gc)->amr_velout(gfd(F.gc), F.d, s)(c[0], c[1], c[2]) = 0.0;
         }
     }
     for(cfd_amr_cf &F : cf)
     {
-        gmom(F.gface)->amr_velout(gfd(F.gface),F.d,s)(F.cf[0],F.cf[1],F.cf[2]) += cf_weight(F)*F.ustar;
-        if(F.dir>0 && F.gc!=F.gface)
+        gmom(F.gface)->amr_velout(gfd(F.gface), F.d, s)(F.cf[0], F.cf[1], F.cf[2]) += cf_weight(F) * F.ustar;
+        if(F.dir > 0 && F.gc != F.gface)
         {
-            int c[3] = {F.ci[0],F.ci[1],F.ci[2]};
+            int c[3] = {F.ci[0], F.ci[1], F.ci[2]};
             c[F.d] -= 1;
-            gmom(F.gc)->amr_velout(gfd(F.gc),F.d,s)(c[0],c[1],c[2]) += cf_weight(F)*F.ustar;
+            gmom(F.gc)->amr_velout(gfd(F.gc), F.d, s)(c[0], c[1], c[2]) += cf_weight(F) * F.ustar;
         }
     }
 
     // G 40: the coarse faces of the shadows onto level 0
     if(place)
-    for(int d=0; d<3; ++d)
-    {
-        vector<std::function<field&(int)>> f(1,[this,s,d](int g) -> field& { return gmom(g)->amr_velout(gfd(g),d,s); });
-        sh_run(pu_cf[d],f,false);
-    }
+        for(int d = 0; d < 3; ++d)
+        {
+            vector<std::function<field &(int)>> f(1, [this, s, d](int g) -> field &
+                                                  { return gmom(g)->amr_velout(gfd(g), d, s); });
+            sh_run(pu_cf[d], f, false);
+        }
 }
 
 // multigrid coefficients from the assembled rows, then the couplings across the patch edges
@@ -1954,35 +2208,35 @@ void cfd_amr::pr_matrix(int s)
         sc_level &L = mg0->fine();
         pr_clear(L);
         const matrix_diag &M = a0->M;
-        for(int i=0; i<p0->knox; ++i)
-        for(int j=0; j<p0->knoy; ++j)
-        for(int k=0; k<p0->knoz; ++k)
-        {
-            const long q = L.idx(i,j,k);
-            const int r = row0[cell_index(p0,i,j,k)];
-            if(r<0)
-            {
-                pr_coef(mg0,L,q,1.0,0.0,0.0,0.0,0.0,0.0,0.0);
-                continue;
-            }
-            pr_coef(mg0,L,q,M.p[r],M.n[r],M.s[r],M.w[r],M.e[r],M.t[r],M.b[r]);
-            L.act[q] = 1;
-        }
+        for(int i = 0; i < p0->knox; ++i)
+            for(int j = 0; j < p0->knoy; ++j)
+                for(int k = 0; k < p0->knoz; ++k)
+                {
+                    const long q = L.idx(i, j, k);
+                    const int r = row0[cell_index(p0, i, j, k)];
+                    if(r < 0)
+                    {
+                        pr_coef(mg0, L, q, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                        continue;
+                    }
+                    pr_coef(mg0, L, q, M.p[r], M.n[r], M.s[r], M.w[r], M.e[r], M.t[r], M.b[r]);
+                    L.act[q] = 1;
+                }
     }
 
     // patches: their own matrix (before the couplings across the patch edges below), the couplings
     // to the cells around the patch dropped (G 40: those into the overlap kept, the rows of the
     // patches next to it there)
     if(pr_ovl)
-    pr_coef_fill(-1);
-    for(int id=0; id<npat; ++id)
-    pr_patch_mg(id,1.0);
+        pr_coef_fill(-1);
+    for(int id = 0; id < npat; ++id)
+        pr_patch_mg(id, 1.0);
 
     // the faces at the patch edges
     // (D 32: the sum of kc of the fine faces of every coarse row at a patch edge, pr_rows_closed)
-    mg_closed_scaled = p0->D32==2;
+    mg_closed_scaled = p0->D32 == 2;
     kc_row.clear();
-    pr_cmask.clear();       // (D 32: the cells the prolongation of pr_prec leaves out, made anew for every projection)
+    pr_cmask.clear();  // (D 32: the cells the prolongation of pr_prec leaves out, made anew for every projection)
     for(cfd_amr_cf &F : cf)
     {
         cfd_amr_patch *c = CP(F.pid);
@@ -1990,25 +2244,25 @@ void cfd_amr::pr_matrix(int s)
         fdm *a = c->a;
 
         const double rof = F.rof;
-        F.kf = 1.0/(rof*F.dist*F.dxnf);
-        F.kc = F.area/(rof*F.dist*F.dxnc);
+        F.kf = 1.0 / (rof * F.dist * F.dxnf);
+        F.kc = F.area / (rof * F.dist * F.dxnc);
 
         // D 32: a face closed in a solid: no coupling (Neumann on both sides, the fine row lost its
         // coupling to the cell around the patch in poisson_pcorr already)
         if(cf_shut(F))
-        F.kf = F.kc = 0.0;
+            F.kf = F.kc = 0.0;
 
         // X 49: the share of the face taken by the direct forcing is not corrected (forcing_share.h):
         // the couplings times the open share, the larger share of the coarse face and the fine face
         // as in the predictor of the face (pr_predict).  The correction of the face follows from kf
         // (pr_correct)
-        if(p0->X49>0)
+        if(p0->X49 > 0)
         {
             // (X 49 1: the share of the bodies alone, 2 with the solids)
-            double o = 1.0 - MAX(forcing_share_face(glex(F.gface),gfd(F.gface),F.cf[0],F.cf[1],F.cf[2],F.d,p0->X49==2),
-                                 forcing_share_face(glex(F.pid),gfd(F.pid),F.ff[0],F.ff[1],F.ff[2],F.d,p0->X49==2));
-            if(o<1.0e-3)
-            o = 0.0;
+            double o = 1.0 - MAX(forcing_share_face(glex(F.gface), gfd(F.gface), F.cf[0], F.cf[1], F.cf[2], F.d, p0->X49 == 2),
+                                 forcing_share_face(glex(F.pid), gfd(F.pid), F.ff[0], F.ff[1], F.ff[2], F.d, p0->X49 == 2));
+            if(o < 1.0e-3)
+                o = 0.0;
             F.kf *= o;
             F.kc *= o;
         }
@@ -2023,27 +2277,27 @@ void cfd_amr::pr_matrix(int s)
         // (F 41 1: a fine cell in the air keeps its row p = 0; the ghost fluid method across the
         // face: gf on the diagonal, gs on the coupling in pr_apply)
         matrix_diag &Mf = a->M;
-        double &cfn = mcoef(Mf,F.nf,F.d,F.dir);
+        double &cfn = mcoef(Mf, F.nf, F.d, F.dir);
         if(F.fw)
-        Mf.p[F.nf] += cfn + F.kf*F.gf;
+            Mf.p[F.nf] += cfn + F.kf * F.gf;
         cfn = 0.0;
 
         // (G 40: the coarse cell in a shadow; its rank folds the row, sh_folds)
         if(is_shadow(F.gc))
-        continue;
+            continue;
         matrix_diag &Mc = gfd(F.gc)->M;
-        double &ccn = mcoef(Mc,F.nc,F.d,-F.dir);
-        if(p0->D32>0 || p0->X49>0 || p0->D1==2)
+        double &ccn = mcoef(Mc, F.nc, F.d, -F.dir);
+        if(p0->D32 > 0 || p0->X49 > 0 || p0->D1 == 2)
         {
-        std::pair<double,double> &kr = kc_row[std::make_pair(F.gc,F.nc)];
-        kr.first += F.kc;
-        kr.second += fabs(ccn);
+            std::pair<double, double> &kr = kc_row[std::make_pair(F.gc, F.nc)];
+            kr.first += F.kc;
+            kr.second += fabs(ccn);
         }
         Mc.p[F.nc] += ccn;
         ccn = 0.0;
     }
     if(place)
-    sh_folds();
+        sh_folds();
 
     // the multigrid of a coarser grid (level 0 or a patch with finer patches): a coarse cell next
     // to a patch couples to the covered cell across the face with the couplings of the fine faces
@@ -2052,25 +2306,25 @@ void cfd_amr::pr_matrix(int s)
     // The preconditioner then sees the operator of the composite rows (2 levels with the free
     // surface across the patches: 27 -> 11 BiCGStab iterations)
     {
-        std::map<std::tuple<int,int,int,int,int,int>,double> ks;
+        std::map<std::tuple<int, int, int, int, int, int>, double> ks;
         for(const cfd_amr_cf &F : cf)
-        if(F.gc==F.gp && F.cw)
-        ks[std::make_tuple(F.gc,F.ci[0],F.ci[1],F.ci[2],F.d,F.dir)] += F.kc;
+            if(F.gc == F.gp && F.cw)
+                ks[std::make_tuple(F.gc, F.ci[0], F.ci[1], F.ci[2], F.d, F.dir)] += F.kc;
 
         // G 40: the keys of the shadows to the ranks of their coarse cells (sh_ks)
         if(place)
         {
             for(vector<double> &v : kval)
-            std::fill(v.begin(),v.end(),0.0);
+                std::fill(v.begin(), v.end(), 0.0);
             for(const auto &kv : ks)
             {
                 const int g = std::get<0>(kv.first);
                 if(!is_shadow(g))
-                continue;
+                    continue;
                 const int *og = P[g]->lo;
-                const auto key = std::make_tuple(g,std::get<1>(kv.first)+og[0],std::get<2>(kv.first)+og[1],std::get<3>(kv.first)+og[2],
-                                                 std::get<4>(kv.first),std::get<5>(kv.first));
-                kval[g-npat][kidx[key]] = kv.second;
+                const auto key = std::make_tuple(g, std::get<1>(kv.first) + og[0], std::get<2>(kv.first) + og[1], std::get<3>(kv.first) + og[2],
+                                                 std::get<4>(kv.first), std::get<5>(kv.first));
+                kval[g - npat][kidx[key]] = kv.second;
             }
             sh_ks();
         }
@@ -2079,18 +2333,18 @@ void cfd_amr::pr_matrix(int s)
         {
             const int g = std::get<0>(kv.first);
             if(is_shadow(g))
-            continue;
-            int ci[3] = {std::get<1>(kv.first),std::get<2>(kv.first),std::get<3>(kv.first)};
+                continue;
+            int ci[3] = {std::get<1>(kv.first), std::get<2>(kv.first), std::get<3>(kv.first)};
             const int d = std::get<4>(kv.first), dir = std::get<5>(kv.first);
             lexer *q = glex(g);
-            int n[3] = {q->knox,q->knoy,q->knoz};
-            if(g>=0)        // (G 40: the overlap of the patch multigrid)
-            for(int e=0; e<3; ++e)
-            {
-                ci[e] += CP(g)->olo[e];
-                n[e] += CP(g)->olo[e]+CP(g)->ohi[e];
-            }
-            ks_apply((g<0) ? mg0 : CP(g)->mg,ci,d,dir,n,kv.second);
+            int n[3] = {q->knox, q->knoy, q->knoz};
+            if(g >= 0)  // (G 40: the overlap of the patch multigrid)
+                for(int e = 0; e < 3; ++e)
+                {
+                    ci[e] += CP(g)->olo[e];
+                    n[e] += CP(g)->olo[e] + CP(g)->ohi[e];
+                }
+            ks_apply((g < 0) ? mg0 : CP(g)->mg, ci, d, dir, n, kv.second);
         }
     }
 
@@ -2098,11 +2352,11 @@ void cfd_amr::pr_matrix(int s)
     pr_covered_coef();
 
     mg0->coarsen();
-    for(int id=0; id<npat; ++id)
-    if(lmg_of[id]<0)
-    CP(id)->mg->coarsen();
-    for(int m=0; m<(int)lmg.size(); ++m)
-    pr_level_mg_fill_comp(m);
+    for(int id = 0; id < npat; ++id)
+        if(lmg_of[id] < 0)
+            CP(id)->mg->coarsen();
+    for(int m = 0; m < (int)lmg.size(); ++m)
+        pr_level_mg_fill_comp(m);
 }
 
 // D 32: a coarse cell at a patch edge whose fine faces are all closed in a solid (cf_closed, on the
@@ -2116,19 +2370,19 @@ void cfd_amr::pr_matrix(int s)
 // open face either
 void cfd_amr::pr_rows_closed()
 {
-    if(p0->D32<=0 && p0->X49<=0 && p0->D1!=2)
-    return;
+    if(p0->D32 <= 0 && p0->X49 <= 0 && p0->D1 != 2)
+        return;
 
     for(const auto &kv : kc_row)
     {
-        if(kv.second.first!=0.0)
-        continue;
+        if(kv.second.first != 0.0)
+            continue;
         fdm *a = gfd(kv.first.first);
         matrix_diag &M = a->M;
         const int n = kv.first.second;
-        if(M.n[n]!=0.0 || M.s[n]!=0.0 || M.w[n]!=0.0 || M.e[n]!=0.0 || M.t[n]!=0.0 || M.b[n]!=0.0)
-        continue;
-        M.p[n] = (p0->D32==2 && kv.second.second>0.0) ? kv.second.second : 1.0;
+        if(M.n[n] != 0.0 || M.s[n] != 0.0 || M.w[n] != 0.0 || M.e[n] != 0.0 || M.t[n] != 0.0 || M.b[n] != 0.0)
+            continue;
+        M.p[n] = (p0->D32 == 2 && kv.second.second > 0.0) ? kv.second.second : 1.0;
         a->rhsvec.V[n] = 0.0;
     }
 }
@@ -2141,130 +2395,130 @@ void cfd_amr::pr_rows_closed()
 // preconditioner alone changes
 void cfd_amr::pr_covered_coef()
 {
-    if(p0->F30<=0 || place)
-    return;
+    if(p0->F30 <= 0 || place)
+        return;
 
     // the face density of grid g at the + face of its local cell I along d
     auto face_rho = [&](int g, const int *I, int d) -> double
     {
         lexer *q = glex(g);
         field &phi = gfd(g)->phi;
-        int o[3] = {0,0,0};
+        int o[3] = {0, 0, 0};
         o[d] = 1;
-        const int qa = cell_index(q,I[0],I[1],I[2]), qb = cell_index(q,I[0]+o[0],I[1]+o[1],I[2]+o[2]);
-        const double H = heaviside_face(q,phi,0.5*(phi.V[qa]+phi.V[qb]),I[0],I[1],I[2],o[0],o[1],o[2]);
-        return rmix(q,H,0.5*(sval(g,qa)+sval(g,qb)));
+        const int qa = cell_index(q, I[0], I[1], I[2]), qb = cell_index(q, I[0] + o[0], I[1] + o[1], I[2] + o[2]);
+        const double H = heaviside_face(q, phi, 0.5 * (phi.V[qa] + phi.V[qb]), I[0], I[1], I[2], o[0], o[1], o[2]);
+        return rmix(q, H, 0.5 * (sval(g, qa) + sval(g, qb)));
     };
     auto getc = [](reefmg_core *U, sc_level &L, long lq, int m) -> double
     {
-        if(U->precision()==32)
+        if(U->precision() == 32)
         {
-            float *a[7] = {L.pf.data(),L.nf.data(),L.sf.data(),L.wf.data(),L.ef.data(),L.tf.data(),L.bf.data()};
+            float *a[7] = {L.pf.data(), L.nf.data(), L.sf.data(), L.wf.data(), L.ef.data(), L.tf.data(), L.bf.data()};
             return a[m][lq];
         }
-        double *a[7] = {L.p.data(),L.n.data(),L.s.data(),L.w.data(),L.e.data(),L.t.data(),L.b.data()};
+        double *a[7] = {L.p.data(), L.n.data(), L.s.data(), L.w.data(), L.e.data(), L.t.data(), L.b.data()};
         return a[m][lq];
     };
     auto setc = [](reefmg_core *U, sc_level &L, long lq, int m, double v)
     {
-        if(U->precision()==32)
+        if(U->precision() == 32)
         {
-            float *a[7] = {L.pf.data(),L.nf.data(),L.sf.data(),L.wf.data(),L.ef.data(),L.tf.data(),L.bf.data()};
+            float *a[7] = {L.pf.data(), L.nf.data(), L.sf.data(), L.wf.data(), L.ef.data(), L.tf.data(), L.bf.data()};
             a[m][lq] = (float)v;
             return;
         }
-        double *a[7] = {L.p.data(),L.n.data(),L.s.data(),L.w.data(),L.e.data(),L.t.data(),L.b.data()};
+        double *a[7] = {L.p.data(), L.n.data(), L.s.data(), L.w.data(), L.e.data(), L.t.data(), L.b.data()};
         a[m][lq] = v;
     };
-    const int mplus[3] = {1,3,5}, mminus[3] = {2,4,6};      // n s, w e, t b
+    const int mplus[3] = {1, 3, 5}, mminus[3] = {2, 4, 6};  // n s, w e, t b
 
-    for(int g=-1; g<npat; ++g)
+    for(int g = -1; g < npat; ++g)
     {
         const int lc = glevel(g);
-        if(lc>=maxlev)
-        continue;
-        lexer *q = glex(g);
-        reefmg_core *U = (g<0) ? mg0 : CP(g)->mg;
-        sc_level &L = U->fine();
-        const int *ol = (g<0) ? nullptr : CP(g)->olo;
-        const vector<int> &row = (g<0) ? row0 : CP(g)->row;
-        int og[3];
-        goff(g,og);
-        const int nn[3] = {q->knox,q->knoy,q->knoz};
-        int last = -1;      // the fine patch of the last face (the next face mostly in the same one)
-
-        for(int i=0; i<q->knox; ++i)
-        for(int j=0; j<q->knoy; ++j)
-        for(int k=0; k<q->knoz; ++k)
-        {
-            const int I[3] = {i,j,k};
-            const int G[3] = {i+og[0],j+og[1],k+og[2]};
-            if(row[cell_index(q,i,j,k)]<0 || !covered(lc,G))
+        if(lc >= maxlev)
             continue;
-            for(int d=0; d<3; ++d)
-            {
-                if(rr[d]!=2 || I[d]+1>=nn[d])
-                continue;
-                int J[3] = {i,j,k}, GJ[3] = {G[0],G[1],G[2]};
-                J[d] += 1;
-                GJ[d] += 1;
-                if(row[cell_index(q,J[0],J[1],J[2])]<0 || !covered(lc,GJ))
-                continue;
+        lexer *q = glex(g);
+        reefmg_core *U = (g < 0) ? mg0 : CP(g)->mg;
+        sc_level &L = U->fine();
+        const int *ol = (g < 0) ? nullptr : CP(g)->olo;
+        const vector<int> &row = (g < 0) ? row0 : CP(g)->row;
+        int og[3];
+        goff(g, og);
+        const int nn[3] = {q->knox, q->knoy, q->knoz};
+        int last = -1;  // the fine patch of the last face (the next face mostly in the same one)
 
-                // the fine faces at the coarse face: the + faces of the fine cells of the last layer of I
-                double inv = 0.0;
-                int nf = 0;
-                bool ok = true;
-                int a[3], b[3];
-                for(int e=0; e<3; ++e)
+        for(int i = 0; i < q->knox; ++i)
+            for(int j = 0; j < q->knoy; ++j)
+                for(int k = 0; k < q->knoz; ++k)
                 {
-                    a[e] = G[e]*rr[e];
-                    b[e] = a[e]+rr[e]-1;
-                }
-                a[d] = b[d];
-                int F[3];
-                for(F[0]=a[0]; F[0]<=b[0] && ok; ++F[0])
-                for(F[1]=a[1]; F[1]<=b[1] && ok; ++F[1])
-                for(F[2]=a[2]; F[2]<=b[2] && ok; ++F[2])
-                {
-                    auto holds = [&](int c)
+                    const int I[3] = {i, j, k};
+                    const int G[3] = {i + og[0], j + og[1], k + og[2]};
+                    if(row[cell_index(q, i, j, k)] < 0 || !covered(lc, G))
+                        continue;
+                    for(int d = 0; d < 3; ++d)
                     {
-                        const r3patch *P2 = P[c];
-                        return F[0]>=P2->lo[0] && F[0]<=P2->hi[0] && F[1]>=P2->lo[1] && F[1]<=P2->hi[1] && F[2]>=P2->lo[2] && F[2]<=P2->hi[2];
-                    };
-                    int id = (last>=0 && holds(last)) ? last : -1;
-                    if(id<0)
-                    for(int c : lev[lc+1])
-                    if(holds(c))
-                    {
-                        id = c;
-                        break;
-                    }
-                    last = id;
-                    if(id<0)
-                    {
-                        ok = false;
-                        break;
-                    }
-                    const int Fl[3] = {F[0]-P[id]->lo[0],F[1]-P[id]->lo[1],F[2]-P[id]->lo[2]};
-                    inv += 1.0/face_rho(id,Fl,d);
-                    ++nf;
-                }
-                if(!ok || nf==0)
-                continue;
-                inv /= double(nf);
-                const double f = face_rho(g,I,d)*inv;      // the coupling scales with 1/rho
+                        if(rr[d] != 2 || I[d] + 1 >= nn[d])
+                            continue;
+                        int J[3] = {i, j, k}, GJ[3] = {G[0], G[1], G[2]};
+                        J[d] += 1;
+                        GJ[d] += 1;
+                        if(row[cell_index(q, J[0], J[1], J[2])] < 0 || !covered(lc, GJ))
+                            continue;
 
-                const long qi = (g<0) ? L.idx(i,j,k) : L.idx(i+ol[0],j+ol[1],k+ol[2]);
-                const long qj = (g<0) ? L.idx(J[0],J[1],J[2]) : L.idx(J[0]+ol[0],J[1]+ol[1],J[2]+ol[2]);
-                const double ci = getc(U,L,qi,mplus[d]), cj = getc(U,L,qj,mminus[d]);
+                        // the fine faces at the coarse face: the + faces of the fine cells of the last layer of I
+                        double inv = 0.0;
+                        int nf = 0;
+                        bool ok = true;
+                        int a[3], b[3];
+                        for(int e = 0; e < 3; ++e)
+                        {
+                            a[e] = G[e] * rr[e];
+                            b[e] = a[e] + rr[e] - 1;
+                        }
+                        a[d] = b[d];
+                        int F[3];
+                        for(F[0] = a[0]; F[0] <= b[0] && ok; ++F[0])
+                            for(F[1] = a[1]; F[1] <= b[1] && ok; ++F[1])
+                                for(F[2] = a[2]; F[2] <= b[2] && ok; ++F[2])
+                                {
+                                    auto holds = [&](int c)
+                                    {
+                                        const r3patch *P2 = P[c];
+                                        return F[0] >= P2->lo[0] && F[0] <= P2->hi[0] && F[1] >= P2->lo[1] && F[1] <= P2->hi[1] && F[2] >= P2->lo[2] && F[2] <= P2->hi[2];
+                                    };
+                                    int id = (last >= 0 && holds(last)) ? last : -1;
+                                    if(id < 0)
+                                        for(int c : lev[lc + 1])
+                                            if(holds(c))
+                                            {
+                                                id = c;
+                                                break;
+                                            }
+                                    last = id;
+                                    if(id < 0)
+                                    {
+                                        ok = false;
+                                        break;
+                                    }
+                                    const int Fl[3] = {F[0] - P[id]->lo[0], F[1] - P[id]->lo[1], F[2] - P[id]->lo[2]};
+                                    inv += 1.0 / face_rho(id, Fl, d);
+                                    ++nf;
+                                }
+                        if(!ok || nf == 0)
+                            continue;
+                        inv /= double(nf);
+                        const double f = face_rho(g, I, d) * inv;  // the coupling scales with 1/rho
 
-                setc(U,L,qi,mplus[d],ci*f);
-                setc(U,L,qi,0,getc(U,L,qi,0)+ci-ci*f);
-                setc(U,L,qj,mminus[d],cj*f);
-                setc(U,L,qj,0,getc(U,L,qj,0)+cj-cj*f);
-            }
-        }
+                        const long qi = (g < 0) ? L.idx(i, j, k) : L.idx(i + ol[0], j + ol[1], k + ol[2]);
+                        const long qj = (g < 0) ? L.idx(J[0], J[1], J[2]) : L.idx(J[0] + ol[0], J[1] + ol[1], J[2] + ol[2]);
+                        const double ci = getc(U, L, qi, mplus[d]), cj = getc(U, L, qj, mminus[d]);
+
+                        setc(U, L, qi, mplus[d], ci * f);
+                        setc(U, L, qi, 0, getc(U, L, qi, 0) + ci - ci * f);
+                        setc(U, L, qj, mminus[d], cj * f);
+                        setc(U, L, qj, 0, getc(U, L, qj, 0) + cj - cj * f);
+                    }
+                }
     }
 }
 
@@ -2274,47 +2528,48 @@ void cfd_amr::pr_covered_coef()
 void cfd_amr::sh_folds()
 {
     matrix_diag &M = a0->M;
-    for(size_t r=0; r<pu_key.rq.size(); ++r)
-    for(size_t q=0; q<pu_key.rq[r].size(); ++q)
-    {
-        const int n = row0[pu_key.rq[r][q]];
-        if(n<0)
-        continue;
-        const int t = pu_key.rt[r][q];
-        if(t%3==2)
-        continue;
-        const int d = t/6, dir = ((t/3)%2) ? 1 : -1;
-        double &ccn = mcoef(M,n,d,-dir);
-        if(p0->D32>0 || p0->X49>0)
-        kc_row[std::make_pair(-1,n)].second += fabs(ccn);
-        M.p[n] += ccn;
-        ccn = 0.0;
-    }
+    for(size_t r = 0; r < pu_key.rq.size(); ++r)
+        for(size_t q = 0; q < pu_key.rq[r].size(); ++q)
+        {
+            const int n = row0[pu_key.rq[r][q]];
+            if(n < 0)
+                continue;
+            const int t = pu_key.rt[r][q];
+            if(t % 3 == 2)
+                continue;
+            const int d = t / 6, dir = ((t / 3) % 2) ? 1 : -1;
+            double &ccn = mcoef(M, n, d, -dir);
+            if(p0->D32 > 0 || p0->X49 > 0)
+                kc_row[std::make_pair(-1, n)].second += fabs(ccn);
+            M.p[n] += ccn;
+            ccn = 0.0;
+        }
 }
 
 // G 40: the couplings of the level-0 multigrid at the edges of the level-1 patches, from the sums of
 // kc of the shadows (collective)
 void cfd_amr::sh_ks()
 {
-    cplan_xfer(pu_key,1,[this](int, int g) -> double* { return kval[g-npat].data(); });
-    const int n[3] = {p0->knox,p0->knoy,p0->knoz};
-    const int jk = p0->jmax*p0->kmax;
-    for(size_t r=0; r<pu_key.rq.size(); ++r)
-    for(size_t q=0; q<pu_key.rq[r].size(); ++q)
-    {
-        const int qq = pu_key.rq[r][q];
-        const int ci[3] = {qq/jk + p0->imin, (qq%jk)/p0->kmax + p0->jmin, qq%p0->kmax + p0->kmin};
-        const int t = pu_key.rt[r][q];
-        const int d = t/6, dir = ((t/3)%2) ? 1 : -1, h = t%3;
-        if(h==0)
-        ks_apply(mg0,ci,d,dir,n,pu_key.rb[r][q]);
-        else
-        ks_half(mg0,ci,d,dir,h,n,pu_key.rb[r][q]);
+    cplan_xfer(pu_key, 1, [this](int, int g) -> double *
+               { return kval[g - npat].data(); });
+    const int n[3] = {p0->knox, p0->knoy, p0->knoz};
+    const int jk = p0->jmax * p0->kmax;
+    for(size_t r = 0; r < pu_key.rq.size(); ++r)
+        for(size_t q = 0; q < pu_key.rq[r].size(); ++q)
+        {
+            const int qq = pu_key.rq[r][q];
+            const int ci[3] = {qq / jk + p0->imin, (qq % jk) / p0->kmax + p0->jmin, qq % p0->kmax + p0->kmin};
+            const int t = pu_key.rt[r][q];
+            const int d = t / 6, dir = ((t / 3) % 2) ? 1 : -1, h = t % 3;
+            if(h == 0)
+                ks_apply(mg0, ci, d, dir, n, pu_key.rb[r][q]);
+            else
+                ks_half(mg0, ci, d, dir, h, n, pu_key.rb[r][q]);
 
-        // D 32: the coarse rows folded by sh_folds (pr_rows_closed)
-        if((p0->D32>0 || p0->X49>0) && h!=2 && row0[qq]>=0)
-        kc_row[std::make_pair(-1,row0[qq])].first += pu_key.rb[r][q];
-    }
+            // D 32: the coarse rows folded by sh_folds (pr_rows_closed)
+            if((p0->D32 > 0 || p0->X49 > 0) && h != 2 && row0[qq] >= 0)
+                kc_row[std::make_pair(-1, row0[qq])].first += pu_key.rb[r][q];
+        }
 }
 
 // the cells around the patches: the vector of the patch of the same level, or the value of the
@@ -2326,41 +2581,42 @@ void cfd_amr::sh_ks()
 void cfd_amr::pr_sync(int k, int lmin, bool sh1)
 {
     pr_wait();
-    PRS ps_(prc,PR_HALO);
-    const std::function<double*(int,int)> fs = [this,k](int,int g) -> double* { return pvec(g,k); };
+    PRS ps_(prc, PR_HALO);
+    const std::function<double *(int, int)> fs = [this, k](int, int g) -> double *
+    { return pvec(g, k); };
 
     // level projection (G 7 1): the patches of the level next to each other
-    if(prl>0)
+    if(prl > 0)
     {
-        fill_cells(prl,1,fs);
+        fill_cells(prl, 1, fs);
         return;
     }
 
     // (the fills of level lmin - 1 as well: without them the coarse values across the edges of level
     // lmin are not those of the full apply, the results change)
-    const int lf = MAX(lmin-1,1);
-    if(lf<=1)
-    pr_halo0(pfield(-1,k));
+    const int lf = MAX(lmin - 1, 1);
+    if(lf <= 1)
+        pr_halo0(pfield(-1, k));
 
     // (the operator reaches one cell around a patch: the cells next to it)
-    for(int l=lf; l<=maxlev; ++l)
-    fill_cells(l,1,fs,false,1,sh1);
+    for(int l = lf; l <= maxlev; ++l)
+        fill_cells(l, 1, fs, false, 1, sh1);
 }
 
 // the halo of a level-0 vector: the neighbour ranks, the periodic edges
 void cfd_amr::pr_halo0(field &f)
 {
-    if(p0->mpi_size>1)
-    pgc0->gcparax(p0,f,4);
+    if(p0->mpi_size > 1)
+        pgc0->gcparax(p0, f, 4);
 
-    if(p0->periodic1>0 || p0->periodic2>0)
+    if(p0->periodic1 > 0 || p0->periodic2 > 0)
     {
-        if(p0->mpi_size>1)
-        pgc0->gcperiodicx(p0,f,4);
-        if(p0->periodic1==1)
-        pgc0->gc_periodic(p0,f,4,1);
-        if(p0->periodic2==1 && p0->j_dir==1)
-        pgc0->gc_periodic(p0,f,4,2);
+        if(p0->mpi_size > 1)
+            pgc0->gcperiodicx(p0, f, 4);
+        if(p0->periodic1 == 1)
+            pgc0->gc_periodic(p0, f, 4, 1);
+        if(p0->periodic2 == 1 && p0->j_dir == 1)
+            pgc0->gc_periodic(p0, f, 4, 2);
     }
 }
 
@@ -2370,80 +2626,81 @@ void cfd_amr::pr_halo0(field &f)
 // are (pr_residual: the residual of the levels a level solve reads)
 void cfd_amr::pr_apply(int kx, int ky, int lmin)
 {
-    PRS ps_(prc,PR_OPERATOR);
-    pr_sync(kx,lmin,true);
+    PRS ps_(prc, PR_OPERATOR);
+    pr_sync(kx, lmin, true);
 
     for(int g : prg)
     {
-        if(glevel(g)<lmin)
-        continue;
+        if(glevel(g) < lmin)
+            continue;
         lexer *q = glex(g);
         const matrix_diag &M = gfd(g)->M;
-        const double *x = pvec(g,kx);
-        double *y = pvec(g,ky);
-        const int sI = q->jmax*q->kmax;
+        const double *x = pvec(g, kx);
+        double *y = pvec(g, ky);
+        const int sI = q->jmax * q->kmax;
         const int sJ = q->kmax;
         const vector<int> &LQ = UQ(g), &LR = UR(g);
 
-        const double *Mp=M.p.data(), *Mn=M.n.data(), *Ms=M.s.data(), *Mw=M.w.data(), *Me=M.e.data(), *Mt=M.t.data(), *Mb=M.b.data();
+        const double *Mp = M.p.data(), *Mn = M.n.data(), *Ms = M.s.data(), *Mw = M.w.data(), *Me = M.e.data(), *Mt = M.t.data(), *Mb = M.b.data();
 
-        for(size_t n=0; n<LQ.size(); ++n)
+        for(size_t n = 0; n < LQ.size(); ++n)
         {
             const int qq = LQ[n], r = LR[n];
-            y[qq] = Mp[r]*x[qq] + Mn[r]*x[qq+sI] + Ms[r]*x[qq-sI] + Mw[r]*x[qq+sJ] + Me[r]*x[qq-sJ] + Mt[r]*x[qq+1] + Mb[r]*x[qq-1];
+            y[qq] = Mp[r] * x[qq] + Mn[r] * x[qq + sI] + Ms[r] * x[qq - sI] + Mw[r] * x[qq + sJ] + Me[r] * x[qq - sJ] + Mt[r] * x[qq + 1] + Mb[r] * x[qq - 1];
         }
 
-        if(prl<0)
-        for(int qq : cq[g+1])
-        y[qq] = 0.0;
+        if(prl < 0)
+            for(int qq : cq[g + 1])
+                y[qq] = 0.0;
     }
 
     // the level projection has no couplings across the patch edges (prescribed flux)
-    if(prl>0)
-    return;
+    if(prl > 0)
+        return;
 
     // G 40: the fluxes into the coarse cells of the shadows go to the ranks of those cells
     // (the shadows are level 0: their rows only with lmin 0)
-    const std::function<field&(int)> fy = [this,ky](int g) -> field& { return pfield(g,ky); };
-    if(place && lmin==0)
+    const std::function<field &(int)> fy = [this, ky](int g) -> field &
+    { return pfield(g, ky); };
+    if(place && lmin == 0)
     {
-        PRS sh_(prc,PR_SHADOW);
-        sh_zero(pu_cc,fy);
+        PRS sh_(prc, PR_SHADOW);
+        sh_zero(pu_cc, fy);
     }
 
     for(const cfd_amr_cf &F : cf)
     {
         const int lf = glevel(F.pid);
-        if(lf<lmin)
-        continue;
-        const double xs = pr_xs(F,kx);
-        const double xf = pvec(F.pid,kx)[F.qf];
+        if(lf < lmin)
+            continue;
+        const double xs = pr_xs(F, kx);
+        const double xf = pvec(F.pid, kx)[F.qf];
         // (F 41 1: the rows of the cells in the air p = 0; the ghost fluid method, gs and gf)
         if(F.fw)
-        pvec(F.pid,ky)[F.qf] -= F.kf*F.gs*xs;
-        if(lf-1>=lmin && F.cw)
-        pvec(F.gc,ky)[F.qc] += F.kc*(F.gs*xs-F.gf*xf);
+            pvec(F.pid, ky)[F.qf] -= F.kf * F.gs * xs;
+        if(lf - 1 >= lmin && F.cw)
+            pvec(F.gc, ky)[F.qc] += F.kc * (F.gs * xs - F.gf * xf);
     }
 
-    if(place && lmin==0)
+    if(place && lmin == 0)
     {
-        PRS sh_(prc,PR_SHADOW);
-        vector<std::function<field&(int)>> f(1,fy);
-        sh_run(pu_cc,f,true);
+        PRS sh_(prc, PR_SHADOW);
+        vector<std::function<field &(int)>> f(1, fy);
+        sh_run(pu_cc, f, true);
     }
 }
 
 double cfd_amr::pr_dot(int ka, int kb)
 {
-    double s=0.0;
+    double s = 0.0;
     for(int g : prg)
     {
-        const double *a = pvec(g,ka), *b = pvec(g,kb);
+        const double *a = pvec(g, ka), *b = pvec(g, kb);
         for(int qq : UQ(g))
-        s += a[qq]*b[qq];
+            s += a[qq] * b[qq];
     }
     pr_wait();
-    MPI_Allreduce(MPI_IN_PLACE,&s,1,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+    MPI_Allreduce(MPI_IN_PLACE, &s, 1, MPI_DOUBLE, MPI_SUM, reef3d_comm());
     return s;
 }
 
@@ -2451,12 +2708,15 @@ void cfd_amr::pr_start()
 {
     for(int g : prg)
     {
-        const double *vb = pvec(g,NS);
-        double *vr = pvec(g,NR), *vrh = pvec(g,NRH), *vp = pvec(g,NPV), *vv = pvec(g,NVV);
+        const double *vb = pvec(g, NS);
+        double *vr = pvec(g, NR), *vrh = pvec(g, NRH), *vp = pvec(g, NPV), *vv = pvec(g, NVV);
         for(int qq : UQ(g))
         {
             double r = vb[qq] - vv[qq];
-            vr[qq] = r; vrh[qq] = r; vp[qq] = 0.0; vv[qq] = 0.0;
+            vr[qq] = r;
+            vrh[qq] = r;
+            vp[qq] = 0.0;
+            vv[qq] = 0.0;
         }
     }
 }
@@ -2465,10 +2725,10 @@ void cfd_amr::pr_p(double beta, double om)
 {
     for(int g : prg)
     {
-        const double *vr = pvec(g,NR), *vv = pvec(g,NVV);
-        double *vp = pvec(g,NPV);
+        const double *vr = pvec(g, NR), *vv = pvec(g, NVV);
+        double *vp = pvec(g, NPV);
         for(int qq : UQ(g))
-        vp[qq] = vr[qq] + beta*(vp[qq] - om*vv[qq]);
+            vp[qq] = vr[qq] + beta * (vp[qq] - om * vv[qq]);
     }
 }
 
@@ -2476,10 +2736,10 @@ void cfd_amr::pr_s(double alp)
 {
     for(int g : prg)
     {
-        const double *vr = pvec(g,NR), *vv = pvec(g,NVV);
-        double *vs = pvec(g,NS);
+        const double *vr = pvec(g, NR), *vv = pvec(g, NVV);
+        double *vs = pvec(g, NS);
         for(int qq : UQ(g))
-        vs[qq] = vr[qq] - alp*vv[qq];
+            vs[qq] = vr[qq] - alp * vv[qq];
     }
 }
 
@@ -2487,12 +2747,12 @@ void cfd_amr::pr_x(double alp, double om)
 {
     for(int g : prg)
     {
-        const double *vph = pvec(g,NPH), *vsh = pvec(g,NSH), *vs = pvec(g,NS), *vt = pvec(g,NT);
-        double *x = pvec(g,-1), *vr = pvec(g,NR);
+        const double *vph = pvec(g, NPH), *vsh = pvec(g, NSH), *vs = pvec(g, NS), *vt = pvec(g, NT);
+        double *x = pvec(g, -1), *vr = pvec(g, NR);
         for(int qq : UQ(g))
         {
-            x[qq] += alp*vph[qq] + om*vsh[qq];
-            vr[qq] = vs[qq] - om*vt[qq];
+            x[qq] += alp * vph[qq] + om * vsh[qq];
+            vr[qq] = vs[qq] - om * vt[qq];
         }
     }
 }
@@ -2502,29 +2762,30 @@ void cfd_amr::pr_x(double alp, double om)
 // solves that follow read no other (pr_apply with lmin; the same values as the full apply)
 void cfd_amr::pr_residual(int kr, int kz, int kt, int lmin)
 {
-    PRS ps_(prc,PR_OPERATOR);
-    pr_apply(kz,kt,lmin);
-    for(int g=-1; g<(int)P.size(); ++g)
+    PRS ps_(prc, PR_OPERATOR);
+    pr_apply(kz, kt, lmin);
+    for(int g = -1; g < (int)P.size(); ++g)
     {
-        if(glevel(g)<lmin)
-        continue;
-        const double *r = pvec(g,kr);
-        double *t = pvec(g,kt);
-        for(int qq : lq[g+1])
-        t[qq] = r[qq] - t[qq];
+        if(glevel(g) < lmin)
+            continue;
+        const double *r = pvec(g, kr);
+        double *t = pvec(g, kt);
+        for(int qq : lq[g + 1])
+            t[qq] = r[qq] - t[qq];
     }
-    vector<std::function<field&(int)>> cells, none;
-    cells.push_back([this,kt](int g) -> field& { return pfield(g,kt); });
-    PRS rs_(prc,PR_RESTRICT);
-    for(int l=maxlev; l>lmin; --l)
-    restrict_level(l,cells,none);
+    vector<std::function<field &(int)>> cells, none;
+    cells.push_back([this, kt](int g) -> field &
+                    { return pfield(g, kt); });
+    PRS rs_(prc, PR_RESTRICT);
+    for(int l = maxlev; l > lmin; --l)
+        restrict_level(l, cells, none);
 }
 
 // the half width of the interface band of grid g (psi of its level; with G 28 the one width of the
 // density on all levels)
 double cfd_amr::psi_band(int g)
 {
-    return interface_band((g<0) ? p0 : glex(g));
+    return interface_band((g < 0) ? p0 : glex(g));
 }
 
 // z = M^-1 r: one multiplicative FAC V-cycle over the levels.  Down (G 40 only): on every level,
@@ -2540,19 +2801,19 @@ double cfd_amr::psi_band(int g)
 // surface 67; with the corrections passed on 4.6-4.8, and 11.)
 void cfd_amr::pr_prec(int kr, int kz)
 {
-    PRS ps_(prc,PR_PREC);
-    const int KT = REEFAMR_NTMP;        // residual
-    const int KC = REEFAMR_NVEC;        // the correction of a level, passed on to the finer levels
+    PRS ps_(prc, PR_PREC);
+    const int KT = REEFAMR_NTMP;  // residual
+    const int KC = REEFAMR_NVEC;  // the correction of a level, passed on to the finer levels
 
     // level projection (G 7 1): one patch-local V-cycle on every patch of the level
-    if(prl>0)
+    if(prl > 0)
     {
         for(int g : prg)
         {
             lexer *q = glex(g);
-            std::fill(pvec(g,kz),pvec(g,kz)+(size_t)q->imax*q->jmax*q->kmax,0.0);
+            std::fill(pvec(g, kz), pvec(g, kz) + (size_t)q->imax * q->jmax * q->kmax, 0.0);
         }
-        pr_level_solve(prl,kr,kz);
+        pr_level_solve(prl, kr, kz);
         return;
     }
 
@@ -2560,43 +2821,44 @@ void cfd_amr::pr_prec(int kr, int kz)
     auto zero_patch = [&](int id, double *v)
     {
         lexer *q = CP(id)->pp;
-        for(int i=-1; i<=q->knox; ++i)
-        for(int j=-1; j<=q->knoy; ++j)
-        {
-            const size_t a = cell_index(q,i,j,-1);
-            std::fill(v+a,v+a+q->knoz+2,0.0);
-        }
+        for(int i = -1; i <= q->knox; ++i)
+            for(int j = -1; j <= q->knoy; ++j)
+            {
+                const size_t a = cell_index(q, i, j, -1);
+                std::fill(v + a, v + a + q->knoz + 2, 0.0);
+            }
     };
-    for(int g=-1; g<(int)P.size(); ++g)
+    for(int g = -1; g < (int)P.size(); ++g)
     {
         lexer *q = glex(g);
-        double *z = pvec(g,kz), *c = pvec(g,KC);
-        if(g<0 || g>=npat)
+        double *z = pvec(g, kz), *c = pvec(g, KC);
+        if(g < 0 || g >= npat)
         {
-            const size_t n = (size_t)q->imax*q->jmax*q->kmax;
-            std::fill(z,z+n,0.0);
-            std::fill(c,c+n,0.0);
+            const size_t n = (size_t)q->imax * q->jmax * q->kmax;
+            std::fill(z, z + n, 0.0);
+            std::fill(c, c + n, 0.0);
             continue;
         }
-        zero_patch(g,z);
-        zero_patch(g,c);
+        zero_patch(g, z);
+        zero_patch(g, c);
     }
 
     // KC of a level: its cells around the patches (the slopes of the prolongation reach one cell)
-    const std::function<double*(int,int)> fc = [this](int,int g) -> double* { return pvec(g,REEFAMR_NVEC); };
+    const std::function<double *(int, int)> fc = [this](int, int g) -> double *
+    { return pvec(g, REEFAMR_NVEC); };
 
     // the correction of level l-1 (KC) prolonged into the patches of level l: added to z, and into
     // KC of level l (linear: the central differences of the parent, as prolong mode 0)
     auto into = [&](int l)
     {
-        PRS pi_(prc,PR_PROLONG);
+        PRS pi_(prc, PR_PROLONG);
         for(int id : lev[l])
         {
             cfd_amr_patch *c = CP(id);
             lexer *pp = c->pp;
-            double *z = pvec(id,kz);
-            double *t = pvec(id,KC);
-            zero_patch(id,t);
+            double *z = pvec(id, kz);
+            double *t = pvec(id, KC);
+            zero_patch(id, t);
             // D 32: not into the cells with a face closed in a solid.  The coarser level casts the
             // solid at its own resolution (a slab or a pile thinner than one of its cells is not
             // closed there at all), so its correction runs through the solid and does not fit the
@@ -2604,65 +2866,71 @@ void cfd_amr::pr_prec(int kr, int kz)
             // cells in the interface band below (D 32 2, two levels over a pier: 60-70 BiCGStab
             // iterations per projection with it, 19-22 without; D 32 0: 10)
             vector<char> &cm = pr_cmask[id];
-            if(p0->D32>0 && cm.empty())
+            if(p0->D32 > 0 && cm.empty())
             {
-                cm.assign((size_t)pp->imax*pp->jmax*pp->kmax,0);
+                cm.assign((size_t)pp->imax * pp->jmax * pp->kmax, 0);
                 fdm *af = c->a;
-                for(int i=0; i<pp->knox; ++i)
-                for(int j=0; j<pp->knoy; ++j)
-                for(int k=0; k<pp->knoz; ++k)
-                {
-                    bool cl = solid_face_closed(pp,af,i,j,k,1,0,0) || solid_face_closed(pp,af,i,j,k,-1,0,0)
-                           || solid_face_closed(pp,af,i,j,k,0,0,1) || solid_face_closed(pp,af,i,j,k,0,0,-1);
-                    if(pp->j_dir==1)
-                    cl = cl || solid_face_closed(pp,af,i,j,k,0,1,0) || solid_face_closed(pp,af,i,j,k,0,-1,0);
-                    if(cl)
-                    cm[cell_index(pp,i,j,k)] = 1;
-                }
+                for(int i = 0; i < pp->knox; ++i)
+                    for(int j = 0; j < pp->knoy; ++j)
+                        for(int k = 0; k < pp->knoz; ++k)
+                        {
+                            bool cl = solid_face_closed(pp, af, i, j, k, 1, 0, 0) || solid_face_closed(pp, af, i, j, k, -1, 0, 0) || solid_face_closed(pp, af, i, j, k, 0, 0, 1) || solid_face_closed(pp, af, i, j, k, 0, 0, -1);
+                            if(pp->j_dir == 1)
+                                cl = cl || solid_face_closed(pp, af, i, j, k, 0, 1, 0) || solid_face_closed(pp, af, i, j, k, 0, -1, 0);
+                            if(cl)
+                                cm[cell_index(pp, i, j, k)] = 1;
+                        }
             }
             for(const r3patch::pblock &B : c->par)
             {
                 lexer *q = glex(B.g);
-                const double *f = pvec(B.g,KC);
+                const double *f = pvec(B.g, KC);
                 const double bw = psi_band(B.g);
-                const long st[3] = {(long)q->jmax*q->kmax, (long)q->kmax, 1};
+                const long st[3] = {(long)q->jmax * q->kmax, (long)q->kmax, 1};
                 int og[3];
-                goff(B.g,og);
+                goff(B.g, og);
                 int Pg[3];
-                for(Pg[0]=B.lo[0]; Pg[0]<=B.hi[0]; ++Pg[0])
-                for(Pg[1]=B.lo[1]; Pg[1]<=B.hi[1]; ++Pg[1])
-                for(Pg[2]=B.lo[2]; Pg[2]<=B.hi[2]; ++Pg[2])
-                {
-                    const long qs = cell_index(q,Pg[0]-og[0],Pg[1]-og[1],Pg[2]-og[2]);
-                    const double c0 = f[qs];
-                    double sl[3];
-                    for(int d=0; d<3; ++d)
-                    sl[d] = (rr[d]==1) ? 0.0 : 0.5*((c0-f[qs-st[d]]) + (f[qs+st[d]]-c0));
-                    for(int a=0; a<rr[0]; ++a)
-                    for(int b=0; b<rr[1]; ++b)
-                    for(int e=0; e<rr[2]; ++e)
-                    {
-                        const int i = Pg[0]*rr[0]+a-c->lo[0], j = Pg[1]*rr[1]+b-c->lo[1], k = Pg[2]*rr[2]+e-c->lo[2];
-                        const int qq = cell_index(pp,i,j,k);
-                        if(c->row[qq]<0)
-                        continue;
-                        // not inside the interface band of the coarser level: there its density is
-                        // smeared over its own band (psi of each level), the fine cell is water or air,
-                        // and the coarse correction does not fit the fine rows (with 4 levels and a
-                        // free surface in the patches the composite BiCGStab diverged, 250 iterations);
-                        // the level solve takes these cells from the residual alone
-                        if(p0->F30>0 && fabs(c->a->phi(i,j,k))<bw)
-                        continue;
-                        if(!cm.empty() && cm[qq])
-                        continue;
-                        double v = c0;
-                        v += sl[0]*(a==0 ? -0.25 : 0.25);
-                        v += sl[1]*(b==0 ? -0.25 : 0.25);
-                        v += sl[2]*(e==0 ? -0.25 : 0.25);
-                        t[qq] = v;
-                        z[qq] += v;
-                    }
-                }
+                for(Pg[0] = B.lo[0]; Pg[0] <= B.hi[0]; ++Pg[0])
+                    for(Pg[1] = B.lo[1]; Pg[1] <= B.hi[1]; ++Pg[1])
+                        for(Pg[2] = B.lo[2]; Pg[2] <= B.hi[2]; ++Pg[2])
+                        {
+                            const long qs = cell_index(q, Pg[0] - og[0], Pg[1] - og[1], Pg[2] - og[2]);
+                            const double c0 = f[qs];
+                            double sl[3];
+                            for(int d = 0; d < 3; ++d)
+                                sl[d] = (rr[d] == 1) ? 0.0 : 0.5 * ((c0 - f[qs - st[d]]) + (f[qs + st[d]] - c0));
+                            for(int a = 0; a < rr[0]; ++a)
+                                for(int b = 0; b < rr[1]; ++b)
+                                    for(int e = 0; e < rr[2]; ++e)
+                                    {
+                                        const int i = Pg[0] * rr[0] + a - c->lo[0], j = Pg[1] * rr[1] + b - c->lo[1], k = Pg[2] * rr[2] + e - c->lo[2];
+                                        const int qq = cell_index(pp, i, j, k);
+                                        if(c->row[qq] < 0)
+                                            continue;
+                                        // not inside the interface band of the coarser level: there its density is
+                                        // smeared over its own band (psi of each level), the fine cell is water or air,
+                                        // and the coarse correction does not fit the fine rows (with 4 levels and a
+                                        // free surface in the patches the composite BiCGStab diverged, 250 iterations);
+                                        // the level solve takes these cells from the residual alone.
+                                        // Not with G 28: one width of the density on all levels, a coarse and a fine
+                                        // cell at the same distance from the free surface have the same density, and
+                                        // the coarse correction fits the fine rows in the band as well.  The band is
+                                        // then psi_rho on every level, up to 8 fine cells to each side of the free
+                                        // surface (G 28 3, three levels) that got no coarse correction (wave tank
+                                        // with three levels, G 28 3: 5.0 -> 4.4 iterations; without G 28 the same
+                                        // change costs iterations, 5.8 -> 6.6)
+                                        if(p0->F30 > 0 && p0->psi_rho <= 0.0 && fabs(c->a->phi(i, j, k)) < bw)
+                                            continue;
+                                        if(!cm.empty() && cm[qq])
+                                            continue;
+                                        double v = c0;
+                                        v += sl[0] * (a == 0 ? -0.25 : 0.25);
+                                        v += sl[1] * (b == 0 ? -0.25 : 0.25);
+                                        v += sl[2] * (e == 0 ? -0.25 : 0.25);
+                                        t[qq] = v;
+                                        z[qq] += v;
+                                    }
+                        }
             }
         }
     };
@@ -2670,13 +2938,13 @@ void cfd_amr::pr_prec(int kr, int kz)
     // the correction of level l (KC) into all finer levels
     auto pass_on = [&](int l)
     {
-        for(int lv=l+1; lv<=maxlev; ++lv)
+        for(int lv = l + 1; lv <= maxlev; ++lv)
         {
             into(lv);
-            if(lv<maxlev)
+            if(lv < maxlev)
             {
-                PRS pf_(prc,PR_CFILL);
-                fill_cells(lv,1,fc,false,1,true);
+                PRS pf_(prc, PR_CFILL);
+                fill_cells(lv, 1, fc, false, 1, true);
             }
         }
     };
@@ -2684,17 +2952,17 @@ void cfd_amr::pr_prec(int kr, int kz)
     // a V-cycle of level l on the residual kt, its correction passed on to the finer levels
     auto level_solve = [&](int l, int kt)
     {
-        if(l==maxlev)
+        if(l == maxlev)
         {
-            pr_level_solve(l,kt,kz);
+            pr_level_solve(l, kt, kz);
             return;
         }
         for(int id : lev[l])
-        zero_patch(id,pvec(id,KC));
-        pr_level_solve(l,kt,kz,KC);
+            zero_patch(id, pvec(id, KC));
+        pr_level_solve(l, kt, kz, KC);
         {
-            PRS pf_(prc,PR_CFILL);
-            fill_cells(l,1,fc,false,1,true);
+            PRS pf_(prc, PR_CFILL);
+            fill_cells(l, 1, fc, false, 1, true);
         }
         pass_on(l);
     };
@@ -2719,92 +2987,95 @@ void cfd_amr::pr_prec(int kr, int kz)
     // the same V-cycles per iteration, the same or up to 15 % fewer iterations (four adaptive
     // levels 7.3 instead of 7.8, 3D waves with two levels 6.2 instead of 7.0; validation
     // CFD AMR speed/02)
-    if(p0->G48==2)
+    if(p0->G48 == 2)
     {
-        const std::function<double*(int,int)> fz = [this,kz](int,int g) -> double* { return pvec(g,kz); };
+        const std::function<double *(int, int)> fz = [this, kz](int, int g) -> double *
+        { return pvec(g, kz); };
 
         {
-            vector<std::function<field&(int)>> cells, none;
-            cells.push_back([this,kr](int g) -> field& { return pfield(g,kr); });
-            PRS rs_(prc,PR_RESTRICT);
-            for(int g=-1; g<(int)P.size(); ++g)
+            vector<std::function<field &(int)>> cells, none;
+            cells.push_back([this, kr](int g) -> field &
+                            { return pfield(g, kr); });
+            PRS rs_(prc, PR_RESTRICT);
+            for(int g = -1; g < (int)P.size(); ++g)
             {
-                double *r = pvec(g,kr);
-                for(int qq : cq[g+1])
-                r[qq] = 0.0;
+                double *r = pvec(g, kr);
+                for(int qq : cq[g + 1])
+                    r[qq] = 0.0;
             }
-            for(int l=maxlev; l>0; --l)
-            restrict_level(l,cells,none);
+            for(int l = maxlev; l > 0; --l)
+                restrict_level(l, cells, none);
         }
 
         // level 0
         {
-            PRS p0_(prc,PR_L0CYCLE);
+            PRS p0_(prc, PR_L0CYCLE);
             sc_level &L = mg0->fine();
-            const double *r = pvec(-1,kr);
-            double *z = pvec(-1,kz);
-            double *c = pvec(-1,KC);
-            std::fill(L.u.begin(),L.u.end(),0.0);
-            std::fill(L.f.begin(),L.f.end(),0.0);
-            for(size_t n=0; n<l0a.size(); ++n)
-            L.f[l0a[n]] = r[l0f[n]];
+            const double *r = pvec(-1, kr);
+            double *z = pvec(-1, kz);
+            double *c = pvec(-1, KC);
+            std::fill(L.u.begin(), L.u.end(), 0.0);
+            std::fill(L.f.begin(), L.f.end(), 0.0);
+            for(size_t n = 0; n < l0a.size(); ++n)
+                L.f[l0a[n]] = r[l0f[n]];
 
             {
-                PRS pw_(prc,PR_WAIT);
+                PRS pw_(prc, PR_WAIT);
                 lbar();
             }
             pr_wait();
             const double t0 = MPI_Wtime();
-            mg0->vcycle(0,1,1);
-            tp[1] += MPI_Wtime()-t0;
+            mg0->vcycle(0, 1, 1);
+            tp[1] += MPI_Wtime() - t0;
 
-            for(size_t n=0; n<l0a.size(); ++n)
+            for(size_t n = 0; n < l0a.size(); ++n)
             {
                 z[l0f[n]] += L.u[l0a[n]];
                 c[l0f[n]] = L.u[l0a[n]];
             }
 
-            pr_halo0(pfield(-1,KC));
-            pr_halo0(pfield(-1,kz));
+            pr_halo0(pfield(-1, KC));
+            pr_halo0(pfield(-1, kz));
         }
 
         // G 40: the solution of level 0 in the shadows
         if(place)
         {
-            PRS sh_(prc,PR_SHADOW);
-            vector<std::function<field&(int)>> f(1,[this](int g) -> field& { return pfield(g,REEFAMR_NVEC); });
+            PRS sh_(prc, PR_SHADOW);
+            vector<std::function<field &(int)>> f(1, [this](int g) -> field &
+                                                  { return pfield(g, REEFAMR_NVEC); });
             sh_down_f(f);
         }
 
         // (the fine faces of a coarse face)
-        const double nfi[3] = {1.0/double(rr[1]*rr[2]), 1.0/double(rr[0]*rr[2]), 1.0/double(rr[0]*rr[1])};
+        const double nfi[3] = {1.0 / double(rr[1] * rr[2]), 1.0 / double(rr[0] * rr[2]), 1.0 / double(rr[0] * rr[1])};
 
-        for(int l=1; l<=maxlev; ++l)
+        for(int l = 1; l <= maxlev; ++l)
         {
             // z and KC of level l: the solution of level l-1
             into(l);
             {
-                PRS pf_(prc,PR_CFILL);
-                fill_cells(l,1,fz,false,1,true);
+                PRS pf_(prc, PR_CFILL);
+                fill_cells(l, 1, fz, false, 1, true);
             }
 
             {
-                PRS po_(prc,PR_OPERATOR);
+                PRS po_(prc, PR_OPERATOR);
                 for(int id : lev[l])
                 {
                     lexer *q = glex(id);
                     const matrix_diag &M = gfd(id)->M;
-                    const double *x = pvec(id,kz), *r = pvec(id,kr);
-                    double *t = pvec(id,KT);
-                    const int sI = q->jmax*q->kmax;
+                    const double *x = pvec(id, kz), *r = pvec(id, kr);
+                    double *t = pvec(id, KT);
+                    const int sI = q->jmax * q->kmax;
                     const int sJ = q->kmax;
-                    const vector<int> &LQ = aq[id+1], &LR = ar[id+1];
-                    const double *Mp=M.p.data(), *Mn=M.n.data(), *Ms=M.s.data(), *Mw=M.w.data(), *Me=M.e.data(), *Mt=M.t.data(), *Mb=M.b.data();
+                    const vector<int> &LQ = aq[id + 1], &LR = ar[id + 1];
+                    const double *Mp = M.p.data(), *Mn = M.n.data(), *Ms = M.s.data(), *Mw = M.w.data(), *Me = M.e.data(), *Mt = M.t.data(), *Mb = M.b.data();
 
-                    for(size_t n=0; n<LQ.size(); ++n)
+                    for(size_t n = 0; n < LQ.size(); ++n)
                     {
                         const int qq = LQ[n], m = LR[n];
-                        t[qq] = r[qq] - (Mp[m]*x[qq] + Mn[m]*x[qq+sI] + Ms[m]*x[qq-sI] + Mw[m]*x[qq+sJ] + Me[m]*x[qq-sJ] + Mt[m]*x[qq+1] + Mb[m]*x[qq-1]);
+                        t[qq] = r[qq] - (Mp[m] * x[qq] + Mn[m] * x[qq + sI] + Ms[m] * x[qq - sI] + Mw[m] * x[qq + sJ] + Me[m] * x[qq - sJ] + Mt[m] * x[qq + 1] + Mb[m] * x[qq - 1]);
                     }
                 }
 
@@ -2813,33 +3084,33 @@ void cfd_amr::pr_prec(int kr, int kz)
                     const int lf = glevel(F.pid);
 
                     // a fine row of the level at its edge: the coarse value at its position
-                    if(lf==l)
-                    pvec(F.pid,KT)[F.qf] += F.kf*pr_xs(F,kz);
+                    if(lf == l)
+                        pvec(F.pid, KT)[F.qf] += F.kf * pr_xs(F, kz);
 
                     // a face of a finer patch: the coarse row (its coupling across the face is folded
                     // into its diagonal, pr_matrix) and the row of the covered cell (the coupling of
                     // the level, cp) take the flux kc of the fine face between the two of them
-                    if(lf==l+1)
+                    if(lf == l + 1)
                     {
-                        const double zc = pvec(F.gc,kz)[F.qc], zp = pvec(F.gp,kz)[F.qp];
-                        pvec(F.gc,KT)[F.qc] -= F.kc*(zc-zp);
+                        const double zc = pvec(F.gc, kz)[F.qc], zp = pvec(F.gp, kz)[F.qp];
+                        pvec(F.gc, KT)[F.qc] -= F.kc * (zc - zp);
 
-                        const int rp = (F.gp<0) ? row0[F.qp] : CP(F.gp)->row[F.qp];
-                        if(rp>=0)
+                        const int rp = (F.gp < 0) ? row0[F.qp] : CP(F.gp)->row[F.qp];
+                        if(rp >= 0)
                         {
-                            const double cp = mcoef(gfd(F.gp)->M,rp,F.d,F.dir);
-                            pvec(F.gp,KT)[F.qp] -= (F.kc + cp*nfi[F.d])*(zp-zc);
+                            const double cp = mcoef(gfd(F.gp)->M, rp, F.d, F.dir);
+                            pvec(F.gp, KT)[F.qp] -= (F.kc + cp * nfi[F.d]) * (zp - zc);
                         }
                     }
                 }
             }
 
-            pr_level_solve(l,KT,kz,KC);
+            pr_level_solve(l, KT, kz, KC);
 
-            if(l<maxlev)
+            if(l < maxlev)
             {
-                PRS pf_(prc,PR_CFILL);
-                fill_cells(l,1,fc,false,1,true);
+                PRS pf_(prc, PR_CFILL);
+                fill_cells(l, 1, fc, false, 1, true);
             }
         }
         return;
@@ -2857,13 +3128,13 @@ void cfd_amr::pr_prec(int kr, int kz)
     // 55 % more time.  With a core per rank every run of validation 65 was faster without it (the
     // pier 1.04-1.08 times the time of G 40 0 instead of 1.40, the off-centre pier and the dam break
     // faster than G 40 0): G 48 0 is the default
-    if(place && p0->G48==1)
-    for(int l=maxlev; l>=1; --l)
-    {
-        if(l<maxlev)
-        pr_residual(kr,kz,KT,l);
-        level_solve(l,(l==maxlev) ? kr : KT);
-    }
+    if(place && p0->G48 == 1)
+        for(int l = maxlev; l >= 1; --l)
+        {
+            if(l < maxlev)
+                pr_residual(kr, kz, KT, l);
+            level_solve(l, (l == maxlev) ? kr : KT);
+        }
 
     // level 0.  Without the down sweep z is still zero here: the composite residual is r itself,
     // restricted under the patches (pr_residual without the operator and the halo fills of z = 0:
@@ -2871,65 +3142,67 @@ void cfd_amr::pr_prec(int kr, int kz)
     // the one of BiCGStab (wave tank, level 0 800 x 40 with a refined band, one rank: 3 % of the
     // time of the projections)
     if(place)
-    pr_residual(kr,kz,KT,0);
+        pr_residual(kr, kz, KT, 0);
     else
     {
-        for(int g=-1; g<(int)P.size(); ++g)
+        for(int g = -1; g < (int)P.size(); ++g)
         {
-            const double *r = pvec(g,kr);
-            double *t = pvec(g,KT);
-            for(int qq : lq[g+1])
-            t[qq] = r[qq];
+            const double *r = pvec(g, kr);
+            double *t = pvec(g, KT);
+            for(int qq : lq[g + 1])
+                t[qq] = r[qq];
         }
-        vector<std::function<field&(int)>> cells, none;
-        cells.push_back([this,KT](int g) -> field& { return pfield(g,KT); });
-        PRS rs_(prc,PR_RESTRICT);
-        for(int l=maxlev; l>0; --l)
-        restrict_level(l,cells,none);
+        vector<std::function<field &(int)>> cells, none;
+        cells.push_back([this, KT](int g) -> field &
+                        { return pfield(g, KT); });
+        PRS rs_(prc, PR_RESTRICT);
+        for(int l = maxlev; l > 0; --l)
+            restrict_level(l, cells, none);
     }
     {
-        PRS p0_(prc,PR_L0CYCLE);
+        PRS p0_(prc, PR_L0CYCLE);
         sc_level &L = mg0->fine();
-        double *t = pvec(-1,KT);
-        double *z = pvec(-1,kz);
-        double *c = pvec(-1,KC);
-        std::fill(L.u.begin(),L.u.end(),0.0);
-        std::fill(L.f.begin(),L.f.end(),0.0);
-        for(size_t n=0; n<l0a.size(); ++n)
-        L.f[l0a[n]] = t[l0f[n]];
+        double *t = pvec(-1, KT);
+        double *z = pvec(-1, kz);
+        double *c = pvec(-1, KC);
+        std::fill(L.u.begin(), L.u.end(), 0.0);
+        std::fill(L.f.begin(), L.f.end(), 0.0);
+        for(size_t n = 0; n < l0a.size(); ++n)
+            L.f[l0a[n]] = t[l0f[n]];
 
         {
-            PRS pw_(prc,PR_WAIT);
+            PRS pw_(prc, PR_WAIT);
             lbar();
         }
         pr_wait();
         const double t0 = MPI_Wtime();
-        mg0->vcycle(0,1,1);
-        tp[1] += MPI_Wtime()-t0;
+        mg0->vcycle(0, 1, 1);
+        tp[1] += MPI_Wtime() - t0;
 
-        for(size_t n=0; n<l0a.size(); ++n)
+        for(size_t n = 0; n < l0a.size(); ++n)
         {
             z[l0f[n]] += L.u[l0a[n]];
             c[l0f[n]] = L.u[l0a[n]];
         }
 
-        pr_halo0(pfield(-1,KC));
+        pr_halo0(pfield(-1, KC));
     }
 
     // G 40: the correction of level 0 in the shadows
     if(place)
     {
-        PRS sh_(prc,PR_SHADOW);
-        vector<std::function<field&(int)>> f(1,[this](int g) -> field& { return pfield(g,REEFAMR_NVEC); });
+        PRS sh_(prc, PR_SHADOW);
+        vector<std::function<field &(int)>> f(1, [this](int g) -> field &
+                                              { return pfield(g, REEFAMR_NVEC); });
         sh_down_f(f);
     }
     pass_on(0);
 
     // up
-    for(int l=1; l<=maxlev; ++l)
+    for(int l = 1; l <= maxlev; ++l)
     {
-        pr_residual(kr,kz,KT,l);
-        level_solve(l,KT);
+        pr_residual(kr, kz, KT, l);
+        level_solve(l, KT);
     }
 }
 
@@ -2943,35 +3216,35 @@ void cfd_amr::pr_prec(int kr, int kz)
 void cfd_amr::pr_overlap()
 {
     const int OV = 3;
-    for(int id=0; id<npat; ++id)
+    for(int id = 0; id < npat; ++id)
     {
         cfd_amr_patch *c = CP(id);
         lexer *pp = c->pp;
-        for(int d=0; d<3; ++d)
-        c->olo[d] = c->ohi[d] = 0;
-        if(!place && !(pr_ras() && lmg_of[id]<0))
-        continue;
-        const int n[3] = {pp->knox,pp->knoy,pp->knoz};
-        for(int d=0; d<3; ++d)
-        {
-            if(rr[d]!=2 || pr_wrap(id,d))
+        for(int d = 0; d < 3; ++d)
+            c->olo[d] = c->ohi[d] = 0;
+        if(!place && !(pr_ras() && lmg_of[id] < 0))
             continue;
-            for(int side=0; side<2; ++side)
+        const int n[3] = {pp->knox, pp->knoy, pp->knoz};
+        for(int d = 0; d < 3; ++d)
+        {
+            if(rr[d] != 2 || pr_wrap(id, d))
+                continue;
+            for(int side = 0; side < 2; ++side)
             {
                 bool sib = false;
-                int a[3] = {0,0,0}, b[3] = {n[0]-1,n[1]-1,n[2]-1};
-                a[d] = b[d] = (side==0) ? -1 : n[d];
+                int a[3] = {0, 0, 0}, b[3] = {n[0] - 1, n[1] - 1, n[2] - 1};
+                a[d] = b[d] = (side == 0) ? -1 : n[d];
                 int I[3];
-                for(I[0]=a[0]; I[0]<=b[0] && !sib; ++I[0])
-                for(I[1]=a[1]; I[1]<=b[1] && !sib; ++I[1])
-                for(I[2]=a[2]; I[2]<=b[2] && !sib; ++I[2])
-                {
-                    const int k = c->mkind[cell_index(pp,I[0],I[1],I[2])];
-                    if(k==0 || k==2)
-                    sib = true;
-                }
+                for(I[0] = a[0]; I[0] <= b[0] && !sib; ++I[0])
+                    for(I[1] = a[1]; I[1] <= b[1] && !sib; ++I[1])
+                        for(I[2] = a[2]; I[2] <= b[2] && !sib; ++I[2])
+                        {
+                            const int k = c->mkind[cell_index(pp, I[0], I[1], I[2])];
+                            if(k == 0 || k == 2)
+                                sib = true;
+                        }
                 if(sib)
-                (side==0 ? c->olo[d] : c->ohi[d]) = OV;
+                    (side == 0 ? c->olo[d] : c->ohi[d]) = OV;
             }
         }
     }
@@ -2981,30 +3254,36 @@ void cfd_amr::pr_overlap()
 // cells around the patches next to them (collective)
 void cfd_amr::pr_coef_fill(int l)
 {
-    for(int lv=1; lv<=maxlev; ++lv)
+    for(int lv = 1; lv <= maxlev; ++lv)
     {
-        if(l>=0 && lv!=l)
-        continue;
+        if(l >= 0 && lv != l)
+            continue;
         for(int id : lev[lv])
         {
             cfd_amr_patch *c = CP(id);
             lexer *pp = c->pp;
             const matrix_diag &M = c->a->M;
             for(field4 *f : c->kc7)
-            std::fill(f->V,f->V+(size_t)pp->imax*pp->jmax*pp->kmax,0.0);
-            for(int i=0; i<pp->knox; ++i)
-            for(int j=0; j<pp->knoy; ++j)
-            for(int k=0; k<pp->knoz; ++k)
-            {
-                const int qq = cell_index(pp,i,j,k);
-                const int r = c->row[qq];
-                if(r<0)
-                continue;
-                c->kc7[0]->V[qq] = M.p[r]; c->kc7[1]->V[qq] = M.n[r]; c->kc7[2]->V[qq] = M.s[r];
-                c->kc7[3]->V[qq] = M.w[r]; c->kc7[4]->V[qq] = M.e[r]; c->kc7[5]->V[qq] = M.t[r]; c->kc7[6]->V[qq] = M.b[r];
-            }
+                std::fill(f->V, f->V + (size_t)pp->imax * pp->jmax * pp->kmax, 0.0);
+            for(int i = 0; i < pp->knox; ++i)
+                for(int j = 0; j < pp->knoy; ++j)
+                    for(int k = 0; k < pp->knoz; ++k)
+                    {
+                        const int qq = cell_index(pp, i, j, k);
+                        const int r = c->row[qq];
+                        if(r < 0)
+                            continue;
+                        c->kc7[0]->V[qq] = M.p[r];
+                        c->kc7[1]->V[qq] = M.n[r];
+                        c->kc7[2]->V[qq] = M.s[r];
+                        c->kc7[3]->V[qq] = M.w[r];
+                        c->kc7[4]->V[qq] = M.e[r];
+                        c->kc7[5]->V[qq] = M.t[r];
+                        c->kc7[6]->V[qq] = M.b[r];
+                    }
         }
-        fill_cells(lv,7,[this](int m, int g) -> double* { return CP(g)->kc7[m]->V; },true);
+        fill_cells(lv, 7, [this](int m, int g) -> double *
+                   { return CP(g)->kc7[m]->V; }, true);
     }
 }
 
@@ -3013,9 +3292,9 @@ void cfd_amr::pr_coef_fill(int l)
 bool cfd_amr::pr_wrap(int id, int d) const
 {
     const r3patch *c = P[id];
-    if(d>1 || !per[d])
-    return false;
-    return c->lo[d]==0 && c->hi[d]==gn(c->lev,d)-1;
+    if(d > 1 || !per[d])
+        return false;
+    return c->lo[d] == 0 && c->hi[d] == gn(c->lev, d) - 1;
 }
 
 void cfd_amr::pr_patch_mg(int id, double dshift)
@@ -3025,84 +3304,93 @@ void cfd_amr::pr_patch_mg(int id, double dshift)
     sc_level &L = c->mg->fine();
     pr_clear(L);
     const matrix_diag &M = c->a->M;
-    const int nx=pp->knox, ny=pp->knoy, nz=pp->knoz;
+    const int nx = pp->knox, ny = pp->knoy, nz = pp->knoz;
     const int *ol = c->olo, *oh = c->ohi;
 
-    if(ol[0]+ol[1]+ol[2]+oh[0]+oh[1]+oh[2]==0)
+    if(ol[0] + ol[1] + ol[2] + oh[0] + oh[1] + oh[2] == 0)
     {
-        const bool wx = pr_wrap(id,0), wy = pr_wrap(id,1);   // (periodic over the whole patch)
-        for(int i=0; i<nx; ++i)
-        for(int j=0; j<ny; ++j)
-        for(int k=0; k<nz; ++k)
-        {
-            const long q = L.idx(i,j,k);
-            const int r = c->row[cell_index(pp,i,j,k)];
-            if(r<0)
-            {
-                pr_coef(c->mg,L,q,1.0,0.0,0.0,0.0,0.0,0.0,0.0);
-                continue;
-            }
-            pr_coef(c->mg,L,q,(dshift==1.0) ? M.p[r] : M.p[r]*dshift,
-                    (i+1<nx || wx) ? M.n[r] : 0.0, (i>0 || wx) ? M.s[r] : 0.0,
-                    (j+1<ny || wy) ? M.w[r] : 0.0, (j>0 || wy) ? M.e[r] : 0.0,
-                    (k+1<nz) ? M.t[r] : 0.0, (k>0) ? M.b[r] : 0.0);
-            L.act[q] = 1;
-        }
+        const bool wx = pr_wrap(id, 0), wy = pr_wrap(id, 1);  // (periodic over the whole patch)
+        for(int i = 0; i < nx; ++i)
+            for(int j = 0; j < ny; ++j)
+                for(int k = 0; k < nz; ++k)
+                {
+                    const long q = L.idx(i, j, k);
+                    const int r = c->row[cell_index(pp, i, j, k)];
+                    if(r < 0)
+                    {
+                        pr_coef(c->mg, L, q, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                        continue;
+                    }
+                    pr_coef(c->mg, L, q, (dshift == 1.0) ? M.p[r] : M.p[r] * dshift,
+                            (i + 1 < nx || wx) ? M.n[r] : 0.0, (i > 0 || wx) ? M.s[r] : 0.0,
+                            (j + 1 < ny || wy) ? M.w[r] : 0.0, (j > 0 || wy) ? M.e[r] : 0.0,
+                            (k + 1 < nz) ? M.t[r] : 0.0, (k > 0) ? M.b[r] : 0.0);
+                    L.act[q] = 1;
+                }
         return;
     }
 
     // with the overlap: the cells of the patch and those of the patches next to it in the box
-    auto in = [&](int i, int j, int k) { return i>=0 && i<nx && j>=0 && j<ny && k>=0 && k<nz; };
-    auto row_o = [&](int i, int j, int k) -> bool     // an overlap cell with a row of the patch there
+    auto in = [&](int i, int j, int k)
+    { return i >= 0 && i < nx && j >= 0 && j < ny && k >= 0 && k < nz; };
+    auto row_o = [&](int i, int j, int k) -> bool  // an overlap cell with a row of the patch there
     {
-        if(i<-ol[0] || i>=nx+oh[0] || j<-ol[1] || j>=ny+oh[1] || k<-ol[2] || k>=nz+oh[2] || in(i,j,k))
-        return false;
-        const int qq = cell_index(pp,i,j,k);
-        return (c->mkind[qq]==0 || c->mkind[qq]==2) && pp->flag4[qq]>0;
+        if(i < -ol[0] || i >= nx + oh[0] || j < -ol[1] || j >= ny + oh[1] || k < -ol[2] || k >= nz + oh[2] || in(i, j, k))
+            return false;
+        const int qq = cell_index(pp, i, j, k);
+        return (c->mkind[qq] == 0 || c->mkind[qq] == 2) && pp->flag4[qq] > 0;
     };
     // (a direction over which the patch is periodic over itself: no overlap there, the couplings
     // across the edge kept)
-    const bool wx = pr_wrap(id,0), wy = pr_wrap(id,1);
+    const bool wx = pr_wrap(id, 0), wy = pr_wrap(id, 1);
     auto keep = [&](int i, int j, int k)
     {
-        if(wx) i = (i+nx)%nx;
-        if(wy) j = (j+ny)%ny;
-        return in(i,j,k) || row_o(i,j,k);
+        if(wx)
+            i = (i + nx) % nx;
+        if(wy)
+            j = (j + ny) % ny;
+        return in(i, j, k) || row_o(i, j, k);
     };
 
-    for(int i=-ol[0]; i<nx+oh[0]; ++i)
-    for(int j=-ol[1]; j<ny+oh[1]; ++j)
-    for(int k=-ol[2]; k<nz+oh[2]; ++k)
-    {
-        const long q = L.idx(i+ol[0],j+ol[1],k+ol[2]);
-        const int qq = cell_index(pp,i,j,k);
-        double cc[7];
-        if(in(i,j,k))
-        {
-            const int r = c->row[qq];
-            if(r<0)
+    for(int i = -ol[0]; i < nx + oh[0]; ++i)
+        for(int j = -ol[1]; j < ny + oh[1]; ++j)
+            for(int k = -ol[2]; k < nz + oh[2]; ++k)
             {
-                pr_coef(c->mg,L,q,1.0,0.0,0.0,0.0,0.0,0.0,0.0);
-                continue;
+                const long q = L.idx(i + ol[0], j + ol[1], k + ol[2]);
+                const int qq = cell_index(pp, i, j, k);
+                double cc[7];
+                if(in(i, j, k))
+                {
+                    const int r = c->row[qq];
+                    if(r < 0)
+                    {
+                        pr_coef(c->mg, L, q, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                        continue;
+                    }
+                    cc[0] = M.p[r];
+                    cc[1] = M.n[r];
+                    cc[2] = M.s[r];
+                    cc[3] = M.w[r];
+                    cc[4] = M.e[r];
+                    cc[5] = M.t[r];
+                    cc[6] = M.b[r];
+                }
+                else if(row_o(i, j, k))
+                {
+                    for(int m = 0; m < 7; ++m)
+                        cc[m] = c->kc7[m]->V[qq];
+                }
+                else
+                {
+                    pr_coef(c->mg, L, q, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    continue;
+                }
+                pr_coef(c->mg, L, q, cc[0] * dshift,
+                        keep(i + 1, j, k) ? cc[1] : 0.0, keep(i - 1, j, k) ? cc[2] : 0.0,
+                        keep(i, j + 1, k) ? cc[3] : 0.0, keep(i, j - 1, k) ? cc[4] : 0.0,
+                        keep(i, j, k + 1) ? cc[5] : 0.0, keep(i, j, k - 1) ? cc[6] : 0.0);
+                L.act[q] = 1;
             }
-            cc[0]=M.p[r]; cc[1]=M.n[r]; cc[2]=M.s[r]; cc[3]=M.w[r]; cc[4]=M.e[r]; cc[5]=M.t[r]; cc[6]=M.b[r];
-        }
-        else if(row_o(i,j,k))
-        {
-            for(int m=0; m<7; ++m)
-            cc[m] = c->kc7[m]->V[qq];
-        }
-        else
-        {
-            pr_coef(c->mg,L,q,1.0,0.0,0.0,0.0,0.0,0.0,0.0);
-            continue;
-        }
-        pr_coef(c->mg,L,q,cc[0]*dshift,
-                keep(i+1,j,k) ? cc[1] : 0.0, keep(i-1,j,k) ? cc[2] : 0.0,
-                keep(i,j+1,k) ? cc[3] : 0.0, keep(i,j-1,k) ? cc[4] : 0.0,
-                keep(i,j,k+1) ? cc[5] : 0.0, keep(i,j,k-1) ? cc[6] : 0.0);
-        L.act[q] = 1;
-    }
 }
 
 // patch-local V-cycle with the right-hand side kt on the patch rows, added to z (and to kc)
@@ -3111,65 +3399,64 @@ void cfd_amr::pr_patch_solve(int id, int kt, int kz, int kc)
     const double t0 = MPI_Wtime();
     cfd_amr_patch *c = CP(id);
     lexer *pp = c->pp;
-    const double *t = pvec(id,kt);
-    double *z = pvec(id,kz);
-    double *cc = (kc>=0) ? pvec(id,kc) : nullptr;
+    const double *t = pvec(id, kt);
+    double *z = pvec(id, kz);
+    double *cc = (kc >= 0) ? pvec(id, kc) : nullptr;
     sc_level &L = c->mg->fine();
     const int *ol = c->olo, *oh = c->ohi;
 
-    std::fill(L.u.begin(),L.u.end(),0.0);
-    std::fill(L.f.begin(),L.f.end(),0.0);
-    for(int i=0; i<pp->knox; ++i)
-    for(int j=0; j<pp->knoy; ++j)
-    for(int k=0; k<pp->knoz; ++k)
-    {
-        const int qq = cell_index(pp,i,j,k);
-        if(c->row[qq]>=0)
-        L.f[L.idx(i+ol[0],j+ol[1],k+ol[2])] = t[qq];
-    }
+    std::fill(L.u.begin(), L.u.end(), 0.0);
+    std::fill(L.f.begin(), L.f.end(), 0.0);
+    for(int i = 0; i < pp->knox; ++i)
+        for(int j = 0; j < pp->knoy; ++j)
+            for(int k = 0; k < pp->knoz; ++k)
+            {
+                const int qq = cell_index(pp, i, j, k);
+                if(c->row[qq] >= 0)
+                    L.f[L.idx(i + ol[0], j + ol[1], k + ol[2])] = t[qq];
+            }
     // G 40: the overlap (the cells of the patches next to it, their right-hand side filled)
-    if(ol[0]+ol[1]+ol[2]+oh[0]+oh[1]+oh[2]>0)
-    for(int i=-ol[0]; i<pp->knox+oh[0]; ++i)
-    for(int j=-ol[1]; j<pp->knoy+oh[1]; ++j)
-    for(int k=-ol[2]; k<pp->knoz+oh[2]; ++k)
-    {
-        if(i>=0 && i<pp->knox && j>=0 && j<pp->knoy && k>=0 && k<pp->knoz)
-        continue;
-        const int qq = cell_index(pp,i,j,k);
-        if((c->mkind[qq]==0 || c->mkind[qq]==2) && pp->flag4[qq]>0)
-        L.f[L.idx(i+ol[0],j+ol[1],k+ol[2])] = t[qq];
-    }
+    if(ol[0] + ol[1] + ol[2] + oh[0] + oh[1] + oh[2] > 0)
+        for(int i = -ol[0]; i < pp->knox + oh[0]; ++i)
+            for(int j = -ol[1]; j < pp->knoy + oh[1]; ++j)
+                for(int k = -ol[2]; k < pp->knoz + oh[2]; ++k)
+                {
+                    if(i >= 0 && i < pp->knox && j >= 0 && j < pp->knoy && k >= 0 && k < pp->knoz)
+                        continue;
+                    const int qq = cell_index(pp, i, j, k);
+                    if((c->mkind[qq] == 0 || c->mkind[qq] == 2) && pp->flag4[qq] > 0)
+                        L.f[L.idx(i + ol[0], j + ol[1], k + ol[2])] = t[qq];
+                }
 
-    c->mg->vcycle(0,2,2);
+    c->mg->vcycle(0, 2, 2);
 
-    for(int i=0; i<pp->knox; ++i)
-    for(int j=0; j<pp->knoy; ++j)
-    for(int k=0; k<pp->knoz; ++k)
-    {
-        const int qq = cell_index(pp,i,j,k);
-        if(c->row[qq]<0)
-        continue;
-        const double u = L.u[L.idx(i+ol[0],j+ol[1],k+ol[2])];
-        z[qq] += u;
-        if(cc)
-        cc[qq] += u;
-    }
-    tp[0] += MPI_Wtime()-t0;
+    for(int i = 0; i < pp->knox; ++i)
+        for(int j = 0; j < pp->knoy; ++j)
+            for(int k = 0; k < pp->knoz; ++k)
+            {
+                const int qq = cell_index(pp, i, j, k);
+                if(c->row[qq] < 0)
+                    continue;
+                const double u = L.u[L.idx(i + ol[0], j + ol[1], k + ol[2])];
+                z[qq] += u;
+                if(cc)
+                    cc[qq] += u;
+            }
+    tp[0] += MPI_Wtime() - t0;
 }
 
-namespace
-{
+namespace {
 struct pr_space
 {
-    static const int B=NS, R=NR, RH=NRH, PV=NPV, VV=NVV, S=NS, T=NT, PH=NPH, SH=NSH;
+    static const int B = NS, R = NR, RH = NRH, PV = NPV, VV = NVV, S = NS, T = NT, PH = NPH, SH = NSH;
     cfd_amr *a;
-    void apply(int x, int y) { a->pr_apply(x,y); }
-    void prec(int r, int z) { a->pr_prec(r,z); }
-    double dot(int x, int y) { return a->pr_dot(x,y); }
+    void apply(int x, int y) { a->pr_apply(x, y); }
+    void prec(int r, int z) { a->pr_prec(r, z); }
+    double dot(int x, int y) { return a->pr_dot(x, y); }
     void op_start() { a->pr_start(); }
-    void op_p(double beta, double om) { a->pr_p(beta,om); }
+    void op_p(double beta, double om) { a->pr_p(beta, om); }
     void op_s(double alp) { a->pr_s(alp); }
-    void op_x(double alp, double om) { a->pr_x(alp,om); }
+    void op_x(double alp, double om) { a->pr_x(alp, om); }
 };
 
 // a composite solve that did not converge: the iteration limit N 46 reached above the tolerance,
@@ -3179,15 +3466,15 @@ struct pr_space
 // the refinement of NHFLOW and FNPF do
 void pr_warn(lexer *p, const char *what, int it, double tol, double bn, double rn)
 {
-    if(p->mpirank!=0)
-    return;
+    if(p->mpirank != 0)
+        return;
     if(!std::isfinite(rn) || !std::isfinite(bn))
-    cout<<"CFD AMR WARNING - "<<what<<": the residual is not a number after "<<it<<" iterations (step "<<p->count<<")"<<endl;
-    else if(it>=p->N46 && bn>0.0 && rn/bn>tol)
-    cout<<"CFD AMR WARNING - "<<what<<": iteration limit N 46 = "<<p->N46<<" reached, res "<<rn/bn<<" (step "<<p->count<<")"<<endl;
+        cout << "CFD AMR WARNING - " << what << ": the residual is not a number after " << it << " iterations (step " << p->count << ")" << endl;
+    else if(it >= p->N46 && bn > 0.0 && rn / bn > tol)
+        cout << "CFD AMR WARNING - " << what << ": iteration limit N 46 = " << p->N46 << " reached, res " << rn / bn << " (step " << p->count << ")" << endl;
 }
 
-}
+}  // namespace
 
 // the faces at the patch edges after the solve: corrected with the flux of the composite rows
 void cfd_amr::pr_correct(int s)
@@ -3196,25 +3483,25 @@ void cfd_amr::pr_correct(int s)
 
     for(const cfd_amr_cf &F : cf)
     {
-        const double xf = pvec(F.pid,-1)[F.qf];
-        const double xc = pr_xs(F,-1);
-        field &ff = CP(F.pid)->pmom->amr_velout(CP(F.pid)->a,F.d,s);
+        const double xf = pvec(F.pid, -1)[F.qf];
+        const double xc = pr_xs(F, -1);
+        field &ff = CP(F.pid)->pmom->amr_velout(CP(F.pid)->a, F.d, s);
         // (D 32: kf 0 on a face closed in a solid, its velocity stays F.ustar = 0)
-        if(F.kf==0.0)
+        if(F.kf == 0.0)
         {
-        ff(F.ff[0],F.ff[1],F.ff[2]) = F.ustar;
-        continue;
+            ff(F.ff[0], F.ff[1], F.ff[2]) = F.ustar;
+            continue;
         }
-        const double rof = F.ap/(F.kf*F.dist*F.dxnf);
+        const double rof = F.ap / (F.kf * F.dist * F.dxnf);
         // (F 41: the ghost fluid method across the face, gs and gf of pr_weights)
-        ff(F.ff[0],F.ff[1],F.ff[2]) = F.ustar - double(F.dir)*alpha*p0->dt*(F.gs*xc-F.gf*xf)/(F.dist*rof);
+        ff(F.ff[0], F.ff[1], F.ff[2]) = F.ustar - double(F.dir) * alpha * p0->dt * (F.gs * xc - F.gf * xf) / (F.dist * rof);
     }
 }
 
 // the projection of stage s on all grids
 void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
 {
-    PRS ps_(prc,PR_ASSEMBLY,true);
+    PRS ps_(prc, PR_ASSEMBLY, true);
     const double alpha = mom0->amr_alpha(s);
     const double t0 = MPI_Wtime();
 
@@ -3223,26 +3510,26 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
     fill_vel_after(s);
     pr_predict(s);
 
-    field &u0 = mom0->amr_velout(a0,0,s), &v0 = mom0->amr_velout(a0,1,s), &w0 = mom0->amr_velout(a0,2,s);
+    field &u0 = mom0->amr_velout(a0, 0, s), &v0 = mom0->amr_velout(a0, 1, s), &w0 = mom0->amr_velout(a0, 2, s);
 
     // F 41 1: the faces at the patch edges are assembled by the composite operator (pr_matrix,
     // pr_apply), with the ghost fluid method across them; the rows of each grid (pic_gfm_matrix)
     // leave them: the fine cell to the cell around the patch, the coarse cell to the covered one
-    std::set<std::array<int,5>> gfm_edge;
-    std::map<lexer*,int> gfm_grid;
-    const std::function<bool(lexer*,int,int,int,int)> gfm_keep = [&](lexer *q, int i, int j, int k, int sd) -> bool
+    std::set<std::array<int, 5>> gfm_edge;
+    std::map<lexer *, int> gfm_grid;
+    const std::function<bool(lexer *, int, int, int, int)> gfm_keep = [&](lexer *q, int i, int j, int k, int sd) -> bool
     {
         const auto it = gfm_grid.find(q);
-        return it!=gfm_grid.end() && gfm_edge.count({it->second,i,j,k,sd})>0;
+        return it != gfm_grid.end() && gfm_edge.count({it->second, i, j, k, sd}) > 0;
     };
     if(gfm_single(p0))
     {
-        for(int g=-1; g<npat; ++g)
-        gfm_grid[glex(g)] = g;
+        for(int g = -1; g < npat; ++g)
+            gfm_grid[glex(g)] = g;
         for(const cfd_amr_cf &F : cf)
         {
-            gfm_edge.insert({F.pid,F.fi[0],F.fi[1],F.fi[2],2*F.d+(F.dir>0 ? 0 : 1)});
-            gfm_edge.insert({F.gc,F.ci[0],F.ci[1],F.ci[2],2*F.d+(F.dir>0 ? 1 : 0)});
+            gfm_edge.insert({F.pid, F.fi[0], F.fi[1], F.fi[2], 2 * F.d + (F.dir > 0 ? 0 : 1)});
+            gfm_edge.insert({F.gc, F.ci[0], F.ci[1], F.ci[2], 2 * F.d + (F.dir > 0 ? 1 : 0)});
         }
 
         // G 40: the coarse cells of the edges of the level-1 patches are in the shadows; the level-0
@@ -3250,101 +3537,101 @@ void cfd_amr::pr_project(lexer *p, ghostcell *pgc, int s)
         // rows fold the face, sh_folds)
         if(place)
         {
-            const int jk = p0->jmax*p0->kmax;
-            for(size_t r=0; r<pu_key.rq.size(); ++r)
-            for(size_t q=0; q<pu_key.rq[r].size(); ++q)
-            {
-                const int t = pu_key.rt[r][q];
-                if(t%3==2)
-                continue;
-                const int qq = pu_key.rq[r][q];
-                const int d = t/6, dir = ((t/3)%2) ? 1 : -1;
-                gfm_edge.insert({-1,qq/jk + p0->imin,(qq%jk)/p0->kmax + p0->jmin,qq%p0->kmax + p0->kmin,2*d+(dir>0 ? 1 : 0)});
-            }
+            const int jk = p0->jmax * p0->kmax;
+            for(size_t r = 0; r < pu_key.rq.size(); ++r)
+                for(size_t q = 0; q < pu_key.rq[r].size(); ++q)
+                {
+                    const int t = pu_key.rt[r][q];
+                    if(t % 3 == 2)
+                        continue;
+                    const int qq = pu_key.rq[r][q];
+                    const int d = t / 6, dir = ((t / 3) % 2) ? 1 : -1;
+                    gfm_edge.insert({-1, qq / jk + p0->imin, (qq % jk) / p0->kmax + p0->jmin, qq % p0->kmax + p0->kmin, 2 * d + (dir > 0 ? 1 : 0)});
+                }
         }
         pic_gfm_keep(&gfm_keep);
     }
 
-    pflow0->pressure_io(p,a0,pgc);
-    press0->amr_prepare(p,a0,pois0,pgc,u0,v0,w0,alpha);
+    pflow0->pressure_io(p, a0, pgc);
+    press0->amr_prepare(p, a0, pois0, pgc, u0, v0, w0, alpha);
 
-    for(int id=0; id<npat; ++id)
+    for(int id = 0; id < npat; ++id)
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc,c->a,a0);
+        cfd_amr_scope ps(pgc, c->a, a0);
         momentum_rk *m = c->pmom;
-        c->pflow->pressure_io(c->pp,c->a,pgc);
-        c->ppress->amr_prepare(c->pp,c->a,c->ppois,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s),alpha);
+        c->pflow->pressure_io(c->pp, c->a, pgc);
+        c->ppress->amr_prepare(c->pp, c->a, c->ppois, pgc, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s), alpha);
     }
     pic_gfm_keep(nullptr);
 
     pr_matrix(s);
 
     // right-hand side into NS, A x0 into NVV (x0 = 0: pcorr cleared by pjm_corr::rhs)
-    for(int g=-1; g<npat; ++g)
+    for(int g = -1; g < npat; ++g)
     {
         const double *R = gfd(g)->rhsvec.V.data();
-        double *b = pvec(g,NS);
-        for(size_t n=0; n<lq[g+1].size(); ++n)
-        b[lq[g+1][n]] = R[lr[g+1][n]];
-        for(int qq : cq[g+1])
-        b[qq] = 0.0;
+        double *b = pvec(g, NS);
+        for(size_t n = 0; n < lq[g + 1].size(); ++n)
+            b[lq[g + 1][n]] = R[lr[g + 1][n]];
+        for(int qq : cq[g + 1])
+            b[qq] = 0.0;
     }
 
-    pr_apply(-1,NVV);
+    pr_apply(-1, NVV);
 
     double bn, rn;
     pr_space sp{this};
     int it;
     {
-        PRS pk_(prc,PR_KRYLOV);
-        it = reefamr_bicgstab(sp,p->N44,p->N46,bn,rn,&tm[5],&tm[6],nullptr,0.0,nullptr,p->G48==2);
+        PRS pk_(prc, PR_KRYLOV);
+        it = reefamr_bicgstab(sp, p->N44, p->N46, bn, rn, &tm[5], &tm[6], nullptr, 0.0, nullptr, p->G48 == 2);
     }
 
-    pr_warn(p,"composite projection",it,p->N44,bn,rn);
+    pr_warn(p, "composite projection", it, p->N44, bn, rn);
     pr_it_last = it;
     pr_it_total += it;
     ++pr_solves;
-    pr_res_last = bn>0.0 ? rn/bn : 0.0;
+    pr_res_last = bn > 0.0 ? rn / bn : 0.0;
     p->solveriter = it;
     p->poissoniter = it;
     p->final_res = pr_res_last;
 
-    PRS pf_(prc,PR_FINISH);
+    PRS pf_(prc, PR_FINISH);
     pr_sync(-1);
 
     // pressure and velocities of every grid
-    press0->amr_finish(p,a0,pgc,u0,v0,w0,alpha);
+    press0->amr_finish(p, a0, pgc, u0, v0, w0, alpha);
 
-    for(int id=0; id<npat; ++id)
+    for(int id = 0; id < npat; ++id)
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc,c->a,a0);
+        cfd_amr_scope ps(pgc, c->a, a0);
         momentum_rk *m = c->pmom;
-        c->ppress->amr_finish(c->pp,c->a,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s),alpha);
+        c->ppress->amr_finish(c->pp, c->a, pgc, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s), alpha);
     }
 
     fill_vel_after(s);
     pr_correct(s);
 
-    mom0->amr_project_after(p,a0,pgc,u0,v0,w0);
-    for(int id=0; id<npat; ++id)
+    mom0->amr_project_after(p, a0, pgc, u0, v0, w0);
+    for(int id = 0; id < npat; ++id)
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc,c->a,a0);
+        cfd_amr_scope ps(pgc, c->a, a0);
         momentum_rk *m = c->pmom;
-        patch_relax_vel(id,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s));
-        m->amr_project_after(c->pp,c->a,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s));
+        patch_relax_vel(id, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s));
+        m->amr_project_after(c->pp, c->a, pgc, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s));
     }
 
     // F 41 1, 2: the velocity of the water extended into the air on the patches, level by level
-    single_extend(pgc,s);
+    single_extend(pgc, s);
 
     restrict_vel(s);
     cf_coarse_faces(s);
 
     // all projections of the step (the driver prints the sum and resets it)
-    p->poissontime += MPI_Wtime()-t0;
+    p->poissontime += MPI_Wtime() - t0;
 }
 
 // --------------------------------------------------------------------- level projection (G 7 1)
@@ -3353,39 +3640,40 @@ void cfd_amr::pr_components()
 {
     const int ng = (int)GP.size();
     vector<int> up(ng);
-    for(int g=0; g<ng; ++g)
-    up[g] = g;
-    std::function<int(int)> root = [&](int g) { while(up[g]!=g) { up[g] = up[up[g]]; g = up[g]; } return g; };
+    for(int g = 0; g < ng; ++g)
+        up[g] = g;
+    std::function<int(int)> root = [&](int g)
+    { while(up[g]!=g) { up[g] = up[up[g]]; g = up[g]; } return g; };
 
-    for(int a=0; a<ng; ++a)
-    for(int b=a+1; b<ng; ++b)
-    {
-        const r3gpatch &A = GP[a], &B = GP[b];
-        if(A.lev!=B.lev)
-        continue;
-        for(int d=0; d<3; ++d)
+    for(int a = 0; a < ng; ++a)
+        for(int b = a + 1; b < ng; ++b)
         {
-            if(!(A.hi[d]+1==B.lo[d] || B.hi[d]+1==A.lo[d]))
-            continue;
-            bool ov = true;
-            for(int e=0; e<3; ++e)
-            if(e!=d && (A.lo[e]>B.hi[e] || B.lo[e]>A.hi[e]))
-            ov = false;
-            if(ov)
-            up[root(a)] = root(b);
+            const r3gpatch &A = GP[a], &B = GP[b];
+            if(A.lev != B.lev)
+                continue;
+            for(int d = 0; d < 3; ++d)
+            {
+                if(!(A.hi[d] + 1 == B.lo[d] || B.hi[d] + 1 == A.lo[d]))
+                    continue;
+                bool ov = true;
+                for(int e = 0; e < 3; ++e)
+                    if(e != d && (A.lo[e] > B.hi[e] || B.lo[e] > A.hi[e]))
+                        ov = false;
+                if(ov)
+                    up[root(a)] = root(b);
+            }
         }
-    }
 
-    vector<int> num(ng,-1);
+    vector<int> num(ng, -1);
     ncomp = 0;
-    for(int g=0; g<ng; ++g)
+    for(int g = 0; g < ng; ++g)
     {
         const int r = root(g);
-        if(num[r]<0)
-        num[r] = ncomp++;
+        if(num[r] < 0)
+            num[r] = ncomp++;
     }
-    for(int id=0; id<npat; ++id)
-    CP(id)->comp = num[root(P[id]->gid)];
+    for(int id = 0; id < npat; ++id)
+        CP(id)->comp = num[root(P[id]->gid)];
 }
 
 // the projection of stage s on the patches of level l alone: the faces at the patch edges keep the
@@ -3396,17 +3684,19 @@ void cfd_amr::pr_components()
 // made compatible (the round-off of the coarser solve) and the correction gets the mean 0.
 void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
 {
-    PRS ps_(prc,PR_ASSEMBLY,true);
+    PRS ps_(prc, PR_ASSEMBLY, true);
     const double alpha = mom0->amr_alpha(s);
     const double t0 = MPI_Wtime();
 
     auto vel_after = [&]()
     {
         vector<fspec> fs;
-        for(int c=0; c<3; ++c)
-        fs.push_back({c,1,[this,s,c,l](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_velout(gfd(g),c,s) : tsf(g,c); },
-                          [this,s,c](int g) -> field& { return gmom(g)->amr_velout(gfd(g),c,s); }});
-        fill(l,fs);
+        for(int c = 0; c < 3; ++c)
+            fs.push_back({c, 1, [this, s, c, l](int g) -> field &
+                          { return glevel(g) == l ? gmom(g)->amr_velout(gfd(g), c, s) : tsf(g, c); },
+                          [this, s, c](int g) -> field &
+                          { return gmom(g)->amr_velout(gfd(g), c, s); }});
+        fill(l, fs);
     };
 
     vel_after();
@@ -3420,15 +3710,17 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
     // coarse one across the edge, the patch takes its own flux there (the coarser level takes it
     // in the synchronisation at the end of the level-0 step)
     // G 40: the coarse data of the level-1 edges in the shadows (level 0 at the time of the stage)
-    if(place && l==1)
+    if(place && l == 1)
     {
-        vector<std::function<field&(int)>> f;
-        f.push_back([this](int g) -> field& { return gfd(g)->phi; });
-        vector<int> ms = {0,1,2,tl_press,tl_phi};
+        vector<std::function<field &(int)>> f;
+        f.push_back([this](int g) -> field &
+                    { return gfd(g)->phi; });
+        vector<int> ms = {0, 1, 2, tl_press, tl_phi};
         if(scal)
-        ms.push_back(tl_s);
+            ms.push_back(tl_s);
         for(int m : ms)
-        f.push_back([this,m](int g) -> field& { return tsf(g,m); });
+            f.push_back([this, m](int g) -> field &
+                        { return tsf(g, m); });
         sh_down_f(f);
     }
 
@@ -3438,58 +3730,92 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
     for(cfd_amr_cf &F : cf)
     {
         cfd_amr_patch *c = CP(F.pid);
-        if(c->lev!=l)
-        continue;
-        field &fc = tsf(F.gface,F.d);
-        double v = fc(F.cf[0],F.cf[1],F.cf[2]);
-        for(int t=0; t<3; ++t)
-        if(t!=F.d)
-        v += cell_slope(fc,F.gface,F.cf,t,1)*(F.o[t]==0 ? -0.25 : 0.25);
+        if(c->lev != l)
+            continue;
+        field &fc = tsf(F.gface, F.d);
+        double v = fc(F.cf[0], F.cf[1], F.cf[2]);
+        for(int t = 0; t < 3; ++t)
+            if(t != F.d)
+                v += cell_slope(fc, F.gface, F.cf, t, 1) * (F.o[t] == 0 ? -0.25 : 0.25);
 
         lexer *pp = c->pp;
         lexer *qc = glex(F.gc), *qp = glex(F.gp);
-        const double pC = tsf(F.gc,tl_press).V[F.qc];
-        const double pP = tsf(F.gp,tl_press).V[F.qp];
+        const double pC = tsf(F.gc, tl_press).V[F.qc];
+        const double pP = tsf(F.gp, tl_press).V[F.qp];
         double pCs = -F.hs;
-        for(int m=0; m<F.ns; ++m)
-        pCs += F.sw[m]*tsf(F.sg[m],tl_press).V[F.sq[m]];
+        for(int m = 0; m < F.ns; ++m)
+            pCs += F.sw[m] * tsf(F.sg[m], tl_press).V[F.sq[m]];
         const double pf = c->a->press.V[F.qf] - F.hf;
 
-        field &lc = tsf(F.gc,tl_phi), &lp = tsf(F.gp,tl_phi);
-        const double phC = lc(F.ci[0],F.ci[1],F.ci[2]);
-        const double phP = lp(F.pi[0],F.pi[1],F.pi[2]);
-        const double wc = 0.5*(interface_width(qc,lc,F.ci[0],F.ci[1],F.ci[2]) + interface_width(qp,lp,F.pi[0],F.pi[1],F.pi[2]));
-        const double Hc = heaviside(0.5*(phC+phP),wc);
-        const double fpc = porfac(qc,0.5*(gfd(F.gc)->porosity.V[F.qc] + gfd(F.gp)->porosity.V[F.qp]));
-        const double roc = rmix(qc,Hc,scal ? 0.5*(tsf(F.gc,tl_s).V[F.qc] + tsf(F.gp,tl_s).V[F.qp]) : 0.0)/fpc;
+        field &lc = tsf(F.gc, tl_phi), &lp = tsf(F.gp, tl_phi);
+        const double phC = lc(F.ci[0], F.ci[1], F.ci[2]);
+        const double phP = lp(F.pi[0], F.pi[1], F.pi[2]);
+        const double wc = 0.5 * (interface_width(qc, lc, F.ci[0], F.ci[1], F.ci[2]) + interface_width(qp, lp, F.pi[0], F.pi[1], F.pi[2]));
+        const double Hc = heaviside(0.5 * (phC + phP), wc);
+        const double fpc = porfac(qc, 0.5 * (gfd(F.gc)->porosity.V[F.qc] + gfd(F.gp)->porosity.V[F.qp]));
+        const double roc = rmix(qc, Hc, scal ? 0.5 * (tsf(F.gc, tl_s).V[F.qc] + tsf(F.gp, tl_s).V[F.qp]) : 0.0) / fpc;
 
-        lexer *ql = (F.dir>0) ? qp : qc;
-        const double *dp[3] = {ql->DXP,ql->DYP,ql->DZP};
-        const int Lc = (F.dir>0) ? F.pi[F.d] : F.ci[F.d];
-        const double Gc = double(F.dir)*(pC-pP)/(dp[F.d][Lc+marge]*roc);
-        const double Gf = double(F.dir)*(pCs-pf)/(F.dist*F.rof);
+        lexer *ql = (F.dir > 0) ? qp : qc;
+        const double *dp[3] = {ql->DXP, ql->DYP, ql->DZP};
+        const int Lc = (F.dir > 0) ? F.pi[F.d] : F.ci[F.d];
+        double Gc = double(F.dir) * (pC - pP) / (dp[F.d][Lc + marge] * roc);
+        double Gf = double(F.dir) * (pCs - pf) / (F.dist * F.rof);
+
+        // F 41 1: the gradients of the ghost fluid method, as pr_predict (the coarse face as the
+        // coarse momentum took it, the fine face with gs and gf of pr_weights; the whole pressures,
+        // p = 0 in the air, and the gravity kept where the surface lies between)
+        bool hyd = F.hok;
+        if(gfm_single(p0))
+        {
+            const double pm = (F.dir > 0) ? pP : pC, fm = (F.dir > 0) ? phP : phC;
+            const double pl = (F.dir > 0) ? pC : pP, fl = (F.dir > 0) ? phC : phP;
+            const double dx = dp[F.d][Lc + marge];
+            const double wm = pic_gfm_wet41_level((F.dir > 0) ? qp : qc), wl = pic_gfm_wet41_level((F.dir > 0) ? qc : qp);
+            double g = 0.0;
+            if(fm >= wm && fl >= wl)
+                g = (pl - pm) / dx;
+            else if(fm >= wm)
+                g = -pm / (pic_gfm_theta(fm, fl) * dx);
+            else if(fl >= wl)
+                g = pl / (pic_gfm_theta(fl, fm) * dx);
+            Gc = g / roc;
+
+            if(F.gs != 1.0 || F.gf != 1.0)
+            {
+                hyd = false;
+                double ps = 0.0;
+                for(int m = 0; m < F.ns; ++m)
+                    ps += F.sw[m] * tsf(F.sg[m], tl_press).V[F.sq[m]];
+                Gf = double(F.dir) * (F.gs * ps - F.gf * c->a->press.V[F.qf]) / (F.dist * F.rof);
+            }
+        }
 
         // the share of the direct forcing alone (pr_predict)
-        const double Hf = MAX(forced_share(F.gface,F.cf,F.d),forced_share(F.pid,F.ff,F.d));
-        v += (1.0-Hf)*alpha*pp->dt*(Gc-Gf);
-        if(F.hok && F.d==2)
-        v -= (1.0-Hf)*alpha*pp->dt*p0->W22*fpc;
+        const double Hcs = forced_share(F.gface, F.cf, F.d);
+        const double Hf = MAX(Hcs, forced_share(F.pid, F.ff, F.d));
+        // the fine face deeper in a solid than the coarse face: the share 1-Hf of the coarse stage
+        // velocity (pr_predict)
+        if(!bodies && Hf > Hcs)
+            v *= (1.0 - Hf) / (1.0 - Hcs);
+        v += (1.0 - Hf) * alpha * pp->dt * (Gc - Gf);
+        if(hyd && F.d == 2)
+            v -= (1.0 - Hf) * alpha * pp->dt * p0->W22 * fpc;
 
         // D 1 2: a closed face takes no flux
-        if(p0->D1==2 && F.ap==0.0)
-        v = 0.0;
+        if(p0->D1 == 2 && F.ap == 0.0)
+            v = 0.0;
 
         F.ustar = v;
-        c->pmom->amr_velout(c->a,F.d,s)(F.ff[0],F.ff[1],F.ff[2]) = v;
+        c->pmom->amr_velout(c->a, F.d, s)(F.ff[0], F.ff[1], F.ff[2]) = v;
     }
 
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc,c->a,a0);
+        cfd_amr_scope ps(pgc, c->a, a0);
         momentum_rk *m = c->pmom;
-        c->pflow->pressure_io(c->pp,c->a,pgc);
-        c->ppress->amr_prepare(c->pp,c->a,c->ppois,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s),alpha);
+        c->pflow->pressure_io(c->pp, c->a, pgc);
+        c->ppress->amr_prepare(c->pp, c->a, c->ppois, pgc, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s), alpha);
     }
 
     // the faces at the patch edges Dirichlet: the coupling of the fine cell to the coarse value at
@@ -3498,147 +3824,150 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
     // boundary of fixed pressure, regular)
     for(cfd_amr_cf &F : cf)
     {
-        if(CP(F.pid)->lev!=l)
-        continue;
+        if(CP(F.pid)->lev != l)
+            continue;
         // (D 1 2: the open fraction of the face)
-        F.kf = cf_shut(F) ? 0.0 : F.ap/(F.rof*F.dist*F.dxnf);
+        F.kf = cf_shut(F) ? 0.0 : F.ap / (F.rof * F.dist * F.dxnf);
         // X 49: the open share of the face (pr_matrix)
-        if(p0->X49>0)
+        if(p0->X49 > 0)
         {
             // (X 49 1: the share of the bodies alone, 2 with the solids)
-            double o = 1.0 - MAX(forcing_share_face(glex(F.gface),gfd(F.gface),F.cf[0],F.cf[1],F.cf[2],F.d,p0->X49==2),
-                                 forcing_share_face(glex(F.pid),gfd(F.pid),F.ff[0],F.ff[1],F.ff[2],F.d,p0->X49==2));
-            if(o<1.0e-3)
-            o = 0.0;
+            double o = 1.0 - MAX(forcing_share_face(glex(F.gface), gfd(F.gface), F.cf[0], F.cf[1], F.cf[2], F.d, p0->X49 == 2),
+                                 forcing_share_face(glex(F.pid), gfd(F.pid), F.ff[0], F.ff[1], F.ff[2], F.d, p0->X49 == 2));
+            if(o < 1.0e-3)
+                o = 0.0;
             F.kf *= o;
         }
         matrix_diag &Mf = CP(F.pid)->a->M;
-        double &cfn = mcoef(Mf,F.nf,F.d,F.dir);
-        Mf.p[F.nf] += cfn + F.kf;
+        double &cfn = mcoef(Mf, F.nf, F.d, F.dir);
+        // (F 41 1: a fine cell in the air keeps its row p = 0; gf on the diagonal, the coarse
+        // correction 0 at the coarse value or at the surface)
+        if(F.fw)
+            Mf.p[F.nf] += cfn + F.kf * F.gf;
         cfn = 0.0;
     }
     if(pr_ovl)
-    pr_coef_fill(l);
+        pr_coef_fill(l);
     for(int id : lev[l])
     {
-        if(lmg_of[id]>=0)
-        continue;
-        pr_patch_mg(id,1.0+1.0e-6);
+        if(lmg_of[id] >= 0)
+            continue;
+        pr_patch_mg(id, 1.0 + 1.0e-6);
         CP(id)->mg->coarsen();
     }
-    for(int m=0; m<(int)lmg.size(); ++m)
-    if(P[lmg[m].ids[0]]->lev==l)
-    pr_level_mg_fill(m);
+    for(int m = 0; m < (int)lmg.size(); ++m)
+        if(P[lmg[m].ids[0]]->lev == l)
+            pr_level_mg_fill(m);
 
     prl = l;
     prg = lev[l];
 
     // components with a boundary of fixed pressure (a coupling to a cell outside the domain)
-    vector<double> cs(3*ncomp,0.0);     // sum b V, sum V, fixed-pressure faces
+    vector<double> cs(3 * ncomp, 0.0);  // sum b V, sum V, fixed-pressure faces
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
         lexer *q = c->pp;
         const matrix_diag &M = c->a->M;
-        const int sI = q->jmax*q->kmax, sJ = q->kmax;
-        for(size_t n=0; n<aq[id+1].size(); ++n)
+        const int sI = q->jmax * q->kmax, sJ = q->kmax;
+        for(size_t n = 0; n < aq[id + 1].size(); ++n)
         {
-            const int qq = aq[id+1][n], r = ar[id+1][n];
-            const double cc[6] = {M.n[r],M.s[r],M.w[r],M.e[r],M.t[r],M.b[r]};
-            const int nb[6] = {qq+sI,qq-sI,qq+sJ,qq-sJ,qq+1,qq-1};
-            for(int m=0; m<6; ++m)
-            if(cc[m]!=0.0 && q->flag4[nb[m]]<0)
-            cs[3*c->comp+2] += 1.0;
+            const int qq = aq[id + 1][n], r = ar[id + 1][n];
+            const double cc[6] = {M.n[r], M.s[r], M.w[r], M.e[r], M.t[r], M.b[r]};
+            const int nb[6] = {qq + sI, qq - sI, qq + sJ, qq - sJ, qq + 1, qq - 1};
+            for(int m = 0; m < 6; ++m)
+                if(cc[m] != 0.0 && q->flag4[nb[m]] < 0)
+                    cs[3 * c->comp + 2] += 1.0;
         }
     }
     for(const cfd_amr_cf &F : cf)
-    if(CP(F.pid)->lev==l)
-    cs[3*CP(F.pid)->comp+2] += 1.0;
+        if(CP(F.pid)->lev == l)
+            cs[3 * CP(F.pid)->comp + 2] += 1.0;
 
     // right-hand side, compatible on the closed components
     auto cvol = [&](lexer *q, int qq) -> double
     {
-        const int jk = q->jmax*q->kmax;
-        const int i = qq/jk + q->imin, r = qq%jk;
-        const int j = r/q->kmax + q->jmin, k = r%q->kmax + q->kmin;
-        return q->DXN[i+marge]*q->DYN[j+marge]*q->DZN[k+marge];
+        const int jk = q->jmax * q->kmax;
+        const int i = qq / jk + q->imin, r = qq % jk;
+        const int j = r / q->kmax + q->jmin, k = r % q->kmax + q->kmin;
+        return q->DXN[i + marge] * q->DYN[j + marge] * q->DZN[k + marge];
     };
 
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
         const double *R = c->a->rhsvec.V.data();
-        double *b = pvec(id,NS);
-        for(size_t n=0; n<aq[id+1].size(); ++n)
+        double *b = pvec(id, NS);
+        for(size_t n = 0; n < aq[id + 1].size(); ++n)
         {
-            const int qq = aq[id+1][n];
-            b[qq] = R[ar[id+1][n]];
-            const double V = cvol(c->pp,qq);
-            cs[3*c->comp] += b[qq]*V;
-            cs[3*c->comp+1] += V;
+            const int qq = aq[id + 1][n];
+            b[qq] = R[ar[id + 1][n]];
+            const double V = cvol(c->pp, qq);
+            cs[3 * c->comp] += b[qq] * V;
+            cs[3 * c->comp + 1] += V;
         }
     }
-    if(ncomp>0)
-    MPI_Allreduce(MPI_IN_PLACE,cs.data(),3*ncomp,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+    if(ncomp > 0)
+        MPI_Allreduce(MPI_IN_PLACE, cs.data(), 3 * ncomp, MPI_DOUBLE, MPI_SUM, reef3d_comm());
 
-    vector<char> closed(ncomp,0);
-    for(int m=0; m<ncomp; ++m)
-    closed[m] = (cs[3*m+2]==0.0 && cs[3*m+1]>0.0) ? 1 : 0;
+    vector<char> closed(ncomp, 0);
+    for(int m = 0; m < ncomp; ++m)
+        closed[m] = (cs[3 * m + 2] == 0.0 && cs[3 * m + 1] > 0.0) ? 1 : 0;
 
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
         const int m = c->comp;
         if(!closed[m])
-        continue;
-        const double mean = cs[3*m]/cs[3*m+1];
-        double *b = pvec(id,NS);
-        for(int qq : aq[id+1])
-        b[qq] -= mean;
+            continue;
+        const double mean = cs[3 * m] / cs[3 * m + 1];
+        double *b = pvec(id, NS);
+        for(int qq : aq[id + 1])
+            b[qq] -= mean;
     }
 
-    pr_apply(-1,NVV);
+    pr_apply(-1, NVV);
 
     double bn, rn;
     pr_space sp{this};
     int it;
     {
-        PRS pk_(prc,PR_KRYLOV);
-        it = reefamr_bicgstab(sp,p->N44,p->N46,bn,rn,&tm[5],&tm[6],nullptr,0.0,nullptr,p->G48==2);
+        PRS pk_(prc, PR_KRYLOV);
+        it = reefamr_bicgstab(sp, p->N44, p->N46, bn, rn, &tm[5], &tm[6], nullptr, 0.0, nullptr, p->G48 == 2);
     }
-    PRS pf_(prc,PR_FINISH);
-    pr_warn(p,"level projection",it,p->N44,bn,rn);
+    PRS pf_(prc, PR_FINISH);
+    pr_warn(p, "level projection", it, p->N44, bn, rn);
     pr_it_last = it;
     pr_it_total += it;
     ++pr_solves;
-    pr_res_last = bn>0.0 ? rn/bn : 0.0;
-    sync_bref = MAX(sync_bref,bn);
+    pr_res_last = bn > 0.0 ? rn / bn : 0.0;
+    sync_bref = MAX(sync_bref, bn);
 
     // the correction of a closed component: mean 0
-    std::fill(cs.begin(),cs.end(),0.0);
+    std::fill(cs.begin(), cs.end(), 0.0);
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
-        const double *x = pvec(id,-1);
-        for(int qq : aq[id+1])
+        const double *x = pvec(id, -1);
+        for(int qq : aq[id + 1])
         {
-            const double V = cvol(c->pp,qq);
-            cs[3*c->comp] += x[qq]*V;
-            cs[3*c->comp+1] += V;
+            const double V = cvol(c->pp, qq);
+            cs[3 * c->comp] += x[qq] * V;
+            cs[3 * c->comp + 1] += V;
         }
     }
-    if(ncomp>0)
-    MPI_Allreduce(MPI_IN_PLACE,cs.data(),3*ncomp,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+    if(ncomp > 0)
+        MPI_Allreduce(MPI_IN_PLACE, cs.data(), 3 * ncomp, MPI_DOUBLE, MPI_SUM, reef3d_comm());
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
         const int m = c->comp;
         if(!closed[m])
-        continue;
-        const double mean = cs[3*m]/cs[3*m+1];
-        double *x = pvec(id,-1);
-        for(int qq : aq[id+1])
-        x[qq] -= mean;
+            continue;
+        const double mean = cs[3 * m] / cs[3 * m + 1];
+        double *x = pvec(id, -1);
+        for(int qq : aq[id + 1])
+            x[qq] -= mean;
     }
 
     pr_sync(-1);
@@ -3646,9 +3975,9 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc,c->a,a0);
+        cfd_amr_scope ps(pgc, c->a, a0);
         momentum_rk *m = c->pmom;
-        c->ppress->amr_finish(c->pp,c->a,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s),alpha);
+        c->ppress->amr_finish(c->pp, c->a, pgc, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s), alpha);
     }
 
     // the faces at the patch edges: the predictor corrected with the fine correction against the
@@ -3656,36 +3985,39 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
     for(cfd_amr_cf &F : cf)
     {
         cfd_amr_patch *c = CP(F.pid);
-        if(c->lev!=l)
-        continue;
-        const double xf = pvec(F.pid,-1)[F.qf];
-        F.ufin = F.ustar + double(F.dir)*alpha*c->pp->dt*xf/(F.dist*F.rof);
+        if(c->lev != l)
+            continue;
+        const double xf = pvec(F.pid, -1)[F.qf];
+        F.ufin = F.ustar + double(F.dir) * alpha * c->pp->dt * F.gf * xf / (F.dist * F.rof);
         // D 1 2: a closed face is not corrected
-        if(p0->D1==2 && F.ap==0.0)
-        F.ufin = F.ustar;
+        if(p0->D1 == 2 && F.ap == 0.0)
+            F.ufin = F.ustar;
     }
     vel_after();
     for(const cfd_amr_cf &F : cf)
-    if(CP(F.pid)->lev==l)
-    CP(F.pid)->pmom->amr_velout(CP(F.pid)->a,F.d,s)(F.ff[0],F.ff[1],F.ff[2]) = F.ufin;
+        if(CP(F.pid)->lev == l)
+            CP(F.pid)->pmom->amr_velout(CP(F.pid)->a, F.d, s)(F.ff[0], F.ff[1], F.ff[2]) = F.ufin;
 
     for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc,c->a,a0);
+        cfd_amr_scope ps(pgc, c->a, a0);
         momentum_rk *m = c->pmom;
-        patch_relax_vel(id,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s));
-        m->amr_project_after(c->pp,c->a,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s));
+        patch_relax_vel(id, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s));
+        m->amr_project_after(c->pp, c->a, pgc, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s));
     }
+
+    // F 41 1, 2: the velocity of the water extended into the air on the patches of the level
+    single_extend_level(pgc, l, s);
 
     // back to the composite projection
     prl = -1;
     prg.clear();
-    for(int g=-1; g<npat; ++g)
-    prg.push_back(g);
+    for(int g = -1; g < npat; ++g)
+        prg.push_back(g);
 
-    p->poissontime += MPI_Wtime()-t0;
-    tm[2] += MPI_Wtime()-t0;
+    p->poissontime += MPI_Wtime() - t0;
+    tm[2] += MPI_Wtime() - t0;
 }
 
 // G 7 1: the synchronisation projection at the end of the level-0 step.  The patches took their
@@ -3697,13 +4029,13 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s)
 // correction added to the pressure.  The step of level 0, alpha 1.
 void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
 {
-    PRS ps_(prc,PR_ASSEMBLY,true);
-    const int s = mom0->amr_stages()-1;     // the end state of the step: velout of the last stage
+    PRS ps_(prc, PR_ASSEMBLY, true);
+    const int s = mom0->amr_stages() - 1;  // the end state of the step: velout of the last stage
     const double alpha = 1.0;
     const double t0 = MPI_Wtime();
 
     vector<double> dts(npat);
-    for(int id=0; id<npat; ++id)
+    for(int id = 0; id < npat; ++id)
     {
         dts[id] = CP(id)->pp->dt;
         CP(id)->pp->dt = p->dt;
@@ -3712,7 +4044,8 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
     fill_vel_after(s);
     if(place)
     {
-        vector<std::function<field&(int)>> f(1,[this](int g) -> field& { return gfd(g)->phi; });
+        vector<std::function<field &(int)>> f(1, [this](int g) -> field &
+                                              { return gfd(g)->phi; });
         sh_down_f(f);
     }
     pr_apertures();
@@ -3722,59 +4055,60 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
     for(cfd_amr_cf &F : cf)
     {
         F.hok = false;
-        F.ustar = CP(F.pid)->pmom->amr_velout(CP(F.pid)->a,F.d,s)(F.ff[0],F.ff[1],F.ff[2]);
+        F.ustar = CP(F.pid)->pmom->amr_velout(CP(F.pid)->a, F.d, s)(F.ff[0], F.ff[1], F.ff[2]);
     }
     for(cfd_amr_cf &F : cf)
     {
-        gmom(F.gface)->amr_velout(gfd(F.gface),F.d,s)(F.cf[0],F.cf[1],F.cf[2]) = 0.0;
-        if(F.dir>0 && F.gc!=F.gface)
+        gmom(F.gface)->amr_velout(gfd(F.gface), F.d, s)(F.cf[0], F.cf[1], F.cf[2]) = 0.0;
+        if(F.dir > 0 && F.gc != F.gface)
         {
-            int c[3] = {F.ci[0],F.ci[1],F.ci[2]};
+            int c[3] = {F.ci[0], F.ci[1], F.ci[2]};
             c[F.d] -= 1;
-            gmom(F.gc)->amr_velout(gfd(F.gc),F.d,s)(c[0],c[1],c[2]) = 0.0;
+            gmom(F.gc)->amr_velout(gfd(F.gc), F.d, s)(c[0], c[1], c[2]) = 0.0;
         }
     }
     for(cfd_amr_cf &F : cf)
     {
-        gmom(F.gface)->amr_velout(gfd(F.gface),F.d,s)(F.cf[0],F.cf[1],F.cf[2]) += cf_weight(F)*F.ustar;
-        if(F.dir>0 && F.gc!=F.gface)
+        gmom(F.gface)->amr_velout(gfd(F.gface), F.d, s)(F.cf[0], F.cf[1], F.cf[2]) += cf_weight(F) * F.ustar;
+        if(F.dir > 0 && F.gc != F.gface)
         {
-            int c[3] = {F.ci[0],F.ci[1],F.ci[2]};
+            int c[3] = {F.ci[0], F.ci[1], F.ci[2]};
             c[F.d] -= 1;
-            gmom(F.gc)->amr_velout(gfd(F.gc),F.d,s)(c[0],c[1],c[2]) += cf_weight(F)*F.ustar;
+            gmom(F.gc)->amr_velout(gfd(F.gc), F.d, s)(c[0], c[1], c[2]) += cf_weight(F) * F.ustar;
         }
     }
     if(place)
-    for(int d=0; d<3; ++d)
-    {
-        vector<std::function<field&(int)>> f(1,[this,s,d](int g) -> field& { return gmom(g)->amr_velout(gfd(g),d,s); });
-        sh_run(pu_cf[d],f,false);
-    }
+        for(int d = 0; d < 3; ++d)
+        {
+            vector<std::function<field &(int)>> f(1, [this, s, d](int g) -> field &
+                                                  { return gmom(g)->amr_velout(gfd(g), d, s); });
+            sh_run(pu_cf[d], f, false);
+        }
 
-    field &u0 = mom0->amr_velout(a0,0,s), &v0 = mom0->amr_velout(a0,1,s), &w0 = mom0->amr_velout(a0,2,s);
+    field &u0 = mom0->amr_velout(a0, 0, s), &v0 = mom0->amr_velout(a0, 1, s), &w0 = mom0->amr_velout(a0, 2, s);
 
-    pflow0->pressure_io(p,a0,pgc);
-    press0->amr_prepare(p,a0,pois0,pgc,u0,v0,w0,alpha);
+    pflow0->pressure_io(p, a0, pgc);
+    press0->amr_prepare(p, a0, pois0, pgc, u0, v0, w0, alpha);
 
-    for(int id=0; id<npat; ++id)
+    for(int id = 0; id < npat; ++id)
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc,c->a,a0);
+        cfd_amr_scope ps(pgc, c->a, a0);
         momentum_rk *m = c->pmom;
-        c->pflow->pressure_io(c->pp,c->a,pgc);
-        c->ppress->amr_prepare(c->pp,c->a,c->ppois,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s),alpha);
+        c->pflow->pressure_io(c->pp, c->a, pgc);
+        c->ppress->amr_prepare(c->pp, c->a, c->ppois, pgc, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s), alpha);
     }
 
     pr_matrix(s);
 
-    for(int g=-1; g<npat; ++g)
+    for(int g = -1; g < npat; ++g)
     {
         const double *R = gfd(g)->rhsvec.V.data();
-        double *b = pvec(g,NS);
-        for(size_t n=0; n<lq[g+1].size(); ++n)
-        b[lq[g+1][n]] = R[lr[g+1][n]];
-        for(int qq : cq[g+1])
-        b[qq] = 0.0;
+        double *b = pvec(g, NS);
+        for(size_t n = 0; n < lq[g + 1].size(); ++n)
+            b[lq[g + 1][n]] = R[lr[g + 1][n]];
+        for(int qq : cq[g + 1])
+            b[qq] = 0.0;
     }
 
     // W 32: the compressible rows take the volume the levels disagree on at the patch edges
@@ -3783,27 +4117,27 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
 
     // the start: the correction of the last synchronisation (the mismatch at the patch edges
     // changes slowly from step to step), as long as the patches are the same
-    if(sync_x_ok && sync_x.size()==npat+1)
+    if(sync_x_ok && sync_x.size() == npat + 1)
     {
-        for(int g=-1; g<npat; ++g)
-        if(sync_x[g+1].size()==lq[g+1].size())
-        {
-            double *x = pvec(g,-1);
-            for(size_t n=0; n<lq[g+1].size(); ++n)
-            x[lq[g+1][n]] = sync_x[g+1][n];
-        }
+        for(int g = -1; g < npat; ++g)
+            if(sync_x[g + 1].size() == lq[g + 1].size())
+            {
+                double *x = pvec(g, -1);
+                for(size_t n = 0; n < lq[g + 1].size(); ++n)
+                    x[lq[g + 1][n]] = sync_x[g + 1][n];
+            }
         pr_sync(-1);
     }
 
-    pr_apply(-1,NVV);
+    pr_apply(-1, NVV);
 
     // the tolerance: N 44 relative to the right-hand side of the level projections of the step
     // (the divergence they leave), when that is larger than the one of the synchronisation
     double tol = p->N44;
     {
-        const double b0 = sqrt(pr_dot(NS,NS));
-        if(b0>0.0 && sync_bref>b0)
-        tol *= sync_bref/b0;
+        const double b0 = sqrt(pr_dot(NS, NS));
+        if(b0 > 0.0 && sync_bref > b0)
+            tol *= sync_bref / b0;
     }
     sync_bref = 0.0;
 
@@ -3811,20 +4145,20 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
     pr_space sp{this};
     int it;
     {
-        PRS pk_(prc,PR_KRYLOV);
-        it = reefamr_bicgstab(sp,tol,p->N46,bn,rn,&tm[5],&tm[6]);
+        PRS pk_(prc, PR_KRYLOV);
+        it = reefamr_bicgstab(sp, tol, p->N46, bn, rn, &tm[5], &tm[6]);
     }
-    PRS pf_(prc,PR_FINISH);
-    pr_warn(p,"synchronisation projection",it,tol,bn,rn);
+    PRS pf_(prc, PR_FINISH);
+    pr_warn(p, "synchronisation projection", it, tol, bn, rn);
     pr_it_sync = it;
 
-    sync_x.assign(npat+1,vector<double>());
-    for(int g=-1; g<npat; ++g)
+    sync_x.assign(npat + 1, vector<double>());
+    for(int g = -1; g < npat; ++g)
     {
-        const double *x = pvec(g,-1);
-        sync_x[g+1].reserve(lq[g+1].size());
-        for(int qq : lq[g+1])
-        sync_x[g+1].push_back(x[qq]);
+        const double *x = pvec(g, -1);
+        sync_x[g + 1].reserve(lq[g + 1].size());
+        for(int qq : lq[g + 1])
+            sync_x[g + 1].push_back(x[qq]);
     }
     sync_x_ok = true;
 
@@ -3832,23 +4166,24 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
     // restricted onto the cells under the patches (finest first), so the coarser levels step on
     // with the pressure of the patches above them (without: the covered cells kept the pressure
     // before the synchronisation, the sealed box +2.5 %, rms 107 Pa; with: +0.6 %, 23 Pa)
-    if(p0->W32>0)
+    if(p0->W32 > 0)
     {
-        vector<std::function<field&(int)>> cells, none;
-        cells.push_back([this](int g) -> field& { return pfield(g,-1); });
-        for(int l=maxlev; l>=1; --l)
-        restrict_level(l,cells,none);
+        vector<std::function<field &(int)>> cells, none;
+        cells.push_back([this](int g) -> field &
+                        { return pfield(g, -1); });
+        for(int l = maxlev; l >= 1; --l)
+            restrict_level(l, cells, none);
     }
 
     pr_sync(-1);
 
-    press0->amr_finish(p,a0,pgc,u0,v0,w0,alpha);
-    for(int id=0; id<npat; ++id)
+    press0->amr_finish(p, a0, pgc, u0, v0, w0, alpha);
+    for(int id = 0; id < npat; ++id)
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc,c->a,a0);
+        cfd_amr_scope ps(pgc, c->a, a0);
         momentum_rk *m = c->pmom;
-        c->ppress->amr_finish(c->pp,c->a,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s),alpha);
+        c->ppress->amr_finish(c->pp, c->a, pgc, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s), alpha);
     }
 
     fill_vel_after(s);
@@ -3856,47 +4191,51 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
     // the faces at the patch edges (as pr_correct with alpha 1)
     for(const cfd_amr_cf &F : cf)
     {
-        const double xf = pvec(F.pid,-1)[F.qf];
-        const double xc = pr_xs(F,-1);
-        field &ff = CP(F.pid)->pmom->amr_velout(CP(F.pid)->a,F.d,s);
+        const double xf = pvec(F.pid, -1)[F.qf];
+        const double xc = pr_xs(F, -1);
+        field &ff = CP(F.pid)->pmom->amr_velout(CP(F.pid)->a, F.d, s);
         // (D 32: kf 0 on a face closed in a solid, its velocity stays F.ustar = 0)
-        if(F.kf==0.0)
+        if(F.kf == 0.0)
         {
-        ff(F.ff[0],F.ff[1],F.ff[2]) = F.ustar;
-        continue;
+            ff(F.ff[0], F.ff[1], F.ff[2]) = F.ustar;
+            continue;
         }
-        const double rof = F.ap/(F.kf*F.dist*F.dxnf);
-        ff(F.ff[0],F.ff[1],F.ff[2]) = F.ustar - double(F.dir)*alpha*p->dt*(xc-xf)/(F.dist*rof);
+        const double rof = F.ap / (F.kf * F.dist * F.dxnf);
+        // (F 41: the ghost fluid method across the face, gs and gf of pr_weights; 1 otherwise)
+        ff(F.ff[0], F.ff[1], F.ff[2]) = F.ustar - double(F.dir) * alpha * p->dt * (F.gs * xc - F.gf * xf) / (F.dist * rof);
     }
 
-    mom0->amr_project_after(p,a0,pgc,u0,v0,w0);
-    for(int id=0; id<npat; ++id)
+    mom0->amr_project_after(p, a0, pgc, u0, v0, w0);
+    for(int id = 0; id < npat; ++id)
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc,c->a,a0);
+        cfd_amr_scope ps(pgc, c->a, a0);
         momentum_rk *m = c->pmom;
-        patch_relax_vel(id,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s));
-        m->amr_project_after(c->pp,c->a,pgc,m->amr_velout(c->a,0,s),m->amr_velout(c->a,1,s),m->amr_velout(c->a,2,s));
+        patch_relax_vel(id, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s));
+        m->amr_project_after(c->pp, c->a, pgc, m->amr_velout(c->a, 0, s), m->amr_velout(c->a, 1, s), m->amr_velout(c->a, 2, s));
     }
+
+    // F 41 1, 2: the velocity of the water extended into the air on the patches, level by level
+    single_extend(pgc, s);
 
     restrict_vel(s);
     cf_coarse_faces(s);
 
-    for(int id=0; id<npat; ++id)
-    CP(id)->pp->dt = dts[id];
+    for(int id = 0; id < npat; ++id)
+        CP(id)->pp->dt = dts[id];
 
-    t_sync += MPI_Wtime()-t0;
-    p->poissontime += MPI_Wtime()-t0;
-    tm[2] += MPI_Wtime()-t0;
+    t_sync += MPI_Wtime() - t0;
+    p->poissontime += MPI_Wtime() - t0;
+    tm[2] += MPI_Wtime() - t0;
 }
 
 // --------------------------------------------------------------------- the parts of the projections
-const char* cfd_amr::pr_part_name(int k)
+const char *cfd_amr::pr_part_name(int k)
 {
     static const char *nm[PR_NPART] = {"assembly", "operator", "halo fills", "shadows", "restriction", "prolongation",
                                        "correction fills", "overlap fills", "level cycles", "level-0 cycle",
                                        "preconditioner, other", "Krylov vectors", "waits", "finish"};
-    return (k>=0 && k<PR_NPART) ? nm[k] : "?";
+    return (k >= 0 && k < PR_NPART) ? nm[k] : "?";
 }
 
 // G 43: a timed barrier (PR_WAIT) before an exchange, so that the ranks that arrive early wait here
@@ -3904,9 +4243,9 @@ const char* cfd_amr::pr_part_name(int k)
 // ranks are in the same projection and call the same exchanges in the same order
 void cfd_amr::pr_wait()
 {
-    if(p0->G43<=0 || nranks<2 || !prc.active())
-    return;
-    PRS pw_(prc,PR_WAIT);
+    if(p0->G43 <= 0 || nranks < 2 || !prc.active())
+        return;
+    PRS pw_(prc, PR_WAIT);
     MPI_Barrier(reef3d_comm());
 }
 
@@ -3917,53 +4256,117 @@ void cfd_amr::pr_wait()
 // edges to the coarser grid are known: those of the coarser grid, extended there before. Without
 // the fills the extension of a patch would end at its own edges, and the run would depend on how
 // the refined region is cut into patches (G 40 places them differently on several ranks)
-void cfd_amr::single_extend(ghostcell *pgc, int s)
+// one level of single_extend (G 7 1: after the projection of the level, pr_level); bc: the boundary
+// values of its patches after it
+void cfd_amr::single_extend_level(ghostcell *pgc, int l, int s, bool bc)
 {
-    if(npat==0 || mom0->single()==nullptr)
-    return;
+    if(npat == 0 || mom0->single() == nullptr)
+        return;
 
-    for(int l=1; l<=maxlev; ++l)
     {
         vector<int> ids;
-        for(int id=0; id<npat; ++id)
-        if(CP(id)->lev==l)
-        ids.push_back(id);
+        for(int id = 0; id < npat; ++id)
+            if(CP(id)->lev == l)
+                ids.push_back(id);
 
-        for(int c=0; c<3; ++c)
+        for(int c = 0; c < 3; ++c)
         {
-            auto vel = [this,s,c](int g) -> field& { return gmom(g)->amr_velout(gfd(g),c,s); };
-            auto mk = [this,c](int g) -> field& { return gmom(g)->single()->marks(c); };
+            auto vel = [this, s, c](int g) -> field &
+            { return gmom(g)->amr_velout(gfd(g), c, s); };
+            auto mk = [this, c](int g) -> field &
+            { return gmom(g)->single()->marks(c); };
 
-            for(int id : ids)
-            CP(id)->pmom->single()->ext_begin(CP(id)->pp,CP(id)->a,c);
-
-            vector<fspec> fm(1), fb(2);
-            fm[0].type = c; fm[0].mode = 2; fm[0].f = mk;
-            fb[0].type = c; fb[0].mode = 2; fb[0].f = vel;
-            fb[1] = fm[0];
-            fill(l,fm,true);
-
-            for(int L=0; L<3; ++L)
+            // G 19: the faces around the patches in the air with the velocity of the coarser level
+            // after its extension (and of the siblings), not with that of the projection (fill_vel_after
+            // filled them before the extension: in the air the predictor, free fall, taken as known)
+            if(p0->G19 == 1)
             {
+                vector<fspec> fx(1);
+                fx[0].type = c;
+                fx[0].mode = 1;
+                fx[0].f = vel;
+                fx[0].fd = mk;
+                fill(l, fx);
                 for(int id : ids)
-                CP(id)->pmom->single()->ext_layer(CP(id)->pp,vel(id),c);
-                fill(l,fb,true);
+                    CP(id)->pmom->single()->ext_margin(CP(id)->pp, CP(id)->a, vel(id), c);
             }
 
             for(int id : ids)
-            CP(id)->pmom->single()->ext_end(CP(id)->pp,vel(id),c);
-            vector<fspec> fv(1,fb[0]);
-            fill(l,fv,true);
+                CP(id)->pmom->single()->ext_begin(CP(id)->pp, CP(id)->a, c);
+
+            vector<fspec> fm(1), fb(2);
+            fm[0].type = c;
+            fm[0].mode = 2;
+            fm[0].f = mk;
+            fb[0].type = c;
+            fb[0].mode = 2;
+            fb[0].f = vel;
+            fb[1] = fm[0];
+            fill(l, fm, true);
+
+            for(int L = 0; L < 3; ++L)
+            {
+                for(int id : ids)
+                    CP(id)->pmom->single()->ext_layer(CP(id)->pp, vel(id), c);
+                fill(l, fb, true);
+            }
+
+            for(int id : ids)
+                CP(id)->pmom->single()->ext_end(CP(id)->pp, vel(id), c);
+            vector<fspec> fv(1, fb[0]);
+            fill(l, fv, true);
+        }
+
+        // F 67: the band of the extended velocities free of divergence, each patch alone (closed at its
+        // edges), then the faces around the patches from the siblings again
+        if(p0->F67 > 0)
+        {
+            for(int id : ids)
+            {
+                cfd_amr_patch *cp = CP(id);
+                momentum_rk *m = cp->pmom;
+                m->single()->band(cp->pp, cp->a, pgc, m->amr_velout(cp->a, 0, s), m->amr_velout(cp->a, 1, s), m->amr_velout(cp->a, 2, s));
+            }
+
+            vector<fspec> fv(3);
+            for(int c = 0; c < 3; ++c)
+            {
+                fv[c].type = c;
+                fv[c].mode = 2;
+                fv[c].f = [this, s, c](int g) -> field &
+                { return gmom(g)->amr_velout(gfd(g), c, s); };
+            }
+            fill(l, fv, true);
         }
     }
 
-    // the boundary values of the patches
-    for(int id=0; id<npat; ++id)
+    if(!bc)
+        return;
+    for(int id : lev[l])
     {
         cfd_amr_patch *c = CP(id);
-        cfd_amr_scope ps(pgc,c->a,a0);
-        pgc->start1(c->pp,c->pmom->amr_velout(c->a,0,s),10);
-        pgc->start2(c->pp,c->pmom->amr_velout(c->a,1,s),11);
-        pgc->start3(c->pp,c->pmom->amr_velout(c->a,2,s),12);
+        cfd_amr_scope ps(pgc, c->a, a0);
+        pgc->start1(c->pp, c->pmom->amr_velout(c->a, 0, s), 10);
+        pgc->start2(c->pp, c->pmom->amr_velout(c->a, 1, s), 11);
+        pgc->start3(c->pp, c->pmom->amr_velout(c->a, 2, s), 12);
+    }
+}
+
+void cfd_amr::single_extend(ghostcell *pgc, int s)
+{
+    if(npat == 0 || mom0->single() == nullptr)
+        return;
+
+    for(int l = 1; l <= maxlev; ++l)
+        single_extend_level(pgc, l, s, false);
+
+    // the boundary values of the patches
+    for(int id = 0; id < npat; ++id)
+    {
+        cfd_amr_patch *c = CP(id);
+        cfd_amr_scope ps(pgc, c->a, a0);
+        pgc->start1(c->pp, c->pmom->amr_velout(c->a, 0, s), 10);
+        pgc->start2(c->pp, c->pmom->amr_velout(c->a, 1, s), 11);
+        pgc->start3(c->pp, c->pmom->amr_velout(c->a, 2, s), 12);
     }
 }

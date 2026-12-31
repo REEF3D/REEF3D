@@ -1,0 +1,24 @@
+{
+ "base": "cfd_2d_dambreak_onestep_singlephase_f69",
+ "np": 2,
+ "steps": 80,
+ "ctrl_set": {
+  "M 10": "2"
+ },
+ "control_set": {
+  "M 10": "2"
+ },
+ "description": "cfd_2d_dambreak_onestep_singlephase_f69 on 2 ranks: the global sums of the target and of the Newton steps of F 69 (validation CFD AMR speed/32).",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "singlephase",
+  "mpi"
+ ],
+ "covers": [
+  "momentum_rk::levelset_volume_local (F 69) on 2 ranks"
+ ],
+ "architect": "Hans Bihs"
+}

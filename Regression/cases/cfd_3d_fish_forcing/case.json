@@ -1,0 +1,18 @@
+{
+ "description": "3D current through a channel with the forces of a school of fish on the water (X 340 1, fish_forces.dat): point forces spread with the Peskin kernel of the nets onto Fext, Gext, Hext; two blocks (the second from t = 0.3 s); single phase (F 30 0, W 22 0, B 60 1, B 61 1), laminar, 2 MPI ranks, the points across the rank boundary.",
+ "np": 2,
+ "steps": 30,
+ "files": [
+  "fish_forces.dat"
+ ],
+ "tags": [
+  "3d",
+  "fish",
+  "inflow",
+  "mpi"
+ ],
+ "covers": [
+  "fish_forcing (X 340): reading the blocks, the spreading, the log REEF3D_fish_forcing.dat",
+  "sixdof_void::start_cfd with the fish forcing"
+ ]
+}

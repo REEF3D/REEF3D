@@ -17,98 +17,107 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"nhflow_momentum_SI.h"
-#include"nhflow_breaking.h"
-#include"nhflow_breaking_profile.h"
-#include"nhflow_stratification.h"
-#include"seastate_nhflow.h"
-#include"si_eta2D.h"
-#include"bc_zone.h"
-#include"geo_mesh.h"
-#include"lexer.h"
-#include"fdm_nhf.h"
-#include"ghostcell.h"
-#include"ioflow.h"
-#include<limits>
-#include<cstring>
-#include"reefckpt.h"
-#include"nhflow_reconstruct.h"
-#include"nhflow_curv.h"
-#include"sflow_curv.h"
-#include"nhflow_diffusion.h"
-#include"nhflow_fsf.h"
-#include"nhflow_turbulence.h"
-#include"vrans_nhflow.h"
-#include"solver.h"
-#include"solver2D.h"
-#include"reefmg2D.h"
-#include"si_tridiag2D.h"
+#include "nhflow_momentum_SI.h"
+#include "bc_zone.h"
+#include "fdm_nhf.h"
+#include "gcsl_yskip.h"
+#include "geo_mesh.h"
+#include "ghostcell.h"
+#include "ioflow.h"
+#include "lexer.h"
+#include "nhflow_breaking.h"
+#include "nhflow_breaking_profile.h"
+#include "nhflow_curv.h"
+#include "nhflow_diffusion.h"
+#include "nhflow_fsf.h"
+#include "nhflow_reconstruct.h"
+#include "nhflow_stratification.h"
+#include "nhflow_turbulence.h"
+#include "patchBC_codes.h"
+#include "patchBC_interface.h"
+#include "patch_obj.h"
+#include "reefckpt.h"
+#include "reefmg2D.h"
+#include "seastate_nhflow.h"
+#include "sflow_curv.h"
+#include "si_eta2D.h"
+#include "si_tridiag2D.h"
+#include "slide2D.h"
+#include "solver.h"
+#include "solver2D.h"
+#include "vrans_nhflow.h"
+#include <cstring>
+#include <limits>
 #ifdef REEF3D_USE_HYPRE
-#include"hypre_struct2D.h"
+#include "hypre_struct2D.h"
 #endif
-#include"wind_f.h"
-#include"wind_v.h"
-#include"met_forcing.h"
-#include"nhflow_tracer_SI.h"
-#include<cstring>
-#include<sys/stat.h>
-#include<sys/types.h>
+#include "met_forcing.h"
+#include "nhflow_forcing.h"
+#include "nhflow_fsf_body.h"
+#include "nhflow_tracer_SI.h"
+#include "wind_f.h"
+#include "wind_v.h"
+#include <cstring>
+#include <sys/stat.h>
+#include <sys/types.h>
 
-namespace
-{
+namespace {
 // the layers 0 .. knoz-1 of every column of the box. The layer face arrays (Qx, Qy, Qxn, Qyn, Tx, Ty and the fluxes
 // Fx, Fy) are written there only: their vertical ghost entries stay 0, so these copies and sums are the full-array
 // ones (in 1D with 2 layers, one fifth of the entries; the y ghost rows remain)
-template<class F> inline void layer_loop(lexer *p, F &&fn)
+template<class F>
+inline void layer_loop(lexer *p, F &&fn)
 {
     const int K = p->knoz;
-    for(int a=0; a<p->imax; ++a)
-    for(int c=0; c<p->jmax; ++c)
-    {
-    const size_t q0 = ((size_t)a*p->jmax + c)*p->kmax - p->kmin;
-    for(int m=0; m<K; ++m)
-    fn(q0+m);
-    }
+    for(int a = 0; a < p->imax; ++a)
+        for(int c = 0; c < p->jmax; ++c)
+        {
+            const size_t q0 = ((size_t)a * p->jmax + c) * p->kmax - p->kmin;
+            for(int m = 0; m < K; ++m)
+                fn(q0 + m);
+        }
 }
 
 // the same for the private arrays of the step (their layout: lsi, lsj, lso and the columns lr: i from lr[0] to lr[1],
 // j from lr[2] to lr[3], nhflow_momentum_SI.h)
-template<class F> inline void player_loop(lexer *p, int lsi, int lsj, int lso, const int *lr, F &&fn)
+template<class F>
+inline void player_loop(lexer *p, int lsi, int lsj, int lso, const int *lr, F &&fn)
 {
     const int K = p->knoz;
-    for(int a=lr[0]; a<lr[1]; ++a)
-    for(int c=lr[2]; c<lr[3]; ++c)
-    {
-    const size_t q0 = (size_t)(lso + a*lsi + c*lsj);
-    for(int m=0; m<K; ++m)
-    fn(q0+m);
-    }
+    for(int a = lr[0]; a < lr[1]; ++a)
+        for(int c = lr[2]; c < lr[3]; ++c)
+        {
+            const size_t q0 = (size_t)(lso + a * lsi + c * lsj);
+            for(int m = 0; m < K; ++m)
+                fn(q0 + m);
+        }
 }
-}
+}  // namespace
 
 nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *pp6dof, vrans_nhflow *ppvrans,
                                        nhflow_forcing *ppnhfdf, bool block)
-                                    : nhflow_momentum_func(p,d,pgc),
-                                      qx(p),qxn(p),qxE(p),Hx(p),alx(p),gmx(p),ax(p),kx(p),gx0(p),cx0(p),
-                                      qy(p),qyn(p),qyE(p),Hy(p),aly(p),gmy(p),ay(p),ky(p),gy0(p),cy0(p),
-                                      eta0(p),WL0(p),etaI(p),gmc(p),rhsW(p),bdiag(p),tS(p),tE(p),tA(p),hoC(p),hoE(p),
-                                      WLk(p),etaB(p),WLb(p),wsrc(p)
+    : nhflow_momentum_func(p, d, pgc),
+      qx(p), qxn(p), qxE(p), Hx(p), alx(p), gmx(p), ax(p), kx(p), gx0(p), cx0(p),
+      qy(p), qyn(p), qyE(p), Hy(p), aly(p), gmy(p), ay(p), ky(p), gy0(p), cy0(p),
+      eta0(p), WL0(p), etaI(p), gmc(p), rhsW(p), bdiag(p), tS(p), tE(p), tA(p), hoC(p), hoE(p),
+      WLk(p), etaB(p), WLb(p), wsrc(p), dfWL(p), dfEta(p), dfC(p), fbfe(p),
+      shA(p), shL(p), shx(p), shy(p)
 {
     check(p);
 
-    layout_ini(p,block);
+    layout_ini(p, block);
     const int N = lN;
 
-    double **arr[] = {&Qx,&Qy,&Qxn,&Qyn,&Tx,&Ty,&QAx,&QAy,&Rx,&Ry,&UH0,&VH0,&WH0,&UHa,&VHa,&WHa,&UHb,&VHb,&WHb,&UHp,&VHp,&WHp,
-                      &UHD,&VHD,&WHD,&dUH,&dVH};
+    double **arr[] = {&Qx, &Qy, &Qxn, &Qyn, &Tx, &Ty, &QAx, &QAy, &Rx, &Ry, &UH0, &VH0, &WH0, &UHa, &VHa, &WHa, &UHb, &VHb, &WHb, &UHp, &VHp, &WHp,
+                      &UHD, &VHD, &WHD, &dUH, &dVH};
 
     for(double **a : arr)
-    p->Darray_lazy(*a,N);
+        p->Darray_lazy(*a, N);
 
-    sigma_ini(p,d,pgc,d->eta);
+    sigma_ini(p, d, pgc, d->eta);
 
     p6dof = pp6dof;
     pnhfdf = ppnhfdf;
@@ -116,43 +125,52 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     pm6dof = pp6dof;
     pvrans = ppvrans;
 
-    if(p->A570==0)
-    pwind = new wind_v(p);
+    // 6DOF bodies with direct forcing (X 10 1, 2, 4; nhflow_momentum_SI_6dof.cpp)
+    fbon = pnhfdf != nullptr && p6dof != nullptr && pnhfdf->floating_flag == 1 && (p->X10 == 1 || p->X10 == 2 || p->X10 == 4);
 
-    if(p->A570>0)
-    pwind = new wind_f(p);
+    // the ship pressure (X 10 3; nhflow_momentum_SI_6dof.cpp)
+    shipon = p6dof != nullptr && p->X10 == 3;
+
+    // nets (X 320; nhflow_momentum_SI_6dof.cpp)
+    netson = p6dof != nullptr && p->X320 > 0 && d->Fext != nullptr;
+
+    if(p->A570 == 0)
+        pwind = new wind_v(p);
+
+    if(p->A570 > 0)
+        pwind = new wind_f(p);
 
     // atmospheric forcing (W 200) and Coriolis force (W 211)
     if(met_forcing::active(p))
     {
-    pmet = new met_forcing(p,pgc);
-    d->met = pmet;
+        pmet = new met_forcing(p, pgc);
+        d->met = pmet;
     }
 
     psi = new si_eta2D(p);
 
     // tracers (A 600), density and its pressure gradient (A 620)
-    if(p->A600>0)
-    ptrc = new nhflow_tracer_SI(p,d,this);
+    if(p->A600 > 0)
+        ptrc = new nhflow_tracer_SI(p, d, this);
 
-    if(p->A620>0)
+    if(p->A620 > 0)
     {
-    // full layout (IJK)
-    double **ba[] = {&Bx,&By,&BFx,&BFy};
-    for(double **a : ba)
-    p->Darray_lazy(*a,fN);
+        // full layout (IJK)
+        double **ba[] = {&Bx, &By, &BFx, &BFy};
+        for(double **a : ba)
+            p->Darray_lazy(*a, fN);
     }
 
     // A 623 with the algebraic eddy viscosity A 547: its stability functions
-    if(p->A623>0 && p->A560==0 && (p->A547_c>0.0 || p->A547_nu0>0.0))
+    if(p->A623 > 0 && p->A560 == 0 && (p->A547_c > 0.0 || p->A547_nu0 > 0.0))
     {
-    p->Darray_lazy(KV,fN);
-    p->Darray_lazy(N2,fN);
+        p->Darray_lazy(KV, fN);
+        p->Darray_lazy(N2, fN);
     }
 
     // A 627 + A 623 with a turbulence model: the floor damped by f_m(Ri)
-    if(p->A627_c>0.0 && p->A623>0 && p->A560>0)
-    p->Darray_lazy(N2,fN);
+    if(p->A627_c > 0.0 && p->A623 > 0 && p->A560 > 0)
+        p->Darray_lazy(N2, fN);
 
     // the 2D solver of the eta system: created with the first solve of one grid (new_solver2D); the
     // multi-block grid solves the eta system of all blocks together (nhflow_amr_si.cpp)
@@ -163,123 +181,184 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
 
     theta = p->A535;
     g = fabs(p->W22);
-    rk = (p->A510==2)?2:3;
+    rk = (p->A510 == 2) ? 2 : 3;
 
     // A 510 11 (inside A510 = 1): one stage, the advection by the BCG scheme with its source term (second order in
     // space and time), the transport and omega at t^{n+1/2}, Crank-Nicolson vertical advection (thv below)
-    if(p->A510==1)
+    if(p->A510 == 1)
     {
-    rk = 1;
-    onestep = true;
+        rk = 1;
+        onestep = true;
     }
 
     // A 549 1: semi-Lagrangian advection, one stage (the other explicit terms of t^n)
-    if(elm_mode(p)==1)
+    if(elm_mode(p) == 1)
     {
-    rk = 1;
-    p->Darray_lazy(ELU,fN);
-    p->Darray_lazy(ELV,fN);
-    p->Darray_lazy(ELW,fN);
+        rk = 1;
+        p->Darray_lazy(ELU, fN);
+        p->Darray_lazy(ELV, fN);
+        p->Darray_lazy(ELW, fN);
     }
     qini = false;
     wd_iter = 0;
     wd_cells = 0;
     Qin = Qout = vrelax = 0.0;
-    gcval_eta = (p->F50>=1 && p->F50<=4) ? 50+p->F50 : 50;
+    gcval_eta = (p->F50 >= 1 && p->F50 <= 4) ? 50 + p->F50 : 50;
 
     // vertical diffusion in the column operator: as nhflow_idiff (A 512 2, or A 560 > 0)
-    visc = !(p->A512==0 && p->A560==0) || (p->A547_c>0.0 && p->A560==0) || (p->A547_nu0>0.0 && p->A560==0);
+    visc = !(p->A512 == 0 && p->A560 == 0) || (p->A547_c > 0.0 && p->A560 == 0) || (p->A547_nu0 > 0.0 && p->A560 == 0);
 
     // wave breaking (A 550 1, 3, 4, 5): the breaking module of the explicit NHFLOW gives the viscosity vb of the columns
-    if((p->A550==1 || p->A550>=3) && !block)
+    if((p->A550 == 1 || p->A550 >= 3) && !block)
     {
-    pbrk = new nhflow_breaking(p,d,pgc);
-    visc = true;
+        pbrk = new nhflow_breaking(p, d, pgc);
+        visc = true;
     }
+
+    // A 512 2 on one grid: the horizontal diffusion implicit after the predictor (nhflow_momentum_SI_hdiff.cpp)
+    hdimp = visc && hdiff_implicit(p) && !block;
+
+    // the non-orthogonal part of the face gradients (below, cvE)
+    cvN = false;
+
+    if(p->geo_curv == 1)
+        cvN = (p->geo_mb == 0 && p->G1 == 0 && !block) ? curv_nonorth(p, pgc) : p->A539 >= 1;
 
     // non-hydrostatic pressure (A 520 > 0): the coupled eta-phi system (nhflow_momentum_SI_nh.cpp)
     nh_ini(p);
 
-    wcu.assign(p->knoz,0.0);
-    wcd.assign(p->knoz,0.0);
-    wcl.assign(p->knoz,0.0);
-    wnu.assign(p->knoz,0.0);
-    wa.assign(p->knoz,0.0);
-    wb.assign(p->knoz,0.0);
-    wnx.assign(p->knoz,0.0);
-    wny.assign(p->knoz,0.0);
-    wr.assign(p->knoz,0.0);
-    wx.assign(p->knoz,0.0);
-    vau.assign(p->knoz,0.0);
-    val.assign(p->knoz,0.0);
-    vad.assign(p->knoz,0.0);
+    // VRANS (B 200): porous structures (nhflow_momentum_SI_vrans.cpp)
+    vr_ini(p);
+
+    // wall friction at every wall face (A 519 2; nhflow_momentum_SI_wall.cpp)
+    wf_ini(p);
+
+    wcu.assign(p->knoz, 0.0);
+    wcd.assign(p->knoz, 0.0);
+    wcl.assign(p->knoz, 0.0);
+    wnu.assign(p->knoz, 0.0);
+    wa.assign(p->knoz, 0.0);
+    wb.assign(p->knoz, 0.0);
+    wnx.assign(p->knoz, 0.0);
+    wny.assign(p->knoz, 0.0);
+    wr.assign(p->knoz, 0.0);
+    wx.assign(p->knoz, 0.0);
+    vau.assign(p->knoz, 0.0);
+    wv0.assign(p->knoz, 0.0);
+    wv1.assign(p->knoz, 0.0);
+    wva.assign(p->knoz, 0.0);
+    val.assign(p->knoz, 0.0);
+    vad.assign(p->knoz, 0.0);
     // A 510 11, and every predictor with the non-hydrostatic pressure: the vertical advection of the column operator
     // Crank-Nicolson (with omega at t^{n+1/2}, nh_begin)
-    // second-order time levels of the nonlinear terms (A 505 1, every predictor, hydrostatic or not) on one Cartesian
-    // grid: the advecting transport of the step from an estimate pass (step_single), the face depths and omega at
-    // t^{n+1/2} (nh_begin), the acceleration of the step in the advected velocities (the BCG source of A 510 11, the
-    // stage velocities of SSP-RK), Crank-Nicolson vertical advection in the column operator. Curvilinear, multi-block
-    // and refined grids, A 549 1 and A 505 0 keep the time levels of the step before (first order in time for the
-    // nonlinear terms, one pass)
-    tl2 = elm_mode(p)==0 && p->geo_curv==0 && p->geo_mb==0 && p->G1==0 && !patch && p->A505==1;
+    // second-order time levels of the nonlinear terms (every predictor, hydrostatic or not) on one grid, Cartesian or
+    // curvilinear: the
+    // advecting transport of the step from an estimate pass (step_single), the face depths and omega at t^{n+1/2}
+    // (nh_begin), the acceleration of the step in the advected velocities (the BCG source of A 510 11, the stage
+    // velocities of SSP-RK), Crank-Nicolson vertical advection in the column operator. Multi-block and
+    // refined grids and A 549 1 keep the other time levels of the step before (first order in time for the nonlinear
+    // terms). On a curvilinear grid the acceleration and the free surface terms of the step before are Cartesian
+    // vectors of the cells, so they are used as they are; the wall sides of the cell terms as in the Cartesian branch
+    // (cell_update, nh_cell_faces_curv). Without them a dam break on a turned grid was 13 % off its Cartesian twin in
+    // the sum of eta^2 after 30 steps (1 % with them), a sloshing wave 6e-4 (3e-6)
+    tl2 = elm_mode(p) == 0 && p->geo_mb == 0 && p->G1 == 0 && !patch;
+    // the estimate pass of the advecting transport also where tl2 is not available (multi-block and refined
+    // grids, not A 549 1): advected with the transport of the step before (one pass) the short waves in a current grew
+    // from about theta - 1/2 < Fr (flume, h 0.109 m, U 0.42 m/s, theta 0.55, 0.5 - 4 % per step from flow Courant
+    // numbers 0.25 on, curvilinear grid 4 - 29 mm noise; linear analysis of the hydrostatic step: the lag of the
+    // transport); with the transport of the estimate, theta Q^{n+1} + (1 - theta) Q^n, stable. The other nonlinear terms
+    // keep the time levels of the step before. Each step about 1.3 - 1.9 times the time of one pass
+    tp2 = !tl2 && elm_mode(p) == 0;
 
-    // A 510 11 without tl2 (curvilinear, multi-block and refined grids, A 505 0): Crank-Nicolson vertical advection with
+    // The non-orthogonal part of the face gradients on a curvilinear grid (fcorr, nh_curv_phi_corr). One grid: on when
+    // the grid is not orthogonal (curv_nonorth, once; an orthogonal or turned grid has none and pays nothing), no key.
+    // It is iterated in the step: the part of eta^{n+1} from eta of the estimate pass in the first solve and from the
+    // solve before in one further solve of the eta system (curv_corr_update); with A 520 > 0 three coupled solves, the
+    // part of eta from the solve before, that of phi extrapolated in the first and from the solve before in the others.
+    // - From the estimate pass alone (the former A 539 1) the part of eta^{n+1} was first order in time and damped
+    //   (sloshing in a rectangular basin on a grid sheared by 22 / 39 deg, hydrostatic, 44 periods: 29 / 72 % of the
+    //   energy at dt T/23; iterated 10 / 12 %, which is the loss of the second-order step on an orthogonal grid).
+    // - Two coupled solves with the eta part of the solve before: the lag of the phi part let the wave grow at large
+    //   steps once the damping of the eta part was gone (39 deg, dt T/15: + 5.5 % of the energy in 17 periods; - 7 %
+    //   with three).
+    // - Without the part (the former default A 539 0) a grid sheared by 22 deg gave a wave speed 4.6 % off.
+    // Multi-block and refined grids: as before, explicit and only with the former key A 539 1 in the ctrl file (the
+    // blocks decide rank by rank otherwise); the key is not documented any more
+    cvE = p->geo_curv == 1 && cvN && p->geo_mb == 0 && p->G1 == 0 && !block && (tl2 || tp2);
+    cvE_n = cvE ? 1 : 0;
+    nhco_n = cvE ? 2 : 1;
+
+    // A 510 11 without tl2 (multi-block and refined grids): Crank-Nicolson vertical advection with
     // omega at t^{n+1/2} (nh_begin), as with tl2
     if(onestep)
-    thv = 0.5;
+        thv = 0.5;
 
     if(tl2)
     {
-    thv = 0.5;
-    p->Darray_lazy(accU,N);
-    p->Darray_lazy(accV,N);
-    p->Darray_lazy(accW,N);
-    p->Darray_lazy(FSx,N);
-    p->Darray_lazy(FSy,N);
+        thv = 0.5;
+        p->Darray_lazy(accU, N);
+        p->Darray_lazy(accV, N);
+        p->Darray_lazy(accW, N);
+        p->Darray_lazy(FSx, N);
+        p->Darray_lazy(FSy, N);
+    }
+
+    // A 510 11 with tl2: the vertical-advection part of the acceleration (cell_update, col_va), taken out of the BCG source
+    if(tl2 && onestep)
+    {
+        p->Darray_lazy(vaU, N);
+        p->Darray_lazy(vaV, N);
+        p->Darray_lazy(vaW, N);
     }
 
     // the time levels of the step before (nh_begin, nh_levels; in the checkpoints): -1 no level yet (the first
     // step, a restart from a checkpoint without them)
-    nHxo.assign((size_t)p->imax*p->jmax,-1.0);
-    nHyo.assign((size_t)p->imax*p->jmax,-1.0);
-    hMx.assign((size_t)p->imax*p->jmax,0.0);
-    hMy.assign((size_t)p->imax*p->jmax,0.0);
-    nOmP.assign((size_t)p->imax*p->jmax*p->kmaxF,std::numeric_limits<double>::quiet_NaN());
+    nHxo.assign((size_t)p->imax * p->jmax, -1.0);
+    nHyo.assign((size_t)p->imax * p->jmax, -1.0);
+    hMx.assign((size_t)p->imax * p->jmax, 0.0);
+    hMy.assign((size_t)p->imax * p->jmax, 0.0);
+    nOmP.assign((size_t)p->imax * p->jmax * p->kmaxF, std::numeric_limits<double>::quiet_NaN());
 
     bc_method(p);
 
-    if(p->mpirank==0 && !patch)
+    if(p->mpirank == 0 && !patch)
     {
-    cout<<"NHFLOW semi-implicit free surface (A 510 "<<10+p->A510<<"): theta "<<theta;
+        cout << "NHFLOW semi-implicit free surface (A 510 " << 10 + p->A510 << "): theta " << theta;
 
-    if(elm_mode(p)==1)
-    cout<<", one stage with the semi-Lagrangian advection (A 549 1)";
+        if(elm_mode(p) == 1)
+            cout << ", one stage with the semi-Lagrangian advection (A 549 1)";
 
-    else if(onestep)
-    cout<<", one-step predictor (BCG advection)";
+        else if(onestep)
+            cout << ", one-step predictor (BCG advection)";
 
-    else
-    cout<<", SSP-RK"<<rk<<" predictor";
+        else
+            cout << ", SSP-RK" << rk << " predictor";
 
-    if(tl2)
-    cout<<", second-order time levels (A 505 1)";
+        if(tl2)
+            cout << ", second-order time levels";
 
-    if(p->A537==1)
-    cout<<", wetting and drying iteration";
+        if(tp2)
+            cout << ", estimate pass for the advecting transport";
 
-    if(p->A538>0.0)
-    cout<<", mass flux dissipation "<<p->A538;
+        if(cvE)
+            cout << ", non-orthogonal grid: that part of the gradients iterated in the step";
 
-    cout<<", thin-water velocities below "<<p->A546<<" m (A 546)";
+        if(p->A537 == 1)
+            cout << ", wetting and drying iteration";
 
-    cout<<endl;
+        if(p->A538 > 0.0)
+            cout << ", mass flux dissipation " << p->A538;
 
-    mkdir("./REEF3D_NHFLOW_Log",0777);
-    if(reefckpt_open(silog,"./REEF3D_NHFLOW_Log/REEF3D_NHFLOW_SI.dat",p->I45))   // I 45: continued
-    {
-        silog<<"# semi-implicit NHFLOW (A 510 11/12/13): volume and open boundary discharges"<<endl;
-        silog<<"# count  simtime  dt  volume  Qin  Qout  relax_volume  eta_iterations  wetdry_iterations  dry_cells"<<endl;
-    }
+        cout << ", thin-water velocities below " << p->A546 << " m (A 546)";
+
+        cout << endl;
+
+        mkdir("./REEF3D_NHFLOW_Log", 0777);
+        if(reefckpt_open(silog, "./REEF3D_NHFLOW_Log/REEF3D_NHFLOW_SI.dat", p->I45))  // I 45: continued
+        {
+            silog << "# semi-implicit NHFLOW (A 510 11/12/13): volume and open boundary discharges" << endl;
+            silog << "# count  simtime  dt  volume  Qin  Qout  relax_volume  eta_iterations  wetdry_iterations  dry_cells" << endl;
+        }
     }
 }
 
@@ -290,104 +369,110 @@ void nhflow_momentum_SI::layout_ini(lexer *p, bool block)
     fkm = p->kmin;
     fjx = p->jmax;
     fkx = p->kmax;
-    fN = (size_t)p->imax*p->jmax*(p->kmax+2);
+    fN = (size_t)p->imax * p->jmax * (p->kmax + 2);
 
     // compact on one Cartesian grid (nhflow_momentum_SI.h); REEF3D_SI_LAYOUT=full: the full layout
     const char *e = getenv("REEF3D_SI_LAYOUT");
-    const bool want_full = e!=nullptr && strcmp(e,"full")==0;
+    const bool want_full = e != nullptr && strcmp(e, "full") == 0;
 
     lshift = 0;
-    lcomp = !want_full && !block && p->geo_curv==0 && p->geo_mb==0 && p->G1==0;
+    lcomp = !want_full && !block && p->geo_curv == 0 && p->geo_mb == 0 && p->G1 == 0;
 
     if(lcomp)
     {
-    lmx = 3;
-    lmy = p->j_dir==1 ? 3 : 0;
-    lnk = p->knoz+1;
-    lki = p->knox+2*lmx;
-    lkj = p->knoy+2*lmy;
-    lsj = lnk;
-    lsi = lkj*lnk;
-    lso = lmx*lsi + lmy*lsj;
-    lN = (size_t)lki*lkj*lnk;
-    lrng[0] = -lmx; lrng[1] = lki-lmx; lrng[2] = -lmy; lrng[3] = lkj-lmy;
-    return;
+        lmx = 3;
+        lmy = p->j_dir == 1 ? 3 : 0;
+        lnk = p->knoz + 1;
+        lki = p->knox + 2 * lmx;
+        lkj = p->knoy + 2 * lmy;
+        lsj = lnk;
+        lsi = lkj * lnk;
+        lso = lmx * lsi + lmy * lsj;
+        lN = (size_t)lki * lkj * lnk;
+        lrng[0] = -lmx;
+        lrng[1] = lki - lmx;
+        lrng[2] = -lmy;
+        lrng[3] = lkj - lmy;
+        return;
     }
 
     // the full layout (the index of IJK); REEF3D_SI_LSHIFT (test, one Cartesian grid): shifted
-    lsi = p->jmax*p->kmax;
+    lsi = p->jmax * p->kmax;
     lsj = p->kmax;
 
     e = getenv("REEF3D_SI_LSHIFT");
 
-    if(e!=nullptr && atoi(e)!=0 && !block && p->geo_curv==0 && p->geo_mb==0 && p->G1==0)
-    lshift = 3*lsi + 2*lsj + 5;
+    if(e != nullptr && atoi(e) != 0 && !block && p->geo_curv == 0 && p->geo_mb == 0 && p->G1 == 0)
+        lshift = 3 * lsi + 2 * lsj + 5;
 
-    lso = -(p->imin*lsi + p->jmin*lsj + p->kmin) + lshift;
+    lso = -(p->imin * lsi + p->jmin * lsj + p->kmin) + lshift;
     lN = fN + lshift;
-    lrng[0] = p->imin; lrng[1] = p->imin+p->imax; lrng[2] = p->jmin; lrng[3] = p->jmin+p->jmax;
+    lrng[0] = p->imin;
+    lrng[1] = p->imin + p->imax;
+    lrng[2] = p->jmin;
+    lrng[3] = p->jmin + p->jmax;
 
-    if(lshift>0 && p->mpirank==0)
-    cout<<"NHFLOW semi-implicit: the private arrays shifted by "<<lshift<<" entries (REEF3D_SI_LSHIFT, test)"<<endl;
+    if(lshift > 0 && p->mpirank == 0)
+        cout << "NHFLOW semi-implicit: the private arrays shifted by " << lshift << " entries (REEF3D_SI_LSHIFT, test)" << endl;
 }
 
-void nhflow_momentum_SI::lgather(lexer*, const double *P, double *F) const
+void nhflow_momentum_SI::lgather(lexer *, const double *P, double *F) const
 {
     // the cells of the compact layout into the full array F (the other entries of F unchanged)
-    for(int a=-lmx; a<lki-lmx; ++a)
-    for(int b=-lmy; b<lkj-lmy; ++b)
-    {
-    const double *s = P + lso + a*lsi + b*lsj;
-    double *t = F + (size_t)(a-fim)*fjx*fkx + (size_t)(b-fjm)*fkx - fkm;
-    memcpy(t,s,lnk*sizeof(double));
-    }
+    for(int a = -lmx; a < lki - lmx; ++a)
+        for(int b = -lmy; b < lkj - lmy; ++b)
+        {
+            const double *s = P + lso + a * lsi + b * lsj;
+            double *t = F + (size_t)(a - fim) * fjx * fkx + (size_t)(b - fjm) * fkx - fkm;
+            memcpy(t, s, lnk * sizeof(double));
+        }
 }
 
-void nhflow_momentum_SI::lscatter(lexer*, const double *F, double *P) const
+void nhflow_momentum_SI::lscatter(lexer *, const double *F, double *P) const
 {
-    for(int a=-lmx; a<lki-lmx; ++a)
-    for(int b=-lmy; b<lkj-lmy; ++b)
-    {
-    double *t = P + lso + a*lsi + b*lsj;
-    const double *s = F + (size_t)(a-fim)*fjx*fkx + (size_t)(b-fjm)*fkx - fkm;
-    memcpy(t,s,lnk*sizeof(double));
-    }
+    for(int a = -lmx; a < lki - lmx; ++a)
+        for(int b = -lmy; b < lkj - lmy; ++b)
+        {
+            double *t = P + lso + a * lsi + b * lsj;
+            const double *s = F + (size_t)(a - fim) * fjx * fkx + (size_t)(b - fjm) * fkx - fkm;
+            memcpy(t, s, lnk * sizeof(double));
+        }
 }
 
-double* nhflow_momentum_SI::lfull(lexer *p, double *P, int s)
+double *nhflow_momentum_SI::lfull(lexer *p, double *P, int s)
 {
     if(!lcomp)
-    return P + lshift;
+        return P + lshift;
 
-    if(lscr[s]==nullptr)
-    lscr[s] = (double*)calloc(fN,sizeof(double));
+    if(lscr[s] == nullptr)
+        lscr[s] = (double *)calloc(fN, sizeof(double));
 
-    lgather(p,P,lscr[s]);
+    lgather(p, P, lscr[s]);
     return lscr[s];
 }
 
 void nhflow_momentum_SI::lback(lexer *p, double *P, int s)
 {
     if(lcomp)
-    lscatter(p,lscr[s],P);
+        lscatter(p, lscr[s], P);
 }
 
 void nhflow_momentum_SI::lset(lexer *p, double *P, const double *F)
 {
     if(!lcomp)
-    memcpy(P+lshift,F,fN*sizeof(double));
+        memcpy(P + lshift, F, fN * sizeof(double));
 
     else
-    lscatter(p,F,P);
+        lscatter(p, F, P);
 }
 
 void nhflow_momentum_SI::lget(lexer *p, const double *P, double *F)
 {
     if(!lcomp)
-    memcpy(F,P+lshift,fN*sizeof(double));
+        memcpy(F, P + lshift, fN * sizeof(double));
 
     else
-    lgather(p,P,F);
+        lgather(p, P, F);
 }
 
 #ifdef SI_LCHECK
@@ -397,22 +482,22 @@ int nhflow_momentum_SI::lchk(int a, int b, int c, const char *file, int line) co
     bool ok;
 
     if(lcomp)
-    ok = a>=-lmx && a<lki-lmx && b>=-lmy && b<lkj-lmy && c>=0 && c<lnk;
+        ok = a >= -lmx && a < lki - lmx && b >= -lmy && b < lkj - lmy && c >= 0 && c < lnk;
 
     else
-    ok = a>=fim && b>=fjm && b<fjm+fjx && c>=fkm && c<fkm+fkx;
+        ok = a >= fim && b >= fjm && b < fjm + fjx && c >= fkm && c < fkm + fkx;
 
     if(!ok)
     {
-    static int nrep = 0;
+        static int nrep = 0;
 
-    if(nrep<50)
-    fprintf(stderr,"SI_LCHECK %s:%d  (%d, %d, %d)  %s\n",file,line,a,b,c,lcomp?"compact":"full");
+        if(nrep < 50)
+            fprintf(stderr, "SI_LCHECK %s:%d  (%d, %d, %d)  %s\n", file, line, a, b, c, lcomp ? "compact" : "full");
 
-    ++nrep;
+        ++nrep;
     }
 
-    return lso + a*lsi + b*lsj + c;
+    return lso + a * lsi + b * lsj + c;
 }
 #endif
 
@@ -420,20 +505,20 @@ nhflow_momentum_SI::~nhflow_momentum_SI()
 {
     delete pbrk;
 
-    double *arr[] = {Qx,Qy,Qxn,Qyn,Tx,Ty,QAx,QAy,Rx,Ry,UH0,VH0,WH0,UHa,VHa,WHa,UHb,VHb,WHb,UHp,VHp,WHp,UHD,VHD,WHD,dUH,dVH};
+    double *arr[] = {Qx, Qy, Qxn, Qyn, Tx, Ty, QAx, QAy, Rx, Ry, UH0, VH0, WH0, UHa, VHa, WHa, UHb, VHb, WHb, UHp, VHp, WHp, UHD, VHD, WHD, dUH, dVH};
 
     for(double *a : arr)
-    free(a);
+        free(a);
 
     delete psi;
     delete ptrc;
-    for(double *a : {Bx,By,BFx,BFy,KV,N2,ELU,ELV,ELW,accU,accV,accW,FSx,FSy,lscr[0],lscr[1],lscr[2]})
-    free(a);
+    for(double *a : {Bx, By, BFx, BFy, KV, N2, ELU, ELV, ELW, accU, accV, accW, vaU, vaV, vaW, FSx, FSy, lscr[0], lscr[1], lscr[2], DFx, DFy})
+        free(a);
 
     nh_free();
 
-    if(psolv2D!=nullptr)
-    delete psolv2D;
+    if(psolv2D != nullptr)
+        delete psolv2D;
     delete pwind;
     delete pmet;
 }
@@ -441,147 +526,247 @@ nhflow_momentum_SI::~nhflow_momentum_SI()
 void nhflow_momentum_SI::check(lexer *p)
 {
     // the options the semi-implicit path does not have yet
-    int stop=0;
+    int stop = 0;
 
     auto msg = [&](const char *s)
     {
-        if(p->mpirank==0)
-        cout<<"!!! NHFLOW A 510 11/12/13 (semi-implicit): "<<s<<" not available yet !!!"<<endl;
-        stop=1;
+        if(p->mpirank == 0)
+            cout << "!!! NHFLOW A 510 11/12/13 (semi-implicit): " << s << " not available yet !!!" << endl;
+        stop = 1;
     };
 
     // the non-hydrostatic pressure (A 520 > 0): the coupled eta-phi system after Popinet 2020 (nhflow_momentum_SI_nh.cpp),
     // Cartesian, one grid
-    if(p->A520!=0)
+    // - with the density (A 620): p = g rho0 (eta - z) + p' + q, the baroclinic part p' hydrostatic as without A 520 (the
+    //   force of nhflow_momentum_SI_density.cpp in the face predictor and the cell update, both before the coupled
+    //   solve); the buoyancy of the vertical momentum is balanced by dp'/dz, so W sees q only. Lab-scale lock exchange
+    //   (0.8 x 0.1 m, 400 x 50): fronts at 0.98 of 1/2 sqrt(g'H), Kelvin-Helmholtz billows; on the field-scale lock of
+    //   P12b (4 km x 10 m) the fronts of the hydrostatic run
+    if(p->A520 != 0)
     {
-        if(p->geo_curv==1 || p->geo_mb>0 || p->G1>0)
-        msg("the non-hydrostatic pressure (A 520 > 0) on curvilinear, multi-block or refined grids is");
+        // (one curvilinear grid, G 50 2: nhflow_momentum_SI_nhcurv.cpp; the level-0 grids of a multi-block grid, G 50 1:
+        // nhflow_amr::si_nh_solve)
+        if(p->G1 > 0)
+            msg("the non-hydrostatic pressure (A 520 > 0) on refined grids (G 1) is");
 
-        if(elm_mode(p)>0)
-        msg("the non-hydrostatic pressure (A 520 > 0) with the semi-Lagrangian advection (A 549 1) is");
-
-        if(p->A620>0)
-        msg("the non-hydrostatic pressure (A 520 > 0) with the density (A 620) is");
+        if(elm_mode(p) > 0)
+            msg("the non-hydrostatic pressure (A 520 > 0) with the semi-Lagrangian advection (A 549 1) is");
     }
 
+    // patch boundary conditions (B 411-422 on B 440-442): one Cartesian grid (bc_setup, patch_ghosts; the wetted area
+    // of patchBC_2D with the Cartesian face widths)
+    if((p->B440 > 0 || p->B441 > 0 || p->B442 > 0) && (p->geo_curv == 1 || p->geo_mb > 0 || p->G1 > 0))
+        msg("patch boundary conditions (B 411-422) on curvilinear, multi-block or refined grids are");
+
     // wave breaking (A 550 1, 3, 4, 5) on one Cartesian grid
-    if(p->A550>0 && (p->geo_curv==1 || p->geo_mb>0 || p->G1>0))
-    msg("wave breaking (A 550) on curvilinear, multi-block or refined grids is");
+    if(p->A550 > 0 && (p->geo_curv == 1 || p->geo_mb > 0 || p->G1 > 0))
+        msg("wave breaking (A 550) on curvilinear, multi-block or refined grids is");
 
-    if(p->A550==2 || p->A550>5)
-    msg("A 550 other than 0, 1, 3, 4 or 5 is");
+    if(p->A550 == 2 || p->A550 > 5)
+        msg("A 550 other than 0, 1, 3, 4 or 5 is");
 
-    if(p->A505!=0 && p->A505!=1)
-    msg("A 505 other than 0 or 1 is");
+    if(p->A507 != 0 && p->A507 != 1)
+        msg("A 507 (eta and phi one after the other) other than 0 or 1 is");
 
-    if(p->A507!=0 && p->A507!=1)
-    msg("A 507 (eta and phi one after the other) other than 0 or 1 is");
+    if(p->A506 <= 0.0 || p->A506 >= 1.0)
+        msg("A 506 (tolerance of the coupled non-hydrostatic solve) outside 0 < A 506 < 1 is");
 
-    if(p->A506<=0.0 || p->A506>=1.0)
-    msg("A 506 (tolerance of the coupled non-hydrostatic solve) outside 0 < A 506 < 1 is");
+    if(p->A510 != 1 && p->A510 != 2 && p->A510 != 3)
+        msg("a predictor other than one step, SSP-RK2 or SSP-RK3 (A 510 11, 12, 13) is");
 
-    if(p->A510!=1 && p->A510!=2 && p->A510!=3)
-    msg("a predictor other than one step, SSP-RK2 or SSP-RK3 (A 510 11, 12, 13) is");
-
-    // A 510 11 on curvilinear, multi-block and refined grids: the BCG advection without its source term (the
-    // acceleration of the step before is a quantity of the second-order time levels, tl2, one Cartesian grid), the face
+    // A 510 11 on multi-block and refined grids: the BCG advection without its source term (the
+    // acceleration of the step before is a quantity of the second-order time levels, tl2, one grid), the face
     // depths and omega at t^{n+1/2} (nh_begin on every grid), Crank-Nicolson vertical advection
 
     // mesh refinement (G 1): one eta system over the leaf cells of all grids (reefamr_si.cpp), one global time step
     // with the same sigma layers on every level
-    if(p->G1>0 && p->G7==1)
-    msg("subcycling of the mesh refinement (G 7 1) is");
+    if(p->G1 > 0 && p->G7 == 1)
+        msg("subcycling of the mesh refinement (G 7 1) is");
 
-    if(p->G1>0 && p->G6==1)
-    msg("vertical refinement of the mesh refinement (G 6 1) is");
+    if(p->G1 > 0 && p->G6 == 1)
+        msg("vertical refinement of the mesh refinement (G 6 1) is");
 
-    if(p->G1>0 && p->A600>0)
-    msg("tracers (A 600) with mesh refinement (G 1) are");
+    if(p->G1 > 0 && p->A600 > 0)
+        msg("tracers (A 600) with mesh refinement (G 1) are");
 
-    if(p->G1>0 && elm_mode(p)>0)
-    msg("semi-Lagrangian momentum advection (A 549 1) with mesh refinement (G 1) is");
+    if(p->G1 > 0 && elm_mode(p) > 0)
+        msg("semi-Lagrangian momentum advection (A 549 1) with mesh refinement (G 1) is");
 
-    if(p->A519==2)
-    msg("wall friction at every wall face (A 519 2) is");
+    // wall friction at every wall face (A 519 2; nhflow_momentum_SI_wall.cpp): one Cartesian grid
+    if(p->A519 == 2 && (p->geo_curv == 1 || p->geo_mb > 0 || p->G1 > 0))
+        msg("wall friction at every wall face (A 519 2) on curvilinear, multi-block or refined grids is");
 
-    if(p->B200>0)
-    msg("VRANS (B 200) is");
+    // VRANS (B 200, nhflow_momentum_SI_vrans.cpp): one Cartesian grid, the drag implicit in the column operator
+    if(p->B200 > 0 && (p->geo_curv == 1 || p->geo_mb > 0 || p->G1 > 0))
+        msg("VRANS (B 200) on curvilinear, multi-block or refined grids is");
 
-    if(p->X10>0 || p->X13>0)
-    msg("6DOF, floating bodies and direct forcing (X 10, X 13) are");
+    if(p->B200 > 0 && elm_mode(p) > 0)
+        msg("VRANS (B 200) with the semi-Lagrangian advection (A 549 1) is");
 
-    if(p->X330>0)
-    msg("membranes (X 330) are");
+    if(p->B200 > 0 && p->X16 > 0)
+        msg("VRANS (B 200) together with a porous floating body (X 16) is");
 
-    if(p->Z30>0)
-    msg("FEM coupling (Z 30) is");
+    // the drag is in the column operator: no explicit drag source (vrans_nhflow_f::u_source, B 204 0)
+    if(p->B200 > 0)
+        p->B204 = 1;
+
+    // 6DOF (nhflow_momentum_SI_6dof.cpp): the floating body (X 10 1), the prescribed motion (X 10 2) and the wavemaker
+    // (X 10 4) with the direct forcing of the cells (X 15 0-5), the body moved once per step; the ship pressure (X 10 3)
+    // as a surface level in the gravity term; one Cartesian grid
+    if(p->X10 > 0 && (p->G1 > 0 || p->geo_mb > 0 || p->geo_curv == 1))
+        msg("6DOF (X 10) on curvilinear, multi-block or refined grids is");
+
+    // the body treatments of the explicit projection (X 15 6-11): the semi-implicit step has the body in its eta and
+    // eta-phi solves (the layer faces of the body carry its discharge, the coupled system holds its velocity in its
+    // cells, nhflow_momentum_SI_6dof.cpp) and takes the loads of the hull sides from the water side (as X 15 11)
+    // - X 15 6 / 7: the cell forcing of X 15 1 / 3 (sixdof_obj_nhflow::forcing_kernel_nhflow); their reflective body
+    //   faces belong to the HLL fluxes of the explicit step, the semi-implicit step has its blocked faces instead
+    // - X 15 8 (sharp hull), 10 (cut faces) and 11 (cell and face fractions, the body in the projection): the hull
+    //   objects and the fractions act on the links of the explicit projection (nhflow_pjm_corr); here the cell forcing
+    //   of X 15 1, the default of the semi-implicit step (the forcing of X 15 4, which the explicit NHFLOW takes for
+    //   X 15 11 where it is not available, broke down with the moored cylinder and its net of NHFLOW Aquaculture case 6
+    //   at T 0.761 s and A 536 0.005 at 3.2 s, X 15 1 runs through)
+    if(p->X10 > 0 && p->X15 > 11)
+        msg("6DOF with X 15 above 11 is");
+
+    if(p->X10 > 0 && (p->X15 == 8 || p->X15 == 9 || p->X15 == 10 || p->X15 == 11))
+    {
+        if(p->X15 == 9)
+            msg("6DOF with X 15 9 is");
+
+        else
+        {
+            if(p->mpirank == 0)
+                cout << "NHFLOW A 510 11/12/13 with 6DOF X 15 " << p->X15 << ": the body is in the eta" << (p->A520 > 0 ? "-phi" : "")
+                     << " solve of the semi-implicit step, the cells with the forcing of X 15 1" << endl;
+
+            p->X15 = 1;
+        }
+    }
+
+    // (check runs twice: driver_logic_nhflow and the constructor; the notes once)
+    static bool noted = false;
+
+    if(p->X10 > 0 && (p->X15 == 6 || p->X15 == 7) && p->mpirank == 0 && !noted)
+        cout << "NHFLOW A 510 11/12/13 with 6DOF X 15 " << p->X15 << ": the cell forcing of X 15 " << (p->X15 == 6 ? 1 : 3)
+             << ", the body faces are blocked in the eta" << (p->A520 > 0 ? "-phi" : "") << " solve of the semi-implicit step" << endl;
+
+    // the porous floating body (X 16): fluid for the solves, the Darcy-Forchheimer resistance on the predictor
+    // (df_predictor), implicit over the step; the porosity n scales the pressure on the hull (the skeleton) only: the
+    // storage n deta/dt and the inertia factor of the porous medium (VRANS B 260) are not in the semi-implicit step
+    if(p->X16 > 0 && p->X10 != 1 && p->X10 != 2)
+        msg("the porous body (X 16) other than with X 10 1 or 2 is");
+
+    if(p->X16 > 0 && p->mpirank == 0 && !noted)
+        cout << "NHFLOW A 510 11/12/13 with the porous floating body X 16: the resistance on the predictor, without the "
+             << "porous storage and inertia (VRANS)" << endl;
+
+    // the water level of the pierced columns (X 13 1, nhflow_fsf_body after eta_update); the hull as the top of the
+    // water columns (X 13 2, nhflow_fsf_hull) replaces the body cells by a sigma grid that ends at the keel
+    if(p->X13 == 2)
+        msg("the hull as the top of the water columns (X 13 2) is");
+
+    if(p->X13 > 2)
+        msg("X 13 other than 0 or 1 is");
+
+    // nets (X 320): the forces of the net elements on the fluid (net_interface::dlm_nhflow, Fext) once per step at its
+    // start with the velocities of t^n, in every predictor stage and pass (net_step); on a floating body with its
+    // loads (X 10 1), fixed nets without a body (X 10 0)
+
+    // the floating body with the non-hydrostatic pressure: the coupled eta-phi system holds the body velocity in its
+    // cells, the pressure on the hull contains the added mass; without the stabilised coupling X 197 the explicit
+    // coupling of a body lighter than its added mass grows from step to step (X 197 1 if not given). The porous body
+    // (X 16) has no body cells in the solve
+    if(p->X10 == 1 && p->A520 > 0 && p->X197 <= 0.0 && p->X16 == 0)
+    {
+        p->X197 = 1.0;
+
+        if(p->mpirank == 0)
+            cout << "NHFLOW A 510 11/12/13 with 6DOF X 10 1 and A 520 > 0: stabilised coupling X 197 1" << endl;
+    }
+
+    // fixed solids with direct forcing (A 580 1, A 581-590): one grid (the forcing of the cells in si_predictor_end and
+    // si_end_cells of the one object)
+    const bool dfs = p->A580 == 1 || p->A581 > 0 || p->A583 > 0 || p->A584 > 0 || p->A585 > 0 || p->A586 > 0 || p->A587 > 0 || p->A588 > 0 || p->A589 > 0 || p->A590 > 0;
+
+    if(dfs && (p->geo_mb > 0 || p->G1 > 0))
+        msg("direct forcing of solids (A 580 1, A 581-590) on multi-block or refined grids is");
+
+    if(p->X330 > 0)
+        msg("membranes (X 330) are");
+
+    noted = true;
+
+    if(p->Z30 > 0)
+        msg("FEM coupling (Z 30) is");
 
     // SEASTATE coupling (A 750 1): the wave force in the predictor (the same force in every layer, as the explicit
     // NHFLOW), the Stokes mass source (A 751 2) in the eta system; surfbeat (A 770 1) needs the host's step for the
     // wave groups and the long-wave boundary
-    if(p->A750>0 && p->A770==1)
-    msg("SEASTATE surfbeat (A 770 1) is");
+    // SEASTATE surfbeat (A 770 1): the long-wave boundary at the x- side as a Flather face of the step (bc_setup), one
+    // Cartesian grid
+    if(p->A750 > 0 && p->A770 == 1 && (p->geo_curv == 1 || p->geo_mb > 0 || p->G1 > 0))
+        msg("SEASTATE surfbeat (A 770 1) on curvilinear, multi-block or refined grids is");
 
-    if(p->B411>0 || p->B412>0 || p->B413>0 || p->B414>0 || p->B415>0 || p->B416>0 || p->B417>0 || p->B418>0 || p->B421>0 || p->B422>0)
-    msg("patch boundary conditions (B 411-422) are");
+    if(stop == 1)
+        exit(1);
 
-    if(stop==1)
-    exit(1);
+    if(p->A535 < 0.5 && p->mpirank == 0)
+        cout << "NHFLOW A 535 " << p->A535 << ": theta < 0.5 is unstable for large time steps" << endl;
 
-    if(p->A535<0.5 && p->mpirank==0)
-    cout<<"NHFLOW A 535 "<<p->A535<<": theta < 0.5 is unstable for large time steps"<<endl;
+    if(p->A512 == 1 && p->mpirank == 0)
+        cout << "NHFLOW A 510 11/12/13: explicit diffusion (A 512 1) limits the time step, use A 512 2 (implicit)" << endl;
 
-    if(p->A512==1 && p->mpirank==0)
-    cout<<"NHFLOW A 510 11/12/13: explicit diffusion (A 512 1) limits the time step, use A 512 2 (implicit)"<<endl;
+    if(p->A512 == 2 && !hdiff_implicit(p) && p->mpirank == 0)
+        cout << "NHFLOW A 510 11/12/13: the horizontal diffusion stays explicit (A 512 2 implicit on one grid without wave breaking only)" << endl;
 }
 
 void nhflow_momentum_SI::bc_method(lexer *p)
 {
     // iowave open edge method per side (B 520 id method prio, B 521 id edge ...): 3 Riemann,
     // 4 Flather, 5 clamped level, 6 clamped discharge; B 521 edge 1 x-, 2 x+, 3 y-, 4 y+
-    for(int q=0;q<5;++q)
-    method[q]=0;
+    for(int q = 0; q < 5; ++q)
+        method[q] = 0;
 
-    const int edge_cs[5] = {0,1,4,3,2};
+    const int edge_cs[5] = {0, 1, 4, 3, 2};
 
-    for(int q=0;q<p->B521;++q)
-    for(int qn=0;qn<p->B520;++qn)
-    if(p->B520_id[qn]==p->B521_id[q] && p->B520_method[qn]>=3 && p->B520_method[qn]<=6
-       && bc_zone_set::zone_block(p,p->B520_id[qn])==p->amr_block)
-    {
-        // a zone of a block (B 522): its face after turning the block (geo_mesh::turn_blocks)
-        int e = p->B521_edge[q];
-        if(p->amr_block>0 && p->gridgeo!=nullptr && e>=1 && e<=4)
-        e = p->gridgeo->face_turned(p->amr_block,e-1) + 1;
+    for(int q = 0; q < p->B521; ++q)
+        for(int qn = 0; qn < p->B520; ++qn)
+            if(p->B520_id[qn] == p->B521_id[q] && p->B520_method[qn] >= 3 && p->B520_method[qn] <= 6 && bc_zone_set::zone_block(p, p->B520_id[qn]) == p->amr_block)
+            {
+                // a zone of a block (B 522): its face after turning the block (geo_mesh::turn_blocks)
+                int e = p->B521_edge[q];
+                if(p->amr_block > 0 && p->gridgeo != nullptr && e >= 1 && e <= 4)
+                    e = p->gridgeo->face_turned(p->amr_block, e - 1) + 1;
 
-        if(e<1 || e>4)
-        continue;
+                if(e < 1 || e > 4)
+                    continue;
 
-        const int cs = edge_cs[e];
+                const int cs = edge_cs[e];
 
-        if(method[cs]!=0 && method[cs]!=p->B520_method[qn])
-        {
-            if(p->mpirank==0)
-            cout<<"!!! NHFLOW A 510 11/12/13 (semi-implicit): different B 520 methods on one edge (B 521 edge "<<e<<") are not available yet !!!"<<endl;
-            exit(1);
-        }
+                if(method[cs] != 0 && method[cs] != p->B520_method[qn])
+                {
+                    if(p->mpirank == 0)
+                        cout << "!!! NHFLOW A 510 11/12/13 (semi-implicit): different B 520 methods on one edge (B 521 edge " << e << ") are not available yet !!!" << endl;
+                    exit(1);
+                }
 
-        method[cs] = p->B520_method[qn];
-    }
+                method[cs] = p->B520_method[qn];
+            }
 }
 
 // ---------------------------------------------------------------------------
 // the stage interface (nhflow_amr) is refused in check()
 // ---------------------------------------------------------------------------
-void nhflow_momentum_SI::step_begin(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&) {}
-void nhflow_momentum_SI::phase_F(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
-void nhflow_momentum_SI::phase_M(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
-void nhflow_momentum_SI::phase_D(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int,int) {}
-void nhflow_momentum_SI::phase_P1(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
-void nhflow_momentum_SI::phase_P2(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
-void nhflow_momentum_SI::phase_E(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&,int) {}
-slice& nhflow_momentum_SI::stage_WL(fdm_nhf *d, int) { return d->WL; }
-double* nhflow_momentum_SI::stage_UH(fdm_nhf *d, int, int m) { return m==0?d->UH:(m==1?d->VH:d->WH); }
+void nhflow_momentum_SI::step_begin(lexer *, fdm_nhf *, ghostcell *, nhflow_stage_obj &) {}
+void nhflow_momentum_SI::phase_F(lexer *, fdm_nhf *, ghostcell *, nhflow_stage_obj &, int) {}
+void nhflow_momentum_SI::phase_M(lexer *, fdm_nhf *, ghostcell *, nhflow_stage_obj &, int) {}
+void nhflow_momentum_SI::phase_D(lexer *, fdm_nhf *, ghostcell *, nhflow_stage_obj &, int, int) {}
+void nhflow_momentum_SI::phase_P1(lexer *, fdm_nhf *, ghostcell *, nhflow_stage_obj &, int) {}
+void nhflow_momentum_SI::phase_P2(lexer *, fdm_nhf *, ghostcell *, nhflow_stage_obj &, int) {}
+void nhflow_momentum_SI::phase_E(lexer *, fdm_nhf *, ghostcell *, nhflow_stage_obj &, int) {}
+slice &nhflow_momentum_SI::stage_WL(fdm_nhf *d, int) { return d->WL; }
+double *nhflow_momentum_SI::stage_UH(fdm_nhf *d, int, int m) { return m == 0 ? d->UH : (m == 1 ? d->VH : d->WH); }
 
 // ---------------------------------------------------------------------------
 // one time step
@@ -591,125 +776,238 @@ void nhflow_momentum_SI::start(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *ppf
                                nhflow_pressure *ppress, solver *ppoissonsolv, solver *ppsolv, nhflow *pnhf, nhflow_fsf *pfsf,
                                nhflow_turbulence *pnhfturb, vrans_nhflow *ppvrans)
 {
-    nhflow_stage_obj S = {ppflow,pss,precon,pconvec,pnhfdiff,ppress,ppoissonsolv,ppsolv,pnhf,pfsf,pnhfturb,ppvrans};
+    nhflow_stage_obj S = {ppflow, pss, precon, pconvec, pnhfdiff, ppress, ppoissonsolv, ppsolv, pnhf, pfsf, pnhfturb, ppvrans};
 
     // multi-block grid (G 50 1): the step of all blocks with one composite eta system (nhflow_amr_si.cpp)
-    if(prun!=nullptr)
+    if(prun != nullptr)
     {
-    prun->step(p,d,pgc,this,S);
-    return;
+        prun->step(p, d, pgc, this, S);
+        return;
     }
 
-    step_single(p,d,pgc,S);
+    step_single(p, d, pgc, S);
 }
 
 // one grid: the parts of the step in sequence (with the multi-block grid and the mesh refinement the stage runner
 // fills the cells around the grids between them)
 void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_stage_obj &S)
 {
-    si_restore(p,d,pgc);
-    si_begin(p,d,pgc,S);
+    si_restore(p, d, pgc);
+
+    // 6DOF (X 10 1, 2, 4): the body moves once per step, with the loads of t^n, before the walls of the step are set
+    // (si_begin: df_columns); the solids and the body cast on the sigma grid of t^n
+    if(fbon)
+        fb_step(p, d, pgc);
+
+    // the ship pressure (X 10 3): the ship to t^{n+1}, the level of its pressure over the step
+    if(shipon)
+        ship_step(p, d, pgc);
+
+    // nets (X 320): the forces of the net elements with the velocities of t^n (on a floating body from fb_step), kept
+    // for every predictor stage and pass
+    if(netson)
+    {
+        if(!fbon && !shipon)
+            net_step(p, d, pgc);
+
+        net_save(p, d);
+    }
+
+    si_begin(p, d, pgc, S);
+
+    // A 505 1: the damping rates and targets of the relaxation zones of the step (t^{n+1})
+    rz_targets(p, d, pgc);
+
+    // 6DOF: the faces next to the columns of a body over the whole water depth (a piston or flap wavemaker) carry the
+    // discharge of the moving wall (fb_walls_set, after face_depth)
+    if(fbon)
+        fb_walls_set(p, d, pgc);
 
     // time levels of the nonlinear terms (face depths and omega at t^{n+1/2}): the non-hydrostatic pressure (A 520 > 0),
     // the one-step predictor (A 510 11) and the second-order time levels (tl2)
     if(nh || onestep || tl2)
-    nh_begin(p,d,pgc);
+        nh_begin(p, d, pgc);
 
-    // fourth-order horizontal operators on one Cartesian grid (uniform spacing: ho_begin): the cells of the stencils.
-    // Second order stays on curvilinear, multi-block and refined grids and with the semi-Lagrangian advection
-    // (A 549 1: with the fourth-order operators at Courant 2 the Thacker basin went unstable).
-    if(p->geo_curv==0 && p->geo_mb==0 && p->G1==0 && elm_mode(p)==0)
-    ho_begin(p,d,pgc);
+    // fourth-order horizontal operators on one Cartesian grid (uniform spacing: ho_begin) and on one curvilinear grid
+    // that is a turned uniform grid of rectangles (ho_turned): the cells of the stencils. Second order stays on other
+    // curvilinear grids, on multi-block and refined grids and with the semi-Lagrangian advection (A 549 1: with the
+    // fourth-order operators at Courant 2 the Thacker basin went unstable).
+    if(p->geo_mb == 0 && p->G1 == 0 && elm_mode(p) == 0)
+        ho_begin(p, d, pgc);
 
     // tl2: two passes. The first (the estimate) advects with the transport of the step before and solves the
     // hydrostatic eta system (with the non-hydrostatic face terms of the step before); its face discharges give the
     // transport of this step, theta Q^{n+1} + (1-theta) Q^n, to O(dt^2). The second advects with that transport (the
     // momentum moves with the discharges that move the mass) and solves the full system. An extrapolation of the
     // transport to t^{n+1/2} instead was second order as well but let an odd-even mode live in a draining river
-    // (nhflow_2d_si_river_kepsilon: the steady level 0.1 m off, never settled)
-    const int npass = tl2 ? 2 : 1;
+    // (nhflow_2d_si_river_kepsilon: the steady level 0.1 m off, never settled). tp2: the same two passes on the
+    // multi-block grid (the refined grids: nhflow_amr::si_step)
+    const int npass = (tl2 || tp2) ? 2 : 1;
 
     faces_set = false;
 
-    for(int pass=0; pass<npass; ++pass)
+    for(int pass = 0; pass < npass; ++pass)
     {
-        const bool estimate = (pass<npass-1);
+        const bool estimate = (pass < npass - 1);
         si_pass = pass;
 
-        if(pass>0)
-        si_corrector(p,d,pgc);
+        if(pass > 0)
+            si_corrector(p, d, pgc);
 
-        for(int s=0; s<rk; ++s)
+        for(int s = 0; s < rk; ++s)
         {
-        si_stage_vel(p,d,pgc,S,s);
-        si_stage_rhs(p,d,pgc,S,s);
+            si_stage_vel(p, d, pgc, S, s);
+            si_stage_rhs(p, d, pgc, S, s);
         }
 
-        si_predictor_end(p,d,pgc);
+        si_predictor_end(p, d, pgc);
 
         // A 620: the density for the pressure gradient from the predictor of the tracers with the old part of the
         // transport (forward-backward with the step after the momentum); the estimate keeps that of the step before
-        if(p->A620>0 && !estimate)
+        if(p->A620 > 0 && !estimate)
         {
-        si_old_closed(p,pgc);
-        ptrc->save(d);
-        tracer_step(p,d,pgc,1);
-        si_density(p,d);
-        ptrc->restore(d);
+            si_old_closed(p, pgc);
+            ptrc->save(d);
+            tracer_step(p, d, pgc, 1);
+            si_density(p, d);
+            ptrc->restore(d);
         }
 
-        si_assemble(p,d,pgc);
-        si_rhs(p,d,pgc);
+        si_assemble(p, d, pgc);
+
+        // 6DOF: the discharge of the moving wall in the explicit part of the eta system (both time levels)
+        if(fbon)
+            fb_walls_assemble(p, pgc);
+
+        si_rhs(p, d, pgc);
 
         // the non-hydrostatic pressure (A 520 > 0): eta^{n+1} and phi^{n+1} from the coupled system
         if(nh && !estimate)
         {
-        nh_solve(p,d,pgc);
-        psi_iter = nh_iter;
-        psi_time = nh_time;
-        wd_iter = nh_wdit;
-        wd_cells = nh_dry;
+            nh_solve(p, d, pgc);
+
+            // curvilinear grid with A 539 1: the non-orthogonal part of the phi face terms with phi of the solve
+            if(nhco && hoT != 1)
+            {
+                int it0 = nh_iter;
+                for(nhco_it = 1; nhco_it <= nhco_n; ++nhco_it)
+                {
+                    // the non-orthogonal part of the gradient of eta^{n+1} with eta of the solve before
+                    if(cvE && !ho && cvE_n > 0)
+                        curv_corr_update(p, d, pgc, false);
+
+                    nh_solve(p, d, pgc);
+                    it0 += nh_iter;
+                }
+                nhco_it = 0;
+                nh_iter = it0;
+            }
+
+            psi_iter = nh_iter;
+            psi_time = nh_time;
+            wd_iter = nh_wdit;
+            wd_cells = nh_dry;
         }
 
         else
         {
-        // initial guess eta^n (the second pass: eta of the estimate); Newton iteration on WL = max(eta + d, 0)
-        // (Casulli 2009)
-        if(psolv2D==nullptr)
-        psolv2D = new_solver2D(p,pgc);
+            // initial guess eta^n (the second pass: eta of the estimate); Newton iteration on WL = max(eta + d, 0)
+            // (Casulli 2009)
+            if(psolv2D == nullptr)
+                psolv2D = new_solver2D(p, pgc);
 
-        wd_iter = psi->solve_wetdry(p,pgc,psolv2D,ax,ay,rhsW,d->depth,bdiag,etaI,p->A537==1 ? 20 : 1,wd_cells);
-        psi_iter = psi->iter;
-        psi_time = psi->time;
+            wd_iter = psi->solve_wetdry(p, pgc, psolv2D, ax, ay, rhsW, d->depth, bdiag, etaI, p->A537 == 1 ? 20 : 1, wd_cells);
+            psi_iter = psi->iter;
+            psi_time = psi->time;
+
+            // non-orthogonal grid: the non-orthogonal part of the gradient of eta^{n+1} with eta of the solve
+            if(cvE && !estimate && !ho)
+                for(int it = 0; it < cvE_n; ++it)
+                {
+                    curv_corr_update(p, d, pgc, true);
+                    wd_iter += psi->solve_wetdry(p, pgc, psolv2D, ax, ay, rhsW, d->depth, bdiag, etaI, p->A537 == 1 ? 20 : 1, wd_cells);
+                    psi_iter += psi->iter;
+                    psi_time += psi->time;
+                }
         }
 
         // the estimate: the face discharges of t^{n+1} and with them the transport of the step (Tx, Ty)
         if(estimate)
-        face_update(p,d,pgc);
+        {
+            face_update(p, d, pgc);
+            df_faces(p, d, pgc, false);
+        }
 
-        if(estimate && ho)
-        ho_estimate(p,pgc);
+        if(estimate && (ho || cvE))
+            ho_estimate(p, pgc);
     }
 
-    si_end(p,d,pgc,S);
+    si_end(p, d, pgc, S);
 
     // tracers (A 600) with the transport of the step
-    if(ptrc!=nullptr)
-    tracer_step(p,d,pgc);
+    if(ptrc != nullptr)
+        tracer_step(p, d, pgc);
 }
 
 void nhflow_momentum_SI::si_corrector(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    // the second pass of tl2: the face discharges back to t^n, the transport of the estimate (Tx, Ty) stays
+    // the second pass of tl2 (tp2): the face discharges back to t^n, the transport of the estimate (Tx, Ty) stays
 
-    player_loop(p,lsi,lsj,lso,lrng,[&](size_t q){ Qx[q] = Qxn[q]; Qy[q] = Qyn[q]; });
+    player_loop(p, lsi, lsj, lso, lrng, [&](size_t q)
+                { Qx[q] = Qxn[q]; Qy[q] = Qyn[q]; });
 
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+    // tl2: omega of the column operator from the transport of this step (the estimate pass), as finish() computes it
+    // from the transport at the end of the step, instead of omega of the step before extrapolated to t^{n+1/2}
+    // (nh_begin; the estimate pass keeps that). The extrapolation was the last first-order term of the propagation of
+    // steep waves: Stokes-5 kh 3, H/L 0.066, 4 layers, lost 2.5 % (C 2) / 2.1 % (C 1) / 1.2 % (C 0.5) of its height
+    // over 22 L with it, 1.2 / 1.1 / 1.2 % with omega of the step (the rest does not depend on dt)
+    if(tl2)
+        omega_step(p, d, pgc);
+
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
+        {
+            qx(i, j) = qxn(i, j);
+            qy(i, j) = qyn(i, j);
+        }
+}
+
+void nhflow_momentum_SI::omega_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    // omega from the layer transport of the step (Tx, Ty of the estimate pass) and the change of the water level that
+    // transport gives (as eta_update, without the clipping at WL = 0 and without the damping of the relaxation zones,
+    // as finish()); deta/dt of the step before kept
+    SLICELOOP4
     {
-    qx(i,j) = qxn(i,j);
-    qy(i,j) = qyn(i,j);
+        double s = 0.0;
+
+        for(k = 0; k < p->knoz; ++k)
+            s += p->DZN[KP] * layer_div_p(p, Tx, Ty);
+
+        double w = -p->dt * s;
+
+        if(mass_source)
+            w += p->dt * wsrc(i, j);
+
+        // VRANS: the storage n_s
+        if(vr)
+            w /= d->PORS(i, j);
+
+        tS(i, j) = d->detadt(i, j);
+        d->detadt(i, j) = w / p->dt;
     }
+
+    lget(p, Tx, d->FEx);
+    lget(p, Ty, d->FEy);
+
+    omega_update(p, d, pgc, d->WL, d->U, d->V, d->W);
+
+    // VRANS: omega with the porosity of the volume the moving layer interfaces sweep
+    if(vr)
+        vr_omega(p, d, pgc);
+
+    SLICELOOP4
+    d->detadt(i, j) = tS(i, j);
 }
 
 // tracers of one grid (the multi-block grid: nhflow_amr::si_tracer): the substeps with the partition
@@ -718,55 +1016,56 @@ void nhflow_momentum_SI::tracer_step(lexer *p, fdm_nhf *d, ghostcell *pgc, int p
 {
     const int nt = ptrc->nt;
 
-    double r = ptrc->prepare(p,d,phase);
+    double r = ptrc->prepare(p, d, phase);
     r = pgc->globalmax(r);
-    const int ns = nhflow_tracer_SI::substeps(p,r);
+    const int ns = nhflow_tracer_SI::substeps(p, r);
 
     // the fluid mask of the halo (static, once)
     if(!trc_mask)
     {
-    pgc->gcparaxV(p,ptrc->mask,14);
-    pgc->gcparacoxV(p,ptrc->mask,14);
-    trc_mask = true;
+        pgc->gcparaxV(p, ptrc->mask, 14);
+        pgc->gcparacoxV(p, ptrc->mask, 14);
+        trc_mask = true;
     }
 
-    for(int s=0; s<ns; ++s)
+    for(int s = 0; s < ns; ++s)
     {
-        for(int n=0; n<nt; ++n)
+        for(int n = 0; n < nt; ++n)
         {
-        pgc->gcparaxV(p,nhflow_tracer_SI::field(d,n),14);
-        pgc->gcparacoxV(p,nhflow_tracer_SI::field(d,n),14);
+            pgc->gcparaxV(p, nhflow_tracer_SI::field(d, n), 14);
+            pgc->gcparacoxV(p, nhflow_tracer_SI::field(d, n), 14);
         }
 
-        ptrc->flushed(p,d,s,ns);
+        ptrc->flushed(p, d, s, ns);
 
-        for(int n=0; n<nt; ++n)
+        for(int n = 0; n < nt; ++n)
         {
-        pgc->gcparaxV(p,ptrc->Cx[n],14);
-        pgc->gcparacoxV(p,ptrc->Cx[n],14);
+            pgc->gcparaxV(p, ptrc->Cx[n], 14);
+            pgc->gcparacoxV(p, ptrc->Cx[n], 14);
         }
 
-        ptrc->substep(p,d,s,ns);
+        ptrc->substep(p, d, s, ns);
     }
 
-    for(int n=0; n<nt; ++n)
+    for(int n = 0; n < nt; ++n)
     {
-    pgc->gcparaxV(p,nhflow_tracer_SI::field(d,n),14);
-    pgc->gcparacoxV(p,nhflow_tracer_SI::field(d,n),14);
+        pgc->gcparaxV(p, nhflow_tracer_SI::field(d, n), 14);
+        pgc->gcparacoxV(p, nhflow_tracer_SI::field(d, n), 14);
     }
 
-    ptrc->ghosts(p,d);
+    ptrc->ghosts(p, d);
 
-    if(phase==1)
-    return;
+    if(phase == 1)
+        return;
 
     nhflow_tracer_SI::stats st;
     nhflow_tracer_SI::stats_zero(st);
-    ptrc->sums(p,d,[](int,int){ return true; },st);
-    nhflow_tracer_SI::reduce(p,st);
-    ptrc->write_log(p,st,ns,r);
+    ptrc->sums(p, d, [](int, int)
+               { return true; }, st);
+    nhflow_tracer_SI::reduce(p, st);
+    ptrc->write_log(p, st, ns, r);
 
-    if(p->P51>0)
+    if(p->P51 > 0)
     {
         static vector<double> gdist;
         static vector<int> gcell;
@@ -774,36 +1073,38 @@ void nhflow_momentum_SI::tracer_step(lexer *p, fdm_nhf *d, ghostcell *pgc, int p
 
         if(!found)
         {
-        ptrc->gauge_find(p,[](int,int){ return true; },gdist,gcell);
-        found = true;
+            ptrc->gauge_find(p, [](int, int)
+                             { return true; }, gdist, gcell);
+            found = true;
         }
 
         vector<double> val, dist = gdist;
-        ptrc->gauge_values(p,d,gcell,val);
-        nhflow_tracer_SI::gauge_combine(p,dist,val);
-        nhflow_tracer_SI::gauge_write(p,val);
+        ptrc->gauge_values(p, d, gcell, val);
+        nhflow_tracer_SI::gauge_combine(p, dist, val);
+        nhflow_tracer_SI::gauge_write(p, val);
     }
 }
 
-void nhflow_momentum_SI::tracer_ckpt_fields(const std::function<void(const char*, char, double*)> &fd)
+void nhflow_momentum_SI::tracer_ckpt_fields(const std::function<void(const char *, char, double *)> &fd)
 {
-    if(ptrc!=nullptr)
-    ptrc->ckpt_fields(fd);
+    if(ptrc != nullptr)
+        ptrc->ckpt_fields(fd);
 }
 
-solver2D* nhflow_momentum_SI::new_solver2D(lexer *p, ghostcell *pgc)
+solver2D *nhflow_momentum_SI::new_solver2D(lexer *p, ghostcell *pgc)
 {
     // REEFMG on the slice (N 10 1), otherwise hypre
 #ifdef REEF3D_USE_HYPRE
-    if(p->N10!=1)
-    return new hypre_struct2D(p,pgc);
+    if(p->N10 != 1)
+        return new hypre_struct2D(p, pgc);
 #endif
     // one row of cells on one rank: tridiagonal, direct (si_tridiag2D; Stoker dam break, 800 cells: REEFMG2D was 14 %
     // of the step)
-    if(p->j_dir==0 && p->mpi_size==1 && p->geo_curv==0)
-    return new si_tridiag2D(p,pgc,new reefmg2D(p,pgc));
+    if(p->j_dir == 0 && p->mpi_size == 1 && p->geo_curv == 0)
+        return new si_tridiag2D(p, pgc, [p, pgc]
+                                { return (solver2D *)new reefmg2D(p, pgc); });
 
-    return new reefmg2D(p,pgc);
+    return new reefmg2D(p, pgc);
 }
 
 void nhflow_momentum_SI::si_restore(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -815,14 +1116,13 @@ void nhflow_momentum_SI::si_restore(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         SLICELOOP4
         {
-        d->WL(i,j) = WLk(i,j);
-        d->eta(i,j) = WLk(i,j) - d->depth(i,j);
+            d->WL(i, j) = WLk(i, j);
+            d->eta(i, j) = WLk(i, j) - d->depth(i, j);
         }
 
-    exchange4(p,pgc,d->WL);
-    exchange4(p,pgc,d->eta);
+        exchange4(p, pgc, d->WL);
+        exchange4(p, pgc, d->eta);
     }
-
 }
 
 void nhflow_momentum_SI::si_begin(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_stage_obj &S)
@@ -832,183 +1132,263 @@ void nhflow_momentum_SI::si_begin(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_s
     psolv = S.psolv;
     nhflow_fsf *pfsf = S.pfsf;
 
-    const int N = p->imax*p->jmax*(p->kmax+2);
+    // the implicit horizontal diffusion: iterations and time of this step
+    hd_iter = 0;
+    hd_time = 0.0;
+
+    const int N = p->imax * p->jmax * (p->kmax + 2);
 
     // ghost cells of the open boundaries (ioflow discharge, iowave open edges), as step_begin of
     // the explicit integrators
-    pflow->discharge_nhflow(p,d,pgc);
-    pflow->inflow_nhflow(p,d,pgc,d->U,d->V,d->W,d->UH,d->VH,d->WH,d->WL);
+    pflow->discharge_nhflow(p, d, pgc);
+    pflow->inflow_nhflow(p, d, pgc, d->U, d->V, d->W, d->UH, d->VH, d->WH, d->WL);
 
-    // state at t^n (all cells incl. ghost cells)
-    lset(p,UH0,d->UH);
-    lset(p,WH0,d->WH);
+    // SEASTATE surfbeat (A 770 1): the long-wave ghost cells at the x- side (bc_setup: Flather faces)
+    if(d->wave != nullptr)
+        d->wave->ghostcells(p, d, d->UH, d->VH, d->WH);
 
-    if(p->j_dir==1)
-    lset(p,VH0,d->VH);
-
-    else
-    std::fill(VH0,VH0+lN,0.0);
-
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+    // patch boundary conditions: the hydrographs, the inlet velocity of a discharge, the ghost cells of the patch faces
+    if(pBC != nullptr && pBC->obj_count > 0)
     {
-    eta0(i,j) = d->eta(i,j);
-    WL0(i,j) = d->WL(i,j);
+        pBC->patchBC_discharge_nhflow(p, d, pgc);
+        patch_ghosts(p, d, d->U, d->V, d->W, d->UH, d->VH, d->WH);
     }
 
-    SLICELOOP4
-    d->eta_n(i,j) = d->eta(i,j);
+    // state at t^n (all cells incl. ghost cells)
+    lset(p, UH0, d->UH);
+    lset(p, WH0, d->WH);
 
-    exchange4(p,pgc,eta0);
-    exchange4(p,pgc,WL0);
+    if(p->j_dir == 1)
+        lset(p, VH0, d->VH);
+
+    else
+        std::fill(VH0, VH0 + lN, 0.0);
+
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
+        {
+            eta0(i, j) = d->eta(i, j);
+            WL0(i, j) = d->WL(i, j);
+        }
+
+    SLICELOOP4
+    d->eta_n(i, j) = d->eta(i, j);
+
+    exchange4(p, pgc, eta0);
+    exchange4(p, pgc, WL0);
 
     // sigma grid of t^n (metrics of the predictor) and the kinematic boundary values
-    sigma_update(p,d,pgc,d->WL);
+    sigma_update(p, d, pgc, d->WL);
+
+    // VRANS: the porosity on the sigma grid of t^n, the drag of the cells
+    if(vr)
+        vr_begin(p, d, pgc);
+
+    // A 519 2: the drag of the wall faces of the cells
+    if(wf)
+        wf_begin(p, d, pgc);
 
     // A 547: the algebraic eddy viscosity of t^n (without a turbulence model)
-    if(p->A560==0 && (p->A547_c>0.0 || p->A547_nu0>0.0))
-    eddy_algebraic(p,d);
+    if(p->A560 == 0 && (p->A547_c > 0.0 || p->A547_nu0 > 0.0))
+        eddy_algebraic(p, d);
 
     // A 627: the eddy viscosity of the turbulence model (stepped before the momentum) with its thin-water floor
-    if(p->A560>0 && p->A627_c>0.0)
-    eddy_floor(p,d);
+    if(p->A560 > 0 && p->A627_c > 0.0)
+        eddy_floor(p, d);
 
     // tracers: the initial values before the first step
-    if(ptrc!=nullptr)
-    ptrc->ensure_ini(p,d);
+    if(ptrc != nullptr)
+        ptrc->ensure_ini(p, d);
     // (no kinematic_fsf / kinematic_bed: they set the vertical face states Wb, Wt of the HLL fluxes of the explicit
     // step, which the semi-implicit step does not read)
 
+    // fixed solids over the whole water depth (A 580 1, A 581-590): walls of the solve
+    df_columns(p, d, pgc);
+
     // 1. face depths
-    face_depth(p,d,pgc);
+    face_depth(p, d, pgc);
 
     // first step: layer face discharges from the cell values, the layer transport of the
     // "previous step" with them
     if(!qini)
     {
-        for(size_t q=0;q<lN;++q)
-        Qx[q] = Qy[q] = 0.0;
+        for(size_t q = 0; q < lN; ++q)
+            Qx[q] = Qy[q] = 0.0;
 
-        double nx,ny;
+        double nx, ny;
 
         SLICELOOP1
         {
-        qx(i,j) = 0.0;
-        fnorm(p,1,i,j,nx,ny);
+            qx(i, j) = 0.0;
+            fnorm(p, 1, i, j, nx, ny);
 
-            if(Hx(i,j)>0.0)
-            for(k=0;k<p->knoz;++k)
-            {
-            Qx[PIJK] = 0.5*(d->UH[IJK] + d->UH[Ip1JK])*nx + 0.5*(d->VH[IJK] + d->VH[Ip1JK])*ny*p->y_dir;
-            qx(i,j) += p->DZN[KP]*Qx[PIJK];
-            }
+            if(Hx(i, j) > 0.0)
+                for(k = 0; k < p->knoz; ++k)
+                {
+                    Qx[PIJK] = 0.5 * (d->UH[IJK] + d->UH[Ip1JK]) * nx + 0.5 * (d->VH[IJK] + d->VH[Ip1JK]) * ny * p->y_dir;
+                    qx(i, j) += p->DZN[KP] * Qx[PIJK];
+                }
         }
 
-        if(p->j_dir==1)
-        SLICELOOP2
-        {
-        qy(i,j) = 0.0;
-        fnorm(p,2,i,j,nx,ny);
-
-            if(Hy(i,j)>0.0)
-            for(k=0;k<p->knoz;++k)
+        if(p->j_dir == 1)
+            SLICELOOP2
             {
-            Qy[PIJK] = 0.5*(d->UH[IJK] + d->UH[IJp1K])*nx + 0.5*(d->VH[IJK] + d->VH[IJp1K])*ny;
-            qy(i,j) += p->DZN[KP]*Qy[PIJK];
+                qy(i, j) = 0.0;
+                fnorm(p, 2, i, j, nx, ny);
+
+                if(Hy(i, j) > 0.0)
+                    for(k = 0; k < p->knoz; ++k)
+                    {
+                        Qy[PIJK] = 0.5 * (d->UH[IJK] + d->UH[IJp1K]) * nx + 0.5 * (d->VH[IJK] + d->VH[IJp1K]) * ny;
+                        qy(i, j) += p->DZN[KP] * Qy[PIJK];
+                    }
             }
-        }
 
-    exchange1(p,pgc,qx);
-    exchange2(p,pgc,qy);
-    pexchF(p,pgc,Qx);
-    pexchF(p,pgc,Qy);
+        exchange1(p, pgc, qx);
+        exchange2(p, pgc, qy);
+        pexchF(p, pgc, Qx);
+        pexchF(p, pgc, Qy);
 
-    // face depths upwind of the new discharges
-    face_depth(p,d,pgc);
+        // face depths upwind of the new discharges
+        face_depth(p, d, pgc);
     }
 
     // implicit bed friction (A 519 1)
-    friction(p,d);
+    friction(p, d);
 
     // 2. open boundaries (the first step also sets their face discharges)
-    bc_setup(p,d,pgc);
+    bc_setup(p, d, pgc);
 
     if(!qini)
-    player_loop(p,lsi,lsj,lso,lrng,[&](size_t q){ Tx[q] = Qx[q]; Ty[q] = Qy[q]; });
+        player_loop(p, lsi, lsj, lso, lrng, [&](size_t q)
+                    { Tx[q] = Qx[q]; Ty[q] = Qy[q]; });
 
     qini = true;
 
     // Q^n, q^n
-    player_loop(p,lsi,lsj,lso,lrng,[&](size_t q){ Qxn[q] = Qx[q]; Qyn[q] = Qy[q]; });
+    player_loop(p, lsi, lsj, lso, lrng, [&](size_t q)
+                { Qxn[q] = Qx[q]; Qyn[q] = Qy[q]; });
 
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
+        {
+            qxn(i, j) = qx(i, j);
+            qyn(i, j) = qy(i, j);
+        }
+
+    // the inflow ghost cells of the stage arrays from those of t^n: the input of stage 1 (UHa, SSP-RK2 and 3) and of
+    // stage 2 (UHb, SSP-RK3); the one-step predictor (A 510 11, rk 1) reads neither (stage_arrays), they stay
+    // unallocated
+    if(rk >= 2)
     {
-    qxn(i,j) = qx(i,j);
-    qyn(i,j) = qy(i,j);
+        double *fu = lfull(p, UHa, 0), *fv = lfull(p, VHa, 1), *fw = lfull(p, WHa, 2);
+        S.pflow->rkinflow_nhflow(p, d, pgc, d->U, d->V, d->W, fu, fv, fw, WL0);
+        if(d->wave != nullptr)
+            d->wave->ghostcells(p, d, fu, fv, fw);
+        patch_ghosts(p, d, nullptr, nullptr, nullptr, fu, fv, fw);
+        lback(p, UHa, 0);
+        lback(p, VHa, 1);
+        lback(p, WHa, 2);
     }
 
-    // the inflow ghost cells of the stage arrays from those of t^n
-    S.pflow->rkinflow_nhflow(p,d,pgc,d->U,d->V,d->W,lfull(p,UHa,0),lfull(p,VHa,1),lfull(p,WHa,2),WL0);
-    lback(p,UHa,0); lback(p,VHa,1); lback(p,WHa,2);
-    S.pflow->rkinflow_nhflow(p,d,pgc,d->U,d->V,d->W,lfull(p,UHb,0),lfull(p,VHb,1),lfull(p,WHb,2),WL0);
-    lback(p,UHb,0); lback(p,VHb,1); lback(p,WHb,2);
+    if(rk >= 3)
+    {
+        double *fu = lfull(p, UHb, 0), *fv = lfull(p, VHb, 1), *fw = lfull(p, WHb, 2);
+        S.pflow->rkinflow_nhflow(p, d, pgc, d->U, d->V, d->W, fu, fv, fw, WL0);
+        if(d->wave != nullptr)
+            d->wave->ghostcells(p, d, fu, fv, fw);
+        patch_ghosts(p, d, nullptr, nullptr, nullptr, fu, fv, fw);
+        lback(p, UHb, 0);
+        lback(p, VHb, 1);
+        lback(p, WHb, 2);
+    }
 
     // the face depths of the gravity term and of the mass flux
-    mlflux_faces(p,d,pgc);
+    mlflux_faces(p, d, pgc);
+
+    // VRANS: the inertia factor and the drag of the faces
+    if(vr)
+        vr_faces(p, d, pgc);
 }
 
 void nhflow_momentum_SI::si_end(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_stage_obj &S)
 {
-    si_end_faces(p,d,pgc);
-    si_end_cells(p,d,pgc,S);
+    si_end_faces(p, d, pgc);
+    si_end_cells(p, d, pgc, S);
 }
 
 void nhflow_momentum_SI::si_end_faces(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // 7. layer face discharges (the coupled non-hydrostatic solve has them: the same inputs)
     if(!faces_set)
-    face_update(p,d,pgc);
+        face_update(p, d, pgc);
+
+    // fixed solids (A 580 1, A 581-590): the layer faces of the solid cells closed, their force corrected
+    df_faces(p, d, pgc, true);
 }
 
 void nhflow_momentum_SI::si_end_cells(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_stage_obj &S)
 {
     // 8. WL, eta, wetting and drying
-    eta_update(p,d,pgc,S.pfsf);
+    eta_update(p, d, pgc, S.pfsf);
+
+    // 6DOF X 13 1: the level of the columns pierced by the body from the surrounding free surface (nhflow_fsf_body, as
+    // after the water level update of an explicit stage; the body is at t^{n+1}, fb_step)
+    const bool pierced = fbon && pfsfbody != nullptr && p->X13 == 1;
+
+    if(pierced)
+    {
+        pfsfbody->level(p, d, pgc, p6dof, S.pflow, 0, d->WL, 1.0);
+        level_ghosts(p, d, pgc);
+    }
 
     // 9.-10. cell momentum, relaxation zones, velocities, omega
-    cell_update(p,d,pgc);
+    cell_update(p, d, pgc);
 
-    relax(p,d,pgc);
-    finish(p,d,pgc);
+    // X 13 1: the velocities of the columns whose depth the level changed stay (A 549 1: cell_update takes the momentum
+    // on the new depth already)
+    if(pierced && elm_mode(p) == 0)
+        pfsfbody->momentum(p, d->UH, d->VH, d->WH);
+
+    // fixed solids (A 580 1, A 581-590): the cells forced again after the implicit part
+    df_reforce(p, d, pgc);
+
+    if(pierced)
+        pfsfbody->print(p, d, pgc, d->WL);
+
+    relax(p, d, pgc);
+    finish(p, d, pgc);
 
     // wave breaking: the viscosity of the next step from the water level of this one (deta/dt of eta_update)
-    if(pbrk!=nullptr)
+    if(pbrk != nullptr)
     {
-    pbrk->breaking_zones(p,S.pflow);
-    pbrk->breaking(p,d,pgc,d->eta,d->eta_n,d->WL,1.0);
+        pbrk->breaking_zones(p, S.pflow);
+        pbrk->breaking(p, d, pgc, d->eta, d->eta_n, d->WL, 1.0);
     }
 
     SLICELOOP4
-    WLk(i,j) = d->WL(i,j);
+    WLk(i, j) = d->WL(i, j);
 
     p->poissoniter = psi_iter;
     p->poissontime = psi_time;
 
     // the multi-block grid writes the log of all blocks (nhflow_amr::si_step)
-    if(patch || prun!=nullptr)
-    return;
+    if(patch || prun != nullptr)
+        return;
 
-    log(p,d,pgc);
+    log(p, d, pgc);
 
-    if(p->mpirank==0 && (p->count%p->P12==0))
+    if(p->mpirank == 0 && (p->count % p->P12 == 0))
     {
-    cout<<"SI eta: iter "<<psi_iter<<"  time "<<setprecision(3)<<psi_time;
+        cout << "SI eta: iter " << psi_iter << "  time " << setprecision(3) << psi_time;
 
-    if(p->A537==1)
-    cout<<"  wetdry iterations "<<wd_iter<<"  dry cells "<<wd_cells;
+        if(p->A537 == 1)
+            cout << "  wetdry iterations " << wd_iter << "  dry cells " << wd_cells;
 
-    cout<<endl;
+        cout << endl;
+
+        if(hdimp)
+            cout << "SI horizontal diffusion (implicit, " << hd_sys << " systems): iter " << hd_iter << "  time " << setprecision(3) << hd_time << endl;
     }
 }
 
@@ -1025,83 +1405,92 @@ void nhflow_momentum_SI::face_depth(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // smaller one (the higher bed, Stelling and Duinmeijer 2003) everywhere (1), or only where one of the two
     // cells holds a film thinner than 10 A 544 (2). The mean gives a face over a bed step the depth of the deep
     // side, so that a film on the high side drains and floods by turns (flip-flop of shoreline cells).
-    double df,eu,h;
+    double df, eu, h;
 
     SLICELOOP1
     {
-    Hx(i,j) = 0.0;
+        Hx(i, j) = 0.0;
 
-        if(p->flagslice4[IJ]>0 && p->flagslice4[Ip1J]>0)
+        if(p->flagslice4[IJ] > 0 && p->flagslice4[Ip1J] > 0)
         {
-        const int wL = p->wet[IJ], wR = p->wet[Ip1J];
+            const int wL = p->wet[IJ], wR = p->wet[Ip1J];
 
-        if(wL==1 && wR==1)
-        {
-        df = (p->A548==1 || (p->A548==2 && MIN(d->WL(i,j),d->WL(i+1,j))<10.0*p->A544)) ? MIN(d->depth(i,j),d->depth(i+1,j)) : 0.5*(d->depth(i,j) + d->depth(i+1,j));
+            if(wL == 1 && wR == 1)
+            {
+                df = (p->A548 == 1 || (p->A548 == 2 && MIN(d->WL(i, j), d->WL(i + 1, j)) < 10.0 * p->A544)) ? MIN(d->depth(i, j), d->depth(i + 1, j)) : 0.5 * (d->depth(i, j) + d->depth(i + 1, j));
 
-        if(qini && qx(i,j)>1.0e-12)
-        eu = d->eta(i,j);
+                if(qini && qx(i, j) > 1.0e-12)
+                    eu = d->eta(i, j);
 
-        else
-        if(qini && qx(i,j)<-1.0e-12)
-        eu = d->eta(i+1,j);
+                else if(qini && qx(i, j) < -1.0e-12)
+                    eu = d->eta(i + 1, j);
 
-        else
-        eu = MAX(d->eta(i,j),d->eta(i+1,j));
+                else
+                    eu = MAX(d->eta(i, j), d->eta(i + 1, j));
 
-        h = eu + df;
-        }
+                h = eu + df;
+            }
 
-        else
-        if(wL==1 || wR==1)
-        h = (wL==1 ? d->eta(i,j) : d->eta(i+1,j)) + MIN(d->depth(i,j),d->depth(i+1,j));
+            else if(wL == 1 || wR == 1)
+                h = (wL == 1 ? d->eta(i, j) : d->eta(i + 1, j)) + MIN(d->depth(i, j), d->depth(i + 1, j));
 
-        else
-        h = 0.0;
+            else
+                h = 0.0;
 
-        Hx(i,j) = h>p->A544 ? h : 0.0;
+            Hx(i, j) = h > p->A544 ? h : 0.0;
         }
     }
 
-    if(p->j_dir==1)
-    SLICELOOP2
+    if(p->j_dir == 1)
+        SLICELOOP2
+        {
+            Hy(i, j) = 0.0;
+
+            if(p->flagslice4[IJ] > 0 && p->flagslice4[IJp1] > 0)
+            {
+                const int wL = p->wet[IJ], wR = p->wet[IJp1];
+
+                if(wL == 1 && wR == 1)
+                {
+                    df = (p->A548 == 1 || (p->A548 == 2 && MIN(d->WL(i, j), d->WL(i, j + 1)) < 10.0 * p->A544)) ? MIN(d->depth(i, j), d->depth(i, j + 1)) : 0.5 * (d->depth(i, j) + d->depth(i, j + 1));
+
+                    if(qini && qy(i, j) > 1.0e-12)
+                        eu = d->eta(i, j);
+
+                    else if(qini && qy(i, j) < -1.0e-12)
+                        eu = d->eta(i, j + 1);
+
+                    else
+                        eu = MAX(d->eta(i, j), d->eta(i, j + 1));
+
+                    h = eu + df;
+                }
+
+                else if(wL == 1 || wR == 1)
+                    h = (wL == 1 ? d->eta(i, j) : d->eta(i, j + 1)) + MIN(d->depth(i, j), d->depth(i, j + 1));
+
+                else
+                    h = 0.0;
+
+                Hy(i, j) = h > p->A544 ? h : 0.0;
+            }
+        }
+
+    // the faces of a column inside a solid over the whole depth are walls (df_columns)
+    if(dfcols)
     {
-    Hy(i,j) = 0.0;
+        SLICELOOP1
+        if(df_col(p, i, j) || df_col(p, i + 1, j))
+            Hx(i, j) = 0.0;
 
-        if(p->flagslice4[IJ]>0 && p->flagslice4[IJp1]>0)
-        {
-        const int wL = p->wet[IJ], wR = p->wet[IJp1];
-
-        if(wL==1 && wR==1)
-        {
-        df = (p->A548==1 || (p->A548==2 && MIN(d->WL(i,j),d->WL(i,j+1))<10.0*p->A544)) ? MIN(d->depth(i,j),d->depth(i,j+1)) : 0.5*(d->depth(i,j) + d->depth(i,j+1));
-
-        if(qini && qy(i,j)>1.0e-12)
-        eu = d->eta(i,j);
-
-        else
-        if(qini && qy(i,j)<-1.0e-12)
-        eu = d->eta(i,j+1);
-
-        else
-        eu = MAX(d->eta(i,j),d->eta(i,j+1));
-
-        h = eu + df;
-        }
-
-        else
-        if(wL==1 || wR==1)
-        h = (wL==1 ? d->eta(i,j) : d->eta(i,j+1)) + MIN(d->depth(i,j),d->depth(i,j+1));
-
-        else
-        h = 0.0;
-
-        Hy(i,j) = h>p->A544 ? h : 0.0;
-        }
+        if(p->j_dir == 1)
+            SLICELOOP2
+        if(df_col(p, i, j) || df_col(p, i, j + 1))
+            Hy(i, j) = 0.0;
     }
 
-    exchange1(p,pgc,Hx);
-    exchange2(p,pgc,Hy);
+    exchange1(p, pgc, Hx);
+    exchange2(p, pgc, Hy);
 }
 
 double nhflow_momentum_SI::bed_gamma(lexer *p, double ut, double dn, double ks)
@@ -1109,71 +1498,71 @@ double nhflow_momentum_SI::bed_gamma(lexer *p, double ut, double dn, double ks)
     // implicit form of the log-law bed friction of the bottom layer (nhflow_bcmom, A 519 1):
     // d(UH)/dt = -gamma UH,  gamma = |u| / (u+^2 dn),  u+ = 1/kappa max(1, ln(30 z0/ks)),
     // z0 = max(dn/2, ks/30)
-    const double kappa=0.4;
+    const double kappa = 0.4;
 
-    if(ks<=0.0)
-    ks=0.0001;
+    if(ks <= 0.0)
+        ks = 0.0001;
 
-    double z0 = 0.5*dn;
+    double z0 = 0.5 * dn;
 
-    if(30.0*z0<ks)
-    z0=ks/30.0;
+    if(30.0 * z0 < ks)
+        z0 = ks / 30.0;
 
-    const double uplus = (1.0/kappa)*MAX(1.0,std::log(30.0*(z0/ks)));
+    const double uplus = (1.0 / kappa) * MAX(1.0, std::log(30.0 * (z0 / ks)));
 
-    return dn>1.0e-12 ? ut/(uplus*uplus*dn) : 0.0;
+    return dn > 1.0e-12 ? ut / (uplus * uplus * dn) : 0.0;
 }
 
 void nhflow_momentum_SI::friction(lexer *p, fdm_nhf *d)
 {
     // bed friction rate gamma of the bottom layer (A 519 1), implicit in the column operator; the
     // velocity of a face: normal from the face discharge, tangential the mean of the two cells
-    double un,ut,nx,ny;
+    double un, ut, nx, ny;
 
     SLICELOOP1
-    gmx(i,j) = 0.0;
+    gmx(i, j) = 0.0;
 
     SLICELOOP2
-    gmy(i,j) = 0.0;
+    gmy(i, j) = 0.0;
 
     SLICELOOP4
-    gmc(i,j) = 0.0;
+    gmc(i, j) = 0.0;
 
-    if(p->A519!=1)
-    return;
+    if(p->A519 != 1 && p->A519 != 2)
+        return;
 
-    k=0;
+    k = 0;
     const double ds0 = p->DZN[KP];
 
     SLICELOOP1
-    if(Hx(i,j)>0.0)
+    if(Hx(i, j) > 0.0)
     {
-    fnorm(p,1,i,j,nx,ny);
-    un = Qx[PIJK]/Hx(i,j);
-    ut = (-ny*0.5*(d->U[IJK] + d->U[Ip1JK]) + nx*0.5*(d->V[IJK] + d->V[Ip1JK]))*p->y_dir;
+        fnorm(p, 1, i, j, nx, ny);
+        un = Qx[PIJK] / Hx(i, j);
+        ut = (-ny * 0.5 * (d->U[IJK] + d->U[Ip1JK]) + nx * 0.5 * (d->V[IJK] + d->V[Ip1JK])) * p->y_dir;
 
-    gmx(i,j) = bed_gamma(p,sqrt(un*un + ut*ut),ds0*Hx(i,j),0.5*(d->ks(i,j) + d->ks(i+1,j)));
+        gmx(i, j) = bed_gamma(p, sqrt(un * un + ut * ut), ds0 * Hx(i, j), 0.5 * (d->ks(i, j) + d->ks(i + 1, j)));
     }
 
-    if(p->j_dir==1)
-    SLICELOOP2
-    if(Hy(i,j)>0.0)
+    if(p->j_dir == 1)
+        SLICELOOP2
+    if(Hy(i, j) > 0.0)
     {
-    fnorm(p,2,i,j,nx,ny);
-    un = Qy[PIJK]/Hy(i,j);
-    ut = -ny*0.5*(d->U[IJK] + d->U[IJp1K]) + nx*0.5*(d->V[IJK] + d->V[IJp1K]);
+        fnorm(p, 2, i, j, nx, ny);
+        un = Qy[PIJK] / Hy(i, j);
+        ut = -ny * 0.5 * (d->U[IJK] + d->U[IJp1K]) + nx * 0.5 * (d->V[IJK] + d->V[IJp1K]);
 
-    gmy(i,j) = bed_gamma(p,sqrt(un*un + ut*ut),ds0*Hy(i,j),0.5*(d->ks(i,j) + d->ks(i,j+1)));
+        gmy(i, j) = bed_gamma(p, sqrt(un * un + ut * ut), ds0 * Hy(i, j), 0.5 * (d->ks(i, j) + d->ks(i, j + 1)));
     }
 
     SLICELOOP4
     WETDRY
-    if(d->WL(i,j)>p->A544)
+    if(d->WL(i, j) > p->A544)
     {
-    un = d->U[IJK];
-    ut = d->V[IJK]*p->y_dir;
+        un = d->U[IJK];
+        ut = d->V[IJK] * p->y_dir;
 
-    gmc(i,j) = bed_gamma(p,sqrt(un*un + ut*ut),ds0*d->WL(i,j),d->ks(i,j));
+        gmc(i, j) = bed_gamma(p, sqrt(un * un + ut * ut), ds0 * d->WL(i, j), d->ks(i, j));
     }
 }
 
@@ -1188,38 +1577,40 @@ void nhflow_momentum_SI::eddy_algebraic(lexer *p, fdm_nhf *d)
     // A 623 (P12c): the stratified part damped by the stability functions of Ri (nhflow_stratification.h),
     // nu_t = nu_n f_m(Ri) + nu0, and the tracer diffusivity K = (nu_n f_h(Ri) + nu0)/sigma_t (KV)
     const double kappa = 0.4;
-    const int ii=i, jj=j, kk=k;
-    const double sigt = p->A605_sig>0.0 ? p->A605_sig : 1.0;
+    const int ii = i, jj = j, kk = k;
+    const double sigt = p->A605_sig > 0.0 ? p->A605_sig : 1.0;
 
-    if(KV!=nullptr)
-    nhflow_n2(p,d,N2);
+    if(KV != nullptr)
+        nhflow_n2(p, d, N2);
 
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
-    {
-        const double h = d->WL(i,j);
-        const double ustar = col_ustar(p,d,h);
-
-        double zs = 0.0;
-        for(k=0; k<p->knoz; ++k)
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
         {
-            const double sc = zs + 0.5*p->DZN[KP];
-            zs += p->DZN[KP];
-            const double nun = p->A547_c*kappa*ustar*sc*(1.0-sc)*MAX(h,0.0);
+            const double h = d->WL(i, gcsl_yrow(p, j));  // (gcsl_yskip: the y ghost rows from the cell row)
+            const double ustar = col_ustar(p, d, h);
 
-            if(KV==nullptr)
-            d->EV[IJK] = nun + p->A547_nu0;
-
-            else
+            double zs = 0.0;
+            for(k = 0; k < p->knoz; ++k)
             {
-            const double Ri = nhflow_ri(p,d,N2,i,j,k);
-            d->EV[IJK] = nun*nhflow_fm(p,Ri) + p->A547_nu0;
-            KV[IJK] = (nun*nhflow_fh(p,Ri) + p->A547_nu0)/sigt;
+                const double sc = zs + 0.5 * p->DZN[KP];
+                zs += p->DZN[KP];
+                const double nun = p->A547_c * kappa * ustar * sc * (1.0 - sc) * MAX(h, 0.0);
+
+                if(KV == nullptr)
+                    d->EV[IJK] = nun + p->A547_nu0;
+
+                else
+                {
+                    const double Ri = nhflow_ri(p, d, N2, i, j, k);
+                    d->EV[IJK] = nun * nhflow_fm(p, Ri) + p->A547_nu0;
+                    KV[IJK] = (nun * nhflow_fh(p, Ri) + p->A547_nu0) / sigt;
+                }
             }
         }
-    }
 
-    i=ii; j=jj; k=kk;
+    i = ii;
+    j = jj;
+    k = kk;
 }
 
 double nhflow_momentum_SI::col_ustar(lexer *p, fdm_nhf *d, double h)
@@ -1229,24 +1620,25 @@ double nhflow_momentum_SI::col_ustar(lexer *p, fdm_nhf *d, double h)
     const double kappa = 0.4;
     double ustar = 0.0;
 
-    if(h>p->A544 && p->wet[IJ]==1)
+    if(h > p->A544 && p->wet[IJ] == 1)
     {
-        const int kk=k;
-        k=0;
-        const double dn = p->DZN[KP]*h;
-        double ks = d->ks(i,j);
-        if(ks<=0.0)
-        ks = 0.0001;
-        double z0 = 0.5*dn;
-        if(30.0*z0<ks)
-        z0 = ks/30.0;
-        const double uplus = (1.0/kappa)*MAX(1.0,std::log(30.0*(z0/ks)));
-        const double ub = sqrt(d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK]*p->y_dir);
-        ustar = ub/uplus;
-        k=kk;
+        const int kk = k;
+        k = 0;
+        const double dn = p->DZN[KP] * h;
+        const int jr = gcsl_yrow(p, j);  // (gcsl_yskip: the y ghost rows from the cell row)
+        double ks = d->ks(i, jr);
+        if(ks <= 0.0)
+            ks = 0.0001;
+        double z0 = 0.5 * dn;
+        if(30.0 * z0 < ks)
+            z0 = ks / 30.0;
+        const double uplus = (1.0 / kappa) * MAX(1.0, std::log(30.0 * (z0 / ks)));
+        const double ub = sqrt(d->U[IJK] * d->U[IJK] + d->V[IJK] * d->V[IJK] * p->y_dir);
+        ustar = ub / uplus;
+        k = kk;
 
-        if(pmet!=nullptr && pmet->wind)
-        ustar += sqrt(sqrt(pmet->Tx(i,j)*pmet->Tx(i,j) + pmet->Ty(i,j)*pmet->Ty(i,j)));
+        if(pmet != nullptr && pmet->wind)
+            ustar += sqrt(sqrt(pmet->Tx(i, jr) * pmet->Tx(i, jr) + pmet->Ty(i, jr) * pmet->Ty(i, jr)));
     }
 
     return ustar;
@@ -1265,80 +1657,87 @@ void nhflow_momentum_SI::eddy_floor(lexer *p, fdm_nhf *d)
     // only acts where the model has lost its turbulence. With A 623 the floor is damped by f_m(Ri) as A 547.
     // All columns incl. the ghost cells (each column from its own state), as eddy_algebraic.
     const double kappa = 0.4;
-    const int ii=i, jj=j, kk=k;
+    const int ii = i, jj = j, kk = k;
     const double hf = p->A627_h;
 
-    if(N2!=nullptr)
-    nhflow_n2(p,d,N2);
+    if(N2 != nullptr)
+        nhflow_n2(p, d, N2);
 
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
-    {
-        const double h = d->WL(i,j);
-        const double ustar = col_ustar(p,d,h);
-
-        if(ustar<=0.0)
-        continue;
-
-        double w = 1.0;
-        if(hf>0.0)
-        w = MAX(0.0,MIN(1.0,2.0-h/hf));
-
-        if(w<=0.0)
-        continue;
-
-        double zs = 0.0;
-        for(k=0; k<p->knoz; ++k)
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
         {
-            const double sc = zs + 0.5*p->DZN[KP];
-            zs += p->DZN[KP];
-            double nuf = w*p->A627_c*kappa*ustar*sc*(1.0-sc)*h;
+            const double h = d->WL(i, gcsl_yrow(p, j));  // (gcsl_yskip: the y ghost rows from the cell row)
+            const double ustar = col_ustar(p, d, h);
 
-            if(N2!=nullptr)
-            nuf *= nhflow_fm(p,nhflow_ri(p,d,N2,i,j,k));
+            if(ustar <= 0.0)
+                continue;
 
-            if(p->DF[IJK]>0 && d->EV[IJK]<nuf)
-            d->EV[IJK] = nuf;
+            double w = 1.0;
+            if(hf > 0.0)
+                w = MAX(0.0, MIN(1.0, 2.0 - h / hf));
+
+            if(w <= 0.0)
+                continue;
+
+            double zs = 0.0;
+            for(k = 0; k < p->knoz; ++k)
+            {
+                const double sc = zs + 0.5 * p->DZN[KP];
+                zs += p->DZN[KP];
+                double nuf = w * p->A627_c * kappa * ustar * sc * (1.0 - sc) * h;
+
+                if(N2 != nullptr)
+                    nuf *= nhflow_fm(p, nhflow_ri(p, d, N2, i, j, k));
+
+                if(p->DF[IJK] > 0 && d->EV[IJK] < nuf)
+                    d->EV[IJK] = nuf;
+            }
         }
-    }
 
-    i=ii; j=jj; k=kk;
+    i = ii;
+    j = jj;
+    k = kk;
 }
 
 double nhflow_momentum_SI::vb_layer(lexer *p, fdm_nhf *d, int a, int b, int kk)
 {
     // the breaking viscosity of layer kk of column (a,b), as nhflow_idiff_v: A 550 1 in the top layer, A 550 3/4 in all
     // layers (A 550 4 with the depth profile of the orbital velocity, nhflow_vbz)
-    if(pbrk==nullptr)
-    return 0.0;
+    if(pbrk == nullptr)
+        return 0.0;
 
-    if(p->A550>=3)
-    return nhflow_vbz(p,d,a,b,p->ZP[kk+marge]);
+    if(p->A550 >= 3)
+        return nhflow_vbz(p, d, a, b, p->ZP[kk + marge]);
 
-    return kk==p->knoz-1 ? d->vb(a,b) : 0.0;
+    return kk == p->knoz - 1 ? d->vb(a, b) : 0.0;
 }
 
 void nhflow_momentum_SI::col_nu(lexer *p, fdm_nhf *d, int i1, int j1, int i2, int j2, double *nu)
 {
-    // layer viscosities of the column (i1,j1), or the mean of two columns (a face)
-    const int ii=i, jj=j, kk=k;
+    // layer viscosities of the column (i1,j1), or the mean of two columns (a face), for the vertical diffusion:
+    // the breaking viscosity with its vertical share A 556 (the horizontal diffusion takes vb_layer in full)
+    const int ii = i, jj = j, kk = k;
 
-    for(k=0;k<p->knoz;++k)
+    for(k = 0; k < p->knoz; ++k)
     {
         if(!visc)
-        nu[k] = 0.0;
+            nu[k] = 0.0;
 
         else
         {
-        i=i1; j=j1;
-        const double n1 = d->VISC[IJK] + d->EV[IJK] + vb_layer(p,d,i1,j1,k);
-        i=i2; j=j2;
-        const double n2 = d->VISC[IJK] + d->EV[IJK] + vb_layer(p,d,i2,j2,k);
-        nu[k] = 0.5*(n1 + n2);
+            i = i1;
+            j = j1;
+            const double n1 = d->VISC[IJK] + d->EV[IJK] + nhflow_vbv(p) * vb_layer(p, d, i1, j1, k);
+            i = i2;
+            j = j2;
+            const double n2 = d->VISC[IJK] + d->EV[IJK] + nhflow_vbv(p) * vb_layer(p, d, i2, j2, k);
+            nu[k] = 0.5 * (n1 + n2);
         }
     }
 
-    i=ii; j=jj; k=kk;
+    i = ii;
+    j = jj;
+    k = kk;
 }
 
 void nhflow_momentum_SI::col_coef(lexer *p, fdm_nhf *d, double h, int i1, int j1, int i2, int j2, const double *nu,
@@ -1360,49 +1759,77 @@ void nhflow_momentum_SI::col_coef(lexer *p, fdm_nhf *d, double h, int i1, int j1
     // 8.8e-5 with the central value (Basilisk multilayer 7.3e-5); the loss of the upwind value is proportional to the
     // amplitude and to the layer thickness. The lock exchange (nhflow_2d_si_density_lock) runs its fronts at 0.97 instead
     // of 0.94 of 1/2 sqrt(g' H). A 549 1 (velocity form) keeps the upwind value
-    const int ii=i, jj=j, kk=k;
-    const double hh = MAX(h,p->A544);
-    const double s2 = 1.0/(hh*hh);
+    const int ii = i, jj = j, kk = k;
+    const double hh = MAX(h, p->A544);
+    const double s2 = 1.0 / (hh * hh);
     const int K = p->knoz;
 
     auto om = [&](int kf) -> double
     {
-        if(kf<=0 || kf>=K)
-        return 0.0;
+        if(kf <= 0 || kf >= K)
+            return 0.0;
 
-        k=kf;
-        i=i1; j=j1;
+        k = kf;
+        i = i1;
+        j = j1;
         const double o1 = d->omegaF[FIJK];
-        i=i2; j=j2;
+        i = i2;
+        j = j2;
         const double o2 = d->omegaF[FIJK];
-        return 0.5*(o1 + o2);
+        return 0.5 * (o1 + o2);
     };
 
-    for(int q=0;q<K;++q)
+    for(int q = 0; q < K; ++q)
     {
-    k=q;
-    cu[q] = q<K-1 ? p->dt*0.5*(nu[q]+nu[q+1])*s2/(p->DZP[KP]*p->DZN[KP]) : 0.0;
-    cl[q] = q>0 ? p->dt*0.5*(nu[q]+nu[q-1])*s2/(p->DZP[KM1]*p->DZN[KP]) : 0.0;
+        k = q;
+        cu[q] = q < K - 1 ? p->dt * 0.5 * (nu[q] + nu[q + 1]) * s2 / (p->DZP[KP] * p->DZN[KP]) : 0.0;
+        cl[q] = q > 0 ? p->dt * 0.5 * (nu[q] + nu[q - 1]) * s2 / (p->DZP[KM1] * p->DZN[KP]) : 0.0;
 
-    const double a = p->dt/(p->DZN[KP]*hh);
-    const double ot = om(q+1);
-    const double ob = om(q);
+        const double a = p->dt / (p->DZN[KP] * hh);
+        const double ot = om(q + 1);
+        const double ob = om(q);
 
-    vau[q] = a*MAX(-ot,0.0);
-    val[q] = a*MAX(ob,0.0);
-    // A 549 1 (velocity form): the advective part omega du/dsigma alone, the continuity part is in h^{n+1}
-    vad[q] = elm_mode(p)==1 ? 0.0 : a*(ot - ob);
+        vau[q] = a * MAX(-ot, 0.0);
+        val[q] = a * MAX(ob, 0.0);
+        // A 549 1 (velocity form): the advective part omega du/dsigma alone, the continuity part is in h^{n+1}
+        vad[q] = elm_mode(p) == 1 ? 0.0 : a * (ot - ob);
 
-    // the interface values between the layer centres (flux form only; A 549 1 keeps upwind)
-    if(elm_mode(p)==0)
-    col_vadv_central(p,q,a,ot,ob);
+        // the interface values between the layer centres (flux form only; A 549 1 keeps upwind)
+        if(elm_mode(p) == 0)
+            col_vadv_central(p, q, a, ot, ob);
 
-    cu[q] += thv*vau[q];
-    cl[q] += thv*val[q];
-    cd[q] = thv*vad[q];
+        cu[q] += thv * vau[q];
+        cl[q] += thv * val[q];
+        cd[q] = thv * vad[q];
     }
 
-    i=ii; j=jj; k=kk;
+    i = ii;
+    j = jj;
+    k = kk;
+
+    // VRANS: the rows times the inertia factor; the layer drag (VRANS, the walls of A 519 2) on the diagonal
+    if(vcD != nullptr)
+        vr_col(p, cu, cl, cd);
+}
+
+double nhflow_momentum_SI::col_depth(lexer *p, fdm_nhf *d, int a, int c)
+{
+    // the depth of the column operator of a cell (col_coef: the vertical advection and diffusion of UH, VH, WH per unit
+    // sigma). With the Crank-Nicolson vertical advection of tl2 the depth of t^{n+1/2}: the operator acts on UH^{n+1}
+    // (on WL^{n+1}) and on UH^n (on WL^n), so with WL^n the flux omega u of t^{n+1} came with the factor WL^{n+1}/WL^n,
+    // first order in dt and growing with the amplitude (the steep periodic wave, Stokes-5, kh 3, H/L 0.066, 4 layers,
+    // C 2, lost 1.3 % more of its height over 22 L). The faces have it already (H_f of t^{n+1/2}, nh_begin). With the
+    // non-hydrostatic pressure the depth of the layer thicknesses of the phi terms (nWLh, nh_levels: w* of the
+    // constraint, nh_prepare, and WH of cell_update must be the same); hydrostatic: the mean of WL^n and WL^{n+1}
+    // (cell_update, after eta_update)
+    const double h0 = WL0(a, c);
+
+    if(!tl2 || thv >= 1.0 || elm_mode(p) == 1 || h0 <= 10.0 * p->A544)
+        return h0;
+
+    const double h = nh ? nWLh[(a - p->imin) * p->jmax + (c - p->jmin)] : 0.5 * (h0 + d->WL(a, c));
+
+    return h > 10.0 * p->A544 ? h : h0;
 }
 
 void nhflow_momentum_SI::col_vadv_central(lexer *p, int q, double a, double ot, double ob)
@@ -1412,56 +1839,80 @@ void nhflow_momentum_SI::col_vadv_central(lexer *p, int q, double a, double ot, 
     const int K = p->knoz;
     const int kk = k;
 
-    k=q;
+    k = q;
     const double dq = p->DZN[KP];
-    double wt=0.5, wb=0.5;   // wt: weight of layer q at its upper interface, wb: weight of layer q-1 at the lower one
+    double wt = 0.5, wb = 0.5;  // wt: weight of layer q at its upper interface, wb: weight of layer q-1 at the lower one
 
-        if(q<K-1)
-        {
-        k=q+1;
-        wt = p->DZN[KP]/(dq + p->DZN[KP]);
-        }
+    if(q < K - 1)
+    {
+        k = q + 1;
+        wt = p->DZN[KP] / (dq + p->DZN[KP]);
+    }
 
-        if(q>0)
-        {
-        k=q-1;
-        wb = dq/(p->DZN[KP] + dq);
-        }
+    if(q > 0)
+    {
+        k = q - 1;
+        wb = dq / (p->DZN[KP] + dq);
+    }
 
-    k=kk;
+    k = kk;
 
     // the weights of the central value, 1 up to the vertical Courant number 1/2, 0 from 1
-    const double bt = MAX(0.0,MIN(1.0,2.0 - 2.0*a*fabs(ot)));
-    const double bb = MAX(0.0,MIN(1.0,2.0 - 2.0*a*fabs(ob)));
+    const double bt = MAX(0.0, MIN(1.0, 2.0 - 2.0 * a * fabs(ot)));
+    const double bb = MAX(0.0, MIN(1.0, 2.0 - 2.0 * a * fabs(ob)));
 
     // the fluxes F_{q+1/2} = ctq x_q + ctp x_{q+1}, F_{q-1/2} = cbm x_{q-1} + cbq x_q
-    const double ctq =  (1.0-bt)*MAX(ot,0.0)  + bt*ot*wt;
-    const double ctp = -(1.0-bt)*MAX(-ot,0.0) + bt*ot*(1.0-wt);
-    const double cbm =  (1.0-bb)*MAX(ob,0.0)  + bb*ob*wb;
-    const double cbq = -(1.0-bb)*MAX(-ob,0.0) + bb*ob*(1.0-wb);
+    const double ctq = (1.0 - bt) * MAX(ot, 0.0) + bt * ot * wt;
+    const double ctp = -(1.0 - bt) * MAX(-ot, 0.0) + bt * ot * (1.0 - wt);
+    const double cbm = (1.0 - bb) * MAX(ob, 0.0) + bb * ob * wb;
+    const double cbq = -(1.0 - bb) * MAX(-ob, 0.0) + bb * ob * (1.0 - wb);
 
     // as the upwind coefficients: row a (F_{q+1/2} - F_{q-1/2}) = (vau + val + vad) x_q - vau x_{q+1} - val x_{q-1}
-    vau[q] = -a*ctp;
-    val[q] =  a*cbm;
-    vad[q] =  a*(ctq - cbq) - vau[q] - val[q];
+    vau[q] = -a * ctp;
+    val[q] = a * cbm;
+    vad[q] = a * (ctq - cbq) - vau[q] - val[q];
 }
 
 void nhflow_momentum_SI::col_adv_rhs(lexer *p, const double *x0, double *b)
 {
     // the explicit part of the vertical advection (thv < 1): b -= (1 - thv) dt V x0, with the coefficients of the last
     // col_coef
-    if(thv>=1.0)
-    return;
+    if(thv >= 1.0)
+        return;
 
     const int K = p->knoz;
 
-    for(int q=0;q<K;++q)
+    for(int q = 0; q < K; ++q)
     {
-    double v = (vau[q] + val[q] + vad[q])*x0[q];
-    if(q<K-1) v -= vau[q]*x0[q+1];
-    if(q>0) v -= val[q]*x0[q-1];
-    b[q] -= (1.0-thv)*v;
+        double v = (vau[q] + val[q] + vad[q]) * x0[q];
+        if(q < K - 1)
+            v -= vau[q] * x0[q + 1];
+        if(q > 0)
+            v -= val[q] * x0[q - 1];
+        b[q] -= (1.0 - thv) * v;
     }
+}
+
+void nhflow_momentum_SI::col_va(lexer *p, const double *x1, const double *x0, double h, double *out)
+{
+    // A 510 11 (tl2): the vertical advection of the step in a cell column, -(thv V x1 + (1 - thv) V x0), with x the layer
+    // momentum per unit sigma (x1 of t^{n+1}, x0 of t^n) and the coefficients of the last col_coef; per unit time and
+    // depth of t^{n+1} (h), i.e. as an acceleration (finish: acc, of which it is a part, on the same depth)
+    const int K = p->knoz;
+    const double s = 1.0 / (MAX(h, p->A544) * p->dt);
+
+    auto V = [&](const double *x, int q)
+    {
+        double v = (vau[q] + val[q] + vad[q]) * x[q];
+        if(q < K - 1)
+            v -= vau[q] * x[q + 1];
+        if(q > 0)
+            v -= val[q] * x[q - 1];
+        return v;
+    };
+
+    for(int q = 0; q < K; ++q)
+        out[q] = -(thv * V(x1, q) + (1.0 - thv) * V(x0, q)) * s;
 }
 
 void nhflow_momentum_SI::col_solve(lexer *p, const double *cu, const double *cl, const double *cd, double dtgam, const double *b, double *x)
@@ -1474,18 +1925,18 @@ void nhflow_momentum_SI::col_solve(lexer *p, const double *cu, const double *cl,
     double *cp = wa.data();
 
     double diag = 1.0 + cu[0] + cl[0] + cd[0] + dtgam;
-    cp[0] = -cu[0]/diag;
-    x[0] = b[0]/diag;
+    cp[0] = -cu[0] / diag;
+    x[0] = b[0] / diag;
 
-    for(int q=1;q<K;++q)
+    for(int q = 1; q < K; ++q)
     {
-    diag = 1.0 + cu[q] + cl[q] + cd[q] + cl[q]*cp[q-1];
-    cp[q] = -cu[q]/diag;
-    x[q] = (b[q] + cl[q]*x[q-1])/diag;
+        diag = 1.0 + cu[q] + cl[q] + cd[q] + cl[q] * cp[q - 1];
+        cp[q] = -cu[q] / diag;
+        x[q] = (b[q] + cl[q] * x[q - 1]) / diag;
     }
 
-    for(int q=K-2;q>=0;--q)
-    x[q] -= cp[q]*x[q+1];
+    for(int q = K - 2; q >= 0; --q)
+        x[q] -= cp[q] * x[q + 1];
 }
 
 void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -1501,137 +1952,208 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
     //  radiating faces distribute q over the layers with the profile of the upwind side
     //  the ghost state is that of the start of the step (one step behind the background)
     const int K = p->knoz;
-    double eu,df;
+    double eu, df;
 
     bcf.clear();
 
     // WL, eta with the boundary values: water level outflow (ioflow), open edges (iowave); the
     // routines write eta (ioflow also the outflow cells), which is restored
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
-    {
-    WLb(i,j) = d->WL(i,j);
-    tE(i,j) = d->eta(i,j);
-    }
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
+        {
+            WLb(i, j) = d->WL(i, j);
+            tE(i, j) = d->eta(i, j);
+        }
 
-    pflow->fsfinflow_nhflow(p,d,pgc,WLb);
+    pflow->fsfinflow_nhflow(p, d, pgc, WLb);
 
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
-    {
-    etaB(i,j) = d->eta(i,j);
-    d->eta(i,j) = tE(i,j);
-    }
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
+        {
+            etaB(i, j) = d->eta(i, j);
+            d->eta(i, j) = tE(i, j);
+        }
 
-    const int inflow_open  = (p->B98>=3 || p->B60>=1) ? 1 : 0;
-    const int outflow_open = (p->B99>=3 || p->B60>=1) ? 1 : 0;
-    const int open_side[5] = {0,p->open_xm,p->open_yp,p->open_ym,p->open_xp};
+    const int inflow_open = (p->B98 >= 3 || p->B60 >= 1) ? 1 : 0;
+    const int outflow_open = (p->B99 >= 3 || p->B60 >= 1) ? 1 : 0;
+    const int open_side[5] = {0, p->open_xm, p->open_yp, p->open_ym, p->open_xp};
+    const bool surfb = d->wave != nullptr && d->wave->surfbeat();
 
     GCSL4LOOP
     {
-    bc_face f;
+        bc_face f;
 
-    f.i  = i = p->gcbsl4[n][0];
-    f.j  = j = p->gcbsl4[n][1];
-    f.cs = p->gcbsl4[n][3];
-    const int bc = p->gcbsl4[n][4];
+        f.i = i = p->gcbsl4[n][0];
+        f.j = j = p->gcbsl4[n][1];
+        f.cs = p->gcbsl4[n][3];
+        const int bc = p->gcbsl4[n][4];
 
-        if(p->j_dir==0 && (f.cs==2 || f.cs==3))
-        continue;
+        if(p->j_dir == 0 && (f.cs == 2 || f.cs == 3))
+            continue;
 
-        if(f.cs==1) {f.fi=i-1; f.fj=j; f.gi=i-1; f.gj=j; f.s= 1.0;}
-        if(f.cs==4) {f.fi=i;   f.fj=j; f.gi=i+1; f.gj=j; f.s=-1.0;}
-        if(f.cs==3) {f.fi=i; f.fj=j-1; f.gi=i; f.gj=j-1; f.s= 1.0;}
-        if(f.cs==2) {f.fi=i; f.fj=j;   f.gi=i; f.gj=j+1; f.s=-1.0;}
+        if(f.cs == 1)
+        {
+            f.fi = i - 1;
+            f.fj = j;
+            f.gi = i - 1;
+            f.gj = j;
+            f.s = 1.0;
+        }
+        if(f.cs == 4)
+        {
+            f.fi = i;
+            f.fj = j;
+            f.gi = i + 1;
+            f.gj = j;
+            f.s = -1.0;
+        }
+        if(f.cs == 3)
+        {
+            f.fi = i;
+            f.fj = j - 1;
+            f.gi = i;
+            f.gj = j - 1;
+            f.s = 1.0;
+        }
+        if(f.cs == 2)
+        {
+            f.fi = i;
+            f.fj = j;
+            f.gi = i;
+            f.gj = j + 1;
+            f.s = -1.0;
+        }
 
-        const bool xf = (f.cs==1 || f.cs==4);
+        const bool xf = (f.cs == 1 || f.cs == 4);
         const int dir = xf ? 1 : 2;
 
         // geometry of the face: normal distance of the centres, length, cell width across it, the unit
         // normal towards +i / +j (curvilinear grid: from the geometry layer)
-        f.dxp = fdn(p,dir,f.fi,f.fj);
-        f.ds = flen(p,dir,f.fi,f.fj);
-        f.dxn = carea(p,i,j)/MAX(f.ds,1.0e-20);
-        fnorm(p,dir,f.fi,f.fj,f.nx,f.ny);
+        f.dxp = fdn(p, dir, f.fi, f.fj);
+        f.ds = flen(p, dir, f.fi, f.fj);
+        f.dxn = carea(p, i, j) / MAX(f.ds, 1.0e-20);
+        fnorm(p, dir, f.fi, f.fj, f.nx, f.ny);
 
-        if(p->geo_curv!=1)
-        f.dxn = xf ? p->DXN[IP] : p->DYN[JP];
+        if(p->geo_curv != 1)
+            f.dxn = xf ? p->DXN[IP] : p->DYN[JP];
 
-        slice &Hf  = xf ? (slice&)Hx  : (slice&)Hy;
-        slice &alf = xf ? (slice&)alx : (slice&)aly;
-        slice &gmf = xf ? (slice&)gmx : (slice&)gmy;
-        slice &af  = xf ? (slice&)ax  : (slice&)ay;
-        slice &kf  = xf ? (slice&)kx  : (slice&)ky;
-        slice &qEf = xf ? (slice&)qxE : (slice&)qyE;
-        slice &gf  = xf ? (slice&)gx0 : (slice&)gy0;
-        slice &qf  = xf ? (slice&)qx  : (slice&)qy;
+        slice &Hf = xf ? (slice &)Hx : (slice &)Hy;
+        slice &alf = xf ? (slice &)alx : (slice &)aly;
+        slice &gmf = xf ? (slice &)gmx : (slice &)gmy;
+        slice &af = xf ? (slice &)ax : (slice &)ay;
+        slice &kf = xf ? (slice &)kx : (slice &)ky;
+        slice &qEf = xf ? (slice &)qxE : (slice &)qyE;
+        slice &gf = xf ? (slice &)gx0 : (slice &)gy0;
+        slice &qf = xf ? (slice &)qx : (slice &)qy;
         double *Qf = xf ? Qx : Qy;
 
-        Hf(f.fi,f.fj) = 0.0;
-        alf(f.fi,f.fj) = 1.0;
-        gmf(f.fi,f.fj) = 0.0;
-        af(f.fi,f.fj) = 0.0;
-        kf(f.fi,f.fj) = 0.0;
-        qEf(f.fi,f.fj) = 0.0;
-        gf(f.fi,f.fj) = 0.0;
+        Hf(f.fi, f.fj) = 0.0;
+        alf(f.fi, f.fj) = 1.0;
+        gmf(f.fi, f.fj) = 0.0;
+        af(f.fi, f.fj) = 0.0;
+        kf(f.fi, f.fj) = 0.0;
+        qEf(f.fi, f.fj) = 0.0;
+        gf(f.fi, f.fj) = 0.0;
 
-        auto Qface = [&](int kk) -> double& { return Qf[PIX(f.fi,f.fj,kk)]; };
-        auto cidx = [&](int ii, int jj, int kk) { return (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin; };
+        auto Qface = [&](int kk) -> double &
+        { return Qf[PIX(f.fi, f.fj, kk)]; };
+        auto cidx = [&](int ii, int jj, int kk)
+        { return (ii - p->imin) * p->jmax * p->kmax + (jj - p->jmin) * p->kmax + kk - p->kmin; };
 
         // boundary type
         f.type = 0;
 
-        if(open_side[f.cs]==1 && method[f.cs]>0)
+        if(open_side[f.cs] == 1 && method[f.cs] > 0)
         {
-        if(method[f.cs]==3) f.type = bc_riemann;
-        if(method[f.cs]==4) f.type = bc_flather;
-        if(method[f.cs]==5) f.type = bc_level;
-        if(method[f.cs]==6) f.type = bc_flux;
+            if(method[f.cs] == 3)
+                f.type = bc_riemann;
+            if(method[f.cs] == 4)
+                f.type = bc_flather;
+            if(method[f.cs] == 5)
+                f.type = bc_level;
+            if(method[f.cs] == 6)
+                f.type = bc_flux;
         }
 
-        else
-        if((bc==1 || bc==6) && inflow_open==1)
-        f.type = bc_flux;
+        else if((bc == 1 || bc == 6) && inflow_open == 1)
+            f.type = bc_flux;
 
-        else
-        if((bc==2 || bc==7 || bc==8) && outflow_open==1)
-        f.type = ((p->F50==2 || p->F50==4) && p->B99<3) ? bc_level : bc_riemann;
+        else if((bc == 2 || bc == 7 || bc == 8) && outflow_open == 1)
+            f.type = ((p->F50 == 2 || p->F50 == 4) && p->B99 < 3) ? bc_level : bc_riemann;
+
+        // patch in- and outlets (B 411-422 on B 440-442, as sflow_momentum_SI::bc_setup): the ghost cells hold the
+        // patch state (patch_ghosts: the inlet velocity on all layers, zero gradient at the outlets)
+        //  inlet (B 411, 414, 415, 421): the layer discharges of the ghost velocity, the depth of the cell
+        //  outlet with a water level (B 413, 422): Dirichlet level
+        //  outlet without a level: free outflow (Riemann invariant of the zero-gradient ghost column)
+        else if(patch_bc(bc))
+        {
+            f.type = patch_inlet(bc) ? bc_flux : (patch_fsf(bc) ? bc_level : bc_riemann);
+
+            const patch_obj *pt = patch_of(f.i, f.j, f.cs);
+
+            if(f.type == bc_flux)
+                WLb(f.gi, f.gj) = WL0(f.i, f.j);
+
+            else if(f.type == bc_level && pt != nullptr)
+            {
+                etaB(f.gi, f.gj) = pt->waterlevel - p->wd;
+                WLb(f.gi, f.gj) = MAX(etaB(f.gi, f.gj) + d->depth(f.gi, f.gj), 0.0);
+            }
+
+            else
+            {
+                WLb(f.gi, f.gj) = WL0(f.i, f.j);
+                etaB(f.gi, f.gj) = eta0(f.i, f.j);
+            }
+        }
+
+        // SEASTATE surfbeat (A 770 1): the absorbing-generating long-wave boundary at the x- side (Van Dongeren and
+        // Svendsen 1997; seastate_coupling::longwave_bc), u_g = q_b/h - sqrt(g/h) (eta_1 - zeta_b) in the ghost cells
+        // (si_begin): with them the Flather face is q_in = q_b + sqrt(g h) zeta_b - sqrt(g h) eta^{n+1}, implicit in
+        // eta^{n+1}; the level of the ghost cells is that of the first cell
+        if(surfb && f.cs == 1 && p->wet[IJ] == 1 && WL0(i, j) > p->A705)
+        {
+            f.type = bc_flather;
+            WLb(f.gi, f.gj) = WL0(f.i, f.j);
+            etaB(f.gi, f.gj) = eta0(f.i, f.j);
+        }
 
         // wall: the face stays closed
-        if(f.type==0)
+        if(f.type == 0)
         {
-        qf(f.fi,f.fj) = 0.0;
+            qf(f.fi, f.fj) = 0.0;
 
-        for(k=0;k<K;++k)
-        Qface(k) = 0.0;
+            for(k = 0; k < K; ++k)
+                Qface(k) = 0.0;
 
-        continue;
+            continue;
         }
 
         // interior and ghost state of t^n
-        const double hi = WL0(i,j);
-        const double etai = eta0(i,j);
-        const double hg = WLb(f.gi,f.gj);
+        const double hi = WL0(i, j);
+        const double etai = eta0(i, j);
+        const double hg = WLb(f.gi, f.gj);
 
-        f.Qg.assign(K,0.0);
-        f.wo.assign(K,1.0);
-        f.ug.assign(K,0.0);
-        f.vg.assign(K,0.0);
-        f.wg.assign(K,0.0);
+        f.Qg.assign(K, 0.0);
+        f.wo.assign(K, 1.0);
+        f.ug.assign(K, 0.0);
+        f.vg.assign(K, 0.0);
+        f.wg.assign(K, 0.0);
 
-        double ung=0.0, uni=0.0;
+        double ung = 0.0, uni = 0.0;
 
-        for(k=0;k<K;++k)
+        for(k = 0; k < K; ++k)
         {
-        const int g0 = cidx(f.gi,f.gj,k);
-        const int c0 = cidx(i,j,k);
+            const int g0 = cidx(f.gi, f.gj, k);
+            const int c0 = cidx(i, j, k);
 
-        f.ug[k] = d->U[g0];
-        f.vg[k] = d->V[g0]*p->y_dir;
-        f.wg[k] = d->W[g0];
+            f.ug[k] = d->U[g0];
+            f.vg[k] = d->V[g0] * p->y_dir;
+            f.wg[k] = d->W[g0];
 
-        ung += p->DZN[KP]*f.s*(d->U[g0]*f.nx + d->V[g0]*f.ny);
-        uni += p->DZN[KP]*f.s*(d->U[c0]*f.nx + d->V[c0]*f.ny);
+            ung += p->DZN[KP] * f.s * (d->U[g0] * f.nx + d->V[g0] * f.ny);
+            uni += p->DZN[KP] * f.s * (d->U[c0] * f.nx + d->V[c0] * f.ny);
         }
 
         f.qin = 0.0;
@@ -1639,150 +2161,149 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
         f.B = 0.0;
 
         // a dry boundary cell: only an inflowing discharge
-        if((p->wet[IJ]==0 || hi<=p->A544) && f.type!=bc_flux)
+        if((p->wet[IJ] == 0 || hi <= p->A544) && f.type != bc_flux)
         {
-        qf(f.fi,f.fj) = 0.0;
+            qf(f.fi, f.fj) = 0.0;
 
-        for(k=0;k<K;++k)
-        Qface(k) = 0.0;
+            for(k = 0; k < K; ++k)
+                Qface(k) = 0.0;
 
-        continue;
+            continue;
         }
 
         // layer profiles of the radiating faces: inflow of the ghost column, outflow of the interior
         auto profile = [&](vector<double> &w, bool ghost, double ubar)
         {
-            bool ok = fabs(ubar)>1.0e-6;
+            bool ok = fabs(ubar) > 1.0e-6;
 
-            for(k=0;k<K && ok;++k)
+            for(k = 0; k < K && ok; ++k)
             {
-            const int c = ghost ? cidx(f.gi,f.gj,k) : cidx(i,j,k);
-            w[k] = f.s*(d->U[c]*f.nx + d->V[c]*f.ny)/ubar;
+                const int c = ghost ? cidx(f.gi, f.gj, k) : cidx(i, j, k);
+                w[k] = f.s * (d->U[c] * f.nx + d->V[c] * f.ny) / ubar;
 
-            if(w[k]<0.0 || w[k]>3.0)
-            ok = false;
+                if(w[k] < 0.0 || w[k] > 3.0)
+                    ok = false;
             }
 
             if(!ok)
-            for(k=0;k<K;++k)
-            w[k] = 1.0;
+                for(k = 0; k < K; ++k)
+                    w[k] = 1.0;
         };
 
-        if(f.type==bc_flux)
+        if(f.type == bc_flux)
         {
-        const double h = hg>p->A544 ? hg : hi;
+            const double h = hg > p->A544 ? hg : hi;
 
-            for(k=0;k<K;++k)
+            for(k = 0; k < K; ++k)
             {
-            const int g0 = cidx(f.gi,f.gj,k);
-            f.Qg[k] = f.s*(d->U[g0]*f.nx + d->V[g0]*f.ny)*h;
-            f.qin += p->DZN[KP]*f.Qg[k];
+                const int g0 = cidx(f.gi, f.gj, k);
+                f.Qg[k] = f.s * (d->U[g0] * f.nx + d->V[g0] * f.ny) * h;
+                f.qin += p->DZN[KP] * f.Qg[k];
             }
 
             if(!qini)
             {
-            for(k=0;k<K;++k)
-            Qface(k) = f.s*f.Qg[k];
+                for(k = 0; k < K; ++k)
+                    Qface(k) = f.s * f.Qg[k];
 
-            qf(f.fi,f.fj) = f.s*f.qin;
+                qf(f.fi, f.fj) = f.s * f.qin;
             }
         }
 
-        if(f.type==bc_riemann || f.type==bc_flather)
+        if(f.type == bc_riemann || f.type == bc_flather)
         {
-        profile(f.Qg,true,ung);
-        profile(f.wo,false,uni);
+            profile(f.Qg, true, ung);
+            profile(f.wo, false, uni);
 
-            if(f.type==bc_riemann)
+            if(f.type == bc_riemann)
             {
-            const double ci = sqrt(g*hi);
-            const double R = ung + 2.0*sqrt(g*MAX(hg,1.0e-6));
+                const double ci = sqrt(g * hi);
+                const double R = ung + 2.0 * sqrt(g * MAX(hg, 1.0e-6));
 
-            f.B = MAX(3.0*ci - R, 0.0);
-            f.A = hi*(R - 2.0*ci) + f.B*etai;
+                f.B = MAX(3.0 * ci - R, 0.0);
+                f.A = hi * (R - 2.0 * ci) + f.B * etai;
             }
 
-            if(f.type==bc_flather)
+            if(f.type == bc_flather)
             {
-            f.B = sqrt(g*hi);
-            f.A = hi*(ung + sqrt(g/hi)*etai);
+                f.B = sqrt(g * hi);
+                f.A = hi * (ung + sqrt(g / hi) * etai);
             }
 
             if(!qini)
             {
-            qf(f.fi,f.fj) = 0.0;
+                qf(f.fi, f.fj) = 0.0;
 
-                for(k=0;k<K;++k)
+                for(k = 0; k < K; ++k)
                 {
-                Qface(k) = hi*(d->U[cidx(i,j,k)]*f.nx + d->V[cidx(i,j,k)]*f.ny);
-                qf(f.fi,f.fj) += p->DZN[KP]*Qface(k);
+                    Qface(k) = hi * (d->U[cidx(i, j, k)] * f.nx + d->V[cidx(i, j, k)] * f.ny);
+                    qf(f.fi, f.fj) += p->DZN[KP] * Qface(k);
                 }
             }
         }
 
-        if(f.type==bc_level)
+        if(f.type == bc_level)
         {
-        const double etab = etaB(f.gi,f.gj);
+            const double etab = etaB(f.gi, f.gj);
 
-        df = 0.5*(d->depth(i,j) + d->depth(f.gi,f.gj));
+            df = 0.5 * (d->depth(i, j) + d->depth(f.gi, f.gj));
 
             if(!qini)
             {
-            qf(f.fi,f.fj) = 0.0;
+                qf(f.fi, f.fj) = 0.0;
 
-                for(k=0;k<K;++k)
+                for(k = 0; k < K; ++k)
                 {
-                Qface(k) = UH0[PIX(i,j,k)]*f.nx + VH0[PIX(i,j,k)]*f.ny;
-                qf(f.fi,f.fj) += p->DZN[KP]*Qface(k);
+                    Qface(k) = UH0[PIX(i, j, k)] * f.nx + VH0[PIX(i, j, k)] * f.ny;
+                    qf(f.fi, f.fj) += p->DZN[KP] * Qface(k);
                 }
             }
 
-        // eta upwind of the face discharge (inward: the boundary value)
-        const double qin_n = f.s*qf(f.fi,f.fj);
+            // eta upwind of the face discharge (inward: the boundary value)
+            const double qin_n = f.s * qf(f.fi, f.fj);
 
-        if(qin_n>1.0e-12)
-        eu = etab;
+            if(qin_n > 1.0e-12)
+                eu = etab;
 
-        else
-        if(qin_n<-1.0e-12)
-        eu = etai;
+            else if(qin_n < -1.0e-12)
+                eu = etai;
 
-        else
-        eu = MAX(etab,etai);
+            else
+                eu = MAX(etab, etai);
 
-        const double h = eu + df;
+            const double h = eu + df;
 
-            if(h<=p->A544)
+            if(h <= p->A544)
             {
-            qf(f.fi,f.fj) = 0.0;
+                qf(f.fi, f.fj) = 0.0;
 
-            for(k=0;k<K;++k)
-            Qface(k) = 0.0;
+                for(k = 0; k < K; ++k)
+                    Qface(k) = 0.0;
 
-            continue;
+                continue;
             }
 
-        Hf(f.fi,f.fj) = h;
+            Hf(f.fi, f.fj) = h;
 
-            if(p->A519==1)
+            if(p->A519 == 1 || p->A519 == 2)
             {
-            k=0;
-            const double ds0 = p->DZN[KP];
-            const double un = Qface(0)/h;
-            const int c0 = cidx(i,j,0);
-            const double ut = (-f.ny*d->U[c0] + f.nx*d->V[c0])*p->y_dir;
+                k = 0;
+                const double ds0 = p->DZN[KP];
+                const double un = Qface(0) / h;
+                const int c0 = cidx(i, j, 0);
+                const double ut = (-f.ny * d->U[c0] + f.nx * d->V[c0]) * p->y_dir;
 
-            gmf(f.fi,f.fj) = bed_gamma(p,sqrt(un*un + ut*ut),ds0*h,d->ks(i,j));
+                gmf(f.fi, f.fj) = bed_gamma(p, sqrt(un * un + ut * ut), ds0 * h, d->ks(i, j));
             }
 
-        // the boundary value for the face gradients of t^n and t^{n+1} (held over the step)
-        etaI(f.gi,f.gj) = etab;
+            // the boundary value for the face gradients of t^n and t^{n+1} (held over the step)
+            etaI(f.gi, f.gj) = etab;
 
-        // face gradient in the face direction: (right - left)/dxp
-        gf(f.fi,f.fj) = f.s*(etai - etab)/f.dxp;
+            // face gradient in the face direction: (right - left)/dxp
+            gf(f.fi, f.fj) = f.s * (etai - etab) / f.dxp;
         }
 
-    bcf.push_back(f);
+        bcf.push_back(f);
     }
 }
 
@@ -1790,73 +2311,83 @@ void nhflow_momentum_SI::stage_arrays(int s, double *&UHs, double *&VHs, double 
 {
     // SSP-RK of the explicit terms on the sigma grid of t^n (A 510 2: stages 0, 1; 3: 0, 1, 2), the
     // layer transport and omega of the previous step frozen
-    double *in[3][3]  = {{UH0,VH0,WH0},{UHa,VHa,WHa},{UHb,VHb,WHb}};
-    double *out[3][3] = {{UHa,VHa,WHa},{UHb,VHb,WHb},{UHp,VHp,WHp}};
-    const int so = (s==rk-1) ? 2 : s;
+    double *in[3][3] = {{UH0, VH0, WH0}, {UHa, VHa, WHa}, {UHb, VHb, WHb}};
+    double *out[3][3] = {{UHa, VHa, WHa}, {UHb, VHb, WHb}, {UHp, VHp, WHp}};
+    const int so = (s == rk - 1) ? 2 : s;
 
-    UHs = in[s][0]; VHs = in[s][1]; WHs = in[s][2];
-    UHo = out[so][0]; VHo = out[so][1]; WHo = out[so][2];
+    UHs = in[s][0];
+    VHs = in[s][1];
+    WHs = in[s][2];
+    UHo = out[so][0];
+    VHo = out[so][1];
+    WHo = out[so][2];
 
-    if(rk==2)
-    a = s==0 ? 0.0 : 0.5;
+    if(rk == 2)
+        a = s == 0 ? 0.0 : 0.5;
 
     else
-    a = s==0 ? 0.0 : (s==1 ? 0.75 : 1.0/3.0);
+        a = s == 0 ? 0.0 : (s == 1 ? 0.75 : 1.0 / 3.0);
 }
 
 void nhflow_momentum_SI::si_stage_vel(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_stage_obj &S, int s)
 {
-    double *UHs,*VHs,*WHs,*UHo,*VHo,*WHo,a;
-    stage_arrays(s,UHs,VHs,WHs,UHo,VHo,WHo,a);
+    double *UHs, *VHs, *WHs, *UHo, *VHo, *WHo, a;
+    stage_arrays(s, UHs, VHs, WHs, UHo, VHo, WHo, a);
 
     // ghost cells of the stage input, velocities of the stage on the water depth of t^n; the input of stage 0 (UH0)
     // has them from the first pass in the second one (tl2)
-    if(!(s==0 && si_pass>0))
+    if(!(s == 0 && si_pass > 0))
     {
-    pgc->start4V(p,lfull(p,UHs,0),gcval_uh);
-    lback(p,UHs,0);
+        double *F = lfull(p, UHs, 0);
+        pgc->start4V(p, F, gcval_uh);
+        patch_ghosts(p, d, nullptr, nullptr, nullptr, F, nullptr, nullptr);
+        lback(p, UHs, 0);
 
-    if(p->j_dir==1)     // one row of cells: V, VH stay 0 (their ghost cells too)
-    {
-    pgc->start4V(p,lfull(p,VHs,0),gcval_vh);
-    lback(p,VHs,0);
-    }
+        if(p->j_dir == 1)  // one row of cells: V, VH stay 0 (their ghost cells too)
+        {
+            F = lfull(p, VHs, 0);
+            pgc->start4V(p, F, gcval_vh);
+            patch_ghosts(p, d, nullptr, nullptr, nullptr, nullptr, F, nullptr);
+            lback(p, VHs, 0);
+        }
 
-    pgc->start4V(p,lfull(p,WHs,0),gcval_wh);
-    lback(p,WHs,0);
+        F = lfull(p, WHs, 0);
+        pgc->start4V(p, F, gcval_wh);
+        patch_ghosts(p, d, nullptr, nullptr, nullptr, nullptr, nullptr, F);
+        lback(p, WHs, 0);
     }
 
     // below the depth A 546 desingularised (Kurganov and Petrova 2007), as sflow_momentum_SI::rk_stage:
     // u = sqrt(2) h (uh)/sqrt(h^4 + max(h^4, h_v^4)); a wetting cell gets the momentum of its deep
     // neighbours with the inflow while its depth is that of t^n
-    const double hv4 = p->A546*p->A546*p->A546*p->A546;
+    const double hv4 = p->A546 * p->A546 * p->A546 * p->A546;
 
     LOOP
     {
-        if(p->wet[IJ]==1 && WL0(i,j)>p->A544)
+        if(p->wet[IJ] == 1 && WL0(i, j) > p->A544)
         {
-            if(WL0(i,j)>=p->A546)
+            if(WL0(i, j) >= p->A546)
             {
-            d->U[IJK] = UHs[PIJK]/WL0(i,j);
-            d->V[IJK] = VHs[PIJK]/WL0(i,j)*p->y_dir;
-            d->W[IJK] = WHs[PIJK]/WL0(i,j);
+                d->U[IJK] = UHs[PIJK] / WL0(i, j);
+                d->V[IJK] = VHs[PIJK] / WL0(i, j) * p->y_dir;
+                d->W[IJK] = WHs[PIJK] / WL0(i, j);
             }
 
             else
             {
-            const double h = WL0(i,j);
-            const double r = sqrt(2.0)*h/sqrt(h*h*h*h + hv4);
-            d->U[IJK] = r*UHs[PIJK];
-            d->V[IJK] = r*VHs[PIJK]*p->y_dir;
-            d->W[IJK] = r*WHs[PIJK];
+                const double h = WL0(i, j);
+                const double r = sqrt(2.0) * h / sqrt(h * h * h * h + hv4);
+                d->U[IJK] = r * UHs[PIJK];
+                d->V[IJK] = r * VHs[PIJK] * p->y_dir;
+                d->W[IJK] = r * WHs[PIJK];
             }
         }
 
         else
         {
-        d->U[IJK] = 0.0;
-        d->V[IJK] = 0.0;
-        d->W[IJK] = 0.0;
+            d->U[IJK] = 0.0;
+            d->V[IJK] = 0.0;
+            d->W[IJK] = 0.0;
         }
     }
 
@@ -1866,102 +2397,110 @@ void nhflow_momentum_SI::si_stage_vel(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     // non-hydrostatic pressure, the column operator, relaxation), as the source of the BCG face values of A 510 11.
     // Without it the advection of the predictor misses the acceleration of the step and the nonlinear terms are first
     // order in time
-    if(tl2 && !onestep && s>0)
+    if(tl2 && !onestep && s > 0)
     {
-        const double ts = ((rk==3 && s==2) ? 0.5 : 1.0)*p->dt;
+        const double ts = ((rk == 3 && s == 2) ? 0.5 : 1.0) * p->dt;
 
-        LOOP
-        if(p->wet[IJ]==1 && WL0(i,j)>p->A544)
+        LOOP if(p->wet[IJ] == 1 && WL0(i, j) > p->A544)
         {
-        d->U[IJK] += ts*accU[PIJK];
-        d->V[IJK] += ts*accV[PIJK]*p->y_dir;
-        d->W[IJK] += ts*accW[PIJK];
+            d->U[IJK] += ts * accU[PIJK];
+            d->V[IJK] += ts * accV[PIJK] * p->y_dir;
+            d->W[IJK] += ts * accW[PIJK];
         }
     }
 
-    pgc->start4V(p,d->U,gcval_u);
-    if(p->j_dir==1)     // one row of cells: V, VH stay 0 (their ghost cells too)
-    pgc->start4V(p,d->V,gcval_v);
-    pgc->start4V(p,d->W,gcval_w);
+    pgc->start4V(p, d->U, gcval_u);
+    if(p->j_dir == 1)  // one row of cells: V, VH stay 0 (their ghost cells too)
+        pgc->start4V(p, d->V, gcval_v);
+    pgc->start4V(p, d->W, gcval_w);
 
+    patch_ghosts(p, d, d->U, d->V, d->W, nullptr, nullptr, nullptr);
 }
 
 void nhflow_momentum_SI::si_stage_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_stage_obj &S, int s)
 {
-    double *UHs,*VHs,*WHs,*UHo,*VHo,*WHo,a;
-    stage_arrays(s,UHs,VHs,WHs,UHo,VHo,WHo,a);
-    const double alpha = 1.0-a;
+    double *UHs, *VHs, *WHs, *UHo, *VHo, *WHo, a;
+    stage_arrays(s, UHs, VHs, WHs, UHo, VHo, WHo, a);
+    const double alpha = 1.0 - a;
+
+    // nets (X 320): the forces of the step in every stage and pass (irhs, jrhs, krhs take them out of Fext, Gext, Hext)
+    if(netson)
+        net_restore(p, d);
 
     // sources (as the explicit stage, without the pressure terms and the bed friction)
-    pturb->isource(p,d);
-    pflow->isource_nhflow(p,d,pgc,pvrans,WL0);
-    pwind->wind_forcing_nhf_x(p,d,pgc,d->U,d->V,d->F,WL0,d->eta);
-    if(pmet!=nullptr)
-    pmet->source_nhflow(p,pgc,d->F,0,WL0,lfull(p,UHs,0),lfull(p,VHs,1));   // read only
-    if(d->wave!=nullptr)
-    d->wave->u_source(p,d);
-    irhs(p,d,pgc);
+    pturb->isource(p, d);
+    pflow->isource_nhflow(p, d, pgc, pvrans, WL0);
+    pwind->wind_forcing_nhf_x(p, d, pgc, d->U, d->V, d->F, WL0, d->eta);
+    if(pmet != nullptr)
+        pmet->source_nhflow(p, pgc, d->F, 0, WL0, lfull(p, UHs, 0), lfull(p, VHs, 1));  // read only
+    if(d->wave != nullptr)
+        d->wave->u_source(p, d);
+    irhs(p, d, pgc);
 
-    if(FSx!=nullptr)
-    LOOP
-    FSx[PIJK] = d->F[IJK];
+    if(FSx != nullptr)
+        LOOP
+            FSx[PIJK] = d->F[IJK];
 
-    pturb->jsource(p,d);
-    pflow->jsource_nhflow(p,d,pgc,pvrans,WL0);
-    pwind->wind_forcing_nhf_y(p,d,pgc,d->U,d->V,d->G,WL0,d->eta);
-    if(pmet!=nullptr)
-    pmet->source_nhflow(p,pgc,d->G,1,WL0,lfull(p,UHs,0),lfull(p,VHs,1));   // read only
-    if(d->wave!=nullptr)
-    d->wave->v_source(p,d);
-    jrhs(p,d,pgc);
+    pturb->jsource(p, d);
+    pflow->jsource_nhflow(p, d, pgc, pvrans, WL0);
+    pwind->wind_forcing_nhf_y(p, d, pgc, d->U, d->V, d->G, WL0, d->eta);
+    if(pmet != nullptr)
+        pmet->source_nhflow(p, pgc, d->G, 1, WL0, lfull(p, UHs, 0), lfull(p, VHs, 1));  // read only
+    if(d->wave != nullptr)
+        d->wave->v_source(p, d);
+    jrhs(p, d, pgc);
 
-    if(FSy!=nullptr)
-    LOOP
-    FSy[PIJK] = p->j_dir==1 ? d->G[IJK] : 0.0;
+    if(FSy != nullptr)
+        LOOP
+            FSy[PIJK] = p->j_dir == 1 ? d->G[IJK] : 0.0;
 
-    pturb->ksource(p,d);
-    pflow->ksource_nhflow(p,d,pgc,pvrans,WL0);
-    krhs(p,d,pgc);
+    pturb->ksource(p, d);
+    pflow->ksource_nhflow(p, d, pgc, pvrans, WL0);
+    krhs(p, d, pgc);
 
     // advection with the layer transport and omega of the previous step; A 549 1: the velocities at the feet of the
     // characteristics (semi-Lagrangian, nhflow_momentum_SI_elm.cpp)
-    if(elm_mode(p)==0)
-    advection(p,d,pgc,S.precon);
+    if(elm_mode(p) == 0)
+        advection(p, d, pgc, S.precon);
 
     else
-    elm_departure(p,d);
+        elm_departure(p, d);
 
-    // horizontal diffusion along the sigma layers (explicit); the vertical diffusion is implicit in
-    // the column operator
-    if(visc)
-    hdiffusion(p,d,pgc);
+    // horizontal diffusion along the sigma layers (explicit; A 512 2 on one grid: implicit after the predictor,
+    // si_predictor_end); the vertical diffusion is implicit in the column operator
+    if(visc && !hdimp)
+        hdiffusion(p, d, pgc);
 
     LOOP
     {
-        if(p->wet[IJ]==1 && elm_mode(p)==1)
+        if(p->wet[IJ] == 1 && elm_mode(p) == 1)
         {
-        // one stage (a = 0), the velocity form on the depth of t^n: h^n u_d + dt F^n (UH^n + h^n (u_d - u^n) + dt F^n
-        // also in the desingularised shallow cells); cell_update takes UH^{n+1} = h^{n+1} u^{n+1}
-        const double h = WL0(i,j);
-        UHo[PIJK] = UHs[PIJK] + h*(ELU[IJK] - d->U[IJK]) + p->dt*d->F[IJK];
-        VHo[PIJK] = p->j_dir==1 ? VHs[PIJK] + h*(ELV[IJK] - d->V[IJK]) + p->dt*d->G[IJK] : 0.0;
-        WHo[PIJK] = WHs[PIJK] + h*(ELW[IJK] - d->W[IJK]) + p->dt*d->H[IJK];
+            // one stage (a = 0), the velocity form on the depth of t^n: h^n u_d + dt F^n (UH^n + h^n (u_d - u^n) + dt F^n
+            // also in the desingularised shallow cells); cell_update takes UH^{n+1} = h^{n+1} u^{n+1}
+            const double h = WL0(i, j);
+            UHo[PIJK] = UHs[PIJK] + h * (ELU[IJK] - d->U[IJK]) + p->dt * d->F[IJK];
+            VHo[PIJK] = p->j_dir == 1 ? VHs[PIJK] + h * (ELV[IJK] - d->V[IJK]) + p->dt * d->G[IJK] : 0.0;
+            WHo[PIJK] = WHs[PIJK] + h * (ELW[IJK] - d->W[IJK]) + p->dt * d->H[IJK];
         }
 
-        else if(p->wet[IJ]==1)
+        else if(p->wet[IJ] == 1)
         {
-        UHo[PIJK] = a*UH0[PIJK] + alpha*(UHs[PIJK] + p->dt*d->F[IJK]);
-        VHo[PIJK] = p->j_dir==1 ? a*VH0[PIJK] + alpha*(VHs[PIJK] + p->dt*d->G[IJK]) : 0.0;
-        WHo[PIJK] = a*WH0[PIJK] + alpha*(WHs[PIJK] + p->dt*d->H[IJK]);
+            UHo[PIJK] = a * UH0[PIJK] + alpha * (UHs[PIJK] + p->dt * d->F[IJK]);
+            VHo[PIJK] = p->j_dir == 1 ? a * VH0[PIJK] + alpha * (VHs[PIJK] + p->dt * d->G[IJK]) : 0.0;
+            WHo[PIJK] = a * WH0[PIJK] + alpha * (WHs[PIJK] + p->dt * d->H[IJK]);
         }
 
         else
         {
-        UHo[PIJK] = 0.0;
-        VHo[PIJK] = 0.0;
-        WHo[PIJK] = 0.0;
+            UHo[PIJK] = 0.0;
+            VHo[PIJK] = 0.0;
+            WHo[PIJK] = 0.0;
         }
     }
+
+    // VRANS: the explicit terms times the inertia factor
+    if(vr)
+        vr_predictor(p, d, UHs, VHs, WHs, UHo, VHo, WHo, a);
 }
 
 void nhflow_momentum_SI::advection(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_reconstruct *precon)
@@ -1975,157 +2514,173 @@ void nhflow_momentum_SI::advection(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_
     // only the first ghost column of a rank boundary)
     if(onestep)
     {
-        for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
-        for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
-        {
-        const int q = (ii-p->imin)*p->jmax + (jj-p->jmin);
-        tA(ii,jj) = (p->flagslice4[q]>0 && p->wet[q]==1) ? 1.0 : 0.0;
-        }
+        for(int ii = p->imin; ii < p->imin + p->imax; ++ii)
+            for(int jj = p->jmin; jj < p->jmin + p->jmax; ++jj)
+            {
+                const int q = (ii - p->imin) * p->jmax + (jj - p->jmin);
+                tA(ii, jj) = (p->flagslice4[q] > 0 && p->wet[q] == 1) ? 1.0 : 0.0;
+            }
 
-        exchange4(p,pgc,tA);
+        exchange4(p, pgc, tA);
     }
 
     if(!onestep)
     {
-    precon->reconstruct_3D_x(p, pgc, d, d->U, d->Us, d->Un);
-    precon->reconstruct_3D_x(p, pgc, d, d->W, d->Ws, d->Wn);
+        precon->reconstruct_3D_x(p, pgc, d, d->U, d->Us, d->Un);
+        precon->reconstruct_3D_x(p, pgc, d, d->W, d->Ws, d->Wn);
     }
 
-    if(p->j_dir==1 && !onestep)
+    if(p->j_dir == 1 && !onestep)
     {
-    precon->reconstruct_3D_y(p, pgc, d, d->U, d->Ue, d->Uw);
-    precon->reconstruct_3D_x(p, pgc, d, d->V, d->Vs, d->Vn);
-    precon->reconstruct_3D_y(p, pgc, d, d->V, d->Ve, d->Vw);
-    precon->reconstruct_3D_y(p, pgc, d, d->W, d->We, d->Ww);
+        precon->reconstruct_3D_y(p, pgc, d, d->U, d->Ue, d->Uw);
+        precon->reconstruct_3D_x(p, pgc, d, d->V, d->Vs, d->Vn);
+        precon->reconstruct_3D_y(p, pgc, d, d->V, d->Ve, d->Vw);
+        precon->reconstruct_3D_y(p, pgc, d, d->W, d->We, d->Ww);
     }
 
     // comp 0 U into F, 1 V into G, 2 W into H
     auto component = [&](int comp, double *R, double *Ls, double *Ln, double *Le, double *Lw)
     {
         // (Fz: not used by the semi-implicit step, zero from the start; Fy in 1D: never written)
-        if(p->j_dir==1)
-        layer_loop(p,[&](size_t q){ d->Fx[q] = 0.0; d->Fy[q] = 0.0; });
+        if(p->j_dir == 1)
+            layer_loop(p, [&](size_t q)
+                       { d->Fx[q] = 0.0; d->Fy[q] = 0.0; });
 
+        // one cell in y: the fluxes are written in the row j = 0 only (the y ghost rows of Fx stay 0), so only that row
+        // is zeroed; all rows were 1 % of a 1D run with 2 layers
         else
-        layer_loop(p,[&](size_t q){ d->Fx[q] = 0.0; });
+        {
+            const int K = p->knoz;
+            for(int a = 0; a < p->imax; ++a)
+            {
+                const size_t q0 = ((size_t)a * p->jmax + (0 - p->jmin)) * p->kmax - p->kmin;
+                std::fill(d->Fx + q0, d->Fx + q0 + K, 0.0);
+            }
+        }
 
         if(onestep)
-        advection_bcg(p,d,pgc,comp==0 ? d->U : (comp==1 ? d->V : d->W),d->Fx,d->Fy);
+            advection_bcg(p, d, pgc, comp == 0 ? d->U : (comp == 1 ? d->V : d->W), d->Fx, d->Fy);
 
         else
         {
-        SLICELOOP1
-        if(Hx(i,j)>0.0)
-        for(k=0;k<p->knoz;++k)
-        d->Fx[IJK] = Tx[PIJK]>=0.0 ? Tx[PIJK]*Ls[IJK] : Tx[PIJK]*Ln[IJK];
+            SLICELOOP1
+            if(Hx(i, j) > 0.0)
+                for(k = 0; k < p->knoz; ++k)
+                    d->Fx[IJK] = Tx[PIJK] >= 0.0 ? Tx[PIJK] * Ls[IJK] : Tx[PIJK] * Ln[IJK];
 
-        if(p->j_dir==1)
-        SLICELOOP2
-        if(Hy(i,j)>0.0)
-        for(k=0;k<p->knoz;++k)
-        d->Fy[IJK] = Ty[PIJK]>=0.0 ? Ty[PIJK]*Le[IJK] : Ty[PIJK]*Lw[IJK];
+            if(p->j_dir == 1)
+                SLICELOOP2
+            if(Hy(i, j) > 0.0)
+                for(k = 0; k < p->knoz; ++k)
+                    d->Fy[IJK] = Ty[PIJK] >= 0.0 ? Ty[PIJK] * Le[IJK] : Ty[PIJK] * Lw[IJK];
         }
 
-        exchangeF(p,pgc,d->Fx);
-        exchangeF(p,pgc,d->Fy);
+        // VRANS: the fluxes over the face porosity squared
+        if(vr)
+            vr_adv(p, d);
+
+        exchangeF(p, pgc, d->Fx);
+        exchangeF(p, pgc, d->Fy);
 
         // open boundary faces: first-order upwind, inflow with the ghost velocities
         for(const bc_face &f : bcf)
         {
-            const bool xf = (f.cs==1 || f.cs==4);
+            const bool xf = (f.cs == 1 || f.cs == 4);
             double *T = xf ? Tx : Ty;
             double *Fb = xf ? d->Fx : d->Fy;
 
-            for(k=0;k<p->knoz;++k)
+            for(k = 0; k < p->knoz; ++k)
             {
-            i=f.fi;
-            j=f.fj;
-            const double t = T[PIJK];
-            const bool in = f.s*t>0.0;
+                i = f.fi;
+                j = f.fj;
+                const double t = T[PIJK];
+                const bool in = f.s * t > 0.0;
 
-            i=f.i;
-            j=f.j;
-            const double uc = comp==0 ? d->U[IJK] : (comp==1 ? d->V[IJK] : d->W[IJK]);
-            const double ug = comp==0 ? f.ug[k] : (comp==1 ? f.vg[k] : f.wg[k]);
+                i = f.i;
+                j = f.j;
+                const double uc = comp == 0 ? d->U[IJK] : (comp == 1 ? d->V[IJK] : d->W[IJK]);
+                const double ug = comp == 0 ? f.ug[k] : (comp == 1 ? f.vg[k] : f.wg[k]);
 
-            i=f.fi;
-            j=f.fj;
-            Fb[IJK] = t*(in ? ug : uc);
+                i = f.fi;
+                j = f.fj;
+                Fb[IJK] = t * (in ? ug : uc);
             }
         }
 
         // mesh refinement: the coarse faces next to a finer patch take the fine fluxes, a patch records its box faces
         if(fhook)
-        fhook(p,comp,d->Fx,d->Fy);
+            fhook(p, comp, d->Fx, d->Fy);
 
         // the vertical advection is implicit in the column operator (col_coef)
         LOOP
-        WETDRY
-        R[IJK] -= layer_div(p,d->Fx,d->Fy);
+            WETDRY
+                R[IJK] -= layer_div(p, d->Fx, d->Fy);
     };
 
-    component(0,d->F,d->Us,d->Un,d->Ue,d->Uw);
+    component(0, d->F, d->Us, d->Un, d->Ue, d->Uw);
 
-    if(p->j_dir==1)
-    component(1,d->G,d->Vs,d->Vn,d->Ve,d->Vw);
+    if(p->j_dir == 1)
+        component(1, d->G, d->Vs, d->Vn, d->Ve, d->Vw);
 
-    component(2,d->H,d->Ws,d->Wn,d->We,d->Ww);
+    component(2, d->H, d->Ws, d->Wn, d->We, d->Ww);
 }
 
 void nhflow_momentum_SI::advection_bcg(lexer *p, fdm_nhf *d, ghostcell *pgc, double *f, double *Fx, double *Fy)
 {
     const double dt = p->dt;
     const int K = p->knoz;
-    const bool yd = (p->j_dir==1);
+    const bool yd = (p->j_dir == 1);
 
     // curvilinear grid (G 50): U, V Cartesian, T the transport through the face per unit length (normal); the slopes
     // along the index directions per index, the extrapolation half an index step, the face Courant number with the
     // normal velocity over the distance of the two centres along the face normal (dnorm), the transverse slope over
     // the mean centre distance of the two faces along the face (as SFLOW A 210 11)
-    const bool cv = (p->geo_curv==1);
-    auto dn = [&](int dir, int a, int b) { const double r = sflow_curv::dnorm(p,dir,a,b); return r>1.0e-12 ? r : 1.0e-12; };
+    const bool cv = (p->geo_curv == 1);
+    auto dn = [&](int dir, int a, int b)
+    { const double r = sflow_curv::dnorm(p,dir,a,b); return r>1.0e-12 ? r : 1.0e-12; };
 
-    auto ix = [&](int a, int b, int c) { return (a-p->imin)*p->jmax*p->kmax + (b-p->jmin)*p->kmax + c-p->kmin; };
-    auto ok = [&](int a, int b) { return tA(a,b)>0.5; };
+    auto ix = [&](int a, int b, int c)
+    { return (a - p->imin) * p->jmax * p->kmax + (b - p->jmin) * p->kmax + c - p->kmin; };
+    auto ok = [&](int a, int b)
+    { return tA(a, b) > 0.5; };
 
     // the normal velocity of the face for its Courant number: the depth-weighted mean of the cell velocities (T/H_f
     // with the extrapolated transport and the face depth of the step can be far off
     // at a bore front)
     auto uface = [&](int dir, int a, int b, int c)
     {
-        const int a2 = dir==1 ? a+1 : a, b2 = dir==2 ? b+1 : b;
-        const double hl = ok(a,b) ? WL0(a,b) : 0.0, hr = ok(a2,b2) ? WL0(a2,b2) : 0.0;
+        const int a2 = dir == 1 ? a + 1 : a, b2 = dir == 2 ? b + 1 : b;
+        const double hl = ok(a, b) ? WL0(a, b) : 0.0, hr = ok(a2, b2) ? WL0(a2, b2) : 0.0;
 
-        if((hl+hr)<=0.0)
-        return 0.0;
+        if((hl + hr) <= 0.0)
+            return 0.0;
 
         if(cv)
         {
-        double nx,ny,len;
-        nhflow_curv::normal(p,dir,a,b,nx,ny,len);
-        const double ul = d->U[ix(a,b,c)]*nx + d->V[ix(a,b,c)]*ny, ur = d->U[ix(a2,b2,c)]*nx + d->V[ix(a2,b2,c)]*ny;
-        return (hl*ul + hr*ur)/(hl + hr);
+            double nx, ny, len;
+            nhflow_curv::normal(p, dir, a, b, nx, ny, len);
+            const double ul = d->U[ix(a, b, c)] * nx + d->V[ix(a, b, c)] * ny, ur = d->U[ix(a2, b2, c)] * nx + d->V[ix(a2, b2, c)] * ny;
+            return (hl * ul + hr * ur) / (hl + hr);
         }
 
-        const double *u = dir==1 ? d->U : d->V;
-        return (hl*u[ix(a,b,c)] + hr*u[ix(a2,b2,c)])/(hl + hr);
+        const double *u = dir == 1 ? d->U : d->V;
+        return (hl * u[ix(a, b, c)] + hr * u[ix(a2, b2, c)]) / (hl + hr);
     };
 
     // the limited slope of the cell from the values and centre distances on its two sides (one-sided: 0)
     auto slope = [&](double fm, double f0, double fp, double dm, double dp, bool om, bool op)
     {
         if(!om || !op)
-        return 0.0;
+            return 0.0;
 
-        const double sl = (f0 - fm)/dm, sr = (fp - f0)/dp, sc = (fp - fm)/(dm + dp);
+        const double sl = (f0 - fm) / dm, sr = (fp - f0) / dp, sc = (fp - fm) / (dm + dp);
 
-
-        if(sl*sr<=0.0)
-        return 0.0;
+        if(sl * sr <= 0.0)
+            return 0.0;
 
         const double th = 1.3;
-        const double m = MIN(MIN(th*fabs(sl),th*fabs(sr)),fabs(sc));
-        return sl>0.0 ? m : -m;
+        const double m = MIN(MIN(th * fabs(sl), th * fabs(sr)), fabs(sc));
+        return sl > 0.0 ? m : -m;
     };
 
     // the source of the face values (the BCG scheme with its source, Bell, Colella & Glaz 1989): S = the acceleration of
@@ -2138,92 +2693,130 @@ void nhflow_momentum_SI::advection_bcg(lexer *p, fdm_nhf *d, ghostcell *pgc, dou
     // before (in S, and in U and W together) reached the faces wherever the limiter cut the slope, and damped short
     // steep waves; the deep-water packet TN of Tian et al. (2010), 1.0 - 2.4 Hz, lost 21 % of its energy over 7 m
     // (explicit NHFLOW 4 %, 2.7 % now)
-    const double *acc = f==d->U ? accU : (f==d->V ? accV : accW);
+    const double *acc = f == d->U ? accU : (f == d->V ? accV : accW);
 
-    if(acc!=nullptr)
+    // the vertical-advection part of that acceleration (cell_update, col_va): left out of the source; the vertical
+    // advection enters the face values as the transverse term of the vertical direction instead, at the time of the step
+    // (below). In the source it came one step late: a short wave sheared over the depth (5 cells, mid-depth maximum, W in
+    // phase with U) behind a 3 mm bed step grew by about 1 % per step in a current at Courant number 0.6
+    // (nhflow_1d/2d_si_nh_bump_current_dt; hydrostatic too), and the 2D case diverged
+    const double *va = f == d->U ? vaU : (f == d->V ? vaV : vaW);
+
+    if(acc != nullptr)
     {
-        bcgF.assign(f,f+fN);
+        // the cells of the layers of every column (the horizontal scheme reads no other entries of the column): before,
+        // the whole array with its vertical ghost cells, 8 % of the instructions of a 1D run (64 x 2 cells)
+        // (one cell in y: the x faces of the cell row read only that row)
+        bcgF.resize(fN);
+        const int b0 = yd ? p->jmin : 0, b1 = yd ? p->jmin + p->jmax : p->knoy;
 
-        for(int a=lrng[0]; a<lrng[1]; ++a)
-        for(int b=lrng[2]; b<lrng[3]; ++b)
-        if(ok(a,b))
-        for(int c=0; c<K; ++c)
-        bcgF[ix(a,b,c)] = f[ix(a,b,c)] + 0.5*dt*acc[PIX(a,b,c)];
+        for(int a = p->imin; a < p->imin + p->imax; ++a)
+            for(int b = b0; b < b1; ++b)
+            {
+                const int q = ix(a, b, 0);
+                for(int c = 0; c < K; ++c)
+                    bcgF[q + c] = f[q + c];
+            }
+
+        for(int a = lrng[0]; a < lrng[1]; ++a)
+            for(int b = lrng[2]; b < lrng[3]; ++b)
+                if(ok(a, b))
+                    for(int c = 0; c < K; ++c)
+                        bcgF[ix(a, b, c)] = f[ix(a, b, c)] + 0.5 * dt * (acc[PIX(a, b, c)] - (va != nullptr ? va[PIX(a, b, c)] : 0.0));
 
         f = bcgF.data();
     }
 
+    // the transverse term of the vertical direction (with va, A 510 11 and tl2): -dt/2 (omega/h) df/dsigma of the
+    // upwind cell, omega the sigma velocity of the cell centre (the mean of its two interfaces, at t^{n+1/2}: nh_begin),
+    // the slope limited as the horizontal ones, none at the bed and the surface layer edges
+    auto fxo = [&](int a, int b, int c)
+    { return (a - p->imin) * p->jmax * p->kmaxF + (b - p->jmin) * p->kmaxF + c - p->kmin; };
+
+    auto vtrans = [&](int a, int b, int c) -> double
+    {
+        const double h = WL0(a, b);
+
+        if(va == nullptr || h <= 10.0 * p->A544)
+            return 0.0;
+
+        const double w = 0.5 * (d->omegaF[fxo(a, b, c)] + d->omegaF[fxo(a, b, c + 1)]);
+        const double dm = c > 0 ? p->DZP[c - 1 + marge] * h : 1.0, dp = c < K - 1 ? p->DZP[c + marge] * h : 1.0;
+        const double gz = slope(c > 0 ? f[ix(a, b, c - 1)] : 0.0, f[ix(a, b, c)], c < K - 1 ? f[ix(a, b, c + 1)] : 0.0, dm, dp, c > 0, c < K - 1);
+        return -0.5 * dt * w * gz;
+    };
+
     // x-faces (i+1/2)
     SLICELOOP1
-    if(Hx(i,j)>0.0)
-    for(k=0;k<K;++k)
-    {
-        const double t = Tx[PIJK];
-        const double a = t>=0.0 ? 1.0 : -1.0;
-        const int iu = t>=0.0 ? i : i+1;
-
-        if(!ok(iu,j))
+    if(Hx(i, j) > 0.0)
+        for(k = 0; k < K; ++k)
         {
-        Fx[IJK] = t*f[ix(iu,j,k)];
-        continue;
-        }
+            const double t = Tx[PIJK];
+            const double a = t >= 0.0 ? 1.0 : -1.0;
+            const int iu = t >= 0.0 ? i : i + 1;
 
-        const double dx = cv ? 1.0 : p->DXN[iu+marge];
-        const double c = MIN(fabs(uface(1,i,j,k))*dt/(cv ? dn(1,i,j) : dx),1.0);
-        const double g = slope(f[ix(iu-1,j,k)],f[ix(iu,j,k)],f[ix(iu+1,j,k)],cv ? 1.0 : p->DXP[iu-1+marge],cv ? 1.0 : p->DXP[iu+marge],ok(iu-1,j),ok(iu+1,j));
-
-        double ff = f[ix(iu,j,k)] + a*(1.0 - c)*g*0.5*dx;
-
-        if(yd)
-        {
-            const double hs = Hy(iu,j-1) + Hy(iu,j);
-
-            if(hs>p->A544)
+            if(!ok(iu, j))
             {
-            const double v = (Ty[PIX(iu,j-1,k)] + Ty[PIX(iu,j,k)])/hs;
-            const double gt = slope(f[ix(iu,j-1,k)],f[ix(iu,j,k)],f[ix(iu,j+1,k)],cv ? 1.0 : p->DYP[j-1+marge],cv ? 1.0 : p->DYP[j+marge],ok(iu,j-1),ok(iu,j+1));
-            const double ds = cv ? 0.5*(dn(2,iu,j-1) + dn(2,iu,j)) : 1.0;
-            ff -= 0.5*dt*v*gt/ds;
+                Fx[IJK] = t * f[ix(iu, j, k)];
+                continue;
             }
-        }
 
-        Fx[IJK] = t*ff;
-    }
+            const double dx = cv ? 1.0 : p->DXN[iu + marge];
+            const double c = MIN(fabs(uface(1, i, j, k)) * dt / (cv ? dn(1, i, j) : dx), 1.0);
+            const double g = slope(f[ix(iu - 1, j, k)], f[ix(iu, j, k)], f[ix(iu + 1, j, k)], cv ? 1.0 : p->DXP[iu - 1 + marge], cv ? 1.0 : p->DXP[iu + marge], ok(iu - 1, j), ok(iu + 1, j));
+
+            double ff = f[ix(iu, j, k)] + a * (1.0 - c) * g * 0.5 * dx + vtrans(iu, j, k);
+
+            if(yd)
+            {
+                const double hs = Hy(iu, j - 1) + Hy(iu, j);
+
+                if(hs > p->A544)
+                {
+                    const double v = (Ty[PIX(iu, j - 1, k)] + Ty[PIX(iu, j, k)]) / hs;
+                    const double gt = slope(f[ix(iu, j - 1, k)], f[ix(iu, j, k)], f[ix(iu, j + 1, k)], cv ? 1.0 : p->DYP[j - 1 + marge], cv ? 1.0 : p->DYP[j + marge], ok(iu, j - 1), ok(iu, j + 1));
+                    const double ds = cv ? 0.5 * (dn(2, iu, j - 1) + dn(2, iu, j)) : 1.0;
+                    ff -= 0.5 * dt * v * gt / ds;
+                }
+            }
+
+            Fx[IJK] = t * ff;
+        }
 
     // y-faces (j+1/2)
     if(yd)
-    SLICELOOP2
-    if(Hy(i,j)>0.0)
-    for(k=0;k<K;++k)
-    {
-        const double t = Ty[PIJK];
-        const double a = t>=0.0 ? 1.0 : -1.0;
-        const int ju = t>=0.0 ? j : j+1;
-
-        if(!ok(i,ju))
+        SLICELOOP2
+    if(Hy(i, j) > 0.0)
+        for(k = 0; k < K; ++k)
         {
-        Fy[IJK] = t*f[ix(i,ju,k)];
-        continue;
+            const double t = Ty[PIJK];
+            const double a = t >= 0.0 ? 1.0 : -1.0;
+            const int ju = t >= 0.0 ? j : j + 1;
+
+            if(!ok(i, ju))
+            {
+                Fy[IJK] = t * f[ix(i, ju, k)];
+                continue;
+            }
+
+            const double dy = cv ? 1.0 : p->DYN[ju + marge];
+            const double c = MIN(fabs(uface(2, i, j, k)) * dt / (cv ? dn(2, i, j) : dy), 1.0);
+            const double g = slope(f[ix(i, ju - 1, k)], f[ix(i, ju, k)], f[ix(i, ju + 1, k)], cv ? 1.0 : p->DYP[ju - 1 + marge], cv ? 1.0 : p->DYP[ju + marge], ok(i, ju - 1), ok(i, ju + 1));
+
+            double ff = f[ix(i, ju, k)] + a * (1.0 - c) * g * 0.5 * dy + vtrans(i, ju, k);
+
+            const double hs = Hx(i - 1, ju) + Hx(i, ju);
+
+            if(hs > p->A544)
+            {
+                const double u = (Tx[PIX(i - 1, ju, k)] + Tx[PIX(i, ju, k)]) / hs;
+                const double gt = slope(f[ix(i - 1, ju, k)], f[ix(i, ju, k)], f[ix(i + 1, ju, k)], cv ? 1.0 : p->DXP[i - 1 + marge], cv ? 1.0 : p->DXP[i + marge], ok(i - 1, ju), ok(i + 1, ju));
+                const double ds = cv ? 0.5 * (dn(1, i - 1, ju) + dn(1, i, ju)) : 1.0;
+                ff -= 0.5 * dt * u * gt / ds;
+            }
+
+            Fy[IJK] = t * ff;
         }
-
-        const double dy = cv ? 1.0 : p->DYN[ju+marge];
-        const double c = MIN(fabs(uface(2,i,j,k))*dt/(cv ? dn(2,i,j) : dy),1.0);
-        const double g = slope(f[ix(i,ju-1,k)],f[ix(i,ju,k)],f[ix(i,ju+1,k)],cv ? 1.0 : p->DYP[ju-1+marge],cv ? 1.0 : p->DYP[ju+marge],ok(i,ju-1),ok(i,ju+1));
-
-        double ff = f[ix(i,ju,k)] + a*(1.0 - c)*g*0.5*dy;
-
-        const double hs = Hx(i-1,ju) + Hx(i,ju);
-
-        if(hs>p->A544)
-        {
-        const double u = (Tx[PIX(i-1,ju,k)] + Tx[PIX(i,ju,k)])/hs;
-        const double gt = slope(f[ix(i-1,ju,k)],f[ix(i,ju,k)],f[ix(i+1,ju,k)],cv ? 1.0 : p->DXP[i-1+marge],cv ? 1.0 : p->DXP[i+marge],ok(i-1,ju),ok(i+1,ju));
-        const double ds = cv ? 0.5*(dn(1,i-1,ju) + dn(1,i,ju)) : 1.0;
-        ff -= 0.5*dt*u*gt/ds;
-        }
-
-        Fy[IJK] = t*ff;
-    }
 }
 
 void nhflow_momentum_SI::hdiffusion(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -2232,76 +2825,75 @@ void nhflow_momentum_SI::hdiffusion(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // HLES split A 561), the mean of the two cells at a face; compact Laplacian (curvilinear grid: the
     // orthogonal part, nhflow_curv::lapcoef); no flux through walls and to dry cells (slip walls, as
     // the domain walls of nhflow_idiff)
-    double *EVh = (p->A561>0) ? d->EVH : d->EV;
+    double *EVh = (p->A561 > 0) ? d->EVH : d->EV;
 
-    auto nu = [&](int q) { return d->VISC[q] + EVh[q]; };
+    auto nu = [&](int q)
+    { return d->VISC[q] + EVh[q]; };
 
     // wave breaking: with the breaking viscosity, sub-steps (hdiffusion_brk)
-    if(pbrk!=nullptr)
+    if(pbrk != nullptr)
     {
-    hdiffusion_brk(p,d,pgc);
-    return;
+        hdiffusion_brk(p, d, pgc);
+        return;
     }
 
-    LOOP
-    WETDRY
+    LOOP WETDRY
     {
-    const double wl = WL0(i,j);
-    double fu=0.0, fv=0.0, fw=0.0, c;
-    double cE,cW,cN,cS;
+        const double wl = WL0(i, j);
+        double fu = 0.0, fv = 0.0, fw = 0.0, c;
+        double cE, cW, cN, cS;
 
-        if(p->geo_curv==1)
-        nhflow_curv::lapcoef(p,i,j,cE,cW,cN,cS);
+        if(p->geo_curv == 1)
+            nhflow_curv::lapcoef(p, i, j, cE, cW, cN, cS);
 
         else
         {
-        cE = 1.0/(p->DXP[IP]*p->DXN[IP]);
-        cW = 1.0/(p->DXP[IM1]*p->DXN[IP]);
-        cN = p->j_dir==1 ? 1.0/(p->DYP[JP]*p->DYN[JP]) : 0.0;
-        cS = p->j_dir==1 ? 1.0/(p->DYP[JM1]*p->DYN[JP]) : 0.0;
+            cE = 1.0 / (p->DXP[IP] * p->DXN[IP]);
+            cW = 1.0 / (p->DXP[IM1] * p->DXN[IP]);
+            cN = p->j_dir == 1 ? 1.0 / (p->DYP[JP] * p->DYN[JP]) : 0.0;
+            cS = p->j_dir == 1 ? 1.0 / (p->DYP[JM1] * p->DYN[JP]) : 0.0;
         }
 
         {
-        if(p->flagslice4[Ip1J]>0 && p->wet[Ip1J]==1)
-        {
-        c = 0.5*(nu(IJK) + nu(Ip1JK))*cE;
-        fu += c*(d->U[Ip1JK] - d->U[IJK]);
-        fv += c*(d->V[Ip1JK] - d->V[IJK]);
-        fw += c*(d->W[Ip1JK] - d->W[IJK]);
-        }
-
-        if(p->flagslice4[Im1J]>0 && p->wet[Im1J]==1)
-        {
-        c = 0.5*(nu(IJK) + nu(Im1JK))*cW;
-        fu += c*(d->U[Im1JK] - d->U[IJK]);
-        fv += c*(d->V[Im1JK] - d->V[IJK]);
-        fw += c*(d->W[Im1JK] - d->W[IJK]);
-        }
-
-        if(p->j_dir==1)
-        {
-            if(p->flagslice4[IJp1]>0 && p->wet[IJp1]==1)
+            if(p->flagslice4[Ip1J] > 0 && p->wet[Ip1J] == 1)
             {
-            c = 0.5*(nu(IJK) + nu(IJp1K))*cN;
-            fu += c*(d->U[IJp1K] - d->U[IJK]);
-            fv += c*(d->V[IJp1K] - d->V[IJK]);
-            fw += c*(d->W[IJp1K] - d->W[IJK]);
+                c = 0.5 * (nu(IJK) + nu(Ip1JK)) * cE;
+                fu += c * (d->U[Ip1JK] - d->U[IJK]);
+                fv += c * (d->V[Ip1JK] - d->V[IJK]);
+                fw += c * (d->W[Ip1JK] - d->W[IJK]);
             }
 
-            if(p->flagslice4[IJm1]>0 && p->wet[IJm1]==1)
+            if(p->flagslice4[Im1J] > 0 && p->wet[Im1J] == 1)
             {
-            c = 0.5*(nu(IJK) + nu(IJm1K))*cS;
-            fu += c*(d->U[IJm1K] - d->U[IJK]);
-            fv += c*(d->V[IJm1K] - d->V[IJK]);
-            fw += c*(d->W[IJm1K] - d->W[IJK]);
+                c = 0.5 * (nu(IJK) + nu(Im1JK)) * cW;
+                fu += c * (d->U[Im1JK] - d->U[IJK]);
+                fv += c * (d->V[Im1JK] - d->V[IJK]);
+                fw += c * (d->W[Im1JK] - d->W[IJK]);
+            }
+
+            if(p->j_dir == 1)
+            {
+                if(p->flagslice4[IJp1] > 0 && p->wet[IJp1] == 1)
+                {
+                    c = 0.5 * (nu(IJK) + nu(IJp1K)) * cN;
+                    fu += c * (d->U[IJp1K] - d->U[IJK]);
+                    fv += c * (d->V[IJp1K] - d->V[IJK]);
+                    fw += c * (d->W[IJp1K] - d->W[IJK]);
+                }
+
+                if(p->flagslice4[IJm1] > 0 && p->wet[IJm1] == 1)
+                {
+                    c = 0.5 * (nu(IJK) + nu(IJm1K)) * cS;
+                    fu += c * (d->U[IJm1K] - d->U[IJK]);
+                    fv += c * (d->V[IJm1K] - d->V[IJK]);
+                    fw += c * (d->W[IJm1K] - d->W[IJK]);
+                }
             }
         }
 
-        }
-
-    d->F[IJK] += wl*fu;
-    d->G[IJK] += wl*fv*p->y_dir;
-    d->H[IJK] += wl*fw;
+        d->F[IJK] += wl * fu;
+        d->G[IJK] += wl * fv * p->y_dir;
+        d->H[IJK] += wl * fw;
     }
 }
 
@@ -2311,76 +2903,104 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // sub-steps of dt/n, n from the largest diffusion number dt sum_f c_f of the grid (at most 0.45 per sub-step); the
     // breaking viscosity of a front (Kennedy: 0.1 m2/s in 0.2 m water) is 10 - 20 times the explicit limit of a
     // semi-implicit dt. The forcing of the step: WL (u^n_sub - u)/dt
-    double *EVh = (p->A561>0) ? d->EVH : d->EV;
-    const int N = p->imax*p->jmax*(p->kmax+2);
+    double *EVh = (p->A561 > 0) ? d->EVH : d->EV;
+    const int N = p->imax * p->jmax * (p->kmax + 2);
 
-    hdU.assign(d->U,d->U+N);
-    hdV.assign(d->V,d->V+N);
-    hdW.assign(d->W,d->W+N);
+    // tl2 (one grid) with one stage (A 510 11): the second pass diffuses the same velocities (those of t^n, the input of stage
+    // 0 is not touched by the first pass) with the same viscosity (the breaking viscosity and the eddy viscosity of
+    // the step before) on the same depth and wet cells, so its forcing is that of the first pass, bit for bit
+    const bool reuse = (rk == 1 && si_pass > 0 && hd_count == p->count);
+
+    if(reuse)
+    {
+        LOOP WETDRY
+        {
+            d->F[IJK] += hdF[IJK];
+            d->G[IJK] += hdG[IJK];
+            d->H[IJK] += hdH[IJK];
+        }
+        hd_count = -1;
+        return;
+    }
+
+    hdU.assign(d->U, d->U + N);
+    hdV.assign(d->V, d->V + N);
+    hdW.assign(d->W, d->W + N);
 
     // face coefficients per cell: east, west, north, south (0 where closed or dry)
-    hdN.assign((size_t)4*N,0.0);
+    // (the coefficients of the wet cells only are read: set in the loop, no zero fill of the whole array)
+    hdN.resize((size_t)4 * N);
     double smax = 0.0;
 
-    auto nub = [&](int a, int b, int q) { return d->VISC[q] + EVh[q] + vb_layer(p,d,a,b,k); };
+    auto nub = [&](int a, int b, int q)
+    { return d->VISC[q] + EVh[q] + vb_layer(p, d, a, b, k); };
 
-    LOOP
-    WETDRY
+    LOOP WETDRY
     {
-    double cE,cW,cN,cS;
+        double cE, cW, cN, cS;
 
-        if(p->geo_curv==1)
-        nhflow_curv::lapcoef(p,i,j,cE,cW,cN,cS);
+        if(p->geo_curv == 1)
+            nhflow_curv::lapcoef(p, i, j, cE, cW, cN, cS);
 
         else
         {
-        cE = 1.0/(p->DXP[IP]*p->DXN[IP]);
-        cW = 1.0/(p->DXP[IM1]*p->DXN[IP]);
-        cN = p->j_dir==1 ? 1.0/(p->DYP[JP]*p->DYN[JP]) : 0.0;
-        cS = p->j_dir==1 ? 1.0/(p->DYP[JM1]*p->DYN[JP]) : 0.0;
+            cE = 1.0 / (p->DXP[IP] * p->DXN[IP]);
+            cW = 1.0 / (p->DXP[IM1] * p->DXN[IP]);
+            cN = p->j_dir == 1 ? 1.0 / (p->DYP[JP] * p->DYN[JP]) : 0.0;
+            cS = p->j_dir == 1 ? 1.0 / (p->DYP[JM1] * p->DYN[JP]) : 0.0;
         }
 
-    double *c = &hdN[4*(size_t)(IJK)];
+        double *c = &hdN[4 * (size_t)(IJK)];
+        c[0] = c[1] = c[2] = c[3] = 0.0;
 
-    // the stress h nu du/dx at a face with the smaller depth of the two cells (flux form: the faces cancel in the
-    // sum over the cells, so the diffusion has no net force; h_P du/dt = sum_f h_f nu_f du/dx_f, h_f/h_P <= 1, so
-    // the explicit limit is that of nu). The velocity form h_P div(nu grad u) of hdiffusion is not conservative: at a
-    // breaking front u and h fall together, and the term -nu du/dx dh/dx is a net force against the waves
-    const double hP = MAX(WL0(i,j),p->A544);
-    auto hr = [&](int a, int b) { return MIN(1.0, MIN(WL0(i,j),WL0(a,b))/hP); };
+        // the stress h nu du/dx at a face with the smaller depth of the two cells (flux form: the faces cancel in the
+        // sum over the cells, so the diffusion has no net force; h_P du/dt = sum_f h_f nu_f du/dx_f, h_f/h_P <= 1, so
+        // the explicit limit is that of nu). The velocity form h_P div(nu grad u) of hdiffusion is not conservative: at a
+        // breaking front u and h fall together, and the term -nu du/dx dh/dx is a net force against the waves
+        const double hP = MAX(WL0(i, j), p->A544);
+        auto hr = [&](int a, int b)
+        { return MIN(1.0, MIN(WL0(i, j), WL0(a, b)) / hP); };
 
-        if(p->flagslice4[Ip1J]>0 && p->wet[Ip1J]==1)
-        c[0] = 0.5*(nub(i,j,IJK) + nub(i+1,j,Ip1JK))*cE*hr(i+1,j);
+        if(p->flagslice4[Ip1J] > 0 && p->wet[Ip1J] == 1)
+            c[0] = 0.5 * (nub(i, j, IJK) + nub(i + 1, j, Ip1JK)) * cE * hr(i + 1, j);
 
-        if(p->flagslice4[Im1J]>0 && p->wet[Im1J]==1)
-        c[1] = 0.5*(nub(i,j,IJK) + nub(i-1,j,Im1JK))*cW*hr(i-1,j);
+        if(p->flagslice4[Im1J] > 0 && p->wet[Im1J] == 1)
+            c[1] = 0.5 * (nub(i, j, IJK) + nub(i - 1, j, Im1JK)) * cW * hr(i - 1, j);
 
-        if(p->j_dir==1)
+        if(p->j_dir == 1)
         {
-            if(p->flagslice4[IJp1]>0 && p->wet[IJp1]==1)
-            c[2] = 0.5*(nub(i,j,IJK) + nub(i,j+1,IJp1K))*cN*hr(i,j+1);
+            if(p->flagslice4[IJp1] > 0 && p->wet[IJp1] == 1)
+                c[2] = 0.5 * (nub(i, j, IJK) + nub(i, j + 1, IJp1K)) * cN * hr(i, j + 1);
 
-            if(p->flagslice4[IJm1]>0 && p->wet[IJm1]==1)
-            c[3] = 0.5*(nub(i,j,IJK) + nub(i,j-1,IJm1K))*cS*hr(i,j-1);
+            if(p->flagslice4[IJm1] > 0 && p->wet[IJm1] == 1)
+                c[3] = 0.5 * (nub(i, j, IJK) + nub(i, j - 1, IJm1K)) * cS * hr(i, j - 1);
         }
 
-    smax = MAX(smax, p->dt*(c[0] + c[1] + c[2] + c[3]));
+        smax = MAX(smax, p->dt * (c[0] + c[1] + c[2] + c[3]));
     }
 
     smax = pgc->globalmax(smax);
-    const int nsub = MAX(1,(int)ceil(smax/0.45));
+    const int nsub = MAX(1, (int)ceil(smax / 0.45));
 
-    std::vector<double> nu_(N), nv_(N), nw_(N);
+    // the stages (only the cells of the loops are written and read: no zero fill)
+    hdu_.resize(N);
+    hdv_.resize(N);
+    hdw_.resize(N);
+    double *nu_ = hdu_.data(), *nv_ = hdv_.data(), *nw_ = hdw_.data();
 
     // L u of the cell: sum_f c_f (u_nb - u_P)
     auto lap = [&](const std::vector<double> &x) -> double
     {
-        const double *c = &hdN[4*(size_t)(IJK)];
+        const double *c = &hdN[4 * (size_t)(IJK)];
         double f = 0.0;
-        if(c[0]>0.0) f += c[0]*(x[Ip1JK] - x[IJK]);
-        if(c[1]>0.0) f += c[1]*(x[Im1JK] - x[IJK]);
-        if(c[2]>0.0) f += c[2]*(x[IJp1K] - x[IJK]);
-        if(c[3]>0.0) f += c[3]*(x[IJm1K] - x[IJK]);
+        if(c[0] > 0.0)
+            f += c[0] * (x[Ip1JK] - x[IJK]);
+        if(c[1] > 0.0)
+            f += c[1] * (x[Im1JK] - x[IJK]);
+        if(c[2] > 0.0)
+            f += c[2] * (x[IJp1K] - x[IJK]);
+        if(c[3] > 0.0)
+            f += c[3] * (x[IJm1K] - x[IJK]);
         return f;
     };
 
@@ -2388,39 +3008,38 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const int hd_nfe = 3;
     int nstage = nsub;
 
-    if(nsub<=hd_nfe)
+    if(nsub <= hd_nfe)
     {
-    const double ds = p->dt/double(nsub);
+        const double ds = p->dt / double(nsub);
 
-        for(int m=0; m<nsub; ++m)
+        for(int m = 0; m < nsub; ++m)
         {
-            if(m>0)
+            if(m > 0)
             {
-            exchangeC(p,pgc,hdU.data());
-            exchangeC(p,pgc,hdV.data());
-            exchangeC(p,pgc,hdW.data());
+                exchangeC(p, pgc, hdU.data());
+                exchangeC(p, pgc, hdV.data());
+                exchangeC(p, pgc, hdW.data());
             }
 
             LOOP
             {
-            nu_[IJK] = hdU[IJK];
-            nv_[IJK] = hdV[IJK];
-            nw_[IJK] = hdW[IJK];
+                nu_[IJK] = hdU[IJK];
+                nv_[IJK] = hdV[IJK];
+                nw_[IJK] = hdW[IJK];
+            }
+
+            LOOP WETDRY
+            {
+                nu_[IJK] = hdU[IJK] + ds * lap(hdU);
+                nv_[IJK] = hdV[IJK] + ds * lap(hdV);
+                nw_[IJK] = hdW[IJK] + ds * lap(hdW);
             }
 
             LOOP
-            WETDRY
             {
-            nu_[IJK] = hdU[IJK] + ds*lap(hdU);
-            nv_[IJK] = hdV[IJK] + ds*lap(hdV);
-            nw_[IJK] = hdW[IJK] + ds*lap(hdW);
-            }
-
-            LOOP
-            {
-            hdU[IJK] = nu_[IJK];
-            hdV[IJK] = nv_[IJK];
-            hdW[IJK] = nw_[IJK];
+                hdU[IJK] = nu_[IJK];
+                hdV[IJK] = nv_[IJK];
+                hdW[IJK] = nw_[IJK];
             }
         }
     }
@@ -2434,63 +3053,173 @@ void nhflow_momentum_SI::hdiffusion_brk(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // sub-steps, conservative as each stage is the flux form
     else
     {
-    const int s = (int)ceil(0.5*(sqrt(1.0 + 8.0*double(nsub)) - 1.0));
-    const double w1 = 2.0/double(s*s + s);
-    nstage = s;
+        const int s = (int)ceil(0.5 * (sqrt(1.0 + 8.0 * double(nsub)) - 1.0));
+        const double w1 = 2.0 / double(s * s + s);
+        nstage = s;
 
-    std::vector<double> pu_(hdU), pv_(hdV), pw_(hdW);   // Y_{j-2}
+        // The stages only in a window: the columns with a cell whose diffusion number dt sum_f c_f exceeds the forward
+        // Euler limit 0.45 (the breaking front), widened by s columns (a stage reaches one column further). The faces
+        // from the window to the columns outside carry the flux of u^n on both sides in every stage, and the columns
+        // outside take one forward Euler step of dt with u^n (their diffusion number is below the limit), so the flux
+        // of such a face is the same on both sides (conservative). Before, all s stages ran over the whole grid, where
+        // the breaking viscosity is zero away from the fronts: 12 % of the breaking Synolakis case with 2 layers
+        slice4 wa(p), wb(p);  // zeros
 
-        for(int m=1; m<=s; ++m)
+        LOOP WETDRY
         {
-            if(m>1)
+            const double *c = &hdN[4 * (size_t)(IJK)];
+            if(p->dt * (c[0] + c[1] + c[2] + c[3]) > 0.45)
+                wa(i, j) = 1.0;
+        }
+
+        exchange4(p, pgc, wa);
+
+        for(int m = 0; m < s; ++m)
+        {
+            // with the ghost columns (from the neighbouring ranks)
+            std::copy(wa.V, wa.V + size_t(p->imax) * size_t(p->jmax), wb.V);
+
+            SLICELOOP4
+            if(wb(i, j) < 0.5)
+                if(wb(i - 1, j) > 0.5 || wb(i + 1, j) > 0.5 || (p->j_dir == 1 && (wb(i, j - 1) > 0.5 || wb(i, j + 1) > 0.5)))
+                    wa(i, j) = 1.0;
+
+            exchange4(p, pgc, wa);
+        }
+
+        auto inw = [&](int a, int c)
+        { return wa(a, c) > 0.5; };
+
+        // the index box of the window on this rank
+        int ilo = p->knox, ihi = -1, jlo = p->knoy, jhi = -1;
+
+        ILOOP
+        JLOOP
+        if(inw(i, j))
+        {
+            ilo = MIN(ilo, i);
+            ihi = MAX(ihi, i);
+            jlo = MIN(jlo, j);
+            jhi = MAX(jhi, j);
+        }
+
+        // L x of a cell of the window: faces to the columns outside with u^n (x0) on both sides
+        auto lapw = [&](const std::vector<double> &x, const double *x0) -> double
+        {
+            const double *c = &hdN[4 * (size_t)(IJK)];
+            double f = 0.0;
+            if(c[0] > 0.0)
+                f += inw(i + 1, j) ? c[0] * (x[Ip1JK] - x[IJK]) : c[0] * (x0[Ip1JK] - x0[IJK]);
+            if(c[1] > 0.0)
+                f += inw(i - 1, j) ? c[1] * (x[Im1JK] - x[IJK]) : c[1] * (x0[Im1JK] - x0[IJK]);
+            if(c[2] > 0.0)
+                f += inw(i, j + 1) ? c[2] * (x[IJp1K] - x[IJK]) : c[2] * (x0[IJp1K] - x0[IJK]);
+            if(c[3] > 0.0)
+                f += inw(i, j - 1) ? c[3] * (x[IJm1K] - x[IJK]) : c[3] * (x0[IJm1K] - x0[IJK]);
+            return f;
+        };
+
+        // L x0 of a cell outside
+        auto lap0 = [&](const double *x0) -> double
+        {
+            const double *c = &hdN[4 * (size_t)(IJK)];
+            double f = 0.0;
+            if(c[0] > 0.0)
+                f += c[0] * (x0[Ip1JK] - x0[IJK]);
+            if(c[1] > 0.0)
+                f += c[1] * (x0[Im1JK] - x0[IJK]);
+            if(c[2] > 0.0)
+                f += c[2] * (x0[IJp1K] - x0[IJK]);
+            if(c[3] > 0.0)
+                f += c[3] * (x0[IJm1K] - x0[IJK]);
+            return f;
+        };
+
+        // the cells of the window box (fluid, wet, in the window)
+        auto boxloop = [&](auto &&fn)
+        {
+            for(i = ilo; i <= ihi; ++i)
+                for(j = jlo; j <= jhi; ++j)
+                    if(inw(i, j) && p->wet[IJ] == 1)
+                        for(k = 0; k < p->knoz; ++k)
+                            if(p->flag4[IJK] > 0)
+                                fn();
+        };
+
+        hdpu_.assign(hdU.begin(), hdU.end());
+        hdpv_.assign(hdV.begin(), hdV.end());
+        hdpw_.assign(hdW.begin(), hdW.end());
+        double *pu_ = hdpu_.data(), *pv_ = hdpv_.data(), *pw_ = hdpw_.data();  // Y_{j-2}
+
+        for(int m = 1; m <= s; ++m)
+        {
+            if(m > 1)
             {
-            exchangeC(p,pgc,hdU.data());
-            exchangeC(p,pgc,hdV.data());
-            exchangeC(p,pgc,hdW.data());
+                exchangeC(p, pgc, hdU.data());
+                exchangeC(p, pgc, hdV.data());
+                exchangeC(p, pgc, hdW.data());
             }
 
-        const double mu = double(2*m-1)/double(m);
-        const double nn = double(1-m)/double(m);
-        const double mt = mu*w1*p->dt;
+            const double mu = double(2 * m - 1) / double(m);
+            const double nn = double(1 - m) / double(m);
+            const double mt = mu * w1 * p->dt;
 
-            LOOP
-            {
-            nu_[IJK] = hdU[IJK];
-            nv_[IJK] = hdV[IJK];
-            nw_[IJK] = hdW[IJK];
-            }
+            boxloop([&]()
+                    {
+            nu_[IJK] = mu*hdU[IJK] + nn*pu_[IJK] + mt*lapw(hdU,d->U);
+            nv_[IJK] = mu*hdV[IJK] + nn*pv_[IJK] + mt*lapw(hdV,d->V);
+            nw_[IJK] = mu*hdW[IJK] + nn*pw_[IJK] + mt*lapw(hdW,d->W); });
 
-            LOOP
-            WETDRY
-            {
-            nu_[IJK] = mu*hdU[IJK] + nn*pu_[IJK] + mt*lap(hdU);
-            nv_[IJK] = mu*hdV[IJK] + nn*pv_[IJK] + mt*lap(hdV);
-            nw_[IJK] = mu*hdW[IJK] + nn*pw_[IJK] + mt*lap(hdW);
-            }
-
-            LOOP
-            {
+            boxloop([&]()
+                    {
             pu_[IJK] = hdU[IJK];
             pv_[IJK] = hdV[IJK];
             pw_[IJK] = hdW[IJK];
             hdU[IJK] = nu_[IJK];
             hdV[IJK] = nv_[IJK];
-            hdW[IJK] = nw_[IJK];
-            }
+            hdW[IJK] = nw_[IJK]; });
+        }
+
+        // the columns outside: one forward Euler step of dt with u^n
+        LOOP
+            WETDRY if(!inw(i, j))
+        {
+            hdU[IJK] = d->U[IJK] + p->dt * lap0(d->U);
+            hdV[IJK] = d->V[IJK] + p->dt * lap0(d->V);
+            hdW[IJK] = d->W[IJK] + p->dt * lap0(d->W);
         }
     }
 
-    LOOP
-    WETDRY
+    const bool keep = (rk == 1 && si_pass == 0 && tl2);
+
+    if(keep)
     {
-    const double wl = WL0(i,j);
-    d->F[IJK] += wl*(hdU[IJK] - d->U[IJK])/p->dt;
-    d->G[IJK] += wl*(hdV[IJK] - d->V[IJK])/p->dt*p->y_dir;
-    d->H[IJK] += wl*(hdW[IJK] - d->W[IJK])/p->dt;
+        hdF.resize(N);
+        hdG.resize(N);
+        hdH.resize(N);
+        hd_count = p->count;
     }
 
-    if(p->mpirank==0 && nsub>1 && p->count%p->P12==0)
-    cout<<"breaking: horizontal diffusion in "<<nstage<<(nsub<=hd_nfe ? " sub-steps" : " stages")<<" ("<<nsub<<" explicit sub-steps)"<<endl;
+    LOOP WETDRY
+    {
+        const double wl = WL0(i, j);
+        const double fu = wl * (hdU[IJK] - d->U[IJK]) / p->dt;
+        const double fv = wl * (hdV[IJK] - d->V[IJK]) / p->dt * p->y_dir;
+        const double fw = wl * (hdW[IJK] - d->W[IJK]) / p->dt;
+        d->F[IJK] += fu;
+        d->G[IJK] += fv;
+        d->H[IJK] += fw;
+
+        if(keep)
+        {
+            hdF[IJK] = fu;
+            hdG[IJK] = fv;
+            hdH[IJK] = fw;
+        }
+    }
+
+    if(p->mpirank == 0 && nsub > 1 && p->count % p->P12 == 0)
+        cout << "breaking: horizontal diffusion in " << nstage << (nsub <= hd_nfe ? " sub-steps" : " stages") << " (" << nsub << " explicit sub-steps)" << endl;
 }
 
 double nhflow_momentum_SI::dissipation(lexer *p, double q, double h, double dxp)
@@ -2498,31 +3227,62 @@ double nhflow_momentum_SI::dissipation(lexer *p, double q, double h, double dxp)
     // optional mass flux dissipation (A 538): K = A538 (|u| + c) dx/2, the Rusanov dissipation
     // of the continuity equation, switched on from Froude number 0.5 to 1; implicit (in the eta
     // system), for hydraulic jumps and transcritical flow
-    if(p->A538<=0.0 || h<=p->A544)
-    return 0.0;
+    if(p->A538 <= 0.0 || h <= p->A544)
+        return 0.0;
 
-    const double u = fabs(q)/h;
-    const double c = sqrt(g*h);
-    const double fr = u/c;
-    const double phi = MAX(MIN((fr-0.5)/0.5,1.0),0.0);
+    const double u = fabs(q) / h;
+    const double c = sqrt(g * h);
+    const double fr = u / c;
+    const double phi = MAX(MIN((fr - 0.5) / 0.5, 1.0), 0.0);
 
-    return p->A538*0.5*(u + c)*dxp*phi;
+    return p->A538 * 0.5 * (u + c) * dxp * phi;
 }
 
 void nhflow_momentum_SI::si_predictor_end(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    clearrhs(p,d,pgc);
+    clearrhs(p, d, pgc);
+
+    // A 512 2: the implicit horizontal diffusion of the predictor
+    if(hdimp)
+        hdiffusion_implicit(p, d, pgc);
 
     // the cell predictor to the faces and to the cell update (UHD, VHD)
     LOOP
     {
-    UHD[PIJK] = p->wet[IJ]==1 ? UHp[PIJK] : 0.0;
-    VHD[PIJK] = (p->wet[IJ]==1 && p->j_dir==1) ? VHp[PIJK] : 0.0;
+        UHD[PIJK] = p->wet[IJ] == 1 ? UHp[PIJK] : 0.0;
+        VHD[PIJK] = (p->wet[IJ] == 1 && p->j_dir == 1) ? VHp[PIJK] : 0.0;
     }
 
-    pexchC(p,pgc,UHD);
-    pexchC(p,pgc,VHD);
+    // the slide layer (W 150) with the interface drag W 155: the bottom layer of the predictor towards the velocity of the
+    // slide, point-implicit as in the explicit NHFLOW (slide2D::drag_nhflow); the faces and the cells take it from UHD
+    if(d->slide != nullptr && p->W155 > 0.0)
+    {
+        d->slide->si_drag_reset(p);
 
+        k = 0;
+        const double ds0 = p->DZN[KP];
+
+        SLICELOOP4
+        if(p->wet[IJ] == 1 && d->WL(i, j) > p->A544)
+        {
+            const double wl = d->WL(i, j);
+            const double c = d->slide->si_drag(p, i, j, UHD[PIJK] / wl, p->j_dir == 1 ? VHD[PIJK] / wl : 0.0, ds0 * wl);
+
+            if(c > 0.0)
+            {
+                UHD[PIJK] = (UHD[PIJK] + p->dt * c * d->slide->suc(i, j) * wl) / (1.0 + p->dt * c);
+
+                if(p->j_dir == 1)
+                    VHD[PIJK] = (VHD[PIJK] + p->dt * c * d->slide->svc(i, j) * wl) / (1.0 + p->dt * c);
+            }
+        }
+    }
+
+    pexchC(p, pgc, UHD);
+    pexchC(p, pgc, VHD);
+
+    // fixed solids (A 580 1, A 581-590): the direct forcing of the cell predictor
+    df_predictor(p, d, pgc);
 }
 
 void nhflow_momentum_SI::mlflux_faces(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -2535,47 +3295,47 @@ void nhflow_momentum_SI::mlflux_faces(lexer *p, fdm_nhf *d, ghostcell *pgc)
     //    A 545 A 544). Then g H_f (eta_R - eta_L) is a difference of g h^2/2 over a flat bed and the momentum is
     //    conserved across a bore; with the upwind face depth the bore of the Stoker dam break ran ahead and the plateau
     //    behind it sank, the more the smaller dt. Shoreline faces keep the depth of face_depth (wetting and drying)
-    const double hd = p->A545*p->A544;
+    const double hd = p->A545 * p->A544;
 
     // a fluid cell of the grid or of a neighbouring rank (not the ghost cell of an open or closed boundary: the faces
     // of bc_setup keep their depth)
     auto deep = [&](int a, int b)
     {
-        const int q = (a-p->imin)*p->jmax + b-p->jmin;
-        return p->flagslice4[q]>0 && p->wet[q]==1 && d->WL(a,b)>hd;
+        const int q = (a - p->imin) * p->jmax + b - p->jmin;
+        return p->flagslice4[q] > 0 && p->wet[q] == 1 && d->WL(a, b) > hd;
     };
 
     SLICELOOP1
     {
-    hMx[IJ] = -1.0;
+        hMx[IJ] = -1.0;
 
-        if(Hx(i,j)>0.0 && deep(i,j) && deep(i+1,j))
-        Hx(i,j) = 0.5*(d->WL(i,j) + d->WL(i+1,j));
+        if(Hx(i, j) > 0.0 && deep(i, j) && deep(i + 1, j))
+            Hx(i, j) = 0.5 * (d->WL(i, j) + d->WL(i + 1, j));
     }
 
-    if(p->j_dir==1)
-    SLICELOOP2
-    {
-    hMy[IJ] = -1.0;
+    if(p->j_dir == 1)
+        SLICELOOP2
+        {
+            hMy[IJ] = -1.0;
 
-        if(Hy(i,j)>0.0 && deep(i,j) && deep(i,j+1))
-        Hy(i,j) = 0.5*(d->WL(i,j) + d->WL(i,j+1));
-    }
+            if(Hy(i, j) > 0.0 && deep(i, j) && deep(i, j + 1))
+                Hy(i, j) = 0.5 * (d->WL(i, j) + d->WL(i, j + 1));
+        }
 
-    exchange1(p,pgc,Hx);
-    exchange2(p,pgc,Hy);
+    exchange1(p, pgc, Hx);
+    exchange2(p, pgc, Hy);
 }
 
 void nhflow_momentum_SI::si_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     const double dt = p->dt;
-    double K,qh;
+    double K, qh;
 
     // column of the face predictor (the cell predictors, which carry no gravity term of this step, to the face along
     // its normal), explicit part of the column discharge, eta-system coefficients
     // a_f = theta dt (g theta dt alpha_f H_f + K_f)/dxp; face gradient of eta^n with its non-orthogonal part
     // (curvilinear grid, explicit in both parts)
-    double nx,ny;
+    double nx, ny;
 
     // the face transport of the predictor (the multilayer flux, Popinet 2020): between wet deep cells the face depth of
     // the mass flux (hm: hMx, hMy of nh_begin) times the mean of the two cell velocities, elsewhere (hm < 0) the mean of
@@ -2584,259 +3344,357 @@ void nhflow_momentum_SI::si_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc)
     auto fweights = [&](double hm, int a, int b, int a2, int b2, double &wl, double &wr)
     {
         const double eps = p->A544;
-        const double hl = p->wet[(a-p->imin)*p->jmax + b-p->jmin]==1 ? WL0(a,b) : 0.0;
-        const double hr = p->wet[(a2-p->imin)*p->jmax + b2-p->jmin]==1 ? WL0(a2,b2) : 0.0;
-        if(hm<0.0)
+        const double hl = p->wet[(a - p->imin) * p->jmax + b - p->jmin] == 1 ? WL0(a, b) : 0.0;
+        const double hr = p->wet[(a2 - p->imin) * p->jmax + b2 - p->jmin] == 1 ? WL0(a2, b2) : 0.0;
+        if(hm < 0.0)
         {
-        wl = wr = 0.5;
-        return;
+            wl = wr = 0.5;
+            return;
         }
 
-        wl = hl>eps ? 0.5*hm/hl : 0.0;
-        wr = hr>eps ? 0.5*hm/hr : 0.0;
+        wl = hl > eps ? 0.5 * hm / hl : 0.0;
+        wr = hr > eps ? 0.5 * hm / hr : 0.0;
     };
 
     SLICELOOP1
     {
-        if(Hx(i,j)>0.0)
+        if(Hx(i, j) > 0.0)
         {
-        fnorm(p,1,i,j,nx,ny);
-        const double dn = fdn(p,1,i,j);
-        cx0(i,j) = fcorr(p,d->eta,1,i,j);
-        gx0(i,j) = (d->eta(i+1,j) - d->eta(i,j))/dn + cx0(i,j);
+            fnorm(p, 1, i, j, nx, ny);
+            const double dn = fdn(p, 1, i, j);
+            cx0(i, j) = fcorr(p, d->eta, 1, i, j);
+            gx0(i, j) = (d->eta(i + 1, j) - d->eta(i, j)) / dn + cx0(i, j);
 
-        if(ho)
-        ho_gradient(p,d,1,gx0(i,j),cx0(i,j));
+            // the non-orthogonal part of the gradient of eta^{n+1}: from eta of the estimate pass
+            if(cvE && si_pass > 0)
+                cx0(i, j) = fcorr(p, hoE, 1, i, j);
 
-        // column: Q~ = A^-1 (I - dt L_v) Q^, r = A^-1 1
-        col_nu(p,d,i,j,i+1,j,wnu.data());
-        col_coef(p,d,Hx(i,j),i,j,i+1,j,wnu.data(),wcu.data(),wcl.data(),wcd.data());
+            if(ho)
+                ho_gradient(p, d, 1, gx0(i, j), cx0(i, j));
 
-        double fl,fr;
-        fweights(hMx[IJ],i,j,i+1,j,fl,fr);
+            // column: Q~ = A^-1 (I - dt L_v) Q^, r = A^-1 1
+            col_nu(p, d, i, j, i + 1, j, wnu.data());
+            if(ld)
+                ld_face(p, 1);
+            col_coef(p, d, Hx(i, j), i, j, i + 1, j, wnu.data(), wcu.data(), wcl.data(), wcd.data());
 
-        for(k=0;k<p->knoz;++k)
-        wb[k] = fl*(UHD[PIJK]*nx + VHD[PIJK]*ny) + fr*(UHD[PIp1JK]*nx + VHD[PIp1JK]*ny);
+            double fl, fr;
+            fweights(hMx[IJ], i, j, i + 1, j, fl, fr);
 
-        if(ho)
-        ho_predictor(p,1,UHD,wb.data());
+            for(k = 0; k < p->knoz; ++k)
+                wb[k] = fl * (UHD[PIJK] * nx + VHD[PIJK] * ny) + fr * (UHD[PIp1JK] * nx + VHD[PIp1JK] * ny);
 
-        if(thv<1.0)
-        {
-        for(k=0;k<p->knoz;++k)
-        wx[k] = fl*(UH0[PIJK]*nx + VH0[PIJK]*ny) + fr*(UH0[PIp1JK]*nx + VH0[PIp1JK]*ny);
+            if(ho)
+                ho_predictor(p, 1, UHD, wb.data());
 
-        if(ho)
-        ho_predictor(p,1,UH0,wx.data());
+            if(thv < 1.0)
+            {
+                for(k = 0; k < p->knoz; ++k)
+                    wx[k] = fl * (UH0[PIJK] * nx + VH0[PIJK] * ny) + fr * (UH0[PIp1JK] * nx + VH0[PIp1JK] * ny);
 
-        col_adv_rhs(p,wx.data(),wb.data());
-        }
+                if(ho)
+                    ho_predictor(p, 1, UH0, wx.data());
 
-        // the baroclinic pressure gradient on the face (A 620; explicit, nhflow_momentum_SI_density.cpp)
-        if(BFx!=nullptr)
-        for(k=0;k<p->knoz;++k)
-        wb[k] -= dt*Hx(i,j)*BFx[IJK];
+                col_adv_rhs(p, wx.data(), wb.data());
+            }
 
-        col_solve(p,wcu.data(),wcl.data(),wcd.data(),dt*gmx(i,j),wb.data(),wr.data());
+            // the baroclinic pressure gradient on the face (A 620; explicit, nhflow_momentum_SI_density.cpp)
+            if(BFx != nullptr)
+                for(k = 0; k < p->knoz; ++k)
+                    wb[k] -= dt * Hx(i, j) * BFx[IJK];
 
-        qh = 0.0;
-        for(k=0;k<p->knoz;++k)
-        {
-        QAx[PIJK] = wr[k];
-        qh += p->DZN[KP]*wr[k];
-        wb[k] = 1.0;
-        }
+            // fixed solids: the force of the faces in the solid (incremental direct forcing, df_faces)
+            if(DFx != nullptr)
+                for(k = 0; k < p->knoz; ++k)
+                    wb[k] += dt * DFx[PIJK];
 
-        col_solve(p,wcu.data(),wcl.data(),wcd.data(),dt*gmx(i,j),wb.data(),wr.data());
+            // A 505 1: the damping of the relaxation zones (rz_targets), sigma dt on the diagonal and sigma dt Q_T on the
+            // right-hand side of the column; through the second solve (r) it is in alpha_f of the eta system too
+            if(rzimp)
+                for(k = 0; k < p->knoz; ++k)
+                {
+                    const double sf = 0.5 * (rzSU[PIJK] + rzSU[PIp1JK]);
+                    wcd[k] += sf;
+                    rzFx[PIJK] = 1.0 / (1.0 + sf);
+                    wb[k] += sf * 0.5 * ((rzUH[PIJK] + rzUH[PIp1JK]) * nx + (rzVH[PIJK] + rzVH[PIp1JK]) * ny);
+                }
 
-        alx(i,j) = 0.0;
-        for(k=0;k<p->knoz;++k)
-        {
-        Rx[PIJK] = wr[k];
-        alx(i,j) += p->DZN[KP]*wr[k];
-        }
+            col_solve(p, wcu.data(), wcl.data(), wcd.data(), dt * gmx(i, j), wb.data(), wr.data());
 
-        qxE(i,j) = qh - dt*g*Hx(i,j)*alx(i,j)*((1.0-theta)*gx0(i,j) + theta*cx0(i,j));
+            qh = 0.0;
+            for(k = 0; k < p->knoz; ++k)
+            {
+                QAx[PIJK] = wr[k];
+                qh += p->DZN[KP] * wr[k];
+                wb[k] = 1.0;
+            }
 
-        K = dissipation(p,qxn(i,j),Hx(i,j),dn);
-        kx(i,j) = K;
+            if(vr)
+                vr_ones(p, wb.data());
 
-        ax(i,j) = theta*dt*(g*theta*dt*alx(i,j)*Hx(i,j) + K)/dn;
-        }
+            // 6DOF: a layer blocked by a body takes the discharge of the body motion in the solve (fb_blocked)
+            if(fbon)
+                for(k = 0; k < p->knoz; ++k)
+                    if(fb_blocked(p, 1))
+                    {
+                        const double qb = fb_qface(p, 1);
+                        qh += p->DZN[KP] * (qb - QAx[PIJK]);
+                        QAx[PIJK] = qb;
+                    }
 
-        else
-        {
-        gx0(i,j) = 0.0;
-        cx0(i,j) = 0.0;
-        qxE(i,j) = 0.0;
-        kx(i,j) = 0.0;
-        ax(i,j) = 0.0;
-        }
-    }
+            col_solve(p, wcu.data(), wcl.data(), wcd.data(), dt * gmx(i, j), wb.data(), wr.data());
 
-    if(p->j_dir==1)
-    SLICELOOP2
-    {
-        if(Hy(i,j)>0.0)
-        {
-        fnorm(p,2,i,j,nx,ny);
-        const double dn = fdn(p,2,i,j);
-        cy0(i,j) = fcorr(p,d->eta,2,i,j);
-        gy0(i,j) = (d->eta(i,j+1) - d->eta(i,j))/dn + cy0(i,j);
+            double mo = 0.0;
+            alx(i, j) = 0.0;
+            for(k = 0; k < p->knoz; ++k)
+            {
+                Rx[PIJK] = wr[k];
 
-        if(ho)
-        ho_gradient(p,d,2,gy0(i,j),cy0(i,j));
+                if(fbon && fb_blocked(p, 1))
+                    Rx[PIJK] = 0.0;
 
-        col_nu(p,d,i,j,i,j+1,wnu.data());
-        col_coef(p,d,Hy(i,j),i,j,i,j+1,wnu.data(),wcu.data(),wcl.data(),wcd.data());
+                else
+                    mo += p->DZN[KP];
 
-        double fl,fr;
-        fweights(hMy[IJ],i,j,i,j+1,fl,fr);
+                alx(i, j) += p->DZN[KP] * Rx[PIJK];
+            }
 
-        for(k=0;k<p->knoz;++k)
-        wb[k] = fl*(UHD[PIJK]*nx + VHD[PIJK]*ny) + fr*(UHD[PIJp1K]*nx + VHD[PIJp1K]*ny);
+            qxE(i, j) = qh - dt * g * Hx(i, j) * alx(i, j) * ((1.0 - theta) * gx0(i, j) + theta * cx0(i, j) + (shipon ? shx(i, j) : 0.0));
 
-        if(ho)
-        ho_predictor(p,2,VHD,wb.data());
+            K = dissipation(p, qxn(i, j), Hx(i, j), dn);
 
-        if(thv<1.0)
-        {
-        for(k=0;k<p->knoz;++k)
-        wx[k] = fl*(UH0[PIJK]*nx + VH0[PIJK]*ny) + fr*(UH0[PIJp1K]*nx + VH0[PIJp1K]*ny);
+            // 6DOF: the dissipation on the open part of the face
+            if(fbon)
+                K *= mo;
 
-        if(ho)
-        ho_predictor(p,2,VH0,wx.data());
+            kx(i, j) = K;
 
-        col_adv_rhs(p,wx.data(),wb.data());
-        }
-
-        if(BFy!=nullptr)
-        for(k=0;k<p->knoz;++k)
-        wb[k] -= dt*Hy(i,j)*BFy[IJK];
-
-        col_solve(p,wcu.data(),wcl.data(),wcd.data(),dt*gmy(i,j),wb.data(),wr.data());
-
-        qh = 0.0;
-        for(k=0;k<p->knoz;++k)
-        {
-        QAy[PIJK] = wr[k];
-        qh += p->DZN[KP]*wr[k];
-        wb[k] = 1.0;
-        }
-
-        col_solve(p,wcu.data(),wcl.data(),wcd.data(),dt*gmy(i,j),wb.data(),wr.data());
-
-        aly(i,j) = 0.0;
-        for(k=0;k<p->knoz;++k)
-        {
-        Ry[PIJK] = wr[k];
-        aly(i,j) += p->DZN[KP]*wr[k];
-        }
-
-        qyE(i,j) = qh - dt*g*Hy(i,j)*aly(i,j)*((1.0-theta)*gy0(i,j) + theta*cy0(i,j));
-
-        K = dissipation(p,qyn(i,j),Hy(i,j),dn);
-        ky(i,j) = K;
-
-        ay(i,j) = theta*dt*(g*theta*dt*aly(i,j)*Hy(i,j) + K)/dn;
+            ax(i, j) = theta * dt * (g * theta * dt * alx(i, j) * Hx(i, j) + K) / dn;
         }
 
         else
         {
-        gy0(i,j) = 0.0;
-        cy0(i,j) = 0.0;
-        qyE(i,j) = 0.0;
-        ky(i,j) = 0.0;
-        ay(i,j) = 0.0;
+            gx0(i, j) = 0.0;
+            cx0(i, j) = 0.0;
+            qxE(i, j) = 0.0;
+            kx(i, j) = 0.0;
+            ax(i, j) = 0.0;
         }
     }
 
-    exchange1(p,pgc,gx0);
-    exchange1(p,pgc,qxE);
-    exchange1(p,pgc,ax);
-    exchange1(p,pgc,kx);
-    exchange1(p,pgc,cx0);
-    exchange2(p,pgc,cy0);
-    exchange2(p,pgc,gy0);
-    exchange2(p,pgc,qyE);
-    exchange2(p,pgc,ay);
-    exchange2(p,pgc,ky);
+    if(p->j_dir == 1)
+        SLICELOOP2
+        {
+            if(Hy(i, j) > 0.0)
+            {
+                fnorm(p, 2, i, j, nx, ny);
+                const double dn = fdn(p, 2, i, j);
+                cy0(i, j) = fcorr(p, d->eta, 2, i, j);
+                gy0(i, j) = (d->eta(i, j + 1) - d->eta(i, j)) / dn + cy0(i, j);
+
+                if(cvE && si_pass > 0)
+                    cy0(i, j) = fcorr(p, hoE, 2, i, j);
+
+                if(ho)
+                    ho_gradient(p, d, 2, gy0(i, j), cy0(i, j));
+
+                col_nu(p, d, i, j, i, j + 1, wnu.data());
+                if(ld)
+                    ld_face(p, 2);
+                col_coef(p, d, Hy(i, j), i, j, i, j + 1, wnu.data(), wcu.data(), wcl.data(), wcd.data());
+
+                double fl, fr;
+                fweights(hMy[IJ], i, j, i, j + 1, fl, fr);
+
+                for(k = 0; k < p->knoz; ++k)
+                    wb[k] = fl * (UHD[PIJK] * nx + VHD[PIJK] * ny) + fr * (UHD[PIJp1K] * nx + VHD[PIJp1K] * ny);
+
+                if(ho)
+                    ho_predictor(p, 2, VHD, wb.data());
+
+                if(thv < 1.0)
+                {
+                    for(k = 0; k < p->knoz; ++k)
+                        wx[k] = fl * (UH0[PIJK] * nx + VH0[PIJK] * ny) + fr * (UH0[PIJp1K] * nx + VH0[PIJp1K] * ny);
+
+                    if(ho)
+                        ho_predictor(p, 2, VH0, wx.data());
+
+                    col_adv_rhs(p, wx.data(), wb.data());
+                }
+
+                if(BFy != nullptr)
+                    for(k = 0; k < p->knoz; ++k)
+                        wb[k] -= dt * Hy(i, j) * BFy[IJK];
+
+                if(DFy != nullptr)
+                    for(k = 0; k < p->knoz; ++k)
+                        wb[k] += dt * DFy[PIJK];
+
+                // A 505 1: the damping of the relaxation zones
+                if(rzimp)
+                    for(k = 0; k < p->knoz; ++k)
+                    {
+                        const double sf = 0.5 * (rzSV[PIJK] + rzSV[PIJp1K]);
+                        wcd[k] += sf;
+                        rzFy[PIJK] = 1.0 / (1.0 + sf);
+                        wb[k] += sf * 0.5 * ((rzUH[PIJK] + rzUH[PIJp1K]) * nx + (rzVH[PIJK] + rzVH[PIJp1K]) * ny);
+                    }
+
+                col_solve(p, wcu.data(), wcl.data(), wcd.data(), dt * gmy(i, j), wb.data(), wr.data());
+
+                qh = 0.0;
+                for(k = 0; k < p->knoz; ++k)
+                {
+                    QAy[PIJK] = wr[k];
+                    qh += p->DZN[KP] * wr[k];
+                    wb[k] = 1.0;
+                }
+
+                if(vr)
+                    vr_ones(p, wb.data());
+
+                // 6DOF: a layer blocked by a body takes the discharge of the body motion in the solve (fb_blocked)
+                if(fbon)
+                    for(k = 0; k < p->knoz; ++k)
+                        if(fb_blocked(p, 2))
+                        {
+                            const double qb = fb_qface(p, 2);
+                            qh += p->DZN[KP] * (qb - QAy[PIJK]);
+                            QAy[PIJK] = qb;
+                        }
+
+                col_solve(p, wcu.data(), wcl.data(), wcd.data(), dt * gmy(i, j), wb.data(), wr.data());
+
+                double mo = 0.0;
+                aly(i, j) = 0.0;
+                for(k = 0; k < p->knoz; ++k)
+                {
+                    Ry[PIJK] = wr[k];
+
+                    if(fbon && fb_blocked(p, 2))
+                        Ry[PIJK] = 0.0;
+
+                    else
+                        mo += p->DZN[KP];
+
+                    aly(i, j) += p->DZN[KP] * Ry[PIJK];
+                }
+
+                qyE(i, j) = qh - dt * g * Hy(i, j) * aly(i, j) * ((1.0 - theta) * gy0(i, j) + theta * cy0(i, j) + (shipon ? shy(i, j) : 0.0));
+
+                K = dissipation(p, qyn(i, j), Hy(i, j), dn);
+
+                // 6DOF: the dissipation on the open part of the face
+                if(fbon)
+                    K *= mo;
+
+                ky(i, j) = K;
+
+                ay(i, j) = theta * dt * (g * theta * dt * aly(i, j) * Hy(i, j) + K) / dn;
+            }
+
+            else
+            {
+                gy0(i, j) = 0.0;
+                cy0(i, j) = 0.0;
+                qyE(i, j) = 0.0;
+                ky(i, j) = 0.0;
+                ay(i, j) = 0.0;
+            }
+        }
+
+    exchange1(p, pgc, gx0);
+    exchange1(p, pgc, qxE);
+    exchange1(p, pgc, ax);
+    exchange1(p, pgc, kx);
+    exchange1(p, pgc, cx0);
+    exchange2(p, pgc, cy0);
+    exchange2(p, pgc, gy0);
+    exchange2(p, pgc, qyE);
+    exchange2(p, pgc, ay);
+    exchange2(p, pgc, ky);
 
     // open boundary faces
     SLICELOOP4
-    bdiag(i,j) = 0.0;
+    bdiag(i, j) = 0.0;
 
     for(const bc_face &f : bcf)
     {
-    i=f.i;
-    j=f.j;
+        i = f.i;
+        j = f.j;
 
-        const bool xf = (f.cs==1 || f.cs==4);
+        const bool xf = (f.cs == 1 || f.cs == 4);
 
-        slice &Hf  = xf ? (slice&)Hx  : (slice&)Hy;
-        slice &alf = xf ? (slice&)alx : (slice&)aly;
-        slice &gmf = xf ? (slice&)gmx : (slice&)gmy;
-        slice &af  = xf ? (slice&)ax  : (slice&)ay;
-        slice &qEf = xf ? (slice&)qxE : (slice&)qyE;
-        slice &gf  = xf ? (slice&)gx0 : (slice&)gy0;
+        slice &Hf = xf ? (slice &)Hx : (slice &)Hy;
+        slice &alf = xf ? (slice &)alx : (slice &)aly;
+        slice &gmf = xf ? (slice &)gmx : (slice &)gmy;
+        slice &af = xf ? (slice &)ax : (slice &)ay;
+        slice &qEf = xf ? (slice &)qxE : (slice &)qyE;
+        slice &gf = xf ? (slice &)gx0 : (slice &)gy0;
         double *QA = xf ? QAx : QAy;
-        double *R  = xf ? Rx : Ry;
+        double *R = xf ? Rx : Ry;
 
-        if(f.type==bc_level && Hf(f.fi,f.fj)>0.0)
+        if(f.type == bc_level && Hf(f.fi, f.fj) > 0.0)
         {
-        // column of the boundary face with the interior predictor and viscosity
-        col_nu(p,d,i,j,i,j,wnu.data());
-        col_coef(p,d,Hf(f.fi,f.fj),i,j,i,j,wnu.data(),wcu.data(),wcl.data(),wcd.data());
+            // column of the boundary face with the interior predictor and viscosity
+            col_nu(p, d, i, j, i, j, wnu.data());
+            if(ld)
+                ld_cell(p, xf ? 0 : 1);
+            col_coef(p, d, Hf(f.fi, f.fj), i, j, i, j, wnu.data(), wcu.data(), wcl.data(), wcd.data());
 
-        for(k=0;k<p->knoz;++k)
-        wb[k] = UHD[PIJK]*f.nx + VHD[PIJK]*f.ny;
+            for(k = 0; k < p->knoz; ++k)
+                wb[k] = UHD[PIJK] * f.nx + VHD[PIJK] * f.ny;
 
-        if(thv<1.0)
-        {
-        for(k=0;k<p->knoz;++k)
-        wx[k] = UH0[PIJK]*f.nx + VH0[PIJK]*f.ny;
-        col_adv_rhs(p,wx.data(),wb.data());
+            if(thv < 1.0)
+            {
+                for(k = 0; k < p->knoz; ++k)
+                    wx[k] = UH0[PIJK] * f.nx + VH0[PIJK] * f.ny;
+                col_adv_rhs(p, wx.data(), wb.data());
+            }
+
+            col_solve(p, wcu.data(), wcl.data(), wcd.data(), dt * gmf(f.fi, f.fj), wb.data(), wr.data());
+
+            const int fi = f.fi, fj = f.fj;
+            auto fidx = [&](int kk)
+            { return (fi - p->imin) * p->jmax * p->kmax + (fj - p->jmin) * p->kmax + kk - p->kmin; };
+
+            qh = 0.0;
+            for(k = 0; k < p->knoz; ++k)
+            {
+                QA[PIX(fi, fj, k)] = wr[k];
+                qh += p->DZN[KP] * wr[k];
+                wb[k] = 1.0;
+            }
+
+            if(vr)
+                vr_ones(p, wb.data());
+
+            col_solve(p, wcu.data(), wcl.data(), wcd.data(), dt * gmf(f.fi, f.fj), wb.data(), wr.data());
+
+            alf(f.fi, f.fj) = 0.0;
+            for(k = 0; k < p->knoz; ++k)
+            {
+                R[PIX(fi, fj, k)] = wr[k];
+                alf(f.fi, f.fj) += p->DZN[KP] * wr[k];
+            }
+
+            qEf(f.fi, f.fj) = qh - dt * g * Hf(f.fi, f.fj) * alf(f.fi, f.fj) * (1.0 - theta) * gf(f.fi, f.fj);
+            af(f.fi, f.fj) = theta * dt * g * theta * dt * alf(f.fi, f.fj) * Hf(f.fi, f.fj) / f.dxp;
         }
 
-        col_solve(p,wcu.data(),wcl.data(),wcd.data(),dt*gmf(f.fi,f.fj),wb.data(),wr.data());
-
-        const int fi=f.fi, fj=f.fj;
-        auto fidx = [&](int kk) { return (fi-p->imin)*p->jmax*p->kmax + (fj-p->jmin)*p->kmax + kk-p->kmin; };
-
-        qh = 0.0;
-        for(k=0;k<p->knoz;++k)
-        {
-        QA[PIX(fi,fj,k)] = wr[k];
-        qh += p->DZN[KP]*wr[k];
-        wb[k] = 1.0;
-        }
-
-        col_solve(p,wcu.data(),wcl.data(),wcd.data(),dt*gmf(f.fi,f.fj),wb.data(),wr.data());
-
-        alf(f.fi,f.fj) = 0.0;
-        for(k=0;k<p->knoz;++k)
-        {
-        R[PIX(fi,fj,k)] = wr[k];
-        alf(f.fi,f.fj) += p->DZN[KP]*wr[k];
-        }
-
-        qEf(f.fi,f.fj) = qh - dt*g*Hf(f.fi,f.fj)*alf(f.fi,f.fj)*(1.0-theta)*gf(f.fi,f.fj);
-        af(f.fi,f.fj) = theta*dt*g*theta*dt*alf(f.fi,f.fj)*Hf(f.fi,f.fj)/f.dxp;
-        }
-
-        if(f.type==bc_flux)
-        qEf(f.fi,f.fj) = f.s*f.qin;
+        if(f.type == bc_flux)
+            qEf(f.fi, f.fj) = f.s * f.qin;
 
         // radiating: q_in = A - B eta^{n+1}; A in the right-hand side, B on the diagonal
-        if(f.type==bc_riemann || f.type==bc_flather)
+        if(f.type == bc_riemann || f.type == bc_flather)
         {
-        qEf(f.fi,f.fj) = f.s*f.A;
-        bdiag(i,j) += theta*dt*f.B/f.dxn;
+            qEf(f.fi, f.fj) = f.s * f.A;
+            bdiag(i, j) += theta * dt * f.B / f.dxn;
         }
     }
 
-    si_old_closed(p,pgc);
-
+    si_old_closed(p, pgc);
 }
 
 // a face closed in this step (dry, H_f = 0) carries no old discharge either: the explicit part
@@ -2845,54 +3703,54 @@ void nhflow_momentum_SI::si_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc)
 void nhflow_momentum_SI::si_old_closed(lexer *p, ghostcell *pgc)
 {
     SLICELOOP1
-    if(Hx(i,j)<=0.0)
+    if(Hx(i, j) <= 0.0)
     {
-    qxn(i,j) = 0.0;
+        qxn(i, j) = 0.0;
 
-    for(k=0;k<p->knoz;++k)
-    Qxn[PIJK] = 0.0;
+        for(k = 0; k < p->knoz; ++k)
+            Qxn[PIJK] = 0.0;
     }
 
-    if(p->j_dir==1)
-    SLICELOOP2
-    if(Hy(i,j)<=0.0)
+    if(p->j_dir == 1)
+        SLICELOOP2
+    if(Hy(i, j) <= 0.0)
     {
-    qyn(i,j) = 0.0;
+        qyn(i, j) = 0.0;
 
-    for(k=0;k<p->knoz;++k)
-    Qyn[PIJK] = 0.0;
+        for(k = 0; k < p->knoz; ++k)
+            Qyn[PIJK] = 0.0;
     }
 
-    exchange1(p,pgc,qxn);
-    exchange2(p,pgc,qyn);
-    pexchF(p,pgc,Qxn);
-    pexchF(p,pgc,Qyn);
+    exchange1(p, pgc, qxn);
+    exchange2(p, pgc, qyn);
+    pexchF(p, pgc, Qxn);
+    pexchF(p, pgc, Qyn);
 
     for(const bc_face &f : bcf)
-    if(f.type==bc_level && (f.cs==1 || f.cs==4 ? Hx(f.fi,f.fj) : Hy(f.fi,f.fj))<=0.0)
-    {
-        const bool xf = (f.cs==1 || f.cs==4);
-        double *Qn = xf ? Qxn : Qyn;
+        if(f.type == bc_level && (f.cs == 1 || f.cs == 4 ? Hx(f.fi, f.fj) : Hy(f.fi, f.fj)) <= 0.0)
+        {
+            const bool xf = (f.cs == 1 || f.cs == 4);
+            double *Qn = xf ? Qxn : Qyn;
 
-        if(xf)
-        qxn(f.fi,f.fj) = 0.0;
+            if(xf)
+                qxn(f.fi, f.fj) = 0.0;
 
-        else
-        qyn(f.fi,f.fj) = 0.0;
+            else
+                qyn(f.fi, f.fj) = 0.0;
 
-        i=f.fi;
-        j=f.fj;
-        for(k=0;k<p->knoz;++k)
-        Qn[PIJK] = 0.0;
-    }
+            i = f.fi;
+            j = f.fj;
+            for(k = 0; k < p->knoz; ++k)
+                Qn[PIJK] = 0.0;
+        }
 }
 
 // A 620: the density from the predictor of the tracers and its pressure gradient, for the face predictor
 // (si_assemble) and the cells (cell_update)
 void nhflow_momentum_SI::si_density(lexer *p, fdm_nhf *d)
 {
-    density(p,d);
-    baroclinic(p,d);
+    density(p, d);
+    baroclinic(p, d);
 }
 
 void nhflow_momentum_SI::si_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -2901,207 +3759,248 @@ void nhflow_momentum_SI::si_rhs(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     // right-hand side of the water depth: WL^n - dt div( theta q^E + (1-theta) q^n )
     SLICELOOP4
-    rhsW(i,j) = WL0(i,j) - dt*(theta*div(p,qxE,qyE) + (1.0-theta)*div(p,qxn,qyn));
+    rhsW(i, j) = WL0(i, j) - dt * (theta * div(p, qxE, qyE) + (1.0 - theta) * div(p, qxn, qyn));
 
     // + dt K: the Stokes mass source of the SEASTATE vortex force (A 751 2), K = -div(M) of the wet cells, held
     // over the step (also in eta_update)
-    mass_source = (d->wave!=nullptr && p->A751==2);
+    mass_source = (d->wave != nullptr && p->A751 == 2);
 
     if(mass_source)
     {
         SLICELOOP4
-        wsrc(i,j) = 0.0;
+        wsrc(i, j) = 0.0;
 
-    d->wave->mass_source(p,d,wsrc);
+        d->wave->mass_source(p, d, wsrc);
 
         SLICELOOP4
-        rhsW(i,j) += dt*wsrc(i,j);
+        rhsW(i, j) += dt * wsrc(i, j);
     }
+
+    // A 505 1: the damping of the water level in the relaxation zones, sigma dt (eta_T - eta^{n+1})
+    if(rzimp)
+    {
+        SLICELOOP4
+        {
+            bdiag(i, j) += rzSL[IJ];
+            rhsW(i, j) += rzSL[IJ] * rzEL[IJ];
+        }
+    }
+
+    // VRANS: the storage n_s
+    if(vr)
+        vr_rhs(p, d);
 
     // initial guess eta^n
     SLICELOOP4
-    etaI(i,j) = eta0(i,j);
+    etaI(i, j) = eta0(i, j);
 }
 
 void nhflow_momentum_SI::face_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // Q_k^{n+1} = r_k ( Q^_k - dt g H_f (theta G^{n+1} + (1-theta) G^n) ) - K_f G^{n+1}
     const double dt = p->dt;
-    double G1,G;
+    double G1, G;
 
     SLICELOOP1
     {
-    qx(i,j) = 0.0;
+        qx(i, j) = 0.0;
 
-        if(Hx(i,j)>0.0)
+        if(Hx(i, j) > 0.0)
         {
-        G1 = (etaI(i+1,j) - etaI(i,j))/fdn(p,1,i,j) + cx0(i,j);
-        G = dt*g*Hx(i,j)*(theta*G1 + (1.0-theta)*gx0(i,j));
+            G1 = (etaI(i + 1, j) - etaI(i, j)) / fdn(p, 1, i, j) + cx0(i, j);
+            G = dt * g * Hx(i, j) * (theta * G1 + (1.0 - theta) * gx0(i, j) + (shipon ? shx(i, j) : 0.0));
 
-            for(k=0;k<p->knoz;++k)
+            for(k = 0; k < p->knoz; ++k)
             {
-            Qx[PIJK] = QAx[PIJK] - G*Rx[PIJK] - kx(i,j)*G1;
+                Qx[PIJK] = QAx[PIJK] - G * Rx[PIJK] - kx(i, j) * G1;
 
-            // the non-hydrostatic pressure of the face (A 520 > 0, nh_faces)
-            if(nh)
-            Qx[PIJK] += NQx[PIJK];
+                // the non-hydrostatic pressure of the face (A 520 > 0, nh_faces)
+                if(nh)
+                    Qx[PIJK] += rzimp ? rzFx[PIJK] * NQx[PIJK] : NQx[PIJK];
 
-            qx(i,j) += p->DZN[KP]*Qx[PIJK];
+                // 6DOF: a layer blocked by a body, the discharge of the body motion (si_assemble)
+                if(fbon && fb_blocked(p, 1))
+                    Qx[PIJK] = QAx[PIJK];
+
+                qx(i, j) += p->DZN[KP] * Qx[PIJK];
             }
         }
 
         else
-        for(k=0;k<p->knoz;++k)
-        Qx[PIJK] = 0.0;
+            for(k = 0; k < p->knoz; ++k)
+                Qx[PIJK] = 0.0;
     }
 
-    if(p->j_dir==1)
-    SLICELOOP2
-    {
-    qy(i,j) = 0.0;
-
-        if(Hy(i,j)>0.0)
+    if(p->j_dir == 1)
+        SLICELOOP2
         {
-        G1 = (etaI(i,j+1) - etaI(i,j))/fdn(p,2,i,j) + cy0(i,j);
-        G = dt*g*Hy(i,j)*(theta*G1 + (1.0-theta)*gy0(i,j));
+            qy(i, j) = 0.0;
 
-            for(k=0;k<p->knoz;++k)
+            if(Hy(i, j) > 0.0)
             {
-            Qy[PIJK] = QAy[PIJK] - G*Ry[PIJK] - ky(i,j)*G1;
+                G1 = (etaI(i, j + 1) - etaI(i, j)) / fdn(p, 2, i, j) + cy0(i, j);
+                G = dt * g * Hy(i, j) * (theta * G1 + (1.0 - theta) * gy0(i, j) + (shipon ? shy(i, j) : 0.0));
 
-            if(nh)
-            Qy[PIJK] += NQy[PIJK];
+                for(k = 0; k < p->knoz; ++k)
+                {
+                    Qy[PIJK] = QAy[PIJK] - G * Ry[PIJK] - ky(i, j) * G1;
 
-            qy(i,j) += p->DZN[KP]*Qy[PIJK];
+                    if(nh)
+                        Qy[PIJK] += rzimp ? rzFy[PIJK] * NQy[PIJK] : NQy[PIJK];
+
+                    // 6DOF: a layer blocked by a body, the discharge of the body motion (si_assemble)
+                    if(fbon && fb_blocked(p, 2))
+                        Qy[PIJK] = QAy[PIJK];
+
+                    qy(i, j) += p->DZN[KP] * Qy[PIJK];
+                }
             }
-        }
 
-        else
-        for(k=0;k<p->knoz;++k)
-        Qy[PIJK] = 0.0;
-    }
+            else
+                for(k = 0; k < p->knoz; ++k)
+                    Qy[PIJK] = 0.0;
+        }
 
     // open boundary faces
     for(const bc_face &f : bcf)
     {
-        const bool xf = (f.cs==1 || f.cs==4);
+        const bool xf = (f.cs == 1 || f.cs == 4);
 
-        slice &Hf  = xf ? (slice&)Hx  : (slice&)Hy;
-        slice &gf  = xf ? (slice&)gx0 : (slice&)gy0;
-        slice &qf  = xf ? (slice&)qx  : (slice&)qy;
+        slice &Hf = xf ? (slice &)Hx : (slice &)Hy;
+        slice &gf = xf ? (slice &)gx0 : (slice &)gy0;
+        slice &qf = xf ? (slice &)qx : (slice &)qy;
         double *Qf = xf ? Qx : Qy;
         double *QA = xf ? QAx : QAy;
-        double *R  = xf ? Rx : Ry;
+        double *R = xf ? Rx : Ry;
 
         double *lay = wb.data();
         const int K = p->knoz;
 
-        if(f.type==bc_level)
+        if(f.type == bc_level)
         {
-            if(Hf(f.fi,f.fj)>0.0)
+            if(Hf(f.fi, f.fj) > 0.0)
             {
-            G1 = f.s*(etaI(f.i,f.j) - etaI(f.gi,f.gj))/f.dxp;
-            G = dt*g*Hf(f.fi,f.fj)*(theta*G1 + (1.0-theta)*gf(f.fi,f.fj));
+                G1 = f.s * (etaI(f.i, f.j) - etaI(f.gi, f.gj)) / f.dxp;
+                G = dt * g * Hf(f.fi, f.fj) * (theta * G1 + (1.0 - theta) * gf(f.fi, f.fj));
 
-            i=f.fi;
-            j=f.fj;
-            for(k=0;k<K;++k)
-            lay[k] = QA[PIJK] - G*R[PIJK];
+                i = f.fi;
+                j = f.fj;
+                for(k = 0; k < K; ++k)
+                    lay[k] = QA[PIJK] - G * R[PIJK];
             }
 
             else
-            for(k=0;k<K;++k)
-            lay[k] = 0.0;
+                for(k = 0; k < K; ++k)
+                    lay[k] = 0.0;
         }
 
-        if(f.type==bc_flux)
-        for(k=0;k<K;++k)
-        lay[k] = f.s*f.Qg[k];
+        if(f.type == bc_flux)
+            for(k = 0; k < K; ++k)
+                lay[k] = f.s * f.Qg[k];
 
-        if(f.type==bc_riemann || f.type==bc_flather)
+        if(f.type == bc_riemann || f.type == bc_flather)
         {
-        const double q = f.s*(f.A - f.B*etaI(f.i,f.j));
-        // inflow or outflow: from this q; in the coupled non-hydrostatic solve (nh_fixed) from that of eta^n, so that
-        // the system is linear in eta and the direct assembly (nh_dfaces) is its exact matrix
-        const bool in = nh_fixed ? f.A - f.B*eta0(f.i,f.j)>0.0 : f.s*q>0.0;
+            const double q = f.s * (f.A - f.B * etaI(f.i, f.j));
+            // inflow or outflow: from this q; in the coupled non-hydrostatic solve (nh_fixed) from that of eta^n, so that
+            // the system is linear in eta and the direct assembly (nh_dfaces) is its exact matrix
+            const bool in = nh_fixed ? f.A - f.B * eta0(f.i, f.j) > 0.0 : f.s * q > 0.0;
 
-        for(k=0;k<K;++k)
-        lay[k] = q*(in ? f.Qg[k] : f.wo[k]);
+            for(k = 0; k < K; ++k)
+                lay[k] = q * (in ? f.Qg[k] : f.wo[k]);
         }
 
-    i=f.fi;
-    j=f.fj;
-    qf(i,j) = 0.0;
+        i = f.fi;
+        j = f.fj;
+        qf(i, j) = 0.0;
 
-        for(k=0;k<K;++k)
+        for(k = 0; k < K; ++k)
         {
-        Qf[PIJK] = lay[k];
-        qf(i,j) += p->DZN[KP]*lay[k];
+            Qf[PIJK] = lay[k];
+            qf(i, j) += p->DZN[KP] * lay[k];
         }
     }
 
-    exchange1(p,pgc,qx);
-    exchange2(p,pgc,qy);
-    pexchF(p,pgc,Qx);
-    pexchF(p,pgc,Qy);
+    // 6DOF: the faces of the moving wall (a body over the whole water depth)
+    if(fbon)
+        fb_walls_faces(p);
+
+    exchange1(p, pgc, qx);
+    exchange2(p, pgc, qy);
+    pexchF(p, pgc, Qx);
+    pexchF(p, pgc, Qy);
 
     // layer transport of the step
-    player_loop(p,lsi,lsj,lso,lrng,[&](size_t q)
-    {
+    player_loop(p, lsi, lsj, lso, lrng, [&](size_t q)
+                {
     Tx[q] = theta*Qx[q] + (1.0-theta)*Qxn[q];
-    Ty[q] = theta*Qy[q] + (1.0-theta)*Qyn[q];
-    });
+    Ty[q] = theta*Qy[q] + (1.0-theta)*Qyn[q]; });
 }
 
 double nhflow_momentum_SI::layer_div_p(lexer *p, double *fx, double *fy)
 {
     // layer_div of private arrays (Tx/Ty, Qx/Qy)
-    if(p->geo_curv==1)
-    return nhflow_curv::divh(p,PEXT(fx),PEXT(fy),i,j,k);
+    if(p->geo_curv == 1)
+        return nhflow_curv::divh(p, PEXT(fx), PEXT(fy), i, j, k);
 
-    double s = (fx[PIJK] - fx[PIm1JK])/p->DXN[IP];
+    double s = (fx[PIJK] - fx[PIm1JK]) / p->DXN[IP];
 
-    if(p->j_dir==1)
-    s += (fy[PIJK] - fy[PIJm1K])/p->DYN[JP];
+    if(p->j_dir == 1)
+        s += (fy[PIJK] - fy[PIJm1K]) / p->DYN[JP];
 
     return s;
 }
 
 double nhflow_momentum_SI::layer_div(lexer *p, double *fx, double *fy)
 {
-    if(p->geo_curv==1)
-    return nhflow_curv::divh(p,fx,fy,i,j,k);
+    if(p->geo_curv == 1)
+        return nhflow_curv::divh(p, fx, fy, i, j, k);
 
-    double s = (fx[IJK] - fx[Im1JK])/p->DXN[IP];
+    double s = (fx[IJK] - fx[Im1JK]) / p->DXN[IP];
 
-    if(p->j_dir==1)
-    s += (fy[IJK] - fy[IJm1K])/p->DYN[JP];
+    if(p->j_dir == 1)
+        s += (fy[IJK] - fy[IJm1K]) / p->DYN[JP];
 
     return s;
 }
 
 void nhflow_momentum_SI::eta_update(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_fsf *pfsf)
 {
-    starttime=pgc->timer();
+    starttime = pgc->timer();
 
     // WL from the divergence of the layer transport: the volume is conserved exactly, independent
     // of the tolerance of the eta solve, and omega (layer continuity with the same transport)
     // vanishes at the surface; with the wetting and drying iteration WL >= 0 up to round-off
+    if(rzimp)
+        vrelax = 0.0;
+
     SLICELOOP4
     {
-    double s=0.0;
+        double s = 0.0;
 
-    for(k=0;k<p->knoz;++k)
-    s += p->DZN[KP]*layer_div_p(p,Tx,Ty);
+        for(k = 0; k < p->knoz; ++k)
+            s += p->DZN[KP] * layer_div_p(p, Tx, Ty);
 
-    double w = WL0(i,j) - p->dt*s;
+        double w = WL0(i, j) - p->dt * s;
 
-    if(mass_source)
-    w += p->dt*wsrc(i,j);
+        if(mass_source)
+            w += p->dt * wsrc(i, j);
 
-    d->WL(i,j) = MAX(w, 0.0);
-    d->eta(i,j) = d->WL(i,j) - d->depth(i,j);
-    d->detadt(i,j) = (d->WL(i,j) - WL0(i,j))/p->dt;
+        // A 505 1: the damping of the water level in the relaxation zones, as in the eta rows of the solve
+        if(rzimp)
+        {
+            const double dv = rzSL[IJ] * (rzEL[IJ] - etaI(i, j));
+            w += dv;
+            rzDV[IJ] = dv;
+            vrelax += dv * carea(p, i, j);
+        }
+
+        // VRANS: the storage n_s
+        if(vr)
+            w = WL0(i, j) + (w - WL0(i, j)) / d->PORS(i, j);
+
+        d->WL(i, j) = MAX(w, 0.0);
+        d->eta(i, j) = d->WL(i, j) - d->depth(i, j);
+        d->detadt(i, j) = (d->WL(i, j) - WL0(i, j)) / p->dt;
     }
 
     // discharge over the open boundaries (theta weighted, inward positive)
@@ -3109,123 +4008,126 @@ void nhflow_momentum_SI::eta_update(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow
 
     for(const bc_face &f : bcf)
     {
-        const bool xf = (f.cs==1 || f.cs==4);
+        const bool xf = (f.cs == 1 || f.cs == 4);
         double *T = xf ? Tx : Ty;
-        double q=0.0;
+        double q = 0.0;
 
-        i=f.fi;
-        j=f.fj;
-        for(k=0;k<p->knoz;++k)
-        q += p->DZN[KP]*T[PIJK];
+        i = f.fi;
+        j = f.fj;
+        for(k = 0; k < p->knoz; ++k)
+            q += p->DZN[KP] * T[PIJK];
 
-        q *= f.s*f.ds;
+        q *= f.s * f.ds;
 
-        if(q>0.0)
-        Qin += q;
+        if(q > 0.0)
+            Qin += q;
 
         else
-        Qout += q;
+            Qout += q;
     }
 
     Qin = pgc->globalsum(Qin);
     Qout = pgc->globalsum(Qout);
 
+    if(rzimp)
+        vrelax = pgc->globalsum(vrelax);
+
     // ghost cells; the interior values are kept
     SLICELOOP4
     {
-    tE(i,j) = d->eta(i,j);
-    tS(i,j) = d->WL(i,j);
+        tE(i, j) = d->eta(i, j);
+        tS(i, j) = d->WL(i, j);
     }
 
-    pgc->gcsl_start4(p,d->eta,gcval_eta);
-    pgc->gcsl_start4(p,d->WL,gcval_eta);
-    pgc->gcsl_start4(p,d->detadt,1);
+    pgc->gcsl_start4(p, d->eta, gcval_eta);
+    pgc->gcsl_start4(p, d->WL, gcval_eta);
+    pgc->gcsl_start4(p, d->detadt, 1);
 
     SLICELOOP4
     {
-    d->eta(i,j) = tE(i,j);
-    d->WL(i,j) = tS(i,j);
+        d->eta(i, j) = tE(i, j);
+        d->WL(i, j) = tS(i, j);
     }
 
-    level_ghosts(p,d,pgc);
+    level_ghosts(p, d, pgc);
 
     // wetting & drying flags (A 540) on a copy of the water depth: the explicit wetdry lifts dry
     // cells to the film A 544; the semi-implicit step keeps its volume
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
-    {
-    WLb(i,j) = d->WL(i,j);
-    tE(i,j) = d->eta(i,j);
-    }
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
+        {
+            WLb(i, j) = d->WL(i, j);
+            tE(i, j) = d->eta(i, j);
+        }
 
-    pfsf->wetdry(p,d,pgc,d->UH,d->VH,d->WH,WLb);
+    pfsf->wetdry(p, d, pgc, d->UH, d->VH, d->WH, WLb);
 
     // a dry cell that took water through a flooding face of the step (water depth above the film A 544)
     // is wet: the explicit rule (A 540 1: wet when a wet neighbour stands higher) keeps such a cell dry
     // once its level stands above the neighbour's, and the flooding face of the next steps fills it
     // further (a one-way valve at the shoreline under onshore forcing, e.g. wave setup)
     {
-    int nw = 0;
+        int nw = 0;
 
-    SLICELOOP4
-    if(p->wet[IJ]==0 && p->flagslice4[IJ]>0 && d->WL(i,j)>2.0*p->A544
-       && (p->wetfix==nullptr || p->wetfix[IJ]<0))
-    {
-    p->wet[IJ] = 1;
-    ++nw;
+        SLICELOOP4
+        if(p->wet[IJ] == 0 && p->flagslice4[IJ] > 0 && d->WL(i, j) > 2.0 * p->A544 && (p->wetfix == nullptr || p->wetfix[IJ] < 0))
+        {
+            p->wet[IJ] = 1;
+            ++nw;
+        }
+
+        if(pgc->globalisum(nw) > 0)
+            pgc->gcsl_start4Vint(p, p->wet, 50);
     }
 
-    if(pgc->globalisum(nw)>0)
-    pgc->gcsl_start4Vint(p,p->wet,50);
-    }
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
+            d->eta(i, j) = tE(i, j);
 
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
-    d->eta(i,j) = tE(i,j);
-
-    p->fsftime+=pgc->timer()-starttime;
+    p->fsftime += pgc->timer() - starttime;
 }
 
 void nhflow_momentum_SI::level_ghosts(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // ghost values of the water level and radiating open boundaries (the boundary state of the step)
     for(const bc_face &f : bcf)
-    if(f.type!=bc_flux)
-    {
-        const int di = f.gi-f.i, dj = f.gj-f.j;
-
-        for(int q=1;q<=3;++q)
+        if(f.type != bc_flux)
         {
-        d->eta(f.i+q*di,f.j+q*dj) = etaB(f.gi,f.gj);
-        d->WL(f.i+q*di,f.j+q*dj) = WLb(f.gi,f.gj);
+            const int di = f.gi - f.i, dj = f.gj - f.j;
+
+            for(int q = 1; q <= 3; ++q)
+            {
+                d->eta(f.i + q * di, f.j + q * dj) = etaB(f.gi, f.gj);
+                d->WL(f.i + q * di, f.j + q * dj) = WLb(f.gi, f.gj);
+            }
         }
-    }
 }
 
 void nhflow_momentum_SI::wall_sides(lexer *p)
 {
     // the sides of the cells with an open boundary face (bc_face cs: 1 x-, 4 x+, 3 y-, 2 y+) as bits 1 x-, 2 x+, 4 y-, 8 y+
-    wSide.assign((size_t)p->imax*p->jmax,0);
+    wSide.assign((size_t)p->imax * p->jmax, 0);
 
     for(const bc_face &f : bcf)
     {
-    const unsigned char bit = f.cs==1 ? 1 : (f.cs==4 ? 2 : (f.cs==3 ? 4 : 8));
-    wSide[(f.i-p->imin)*p->jmax + (f.j-p->jmin)] |= bit;
+        const unsigned char bit = f.cs == 1 ? 1 : (f.cs == 4 ? 2 : (f.cs == 3 ? 4 : 8));
+        wSide[(f.i - p->imin) * p->jmax + (f.j - p->jmin)] |= bit;
     }
 }
 
 double nhflow_momentum_SI::wall(lexer *p, int ii, int jj, int side)
 {
-    // 1.0 if side (1 x-, 2 x+, 3 y-, 4 y+) of cell (ii,jj) faces a solid or the outside of the domain and no open
-    // boundary face (wall_sides of the step); a dry neighbour is no wall
-    const int ai = side==1 ? ii-1 : (side==2 ? ii+1 : ii);
-    const int aj = side==3 ? jj-1 : (side==4 ? jj+1 : jj);
-    const unsigned char bit = side==1 ? 1 : (side==2 ? 2 : (side==3 ? 4 : 8));
+    // 1.0 if side (1 x-, 2 x+, 3 y-, 4 y+) of cell (ii,jj) faces a solid (a column inside a direct forcing solid over
+    // the whole depth too, df_columns) or the outside of the domain and no open boundary face (wall_sides of the
+    // step); a dry neighbour is no wall
+    const int ai = side == 1 ? ii - 1 : (side == 2 ? ii + 1 : ii);
+    const int aj = side == 3 ? jj - 1 : (side == 4 ? jj + 1 : jj);
+    const unsigned char bit = side == 1 ? 1 : (side == 2 ? 2 : (side == 3 ? 4 : 8));
 
-    if(p->flagslice4[(ai-p->imin)*p->jmax + (aj-p->jmin)]>0)
-    return 0.0;
+    if(p->flagslice4[(ai - p->imin) * p->jmax + (aj - p->jmin)] > 0 && !df_col(p, ai, aj))
+        return 0.0;
 
-    return (wSide[(ii-p->imin)*p->jmax + (jj-p->jmin)] & bit) ? 0.0 : 1.0;
+    return (wSide[(ii - p->imin) * p->jmax + (jj - p->jmin)] & bit) ? 0.0 : 1.0;
 }
 
 void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -3237,11 +4139,12 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // is not a water level there, it may lie far below the bed) does not count: its gradient carries
     // the drainage of the last film of that cell, not a pressure gradient of the wet cell
     const double dt = p->dt;
-    double we,ww,wsum,gu,gv;
+    double we, ww, wsum, gu, gv;
 
-    auto wn = [&](int a, int b) { return etaI(a,b) + d->depth(a,b) > p->A544; };
+    auto wn = [&](int a, int b)
+    { return etaI(a, b) + d->depth(a, b) > p->A544; };
 
-    // A 505 1: a wall side counts in the mean of the face terms (SFLOW A 210 11, v13): with the full gradient of its one
+    // a wall side counts in the mean of the face terms (SFLOW A 210 11, v13): with the full gradient of its one
     // open face a wall cell had twice the acceleration consistent with its faces, and a grid-scale wave whose size
     // depends on dt went out from the walls. The term of the wall face is the one that keeps the normal velocity there
     // at zero: g H d_n eta = the sources normal to the wall (wind, Coriolis, atmospheric pressure, the density gradient;
@@ -3251,421 +4154,1012 @@ void nhflow_momentum_SI::cell_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // between two walls (nhflow_2d_si_kato_phillips_*, the horizontally uniform flow of one column) has no gradient
     const bool wz = tl2;
 
+    // the face terms of the mean with the explicit fourth-order part of the gradient of eta^{n+1} (cx0, cy0 of
+    // ho_gradient), as the face discharges have it and as gx0, gy0 have it for eta^n. It matters in the cells that keep
+    // the second-order mean next to a fourth-order face (the second cell from a wall): without it the cell term was
+    // not the mean of the terms of its faces there, and a turned grid, which has it, differed from the Cartesian one
+    // (wind set-up: 9 % in the velocity of the wall cells; sloshing 3e-6)
+    const bool hoX = ho;
+
     // the column mean of the sources of the predictor (per unit area, over the step), x and y
     auto wfor = [&](const double *F, const double *B) -> double
     {
-        double s=0.0;
-        for(k=0;k<p->knoz;++k)
-        s += p->DZN[KP]*dt*(F[PIJK] - (B!=nullptr ? WL0(i,j)*B[IJK] : 0.0));
+        double s = 0.0;
+        for(k = 0; k < p->knoz; ++k)
+            s += p->DZN[KP] * dt * (F[PIJK] - (B != nullptr ? WL0(i, j) * B[IJK] : 0.0));
         return s;
     };
 
     if(wz || nh)
-    wall_sides(p);
+        wall_sides(p);
 
     // fourth order: the phi face terms two faces away, also those of the neighbouring ranks (nh_cell_faces)
     if(nh && ho)
     {
-    pexchC(p,pgc,NQx);
-    pexchC(p,pgc,NQy);
+        pexchC(p, pgc, NQx);
+        pexchC(p, pgc, NQy);
     }
 
     SLICELOOP4
     {
-        if(p->wet[IJ]==1)
+        if(p->wet[IJ] == 1)
         {
-        we = (Hx(i,j)>0.0 && wn(i+1,j)) ? 1.0 : 0.0;
-        ww = (Hx(i-1,j)>0.0 && wn(i-1,j)) ? 1.0 : 0.0;
-        const double wx1 = (wz && we+ww>0.0) ? wall(p,i,j,1) + wall(p,i,j,2) : 0.0;
-        wsum = MAX(we + ww + wx1,1.0);
+            we = (Hx(i, j) > 0.0 && wn(i + 1, j)) ? 1.0 : 0.0;
+            ww = (Hx(i - 1, j) > 0.0 && wn(i - 1, j)) ? 1.0 : 0.0;
+            const double wx1 = (wz && we + ww > 0.0) ? wall(p, i, j, 1) + wall(p, i, j, 2) : 0.0;
+            wsum = MAX(we + ww + wx1, 1.0);
 
-        gu = (dt*g*(ww*Hx(i-1,j)*(theta*(etaI(i,j) - etaI(i-1,j))/p->DXP[IM1] + (1.0-theta)*gx0(i-1,j))
-                  + we*Hx(i,j)*(theta*(etaI(i+1,j) - etaI(i,j))/p->DXP[IP] + (1.0-theta)*gx0(i,j)))
-              + (wx1>0.0 ? wx1*wfor(FSx,Bx) : 0.0))/wsum;
-        gv = 0.0;
+            gu = (dt * g * (ww * Hx(i - 1, j) * (theta * ((etaI(i, j) - etaI(i - 1, j)) / p->DXP[IM1] + (hoX ? cx0(i - 1, j) : 0.0)) + (1.0 - theta) * gx0(i - 1, j) + (shipon ? shx(i - 1, j) : 0.0)) + we * Hx(i, j) * (theta * ((etaI(i + 1, j) - etaI(i, j)) / p->DXP[IP] + (hoX ? cx0(i, j) : 0.0)) + (1.0 - theta) * gx0(i, j) + (shipon ? shx(i, j) : 0.0))) + (wx1 > 0.0 ? wx1 * wfor(FSx, Bx) : 0.0)) / wsum;
+            gv = 0.0;
 
-            if(p->j_dir==1)
+            if(p->j_dir == 1)
             {
-            we = (Hy(i,j)>0.0 && wn(i,j+1)) ? 1.0 : 0.0;
-            ww = (Hy(i,j-1)>0.0 && wn(i,j-1)) ? 1.0 : 0.0;
-            const double wy1 = (wz && we+ww>0.0) ? wall(p,i,j,3) + wall(p,i,j,4) : 0.0;
-            wsum = MAX(we + ww + wy1,1.0);
+                we = (Hy(i, j) > 0.0 && wn(i, j + 1)) ? 1.0 : 0.0;
+                ww = (Hy(i, j - 1) > 0.0 && wn(i, j - 1)) ? 1.0 : 0.0;
+                const double wy1 = (wz && we + ww > 0.0) ? wall(p, i, j, 3) + wall(p, i, j, 4) : 0.0;
+                wsum = MAX(we + ww + wy1, 1.0);
 
-            gv = (dt*g*(ww*Hy(i,j-1)*(theta*(etaI(i,j) - etaI(i,j-1))/p->DYP[JM1] + (1.0-theta)*gy0(i,j-1))
-                      + we*Hy(i,j)*(theta*(etaI(i,j+1) - etaI(i,j))/p->DYP[JP] + (1.0-theta)*gy0(i,j)))
-                  + (wy1>0.0 ? wy1*wfor(FSy,By) : 0.0))/wsum;
+                gv = (dt * g * (ww * Hy(i, j - 1) * (theta * ((etaI(i, j) - etaI(i, j - 1)) / p->DYP[JM1] + (hoX ? cy0(i, j - 1) : 0.0)) + (1.0 - theta) * gy0(i, j - 1) + (shipon ? shy(i, j - 1) : 0.0)) + we * Hy(i, j) * (theta * ((etaI(i, j + 1) - etaI(i, j)) / p->DYP[JP] + (hoX ? cy0(i, j) : 0.0)) + (1.0 - theta) * gy0(i, j) + (shipon ? shy(i, j) : 0.0))) + (wy1 > 0.0 ? wy1 * wfor(FSy, By) : 0.0)) / wsum;
             }
 
             // curvilinear grid: per index direction the mean normal and the mean of H_f times the normal
             // gradient of the open faces, the cell vector from the two (on Cartesian nodes the mean above);
             // with open faces in one direction only its component along that normal (no tangential
             // part: two nearly parallel faces of a skewed cell do not fix it)
-            if(p->geo_curv==1)
+            if(p->geo_curv == 1)
             {
-            double nx, ny;
-            double ax_=0.0, ay_=0.0, ag=0.0, bx_=0.0, by_=0.0, bg=0.0;
-            int na=0, nb=0;
+                double nx, ny;
+                double ax_ = 0.0, ay_ = 0.0, ag = 0.0, bx_ = 0.0, by_ = 0.0, bg = 0.0;
+                int na = 0, nb = 0;
 
-            auto face = [&](int dir, int fi, int fj, double H, double G0, double G1)
-            {
-                // the other cell of the face
-                const int oi = dir==1 ? (fi==i ? i+1 : i-1) : i;
-                const int oj = dir==2 ? (fj==j ? j+1 : j-1) : j;
-
-                if(H<=0.0 || !wn(oi,oj))
-                return;
-
-                fnorm(p,dir,fi,fj,nx,ny);
-                const double G = H*(theta*G1 + (1.0-theta)*G0);
-
-                if(dir==1)
+                auto face = [&](int dir, int fi, int fj, double H, double G0, double G1)
                 {
-                ax_ += nx; ay_ += ny; ag += G; ++na;
+                    // the other cell of the face
+                    const int oi = dir == 1 ? (fi == i ? i + 1 : i - 1) : i;
+                    const int oj = dir == 2 ? (fj == j ? j + 1 : j - 1) : j;
+
+                    if(H <= 0.0 || !wn(oi, oj))
+                        return;
+
+                    fnorm(p, dir, fi, fj, nx, ny);
+                    const double G = H * (theta * G1 + (1.0 - theta) * G0);
+
+                    if(dir == 1)
+                    {
+                        ax_ += nx;
+                        ay_ += ny;
+                        ag += G;
+                        ++na;
+                    }
+
+                    else
+                    {
+                        bx_ += nx;
+                        by_ += ny;
+                        bg += G;
+                        ++nb;
+                    }
+                };
+
+                face(1, i, j, Hx(i, j), gx0(i, j), (etaI(i + 1, j) - etaI(i, j)) / fdn(p, 1, i, j) + cx0(i, j));
+                face(1, i - 1, j, Hx(i - 1, j), gx0(i - 1, j), (etaI(i, j) - etaI(i - 1, j)) / fdn(p, 1, i - 1, j) + cx0(i - 1, j));
+                face(2, i, j, Hy(i, j), gy0(i, j), (etaI(i, j + 1) - etaI(i, j)) / fdn(p, 2, i, j) + cy0(i, j));
+                face(2, i, j - 1, Hy(i, j - 1), gy0(i, j - 1), (etaI(i, j) - etaI(i, j - 1)) / fdn(p, 2, i, j - 1) + cy0(i, j - 1));
+
+                double gx = 0.0, gy = 0.0;
+
+                // unit mean normals, mean gradients
+                auto unit = [&](double &x, double &y, double &gg, int n)
+                {
+                    const double l = sqrt(x * x + y * y);
+                    x = l > 0.0 ? x / l : 0.0;
+                    y = l > 0.0 ? y / l : 0.0;
+                    gg = n > 0 ? gg / double(n) : 0.0;
+                };
+
+                // second-order time levels: the wall sides of the cell in the mean, as in the Cartesian branch
+                int wa = 0, wb_ = 0;
+
+                if(wz)
+                    curv_wall_sides(p, ax_, ay_, bx_, by_, na, nb, wa, wb_, ag, bg);
+
+                unit(ax_, ay_, ag, na + wa);
+                unit(bx_, by_, bg, nb + wb_);
+
+                const double det = ax_ * by_ - ay_ * bx_;
+
+                if(na > 0 && nb > 0 && fabs(det) > 1.0e-3)
+                {
+                    gx = (ag * by_ - ay_ * bg) / det;
+                    gy = (ax_ * bg - ag * bx_) / det;
                 }
 
-                else
+                else if(na > 0)
                 {
-                bx_ += nx; by_ += ny; bg += G; ++nb;
+                    gx = ag * ax_;
+                    gy = ag * ay_;
                 }
-            };
 
-            face(1,i,j,Hx(i,j),gx0(i,j),(etaI(i+1,j) - etaI(i,j))/fdn(p,1,i,j) + cx0(i,j));
-            face(1,i-1,j,Hx(i-1,j),gx0(i-1,j),(etaI(i,j) - etaI(i-1,j))/fdn(p,1,i-1,j) + cx0(i-1,j));
-            face(2,i,j,Hy(i,j),gy0(i,j),(etaI(i,j+1) - etaI(i,j))/fdn(p,2,i,j) + cy0(i,j));
-            face(2,i,j-1,Hy(i,j-1),gy0(i,j-1),(etaI(i,j) - etaI(i,j-1))/fdn(p,2,i,j-1) + cy0(i,j-1));
+                else if(nb > 0)
+                {
+                    gx = bg * bx_;
+                    gy = bg * by_;
+                }
 
-            double gx=0.0, gy=0.0;
-
-            // unit mean normals, mean gradients
-            auto unit = [&](double &x, double &y, double &gg, int n)
-            {
-                const double l = sqrt(x*x + y*y);
-                x = l>0.0 ? x/l : 0.0;
-                y = l>0.0 ? y/l : 0.0;
-                gg = n>0 ? gg/double(n) : 0.0;
-            };
-
-            unit(ax_,ay_,ag,na);
-            unit(bx_,by_,bg,nb);
-
-            const double det = ax_*by_ - ay_*bx_;
-
-            if(na>0 && nb>0 && fabs(det)>1.0e-3)
-            {
-            gx = (ag*by_ - ay_*bg)/det;
-            gy = (ax_*bg - ag*bx_)/det;
+                gu = dt * g * gx;
+                gv = dt * g * gy;
             }
 
-            else
-            if(na>0)
+            // fourth order: the face terms with their explicit part, (-1, 9, 9, -1)/16 of four faces
+            if(ho)
+                ho_cell_gravity(p, d, gu, gv);
+
+            // a cell that is dry at the end of the step gets no gravity term (its eta is not a level)
+            if(!wn(i, j))
+                gu = gv = 0.0;
+
+            // column: UH = A^-1 (I - dt L_v) UH* - dt g [H G] r,  r = A^-1 1
+            col_nu(p, d, i, j, i, j, wnu.data());
+            if(ld)
+                ld_cell(p, 0);
+            col_coef(p, d, col_depth(p, d, i, j), i, j, i, j, wnu.data(), wcu.data(), wcl.data(), wcd.data());
+
+            // A 505 1: the damping of the relaxation zones (rz_targets), as on the faces
+            if(rzimp)
+                for(k = 0; k < p->knoz; ++k)
+                    wcd[k] += rzSU[PIJK];
+
+            for(k = 0; k < p->knoz; ++k)
+                wb[k] = 1.0;
+
+            if(vr)
+                vr_ones(p, wb.data());
+
+            col_solve(p, wcu.data(), wcl.data(), wcd.data(), dt * gmc(i, j), wb.data(), wr.data());
+
+            // the non-hydrostatic pressure (A 520 > 0): its face terms in the cell, inside the column solve as the predictor.
+            // The implicit part of the vertical advection (and the vertical diffusion, the bed friction) then acts on the
+            // velocity of t^{n+1}. Added after the solve, the advected velocity of the implicit half missed the pressure
+            // term of the step, dt/2 grad(phi): in phase with omega under a progressive wave, so the layers exchanged
+            // horizontal momentum in the mean, in proportion to dt and to the wave amplitude squared. A Stokes wave
+            // kh 3, ka 0.21 at T/58 drove a shear current that grew by 3.6 mm/s per second (against the waves near the
+            // surface, forward at the bed) and lengthened the wave period along the tank; with the terms in the solve
+            // it grows by 0.2 mm/s per second
+            const bool nhc = nh && wn(i, j);
+
+            if(nhc)
+                nh_cell_faces(p, d, wnx.data(), wny.data());
+
+            // VRANS: in a porous column the face terms as they are (with the drag of the faces)
+            if(nhc && vr)
+                vr_cell_faces(p, wcu.data(), wcl.data(), wcd.data(), dt * gmc(i, j), wnx.data(), wny.data());
+
+            for(k = 0; k < p->knoz; ++k)
+                wb[k] = UHD[PIJK] - (Bx != nullptr ? dt * WL0(i, j) * Bx[IJK] : 0.0) + (nhc ? wnx[k] : 0.0);
+
+            // A 505 1: the target; the phi term is damped by the column like every other force (as on the faces, rzFx)
+            if(rzimp)
+                for(k = 0; k < p->knoz; ++k)
+                    wb[k] += rzSU[PIJK] * rzUH[PIJK];
+
+            if(thv < 1.0)
             {
-            gx = ag*ax_;
-            gy = ag*ay_;
+                for(k = 0; k < p->knoz; ++k)
+                    wx[k] = UH0[PIJK];
+                col_adv_rhs(p, wx.data(), wb.data());
             }
 
-            else
-            if(nb>0)
+            col_solve(p, wcu.data(), wcl.data(), wcd.data(), dt * gmc(i, j), wb.data(), wx.data());
+
+            for(k = 0; k < p->knoz; ++k)
             {
-            gx = bg*bx_;
-            gy = bg*by_;
+                d->UH[IJK] = wx[k] - gu * wr[k];
+                d->VH[IJK] = 0.0;
             }
 
-            gu = dt*g*gx;
-            gv = dt*g*gy;
-
-            }
-
-        // fourth order: the face terms with their explicit part, (-1, 9, 9, -1)/16 of four faces
-        if(ho)
-        ho_cell_gravity(p,d,gu,gv);
-
-        // a cell that is dry at the end of the step gets no gravity term (its eta is not a level)
-        if(!wn(i,j))
-        gu = gv = 0.0;
-
-        // column: UH = A^-1 (I - dt L_v) UH* - dt g [H G] r,  r = A^-1 1
-        col_nu(p,d,i,j,i,j,wnu.data());
-        col_coef(p,d,WL0(i,j),i,j,i,j,wnu.data(),wcu.data(),wcl.data(),wcd.data());
-
-        for(k=0;k<p->knoz;++k)
-        wb[k] = 1.0;
-
-        col_solve(p,wcu.data(),wcl.data(),wcd.data(),dt*gmc(i,j),wb.data(),wr.data());
-
-        // the non-hydrostatic pressure (A 520 > 0): its face terms in the cell, inside the column solve as the predictor.
-        // The implicit part of the vertical advection (and the vertical diffusion, the bed friction) then acts on the
-        // velocity of t^{n+1}. Added after the solve, the advected velocity of the implicit half missed the pressure
-        // term of the step, dt/2 grad(phi): in phase with omega under a progressive wave, so the layers exchanged
-        // horizontal momentum in the mean, in proportion to dt and to the wave amplitude squared. A Stokes wave
-        // kh 3, ka 0.21 at T/58 drove a shear current that grew by 3.6 mm/s per second (against the waves near the
-        // surface, forward at the bed) and lengthened the wave period along the tank; with the terms in the solve
-        // it grows by 0.2 mm/s per second
-        const bool nhc = nh && wn(i,j);
-
-        if(nhc)
-        nh_cell_faces(p,d,wnx.data(),wny.data());
-
-        for(k=0;k<p->knoz;++k)
-        wb[k] = UHD[PIJK] - (Bx!=nullptr ? dt*WL0(i,j)*Bx[IJK] : 0.0) + (nhc ? wnx[k] : 0.0);
-
-        if(thv<1.0)
-        {
-        for(k=0;k<p->knoz;++k)
-        wx[k] = UH0[PIJK];
-        col_adv_rhs(p,wx.data(),wb.data());
-        }
-
-        col_solve(p,wcu.data(),wcl.data(),wcd.data(),dt*gmc(i,j),wb.data(),wx.data());
-
-            for(k=0;k<p->knoz;++k)
+            // A 510 11: the vertical advection of the step in the acceleration (the BCG source leaves it out)
+            if(vaU != nullptr)
             {
-            d->UH[IJK] = wx[k] - gu*wr[k];
-            d->VH[IJK] = 0.0;
+                for(k = 0; k < p->knoz; ++k)
+                {
+                    wv1[k] = d->UH[IJK];
+                    wv0[k] = UH0[PIJK];
+                    vaV[PIJK] = 0.0;
+                }
+
+                col_va(p, wv1.data(), wv0.data(), elm_mode(p) == 1 ? WL0(i, j) : d->WL(i, j), wva.data());
+
+                for(k = 0; k < p->knoz; ++k)
+                    vaU[PIJK] = wva[k];
             }
 
-            if(p->j_dir==1)
+            if(p->j_dir == 1)
             {
-            for(k=0;k<p->knoz;++k)
-            wb[k] = VHD[PIJK] - (By!=nullptr ? dt*WL0(i,j)*By[IJK] : 0.0) + (nhc ? wny[k] : 0.0);
+                // A 519 2: the walls of v in the column operator, its r
+                if(wf)
+                    wf_vcol(p, wcu.data(), wcl.data(), wcd.data(), dt * gmc(i, j), wr.data());
 
-            if(thv<1.0)
+                for(k = 0; k < p->knoz; ++k)
+                    wb[k] = VHD[PIJK] - (By != nullptr ? dt * WL0(i, j) * By[IJK] : 0.0) + (nhc ? wny[k] : 0.0);
+
+                if(rzimp)
+                    for(k = 0; k < p->knoz; ++k)
+                        wb[k] += rzSU[PIJK] * rzVH[PIJK];
+
+                if(thv < 1.0)
+                {
+                    for(k = 0; k < p->knoz; ++k)
+                        wx[k] = VH0[PIJK];
+                    col_adv_rhs(p, wx.data(), wb.data());
+                }
+
+                col_solve(p, wcu.data(), wcl.data(), wcd.data(), dt * gmc(i, j), wb.data(), wx.data());
+
+                for(k = 0; k < p->knoz; ++k)
+                    d->VH[IJK] = wx[k] - gv * wr[k];
+
+                if(vaV != nullptr)
+                {
+                    for(k = 0; k < p->knoz; ++k)
+                    {
+                        wv1[k] = d->VH[IJK];
+                        wv0[k] = VH0[PIJK];
+                    }
+
+                    col_va(p, wv1.data(), wv0.data(), elm_mode(p) == 1 ? WL0(i, j) : d->WL(i, j), wva.data());
+
+                    for(k = 0; k < p->knoz; ++k)
+                        vaV[PIJK] = wva[k];
+                }
+            }
+
+            // WH: the vertical advection alone
+            for(k = 0; k < p->knoz; ++k)
             {
-            for(k=0;k<p->knoz;++k)
-            wx[k] = VH0[PIJK];
-            col_adv_rhs(p,wx.data(),wb.data());
+                wnu[k] = 0.0;
+                wb[k] = WHp[PIJK];
             }
 
-            col_solve(p,wcu.data(),wcl.data(),wcd.data(),dt*gmc(i,j),wb.data(),wx.data());
+            if(ld)
+                ld_cell(p, 2);
+            col_coef(p, d, col_depth(p, d, i, j), i, j, i, j, wnu.data(), wcu.data(), wcl.data(), wcd.data());
 
-            for(k=0;k<p->knoz;++k)
-            d->VH[IJK] = wx[k] - gv*wr[k];
+            // A 505 1: the damping of the relaxation zones (the phi term of nh_cell with the same factor)
+            if(rzimp)
+                for(k = 0; k < p->knoz; ++k)
+                {
+                    wcd[k] += rzSW[PIJK];
+                    wb[k] += rzSW[PIJK] * rzWH[PIJK];
+                }
+
+            if(thv < 1.0)
+            {
+                for(k = 0; k < p->knoz; ++k)
+                    wx[k] = WH0[PIJK];
+                col_adv_rhs(p, wx.data(), wb.data());
             }
 
-        // WH: the vertical advection alone
-        for(k=0;k<p->knoz;++k)
-        {
-        wnu[k] = 0.0;
-        wb[k] = WHp[PIJK];
-        }
+            col_solve(p, wcu.data(), wcl.data(), wcd.data(), 0.0, wb.data(), wx.data());
 
-        col_coef(p,d,WL0(i,j),i,j,i,j,wnu.data(),wcu.data(),wcl.data(),wcd.data());
+            for(k = 0; k < p->knoz; ++k)
+                d->WH[IJK] = wx[k];
 
-        if(thv<1.0)
-        {
-        for(k=0;k<p->knoz;++k)
-        wx[k] = WH0[PIJK];
-        col_adv_rhs(p,wx.data(),wb.data());
-        }
+            if(vaW != nullptr)
+            {
+                for(k = 0; k < p->knoz; ++k)
+                    wv0[k] = WH0[PIJK];
 
-        col_solve(p,wcu.data(),wcl.data(),wcd.data(),0.0,wb.data(),wx.data());
+                col_va(p, wx.data(), wv0.data(), elm_mode(p) == 1 ? WL0(i, j) : d->WL(i, j), wva.data());
 
-        for(k=0;k<p->knoz;++k)
-        d->WH[IJK] = wx[k];
+                for(k = 0; k < p->knoz; ++k)
+                    vaW[PIJK] = wva[k];
+            }
 
             // A 549 1: the velocity form of the step on the depth of t^n, the momentum on that of t^{n+1}
-            if(elm_mode(p)==1 && WL0(i,j)>p->A544)
+            if(elm_mode(p) == 1 && WL0(i, j) > p->A544)
             {
-            const double r = MAX(d->WL(i,j),0.0)/WL0(i,j);
+                const double r = MAX(d->WL(i, j), 0.0) / WL0(i, j);
 
-                for(k=0;k<p->knoz;++k)
+                for(k = 0; k < p->knoz; ++k)
                 {
-                d->UH[IJK] *= r;
-                d->VH[IJK] *= r;
-                d->WH[IJK] *= r;
+                    d->UH[IJK] *= r;
+                    d->VH[IJK] *= r;
+                    d->WH[IJK] *= r;
                 }
             }
         }
 
         else
-        for(k=0;k<p->knoz;++k)
-        {
-        d->UH[IJK] = 0.0;
-        d->VH[IJK] = 0.0;
-        d->WH[IJK] = 0.0;
-        }
+            for(k = 0; k < p->knoz; ++k)
+            {
+                d->UH[IJK] = 0.0;
+                d->VH[IJK] = 0.0;
+                d->WH[IJK] = 0.0;
+
+                if(vaU != nullptr)
+                    vaU[PIJK] = vaV[PIJK] = vaW[PIJK] = 0.0;
+            }
     }
 
     // the non-hydrostatic pressure (A 520 > 0): the vertical momentum (its face terms are in the column solve above)
     if(nh)
-    nh_cell(p,d,pgc);
+        nh_cell(p, d, pgc);
+}
+
+// ---------------------------------------------------------------------------
+// direct forcing of fixed solids (A 580 1, A 581-590)
+// ---------------------------------------------------------------------------
+// As the explicit NHFLOW (nhflow_momentum_RK2/3: forcing before the pressure projection, reforcing after it): the
+// forcing of nhflow_forcing (solid_forcing: A 517, the Heaviside A 526 of the level set d->SOLID) on the cell predictor
+// (UHp, VHp, WHp, UHD, VHD on the depth of t^n) and on the cells at the end of the step (UH, VH, WH on WL^{n+1}). The
+// layer face discharges are not forced: the gravity and non-hydrostatic terms of the implicit part act on the faces in
+// the solid, the cells of the solid are forced back once per step. The solids are cast once per step on the sigma grid
+// of t^n.
+bool nhflow_momentum_SI::df_on() const
+{
+    return pnhfdf != nullptr && (pnhfdf->solid_flag == 1 || fbon);
+}
+
+// DF: -1 in a solid, -2 in a 6DOF body (its cell centre inside, FB < 0), 1 in the fluid
+void nhflow_momentum_SI::df_cast(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    const bool sol = pnhfdf->solid_flag == 1;
+
+    if(sol)
+        pnhfdf->ray_cast(p, d, pgc, d->SOLID);
+
+    LOOP
+        p->DF[IJK] = (sol && d->SOLID[IJK] < 0.0) ? -1 : 1;
+
+    // the porous floating body (X 16) is fluid for the solves
+    if(fbon && p->X16 == 0)
+        LOOP if(p->DF[IJK] > 0 && d->FB[IJK] < 0.0)
+            p->DF[IJK] = -2;
+
+    pgc->startintV(p, p->DF, 1);
+}
+
+// the forcing of the momentum fu, fv, fw (layout of IJK) with the depth WL: the velocities of the forcing in d->U, V, W;
+// d->eta and WL keep their ghost cells (the forcing sets them by its boundary conditions, a copy WL here)
+void nhflow_momentum_SI::df_apply(lexer *p, fdm_nhf *d, ghostcell *pgc, double *fu, double *fv, double *fw, slice &WL,
+                                  bool fin)
+{
+    LOOP
+    {
+        if(p->wet[IJ] == 1 && fabs(WL(i, j)) > p->A544)
+        {
+            d->U[IJK] = fu[IJK] / WL(i, j);
+            d->V[IJK] = fv[IJK] / WL(i, j);
+            d->W[IJK] = fw[IJK] / WL(i, j);
+        }
+
+        else
+            d->U[IJK] = d->V[IJK] = d->W[IJK] = 0.0;
+    }
+
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
+        {
+            dfEta(i, j) = d->eta(i, j);
+            dfWL(i, j) = WL(i, j);
+        }
+
+    pnhfdf->reforcing(p, d, pgc, p6dof, 0, 1.0, fu, fv, fw, dfWL, fin);
+
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
+            d->eta(i, j) = dfEta(i, j);
+}
+
+void nhflow_momentum_SI::df_predictor(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(!df_on())
+        return;
+
+    const size_t N = (size_t)p->imax * p->jmax * (p->kmax + 2);
+
+    // the solids on the sigma grid of t^n, once per step (the estimate of tl2); DF as nhflow_forcing::forcing (with a
+    // 6DOF body: cast with the body at the start of the step, fb_step)
+    if(si_pass == 0 && !fbon)
+        df_cast(p, d, pgc);
+
+    dfU.resize(N);
+    dfV.resize(N);
+    dfW.resize(N);
+    dfSU.assign(d->U, d->U + N);
+    dfSV.assign(d->V, d->V + N);
+    dfSW.assign(d->W, d->W + N);
+
+    lget(p, UHD, dfU.data());
+    lget(p, VHD, dfV.data());
+    lget(p, WHp, dfW.data());
+
+    df_apply(p, d, pgc, dfU.data(), dfV.data(), dfW.data(), WL0, false);
+
+    // the porous floating body (X 16): its resistance on the forced predictor (the velocities of df_apply)
+    if(fbon && p->X16 == 1)
+        fb_porous(p, d, pgc);
+
+    // the forced predictor: UHp, VHp, WHp (the cell update, the acceleration of tl2) and UHD, VHD (faces, cells)
+    LOOP
+    {
+        UHD[PIJK] = dfU[IJK];
+        VHD[PIJK] = p->j_dir == 1 ? dfV[IJK] : 0.0;
+        WHp[PIJK] = dfW[IJK];
+
+        if(p->wet[IJ] == 1)
+        {
+            UHp[PIJK] = UHD[PIJK];
+            VHp[PIJK] = VHD[PIJK];
+        }
+    }
+
+    pexchC(p, pgc, UHD);
+    pexchC(p, pgc, VHD);
+    pexchC(p, pgc, WHp);
+
+    // the velocities of t^n stay (the forcing set them from the predictor)
+    std::copy(dfSU.begin(), dfSU.end(), d->U);
+    std::copy(dfSV.begin(), dfSV.end(), d->V);
+    std::copy(dfSW.begin(), dfSW.end(), d->W);
+}
+
+// the layer face discharges of t^{n+1} with a solid cell (DF < 0) on either side set to zero, as the continuity fluxes of
+// the explicit NHFLOW (d->solid_flux 2: wall states at the faces of the forcing cells); the transport of the step with
+// them, so that WL of eta_update (from its divergence) takes no volume through the solid.
+// Incremental direct forcing, as an incremental pressure correction: the force F of such a face (DFx, DFy, per unit
+// sigma and width, m^2/s^2) enters the face predictor of the next step (si_assemble: Q^ += dt F), so that the eta and
+// eta-phi solves see the face held back; the discharge Q the solve still leaves in the face is the correction,
+// F -= Q/dt (final: not in the estimate pass of tl2). In a steady flow F balances the pressure gradient of the face and
+// the solve leaves no discharge to remove. Faces closed in the solve (Hx 0: full-depth solid columns, df_columns) and
+// faces out of the solid carry no force.
+void nhflow_momentum_SI::df_faces(lexer *p, fdm_nhf *d, ghostcell *pgc, bool final)
+{
+    if(!df_on())
+        return;
+
+    if(DFx == nullptr)
+    {
+        p->Darray_lazy(DFx, lN);
+        p->Darray_lazy(DFy, lN);
+    }
+
+    const double dt = p->dt;
+
+    SLICELOOP1
+    {
+        qx(i, j) = 0.0;
+
+        for(k = 0; k < p->knoz; ++k)
+        {
+            if(p->DF[IJK] < 0 || p->DF[Ip1JK] < 0)
+            {
+                // a solid: closed; a 6DOF body: the discharge of its motion (fb_qface)
+                const double qb = fbon ? fb_qface(p, 1) : 0.0;
+
+                if(final)
+                    DFx[PIJK] = Hx(i, j) > 0.0 ? DFx[PIJK] - (Qx[PIJK] - qb) / dt : 0.0;
+
+                Qx[PIJK] = qb;
+            }
+
+            else if(final)
+                DFx[PIJK] = 0.0;
+
+            qx(i, j) += p->DZN[KP] * Qx[PIJK];
+        }
+    }
+
+    if(p->j_dir == 1)
+        SLICELOOP2
+        {
+            qy(i, j) = 0.0;
+
+            for(k = 0; k < p->knoz; ++k)
+            {
+                if(p->DF[IJK] < 0 || p->DF[IJp1K] < 0)
+                {
+                    const double qb = fbon ? fb_qface(p, 2) : 0.0;
+
+                    if(final)
+                        DFy[PIJK] = Hy(i, j) > 0.0 ? DFy[PIJK] - (Qy[PIJK] - qb) / dt : 0.0;
+
+                    Qy[PIJK] = qb;
+                }
+
+                else if(final)
+                    DFy[PIJK] = 0.0;
+
+                qy(i, j) += p->DZN[KP] * Qy[PIJK];
+            }
+        }
+
+    exchange1(p, pgc, qx);
+    exchange2(p, pgc, qy);
+    pexchF(p, pgc, Qx);
+    pexchF(p, pgc, Qy);
+
+    player_loop(p, lsi, lsj, lso, lrng, [&](size_t q)
+                {
+    Tx[q] = theta*Qx[q] + (1.0-theta)*Qxn[q];
+    Ty[q] = theta*Qy[q] + (1.0-theta)*Qyn[q]; });
+}
+
+// the columns inside a solid over the whole water depth: DF < 0 in every layer (the solids cast on the sigma grid of
+// the step before; the first step: forcing_ini). They are walls of the implicit step, as the dry columns of a
+// DIVEMesh solid (A 580 0): their faces closed in face_depth (eta system, coupled eta-phi system, layer discharges),
+// wall sides in the gravity and phi face terms (wall), hydrostatic (nAct), outside the fourth-order stencils (hoC).
+// Faces of solids that cover part of the depth only are closed after the solve (df_faces).
+void nhflow_momentum_SI::df_columns(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    dfcols = false;
+
+    if(!df_on())
+        return;
+
+    int n = 0;
+
+    for(int ii = p->imin; ii < p->imin + p->imax; ++ii)
+        for(int jj = p->jmin; jj < p->jmin + p->jmax; ++jj)
+            dfC(ii, jj) = 0.0;
+
+    SLICELOOP4
+    {
+        bool all = p->knoz > 0;
+
+        for(k = 0; k < p->knoz; ++k)
+            if(p->DF[IJK] >= 0)
+                all = false;
+
+        if(all)
+        {
+            dfC(i, j) = 1.0;
+            ++n;
+        }
+    }
+
+    exchange4(p, pgc, dfC);
+
+    dfcols = pgc->globalisum(n) > 0;
+}
+
+bool nhflow_momentum_SI::df_col(lexer *p, int ii, int jj)
+{
+    return dfcols && dfC(ii, jj) > 0.5;
+}
+
+void nhflow_momentum_SI::df_reforce(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(!df_on())
+        return;
+
+    // 6DOF: the loads of the bodies at the end of the step (sixdof_nhflow::reforce_nhflow) interpolate the pressure, also
+    // in the cells of the neighbouring ranks (the semi-implicit step writes d->P without its halo)
+    if(fbon)
+        pgc->start7P(p, d->P, 540);
+
+    df_apply(p, d, pgc, d->UH, d->VH, d->WH, d->WL, true);
+}
+
+// A 505 1: the relaxation zones inside the step. Blended after the coupled solve (relax), a zone acts once per step: at a
+// time step several times the explicit one its weight was too weak to hold the wave it generates (empty tank, T 1.4 s,
+// H 0.15 m, dx 0.05 m: +6.5 % at dt 0.02 s, +7.5 % at 0.04 s), and made stronger per step (B 95) the blend moved the state
+// so far between two solves that the coupled solve failed (dt 0.04 s, Gamma^3 and stronger). Here (case 2 tank, B 95 0.002)
+// the wave is within 1.5 % of nominal at dt 0.02 and 0.04 s and up to 0.08 s, as with RK2. The zones are a damping
+// term sigma (f_T - f) of the momentum of every face and cell column and of the water level, implicit in the step:
+//  - face and cell columns: sigma dt on the diagonal of the column operator, sigma dt f_T on the right-hand side, so the
+//    face coefficients of the eta system (alpha_f) and the explicit discharge carry it;
+//  - water level: sigma dt on the diagonal of the eta rows (bdiag; the mass row of the coupled eta-phi system and its
+//    Jacobian) and sigma dt eta_T on the right-hand side, the same mass term in eta_update. It is a source spread over
+//    the layers in proportion to their thickness: omega (finish) from the layer transport without it;
+//  - the non-hydrostatic pressure terms damped with the same factor 1/(1 + sigma dt): the face terms in face_update and
+//    nh_dfaces, the cell terms inside the column solve, w in nh_residual, its Jacobian and nh_cell. The targets carry the
+//    non-hydrostatic pressure of the wave already; undamped, the zone added it once more (+5 % at the end of the zone).
+//    Where the zone holds the target (sigma dt > rz_nhcut) the column is hydrostatic (nh_prepare): with phi damped there
+//    the solve made phi up to 1 + sigma dt times larger, and single cells next to the wall ran away.
+// sigma dt = -ln r with r the zone weight of the step (B 95: r = Gamma^(dt/B95), a rate per time independent of dt; the
+// explicit RK2 step relaxes in both stages, so B 95 = half its time step gives its zone strength); the targets at
+// t^{n+1}. The targets and weights are read from the relaxation of iowave itself (every zone type, background, current):
+// with f = 0 it gives (1 - r) f_T, with f = 1 (1 - r) f_T + r. Not with the low-passed zones (B 98 6, B 99 6), whose
+// targets depend on the state, and not on curvilinear, multi-block and refined grids: there the zones stay blended
+// after the step.
+// The reference step of the zone weights with A 505 1 and B 95 0 (the default): dt_ref = 0.2 dx_min/sqrt(g h_max),
+// so a zone relaxes by the same amount per unit time whatever the step, as strongly as in the explicit RK2 step (at N 47 0.5
+// about 0.4 dx/sqrt(g h_max), two relaxations per step). With the weights of one step instead (B 95 0 before), a zone got
+// weaker the larger the step: the solitary wave of the conical island (H/d 0.181, a 2 m zone) left it at 0.87 H at C 2 and
+// 0.95 H at C 1 (first order in dt), and the run-up error was 0.099 d / 0.071 d against 0.044 d of Basilisk ML; the regular
+// waves of the aquaculture tank (T 1.4 s, H 0.15 m, 1 m, dx 0.05 m) came out 6.5 % / 7.5 % high at dt 0.02 / 0.04 s. With the
+// reference step from the grid: the run-up error 0.048 - 0.052 d at C 2 and C 1, the tank waves within 1.2 % at dt 0.02 and
+// 0.04 s. A given B 95 (> 0, or -1: the weight of one step) is kept. The blend after the step (A 505 0) keeps B 95 as given:
+// with the weights per unit time it stops at gravity-wave Courant numbers above about 1.5 (the tank in 2D at dt 0.04 s)
+void nhflow_momentum_SI::rz_auto(lexer *p, ghostcell *pgc, fdm_nhf *d)
+{
+    if(rz_auto_done)
+        return;
+
+    rz_auto_done = true;
+
+    if(p->B95 != 0.0)
+        return;
+
+    double dx = 1.0e20, h = 0.0;
+
+    SLICELOOP4
+    {
+        dx = MIN(dx, p->DXN[IP]);
+
+        if(p->j_dir == 1)
+            dx = MIN(dx, p->DYN[JP]);
+
+        h = MAX(h, d->WL(i, j));
+    }
+
+    dx = pgc->globalmin(dx);
+    h = pgc->globalmax(h);
+
+    if(h <= p->A544 || dx >= 1.0e19)
+        return;
+
+    p->B95 = 0.2 * dx / sqrt(g * h);
+
+    if(p->mpirank == 0)
+        cout << "NHFLOW SI relaxation zones in the step (A 505 1): B 95 " << p->B95 << " s from the grid, 0.2 dx/sqrt(g h_max) with dx "
+             << dx << " m, h_max " << h << " m: the zones relax per unit time, as strongly as in the explicit step, whatever the time step" << endl;
+}
+
+void nhflow_momentum_SI::rz_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    rzimp = false;
+
+    if(p->A505 != 1 || (p->B98 != 2 && p->B99 != 1 && p->B99 != 2 && p->B90 == 0) || pflow == nullptr || pflow->relax_lowpass())
+        return;
+
+    // one Cartesian grid (the composite steps of curvilinear, multi-block and refined grids keep the blend)
+    if(p->geo_curv == 1 || p->geo_mb > 0 || p->G1 > 0 || patch)
+        return;
+
+    rzimp = true;
+
+    // B 95 0: the zone strength per unit time from the grid (rz_auto)
+    rz_auto(p, pgc, d);
+
+    // the targets of t^{n+1}
+    if(p->B95 != 0.0)
+        pflow->wavegen_stage_nhflow(p, d, pgc, p->simtime + p->dt);
+
+    const int N = p->imax * p->jmax * (p->kmax + 2);
+    const size_t NC = (size_t)p->imax * p->jmax;
+
+    // the arrays nothing writes (w is not relaxed: rzSW, rzWH; one cell in y: rzSV, rzVH) are zeroed only when they
+    // are new; the probe arrays are kept between steps (filled or written where read before use). Zeroing and
+    // allocating them every step was 1 % of a 1D run with 2 layers
+    const bool fresh = rzSU.size() != (size_t)lN;
+
+    rzSU.assign(lN, 0.0);
+    rzUH.assign(lN, 0.0);
+
+    if(fresh || p->j_dir == 1)
+    {
+        rzSV.assign(lN, 0.0);
+        rzVH.assign(lN, 0.0);
+    }
+
+    if(fresh)
+    {
+        rzSW.assign(lN, 0.0);
+        rzWH.assign(lN, 0.0);
+    }
+
+    rzSL.assign(NC, 0.0);
+    rzEL.assign(NC, 0.0);
+    rzFx.assign(lN, 1.0);
+    rzFy.assign(lN, 1.0);
+    rzDV.assign(NC, 0.0);
+
+    rzA0.resize(N);
+    rzB0.resize(N);
+    rzA1.resize(N);
+    rzB1.resize(N);
+    rzP0.resize(lN);
+    rzP1.resize(lN);
+    std::vector<double> &a0 = rzA0, &b0 = rzB0, &a1 = rzA1, &b1 = rzB1;
+    std::vector<double> &pr0 = rzP0, &pr1 = rzP1;
+
+    auto rate = [](double r)
+    {
+        if(r >= 1.0)
+            return 0.0;
+
+        return -std::log(MAX(r, 1.0e-300));
+    };
+
+    // one field: relaxf(f, fH) on f = 0 and on f = 1, from the transport (fH) the rate and the target
+    auto probe = [&](const std::function<void(double *, double *)> &relaxf, std::vector<double> &S, std::vector<double> &T)
+    {
+        std::fill(a0.begin(), a0.end(), 0.0);
+        std::fill(b0.begin(), b0.end(), 0.0);
+        std::fill(a1.begin(), a1.end(), 1.0);
+        std::fill(b1.begin(), b1.end(), 1.0);
+
+        relaxf(a0.data(), b0.data());
+        relaxf(a1.data(), b1.data());
+
+        lset(p, pr0.data(), b0.data());
+        lset(p, pr1.data(), b1.data());
+
+        LOOP
+        {
+            const double r = pr1[PIJK] - pr0[PIJK];
+            S[PIJK] = rate(r);
+            T[PIJK] = r < 1.0 ? pr0[PIJK] / (1.0 - r) : 0.0;
+        }
+    };
+
+    probe([&](double *f, double *fh)
+          { pflow->U_relax(p, pgc, f, fh); }, rzSU, rzUH);
+
+    if(p->j_dir == 1)
+        probe([&](double *f, double *fh)
+              { pflow->V_relax(p, pgc, f, fh); }, rzSV, rzVH);
+
+    // w is not relaxed (rzSW, rzWH stay 0): it follows from the relaxed eta and u through the constraint. With w damped
+    // towards the target (W_relax, as the explicit blend) the zone made the periodic waves too low, the more the larger the
+    // step (Stokes-5 kh 3, H/L 0.066, at 1 L: 0.972 H at C 2, 0.985 at C 1, 0.989 at C 0.5, linear in the amplitude), and
+    // the more the stronger the zone; without it 0.993 / 0.992 at C 2 / C 1. The solitary wave of the conical island
+    // (H/d 0.181) then gives the run-up 0.046 d at C 2 instead of 0.057 d
+
+    // the water level
+    {
+        slice4 w0(p), w1(p);
+
+        SLICEBASELOOP
+        {
+            w0(i, j) = 0.0;
+            w1(i, j) = 1.0;
+        }
+
+        pflow->WL_relax(p, pgc, w0, d->depth);
+        pflow->WL_relax(p, pgc, w1, d->depth);
+
+        SLICELOOP4
+        {
+            const double r = w1(i, j) - w0(i, j);
+            rzSL[IJ] = rate(r);
+            rzEL[IJ] = r < 1.0 ? w0(i, j) / (1.0 - r) - d->depth(i, j) : 0.0;
+        }
+    }
+
+    pexchC(p, pgc, rzSU.data());
+    pexchC(p, pgc, rzUH.data());
+    pexchC(p, pgc, rzSV.data());
+    pexchC(p, pgc, rzVH.data());
 }
 
 void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // relaxation zones (B 98 2, B 99 1/2, B 520 1/2), once per step: WL, then U, V, W with the
     // new water depth; the targets of the end of the step with B 95 (the zone weight acts once
-    // per step instead of once per RK stage)
+    // per step instead of once per RK stage). A 505 1: the zones were in the step (rz_targets), vrelax from eta_update
+    if(rzimp)
+        return;
+
     vrelax = 0.0;
 
-    if(p->B98!=2 && p->B99!=1 && p->B99!=2 && p->B90==0)
-    return;
+    if(p->B98 != 2 && p->B99 != 1 && p->B99 != 2 && p->B90 == 0)
+        return;
 
-    const int N = p->imax*p->jmax*(p->kmax+2);
+    const int N = p->imax * p->jmax * (p->kmax + 2);
 
-    if(p->B95!=0.0)
-    pflow->wavegen_stage_nhflow(p,d,pgc,p->simtime+p->dt);
+    if(p->B95 != 0.0)
+        pflow->wavegen_stage_nhflow(p, d, pgc, p->simtime + p->dt);
 
-    lset(p,dUH,d->UH);
-    lset(p,dVH,d->VH);
+    lset(p, dUH, d->UH);
+    lset(p, dVH, d->VH);
 
     SLICELOOP4
-    tS(i,j) = d->WL(i,j);
+    tS(i, j) = d->WL(i, j);
 
-    pflow->WL_relax(p,pgc,d->WL,d->depth);
+    pflow->WL_relax(p, pgc, d->WL, d->depth);
 
     SLICELOOP4
     {
-    d->WL(i,j) = MAX(d->WL(i,j),0.0);
-    d->eta(i,j) = d->WL(i,j) - d->depth(i,j);
+        d->WL(i, j) = MAX(d->WL(i, j), 0.0);
+        d->eta(i, j) = d->WL(i, j) - d->depth(i, j);
     }
 
     // U, V, W on the new water depth
     LOOP
     {
-        if(p->wet[IJ]==1 && d->WL(i,j)>p->A544)
+        if(p->wet[IJ] == 1 && d->WL(i, j) > p->A544)
         {
-        d->U[IJK] = d->UH[IJK]/d->WL(i,j);
-        d->V[IJK] = d->VH[IJK]/d->WL(i,j);
-        d->W[IJK] = d->WH[IJK]/d->WL(i,j);
+            d->U[IJK] = d->UH[IJK] / d->WL(i, j);
+            d->V[IJK] = d->VH[IJK] / d->WL(i, j);
+            d->W[IJK] = d->WH[IJK] / d->WL(i, j);
         }
     }
 
-    pflow->U_relax(p,pgc,d->U,d->UH);
-    pflow->V_relax(p,pgc,d->V,d->VH);
-    pflow->W_relax(p,pgc,d->W,d->WH);
+    pflow->U_relax(p, pgc, d->U, d->UH);
+    pflow->V_relax(p, pgc, d->V, d->VH);
+    pflow->W_relax(p, pgc, d->W, d->WH);
 
     SLICELOOP4
-    vrelax += (d->WL(i,j) - tS(i,j))*carea(p,i,j);
+    vrelax += (d->WL(i, j) - tS(i, j)) * carea(p, i, j);
 
     // the layer face discharges follow the change of the cell discharges
     LOOP
     {
-    dUH[PIJK] = d->UH[IJK] - dUH[PIJK];
-    dVH[PIJK] = (d->VH[IJK] - dVH[PIJK])*p->y_dir;
+        dUH[PIJK] = d->UH[IJK] - dUH[PIJK];
+        dVH[PIJK] = (d->VH[IJK] - dVH[PIJK]) * p->y_dir;
     }
 
-    pexchC(p,pgc,dUH);
-    pexchC(p,pgc,dVH);
+    pexchC(p, pgc, dUH);
+    pexchC(p, pgc, dVH);
 
-    double nx,ny;
+    double nx, ny;
 
     SLICELOOP1
-    if(Hx(i,j)>0.0)
+    if(Hx(i, j) > 0.0)
     {
-    fnorm(p,1,i,j,nx,ny);
-    qx(i,j) = 0.0;
+        fnorm(p, 1, i, j, nx, ny);
+        qx(i, j) = 0.0;
 
-        for(k=0;k<p->knoz;++k)
+        for(k = 0; k < p->knoz; ++k)
         {
-        Qx[PIJK] += 0.5*(dUH[PIJK] + dUH[PIp1JK])*nx + 0.5*(dVH[PIJK] + dVH[PIp1JK])*ny;
-        qx(i,j) += p->DZN[KP]*Qx[PIJK];
+            Qx[PIJK] += 0.5 * (dUH[PIJK] + dUH[PIp1JK]) * nx + 0.5 * (dVH[PIJK] + dVH[PIp1JK]) * ny;
+            qx(i, j) += p->DZN[KP] * Qx[PIJK];
         }
     }
 
-    if(p->j_dir==1)
-    SLICELOOP2
-    if(Hy(i,j)>0.0)
+    if(p->j_dir == 1)
+        SLICELOOP2
+    if(Hy(i, j) > 0.0)
     {
-    fnorm(p,2,i,j,nx,ny);
-    qy(i,j) = 0.0;
+        fnorm(p, 2, i, j, nx, ny);
+        qy(i, j) = 0.0;
 
-        for(k=0;k<p->knoz;++k)
+        for(k = 0; k < p->knoz; ++k)
         {
-        Qy[PIJK] += 0.5*(dUH[PIJK] + dUH[PIJp1K])*nx + 0.5*(dVH[PIJK] + dVH[PIJp1K])*ny;
-        qy(i,j) += p->DZN[KP]*Qy[PIJK];
+            Qy[PIJK] += 0.5 * (dUH[PIJK] + dUH[PIJp1K]) * nx + 0.5 * (dVH[PIJK] + dVH[PIJp1K]) * ny;
+            qy(i, j) += p->DZN[KP] * Qy[PIJK];
         }
     }
 
-    exchange1(p,pgc,qx);
-    exchange2(p,pgc,qy);
-    pexchF(p,pgc,Qx);
-    pexchF(p,pgc,Qy);
+    exchange1(p, pgc, qx);
+    exchange2(p, pgc, qy);
+    pexchF(p, pgc, Qx);
+    pexchF(p, pgc, Qy);
 
-    exchange4(p,pgc,d->WL);
-    exchange4(p,pgc,d->eta);
+    exchange4(p, pgc, d->WL);
+    exchange4(p, pgc, d->eta);
 
     vrelax = pgc->globalsum(vrelax);
 }
 
 void nhflow_momentum_SI::finish(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    const int N = p->imax*p->jmax*(p->kmax+2);
+    const int N = p->imax * p->jmax * (p->kmax + 2);
 
-    // tl2: the acceleration of the implicit part of the step, a = (u^{n+1} - u*)/dt with u* the predictor (on the depth
-    // of t^n): gravity, the non-hydrostatic pressure, the column operator (bed friction, vertical diffusion and
-    // advection) and the relaxation zones; the next step adds it to the advected velocities (stage velocities of
-    // SSP-RK, the source of the BCG face values of A 510 11). Gravity alone there made a river with bed friction
-    // less accurate (gravity and friction nearly balance)
+    // tl2: the acceleration of the implicit part of the step, a = (u^{n+1} - u*)/dt with u* = UH*/WL^{n+1}: gravity, the
+    // non-hydrostatic pressure, the column operator (bed friction, vertical diffusion and advection) and the relaxation
+    // zones; the next step adds it to the advected velocities (stage velocities of SSP-RK, the source of the BCG face
+    // values of A 510 11) and to the predictor in the velocity of [u . grad z] of the constraint (nh_prepare). Gravity
+    // alone there made a river with bed friction less accurate (gravity and friction nearly balance).
+    // u* on the depth of t^{n+1}: the predictor UH* is the conservative advection with the transport of the step, so it
+    // carries the change of the layer thickness over the step (the horizontal part; the vertical part is in the column
+    // operator). With UH*/WL^n, a held -u dWL/(WL dt), the dilution of the step: the BCG source (a less the vertical
+    // advection, col_va) had it as a force, and the velocity of [u . grad z], UH* + dt WL^{n+1} a over WL^{n+1}, was
+    // u WL^n/WL^{n+1}, both first order in dt and growing with the amplitude: the steep periodic wave (Stokes-5, kh 3,
+    // H/L 0.066, 4 layers, C 2) lost 1.2 % more of its height over 22 L
     if(tl2)
     {
         LOOP
         {
-            const double h1 = d->WL(i,j), h0 = WL0(i,j);
+            const double h1 = d->WL(i, j), h0 = WL0(i, j);
 
-            if(p->wet[IJ]==1 && h1>10.0*p->A544 && h0>10.0*p->A544)
+            if(p->wet[IJ] == 1 && h1 > 10.0 * p->A544 && h0 > 10.0 * p->A544)
             {
-            accU[PIJK] = (d->UH[IJK]/h1 - UHp[PIJK]/h0)/p->dt;
-            accV[PIJK] = p->j_dir==1 ? (d->VH[IJK]/h1 - VHp[PIJK]/h0)/p->dt : 0.0;
-            accW[PIJK] = (d->WH[IJK]/h1 - WHp[PIJK]/h0)/p->dt;
+                // (A 549 1: the predictor is the velocity form on the depth of t^n, h^n u_d)
+                const double hp = elm_mode(p) == 1 ? h0 : h1;
+                accU[PIJK] = (d->UH[IJK] / h1 - UHp[PIJK] / hp) / p->dt;
+                accV[PIJK] = p->j_dir == 1 ? (d->VH[IJK] / h1 - VHp[PIJK] / hp) / p->dt : 0.0;
+                accW[PIJK] = (d->WH[IJK] / h1 - WHp[PIJK] / hp) / p->dt;
             }
 
             else
-            accU[PIJK] = accV[PIJK] = accW[PIJK] = 0.0;
+            {
+                accU[PIJK] = accV[PIJK] = accW[PIJK] = 0.0;
+
+                if(vaU != nullptr)
+                    vaU[PIJK] = vaV[PIJK] = vaW[PIJK] = 0.0;
+            }
         }
 
-        pexchC(p,pgc,accU);
-        pexchC(p,pgc,accV);
-        pexchC(p,pgc,accW);
+        pexchC(p, pgc, accU);
+        pexchC(p, pgc, accV);
+        pexchC(p, pgc, accW);
+
+        if(vaU != nullptr)
+        {
+            pexchC(p, pgc, vaU);
+            pexchC(p, pgc, vaV);
+            pexchC(p, pgc, vaW);
+        }
     }
 
     // velocities (Froude limiter A 531), ghost cells
-    velcalc(p,d,pgc,d->UH,d->VH,d->WH,d->WL,1.0);
+    velcalc(p, d, pgc, d->UH, d->VH, d->WH, d->WL, 1.0);
 
-    pgc->start4V(p,d->UH,gcval_uh);
-    if(p->j_dir==1)     // one row of cells: V, VH stay 0 (their ghost cells too)
-    pgc->start4V(p,d->VH,gcval_vh);
-    pgc->start4V(p,d->WH,gcval_wh);
+    pgc->start4V(p, d->UH, gcval_uh);
+    if(p->j_dir == 1)  // one row of cells: V, VH stay 0 (their ghost cells too)
+        pgc->start4V(p, d->VH, gcval_vh);
+    pgc->start4V(p, d->WH, gcval_wh);
+
+    patch_ghosts(p, d, d->U, d->V, d->W, d->UH, d->VH, d->WH);
 
     // the layer transport of the step is the continuity flux: omega, and the advection of the next step
-    lget(p,Tx,d->FEx);
-    lget(p,Ty,d->FEy);
+    lget(p, Tx, d->FEx);
+    lget(p, Ty, d->FEy);
 
-    omega_update(p,d,pgc,d->WL,d->U,d->V,d->W);
+    // A 505 1: the damping of the water level is a source spread over the layers in proportion to their thickness (the
+    // sigma surfaces stretch with it, no flux through them): omega from the layer transport with deta/dt without it.
+    // With it, omega at the surface was minus the source and the top layer took the flux (a crest running into the beach
+    // reached 0.9 m/s in the top layer, 0.4 m/s with the blend)
+    if(rzimp)
+    {
+        SLICELOOP4
+        {
+            tS(i, j) = d->detadt(i, j);
+            d->detadt(i, j) -= rzDV[IJ] / p->dt;
+        }
+    }
+
+    omega_update(p, d, pgc, d->WL, d->U, d->V, d->W);
+
+    if(rzimp)
+    {
+        SLICELOOP4
+        d->detadt(i, j) = tS(i, j);
+    }
+
+    // VRANS: omega with the porosity of the volume the moving layer interfaces sweep
+    if(vr)
+        vr_omega(p, d, pgc);
 
     // turbulence (A 560 > 0): metrics at the new water level for the k, eps/omega step
-    if(p->A560>0)
-    sigma_update(p,d,pgc,d->WL);
+    if(p->A560 > 0)
+        sigma_update(p, d, pgc, d->WL);
 }
 
 void nhflow_momentum_SI::log(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    double vol=0.0;
+    double vol = 0.0;
 
     SLICELOOP4
-    vol += d->WL(i,j)*carea(p,i,j);
+    vol += d->WL(i, j) * carea(p, i, j);
 
     vol = pgc->globalsum(vol);
 
-    write_log(p,vol,Qin,Qout,vrelax,psi_iter,wd_iter,wd_cells);
+    write_log(p, vol, Qin, Qout, vrelax, psi_iter, wd_iter, wd_cells);
 }
 
 void nhflow_momentum_SI::write_log(lexer *p, double vol, double qi, double qo, double vr, int it, int wdit, int dry)
 {
-    if(p->mpirank==0 && !patch)
-    silog<<p->count<<" "<<setprecision(10)<<p->simtime+p->dt<<" "<<p->dt<<" "<<setprecision(16)<<vol<<" "
-         <<qi<<" "<<qo<<" "<<vr<<" "<<it<<" "<<wdit<<" "<<dry<<"\n"<<flush;
+    if(p->mpirank == 0 && !patch)
+        silog << p->count << " " << setprecision(10) << p->simtime + p->dt << " " << p->dt << " " << setprecision(16) << vol << " "
+              << qi << " " << qo << " " << vr << " " << it << " " << wdit << " " << dry << "\n"
+              << flush;
 }
 
 double nhflow_momentum_SI::div(lexer *p, slice &fx, slice &fy)
 {
     // divergence of column face discharges (per unit face length, along the face normals)
-    if(p->geo_curv==1)
-    return (fx(i,j)*flen(p,1,i,j) - fx(i-1,j)*flen(p,1,i-1,j) + fy(i,j)*flen(p,2,i,j) - fy(i,j-1)*flen(p,2,i,j-1))/carea(p,i,j);
+    if(p->geo_curv == 1)
+        return (fx(i, j) * flen(p, 1, i, j) - fx(i - 1, j) * flen(p, 1, i - 1, j) + fy(i, j) * flen(p, 2, i, j) - fy(i, j - 1) * flen(p, 2, i, j - 1)) / carea(p, i, j);
 
-    double s = (fx(i,j) - fx(i-1,j))/p->DXN[IP];
+    double s = (fx(i, j) - fx(i - 1, j)) / p->DXN[IP];
 
-    if(p->j_dir==1)
-    s += (fy(i,j) - fy(i,j-1))/p->DYN[JP];
+    if(p->j_dir == 1)
+        s += (fy(i, j) - fy(i, j - 1)) / p->DYN[JP];
 
     return s;
 }
@@ -3673,47 +5167,47 @@ double nhflow_momentum_SI::div(lexer *p, slice &fx, slice &fy)
 double nhflow_momentum_SI::flen(lexer *p, int dir, int ii, int jj)
 {
     // length of face i+1/2 (dir 1) or j+1/2 (dir 2) of cell (ii,jj)
-    if(p->geo_curv==1)
-    return dir==1 ? p->LEN1[(ii-p->imin)*p->jmax + (jj-p->jmin)] : p->LEN2[(ii-p->imin)*p->jmax + (jj-p->jmin)];
+    if(p->geo_curv == 1)
+        return dir == 1 ? p->LEN1[(ii - p->imin) * p->jmax + (jj - p->jmin)] : p->LEN2[(ii - p->imin) * p->jmax + (jj - p->jmin)];
 
-    if(dir==1)
-    return p->j_dir==1 ? p->DYN[jj+marge] : 1.0;
+    if(dir == 1)
+        return p->j_dir == 1 ? p->DYN[jj + marge] : 1.0;
 
-    return p->DXN[ii+marge];
+    return p->DXN[ii + marge];
 }
 
 double nhflow_momentum_SI::fdn(lexer *p, int dir, int ii, int jj)
 {
     // distance of the two cell centres of the face along its normal
-    if(p->geo_curv==1)
+    if(p->geo_curv == 1)
     {
-    const double dn = sflow_curv::dnorm(p,dir,ii,jj);
-    return dn>1.0e-12 ? dn : 1.0e-12;
+        const double dn = sflow_curv::dnorm(p, dir, ii, jj);
+        return dn > 1.0e-12 ? dn : 1.0e-12;
     }
 
-    return dir==1 ? p->DXP[ii+marge] : p->DYP[jj+marge];
+    return dir == 1 ? p->DXP[ii + marge] : p->DYP[jj + marge];
 }
 
 double nhflow_momentum_SI::carea(lexer *p, int ii, int jj)
 {
-    if(p->geo_curv==1)
-    return p->AREA2D[(ii-p->imin)*p->jmax + (jj-p->jmin)];
+    if(p->geo_curv == 1)
+        return p->AREA2D[(ii - p->imin) * p->jmax + (jj - p->jmin)];
 
-    return p->DXN[ii+marge]*(p->j_dir==1 ? p->DYN[jj+marge] : 1.0);
+    return p->DXN[ii + marge] * (p->j_dir == 1 ? p->DYN[jj + marge] : 1.0);
 }
 
 void nhflow_momentum_SI::fnorm(lexer *p, int dir, int ii, int jj, double &nx, double &ny)
 {
     // unit normal of the face towards +i (dir 1) / +j (dir 2)
-    if(p->geo_curv==1)
+    if(p->geo_curv == 1)
     {
-    double len;
-    nhflow_curv::normal(p,dir,ii,jj,nx,ny,len);
-    return;
+        double len;
+        nhflow_curv::normal(p, dir, ii, jj, nx, ny, len);
+        return;
     }
 
-    nx = dir==1 ? 1.0 : 0.0;
-    ny = dir==1 ? 0.0 : 1.0;
+    nx = dir == 1 ? 1.0 : 0.0;
+    ny = dir == 1 ? 0.0 : 1.0;
 }
 
 void nhflow_momentum_SI::cgrad(lexer *p, slice &f, int ii, int jj, double &fx, double &fy)
@@ -3722,64 +5216,140 @@ void nhflow_momentum_SI::cgrad(lexer *p, slice &f, int ii, int jj, double &fx, d
     // neighbours only: one-sided at a wall or a dry cell (the eta of a dry cell is its bed level),
     // without the ghost cells behind a wall (their values and centres are not the same on every block
     // of a multi-block grid); no wet neighbour along an index direction: no gradient along it
-    auto lij = [&](int a, int b) { return (a-p->imin)*p->jmax + (b-p->jmin); };
-    auto in  = [&](int a, int b) { return p->flagslice4[lij(a,b)]>0; };
-    auto wt  = [&](int a, int b) { return in(a,b) && p->wet[lij(a,b)]==1; };
-    auto xc  = [&](int a, int b) { return p->XC2D[lij(a,b)]; };
-    auto yc  = [&](int a, int b) { return p->YC2D[lij(a,b)]; };
+    auto lij = [&](int a, int b)
+    { return (a - p->imin) * p->jmax + (b - p->jmin); };
+    auto in = [&](int a, int b)
+    { return p->flagslice4[lij(a, b)] > 0; };
+    auto wt = [&](int a, int b)
+    { return in(a, b) && p->wet[lij(a, b)] == 1; };
+    auto xc = [&](int a, int b)
+    { return p->XC2D[lij(a, b)]; };
+    auto yc = [&](int a, int b)
+    { return p->YC2D[lij(a, b)]; };
 
     // values: the wet neighbours; geometry of a direction without them: the fluid neighbours
-    const int iE = wt(ii+1,jj) ? ii+1 : ii, iW = wt(ii-1,jj) ? ii-1 : ii;
-    const int jN = wt(ii,jj+1) ? jj+1 : jj, jS = wt(ii,jj-1) ? jj-1 : jj;
-    const int gE = in(ii+1,jj) ? ii+1 : ii, gW = in(ii-1,jj) ? ii-1 : ii;
-    const int gN = in(ii,jj+1) ? jj+1 : jj, gS = in(ii,jj-1) ? jj-1 : jj;
+    const int iE = wt(ii + 1, jj) ? ii + 1 : ii, iW = wt(ii - 1, jj) ? ii - 1 : ii;
+    const int jN = wt(ii, jj + 1) ? jj + 1 : jj, jS = wt(ii, jj - 1) ? jj - 1 : jj;
+    const int gE = in(ii + 1, jj) ? ii + 1 : ii, gW = in(ii - 1, jj) ? ii - 1 : ii;
+    const int gN = in(ii, jj + 1) ? jj + 1 : jj, gS = in(ii, jj - 1) ? jj - 1 : jj;
 
-    if(gE==gW || gN==gS)
+    if(gE == gW || gN == gS)
     {
-    sflow_curv::grad(p,f,ii,jj,fx,fy);
-    return;
+        sflow_curv::grad(p, f, ii, jj, fx, fy);
+        return;
     }
 
-    double xe,ye,fe,xn,yn,fn;
+    double xe, ye, fe, xn, yn, fn;
 
-    if(iE!=iW)
+    if(iE != iW)
     {
-    xe = xc(iE,jj) - xc(iW,jj);
-    ye = yc(iE,jj) - yc(iW,jj);
-    fe = f(iE,jj) - f(iW,jj);
-    }
-
-    else
-    {
-    xe = xc(gE,jj) - xc(gW,jj);
-    ye = yc(gE,jj) - yc(gW,jj);
-    fe = 0.0;
-    }
-
-    if(jN!=jS)
-    {
-    xn = xc(ii,jN) - xc(ii,jS);
-    yn = yc(ii,jN) - yc(ii,jS);
-    fn = f(ii,jN) - f(ii,jS);
+        xe = xc(iE, jj) - xc(iW, jj);
+        ye = yc(iE, jj) - yc(iW, jj);
+        fe = f(iE, jj) - f(iW, jj);
     }
 
     else
     {
-    xn = xc(ii,gN) - xc(ii,gS);
-    yn = yc(ii,gN) - yc(ii,gS);
-    fn = 0.0;
+        xe = xc(gE, jj) - xc(gW, jj);
+        ye = yc(gE, jj) - yc(gW, jj);
+        fe = 0.0;
     }
 
-    const double det = xe*yn - ye*xn;
-
-    if(fabs(det)>0.0)
+    if(jN != jS)
     {
-    fx = (fe*yn - ye*fn)/det;
-    fy = (xe*fn - fe*xn)/det;
+        xn = xc(ii, jN) - xc(ii, jS);
+        yn = yc(ii, jN) - yc(ii, jS);
+        fn = f(ii, jN) - f(ii, jS);
     }
 
     else
-    fx = fy = 0.0;
+    {
+        xn = xc(ii, gN) - xc(ii, gS);
+        yn = yc(ii, gN) - yc(ii, gS);
+        fn = 0.0;
+    }
+
+    const double det = xe * yn - ye * xn;
+
+    if(fabs(det) > 0.0)
+    {
+        fx = (fe * yn - ye * fn) / det;
+        fy = (xe * fn - fe * xn) / det;
+    }
+
+    else
+        fx = fy = 0.0;
+}
+
+// non-orthogonal curvilinear grid: the non-orthogonal part of the face gradient of eta^{n+1} (cx0, cy0) from eta of the
+// solve just done instead of eta of the estimate pass, the explicit column discharge and (rhs) the right-hand side of
+// the eta system with it. One further solve with it (cvE_n) takes the first-order lag out of this part; a second one
+// changes nothing (the constructor)
+void nhflow_momentum_SI::curv_corr_update(lexer *p, fdm_nhf *d, ghostcell *pgc, bool rhs)
+{
+    const double dt = p->dt;
+
+    exchange4(p, pgc, etaI);
+
+    for(int ii = p->imin; ii < p->imin + p->imax; ++ii)
+        for(int jj = p->jmin; jj < p->jmin + p->jmax; ++jj)
+            hoE(ii, jj) = etaI(ii, jj);
+
+    if(rhs)
+        SLICELOOP4
+    tS(i, j) = div(p, qxE, qyE);
+
+    SLICELOOP1
+    if(Hx(i, j) > 0.0)
+    {
+        const double c = fcorr(p, hoE, 1, i, j);
+        qxE(i, j) -= dt * g * Hx(i, j) * alx(i, j) * theta * (c - cx0(i, j));
+        cx0(i, j) = c;
+    }
+
+    SLICELOOP2
+    if(Hy(i, j) > 0.0)
+    {
+        const double c = fcorr(p, hoE, 2, i, j);
+        qyE(i, j) -= dt * g * Hy(i, j) * aly(i, j) * theta * (c - cy0(i, j));
+        cy0(i, j) = c;
+    }
+
+    exchange1(p, pgc, cx0);
+    exchange2(p, pgc, cy0);
+    exchange1(p, pgc, qxE);
+    exchange2(p, pgc, qyE);
+
+    if(rhs)
+        SLICELOOP4
+    rhsW(i, j) -= dt * theta * (div(p, qxE, qyE) - tS(i, j));
+}
+
+// one curvilinear grid: true if it is not orthogonal, on all ranks the same. The non-orthogonal vector of a face,
+// k = S - d |S|^2/(S.d) (sflow_curv::kvec), against the face length; an orthogonal grid (also a turned or a stretched
+// one) has k = 0 up to the rounding of its node coordinates (1e-6 as ho_turned: nodes at 1e6 m, cells of 0.1 m)
+bool nhflow_momentum_SI::curv_nonorth(lexer *p, ghostcell *pgc)
+{
+    double m = 0.0, kx, ky;
+    auto in = [&](int a, int b)
+    { return p->flagslice4[(a - p->imin) * p->jmax + (b - p->jmin)] > 0; };
+
+    SLICELOOP4
+    {
+        if(in(i + 1, j))
+        {
+            sflow_curv::kvec(p, 1, i, j, kx, ky);
+            m = MAX(m, sqrt(kx * kx + ky * ky) / MAX(flen(p, 1, i, j), 1.0e-20));
+        }
+
+        if(p->j_dir == 1 && in(i, j + 1))
+        {
+            sflow_curv::kvec(p, 2, i, j, kx, ky);
+            m = MAX(m, sqrt(kx * kx + ky * ky) / MAX(flen(p, 2, i, j), 1.0e-20));
+        }
+    }
+
+    return pgc->globalmax(m) > 1.0e-6;
 }
 
 double nhflow_momentum_SI::fcorr(lexer *p, slice &f, int dir, int ii, int jj)
@@ -3787,88 +5357,191 @@ double nhflow_momentum_SI::fcorr(lexer *p, slice &f, int dir, int ii, int jj)
     // curvilinear grid: the non-orthogonal part of the normal gradient of the face, k.grad(f)/L with
     // k = S - d |S|^2/(S.d) (sflow_curv::kvec) and the mean of the cell gradients; the orthogonal part
     // (f_R - f_L)/dn is implicit in the eta system, this part explicit (deferred correction)
-    if(p->geo_curv!=1)
-    return 0.0;
+    if(p->geo_curv != 1)
+        return 0.0;
 
-    if(p->A539!=1)
-    return 0.0;
+    if(!cvN)
+        return 0.0;
 
-    double kx,ky,fx1,fy1,fx2,fy2;
-    sflow_curv::kvec(p,dir,ii,jj,kx,ky);
-    cgrad(p,f,ii,jj,fx1,fy1);
+    double kx, ky, fx1, fy1, fx2, fy2;
+    sflow_curv::kvec(p, dir, ii, jj, kx, ky);
+    cgrad(p, f, ii, jj, fx1, fy1);
 
-    if(dir==1)
-    cgrad(p,f,ii+1,jj,fx2,fy2);
+    if(dir == 1)
+        cgrad(p, f, ii + 1, jj, fx2, fy2);
 
     else
-    cgrad(p,f,ii,jj+1,fx2,fy2);
+        cgrad(p, f, ii, jj + 1, fx2, fy2);
 
-    const double l = flen(p,dir,ii,jj);
+    const double l = flen(p, dir, ii, jj);
 
-    return l>0.0 ? 0.5*(kx*(fx1+fx2) + ky*(fy1+fy2))/l : 0.0;
+    return l > 0.0 ? 0.5 * (kx * (fx1 + fx2) + ky * (fy1 + fy2)) / l : 0.0;
 }
 
 void nhflow_momentum_SI::exchange1(lexer *p, ghostcell *pgc, slice &f)
 {
     // MPI only: the first face of a partition belongs to the neighbour, physical
     // boundary faces are set by bc_setup
-    if(p->mpi_size>1)
+    if(p->mpi_size > 1)
     {
-    pgc->gcslparax(p,f,1);
-    pgc->gcslparacox(p,f,14);
+        pgc->gcslparax(p, f, 1);
+        pgc->gcslparacox(p, f, 14);
     }
 }
 
 void nhflow_momentum_SI::exchange2(lexer *p, ghostcell *pgc, slice &f)
 {
-    if(p->mpi_size>1 && p->j_dir==1)
+    if(p->mpi_size > 1 && p->j_dir == 1)
     {
-    pgc->gcslparax(p,f,2);
-    pgc->gcslparacox(p,f,14);
+        pgc->gcslparax(p, f, 2);
+        pgc->gcslparacox(p, f, 14);
     }
 }
 
 void nhflow_momentum_SI::exchange4(lexer *p, ghostcell *pgc, slice &f)
 {
-    if(p->mpi_size>1)
+    if(p->mpi_size > 1)
     {
-    pgc->gcslparax(p,f,4);
-    pgc->gcslparacox(p,f,14);
+        pgc->gcslparax(p, f, 4);
+        pgc->gcslparacox(p, f, 14);
     }
 }
 
 void nhflow_momentum_SI::exchangeF(lexer *p, ghostcell *pgc, double *f)
 {
     // layer face arrays (x- and y-faces), MPI only
-    if(p->mpi_size>1)
+    if(p->mpi_size > 1)
     {
-    pgc->gcparaxV1(p,f,14);
-    pgc->gcparacoxV1(p,f,14);
+        pgc->gcparaxV1(p, f, 14);
+        pgc->gcparacoxV1(p, f, 14);
     }
 }
 
 void nhflow_momentum_SI::pexchF(lexer *p, ghostcell *pgc, double *P)
 {
     // a private array (nhflow_momentum_SI.h), MPI only
-    if(p->mpi_size>1)
+    if(p->mpi_size > 1)
     {
-    exchangeF(p,pgc,lfull(p,P,0));
-    lback(p,P,0);
+        exchangeF(p, pgc, lfull(p, P, 0));
+        lback(p, P, 0);
     }
 }
 
 void nhflow_momentum_SI::pexchC(lexer *p, ghostcell *pgc, double *P)
 {
-    if(p->mpi_size>1)
+    if(p->mpi_size > 1)
     {
-    exchangeC(p,pgc,lfull(p,P,0));
-    lback(p,P,0);
+        exchangeC(p, pgc, lfull(p, P, 0));
+        lback(p, P, 0);
     }
 }
 
 void nhflow_momentum_SI::exchangeC(lexer *p, ghostcell *pgc, double *f)
 {
     // layer cell arrays, MPI only
-    if(p->mpi_size>1)
-    pgc->start4V_par(p,f,14);
+    if(p->mpi_size > 1)
+        pgc->start4V_par(p, f, 14);
+}
+
+const patch_obj *nhflow_momentum_SI::patch_of(int ii, int jj, int cs) const
+{
+    // the patch of the face (ii,jj,cs), nullptr if none
+    if(pBC == nullptr)
+        return nullptr;
+
+    for(int qq = 0; qq < pBC->obj_count; ++qq)
+        for(int m = 0; m < pBC->patch[qq]->gcb_count; ++m)
+        {
+            const int *g = pBC->patch[qq]->gcb[m];
+
+            if(g[0] == ii && g[1] == jj && g[3] == cs)
+                return pBC->patch[qq];
+        }
+
+    return nullptr;
+}
+
+void nhflow_momentum_SI::patch_ghosts(lexer *p, fdm_nhf *d, double *U, double *V, double *W, double *UH, double *VH, double *WH)
+{
+    // the ghost cells (3 per face, all layers) of the patch faces, after the ghost cell routines (which take them for
+    // walls): inlets the velocity of the patch (B 411/421 from the discharge over the wetted area, B 414 normal, B 415
+    // components, B 416/417 direction; patch_obj::velocity), W 0, the momenta with the water depth of the cell; outlets
+    // zero gradient. The arrays in the layout of IJK (nullptr: not set)
+    if(pBC == nullptr || pBC->obj_count == 0)
+        return;
+
+    const int K = p->knoz;
+    auto cidx = [&](int ii, int jj, int kk)
+    { return (ii - p->imin) * p->jmax * p->kmax + (jj - p->jmin) * p->kmax + kk - p->kmin; };
+
+    for(int qq = 0; qq < pBC->obj_count; ++qq)
+    {
+        const patch_obj *pt = pBC->patch[qq];
+        const bool inlet = (pt->kind == PATCH_INLET);
+        const double Un = (pt->Q_flag == 1) ? pt->Uq : ((pt->Uio_flag == 1) ? pt->Uio : 0.0);
+
+        for(int m = 0; m < pt->gcb_count; ++m)
+        {
+            const int ii = pt->gcb[m][0], jj = pt->gcb[m][1], cs = pt->gcb[m][3];
+            const int di = (cs == 1) ? -1 : ((cs == 4) ? 1 : 0);
+            const int dj = (cs == 3) ? -1 : ((cs == 2) ? 1 : 0);
+
+            if(p->j_dir == 0 && dj != 0)
+                continue;
+
+            double u = 0.0, v = 0.0, w = 0.0;
+
+            if(inlet)
+            {
+                pt->velocity(cs, Un, u, v, w);
+
+                if(pt->Q_flag == 1 && p->wet[(ii - p->imin) * p->jmax + (jj - p->jmin)] == 0)
+                    u = v = w = 0.0;
+
+                v *= p->y_dir;
+                w = 0.0;
+            }
+
+            const double H = d->WL(ii, jj);
+
+            for(int q = 1; q <= 3; ++q)
+                for(int kk = 0; kk < K; ++kk)
+                {
+                    const int g = cidx(ii + q * di, jj + q * dj, kk);
+                    const int c = cidx(ii, jj, kk);
+
+                    if(inlet)
+                    {
+                        if(U != nullptr)
+                            U[g] = u;
+                        if(V != nullptr)
+                            V[g] = v;
+                        if(W != nullptr)
+                            W[g] = w;
+                        if(UH != nullptr)
+                            UH[g] = u * H;
+                        if(VH != nullptr)
+                            VH[g] = v * H;
+                        if(WH != nullptr)
+                            WH[g] = w * H;
+                    }
+
+                    else
+                    {
+                        if(U != nullptr)
+                            U[g] = U[c];
+                        if(V != nullptr)
+                            V[g] = V[c];
+                        if(W != nullptr)
+                            W[g] = W[c];
+                        if(UH != nullptr)
+                            UH[g] = UH[c];
+                        if(VH != nullptr)
+                            VH[g] = VH[c];
+                        if(WH != nullptr)
+                            WH[g] = WH[c];
+                    }
+                }
+        }
+    }
 }

@@ -1,0 +1,19 @@
+{
+ "description": "Solids inside the grid with the semi-implicit step: 20 m x 10 m, dx 0.1 m, 1 m of water, a solid block (2 m x 1 m), a thin solid wall (2 cells x 60), a bank up to dry land (S 62), a hump of 0.1 m; A 210 12, A 220 0, A 221 2, N 44 1e-13, 40 steps. The CPU run of the device case sflow_2d_si12_solids_hs_a270_3.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 40,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "solids",
+  "wetdry",
+  "a221"
+ ],
+ "covers": [
+  "sflow_momentum_SI with solid cells inside the grid (closed faces, wall sides, the ghost cells of vel_bc)"
+ ],
+ "architect": "Hans Bihs"
+}

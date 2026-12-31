@@ -20,38 +20,37 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include<sys/stat.h>
-#include<iostream>
-#include<fstream>
-#include"6DOF_obj.h"
-#include"lexer.h"
-#include"fdm.h"
-#include"ghostcell.h"
+#include "6DOF_obj.h"
+#include "fdm.h"
+#include "ghostcell.h"
+#include "lexer.h"
+#include <fstream>
+#include <iostream>
+#include <sys/stat.h>
 
 void sixdof_obj::print_parameter(lexer *p, ghostcell *pgc)
 {
-    print_parameter(p,pgc,p->simtime);
+    print_parameter(p, pgc, p->simtime);
 }
 
 void sixdof_obj::print_parameter(lexer *p, ghostcell *pgc, double t)
 {
     // t: time of the printed state. NHFLOW prints the body at the end of the step, before the
     // driver advances simtime, so it passes simtime + dt (the label of the fluid output)
-	if(p->mpirank==0 && p->count%p->X19==0)
+    if(p->mpirank == 0 && p->count % p->X19 == 0)
     {
         ofstream print;
 
-        printpos<<t<<" \t "<<p->xg<<" \t "<<p->yg<<" \t "<<p->zg<<" \t "<<phi*(180/PI)<<" \t "<<theta*(180/PI)<<" \t "<<psi*(180/PI)<<endl;
+        printpos << t << " \t " << p->xg << " \t " << p->yg << " \t " << p->zg << " \t " << phi * (180 / PI) << " \t " << theta * (180 / PI) << " \t " << psi * (180 / PI) << endl;
 
-
-        printvel<<t<<" \t "<<p->ufbi<<" \t "<<p->vfbi<<" \t "<<p->wfbi<<" \t "<<p->pfbi<<" \t "<<p->qfbi<<" \t "<<p->rfbi<<endl;
-
+        printvel << t << " \t " << p->ufbi << " \t " << p->vfbi << " \t " << p->wfbi << " \t " << p->pfbi << " \t " << p->qfbi << " \t " << p->rfbi << endl;
     }
-    
-    // deforming body (X 195)
-    print_fish(p,t);
-    
+
+    // deforming body (X 195): its log, its tail beats
+    print_fish(p, t);
+    fish_beats(p, t);
+
     // load models (ship module)
-    for(size_t ql=0; ql<pload.size(); ++ql)
-    pload[ql]->print(p);
+    for(size_t ql = 0; ql < pload.size(); ++ql)
+        pload[ql]->print(p);
 }

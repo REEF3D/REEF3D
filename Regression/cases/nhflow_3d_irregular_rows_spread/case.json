@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_irregular_rows",
+ "ctrl_add": [
+  "B 130 2",
+  "B 131 10.0",
+  "B 132 -40.0 40.0",
+  "B 133 8"
+ ],
+ "description": "nhflow_3d_irregular_rows with directional spreading (B 130 2, main direction 10 deg, -40 .. 40 deg in 8 intervals): every component with its own direction, u and v without the factors of B 105; the CPU run of the device cases `_a500_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "iowave",
+  "irregular",
+  "mpi"
+ ],
+ "covers": [
+  "NHFLOW first-order irregular waves with directional spreading in the generation zone"
+ ],
+ "architect": "Hans Bihs"
+}

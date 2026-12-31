@@ -43,28 +43,30 @@ class sixdof;
 class nhflow_forcing;
 class nhflow_stage_runner;
 
-#include<functional>
+#include <functional>
 
 using namespace std;
 
 class nhflow_momentum
 {
 public:
+    virtual void start(lexer *, fdm_nhf *, ghostcell *, ioflow *, nhflow_signal_speed *, nhflow_reconstruct *, nhflow_convection *,
+                       nhflow_diffusion *, nhflow_pressure *, solver *, solver *, nhflow *, nhflow_fsf *, nhflow_turbulence *, vrans_nhflow *) = 0;
+    virtual void inidisc(lexer *, fdm_nhf *, ghostcell *, nhflow_fsf *) = 0;
 
-	virtual void start(lexer*, fdm_nhf*, ghostcell*, ioflow*, nhflow_signal_speed*, nhflow_reconstruct*, nhflow_convection*, 
-                        nhflow_diffusion*, nhflow_pressure*, solver*, solver*, nhflow*, nhflow_fsf*, nhflow_turbulence*, vrans_nhflow*)=0;
-    virtual void inidisc(lexer*, fdm_nhf*, ghostcell*, nhflow_fsf*)=0;
-    
     // mesh refinement (nhflow_amr): the stages of all grids are run by the AMR module
-    virtual void attach_runner(nhflow_stage_runner*) {}
+    virtual void attach_runner(nhflow_stage_runner *) {}
+
+    // NHFLOW on a device (A 500): true if the device takes the step of the turbulence model (the time loop does not
+    // run nhflow_turbulence::start); the check mode starts the device step here, before the CPU's turbulence step
+    virtual bool device_turb(lexer *, fdm_nhf *, ghostcell *, solver *, solver *) { return false; }
 
     // checkpoints (P 48, I 45): the arrays of the object that carry over to the next step (the
     // initial guesses of the implicit diffusion, the stage arrays with their ghost cells)
-    virtual void ckpt_fields(const std::function<void(const char*, char, double*)>&,
-                             const std::function<void(const char*, char, int*)>&) {}
+    virtual void ckpt_fields(const std::function<void(const char *, char, double *)> &,
+                             const std::function<void(const char *, char, int *)> &) {}
     // after a restart from a checkpoint (the state of a step: the start-up of the first step is done)
     virtual void ckpt_restored() {}
-
 };
 
 #endif

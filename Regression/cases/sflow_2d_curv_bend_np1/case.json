@@ -1,0 +1,15 @@
+{
+ "base": "sflow_2d_curv_bend_mpi2",
+ "np": 1,
+ "description": "sflow_2d_curv_bend_mpi2 on one rank: the CPU run of the device cases sflow_2d_curv_bend_np1_a270_*",
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "river"
+ ],
+ "covers": [
+  "sflow_curv: river bend on one rank"
+ ],
+ "architect": "Hans Bihs"
+}

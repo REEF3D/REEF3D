@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si12_ship_box_nh",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_si12_ship_box_nh",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_si12_ship_box_nh on the reference device in single precision (A 270 2): the ship pressure on the device (the host moves the body and computes its pressure in a window of cells around it, sixdof_obj_2D::ship_window; the device takes the level of the pressure of the step in the gravity term), within 0.001 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "ship",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): the ship pressure (X 10 3)"
+ ],
+ "architect": "Hans Bihs"
+}

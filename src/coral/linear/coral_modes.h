@@ -31,31 +31,31 @@ Architect: Hans Bihs
 #ifndef CORAL_MODES_H_
 #define CORAL_MODES_H_
 
-#include"coral/core/coral_types.h"
+#include "coral/core/coral_types.h"
 
-namespace coral
+namespace coral {
+class model;
+
+struct linear_model
 {
-    class model;
+    MatX M, C, K;     // full, 6 per body
+    MatX N;           // basis of the constraint null space (columns)
+    MatX Mr, Cr, Kr;  // reduced: N^T X N
+};
 
-    struct linear_model
-    {
-        MatX M, C, K;      // full, 6 per body
-        MatX N;            // basis of the constraint null space (columns)
-        MatX Mr, Cr, Kr;   // reduced: N^T X N
-    };
+struct mode_result
+{
+    VecX frequency;  // [Hz], ascending
+    VecX damping;    // damping ratio (damped modes), 0 for undamped
+    MatX shape;      // columns: modes in the full coordinates (6 per body), largest entry 1
+    VecX mass;       // modal mass shape^T M shape of each mode (for the shape as normalised here)
+    bool ok = false;
+};
 
-    struct mode_result
-    {
-        VecX frequency;    // [Hz], ascending
-        VecX damping;      // damping ratio (damped modes), 0 for undamped
-        MatX shape;        // columns: modes in the full coordinates (6 per body), largest entry 1
-        bool ok = false;
-    };
+linear_model linearize(model &, double t);
 
-    linear_model linearize(model&, double t);
-
-    // the first n modes (n <= number of free coordinates); damped: eigenvalues of the first-order form
-    mode_result modes(model&, double t, int n, bool damped=false);
-}
+// the first n modes (n <= number of free coordinates); damped: eigenvalues of the first-order form
+mode_result modes(model &, double t, int n, bool damped = false);
+}  // namespace coral
 
 #endif

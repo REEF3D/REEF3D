@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_lake_creek_weno",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_3d_lake_creek_weno",
+ "same_as_rtol": 1e-10,
+ "description": "nhflow_3d_lake_creek_weno on the reference device in double precision (A 500 3): the lake at rest with the creek between dry banks, bed friction A 519 1 and wetting and drying; the velocities stay zero, within 1e-10 of the CPU run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): bed friction A 519 1, a lake at rest with wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}

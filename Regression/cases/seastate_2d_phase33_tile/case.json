@@ -1,0 +1,8 @@
+{
+ "base": "seastate_2d_phase13_tiles",
+ "ctrl_add": ["A 784 4"],
+ "same_as": "seastate_2d_phase13_tiles",
+ "description": "seastate_2d_phase13_tiles (3 threads) with the tiles of the threaded sweeps set to 4 x 4 cells (A 784 4, patch 0074): bitwise the automatic tiles; the thread report (REEF3D_SEASTATE_Log/REEF3D_SEASTATE_threads.dat) written. Validation in Dropbox SEASTATE/validation/88_threads_mac.",
+ "tags": ["quick", "2d", "seastate"],
+ "covers": ["seastate_implicit sweep_threads with A 784", "seastate_f thread_report"]
+}

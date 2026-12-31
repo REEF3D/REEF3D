@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_2d_wall_dryland_a541",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_2d_wall_dryland_a541",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_2d_wall_dryland_a541 on the reference device in single precision (A 500 2), the wall of dry land in front of deep water in 2D (regular waves normal to it): the dry walls of A 541 on the device (the cliff columns in nhk_wd6, dp/dn = 0 in nhk_pmat and in the pressure gradients of nhk_mom and nhk_pvel, the normal velocity mirrored in nhk_prhs; nhflow_drywall.h), within 0.0001 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "waves",
+  "wetdry",
+  "nonhydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): dry walls of the projection A 541"
+ ],
+ "architect": "Hans Bihs"
+}

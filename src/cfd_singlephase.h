@@ -23,10 +23,10 @@ Architect: Hans Bihs
 #ifndef CFD_SINGLEPHASE_H_
 #define CFD_SINGLEPHASE_H_
 
-#include"field1.h"
-#include"field2.h"
-#include"field3.h"
-#include"field4.h"
+#include "field1.h"
+#include "field2.h"
+#include "field3.h"
+#include "field4.h"
 
 class lexer;
 class fdm;
@@ -43,20 +43,26 @@ class field;
 class cfd_singlephase
 {
 public:
-    cfd_singlephase(lexer*);
+    cfd_singlephase(lexer *);
     ~cfd_singlephase();
 
-    void air_velocity(lexer*, fdm*, ghostcell*, field&, field&, field&);
+    void air_velocity(lexer *, fdm *, ghostcell *, field &, field &, field &);
 
     // the patches of the mesh refinement (cfd_amr::single_extend): the same extension component by
     // component, layer by layer over all patches of a level, the faces and the marks of the cells
     // around a patch from its siblings between the layers (the fills). ext_begin: the known faces
     // (the marks km), those around the patch known (the faces of the coarser grid there, extended
     // on it; the fill of the siblings sets their own marks); ext_layer: one layer; ext_end: 0 beyond
-    void ext_begin(lexer*, fdm*, int);
-    void ext_layer(lexer*, field&, int);
-    void ext_end(lexer*, field&, int);
-    field& marks(int c) { return c==0 ? static_cast<field&>(km1) : (c==1 ? static_cast<field&>(km2) : static_cast<field&>(km3)); }
+    void ext_begin(lexer *, fdm *, int);
+    void ext_margin(lexer *, fdm *, field &, int);  // G 19: the faces around the patch in the air from the coarser level, extended
+    void ext_layer(lexer *, field &, int);
+    void ext_end(lexer *, field &, int);
+    field &marks(int c) { return c == 0 ? static_cast<field &>(km1) : (c == 1 ? static_cast<field &>(km2) : static_cast<field &>(km3)); }
+
+    // F 67: the extended velocities of the first F 67 layers of cells in the air next to the water made
+    // free of divergence (level 0 from air_velocity, the patches from cfd_amr::single_extend after the
+    // extension of their level)
+    void band(lexer *, fdm *, ghostcell *, field &, field &, field &);
 
     // F 41 2: the closed air pockets (cfd_pocket.h). pid: the pocket of a cell in the air at the last
     // labelling (>= 0), -1 a cell of the atmosphere, -2 none (water, a covered or a solid cell); pa: the
@@ -65,11 +71,12 @@ public:
     field4 pid, pa, lab;
 
 private:
-    void extend(lexer*, fdm*, ghostcell*, field&, int, int);
+    void extend(lexer *, fdm *, ghostcell *, field &, int, int);
 
     field1 km1;
     field2 km2;
     field3 km3;
+    field4 bq;  // F 67: the potential of the band
     int fmarg;
 };
 

@@ -22,32 +22,32 @@ Architect: Hans Bihs
 // REEF3D::CORAL: output of the linear analysis. modes.dat: one line per mode with the frequency, the
 // period, the damping ratio and the split of the modal kinetic energy over the six global directions
 // (translation x y z, rotation about x y z), so that fore-aft, side-side, torsion and heave modes can
-// be told apart. mode_shapes.dat: per mode one line per body with its name, its position and the six
-// components of the shape (translation global, rotation global).
+// be told apart. mode_shapes.dat: per mode a comment line with its number, frequency and modal mass (shape^T M shape),
+// then one line per body with its name, its position and the six components of the shape (translation global,
+// rotation global).
 
 #ifndef CORAL_MODES_OUT_H_
 #define CORAL_MODES_OUT_H_
 
-#include"coral/core/coral_types.h"
-#include<array>
-#include<string>
+#include "coral/core/coral_types.h"
+#include <array>
+#include <string>
 
-namespace coral
-{
-    class model;
-    struct mode_result;
+namespace coral {
+class model;
+struct mode_result;
 
-    // fractions of the modal kinetic energy of mode q: x y z rx ry rz (sum 1)
-    std::array<double,6> energy_split(const model&, const mode_result&, int q);
+// fractions of the modal kinetic energy of mode q: x y z rx ry rz (sum 1)
+std::array<double, 6> energy_split(const model &, const mode_result &, int q);
 
-    // short name of the dominant direction ("x", "y", "z", "rx", "ry", "rz")
-    std::string dominant(const std::array<double,6>&);
+// short name of the dominant direction ("x", "y", "z", "rx", "ry", "rz")
+std::string dominant(const std::array<double, 6> &);
 
-    // modes.dat and mode_shapes.dat in the folder dir (with the trailing '/' or empty)
-    void write_modes(const std::string &dir, const model&, const mode_result&);
+// modes.dat and mode_shapes.dat in the folder dir (with the trailing '/' or empty)
+void write_modes(const std::string &dir, const model &, const mode_result &);
 
-    // the table on stdout
-    void print_modes(const model&, const mode_result&, bool damped);
-}
+// the table on stdout
+void print_modes(const model &, const mode_result &, bool damped);
+}  // namespace coral
 
 #endif

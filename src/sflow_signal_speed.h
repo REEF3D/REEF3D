@@ -23,10 +23,10 @@ Author: Hans Bihs
 #ifndef SFLOW_SIGNAL_SPEED_H_
 #define SFLOW_SIGNAL_SPEED_H_
 
-#include"increment.h"
-#include"slice1.h"
-#include"slice2.h"
-#include"slice4.h"
+#include "increment.h"
+#include "slice1.h"
+#include "slice2.h"
+#include "slice4.h"
 
 class lexer;
 class ghostcell;
@@ -39,13 +39,12 @@ using namespace std;
 class sflow_signal_speed : public increment
 {
 public:
-	sflow_signal_speed(lexer*);
-	virtual ~sflow_signal_speed();
+    sflow_signal_speed(lexer *);
+    virtual ~sflow_signal_speed();
 
-    void signal_speed_update(lexer*,ghostcell*,fdm2D*,slice&, slice&, slice&, slice&,slice&, slice&, slice&, slice&);
+    void signal_speed_update(lexer *, ghostcell *, fdm2D *, slice &, slice &, slice &, slice &, slice &, slice &, slice &, slice &);
 
 private:
-    double USx,DSx,USy,DSy;
 };
 
 #endif

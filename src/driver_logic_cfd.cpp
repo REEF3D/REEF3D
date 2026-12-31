@@ -20,723 +20,744 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"driver.h"
-#include"cfd_amr.h"
-#include"lexer.h"
-#include"ghostcell.h"
-#include"freesurface_header.h"
-#include"turbulence_header.h"
-#include"momentum_header.h"
-#include"pressure_header.h"
-#include"fdm_header.h"
-#include"sediment_header.h"
-#include"convection_header.h"
-#include"solver_header.h"
-#include"field_header.h"
-#include"heat_header.h"
-#include"concentration_header.h"
-#include"benchmark_header.h"
-#include"6DOF_header.h"
-#include"dem_header.h"
-#include"FSI_header.h"
-#include"vrans_header.h"
-#include"waves_header.h"
-#include"pic_f.h"
-#include"pic_void.h"
+#include "6DOF_header.h"
+#include "FSI_header.h"
+#include "benchmark_header.h"
+#include "cfd_amr.h"
+#include "concentration_header.h"
+#include "convection_header.h"
+#include "dem_header.h"
+#include "driver.h"
+#include "fdm_header.h"
+#include "field_header.h"
+#include "freesurface_header.h"
+#include "ghostcell.h"
+#include "heat_header.h"
+#include "lexer.h"
+#include "momentum_header.h"
+#include "pic_f.h"
+#include "pic_gfm.h"
+#include "pic_void.h"
+#include "pressure_header.h"
+#include "sediment_header.h"
+#include "solver_header.h"
+#include "turbulence_header.h"
+#include "vrans_header.h"
+#include "waves_header.h"
 
 // stop for input options whose code was removed
 static void removed_option(lexer *p, ghostcell *pgc, bool used, const char *msg)
 {
     if(!used)
-    return;
+        return;
 
-    if(p->mpirank==0)
-    cout<<endl<<msg<<endl<<endl;
+    if(p->mpirank == 0)
+        cout << endl
+             << msg << endl
+             << endl;
 
     pgc->final(true);
 }
 
 void driver::logic_cfd()
 {
-	makegrid_cds();
-	pini = new initialize(p);
+    makegrid_cds();
+    pini = new initialize(p);
 
-    if(p->mpirank==0)
-	cout<<"starting ini"<<endl;
-	pini->start(a,p,pgc);
+    if(p->mpirank == 0)
+        cout << "starting ini" << endl;
+    pini->start(a, p, pgc);
 
-	if(p->mpirank==0)
-    cout<<"creating objects"<<endl;
+    if(p->mpirank == 0)
+        cout << "creating objects" << endl;
 
     // removed options
-    removed_option(p,pgc,p->N40==1,"N 40 1: the one-step scheme is N 40 5 now (N 40 6: with two projections).");
-    removed_option(p,pgc,p->T10==12,"T 10 12: EARSM has been removed, use T 10 2 (k-omega; the EARSM stresses were not coupled to the momentum equations).");
-    removed_option(p,pgc,p->F80==1 || p->F80==3,"F 80 1/3: VOF_AB and VOF_RK3 have been removed, use F 80 4 (PLIC) or the level set (F 30).");
-    removed_option(p,pgc,p->F85>=51 && p->F85<=53,"F 85 51/52/53: HRIC, HRIC_mod and CICSAM have been removed.");
+    removed_option(p, pgc, p->N40 == 1, "N 40 1: the one-step scheme is N 40 5 now (N 40 6: with two projections).");
+    removed_option(p, pgc, p->T10 == 12, "T 10 12: EARSM has been removed, use T 10 2 (k-omega; the EARSM stresses were not coupled to the momentum equations).");
+    removed_option(p, pgc, p->F80 == 1 || p->F80 == 3, "F 80 1/3: VOF_AB and VOF_RK3 have been removed, use F 80 4 (PLIC) or the level set (F 30).");
+    removed_option(p, pgc, p->F85 >= 51 && p->F85 <= 53, "F 85 51/52/53: HRIC, HRIC_mod and CICSAM have been removed.");
 
     // VOF PLIC (F 80 4): momentum schemes that transport the volume fraction, and the interface normal
-    removed_option(p,pgc,p->F80==4 && !(p->N40==3 || p->N40==23 || p->N40==33 || p->N40==12 || p->N40==13),"F 80 4: VOF PLIC needs N 40 3, 23 (VOF in the Runge-Kutta stages), 33 (conservative momentum), 12 or 13 (VOF once per time step).");
-    removed_option(p,pgc,p->F80==4 && (p->F88<4 || p->F88>14),"F 88: unknown interface normal for VOF PLIC; use 4 (Youngs), 5 (least squares), 6 (WENO), 8 (mass centre), 9-12 (2D: ELVIRA, centred columns, mixed Youngs-centred) or 13, 14 (3D centred columns).");
+    removed_option(p, pgc, p->F80 == 4 && !(p->N40 == 3 || p->N40 == 23 || p->N40 == 33 || p->N40 == 12 || p->N40 == 13), "F 80 4: VOF PLIC needs N 40 3, 23 (VOF in the Runge-Kutta stages), 33 (conservative momentum), 12 or 13 (VOF once per time step).");
+    removed_option(p, pgc, p->F80 == 4 && (p->F88 < 4 || p->F88 > 14), "F 88: unknown interface normal for VOF PLIC; use 4 (Youngs), 5 (least squares), 6 (WENO), 8 (mass centre), 9-12 (2D: ELVIRA, centred columns, mixed Youngs-centred) or 13, 14 (3D centred columns).");
 
     // F 88 9-12 give normals in the x-z plane only (ny = 0)
-    if(p->F80==4 && p->j_dir==1 && p->F88>=9 && p->F88<=12)
+    if(p->F80 == 4 && p->j_dir == 1 && p->F88 >= 9 && p->F88 <= 12)
     {
-        if(p->mpirank==0)
-        cout<<"F 88 "<<p->F88<<" is a 2D interface normal (ny = 0): F 88 13 (3D centred columns) used for this 3D run"<<endl;
+        if(p->mpirank == 0)
+            cout << "F 88 " << p->F88 << " is a 2D interface normal (ny = 0): F 88 13 (3D centred columns) used for this 3D run" << endl;
 
-        p->F88=13;
+        p->F88 = 13;
     }
-    
+
     // unknown turbulence options: no model or convection scheme would be created and the run would crash later
-    const bool T10_ok = (p->T10==0 || p->T10==1 || p->T10==21 || p->T10==2 || p->T10==22 || p->T10==31 || p->T10==33 || p->T10==12);
-    removed_option(p,pgc,!T10_ok,"T 10: unknown turbulence model; use 0 (laminar), 1/21 (k-epsilon), 2/22 (k-omega), 31 (LES Smagorinsky) or 33 (LES WALE).");
-    removed_option(p,pgc,p->T10>0 && p->T12!=0 && p->T12!=1 && p->T12!=5 && p->T12!=55,"T 12: unknown convection scheme for k, epsilon/omega; use 0, 1 (first-order upwind), 5 or 55 (WENO).");
-    removed_option(p,pgc,(p->T10==31 || p->T10==33) && p->T21!=0 && p->T21!=1 && p->T21!=2,"T 21: unknown LES filter; use 0, 1 or 2.");
-    removed_option(p,pgc,p->T46_I>0.0 && p->T46_L<=0.0,"T 46 I L: give the turbulence length scale L > 0.");
+    const bool T10_ok = (p->T10 == 0 || p->T10 == 1 || p->T10 == 21 || p->T10 == 2 || p->T10 == 22 || p->T10 == 31 || p->T10 == 33 || p->T10 == 12);
+    removed_option(p, pgc, !T10_ok, "T 10: unknown turbulence model; use 0 (laminar), 1/21 (k-epsilon), 2/22 (k-omega), 31 (LES Smagorinsky) or 33 (LES WALE).");
+    removed_option(p, pgc, p->T10 > 0 && p->T12 != 0 && p->T12 != 1 && p->T12 != 5 && p->T12 != 55, "T 12: unknown convection scheme for k, epsilon/omega; use 0, 1 (first-order upwind), 5 or 55 (WENO).");
+    removed_option(p, pgc, (p->T10 == 31 || p->T10 == 33) && p->T21 != 0 && p->T21 != 1 && p->T21 != 2, "T 21: unknown LES filter; use 0, 1 or 2.");
+    removed_option(p, pgc, p->T46_I > 0.0 && p->T46_L <= 0.0, "T 46 I L: give the turbulence length scale L > 0.");
 
-
-// time stepping
-    if(p->N48==0)
-	ptstep=new fixtimestep(p);
+    // time stepping
+    if(p->N48 == 0)
+        ptstep = new fixtimestep(p);
 
     // N 48 2 (FNPF: stability step of the grid) as N 48 1
-    if((p->N48>=1)  && (p->D20!=0&&p->D20!=2))
-	ptstep=new etimestep(p);
+    if((p->N48 >= 1) && (p->D20 != 0 && p->D20 != 2))
+        ptstep = new etimestep(p);
 
-	if((p->N48>=1) && (p->D20==0||p->D20>=2))
-	ptstep=new ietimestep(p);
+    if((p->N48 >= 1) && (p->D20 == 0 || p->D20 >= 2))
+        ptstep = new ietimestep(p);
 
+    // Multiphase
+    if(p->F300 == 0)
+        pmp = new multiphase_v();
 
-// Multiphase
-	if(p->F300==0)
-	pmp = new multiphase_v();
-	
-	if(p->F300>0)
-	pmp = new multiphase_f(p,a,pgc);
+    if(p->F300 > 0)
+        pmp = new multiphase_f(p, a, pgc);
 
-   
-//discretization scheme
+    // discretization scheme
 
-    //Convection
-	if(p->D10==0)
-	pconvec=new convection_void(p);
+    // Convection
+    if(p->D10 == 0)
+        pconvec = new convection_void(p);
 
-	if(p->D10==1)
-	pconvec=new fou(p);
+    if(p->D10 == 1)
+        pconvec = new fou(p);
 
-	if(p->D10==2)
-	pconvec=new cds2(p);
+    if(p->D10 == 2)
+        pconvec = new cds2(p);
 
-	if(p->D10==60)
-	pconvec=new hcds6(p);
+    if(p->D10 == 60)
+        pconvec = new hcds6(p);
 
-	if(p->D10==3)
-	pconvec=new quick(p);
+    if(p->D10 == 3)
+        pconvec = new quick(p);
 
-	if(p->D10==4)
+    if(p->D10 == 4)
     {
-    weno_flux_nug *pweno = new weno_flux_nug(p);
-    pweno->set_weno_weights(p->D12,p->D13);   // D 12: 0 WENO-JS, 1 WENO-Z, 2 TENO5
-	pconvec=pweno;
+        weno_flux_nug *pweno = new weno_flux_nug(p);
+        pweno->set_weno_weights(p->D12, p->D13);  // D 12: 0 WENO-JS, 1 WENO-Z, 2 TENO5
+        pconvec = pweno;
     }
 
-	if(p->D10==5)
+    if(p->D10 == 5)
     {
-    weno_hj_nug *pweno = new weno_hj_nug(p);
-    pweno->set_weno_weights(p->D12,p->D13);
-	pconvec=pweno;
+        weno_hj_nug *pweno = new weno_hj_nug(p);
+        pweno->set_weno_weights(p->D12, p->D13);
+        pconvec = pweno;
     }
 
-	if(p->D10==6)
-	pconvec=new cds4(p);
+    if(p->D10 == 6)
+        pconvec = new cds4(p);
 
-    if(p->D10==7)
-	pconvec=new weno3_flux(p);
+    if(p->D10 == 7)
+        pconvec = new weno3_flux(p);
 
-    if(p->D10==8)
-	pconvec=new weno3_hj(p);
+    if(p->D10 == 8)
+        pconvec = new weno3_hj(p);
 
-	if(p->D10>=10 && p->D10<30)
-	pconvec=new hires(p,p->D10);
+    if(p->D10 >= 10 && p->D10 < 30)
+        pconvec = new hires(p, p->D10);
 
     // the one-step schemes (N 40 5, 6): the Godunov convection, time-centred, whatever D 10 is
-    if(p->N40==5 || p->N40==6)
+    if(p->N40 == 5 || p->N40 == 6)
     {
-    delete pconvec;
-    pconvec=new godunov(p);
+        delete pconvec;
+        pconvec = new godunov(p);
     }
 
+    // Convection Turbulence
+    if(p->T12 == 0)
+        pturbdisc = new convection_void(p);
 
-	// Convection Turbulence
-	if(p->T12==0)
-	pturbdisc=new convection_void(p);
+    if(p->T12 == 1)
+        pturbdisc = new ifou(p);
 
-	if(p->T12==1)
-	pturbdisc=new ifou(p);
-
-    if(p->T12==5)
-	pturbdisc=new iweno_hj_df_nug(p);
+    if(p->T12 == 5)
+        pturbdisc = new iweno_hj_df_nug(p);
 
     // T 12 55 (implicit WENO for uniform grids) is T 12 5
-    if(p->T12==55)
-	pturbdisc=new iweno_hj_df_nug(p);
+    if(p->T12 == 55)
+        pturbdisc = new iweno_hj_df_nug(p);
 
+    //  Convection FSF
+    if(p->F35 == 0 && p->F85 == 0)
+        pfsfdisc = new convection_void(p);
 
-	//  Convection FSF
-	if(p->F35==0 && p->F85==0)
-	pfsfdisc=new convection_void(p);
+    if(p->F35 == 1)
+        pfsfdisc = new fou(p);
 
-	if(p->F35==1)
-	pfsfdisc=new fou(p);
+    if(p->F35 == 2)
+        pfsfdisc = new cds2_alt(p);
 
-	if(p->F35==2)
-	pfsfdisc=new cds2_alt(p);
+    if(p->F35 == 3)
+        pfsfdisc = new quick(p);
 
-	if(p->F35==3)
-	pfsfdisc=new quick(p);
-
-	if(p->F35==4)
+    if(p->F35 == 4)
     {
-    weno_flux_nug *pweno = new weno_flux_nug(p);
-    pweno->set_weno_weights(p->F37,p->F38);   // F 37: 0 WENO-JS, 1 WENO-Z, 2 TENO5
-	pfsfdisc=pweno;
+        weno_flux_nug *pweno = new weno_flux_nug(p);
+        pweno->set_weno_weights(p->F37, p->F38);  // F 37: 0 WENO-JS, 1 WENO-Z, 2 TENO5
+        pfsfdisc = pweno;
     }
 
-	if(p->F35==5)
+    if(p->F35 == 5)
     {
-    weno_hj_df_nug *pweno = new weno_hj_df_nug(p);
-    pweno->set_weno_weights(p->F37,p->F38);
-	pfsfdisc=pweno;
+        weno_hj_df_nug *pweno = new weno_hj_df_nug(p);
+        pweno->set_weno_weights(p->F37, p->F38);
+        pfsfdisc = pweno;
     }
 
-    if(p->F35==6)
-	pfsfdisc=new cds4(p);
+    if(p->F35 == 6)
+        pfsfdisc = new cds4(p);
 
-    if(p->F35==7)
-	pfsfdisc=new weno3_flux(p);
+    if(p->F35 == 7)
+        pfsfdisc = new weno3_flux(p);
 
-    if(p->F35==8)
-	pfsfdisc=new weno3_hj(p);
+    if(p->F35 == 8)
+        pfsfdisc = new weno3_hj(p);
 
-	if(p->F35>=10 && p->F35<30)
-	pfsfdisc=new hires(p,p->F35);
+    if(p->F35 >= 10 && p->F35 < 30)
+        pfsfdisc = new hires(p, p->F35);
 
-	if(p->F35>=40 && p->F35<50)
-	pfsfdisc=new hires(p,p->F35);
+    if(p->F35 >= 40 && p->F35 < 50)
+        pfsfdisc = new hires(p, p->F35);
 
     // the one-step schemes (N 40 5, 6): the level set with the Godunov convection as well; N 63 1, 2,
     // 3: with the scheme of F 35 in one forward-Euler step, in SSP-RK2 or SSP-RK3 stages (the Godunov
     // reconstruction of the level set gained water in thin fast jets at N 47 0.25 and above,
     // validations 82, 83)
-    if((p->N40==5 || p->N40==6) && p->F30>0 && p->N63==0)
+    if((p->N40 == 5 || p->N40 == 6) && p->F30 > 0 && p->N63 == 0)
     {
-    delete pfsfdisc;
-    pfsfdisc=new godunov(p);
-    }
-  
-//  Convection Multiphase LSM
-	if(p->F305==0)
-	pmpconvec=new convection_void(p);
-	
-	if(p->F305==1)
-	pmpconvec=new fou(p);
-
-	if(p->F305==2)
-	pmpconvec=new cds2(p);
-
-	if(p->F305==3)
-	pmpconvec=new quick(p);
-
-	if(p->F305==4)
-    {
-    weno_flux_nug *pweno = new weno_flux_nug(p);
-    pweno->set_weno_weights(p->F37,p->F38);
-	pmpconvec=pweno;
+        delete pfsfdisc;
+        pfsfdisc = new godunov(p);
     }
 
-	if(p->F305==5)
+    //  Convection Multiphase LSM
+    if(p->F305 == 0)
+        pmpconvec = new convection_void(p);
+
+    if(p->F305 == 1)
+        pmpconvec = new fou(p);
+
+    if(p->F305 == 2)
+        pmpconvec = new cds2(p);
+
+    if(p->F305 == 3)
+        pmpconvec = new quick(p);
+
+    if(p->F305 == 4)
     {
-    weno_hj_nug *pweno = new weno_hj_nug(p);
-    pweno->set_weno_weights(p->F37,p->F38);
-	pmpconvec=pweno;
+        weno_flux_nug *pweno = new weno_flux_nug(p);
+        pweno->set_weno_weights(p->F37, p->F38);
+        pmpconvec = pweno;
     }
-	
-	if(p->F305==6)
-	pmpconvec=new cds4(p);
-	
-	if(p->F305>=10 && p->F305<30)
-	pmpconvec=new hires(p,p->F305);
-	
-	if(p->F305>=40 && p->F305<50)
-	pmpconvec=new hires(p,p->F305);
 
+    if(p->F305 == 5)
+    {
+        weno_hj_nug *pweno = new weno_hj_nug(p);
+        pweno->set_weno_weights(p->F37, p->F38);
+        pmpconvec = pweno;
+    }
 
-//  Convection Concentration
-	if(p->C15==0)
-	pconcdisc=new convection_void(p);
+    if(p->F305 == 6)
+        pmpconvec = new cds4(p);
 
-	if(p->C15==1)
-	pconcdisc=new fou(p);
+    if(p->F305 >= 10 && p->F305 < 30)
+        pmpconvec = new hires(p, p->F305);
 
-	if(p->C15==2)
-	pconcdisc=new cds2_alt(p);
+    if(p->F305 >= 40 && p->F305 < 50)
+        pmpconvec = new hires(p, p->F305);
 
-	if(p->C15==3)
-	pconcdisc=new quick(p);
+    //  Convection Concentration
+    if(p->C15 == 0)
+        pconcdisc = new convection_void(p);
 
-	if(p->C15==4)
-	pconcdisc=new weno_flux_nug(p);
+    if(p->C15 == 1)
+        pconcdisc = new fou(p);
 
-	if(p->C15==5)
-	pconcdisc=new weno_hj_nug(p);
+    if(p->C15 == 2)
+        pconcdisc = new cds2_alt(p);
 
-	if(p->C15==6)
-	pconcdisc=new cds4(p);
+    if(p->C15 == 3)
+        pconcdisc = new quick(p);
 
-    if(p->C15==7)
-	pconcdisc=new weno3_flux(p);
+    if(p->C15 == 4)
+        pconcdisc = new weno_flux_nug(p);
 
-    if(p->C15==8)
-	pconcdisc=new weno3_hj(p);
+    if(p->C15 == 5)
+        pconcdisc = new weno_hj_nug(p);
 
-	if(p->C15>=10 && p->C15<30)
-	pconcdisc=new hires(p,p->C15);
+    if(p->C15 == 6)
+        pconcdisc = new cds4(p);
 
-	if(p->C15>=40 && p->C15<50)
-	pconcdisc=new hires(p,p->C15);
+    if(p->C15 == 7)
+        pconcdisc = new weno3_flux(p);
 
-	if(p->S12>=1)
-	pconcdisc=new iweno_hj_df_nug(p);
-    
-  
-//turbulence model
-	if(p->T10==0)
-	pturb = new kepsilon_void(p,a,pgc);
+    if(p->C15 == 8)
+        pconcdisc = new weno3_hj(p);
 
-	//ke
-	if(p->T10==1 || p->T10==21)
-	pturb = new kepsilon_IM1(p,a,pgc);
+    if(p->C15 >= 10 && p->C15 < 30)
+        pconcdisc = new hires(p, p->C15);
 
-    //kw
-	if((p->T10==2 || p->T10==22) && p->F80!=4)
-	pturb = new komega_IM1(p,a,pgc);
-    
-    //kw PLIC
-    if((p->T10==2 || p->T10==22) && p->F80==4)
-    pturb = new komega_IM1_PLIC(p,a,pgc);
+    if(p->C15 >= 40 && p->C15 < 50)
+        pconcdisc = new hires(p, p->C15);
 
+    if(p->S12 >= 1)
+        pconcdisc = new iweno_hj_df_nug(p);
+
+    // turbulence model
+    if(p->T10 == 0)
+        pturb = new kepsilon_void(p, a, pgc);
+
+    // ke
+    if(p->T10 == 1 || p->T10 == 21)
+        pturb = new kepsilon_IM1(p, a, pgc);
+
+    // kw
+    if((p->T10 == 2 || p->T10 == 22) && p->F80 != 4)
+        pturb = new komega_IM1(p, a, pgc);
+
+    // kw PLIC
+    if((p->T10 == 2 || p->T10 == 22) && p->F80 == 4)
+        pturb = new komega_IM1_PLIC(p, a, pgc);
 
     // LES
-	if(p->T10==31)
-	pturb =new LES_smagorinsky(p,a);
+    if(p->T10 == 31)
+        pturb = new LES_smagorinsky(p, a);
 
-    if(p->T10==33)
-	pturb =new LES_WALE(p,a);
+    if(p->T10 == 33)
+        pturb = new LES_WALE(p, a);
 
-//Heat
-    if(p->H10==0)
-	pheat =  new heat_void(p,a,pgc);
+    // Heat
+    if(p->H10 == 0)
+        pheat = new heat_void(p, a, pgc);
 
-	if(p->H10==1)
-	pheat =  new heat_AB(p,a,pgc,pheat);
+    if(p->H10 == 1)
+        pheat = new heat_AB(p, a, pgc, pheat);
 
-	if(p->H10==2)
-	pheat =  new heat_RK2(p,a,pgc,pheat);
+    if(p->H10 == 2)
+        pheat = new heat_RK2(p, a, pgc, pheat);
 
-	if(p->H10==3)
-	pheat =  new heat_RK3(p,a,pgc,pheat);
+    if(p->H10 == 3)
+        pheat = new heat_RK3(p, a, pgc, pheat);
 
-	if(p->H10==4)
-	pheat =  new heat_RK3CN(p,a,pgc,pheat);
+    if(p->H10 == 4)
+        pheat = new heat_RK3CN(p, a, pgc, pheat);
 
-    //Convection Heat
-	if(p->H15==0)
-	pheatdisc=new convection_void(p);
+    // Convection Heat
+    if(p->H15 == 0)
+        pheatdisc = new convection_void(p);
 
-	if(p->H15==1)
-	pheatdisc=new fou(p);
+    if(p->H15 == 1)
+        pheatdisc = new fou(p);
 
-	if(p->H15==2)
-	pheatdisc=new cds2(p);
+    if(p->H15 == 2)
+        pheatdisc = new cds2(p);
 
-	if(p->H15==60)
-	pheatdisc=new hcds6(p);
+    if(p->H15 == 60)
+        pheatdisc = new hcds6(p);
 
-	if(p->H15==3)
-	pheatdisc=new quick(p);
+    if(p->H15 == 3)
+        pheatdisc = new quick(p);
 
-	if(p->H15==4)
-	pheatdisc=new weno_flux_nug(p);
+    if(p->H15 == 4)
+        pheatdisc = new weno_flux_nug(p);
 
-	if(p->H15==5)
-	pheatdisc=new weno_hj_nug(p);
+    if(p->H15 == 5)
+        pheatdisc = new weno_hj_nug(p);
 
-	if(p->H15==6)
-	pheatdisc=new cds4(p);
+    if(p->H15 == 6)
+        pheatdisc = new cds4(p);
 
-    if(p->H15==7)
-	pheatdisc=new weno3_flux(p);
+    if(p->H15 == 7)
+        pheatdisc = new weno3_flux(p);
 
-    if(p->H15==8)
-	pheatdisc=new weno3_hj(p);
+    if(p->H15 == 8)
+        pheatdisc = new weno3_hj(p);
 
     // H 15 9 (WENO flux for uniform grids) is H 15 4
-    if(p->H15==9)
-	pheatdisc=new weno_flux_nug(p);
+    if(p->H15 == 9)
+        pheatdisc = new weno_flux_nug(p);
 
-	if(p->H15>=10 && p->H15<30)
-	pheatdisc=new hires(p,p->H15);
+    if(p->H15 >= 10 && p->H15 < 30)
+        pheatdisc = new hires(p, p->H15);
 
-// Concentration
-    if(p->C10==0)
-	pconc =  new concentration_void(p,a,pgc);
+    // Concentration
+    if(p->C10 == 0)
+        pconc = new concentration_void(p, a, pgc);
 
-	if(p->C10==1)
-	pconc =  new concentration_AB(p,a,pgc);
+    if(p->C10 == 1)
+        pconc = new concentration_AB(p, a, pgc);
 
-	if(p->C10==2)
-	pconc =  new concentration_RK2(p,a,pgc);
+    if(p->C10 == 2)
+        pconc = new concentration_RK2(p, a, pgc);
 
-	if(p->C10==3)
-	pconc =  new concentration_RK3(p,a,pgc);
+    if(p->C10 == 3)
+        pconc = new concentration_RK3(p, a, pgc);
 
-//Diffusion
-	// momentum and scalars
-	if(p->D20==0)
-	pdiff=new diff_void;
-    
-    if(p->D20==0 && p->T10>0 && p->mpirank==0)
-    cout<<"CFD warning: turbulence model T 10 "<<p->T10<<" with D 20 0: no diffusion, the eddy viscosity does not enter the momentum equations and k, eps/omega are not diffused"<<endl;
+    // Diffusion
+    //  momentum and scalars
+    if(p->D20 == 0)
+        pdiff = new diff_void;
 
-	if(p->D20==1 && p->j_dir==1)
-	pdiff=new ediff2(p);
-    
-    if(p->D20==1 && p->j_dir==0)
-	pdiff=new ediff2_2D(p);
+    if(p->D20 == 0 && p->T10 > 0 && p->mpirank == 0)
+        cout << "CFD warning: turbulence model T 10 " << p->T10 << " with D 20 0: no diffusion, the eddy viscosity does not enter the momentum equations and k, eps/omega are not diffused" << endl;
 
-	if(p->D20==2 && p->j_dir==1)
-	pdiff=new idiff2_FS(p);
+    if(p->D20 == 1 && p->j_dir == 1)
+        pdiff = new ediff2(p);
 
-	if(p->D20==3 && p->j_dir==1)
-	pdiff=new idiff2_CN(p);
+    if(p->D20 == 1 && p->j_dir == 0)
+        pdiff = new ediff2_2D(p);
 
-    if(p->D20==2 && p->j_dir==0)
-	pdiff=new idiff2_FS_2D(p);
-    
-    if((p->D20==2 && p->j_dir==0) && (p->F80==4))
-    pdiff=new idiff2_PLIC_2D(p);
-    
-    if((p->D20==2 && p->j_dir==1) && (p->F80==4))
-    pdiff=new idiff2_PLIC(p);
+    if(p->D20 == 2 && p->j_dir == 1)
+        pdiff = new idiff2_FS(p);
 
-	// turbulence
-	if(p->D20==0 || p->T10==0)
-	pturbdiff=new diff_void;
+    if(p->D20 == 3 && p->j_dir == 1)
+        pdiff = new idiff2_CN(p);
 
-	if(p->T10>0 && p->D20>0)
-	pturbdiff=new idiff2(p);
+    if(p->D20 == 2 && p->j_dir == 0)
+        pdiff = new idiff2_FS_2D(p);
 
-	// concentration
-	if(p->D20==0 || p->C10==0)
-	pconcdiff=new diff_void;
+    if((p->D20 == 2 && p->j_dir == 0) && (p->F80 == 4))
+        pdiff = new idiff2_PLIC_2D(p);
 
-	if(p->D20==1 && p->C10<=10 && p->C10>0)
-	pconcdiff=new ediff2(p);
+    if((p->D20 == 2 && p->j_dir == 1) && (p->F80 == 4))
+        pdiff = new idiff2_PLIC(p);
 
-	if(p->D20>=2 && p->C10<=10 && p->C10>0)
-	pconcdiff=new idiff2_FS(p);
+    // turbulence
+    if(p->D20 == 0 || p->T10 == 0)
+        pturbdiff = new diff_void;
 
-   
-// Free Surface
-    if(((p->F30==0) || (p->N40==2||p->N40==3||p->N40==4||p->N40==5||p->N40==6||p->N40==22||p->N40==23||p->N40==24||p->N40==33)) && p->F80==0)
-	pfsf = new levelset_void(p,a,pgc,pheat,pconc);
-    
-	if(p->F30==2 && (p->N40==44||p->N40==12||p->N40==13||p->N40==14))
-	pfsf = new levelset_RK2(p,a,pgc,pheat,pconc);
+    if(p->T10 > 0 && p->D20 > 0)
+        pturbdiff = new idiff2(p);
 
-	if(p->F30==3  &&  (p->N40==44||p->N40==12||p->N40==13||p->N40==14))
-	pfsf = new levelset_RK3(p,a,pgc,pheat,pconc);
+    // concentration
+    if(p->D20 == 0 || p->C10 == 0)
+        pconcdiff = new diff_void;
+
+    if(p->D20 == 1 && p->C10 <= 10 && p->C10 > 0)
+        pconcdiff = new ediff2(p);
+
+    if(p->D20 >= 2 && p->C10 <= 10 && p->C10 > 0)
+        pconcdiff = new idiff2_FS(p);
+
+    // Free Surface
+    if(((p->F30 == 0) || (p->N40 == 2 || p->N40 == 3 || p->N40 == 4 || p->N40 == 5 || p->N40 == 6 || p->N40 == 22 || p->N40 == 23 || p->N40 == 24 || p->N40 == 33)) && p->F80 == 0)
+        pfsf = new levelset_void(p, a, pgc, pheat, pconc);
+
+    if(p->F30 == 2 && (p->N40 == 44 || p->N40 == 12 || p->N40 == 13 || p->N40 == 14))
+        pfsf = new levelset_RK2(p, a, pgc, pheat, pconc);
+
+    if(p->F30 == 3 && (p->N40 == 44 || p->N40 == 12 || p->N40 == 13 || p->N40 == 14))
+        pfsf = new levelset_RK3(p, a, pgc, pheat, pconc);
 
     // PIC (F 81 1, 2): the free surface from the particles (pic_f), no level set transport
-    if((p->F81==1 || p->F81==2) && p->F30>0 && p->F80==0)
-    pfsf = new levelset_void(p,a,pgc,pheat,pconc);
+    if((p->F81 == 1 || p->F81 == 2) && p->F30 > 0 && p->F80 == 0)
+        pfsf = new levelset_void(p, a, pgc, pheat, pconc);
 
+    if(p->F40 == 0)
+        preini = new reini_void(p);
 
-	if(p->F40==0)
-	preini = new reini_void(p);
+    if(p->F40 == 3 || p->F40 == 23)
+        preini = new reini_RK3(p, 1);
 
-    if(p->F40==3 || p->F40==23)
-    preini = new reini_RK3(p,1);
+    if(p->F80 > 0 && (p->N40 == 2 || p->N40 == 3 || p->N40 == 22 || p->N40 == 23 || p->N40 == 33))
+        pfsf = new VOF_void(p, a, pgc, pheat);
 
+    if(p->F80 == 4 && (p->N40 == 12 || p->N40 == 13))
+        pfsf = new VOF_PLIC(p, a, pgc, pheat);
 
-    if(p->F80>0 && (p->N40==2||p->N40==3||p->N40==22||p->N40==23||p->N40==33))
-    pfsf = new VOF_void(p,a,pgc,pheat);
-
-	if(p->F80==4 &&  (p->N40==12||p->N40==13))
-	pfsf = new VOF_PLIC(p,a,pgc,pheat);
-    
-    
     //  Convection VOF
-	if(p->F85==0 && p->F35==0)
-	pfsfdisc=new convection_void(p);
+    if(p->F85 == 0 && p->F35 == 0)
+        pfsfdisc = new convection_void(p);
 
-	if(p->F85==1)
-	pfsfdisc=new fou(p);
+    if(p->F85 == 1)
+        pfsfdisc = new fou(p);
 
-	if(p->F85==2)
-	pfsfdisc=new cds2_alt(p);
+    if(p->F85 == 2)
+        pfsfdisc = new cds2_alt(p);
 
-	if(p->F85==3)
-	pfsfdisc=new quick(p);
+    if(p->F85 == 3)
+        pfsfdisc = new quick(p);
 
-	if(p->F85==4)
-	pfsfdisc=new weno_flux_nug(p);
+    if(p->F85 == 4)
+        pfsfdisc = new weno_flux_nug(p);
 
-	if(p->F85==5)
-	pfsfdisc=new weno_hj_nug(p);
+    if(p->F85 == 5)
+        pfsfdisc = new weno_hj_nug(p);
 
-	if(p->F85==6)
-	pfsfdisc=new cds4(p);
+    if(p->F85 == 6)
+        pfsfdisc = new cds4(p);
 
-	if(p->F85>=10 && p->F85<30)
-	pfsfdisc=new hires(p,p->F85);
+    if(p->F85 >= 10 && p->F85 < 30)
+        pfsfdisc = new hires(p, p->F85);
 
-	if(p->F85>=40 && p->F85<50)
-	pfsfdisc=new hires(p,p->F85);
+    if(p->F85 >= 40 && p->F85 < 50)
+        pfsfdisc = new hires(p, p->F85);
 
-
-//air compressibility
-    if(p->W32>0 && ((p->D30!=1 && p->D30!=2 && p->D30!=3) || p->F80>0 || p->W30>0))
+    // air compressibility
+    if(p->W32 > 0 && ((p->D30 != 1 && p->D30 != 2 && p->D30 != 3) || p->F80 > 0 || p->W30 > 0))
     {
-    if(p->mpirank==0)
-    cout<<"W 32 requires D 30 1, 2 or 3 and the level set method (F 80 0), and cannot be combined with W 30"<<endl;
+        if(p->mpirank == 0)
+            cout << "W 32 requires D 30 1, 2 or 3 and the level set method (F 80 0), and cannot be combined with W 30" << endl;
 
-    exit(1);
+        exit(1);
     }
 
-    if(p->W32>0 && p->mpirank==0 && (p->B200==1 || (p->B200==0 && p->S10==2 && p->Q10==0) || p->X10>0))
-    cout<<"W 32 is not verified with porous media (B 210 to B 214, S 10 2) or floating bodies (X 10): the compressibility is not scaled by the porosity"<<endl;
+    if(p->W32 > 0 && p->mpirank == 0 && (p->B200 == 1 || (p->B200 == 0 && p->S10 == 2 && p->Q10 == 0) || p->X10 > 0))
+        cout << "W 32 is not verified with porous media (B 210 to B 214, S 10 2) or floating bodies (X 10): the compressibility is not scaled by the porosity" << endl;
 
-//pressure scheme
-	if(p->D30==0)
-	ppress = new pressure_void(p);
+    // pressure scheme
+    if(p->D30 == 0)
+        ppress = new pressure_void(p);
 
-    if((p->D30==1 || p->D30==2 || p->D30==3))
-	ppress = new pjm_corr(p,a,pgc,pheat,pconc);
+    if((p->D30 == 1 || p->D30 == 2 || p->D30 == 3))
+        ppress = new pjm_corr(p, a, pgc, pheat, pconc);
 
-    if(p->D30==10)
-	ppress = new pjm_hydrostatic(p,a,pheat,pconc);
+    if(p->D30 == 10)
+        ppress = new pjm_hydrostatic(p, a, pheat, pconc);
 
+    // poisson scheme for pressure
+    if((p->D30 == 1 || p->D30 == 2 || p->D30 == 3))
+        ppois = new poisson_pcorr(p, pheat, pconc);
 
-//poisson scheme for pressure
-    if((p->D30==1 || p->D30==2 || p->D30==3))
-	ppois = new poisson_pcorr(p,pheat,pconc);
+    // Solver
+    if(p->j_dir == 0)
+        psolv = new bicgstab_ijk_2D(p, a, pgc);
 
-//Solver
-    if(p->j_dir==0)
-	psolv = new bicgstab_ijk_2D(p,a,pgc);
+    if(p->j_dir == 1)
+        psolv = new bicgstab_ijk(p, a, pgc);
 
-    if(p->j_dir==1)
-	psolv = new bicgstab_ijk(p,a,pgc);
+    // Poison Solver
+    if(p->N10 == 0)
+        ppoissonsolv = new solver_void(p, a, pgc);
 
-//Poison Solver
-	if(p->N10==0)
-	ppoissonsolv = new solver_void(p,a,pgc);
+    if(p->N10 == 1)
+        ppoissonsolv = new reefmg(p, pgc, p->N10, p->N11);
 
-    if(p->N10==1)
-	ppoissonsolv = new reefmg(p,pgc,p->N10,p->N11);
+    if(p->N10 == 3 && p->j_dir == 0)
+        ppoissonsolv = new bicgstab_ijk_2D(p, a, pgc);
 
-    if(p->N10==3 && p->j_dir==0)
-	ppoissonsolv = new bicgstab_ijk_2D(p,a,pgc);
-
-    if(p->N10==3 && p->j_dir==1)
-	ppoissonsolv = new bicgstab_ijk(p,a,pgc);
+    if(p->N10 == 3 && p->j_dir == 1)
+        ppoissonsolv = new bicgstab_ijk(p, a, pgc);
 
 #ifdef REEF3D_USE_HYPRE
-	if(p->N10>=10 && p->N10<20)
-	ppoissonsolv = new hypre_struct(p,pgc,p->N10,p->N11);
+    if(p->N10 >= 10 && p->N10 < 20)
+        ppoissonsolv = new hypre_struct(p, pgc, p->N10, p->N11);
 
-	if(p->N10>=20 && p->N10<30)
-	ppoissonsolv = new hypre_aij(p,a,pgc);
+    if(p->N10 >= 20 && p->N10 < 30)
+        ppoissonsolv = new hypre_aij(p, a, pgc);
 
-	if(p->N10>=30 && p->N10<40)
-	ppoissonsolv = new hypre_sstruct(p,a,pgc);
+    if(p->N10 >= 30 && p->N10 < 40)
+        ppoissonsolv = new hypre_sstruct(p, a, pgc);
 #endif
 
-//VRANS
-    // porous structures (B 200 1) or the continuum VRANS sediment bed (S 10 2, Q 10 0); the particle
-    // sediment (Q 10 >= 1) has its own vrans_f for the porosity, its drag is in the particle coupling
-    const bool vrans_porous = p->B200==1 || (p->B200==0 && p->S10==2 && p->Q10==0);
+    // VRANS
+    //  porous structures (B 200 1) or the continuum VRANS sediment bed (S 10 2, Q 10 0); the particle
+    //  sediment (Q 10 >= 1) has its own vrans_f for the porosity, its drag is in the particle coupling
+    const bool vrans_porous = p->B200 == 1 || (p->B200 == 0 && p->S10 == 2 && p->Q10 == 0);
 
-    if(p->B200==0 && !vrans_porous)
-	pvrans = new vrans_v(p,pgc);
+    if(p->B200 == 0 && !vrans_porous)
+        pvrans = new vrans_v(p, pgc);
 
-	if(vrans_porous)
-	pvrans = new vrans_f(p,pgc);
+    if(vrans_porous)
+        pvrans = new vrans_f(p, pgc);
 
-    if(p->B200==2)
-	pvrans = new vrans_veg(p,pgc);
+    if(p->B200 == 2)
+        pvrans = new vrans_veg(p, pgc);
 
-//IOFlow
-	if(p->B60==0 && p->B90==0 && p->B180==0)
-	pflow = new ioflow_v(p,pgc,pBC);
+    // IOFlow
+    if(p->B60 == 0 && p->B90 == 0 && p->B180 == 0)
+        pflow = new ioflow_v(p, pgc, pBC);
 
-	if(p->B60>=1)
-	pflow = new ioflow_f(p,pgc,pBC);
+    if(p->B60 >= 1)
+        pflow = new ioflow_f(p, pgc, pBC);
 
-	if(p->B90>=1)
-	pflow = new iowave(p,pgc,pBC);
+    if(p->B90 >= 1)
+        pflow = new iowave(p, pgc, pBC);
 
-	if(p->B180==1||p->B191==1||p->B192==1)
-	pflow = new ioflow_gravity(p,pgc,pBC);
+    if(p->B180 == 1 || p->B191 == 1 || p->B192 == 1)
+        pflow = new ioflow_gravity(p, pgc, pBC);
 
-//Potential Flow Solver
-    if(p->I11==0)
-    potflow = new potential_v;
+    // Potential Flow Solver
+    if(p->I11 == 0)
+        potflow = new potential_v;
 
-    if(p->I11==1)
-    potflow = new potential_f(p);
+    if(p->I11 == 1)
+        potflow = new potential_f(p);
 
-    if(p->I11==2)
-    potflow = new potential_water(p);
+    if(p->I11 == 2)
+        potflow = new potential_water(p);
 
-// Benchmark
-    if(p->F150==0)
-    pbench = new benchmark_void;
+    // Benchmark
+    if(p->F150 == 0)
+        pbench = new benchmark_void;
 
-    if(p->F150==1)
-    pbench = new benchmark_vortex(p,a);
+    if(p->F150 == 1)
+        pbench = new benchmark_vortex(p, a);
 
-	if(p->F150==2)
-    pbench = new benchmark_disk(p,a);
-    
-    if(p->F150==21)
-    pbench = new benchmark_disk_yz(p,a);
-    
-    if(p->F150==22)
-    pbench = new benchmark_disk_xy(p,a);
+    if(p->F150 == 2)
+        pbench = new benchmark_disk(p, a);
 
-	if(p->F150==3)
-    pbench = new benchmark_vortex3D(p,a);
+    if(p->F150 == 21)
+        pbench = new benchmark_disk_yz(p, a);
 
-	if(p->F150==4)
-    pbench = new benchmark_TaylorGreen(p,a);
+    if(p->F150 == 22)
+        pbench = new benchmark_disk_xy(p, a);
 
-    if(p->F150==11)
-    pbench = new benchmark_convection(p,a);
+    if(p->F150 == 3)
+        pbench = new benchmark_vortex3D(p, a);
 
-// Printer
-    pprint = new printer_CFD(p,a,pgc);
+    if(p->F150 == 4)
+        pbench = new benchmark_TaylorGreen(p, a);
 
-    if(p->P150==0)
-	pdata = new expdata_void(p,a,pgc);
+    if(p->F150 == 11)
+        pbench = new benchmark_convection(p, a);
 
-	if(p->P150>0)
-	pdata = new expdata_f(p,a,pgc);
+    // Printer
+    pprint = new printer_CFD(p, a, pgc);
 
-// Sediment
+    if(p->P150 == 0)
+        pdata = new expdata_void(p, a, pgc);
+
+    if(p->P150 > 0)
+        pdata = new expdata_f(p, a, pgc);
+
+    // Sediment
     // CPM on the mesh refinement (G 1 > 0): the refinement runs it on the grid of its finest level
     // (cfd_amr_cpm.cpp), level 0 has no sediment step of its own
-    const bool amrcpm = p->S10==1 && p->Q10>=1 && p->G1>0 && cfd_amr::scope(p,pgc);
-    
-    if(p->S10>0 && !amrcpm)
-    {
-        if(p->Q10==0)
-        psed = new sediment_f(p,pgc,pturb,pBC);
-        
-		if(p->Q10>=1)
-        psed = new sediment_part(p,a,pgc,pturb,pBC);
-		
-	}
-	else
-	psed = new sediment_void();
+    const bool amrcpm = p->S10 == 1 && p->Q10 >= 1 && p->G1 > 0 && cfd_amr::scope(p, pgc);
 
-    if(p->S10>0 || p->G501==1 || p->toporead==1)
+    if(p->S10 > 0 && !amrcpm)
     {
-    if(p->G540==0)
-    preto = new reinitopo_void();
-    
-    if(p->G540>0)
-    preto = new reinitopo_RK3(p);
+        if(p->Q10 == 0)
+            psed = new sediment_f(p, pgc, pturb, pBC);
+
+        if(p->Q10 >= 1)
+            psed = new sediment_part(p, a, pgc, pturb, pBC);
+    }
+    else
+        psed = new sediment_void();
+
+    if(p->S10 > 0 || p->G501 == 1 || p->toporead == 1)
+    {
+        if(p->G540 == 0)
+            preto = new reinitopo_void();
+
+        if(p->G540 > 0)
+            preto = new reinitopo_RK3(p);
     }
 
-    if(p->solidread==0 || p->G540==0)
-    preso = new reinitopo_void();
+    if(p->solidread == 0 || p->G540 == 0)
+        preso = new reinitopo_void();
 
-    if(p->solidread==1 && p->G540>0)
-    preso = new reinitopo_RK3(p,"solid");
-    
-// 6DOF
+    if(p->solidread == 1 && p->G540 > 0)
+        preso = new reinitopo_RK3(p, "solid");
+
+    // 6DOF
     // X 49 and X 46 not set in the control file: on for the 6DOF bodies with the one-step scheme N 40 5
     // and the loads on the triangles of the hull (X 60 1), not with the fluid-momentum coupling X 198.
     // There the closed projection gave the added mass of the fine grid (a square oscillating in a
     // closed box: 54.3 kg/m at dx 0.02, 53.2 at dx 0.01); with the stages of N 40 3 and N 40 6 it is
     // 20 and 10 % too high, they keep the open projection
-    // Not with the subcycled mesh refinement (G 1 with G 7 1): there the heave of a box differed
-    // from the run with one time step for all levels (9 mm after 0.6 s), not understood yet
+    // One body, no mesh refinement: what the closed projection has been run with over long times.
+    // Not with the mesh refinement (G 1): with G 7 1 the heave of a box differed from the run with one
+    // time step for all levels (9 mm after 0.6 s); with G 7 0, G 12 and G 40 1 on 12 ranks a lock with
+    // a ship, four gate leaves and two valves stopped at 7.1 s, in the step of a regrid, with 14 m/s
+    // near the downstream gates, where the open projection had run to 62 s.  Neither is understood
+    // yet.  Not with several bodies (X 20 > 1) until then: X 49 1 in the control file switches it on
     // X 14 11: the forcing of X 14 1 with the added mass of the hull on the grid in the coupling (one Poisson solve
     // per free degree of freedom with the matrix of the closed projection, 6DOF_obj_cfd_addedmass.cpp) instead of
     // the artificial one of X 197. One body, the one-step scheme, the loads on the triangles, the closed
     // projection, no mesh refinement; else X 14 1
-    if(p->X14==11 && !(p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0))
+    if(p->X14 == 11 && !(p->X10 > 0 && p->X20 == 1 && p->N40 == 5 && p->X60 == 1 && p->X198 == 0 && p->G1 == 0 && p->X49 != 0))
     {
-        if(p->mpirank==0)
-        cout<<"!!! X 14 11 (added mass of the hull on the grid) needs one body (X 20 1), N 40 5, X 60 1, the closed projection X 49 1, no X 198 and no mesh refinement (G 1): X 14 1 instead"<<endl;
-        
+        if(p->mpirank == 0)
+            cout << "!!! X 14 11 (added mass of the hull on the grid) needs one body (X 20 1), N 40 5, X 60 1, the closed projection X 49 1, no X 198 and no mesh refinement (G 1): X 14 1 instead" << endl;
+
         p->X14 = 1;
     }
-    
-    if(p->X49<0)
-    p->X49 = (p->X10>0 && p->N40==5 && p->X60==1 && p->X198==0 && !(p->G1>0 && p->G7!=0)) ? 1 : 0;
 
-    if(p->X46<0)
-    p->X46 = (p->X49>0) ? 1 : 0;
+    if(p->X49 < 0)
+        p->X49 = (p->X10 > 0 && p->N40 == 5 && p->X60 == 1 && p->X198 == 0 && p->G1 == 0 && p->X20 <= 1) ? 1 : 0;
+
+    if(p->X46 < 0)
+        p->X46 = (p->X49 > 0) ? 1 : 0;
 
     // X 49: a body does not leak any more and the fluid answers its acceleration with the full added
     // mass.  The explicit coupling of the loads is then unstable for a light body (a box of density
     // 500 in heave), which the leak of the open projection damped.  The stabilised coupling X 197
     // with its consistent added mass on both sides is switched on with it (not with X 198)
-    if(p->X49>0 && p->X10>0 && p->X197<=0.0 && p->X198==0)
-    p->X197 = 1.0;
+    if(p->X49 > 0 && p->X10 > 0 && p->X197 <= 0.0 && p->X198 == 0)
+        p->X197 = 1.0;
 
-    if(p->X10==0)
-    p6dof = new sixdof_void(p,pgc);
-    
-    if(p->X10==1)
-    p6dof = new sixdof_cfd(p,a,pgc);
+    // X 10 2 (prescribed body), 3 (ship pressure) and 4 (wavemaker) are options of NHFLOW, SFLOW and FNPF; the CFD
+    // module has the body X 10 1, a prescribed motion with X 11 2 (X 210, X 211 or the motion file X 240). Any other
+    // X 10 left p6dof unset and the run stopped with a segmentation fault in driver_ini_cfd
+    if(p->X10 < 0 || p->X10 > 1)
+    {
+        if(p->mpirank == 0)
+            cout << endl
+                 << "!!! CFD: X 10 " << p->X10 << " is not available; a body with a prescribed motion is X 10 1 with X 11 2 (X 210, X 211 or X 240) !!!" << endl
+                 << endl;
 
-// DEM
-    if(p->E10>0)
-    pdem = new dem_f(p,pgc);
+        pgc->final(true);
+    }
+
+    if(p->X10 == 0)
+        p6dof = new sixdof_void(p, pgc);
+
+    if(p->X10 == 1)
+        p6dof = new sixdof_cfd(p, a, pgc);
+
+    // DEM
+    if(p->E10 > 0)
+        pdem = new dem_f(p, pgc);
     else
-    pdem = new dem_void();
+        pdem = new dem_void();
 
     momentum_forcing::pdem = pdem;
 
-// PIC (F 81 1, 2: the free surface and the momentum of the water from the particles; F 81 1
-// single phase (p = 0 at the surface, no air), F 81 2 with the air on the grid;
-// F 81 10: passive particles)
-    const bool picfsf = (p->F81==1 || p->F81==2);
-    removed_option(p,pgc,p->F81!=0 && p->F81!=1 && p->F81!=2 && p->F81!=10,"F 81: unknown PIC option; use 1 (single-phase), 2 (water particles, Eulerian air) or 10 (passive particles).");
-    removed_option(p,pgc,p->F81>0 && (p->F30<=0 || p->F80>0),"F 81: the PIC particles are seeded in the water of the level set (F 30); not with VOF (F 80) yet.");
-    removed_option(p,pgc,p->F81>0 && p->G1>0,"F 81: PIC is not available with the mesh refinement (G 1) yet.");
-    removed_option(p,pgc,p->F81>0 && p->F83<1,"F 83: PIC needs at least 1 particle per cell and direction.");
-    removed_option(p,pgc,picfsf && p->B90>0 && ((p->B98!=0 && p->B98!=2) || (p->B99!=0 && p->B99!=1 && p->B99!=2)),"F 81 1/2: waves only with the relaxation zones (B 98 2, B 99 1 or 2) with the free surface from the particles yet; the Dirichlet wave generation and the active absorption bring no particles in.");
-    removed_option(p,pgc,picfsf && p->F76!=0 && p->F76!=1,"F 76: the particles of F 81 1, 2 move in the stages of the SSP-RK3 step (1, the default) or once per step (0).");
-    removed_option(p,pgc,picfsf && (p->F77<0 || p->F77>2),"F 77: the velocity transfer of the particles is 0 (FLIP/PIC, F 82), 1 (APIC) or 2 (FLIP/PIC with the affine velocities of APIC).");
-    removed_option(p,pgc,picfsf && (p->N40==0 || p->N40==33),"F 81 1/2: the momentum of the particles needs the non-conservative Runge-Kutta momentum (N 40 2, 3, 4, 12, 13, 22, 23, 24, 44).");
-    removed_option(p,pgc,p->F81==1 && (p->D30<1 || p->D30>3 || p->W32>0),"F 81 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 32).");
-    removed_option(p,pgc,picfsf && p->F46>0,"F 81 1/2: the volume correction of the level set (F 46) does not apply to the free surface from the particles.");
+    // PIC (F 81 1, 2: the free surface and the momentum of the water from the particles; F 81 1
+    // single phase (p = 0 at the surface, no air), F 81 2 with the air on the grid;
+    // F 81 10: passive particles)
+    const bool picfsf = (p->F81 == 1 || p->F81 == 2);
+    removed_option(p, pgc, p->F81 != 0 && p->F81 != 1 && p->F81 != 2 && p->F81 != 10, "F 81: unknown PIC option; use 1 (single-phase), 2 (water particles, Eulerian air) or 10 (passive particles).");
+    removed_option(p, pgc, p->F81 > 0 && (p->F30 <= 0 || p->F80 > 0), "F 81: the PIC particles are seeded in the water of the level set (F 30); not with VOF (F 80) yet.");
+    removed_option(p, pgc, p->F81 > 0 && p->G1 > 0, "F 81: PIC is not available with the mesh refinement (G 1) yet.");
+    removed_option(p, pgc, p->F81 > 0 && p->F83 < 1, "F 83: PIC needs at least 1 particle per cell and direction.");
+    removed_option(p, pgc, picfsf && p->B90 > 0 && ((p->B98 != 0 && p->B98 != 2) || (p->B99 != 0 && p->B99 != 1 && p->B99 != 2)), "F 81 1/2: waves only with the relaxation zones (B 98 2, B 99 1 or 2) with the free surface from the particles yet; the Dirichlet wave generation and the active absorption bring no particles in.");
+    removed_option(p, pgc, p->F81 == 1 && p->F75 != 0 && p->F75 != 1, "F 75: the faces at the free surface of F 81 1 take the velocity of the particles (0, the default) or keep that of the grid (1).");
+    removed_option(p, pgc, picfsf && p->F76 != 0 && p->F76 != 1, "F 76: the particles of F 81 1, 2 move in the stages of the SSP-RK3 step (1, the default) or once per step (0).");
+    removed_option(p, pgc, picfsf && (p->F77 < 0 || p->F77 > 2), "F 77: the velocity transfer of the particles is 0 (FLIP/PIC, F 82), 1 (APIC) or 2 (FLIP/PIC with the affine velocities of APIC).");
+    removed_option(p, pgc, picfsf && (p->N40 == 0 || p->N40 == 33), "F 81 1/2: the momentum of the particles needs the non-conservative Runge-Kutta momentum (N 40 2, 3, 4, 12, 13, 22, 23, 24, 44).");
+    removed_option(p, pgc, p->F81 == 1 && (p->D30 < 1 || p->D30 > 3 || p->W32 > 0), "F 81 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 32).");
+    removed_option(p, pgc, picfsf && p->F46 > 0, "F 81 1/2: the volume correction of the level set (F 46) does not apply to the free surface from the particles.");
 
-// F 41 1: the single-phase level set (cfd_singlephase.h): the water only, p = 0 at the free surface
-    if(p->F41!=0)
+    // F 69: the local volume correction of the level set (momentum_rk::levelset_volume_local)
+    removed_option(p, pgc, p->F69 < 0 || p->F69 > 1, "F 69: the local volume correction of the level set is 0 or 1.");
+    removed_option(p, pgc, p->F69 > 0 && (p->F30 <= 0 || p->F80 > 0 || p->F81 > 0 || p->F300 > 0), "F 69 1: the local volume correction needs the level set (F 30), without VOF (F 80), PIC (F 81) or multiphase (F 300).");
+    removed_option(p, pgc, p->F69 > 0 && p->G1 > 0, "F 69 1: the local volume correction works on uniform grids (no mesh refinement G 1) yet.");
+    removed_option(p, pgc, p->F69 > 0 && p->F46 > 0, "F 69 1: one volume correction at a time (F 46 or F 69).");
+
+    // F 41 1: the single-phase level set (cfd_singlephase.h): the water only, p = 0 at the free surface
+    if(p->F41 != 0)
     {
-    removed_option(p,pgc,p->F41!=1 && p->F41!=2,"F 41: the single-phase level set is F 41 1, with the closed air pockets F 41 2 (0: two phases).");
-    removed_option(p,pgc,p->F30<=0 || p->F80>0 || p->F81>0,"F 41 1: the single phase of the level set needs the level set (F 30), without VOF (F 80) or PIC (F 81; F 81 1 is the single phase of PIC).");
-    removed_option(p,pgc,p->D30<1 || p->D30>3 || p->W32>0 || p->W30>0,"F 41 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 30 or W 32).");
-    removed_option(p,pgc,p->G1>0 && p->G7!=0,"F 41 1: the single-phase level set with the mesh refinement (G 1) needs one time step for all levels (G 7 0) yet.");
-    removed_option(p,pgc,p->F41==2 && p->G1>0 && p->G40!=0,"F 41 2: the closed air pockets with the mesh refinement need the patches on the ranks of their level-0 cells (G 40 0) yet.");
-    removed_option(p,pgc,p->H10>0 || p->C10>0 || p->F300>0 || p->W90>0 || p->X10>0 || p->Z10>0,"F 41 1: the single-phase level set works without heat (H 10), concentration (C 10), multiphase (F 300), rheology (W 90), floating bodies (X 10) or FSI (Z 10) yet.");
+        removed_option(p, pgc, p->F41 != 1 && p->F41 != 2, "F 41: the single-phase level set is F 41 1, with the closed air pockets F 41 2 (0: two phases).");
+        removed_option(p, pgc, p->F30 <= 0 || p->F80 > 0 || p->F81 > 0, "F 41 1: the single phase of the level set needs the level set (F 30), without VOF (F 80) or PIC (F 81; F 81 1 is the single phase of PIC).");
+        removed_option(p, pgc, p->D30 < 1 || p->D30 > 3 || p->W32 > 0 || p->W30 > 0, "F 41 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 30 or W 32).");
+        removed_option(p, pgc, p->F41 == 2 && p->G1 > 0 && p->G7 != 0, "F 41 2: the closed air pockets with the mesh refinement (G 1) need one time step for all levels (G 7 0) yet.");
+        removed_option(p, pgc, p->F41 == 2 && p->G1 > 0 && p->G40 != 0, "F 41 2: the closed air pockets with the mesh refinement need the patches on the ranks of their level-0 cells (G 40 0) yet.");
+        removed_option(p, pgc, p->H10 > 0 || p->C10 > 0 || p->F300 > 0 || p->W90 > 0 || p->X10 > 0 || p->Z10 > 0, "F 41 1: the single-phase level set works without heat (H 10), concentration (C 10), multiphase (F 300), rheology (W 90), floating bodies (X 10) or FSI (Z 10) yet.");
+
+        // F 66: the level set from which a cell counts as water in the ghost fluid method
+        removed_option(p, pgc, p->F66 < 0.0 || p->F66 > 0.5, "F 66: the cells of the water of the single phase from phi >= F 66 h, F 66 in [0, 0.5].");
+        removed_option(p, pgc, p->F66 > 0.0 && p->F41 != 1, "F 66 works with F 41 1 (the closed air pockets of F 41 2 not yet).");
+        pic_gfm_wet41(p->F66);
+
+        // F 67: the band of the extended velocities free of divergence
+        removed_option(p, pgc, p->F67 < 0 || p->F67 > 2, "F 67: the layers of the band free of divergence of the single phase are 0, 1 or 2.");
+        removed_option(p, pgc, p->F67 > 0 && p->F41 != 1, "F 67 works with F 41 1 (the closed air pockets of F 41 2 not yet).");
 
         // the air takes the density and viscosity of the water: the faces of the water at the surface
         // have the density of the water (the smoothed Heaviside of density_f would give them less)
@@ -744,78 +765,75 @@ void driver::logic_cfd()
         p->W4 = p->W2;
 
         // N 59 (rho u with the mass flux) has no density jump to follow; N 57, N 58, N 65 no air
-        if(p->N59>0)
+        if(p->N59 > 0)
         {
-        if(p->mpirank==0)
-        cout<<"F 41 1: N 59 has no density jump to carry in the single phase: N 59 0"<<endl;
-        p->N59=0;
+            if(p->mpirank == 0)
+                cout << "F 41 1: N 59 has no density jump to carry in the single phase: N 59 0" << endl;
+            p->N59 = 0;
         }
 
-        if(p->mpirank==0 && p->F41==1)
-        cout<<"F 41 1: single-phase level set, the water only, p = 0 at the free surface"<<endl;
-        if(p->mpirank==0 && p->F41==2)
-        cout<<"F 41 2: single-phase level set, the water only, p = 0 at the free surface of the atmosphere, the closed air pockets adiabatic (W 33 "<<p->W33<<", W 36 "<<p->W36<<" Pa)"<<endl;
+        if(p->mpirank == 0 && p->F41 == 1)
+            cout << "F 41 1: single-phase level set, the water only, p = 0 at the free surface" << endl;
+        if(p->mpirank == 0 && p->F41 == 2)
+            cout << "F 41 2: single-phase level set, the water only, p = 0 at the free surface of the atmosphere, the closed air pockets adiabatic (W 33 " << p->W33 << ", W 36 " << p->W36 << " Pa)" << endl;
     }
 
-    if(p->F81>0)
-    ppic = new pic_f(p,a,pgc,preini,pflow,pheat,pconc);
+    if(p->F81 > 0)
+        ppic = new pic_f(p, a, pgc, preini, pflow, pheat, pconc);
     else
-    ppic = new pic_void();
+        ppic = new pic_void();
     momentum_rk::ppic = ppic;
 
-// FSI
-    if(p->Z10==0)
-    pfsi = new fsi_void(p,pgc);
-	
-    if(p->Z10==1)
-    pfsi = new fsi_strips(p,pgc);
+    // FSI
+    if(p->Z10 == 0)
+        pfsi = new fsi_void(p, pgc);
 
+    if(p->Z10 == 1)
+        pfsi = new fsi_strips(p, pgc);
 
-// Velocities
-	if(p->N40==0)
-	pmom = new momentum_void();
+    // Velocities
+    if(p->N40 == 0)
+        pmom = new momentum_void();
 
     // the one-step schemes (N 40 5, 6): the level set or single phase flow, no VOF or particles yet;
     // floating bodies (X 10 1, with their mooring lines X 310 and nets X 320): with N 40 6 the bodies
     // take position Verlet with the half step and the full step (sixdof_obj::rkmid), with
     // N 40 5 one semi-implicit Euler step (sixdof_rigidbody::step_symplectic)
-    if((p->N40==5 || p->N40==6) && (p->X10>1 || p->F80>0 || p->F81>0 || p->F300>0 || p->Z10>0 || p->E10>0))
+    if((p->N40 == 5 || p->N40 == 6) && (p->X10 > 1 || p->F80 > 0 || p->F81 > 0 || p->F300 > 0 || p->Z10 > 0 || p->E10 > 0))
     {
-        if(p->mpirank==0)
-        cout<<"N 40 "<<p->N40<<" (the one-step scheme) works with the level set or single phase flow, without VOF (F 80), PIC (F 81), multiphase (F 300), FSI (Z 10) or DEM (E 10); floating bodies: X 10 1"<<endl;
+        if(p->mpirank == 0)
+            cout << "N 40 " << p->N40 << " (the one-step scheme) works with the level set or single phase flow, without VOF (F 80), PIC (F 81), multiphase (F 300), FSI (Z 10) or DEM (E 10); floating bodies: X 10 1" << endl;
 
         exit(1);
     }
-    
+
     // RK2, RK3 and low-storage RK3 with the level set outside (12, 13, 44) or inside the stages
     // (2, 3, 4), conservative form (33)
-    bool mom_rk=false;
+    bool mom_rk = false;
 
     // N 59 (the momentum carried with the mass flux): the one-step schemes with the level set (also on
     // the mesh refinement, whose patches take the same Godunov convection), the density of the
     // level set (density_f) and no single-phase PIC
-    if(p->N59>0 && (!(p->N40==5 || p->N40==6) || p->F30<=0
-       || p->H10>0 || p->C10>0 || p->W30>0 || p->W90>0 || p->F81>0))
+    if(p->N59 > 0 && (!(p->N40 == 5 || p->N40 == 6) || p->F30 <= 0 || p->H10 > 0 || p->C10 > 0 || p->W30 > 0 || p->W90 > 0 || p->F81 > 0))
     {
-        if(p->mpirank==0)
-        cout<<"N 59 works with N 40 5 or 6 and the level set (F 30), without heat (H 10), concentration (C 10), compressible air (W 30), rheology (W 90) or PIC (F 81) yet"<<endl;
+        if(p->mpirank == 0)
+            cout << "N 59 works with N 40 5 or 6 and the level set (F 30), without heat (H 10), concentration (C 10), compressible air (W 30), rheology (W 90) or PIC (F 81) yet" << endl;
 
         exit(1);
     }
 
-    if(p->N40==5 || p->N40==6 || p->N40==2 || p->N40==22 || p->N40==12 || p->N40==44
-    || ((p->N40==3 || p->N40==23 || p->N40==4 || p->N40==24 || p->N40==13 || p->N40==33) && p->F80!=4))
+    if(p->N40 == 5 || p->N40 == 6 || p->N40 == 2 || p->N40 == 22 || p->N40 == 12 || p->N40 == 44 || ((p->N40 == 3 || p->N40 == 23 || p->N40 == 4 || p->N40 == 24 || p->N40 == 13 || p->N40 == 33) && p->F80 != 4))
     {
-	pmom = new momentum_rk(p,a,pgc,pconvec,pfsfdisc,pdiff,ppress,ppois,pturb,psolv,ppoissonsolv,pflow,pheat,pconc,preini,pfsi);
-    mom_rk=true;
+        pmom = new momentum_rk(p, a, pgc, pconvec, pfsfdisc, pdiff, ppress, ppois, pturb, psolv, ppoissonsolv, pflow, pheat, pconc, preini, pfsi);
+        mom_rk = true;
     }
 
     // N 65 (the air beyond the band of N 57 semi-Lagrangian): the one-step schemes with N 57
-    if(p->N65>0 && !((p->N40==5 || p->N40==6) && p->F30>0 && p->N57>0.0 && p->N48>0))
+    if(p->N65 > 0 && !((p->N40 == 5 || p->N40 == 6) && p->F30 > 0 && p->N57 > 0.0 && p->N48 > 0))
     {
-        if(p->mpirank==0)
-        cout<<"N 65 needs N 40 5 or 6 with the level set (F 30) and N 57 > 0 (adaptive time step N 48): not used"<<endl;
-        p->N65=0;
+        if(p->mpirank == 0)
+            cout << "N 65 needs N 40 5 or 6 with the level set (F 30) and N 57 > 0 (adaptive time step N 48): not used" << endl;
+        p->N65 = 0;
     }
 
     // G 28: one half width of the smoothed interface of the density and the viscosity on all levels
@@ -829,162 +847,177 @@ void driver::logic_cfd()
     // fine cell (cfd_amr::pr_apertures); not with the patches placed on other ranks (G 40: the coarse
     // faces of the shadows), and the particle bed (S 10 1 with Q 10) moves inside its top cell every
     // step: direct forcing there
-    if(p->D1!=1 && p->D1!=2)
+    if(p->D1 != 1 && p->D1 != 2)
     {
-        if(p->mpirank==0)
-        cout<<"D 1 "<<p->D1<<": 1 direct forcing or 2 cut cells; D 1 1 used"<<endl;
-        p->D1=1;
+        if(p->mpirank == 0)
+            cout << "D 1 " << p->D1 << ": 1 direct forcing or 2 cut cells; D 1 1 used" << endl;
+        p->D1 = 1;
     }
-    if(p->D1==2 && p->G1>0 && p->G40>0)
+    if(p->D1 == 2 && p->G1 > 0 && p->G40 > 0)
     {
-        if(p->mpirank==0)
-        cout<<"D 1 2 (cut cells) is not built for the placement of the patches (G 40) yet: the direct forcing (D 1 1) used"<<endl;
-        p->D1=1;
+        if(p->mpirank == 0)
+            cout << "D 1 2 (cut cells) is not built for the placement of the patches (G 40) yet: the direct forcing (D 1 1) used" << endl;
+        p->D1 = 1;
     }
-    if(p->D1==2 && p->S10==1 && p->Q10>0)
+    if(p->D1 == 2 && p->S10 == 1 && p->Q10 > 0)
     {
-        if(p->mpirank==0)
-        cout<<"D 1 2 (cut cells) is not tested with the particle bed (S 10 1 with Q 10): the direct forcing (D 1 1) used"<<endl;
-        p->D1=1;
+        if(p->mpirank == 0)
+            cout << "D 1 2 (cut cells) is not tested with the particle bed (S 10 1 with Q 10): the direct forcing (D 1 1) used" << endl;
+        p->D1 = 1;
     }
 
-    p->psi_rho=0.0;
-    if(p->G28!=0)
+    p->psi_rho = 0.0;
+    if(p->G28 != 0)
     {
-        if(p->G28<0 || p->G28>3 || p->F30<=0 || p->F80>0 || !cfd_amr::scope(p,pgc))
+        if(p->G28 < 0 || p->G28 > 3 || p->F30 <= 0 || p->F80 > 0 || !cfd_amr::scope(p, pgc))
         {
-            if(p->mpirank==0)
-            cout<<"G 28 "<<p->G28<<" (one interface width on all levels: 1 that of level 0, 2 that of the finest level, 3 the mean of the levels) needs the CFD mesh refinement (G 1) with the level set (F 30): not used"<<endl;
-            p->G28=0;
+            if(p->mpirank == 0)
+                cout << "G 28 " << p->G28 << " (one interface width on all levels: 1 that of level 0, 2 that of the finest level, 3 the mean of the levels) needs the CFD mesh refinement (G 1) with the level set (F 30): not used" << endl;
+            p->G28 = 0;
         }
         else
         {
-            const double h0 = (p->j_dir==0) ? 0.5*(p->DXM+p->DZM) : (1.0/3.0)*(p->DXM+p->DYM+p->DZM);
-            p->psi_rho = p->F45*h0;
-            if(p->G28==2)
-            p->psi_rho /= pow(2.0,p->G1);
+            const double h0 = (p->j_dir == 0) ? 0.5 * (p->DXM + p->DZM) : (1.0 / 3.0) * (p->DXM + p->DYM + p->DZM);
+            p->psi_rho = p->F45 * h0;
+            if(p->G28 == 2)
+                p->psi_rho /= pow(2.0, p->G1);
 
             // G 28 3: the arithmetic mean of the cell sizes of the levels 0 to G 1 (h0/2^l), kept
             // for the whole run
-            if(p->G28==3)
+            if(p->G28 == 3)
             {
                 double hm = 0.0;
-                for(int l=0; l<=p->G1; ++l)
-                hm += h0/pow(2.0,l);
-                p->psi_rho = p->F45*hm/double(p->G1+1);
+                for(int l = 0; l <= p->G1; ++l)
+                    hm += h0 / pow(2.0, l);
+                p->psi_rho = p->F45 * hm / double(p->G1 + 1);
             }
 
-            if(p->mpirank==0)
-            cout<<"G 28 "<<p->G28<<": the density and the viscosity with one interface half width on all levels, "<<p->psi_rho
-                <<" m ("<<p->psi_rho/h0<<" cells of level 0, "<<p->psi_rho/(h0/pow(2.0,p->G1))<<" cells of level "<<p->G1<<")"<<endl;
+            if(p->mpirank == 0)
+                cout << "G 28 " << p->G28 << ": the density and the viscosity with one interface half width on all levels, " << p->psi_rho
+                     << " m (" << p->psi_rho / h0 << " cells of level 0, " << p->psi_rho / (h0 / pow(2.0, p->G1)) << " cells of level " << p->G1 << ")" << endl;
         }
     }
 
     // G 9: the density of the faces of a patch edge with the interface width of both levels
     // (cfd_amr::pr_weights): two-phase level set
-    if(p->G9!=0 && (p->G9<0 || p->G9>2 || p->F30<=0 || p->F80>0 || p->F41>0 || !cfd_amr::scope(p,pgc)))
+    if(p->G9 != 0 && (p->G9 < 0 || p->G9 > 2 || p->F30 <= 0 || p->F80 > 0 || p->F41 > 0 || !cfd_amr::scope(p, pgc)))
     {
-        if(p->mpirank==0)
-        cout<<"G 9 "<<p->G9<<" (the density of the faces of a patch edge with the interface width of both levels: 1 the mean, 2 that of the coarse level) needs the CFD mesh refinement (G 1) with the two-phase level set (F 30, not F 41): not used"<<endl;
-        p->G9=0;
+        if(p->mpirank == 0)
+            cout << "G 9 " << p->G9 << " (the density of the faces of a patch edge with the interface width of both levels: 1 the mean, 2 that of the coarse level) needs the CFD mesh refinement (G 1) with the two-phase level set (F 30, not F 41): not used" << endl;
+        p->G9 = 0;
     }
-    if(p->G9!=0 && p->G28!=0)
+    if(p->G9 != 0 && p->G28 != 0)
     {
-        if(p->mpirank==0)
-        cout<<"G 9: with one interface width on all levels (G 28 "<<p->G28<<") the two widths are the same: not used"<<endl;
-        p->G9=0;
+        if(p->mpirank == 0)
+            cout << "G 9: with one interface width on all levels (G 28 " << p->G28 << ") the two widths are the same: not used" << endl;
+        p->G9 = 0;
     }
 
     // G 29: the pressure under the patches restricted relative to the hydrostatic pressure of each
     // grid (cfd_amr::restrict_press_hydro): two-phase level set, gravity along z
-    if(p->G29!=0 && (p->G29!=1 || p->F30<=0 || p->F80>0 || p->F41>0 || p->W20!=0.0 || p->W21!=0.0 || p->W22==0.0 || !cfd_amr::scope(p,pgc)))
+    if(p->G29 != 0 && (p->G29 != 1 || p->F30 <= 0 || p->F80 > 0 || p->F41 > 0 || p->W20 != 0.0 || p->W21 != 0.0 || p->W22 == 0.0 || !cfd_amr::scope(p, pgc)))
     {
-        if(p->mpirank==0)
-        cout<<"G 29 "<<p->G29<<" (the pressure under the patches relative to the hydrostatic pressure of each grid) needs the CFD mesh refinement (G 1) with the two-phase level set (F 30, not F 41) and gravity along z: not used"<<endl;
-        p->G29=0;
+        if(p->mpirank == 0)
+            cout << "G 29 " << p->G29 << " (the pressure under the patches relative to the hydrostatic pressure of each grid) needs the CFD mesh refinement (G 1) with the two-phase level set (F 30, not F 41) and gravity along z: not used" << endl;
+        p->G29 = 0;
     }
-    if(p->G29==1 && p->G7!=0)
+    if(p->G29 == 1 && p->G7 != 0)
     {
-        if(p->mpirank==0)
-        cout<<"G 29: with the subcycling (G 7 1) the cells under the patches keep the pressure of their own level (it is not restricted): not used"<<endl;
-        p->G29=0;
+        if(p->mpirank == 0)
+            cout << "G 29: with the subcycling (G 7 1) the cells under the patches keep the pressure of their own level (it is not restricted): not used" << endl;
+        p->G29 = 0;
     }
 
     // F 48 (the narrow band of the level set, levelset_band.h): the reinitialisation reini_RK3 (F 40 3)
     // and the transport of the level set of momentum_rk with F 35 5.  At least the cells that read
     // the level set as a distance: the smoothed interface and the stencil next to it (F 45 + 3), the
     // flag of the mesh refinement (G 24 interface thicknesses), the band of the time step (N 57)
-    if(p->F48>0.0)
+    if(p->F48 > 0.0)
     {
-        if(p->F30<=0 || p->F80>0 || p->F81>0 || !(p->F40==3 || p->F40==23))
+        if(p->F30 <= 0 || p->F80 > 0 || p->F81 > 0 || !(p->F40 == 3 || p->F40 == 23))
         {
-            if(p->mpirank==0)
-            cout<<"F 48 (the narrow band of the level set) needs the level set (F 30) with the reinitialisation F 40 3: not used"<<endl;
-            p->F48=0.0;
+            if(p->mpirank == 0)
+                cout << "F 48 (the narrow band of the level set) needs the level set (F 30) with the reinitialisation F 40 3: not used" << endl;
+            p->F48 = 0.0;
         }
         else
         {
-            double wmin = MAX(MAX(p->F45+3.0,p->G24*p->F45+1.0),p->N57+2.0);
+            double wmin = MAX(MAX(p->F45 + 3.0, p->G24 * p->F45 + 1.0), p->N57 + 2.0);
             // G 28: the smoothed interface in cells of the finest level
-            if(p->psi_rho>0.0)
+            if(p->psi_rho > 0.0)
             {
-                const double h0 = (p->j_dir==0) ? 0.5*(p->DXM+p->DZM) : (1.0/3.0)*(p->DXM+p->DYM+p->DZM);
-                wmin = MAX(wmin,p->psi_rho/(h0/pow(2.0,p->G1))+3.0);
+                const double h0 = (p->j_dir == 0) ? 0.5 * (p->DXM + p->DZM) : (1.0 / 3.0) * (p->DXM + p->DYM + p->DZM);
+                wmin = MAX(wmin, p->psi_rho / (h0 / pow(2.0, p->G1)) + 3.0);
             }
-            if(p->F48<wmin)
+            if(p->F48 < wmin)
             {
-                if(p->mpirank==0)
-                cout<<"F 48 "<<p->F48<<": the narrow band is at least F 45 + 3 (G 28: the interface width + 3), G 24 F 45 + 1 and N 57 + 2 cells: F 48 "<<wmin<<endl;
-                p->F48=wmin;
+                if(p->mpirank == 0)
+                    cout << "F 48 " << p->F48 << ": the narrow band is at least F 45 + 3 (G 28: the interface width + 3), G 24 F 45 + 1 and N 57 + 2 cells: F 48 " << wmin << endl;
+                p->F48 = wmin;
             }
-            if(p->mpirank==0)
-            cout<<"F 48 "<<p->F48<<": the level set in a narrow band, the reinitialisation"<<(p->F35==5 ? " and the transport" : " (the transport on all cells: F 35 is not 5)")<<" within "<<p->F48<<" cells of the free surface"<<endl;
+            if(p->mpirank == 0)
+                cout << "F 48 " << p->F48 << ": the level set in a narrow band, the reinitialisation" << (p->F35 == 5 ? " and the transport" : " (the transport on all cells: F 35 is not 5)") << " within " << p->F48 << " cells of the free surface" << endl;
         }
     }
 
+    // N 67 (the face density of the pressure gradient p(n) in the momentum step): the one-step scheme N 40 5
+    if(p->N67 > 0 && p->mpirank == 0 && !(p->N40 == 5 && p->F30 > 0))
+        cout << "N 67 needs the one-step scheme N 40 5 with the level set (F 30): not used" << endl;
+
     // N 57 (the time step with the band around the free surface) is in ietimestep and etimestep (level 0)
     // and in cfd_amr::timestep (the patches of the mesh refinement)
-    if(p->N57>0.0 && p->mpirank==0 && (p->F30<=0 || p->N48==0))
-    cout<<"N 57 needs the level set (F 30) and the adaptive time step (N 48 1): not used"<<endl;
+    if(p->N57 > 0.0 && p->mpirank == 0 && (p->F30 <= 0 || p->N48 == 0))
+        cout << "N 57 needs the level set (F 30) and the adaptive time step (N 48 1): not used" << endl;
 
     // N 54 (gravity out of the acceleration term of the time step) is in the Runge-Kutta momentum
-    if(p->N54>0.0 && !mom_rk)
+    if(p->N54 > 0.0 && !mom_rk)
     {
-        if(p->mpirank==0)
-        cout<<"N 54 needs the Runge-Kutta momentum (N 40 2, 3, 4, 12, 13, 22, 23, 24, 33, 44, F 80 not 4): the time step with gravity (N 54 0)"<<endl;
+        if(p->mpirank == 0)
+            cout << "N 54 needs the Runge-Kutta momentum (N 40 2, 3, 4, 12, 13, 22, 23, 24, 33, 44, F 80 not 4): the time step with gravity (N 54 0)" << endl;
 
-        p->N54=0.0;
+        p->N54 = 0.0;
     }
 
     // the point-implicit VRANS resistance (B 268 1) is in momentum_rk, explicit for the other schemes
-    if(!mom_rk && p->B268==1)
+    if(!mom_rk && p->B268 == 1)
     {
-    p->B268=0;
+        p->B268 = 0;
 
-        if(p->mpirank==0 && (p->B200==1 || p->S10==2))
-        cout<<"VRANS: B 268 1 needs momentum_rk, explicit resistance used"<<endl;
+        if(p->mpirank == 0 && (p->B200 == 1 || p->S10 == 2))
+            cout << "VRANS: B 268 1 needs momentum_rk, explicit resistance used" << endl;
     }
 
-    if((p->N40==3 || p->N40==23) && p->F80==4)
-    pmom = new momentum_FC3_PLIC(p,a,pgc,pconvec,pdiff,ppress,ppois,pturb,psolv,ppoissonsolv,pflow,pheat,pconc,preini,pfsi);
+    if((p->N40 == 3 || p->N40 == 23) && p->F80 == 4)
+        pmom = new momentum_FC3_PLIC(p, a, pgc, pconvec, pdiff, ppress, ppois, pturb, psolv, ppoissonsolv, pflow, pheat, pconc, preini, pfsi);
 
-    if(p->N40==13 && p->F80==4)
-    pmom = new momentum_RK3_PLIC(p,a,pgc,pconvec,pdiff,ppress,ppois,pturb,psolv,ppoissonsolv,pflow,pheat,pconc,pfsi);
+    if(p->N40 == 13 && p->F80 == 4)
+        pmom = new momentum_RK3_PLIC(p, a, pgc, pconvec, pdiff, ppress, ppois, pturb, psolv, ppoissonsolv, pflow, pheat, pconc, pfsi);
 
-    if(p->N40==33 && p->F80==4)
-    pmom = new momentum_FCC3_PLIC(p,a,pgc,pconvec,pdiff,ppress,ppois,pturb,psolv,ppoissonsolv,pflow,pheat,pconc,preini,pfsi);
-
-
+    if(p->N40 == 33 && p->F80 == 4)
+        pmom = new momentum_FCC3_PLIC(p, a, pgc, pconvec, pdiff, ppress, ppois, pturb, psolv, ppoissonsolv, pflow, pheat, pconc, preini, pfsi);
 }
 
 void driver::patchBC_logic()
 {
-    if((p->B440>0 || p->B441>0 || p->B442>0) && p->A10==2)
-    pBC = new patchBC_2D(p,pgc);
+    if((p->B440 > 0 || p->B441 > 0 || p->B442 > 0) && p->A10 == 2)
+        pBC = new patchBC_2D(p, pgc);
 
-    if((p->B440>0 || p->B441>0 || p->B442>0) && p->A10==6)
-    pBC = new patchBC(p,pgc);
+    if((p->B440 > 0 || p->B441 > 0 || p->B442 > 0) && p->A10 == 6)
+        pBC = new patchBC(p, pgc);
 
-    if((p->B440==0 && p->B441==0 && p->B442==0) || (p->A10!=2 && p->A10!=6))
-    pBC = new patchBC_void(p);
+    // NHFLOW: the semi-implicit step (A 510 11/12/13) only, on the slice faces as SFLOW (nhflow_momentum_SI::bc_setup)
+    if((p->B440 > 0 || p->B441 > 0 || p->B442 > 0) && p->A10 == 5)
+    {
+        if(p->A534 != 1)
+        {
+            if(p->mpirank == 0)
+                cout << "!!! NHFLOW: patch boundary conditions (B 411-422 on B 440-442) only with the semi-implicit step (A 510 11/12/13) !!!" << endl;
+            exit(1);
+        }
+
+        pBC = new patchBC_2D(p, pgc);
+    }
+
+    if((p->B440 == 0 && p->B441 == 0 && p->B442 == 0) || (p->A10 != 2 && p->A10 != 5 && p->A10 != 6))
+        pBC = new patchBC_void(p);
 }

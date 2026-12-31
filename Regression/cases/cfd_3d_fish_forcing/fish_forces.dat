@@ -1,0 +1,12 @@
+# the forces of a school on the water [N] (Regression: cfd_3d_fish_forcing): x y z fx fy fz
+# from t = 0: two fish standing in the current (drag at the body, thrust at the tail: they cancel), and two held by
+# a net (a sink against the current); from t = 0.3 s the held fish are gone
+0.60 0.30 0.20 0.004 0.0 0.0
+0.65 0.30 0.20 -0.004 0.0 0.0
+0.60 0.70 0.20 0.004 0.001 0.0
+0.65 0.70 0.20 -0.004 -0.001 0.0
+1.00 0.40 0.15 -0.006 0.0 0.0
+1.00 0.60 0.25 -0.006 0.0 0.001
+t 0.3
+0.60 0.30 0.20 0.004 0.0 0.0
+0.65 0.30 0.20 -0.004 0.0 0.0

@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si11_flood_island",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_si11_flood_island",
+ "same_as_rtol": 1e-05,
+ "description": "sflow_2d_si11_flood_island on the reference device in double (A 270 3): the wetting and drying iteration of the eta system on the device (pattern, rows and island search as kernels), within 1e-05 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "wetdry",
+  "flood",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270), semi-implicit step: the wetting and drying iteration of the eta system (A 229) at a flood front"
+ ],
+ "architect": "Hans Bihs"
+}

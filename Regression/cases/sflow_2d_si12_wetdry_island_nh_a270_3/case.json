@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si12_wetdry_island_nh",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_si12_wetdry_island_nh",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_si12_wetdry_island_nh on the reference device in double (A 270 3): the non-hydrostatic pressure on the device (coupled level and pressure, FGMRES with the multigrid preconditioner), within 0.001 of the CPU run (the pressure: the solves of both stop at 1e-6 of a right-hand side that the level dominates; level and discharges within about 1e-6).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270) in double: the non-hydrostatic pressure A 220 3 with A 210 12, wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}

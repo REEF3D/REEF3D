@@ -23,10 +23,10 @@ Author: Hans Bihs
 #ifndef REINI_RK3_H_
 #define REINI_RK3_H_
 
-#include"reini.h"
-#include"field4.h"
-#include"increment.h"
-#include<vector>
+#include "field4.h"
+#include "increment.h"
+#include "reini.h"
+#include <vector>
 
 class reinidisc;
 class picard;
@@ -36,26 +36,32 @@ using namespace std;
 class reini_RK3 final : public reini, public increment
 {
 public:
-	reini_RK3(lexer* p,int);
-	virtual ~reini_RK3();
-	void start(fdm*,lexer*,field&,ghostcell*,ioflow*) override final;
+    reini_RK3(lexer *p, int);
+    virtual ~reini_RK3();
+    void start(fdm *, lexer *, field &, ghostcell *, ioflow *) override final;
 
-	int *sizeM;
-	field4 frk1,frk2,dt;
+    int *sizeM;
+    field4 frk1, frk2, dt;
 
 private:
     picard *ppicard;
-	reinidisc *prdisc;
-    class reinidisc_f *prdisc_band;     // prdisc, for the narrow band (F 48)
+    reinidisc *prdisc;
+    class reinidisc_f *prdisc_band;  // prdisc, for the narrow band (F 48)
     std::vector<unsigned char> band, bandt;
 
-	void step(lexer*, fdm*);
-    void time_preproc(lexer*);
+    // the reinitialisation on a device (F 49), reini_RK3_device.cpp
+    struct reini_device_host *dh;
+    int devtried;
+    void device_setup(lexer *, fdm *, ghostcell *);
+    bool device_start(lexer *, fdm *, ghostcell *, field &, const unsigned char *);
+    void device_release();
 
-	
-	double starttime,endtime;
+    void step(lexer *, fdm *);
+    void time_preproc(lexer *);
 
-	int gcval_phi,gcval_ro,gcval_iniphi,reiniter,n, gcval;
+    double starttime, endtime;
+
+    int gcval_phi, gcval_ro, gcval_iniphi, reiniter, n, gcval;
 };
 
 #endif

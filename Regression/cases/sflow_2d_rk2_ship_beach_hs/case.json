@@ -1,0 +1,16 @@
+{
+ "description": "sflow_2d_rk2_ship_basin_hs with the numerical beach of the ship case (B 99 1, the zones of B 107 at x+ and along both sides), explicit step A 210 2, hydrostatic, 150 steps: the hump wave enters the zone along y = 0. The CPU run of the device cases sflow_2d_rk2_ship_beach_hs_a270_*.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 150,
+ "tags": [
+  "2d",
+  "sflow",
+  "solids",
+  "relaxation"
+ ],
+ "covers": [
+  "SFLOW explicit step with the numerical beach (the CPU run of the device cases)"
+ ],
+ "architect": "Hans Bihs"
+}

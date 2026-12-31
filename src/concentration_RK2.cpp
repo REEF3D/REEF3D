@@ -20,75 +20,72 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"concentration_RK2.h"
-#include"lexer.h"
-#include"fdm.h"
-#include"ghostcell.h"
-#include"convection.h"
-#include"diffusion.h"
-#include"ioflow.h"
-#include"turbulence.h"
-#include"solver.h"
-#include"fluid_update_fsf_concentration.h"
+#include "concentration_RK2.h"
+#include "convection.h"
+#include "diffusion.h"
+#include "fdm.h"
+#include "fluid_update_fsf_concentration.h"
+#include "ghostcell.h"
+#include "ioflow.h"
+#include "lexer.h"
+#include "solver.h"
+#include "turbulence.h"
 
-concentration_RK2::concentration_RK2(lexer* p, fdm* a, ghostcell *pgc) : bc_concentration(p), concentration_io(p,a)
+concentration_RK2::concentration_RK2(lexer *p, fdm *a, ghostcell *pgc) : bc_concentration(p), concentration_io(p, a)
 {
-	gcval_concentration=80;
+    gcval_concentration = 80;
 }
 
 concentration_RK2::~concentration_RK2()
 {
 }
 
-void concentration_RK2::start(fdm* a, lexer* p, convection* pconvec, diffusion* pdiff, turbulence *pturb, solver* psolv, ghostcell* pgc, ioflow* pflow)
+void concentration_RK2::start(fdm *a, lexer *p, convection *pconvec, diffusion *pdiff, turbulence *pturb, solver *psolv, ghostcell *pgc, ioflow *pflow)
 {
     field4 ark1(p);
-    
+
     // Step 1
-    starttime=pgc->timer();
+    starttime = pgc->timer();
 
-    clearrhs(p,a,pgc);
-    pconvec->start(p,a,C,4,a->u,a->v,a->w);
-	pdiff->diff_scalar(p,a,pgc,psolv,C,a->visc,a->eddyv,1.0,1.0);
+    clearrhs(p, a, pgc);
+    pconvec->start(p, a, C, 4, a->u, a->v, a->w);
+    pdiff->diff_scalar(p, a, pgc, psolv, C, a->visc, a->eddyv, 1.0, 1.0);
+    add_source(p, a);
 
-	LOOP
-	ark1(i,j,k) = C(i,j,k)
-				+ p->dt*a->L(i,j,k);
+    LOOP
+        ark1(i, j, k) = C(i, j, k) + p->dt * a->L(i, j, k);
 
-    bc_concentration_start(p,a,pgc,ark1);
-	pgc->start4(p,ark1,gcval_concentration);
+    bc_concentration_start(p, a, pgc, ark1);
+    pgc->start4(p, ark1, gcval_concentration);
 
+    // Step 2
+    clearrhs(p, a, pgc);
+    pconvec->start(p, a, ark1, 4, a->u, a->v, a->w);
+    pdiff->diff_scalar(p, a, pgc, psolv, ark1, a->visc, a->eddyv, 1.0, 0.5);
+    add_source(p, a);
 
-// Step 2
-    clearrhs(p,a,pgc);
-    pconvec->start(p,a,ark1,4,a->u,a->v,a->w);
-	pdiff->diff_scalar(p,a,pgc,psolv,ark1,a->visc,a->eddyv,1.0,0.5);
+    LOOP
+        C(i, j, k) = 0.5 * C(i, j, k) + 0.5 * ark1(i, j, k) + 0.5 * p->dt * a->L(i, j, k);
 
-	LOOP
-	C(i,j,k) = 0.5*C(i,j,k)
-				+ 0.5*ark1(i,j,k)
-				+ 0.5*p->dt*a->L(i,j,k);
-	
-    bc_concentration_start(p,a,pgc,C);
-	pgc->start4(p,C,gcval_concentration);
+    bc_concentration_start(p, a, pgc, C);
+    pgc->start4(p, C, gcval_concentration);
 
-	pupdate->start(p,a,pgc,a->u,a->v,a->w);
+    pupdate->start(p, a, pgc, a->u, a->v, a->w);
 
-	p->concentrationtime=pgc->timer()-starttime;
-
+    p->concentrationtime = pgc->timer() - starttime;
 }
 
-void concentration_RK2::ttimesave(lexer *p, fdm* a)
+void concentration_RK2::ttimesave(lexer *p, fdm *a)
 {
 }
 
 void concentration_RK2::clearrhs(lexer *p, fdm *a, ghostcell *pgc)
 {
-    int n=0;
-	LOOP
-	{
-    a->L(i,j,k)=0.0;
-	a->rhsvec.V[n]=0.0;
-	++n;
-	}
+    int n = 0;
+    LOOP
+    {
+        a->L(i, j, k) = 0.0;
+        a->rhsvec.V[n] = 0.0;
+        ++n;
+    }
 }

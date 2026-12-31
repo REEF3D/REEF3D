@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_dambreak_onestep_singlephase_f67",
+ "np": 1,
+ "steps": 80,
+ "ctrl_add": [
+  "F 69 1"
+ ],
+ "description": "cfd_2d_dambreak_onestep_singlephase_f67 with the local volume correction F 69 1 (momentum_rk::levelset_volume_local): the water the step loses against a conservative transport of H(phi) put back where the surface is curved (validation CFD AMR speed/32).",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "singlephase"
+ ],
+ "covers": [
+  "momentum_rk::levelset_volume_local, levelset_h, levelset_volume (F 69) with the single phase"
+ ],
+ "architect": "Hans Bihs"
+}

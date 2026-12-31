@@ -20,101 +20,82 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"fdm2D.h"
-#include"lexer.h"
+#include "fdm2D.h"
+#include "lexer.h"
+#include "sflow_memory.h"
 
 fdm2D::fdm2D(lexer *p)
-			: U(p),V(p),W(p),UH(p),VH(p),WH(p),UA(p),VA(p),MX(p),MY(p),
-            Fx(p),Fs(p),Fn(p),FEx(p),
-            Fy(p),Fe(p),Fw(p),FEy(p),
-    
-            Ss(p),Sn(p),SSx(p),
-            Se(p),Sw(p),SSy(p),
-    
-            Un(p),Us(p),
-            Ue(p),Uw(p),
-    
-            Vn(p),Vs(p),
-            Ve(p),Vw(p),
-    
-            Wn(p),Ws(p),
-            We(p),Ww(p),
-    
-            UHn(p),UHs(p),
-            UHe(p),UHw(p),
-    
-            VHn(p),VHs(p),
-            VHe(p),VHw(p),
-    
-            WHn(p),WHs(p),
-            WHe(p),WHw(p), 
-            
-            QUn(p),QUs(p),
-            QUe(p),QUw(p),
-            QVn(p),QVs(p),
-            QVe(p),QVw(p),
-            
-            WL(p),
-            ETAs(p),ETAn(p),
-            ETAe(p),ETAw(p),
-            
-            Ds(p),Dn(p),
-            De(p),Dw(p),
-            
-            dfx(p),dfy(p),
-    
-    
-            eta(p),eta_n(p),
-            P(p),Pn(p),Q(p),Qn(p),
-            F(p),G(p),H(p),L(p),
-            Fext(p),Gext(p),Hext(p),
-            ws(p),
-            press(p),
-            eddyv(p),kin(p),eps(p),
-            bed(p),bed0(p),depth(p),
-            solidbed(p),topobed(p),
-            bednode(p),
-            hx(p),hy(p),hp(p),
-            xvec(p),rhsvec(p),M(p),
-            dpx(p),dpy(p),test(p),pbh(p),Hs(p),fs(p),
-            fx(p),fy(p),fz(p),
-            breaking(p),breaking_print(p),vb(p),
-            wet1(p),deep1(p),wet2(p),deep2(p),
-            nodeval(p),
-            cmu(0.09),
-            ks(p),spiral(p)
+    : U(p), V(p), W(p), UH(p), VH(p), WH(p), UA(p), VA(p), MX(p), MY(p),
+      Fx(p), Fs(p, sflow_face_fluxes(p)), Fn(p, sflow_face_fluxes(p)), FEx(p),
+      Fy(p), Fe(p, sflow_face_fluxes(p)), Fw(p, sflow_face_fluxes(p)), FEy(p),
+
+      Ss(p), Sn(p),
+      Se(p), Sw(p),
+
+      Un(p), Us(p),
+      Ue(p, sflow_tangential_faces(p)), Uw(p, sflow_tangential_faces(p)),
+
+      Vn(p, sflow_tangential_faces(p)), Vs(p, sflow_tangential_faces(p)),
+      Ve(p), Vw(p),
+
+      Wn(p, sflow_w_faces(p)), Ws(p, sflow_w_faces(p)),
+      We(p, sflow_w_faces(p)), Ww(p, sflow_w_faces(p)),
+
+      UHn(p), UHs(p),
+      UHe(p), UHw(p),
+
+      VHn(p), VHs(p),
+      VHe(p), VHw(p),
+
+      WHn(p, sflow_wh_faces(p)), WHs(p, sflow_wh_faces(p)),
+      WHe(p, sflow_wh_faces(p)), WHw(p, sflow_wh_faces(p)),
+
+      QUn(p, sflow_bous_faces(p)), QUs(p, sflow_bous_faces(p)),
+      QUe(p, sflow_bous_faces(p)), QUw(p, sflow_bous_faces(p)),
+      QVn(p, sflow_bous_faces(p)), QVs(p, sflow_bous_faces(p)),
+      QVe(p, sflow_bous_faces(p)), QVw(p, sflow_bous_faces(p)),
+
+      WL(p),
+      ETAs(p), ETAn(p),
+      ETAe(p), ETAw(p),
+
+      Ds(p), Dn(p),
+      De(p), Dw(p),
+
+      dfx(p), dfy(p),
+
+      eta(p), eta_n(p),
+      P(p), Q(p),
+      F(p), G(p), H(p), L(p),
+      Fext(p), Gext(p), Hext(p),
+      ws(p),
+      press(p),
+      eddyv(p), kin(p),
+      bed(p), bed0(p), depth(p),
+      solidbed(p), topobed(p),
+      bednode(p),
+      hx(p), hy(p), hp(p),
+      xvec(p), rhsvec(p), M(p),
+      test(p), pbh(p), Hs(p), fs(p),
+      fx(p), fy(p), fz(p),
+      breaking(p), breaking_print(p), vb(p),
+      wet1(p), deep1(p), wet2(p), deep2(p),
+      nodeval(p),
+      cmu(0.09),
+      ks(p), spiral(p)
 {
 
-	inverse=1.0/p->DXM;
+    inverse = 1.0 / p->DXM;
 
-	maxF=0.0;
-	maxG=0.0; 
-	maxK=0.0;
-	maxE=0.0;
+    maxF = 0.0;
+    maxG = 0.0;
+    maxK = 0.0;
+    maxE = 0.0;
 
-	sigT=0.9;
+    sigT = 0.9;
 
-	gi=p->W20;
-	gj=p->W21;
-	gk=p->W22;
-
-
+    gi = p->W20;
+    gj = p->W21;
+    gk = p->W22;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 

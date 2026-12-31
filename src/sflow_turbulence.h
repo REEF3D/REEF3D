@@ -25,16 +25,15 @@ Author: Hans Bihs
 
 class fdm2D;
 class lexer;
-class sflow_convection;
 class sflow_diffusion;
 class solver2D;
 class ghostcell;
 class ioflow;
 class slice;
 
-#include<fstream>
+#include <fstream>
 
-#include<functional>
+#include <functional>
 
 using namespace std;
 
@@ -42,23 +41,21 @@ class sflow_turbulence
 {
 
 public:
-
-    virtual ~sflow_turbulence() {}    // deleted through the base pointer
+    virtual ~sflow_turbulence() {}  // deleted through the base pointer
     // checkpoints (P 48, I 45): the arrays of the object that carry over to the next step
-    virtual void ckpt_fields(const std::function<void(const char*, char, double*)>&, const std::function<void(const char*, char, int*)>&) {}
-	virtual void start(lexer*, fdm2D*, ghostcell*, sflow_convection*, sflow_diffusion*, solver2D*, ioflow*)=0;
-	virtual void ktimesave(lexer*, fdm2D*, ghostcell*)=0;
-	virtual void etimesave(lexer*, fdm2D*, ghostcell*)=0;
-    
-    virtual void print_2D(lexer*, fdm2D*, ghostcell*,std::ostream&)=0;
-    virtual void kinget(int,int,double)=0;
-    virtual void epsget(int,int,double)=0;
-    virtual double kinval(int,int)=0;
-    virtual double epsval(int,int)=0;
-	virtual void name_pvtp(lexer*, fdm2D*, ghostcell*,ofstream&)=0;
-    virtual void name_vtp(lexer*, fdm2D*, ghostcell*,std::ostream &, int*, int &)=0;
-    virtual void offset_ParaView_2D(lexer*, int*, int &)=0;
-	
+    virtual void ckpt_fields(const std::function<void(const char *, char, double *)> &, const std::function<void(const char *, char, int *)> &) {}
+    virtual void start(lexer *, fdm2D *, ghostcell *, sflow_diffusion *, solver2D *, ioflow *) = 0;
+    virtual void ktimesave(lexer *, fdm2D *, ghostcell *) = 0;
+    virtual void etimesave(lexer *, fdm2D *, ghostcell *) = 0;
+
+    virtual void print_2D(lexer *, fdm2D *, ghostcell *, std::ostream &) = 0;
+    virtual void kinget(int, int, double) = 0;
+    virtual void epsget(int, int, double) = 0;
+    virtual double kinval(int, int) = 0;
+    virtual double epsval(int, int) = 0;
+    virtual void name_pvtp(lexer *, fdm2D *, ghostcell *, ofstream &) = 0;
+    virtual void name_vtp(lexer *, fdm2D *, ghostcell *, std::ostream &, int *, int &) = 0;
+    virtual void offset_ParaView_2D(lexer *, int *, int &) = 0;
 };
 
 #endif

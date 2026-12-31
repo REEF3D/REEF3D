@@ -20,13 +20,13 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-
 #ifndef SEASTATE_NHFLOW_H_
 #define SEASTATE_NHFLOW_H_
 
-#include"seastate_coupling.h"
+#include "seastate_coupling.h"
 
 class fdm_nhf;
+class nhflow_amr;
 
 using namespace std;
 
@@ -55,32 +55,50 @@ depth-averaged quantities:
 With surfbeat the x- edge is open for the NHFLOW ghost cells (lexer
 open_xm = 1, as the Flather/Riemann edges of iowave), so that ghostcell
 keeps the long-wave values. Not with mesh refinement (G 1).
+
+Curvilinear and multi-block grids (G 50): the remote waves only (A 750 2,
+SEASTATE on its own grid). The host maps between its grids and the wave
+grid at the physical cell centres (seastate_coupling_grids.cpp); on a
+multi-block grid every block has a seastate_nhflow of its own that holds
+its wave fields (Fw, Gw, divM, Hs, Tp; no wave model), so the momentum of
+the block applies them as level 0 does. The set-up exchange waits for the
+blocks (attach, after nhflow_amr::ini).
 --------------------------------------------------------------------*/
 
 class seastate_nhflow : public seastate_coupling
 {
 public:
-    seastate_nhflow(lexer*, fdm_nhf*, ghostcell*);
+    seastate_nhflow(lexer *, fdm_nhf *, ghostcell *);
     virtual ~seastate_nhflow() = default;
 
-    void ini(lexer*, fdm_nhf*, ghostcell*);
+    void ini(lexer *, fdm_nhf *, ghostcell *);
+
+    // multi-block grid (G 50 1): the blocks of nhflow_amr (after its ini) get their seastate_nhflow, then the set-up
+    // exchange with the remote waves
+    void attach(lexer *, fdm_nhf *, ghostcell *, nhflow_amr *);
 
     // every NHFLOW step, before the momentum step: wave step when due
-    void start(lexer*, fdm_nhf*, ghostcell*);
+    void start(lexer *, fdm_nhf *, ghostcell *);
 
     // momentum right-hand side (every RK stage, every layer) and continuity source (A 751 2)
-    void u_source(lexer*, fdm_nhf*);
-    void v_source(lexer*, fdm_nhf*);
-    void mass_source(lexer*, fdm_nhf*, slice&);
+    void u_source(lexer *, fdm_nhf *);
+    void v_source(lexer *, fdm_nhf *);
+    void mass_source(lexer *, fdm_nhf *, slice &);
 
     // long-wave boundary (surfbeat): ghost cells of the x- side
-    void ghostcells(lexer*, fdm_nhf*, double *UH, double *VH, double *WH);
-    void wl_ghostcells(lexer*, fdm_nhf*, slice &WL);
+    void ghostcells(lexer *, fdm_nhf *, double *UH, double *VH, double *WH);
+    void wl_ghostcells(lexer *, fdm_nhf *, slice &WL);
 
 private:
-    void average(lexer*, fdm_nhf*);
+    void average(lexer *, fdm_nhf *);
 
-    slice4 Ub,Vb;
+    // the grids of a curvilinear or multi-block host on this rank (level 0 first), their depth-averaged velocities
+    void host_grids(lexer *, fdm_nhf *, std::vector<seastate_host_grid> &);
+
+    slice4 Ub, Vb;
+
+    nhflow_amr *pamr = nullptr;  // multi-block grid: the blocks
+    bool pending = false;        // the set-up exchange waits for the blocks (attach)
 };
 
 #endif

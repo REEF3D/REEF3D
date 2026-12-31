@@ -20,26 +20,26 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Widar W. Wang
 --------------------------------------------------------------------*/
 
-#include"wave_lib_spectrum.h"
-#include"lexer.h"
-#include"ghostcell.h"
-#include <ctime>        // std::time
-#include <cstdlib>      // std::rand, std::srand
-#include <random>
+#include "ghostcell.h"
+#include "lexer.h"
+#include "wave_lib_spectrum.h"
 #include <algorithm>
+#include <cstdlib>  // std::rand, std::srand
+#include <ctime>    // std::time
 #include <numeric>
+#include <random>
 #include <vector>
 
-void wave_lib_spectrum::directional_spreading(lexer* p) // modified
+void wave_lib_spectrum::directional_spreading(lexer *p)  // modified
 {
     int n, q;
     int count;
 
     // calc delta beta
-    if(p->B130==0)
-    dbeta = 1.0;
+    if(p->B130 == 0)
+        dbeta = 1.0;
 
-    if(p->B130>0)
+    if(p->B130 > 0)
     {
 
         /*if(p->B133 % 2==0)
@@ -57,7 +57,7 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
         // Special handling for 2D spectrum file (B85==11)
         // Use file frequencies and directions directly - no interpolation
         // =================================================================
-        if(p->B85==11)
+        if(p->B85 == 11)
         {
             // Use file directions directly (p->B133 already set in wave_lib_spectrum.cpp)
 
@@ -76,12 +76,12 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
 
             // Calculate dbeta (average directional spacing from file)
             if(ptnum_dir_2d > 1)
-                dbeta = (dir_2d[ptnum_dir_2d-1] - dir_2d[0]) / double(ptnum_dir_2d - 1);
+                dbeta = (dir_2d[ptnum_dir_2d - 1] - dir_2d[0]) / double(ptnum_dir_2d - 1);
             else
                 dbeta = 0.0;
 
             // Setup wi array - expand frequencies
-            double* Si_temp;
+            double *Si_temp;
             p->Darray(Si_temp, p->wN);
 
             for(n = 0; n < p->wN; ++n)
@@ -152,29 +152,29 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
             // Update p->wN to total components
             p->wN *= p->B133;
 
-            if(p->mpirank==0)
-                cout<<"2D Spectrum: dbeta = "<<dbeta<<" rad"<<endl;
+            if(p->mpirank == 0)
+                cout << "2D Spectrum: dbeta = " << dbeta << " rad" << endl;
         }
         // =================================================================
         // End of B85==11 special handling
         // Below: Standard directional spreading (analytical methods)
         // =================================================================
-        else if(p->B136==4 && p->B84!=2)
+        else if(p->B136 == 4 && p->B84 != 2)
         {
-            if(p->mpirank==0)
-            cout<<"!!! B 136 4 (equal energy directions) needs B 84 2 (equal energy frequencies) !!!"<<endl;
+            if(p->mpirank == 0)
+                cout << "!!! B 136 4 (equal energy directions) needs B 84 2 (equal energy frequencies) !!!" << endl;
             exit(1);
         }
 
         // B 136 1, 2, 3: B 133 directions of equal width per frequency, also for B 84 2 (it gave unidirectional
         // waves at 0 deg). The sector B 132 is relative to B 131 here
-        else if(p->B136!=4)
+        else if(p->B136 != 4)
         {
             dbeta = (p->B132_e - p->B132_s) / double(p->B133 - 1);
 
-            if(p->mpirank==0)
-            cout<<"directional spreading: B 136 "<<p->B136<<", sector "<<(p->B131+p->B132_s)*180.0/PI<<" to "<<(p->B131+p->B132_e)*180.0/PI
-                <<" deg (B 132 relative to B 131 "<<p->B131*180.0/PI<<" deg)"<<endl;
+            if(p->mpirank == 0)
+                cout << "directional spreading: B 136 " << p->B136 << ", sector " << (p->B131 + p->B132_s) * 180.0 / PI << " to " << (p->B131 + p->B132_e) * 180.0 / PI
+                     << " deg (B 132 relative to B 131 " << p->B131 * 180.0 / PI << " deg)" << endl;
 
             // calc beta[i]
             count = 0;
@@ -189,7 +189,7 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
                 }
             }
 
-            double* Si_temp;
+            double *Si_temp;
             p->Darray(Si_temp, p->wN);
 
             // Calc wi
@@ -198,7 +198,7 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
 
             count = 0;
             // Double Summation Method frequency vector
-            if (p->B136==1)
+            if(p->B136 == 1)
             {
                 for(n = 0; n < p->wN; ++n)
                 {
@@ -210,32 +210,29 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
                 }
             }
             // Pascal's Single Summation Method frequency vector
-            if (p->B136==2)
+            if(p->B136 == 2)
             {
                 for(n = 0; n < p->wN; ++n)
                 {
                     for(q = 0; q < p->B133; ++q)
                     {
-                        wi[count] = Si_temp[n]+double (q)*dw[n]/double (p->B133);
+                        wi[count] = Si_temp[n] + double(q) * dw[n] / double(p->B133);
                         ++count;
                     }
                 }
             }
 
             // Yu's Single Summation Method frequency vector
-            if (p->B136==3)
+            if(p->B136 == 3)
             {
-                if(p->B138>0)
-                srand(p->B138_1);
+                // std::mt19937: the same frequencies on every platform (wave_lib_spectrum::phases_irregular)
+                std::mt19937 gen(p->B138 > 0 ? unsigned(p->B138_1) : unsigned(time(0)));
 
-                if(p->B138==0)
-                srand((unsigned)time(0));
-                
                 for(n = 0; n < p->wN; ++n)
                 {
                     for(q = 0; q < p->B133; ++q)
                     {
-                        wi[count] = Si_temp[n]+(double (q)+((float) rand()) / (float) RAND_MAX)*dw[n]/double (p->B133);
+                        wi[count] = Si_temp[n] + (double(q) + double(gen()) / 4294967295.0) * dw[n] / double(p->B133);
                         ++count;
                     }
                 }
@@ -243,15 +240,15 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
 
             // Calc dw
             for(n = 0; n < p->wN; ++n)
-            Si_temp[n] = dw[n];
+                Si_temp[n] = dw[n];
 
             count = 0;
             for(n = 0; n < p->wN; ++n)
             {
                 for(q = 0; q < p->B133; ++q)
                 {
-                dw[count] = Si_temp[n];
-                ++count;
+                    dw[count] = Si_temp[n];
+                    ++count;
                 }
             }
 
@@ -271,24 +268,24 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
 
             // single summation (B 136 2, 3): every component has its own frequency, so its own
             // wave number; k of the frequency bin gave the wrong wave length in the generation zone
-            if(p->B136==2 || p->B136==3)
-            for(n = 0; n < p->wN*p->B133; ++n)
-            {
-                const double w2 = wi[n]*wi[n];
-                double kk = ki[n];
-
-                for(int it = 0; it < 20; ++it)
+            if(p->B136 == 2 || p->B136 == 3)
+                for(n = 0; n < p->wN * p->B133; ++n)
                 {
-                    const double kd = kk*wD;
-                    const double dk = (9.81*kk*tanh(kd) - w2)/(9.81*(tanh(kd) + kd/(cosh(kd)*cosh(kd))));
-                    kk -= dk;
+                    const double w2 = wi[n] * wi[n];
+                    double kk = ki[n];
 
-                    if(fabs(dk) < 1.0e-12*kk)
-                    break;
+                    for(int it = 0; it < 20; ++it)
+                    {
+                        const double kd = kk * wD;
+                        const double dk = (9.81 * kk * tanh(kd) - w2) / (9.81 * (tanh(kd) + kd / (cosh(kd) * cosh(kd))));
+                        kk -= dk;
+
+                        if(fabs(dk) < 1.0e-12 * kk)
+                            break;
+                    }
+
+                    ki[n] = kk;
                 }
-
-                ki[n] = kk;
-            }
 
             for(n = 0; n < p->wN; ++n)
                 Si_temp[n] = Si[n];
@@ -304,20 +301,20 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
 
                 for(q = 0; q < p->B133; ++q)
                 {
-                  Di[count+q] = spreading_function(p, beta[count+q], wi[count+q]);
-                  sumD += Di[count+q]*dbeta;
+                    Di[count + q] = spreading_function(p, beta[count + q], wi[count + q]);
+                    sumD += Di[count + q] * dbeta;
                 }
 
-                if(n==0 && p->mpirank==0 && sumD < 0.9)
-                cout<<"!!! the sector B 132 holds "<<100.0*sumD<<" % of the spreading function at the first frequency !!!"<<endl;
+                if(n == 0 && p->mpirank == 0 && sumD < 0.9)
+                    cout << "!!! the sector B 132 holds " << 100.0 * sumD << " % of the spreading function at the first frequency !!!" << endl;
 
                 for(q = 0; q < p->B133; ++q)
                 {
-                  if(sumD>0.0)
-                  Di[count] /= sumD;
+                    if(sumD > 0.0)
+                        Di[count] /= sumD;
 
-                  Si[count] = Si_temp[n] * Di[count];
-                  ++count;
+                    Si[count] = Si_temp[n] * Di[count];
+                    ++count;
                 }
             }
 
@@ -326,13 +323,13 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
             // set p->wN to B86*B133
             p->wN *= p->B133;
 
-            if(p->mpirank==0)
+            if(p->mpirank == 0)
             {
                 cout << "directional spreading  dbeta: " << dbeta << "  Nj: " << p->B133 << endl;
             }
         }
 
-        else if(p->B84==2 && p->B136==4)
+        else if(p->B84 == 2 && p->B136 == 4)
         {
             // equal energy directions: every component has the energy of its frequency (equal energy, B 84 2) and
             // takes the direction at the middle of one of B 133 intervals of equal probability of D(beta|w), the
@@ -344,93 +341,105 @@ void wave_lib_spectrum::directional_spreading(lexer* p) // modified
             // directions (B 135 gave the wrong spreading and mean), and a shuffle over all frequencies.
             const int Nd = p->B133, N = p->wN;
 
-            if(Nd<1 || Nd>N || N % Nd!=0)
+            if(Nd < 1 || Nd > N || N % Nd != 0)
             {
-                if(p->mpirank==0)
-                cout<<"!!! B 133 (number of directions "<<Nd<<") must divide the number of components "<<N<<": the next ones are "
-                    <<(N/std::max(Nd,1))*Nd<<" and "<<(N/std::max(Nd,1)+1)*Nd<<" for B 86 !!!"<<endl;
+                if(p->mpirank == 0)
+                    cout << "!!! B 133 (number of directions " << Nd << ") must divide the number of components " << N << ": the next ones are "
+                         << (N / std::max(Nd, 1)) * Nd << " and " << (N / std::max(Nd, 1) + 1) * Nd << " for B 86 !!!" << endl;
                 exit(1);
             }
 
             const double ddb = 0.002;
             const int ND = std::max(int((p->B132_e - p->B132_s) / ddb) + 1, 2);
-            const double hb = (p->B132_e - p->B132_s)/double(ND-1);
-            const bool perfreq = (p->B130==2 && p->B134<=0.0);
+            const double hb = (p->B132_e - p->B132_s) / double(ND - 1);
+            const bool perfreq = (p->B130 == 2 && p->B134 <= 0.0);
 
-            std::vector<double> bt(ND), cdfb(ND,0.0);
+            std::vector<double> bt(ND), cdfb(ND, 0.0);
 
-            for(int m=0; m<ND; ++m)
-            bt[m] = p->B132_s + double(m)*hb;
+            for(int m = 0; m < ND; ++m)
+                bt[m] = p->B132_s + double(m) * hb;
 
             auto build = [&](const double w)
             {
-                double prev = spreading_function(p,bt[0],w);
+                double prev = spreading_function(p, bt[0], w);
                 cdfb[0] = 0.0;
 
-                for(int m=1; m<ND; ++m)
+                for(int m = 1; m < ND; ++m)
                 {
-                    const double v = spreading_function(p,bt[m],w);
-                    cdfb[m] = cdfb[m-1] + 0.5*(prev+v)*hb;
+                    const double v = spreading_function(p, bt[m], w);
+                    cdfb[m] = cdfb[m - 1] + 0.5 * (prev + v) * hb;
                     prev = v;
                 }
             };
 
             auto invert = [&](const double u)
             {
-                const double v = u*cdfb[ND-1];
-                int m = int(std::lower_bound(cdfb.begin(),cdfb.end(),v) - cdfb.begin());
-                m = std::min(std::max(m,1),ND-1);
-                const double h = cdfb[m]-cdfb[m-1];
+                const double v = u * cdfb[ND - 1];
+                int m = int(std::lower_bound(cdfb.begin(), cdfb.end(), v) - cdfb.begin());
+                m = std::min(std::max(m, 1), ND - 1);
+                const double h = cdfb[m] - cdfb[m - 1];
 
-                return h>0.0 ? bt[m-1] + (bt[m]-bt[m-1])*(v-cdfb[m-1])/h : bt[m];
+                return h > 0.0 ? bt[m - 1] + (bt[m] - bt[m - 1]) * (v - cdfb[m - 1]) / h : bt[m];
             };
 
             // the levels at the peak frequency, for the log and REEF3D_spreading-function.dat
             build(p->wwp);
 
-            if(p->mpirank==0)
+            if(p->mpirank == 0)
             {
-                cout<<"directional spreading: B 136 4, "<<Nd<<" equal energy directions, sector "<<p->B132_s*180.0/PI<<" to "<<p->B132_e*180.0/PI
-                    <<" deg (B 132 absolute), mean B 131 "<<p->B131*180.0/PI<<" deg"<<endl;
+                cout << "directional spreading: B 136 4, " << Nd << " equal energy directions, sector " << p->B132_s * 180.0 / PI << " to " << p->B132_e * 180.0 / PI
+                     << " deg (B 132 absolute), mean B 131 " << p->B131 * 180.0 / PI << " deg" << endl;
 
-                if(cdfb[ND-1] < 0.9)
-                cout<<"!!! the sector B 132 holds "<<100.0*cdfb[ND-1]<<" % of the spreading function: with B 136 4, B 132 is in the frame of the model, not relative to B 131 !!!"<<endl;
+                if(cdfb[ND - 1] < 0.9)
+                    cout << "!!! the sector B 132 holds " << 100.0 * cdfb[ND - 1] << " % of the spreading function: with B 136 4, B 132 is in the frame of the model, not relative to B 131 !!!" << endl;
             }
 
-            for(int q=0; q<Nd; ++q)
+            for(int q = 0; q < Nd; ++q)
             {
-                beta_n[q] = invert((double(q)+0.5)/double(Nd));
-                Di_n[q] = spreading_function(p,beta_n[q],p->wwp);
+                beta_n[q] = invert((double(q) + 0.5) / double(Nd));
+                Di_n[q] = spreading_function(p, beta_n[q], p->wwp);
             }
 
-            std::mt19937_64 gen(p->B138>0 ? (unsigned long long)p->B138_2 : (unsigned long long)time(0));
+            std::mt19937_64 gen(p->B138 > 0 ? (unsigned long long)p->B138_2 : (unsigned long long)time(0));
             std::vector<int> lvl(Nd);
-            std::iota(lvl.begin(),lvl.end(),0);
+            std::iota(lvl.begin(), lvl.end(), 0);
 
             if(!perfreq)
-            build(p->wwp);
+                build(p->wwp);
 
             for(n = 0; n < N; ++n)
             {
-                if(n % Nd==0)
-                std::shuffle(lvl.begin(),lvl.end(),gen);
+                if(n % Nd == 0)
+                {
+                    // Fisher-Yates with the draws written out: std::shuffle is not the same in libstdc++ and libc++, so
+                    // the order would differ between Linux and macOS; j uniform in [0, i] by rejection (2^64 mod (i+1))
+                    for(int i = Nd - 1; i > 0; --i)
+                    {
+                        const unsigned long long m = (unsigned long long)(i + 1), t = (0ULL - m) % m;
+                        unsigned long long r;
+                        do
+                            r = gen();
+                        while(r < t);
+                        std::swap(lvl[i], lvl[int(r % m)]);
+                    }
+                }
 
                 if(perfreq)
-                build(wi[n]);
+                    build(wi[n]);
 
-                beta[n] = invert((double(lvl[n % Nd])+0.5)/double(Nd));
+                beta[n] = invert((double(lvl[n % Nd]) + 0.5) / double(Nd));
                 sinbeta[n] = sin(beta[n]);
                 cosbeta[n] = cos(beta[n]);
 
                 // Si for the component file; the amplitudes use Sn (equal energy)
-                Di[n] = spreading_function(p,beta[n],wi[n]);
-                Si[n] = Sn[n]*Di[n];
+                Di[n] = spreading_function(p, beta[n], wi[n]);
+                Si[n] = Sn[n] * Di[n];
             }
         }
     }
 }
 
-double wave_lib_spectrum::spreading_function(lexer* p, double beta, double w)
+double wave_lib_spectrum::spreading_function(lexer *p, double beta, double w)
 {
     // D(beta) normalised to 1 over the circle, the difference to the mean direction B 131 taken in (-pi, pi],
     // so that a sector given past -180 or 180 deg still finds the peak
@@ -439,28 +448,28 @@ double wave_lib_spectrum::spreading_function(lexer* p, double beta, double w)
 
     // B 130 1: cos^s(beta - B 131) within 90 deg of B 131, the form of SWAN (DSPR POWER, m = B 134);
     // any s > 0. The factor (2/pi) was the normalisation of s = 2 only
-    if(p->B130==1)
+    if(p->B130 == 1)
     {
         s_f = p->B134;
 
-        if(fabs(d) < 0.5*PI && s_f > 0.0)
-        D = exp(lgamma(0.5*s_f + 1.0) - lgamma(0.5*s_f + 0.5))/sqrt(PI) * pow(cos(d), s_f);
+        if(fabs(d) < 0.5 * PI && s_f > 0.0)
+            D = exp(lgamma(0.5 * s_f + 1.0) - lgamma(0.5 * s_f + 0.5)) / sqrt(PI) * pow(cos(d), s_f);
     }
 
     // B 130 2: cos^2s((beta - B 131)/2) over the circle (Mitsuyasu, Longuet-Higgins). B 134 > 0 gives s, otherwise
     // s of the frequency from the peak value B 135 (Goda: (w/wp)^5 below the peak, (w/wp)^-2.5 above it).
     // G0 from log-gamma: Gamma(2s+1) overflowed above s = 85, which gave no waves (NaN)
-    if(p->B130==2)
+    if(p->B130 == 2)
     {
         if(p->B134 > 0.0)
-        s_f = p->B134;
+            s_f = p->B134;
 
         else
-        s_f = (w <= p->wwp) ? p->B135 * pow(w / p->wwp, 5.0) : p->B135 * pow(w / p->wwp, -2.5);
+            s_f = (w <= p->wwp) ? p->B135 * pow(w / p->wwp, 5.0) : p->B135 * pow(w / p->wwp, -2.5);
 
-        G_0 = exp((2.0*s_f - 1.0)*log(2.0) - log(PI) + 2.0*lgamma(s_f + 1.0) - lgamma(2.0*s_f + 1.0));
+        G_0 = exp((2.0 * s_f - 1.0) * log(2.0) - log(PI) + 2.0 * lgamma(s_f + 1.0) - lgamma(2.0 * s_f + 1.0));
 
-        D = G_0 * pow(fabs(cos(0.5*d)), 2.0 * s_f);
+        D = G_0 * pow(fabs(cos(0.5 * d)), 2.0 * s_f);
     }
 
     return D;

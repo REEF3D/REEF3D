@@ -20,37 +20,37 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"pic_f.h"
-#include<utility>
-#include"lexer.h"
-#include"fdm.h"
-#include"ghostcell.h"
-#include"fluid_update_fsf.h"
-#include"fluid_update_fsf_heat.h"
-#include"fluid_update_fsf_heat_Bouss.h"
-#include"fluid_update_fsf_comp.h"
-#include"fluid_update_fsf_concentration.h"
-#include"fluid_update_rheology.h"
-#include"fluid_update_void.h"
-#include"field1.h"
-#include"field2.h"
-#include"field3.h"
-#include<sys/stat.h>
-#include<sys/types.h>
-#include<iostream>
-#include<string>
+#include "pic_f.h"
+#include "fdm.h"
+#include "field1.h"
+#include "field2.h"
+#include "field3.h"
+#include "fluid_update_fsf.h"
+#include "fluid_update_fsf_comp.h"
+#include "fluid_update_fsf_concentration.h"
+#include "fluid_update_fsf_heat.h"
+#include "fluid_update_fsf_heat_Bouss.h"
+#include "fluid_update_rheology.h"
+#include "fluid_update_void.h"
+#include "ghostcell.h"
+#include "lexer.h"
+#include <iostream>
+#include <string>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <utility>
 
 pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, heat *pheat, concentration *pconc)
 {
-    static_assert(sizeof(pic_data)==NF*sizeof(double),"pic_data must be plain doubles");
+    static_assert(sizeof(pic_data) == NF * sizeof(double), "pic_data must be plain doubles");
 
     // the subdomain and the domain
-    xloc_s = p->XN[0+marge];
-    xloc_e = p->XN[p->knox+marge];
-    yloc_s = p->YN[0+marge];
-    yloc_e = p->YN[p->knoy+marge];
-    zloc_s = p->ZN[0+marge];
-    zloc_e = p->ZN[p->knoz+marge];
+    xloc_s = p->XN[0 + marge];
+    xloc_e = p->XN[p->knox + marge];
+    yloc_s = p->YN[0 + marge];
+    yloc_e = p->YN[p->knoy + marge];
+    zloc_s = p->ZN[0 + marge];
+    zloc_e = p->ZN[p->knoz + marge];
 
     xglo_s = pgc->globalmin(xloc_s);
     xglo_e = pgc->globalmax(xloc_e);
@@ -60,8 +60,8 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
     zglo_e = pgc->globalmax(zloc_e);
 
     fmarg = p->margin;
-    npd = p->F83>=1 ? p->F83 : 1;
-    npc = npd*npd*(p->j_dir==1 ? npd : 1);
+    npd = p->F83 >= 1 ? p->F83 : 1;
+    npc = npd * npd * (p->j_dir == 1 ? npd : 1);
 
     printtime = 0.0;
     printcount = 0;
@@ -72,14 +72,15 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
     // F 81 1, 2: the free surface and the momentum of the water from the particles, in place of
     // the level set transport; with F 81 2 the density and viscosity follow it (the fluid update of
     // the level set), F 81 1 is single phase (those of the water)
-    surface = (p->F81==1 || p->F81==2);
-    flipmode = (p->F81==1 || p->F81==2);
-    single = (p->F81==1);
-    rkstages = flipmode && p->F76==1;
+    surface = (p->F81 == 1 || p->F81 == 2);
+    flipmode = (p->F81 == 1 || p->F81 == 2);
+    single = (p->F81 == 1);
+    rkstages = flipmode && p->F76 == 1;
     staged = false;
-    apic = flipmode && (p->F77==1 || p->F77==2);
-    relaxzones = surface && p->B90>0 && (p->B98==2 || p->B99==1 || p->B99==2);
-    inflowsrc = surface && p->B60>0;
+    redist_clock = 0.0;
+    apic = flipmode && (p->F77 == 1 || p->F77 == 2);
+    relaxzones = surface && p->B90 > 0 && (p->B98 == 2 || p->B99 == 1 || p->B99 == 2);
+    inflowsrc = surface && p->B60 > 0;
     preini = ppreini;
     pflow = ppflow;
     pupdate = nullptr;
@@ -89,35 +90,35 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
     ww = wo = km3 = nullptr;
 
     gcval_phi = 51;
-    if(p->F50==2)
-    gcval_phi = 52;
-    if(p->F50==3)
-    gcval_phi = 53;
-    if(p->F50==4)
-    gcval_phi = 54;
+    if(p->F50 == 2)
+        gcval_phi = 52;
+    if(p->F50 == 3)
+        gcval_phi = 53;
+    if(p->F50 == 4)
+        gcval_phi = 54;
 
     if(surface)
     {
-        if(p->F30>0 && p->H10==0 && p->W30==0 && p->F300==0 && p->W90==0)
-        pupdate = new fluid_update_fsf(p,a,pgc);
+        if(p->F30 > 0 && p->H10 == 0 && p->W30 == 0 && p->F300 == 0 && p->W90 == 0)
+            pupdate = new fluid_update_fsf(p, a, pgc);
 
-        if(p->F30>0 && p->H10==0 && p->W30==1 && p->F300==0 && p->W90==0)
-        pupdate = new fluid_update_fsf_comp(p,a,pgc);
+        if(p->F30 > 0 && p->H10 == 0 && p->W30 == 1 && p->F300 == 0 && p->W90 == 0)
+            pupdate = new fluid_update_fsf_comp(p, a, pgc);
 
-        if(p->F30>0 && p->H10>0 && p->W90==0 && p->F300==0 && p->H3==1)
-        pupdate = new fluid_update_fsf_heat(p,a,pgc,pheat);
+        if(p->F30 > 0 && p->H10 > 0 && p->W90 == 0 && p->F300 == 0 && p->H3 == 1)
+            pupdate = new fluid_update_fsf_heat(p, a, pgc, pheat);
 
-        if(p->F30>0 && p->H10>0 && p->W90==0 && p->F300==0 && p->H3==2)
-        pupdate = new fluid_update_fsf_heat_Bouss(p,a,pgc,pheat);
+        if(p->F30 > 0 && p->H10 > 0 && p->W90 == 0 && p->F300 == 0 && p->H3 == 2)
+            pupdate = new fluid_update_fsf_heat_Bouss(p, a, pgc, pheat);
 
-        if(p->F30>0 && p->C10>0 && p->W90==0 && p->F300==0)
-        pupdate = new fluid_update_fsf_concentration(p,a,pgc,pconc);
+        if(p->F30 > 0 && p->C10 > 0 && p->W90 == 0 && p->F300 == 0)
+            pupdate = new fluid_update_fsf_concentration(p, a, pgc, pconc);
 
-        if(p->F30>0 && p->H10==0 && p->W30==0 && p->F300==0 && p->W90>0)
-        pupdate = new fluid_update_rheology(p);
+        if(p->F30 > 0 && p->H10 == 0 && p->W30 == 0 && p->F300 == 0 && p->W90 > 0)
+            pupdate = new fluid_update_rheology(p);
 
-        if(pupdate==nullptr)
-        pupdate = new fluid_update_void();
+        if(pupdate == nullptr)
+            pupdate = new fluid_update_void();
 
         uw = new field1(p);
         vw = new field2(p);
@@ -125,7 +126,6 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
         km1 = new field1(p);
         km2 = new field2(p);
         km3 = new field3(p);
-
     }
 
     if(flipmode)
@@ -135,54 +135,54 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
         wo = new field3(p);
     }
 
-    if(p->mpirank==0)
+    if(p->mpirank == 0)
     {
-    mkdir("./REEF3D_CFD_PIC",0777);
+        mkdir("./REEF3D_CFD_PIC", 0777);
 
-    logout.open("./REEF3D_CFD_PIC/REEF3D-CFD-PIC-Log.dat");
-    logout<<"t \t particles \t left_domain \t sent_between_ranks \t added \t removed \t phi_time"<<endl;
+        logout.open("./REEF3D_CFD_PIC/REEF3D-CFD-PIC-Log.dat");
+        logout << "t \t particles \t left_domain \t sent_between_ranks \t added \t removed \t phi_time" << endl;
 
-    if(flipmode)
-    cout<<"PIC (F 81 "<<p->F81<<"): the free surface and the momentum of the water from the particles"<<(single ? ", single phase, " : ", the air Eulerian, ")<<"("
-        <<(p->F77==1 ? std::string("APIC") : (p->F77==2 ? "FLIP "+std::to_string(p->F82)+" with the affine velocities" : "FLIP "+std::to_string(p->F82)))<<"), "<<npc<<" per cell"<<endl;
-    else if(surface)
-    cout<<"PIC (F 81 "<<p->F81<<"): the free surface from the particles, "<<npc<<" per cell"<<endl;
-    else
-    cout<<"PIC (F 81 "<<p->F81<<"): passive particles, "<<npc<<" per cell"<<endl;
+        if(flipmode)
+            cout << "PIC (F 81 " << p->F81 << "): the free surface and the momentum of the water from the particles" << (single ? ", single phase, " : ", the air Eulerian, ") << "("
+                 << (p->F77 == 1 ? std::string("APIC") : (p->F77 == 2 ? "FLIP " + std::to_string(p->F82) + " with the affine velocities" : "FLIP " + std::to_string(p->F82))) << "), " << npc << " per cell" << endl;
+        else if(surface)
+            cout << "PIC (F 81 " << p->F81 << "): the free surface from the particles, " << npc << " per cell" << endl;
+        else
+            cout << "PIC (F 81 " << p->F81 << "): passive particles, " << npc << " per cell" << endl;
     }
 }
 
 pic_f::~pic_f()
 {
     if(logout.is_open())
-    logout.close();
+        logout.close();
 }
 
 void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
 {
-    seed(p,a,pgc);
+    seed(p, a, pgc);
 
     // B 60: the particles of the inflow in its ghost cells
     if(inflowsrc)
-    inflow_seed(p,a,pgc);
+        inflow_seed(p, a, pgc);
 
     // the free surface of the start from the particles
     if(surface)
     {
-    phi_ini(p,a,pgc);
-    phi_build(p,a,pgc);
-    water_velocity(p,a,pgc);
+        phi_ini(p, a, pgc);
+        phi_build(p, a, pgc);
+        water_velocity(p, a, pgc);
     }
 
     for(auto &q : P)
     {
-    velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
-    if(apic)
-    affine(p,q);
+        velocity(p, a, q.x, q.y, q.z, q.u, q.v, q.w);
+        if(apic)
+            affine(p, q);
     }
 
     // the first output (on a restart, I 45 1, too: the particles are seeded again)
-    print(p,pgc);
+    print(p, pgc);
 }
 
 void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
@@ -190,7 +190,7 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
 
     // F 81 1, 2: the particles move with the velocity of the water
     if(surface)
-    water_velocity(p,a,pgc);
+        water_velocity(p, a, pgc);
 
     // F 81 1, 2: the particles take the velocity (APIC) or its change (FLIP) of the water, at
     // their position at the start of the step: the momentum step gives the velocity of the water
@@ -199,52 +199,63 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     {
         for(auto &q : P)
         {
-        std::swap(q.x,q.xn[0]);
-        std::swap(q.y,q.xn[1]);
-        std::swap(q.z,q.xn[2]);
+            std::swap(q.x, q.xn[0]);
+            std::swap(q.y, q.xn[1]);
+            std::swap(q.z, q.xn[2]);
         }
 
-        g2p(p,a);
+        g2p(p, a);
 
         for(auto &q : P)
         {
-        std::swap(q.x,q.xn[0]);
-        std::swap(q.y,q.xn[1]);
-        std::swap(q.z,q.xn[2]);
+            std::swap(q.x, q.xn[0]);
+            std::swap(q.y, q.xn[1]);
+            std::swap(q.z, q.xn[2]);
         }
     }
-    else
-    if(flipmode)
-    g2p(p,a);
+    else if(flipmode)
+        g2p(p, a);
 
     // F 76 1: they moved in the stages of the step already (pic_f::stage)
     if(!staged)
     {
-    move(p,a,pgc);
-    xchange(p,pgc);
+        move(p, a, pgc);
+        xchange(p, pgc);
     }
     staged = false;
 
-    // F 78: the redistribution against the rows and gaps of the particles
-    if(surface && p->F78>0 && p->count%p->F78==0)
-    redistribute(p,a,pgc);
+    // F 78: the redistribution against the rows and gaps of the particles, every F 78 steps at
+    // CFL 0.25. With the adaptive time step (dt in proportion to N 47) every F 78 0.25/N 47 steps:
+    // the same interval in time whatever N 47. Every 30 steps at CFL 0.08 the sloshing tank lost
+    // 1.51 % (F 81 1) and 0.73 % (F 81 2) of its energy per period, every 94 steps 1.23 % and 0.51 %
+    // (at CFL 0.25 1.11 % and 0.54 %)
+    if(surface && p->F78 > 0)
+    {
+        redist_clock += p->N48 > 0 ? p->N47 / 0.25 : 1.0;
+
+        if(redist_clock >= double(p->F78) - 1.0e-9)
+        {
+            redistribute(p, a, pgc);
+            redist_clock -= double(p->F78);
+        }
+    }
 
     if(surface)
     {
-    phi_build(p,a,pgc);
+        phi_build(p, a, pgc);
 
-    // the relaxation zones: the columns of the particles to the relaxed surface (pic_f_relax.cpp)
-    if(relaxzones)
-    zone_stretch(p,a);
+        // the relaxation zones: the columns of the particles to the relaxed surface (pic_f_relax.cpp)
+        if(relaxzones)
+            zone_stretch(p, a);
 
-    // the particles in the water (F 86)
-    if(p->F86>0 && p->count%p->F86==0)
-    reseed(p,a,pgc,true);
+        // the particles in the water (F 86)
+        if(p->F86 > 0 && p->count % p->F86 == 0)
+            reseed(p, a, pgc, true);
 
-    if(inflowsrc)
-    inflow_seed(p,a,pgc);
+        if(inflowsrc)
+            inflow_seed(p, a, pgc);
     }
 
     if(print_due(p))
-    print(p,pgc);
+        print(p, pgc);
 }

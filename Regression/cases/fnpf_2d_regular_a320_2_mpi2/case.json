@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_2d_regular",
+ "np": 2,
+ "ctrl_set": {
+  "A 320": "2"
+ },
+ "description": "as fnpf_2d_regular_a320_2 on 2 ranks: the stencils read two halo columns of the solution and of the stored solution at t^n, the result is that of one rank within the tolerance of the solves.",
+ "tags": [
+  "quick",
+  "2d",
+  "fnpf",
+  "waves",
+  "iowave",
+  "solver",
+  "mpi"
+ ],
+ "covers": [
+  "A 320 2 across the partition (two halo columns)"
+ ],
+ "same_as": "fnpf_2d_regular_a320_2",
+ "same_as_rtol": 1e-06
+}

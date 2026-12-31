@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_wetdry_island",
+ "ctrl_set": {
+  "A 220": "0",
+  "A 210": "3"
+ },
+ "ctrl_add": [
+  "A 218 1",
+  "B 50 0.02"
+ ],
+ "description": "sflow_2d_wetdry_island hydrostatic (A 220 0) with SSP-RK3 (A 210 3) and Manning friction (A 218 1, B 50 0.02): the dam break onto the beach and around the island; the CPU run the device cases *_a270_* are compared with.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "wetdry",
+  "hydrostatic"
+ ],
+ "covers": [
+  "SFLOW explicit hydrostatic step with wetting and drying and friction (the scheme of the device path A 270)"
+ ],
+ "architect": "Hans Bihs"
+}

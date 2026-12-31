@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_si_tide_oblique",
+ "ctrl_set": {
+  "A 210": "11",
+  "A 228": null
+ },
+ "ctrl_add": [
+  "N 44 1.0e-14",
+  "W 211 1",
+  "W 212 1.0e-3"
+ ],
+ "steps": 200,
+ "description": "sflow_2d_si_tide_oblique with the one-step predictor (A 210 11), the Coriolis force and the eta system solved to 1e-14 (N 44), gravity wave Courant number 10: the CPU run of the device cases *_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "tide"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 11, hydrostatic: Riemann and Flather edges, Coriolis force, fourth-order operators"
+ ],
+ "architect": "Hans Bihs"
+}

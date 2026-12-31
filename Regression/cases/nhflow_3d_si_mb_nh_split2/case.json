@@ -1,0 +1,21 @@
+{
+ "description": "NHFLOW semi-implicit with the non-hydrostatic pressure (A 510 11, A 520 2) on a multi-block grid: a closed basin 8 m x 2 m, 1 m deep, as two blocks of 32 x 16 columns (0.125 m, dx/h 0.125), 8 layers, a 5 cm step of the water level at the -x end (F 72): dispersive waves across the block interface. The coupled eta-phi system over both blocks (nhflow_amr::si_nh_solve), A 506 1e-9.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 40,
+ "files": [
+  "blocks.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "multiblock"
+ ],
+ "covers": [
+  "nhflow_amr::si_nh_solve: the coupled system over the level-0 grids, fillbox (xslice, si_fill3 of etaI and PHI), Schwarz with overlap, FGMRES",
+  "nhflow_momentum_SI::nh_mb_begin, nh_mb_assemble (the rectangle of a block), nh_mb_guess, nh_mb_end, nh_load / nh_eval"
+ ]
+}

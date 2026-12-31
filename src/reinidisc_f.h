@@ -23,35 +23,42 @@ Author: Hans Bihs
 #ifndef REINIDISC_F_H_
 #define REINIDISC_F_H_
 
-#include"reinidisc.h"
-#include"ddweno_nug.h"
-#include"field.h"
+#include "ddweno_nug.h"
+#include "field.h"
+#include "reinidisc.h"
 
 using namespace std;
 
 class reinidisc_f final : public reinidisc, public ddweno_nug
 {
 public:
-	// tie > 0: one-sided slopes below tie count as zero (the upwind direction of a cell on a
-	// symmetry plane of the level set does not follow the round-off of its neighbours)
-	reinidisc_f(lexer* p, bool fixed_interface=false, double tie=0.0);
-	virtual ~reinidisc_f();
-	void start(lexer*, fdm*, ghostcell*, field&, field&, int) override final;
-	// the fluid cells (flag4 > 0) of the box b = is, ie, js, je, ks, ke only; L elsewhere untouched
-	void start_box(lexer*, fdm*, ghostcell*, field&, field&, const int*);
-	// the cells of start with ipol 4 that the mask marks; L 0 in the others
-	void start_mask(lexer*, fdm*, ghostcell*, field&, field&, const unsigned char*);
-	
+    // tie > 0: one-sided slopes below tie count as zero (the upwind direction of a cell on a
+    // symmetry plane of the level set does not follow the round-off of its neighbours)
+    reinidisc_f(lexer *p, bool fixed_interface = false, double tie = 0.0);
+    virtual ~reinidisc_f();
+    void start(lexer *, fdm *, ghostcell *, field &, field &, int) override final;
+    // the fluid cells (flag4 > 0) of the box b = is, ie, js, je, ks, ke only; L elsewhere untouched
+    void start_box(lexer *, fdm *, ghostcell *, field &, field &, const int *);
+    // the cells of start with ipol 4 that the mask marks; L 0 in the others
+    void start_mask(lexer *, fdm *, ghostcell *, field &, field &, const unsigned char *);
+    // One stage of the reinitialisation (reini_RK3) in one pass over the cells of start with ipol 4,
+    // L not stored: s 0: fo = f0 + dt L(fs),  s 1: fo = 3/4 f0 + 1/4 fs + 1/4 dt L(fs),
+    // s 2: fo = 1/3 f0 + 2/3 fs + 2/3 dt L(fs) (fo may be f0: of f0 only the cell itself is read).
+    // m: the cells the mask marks (F 48), L 0 in the others; nullptr: all.  The values are bitwise
+    // those of start or start_mask followed by the update.
+    void stage(lexer *, fdm *, ghostcell *, field &f0, field &fs, field &fo, field &dt, int s, const unsigned char *m);
+
 private:
-	void disc(lexer*, fdm*, ghostcell*, field&, field&);
-	
-	double xmin,xplus,ymin,yplus,zmin,zplus;
-	double lsv,lsSig;
-	
-	double dx, dy, dz, dnorm, sign;
-	
-	double deltax;
-    
+    void disc(lexer *, fdm *, ghostcell *, field &, field &);
+    double lval(lexer *, fdm *, field &);
+
+    double xmin, xplus, ymin, yplus, zmin, zplus;
+    double lsv, lsSig;
+
+    double dx, dy, dz, dnorm, sign;
+
+    double deltax;
+
     const bool fixed_interface;
     const double tie;
 };

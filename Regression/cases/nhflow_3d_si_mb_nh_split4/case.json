@@ -1,0 +1,19 @@
+{
+ "description": "nhflow_3d_si_mb_nh_split2 as four blocks of 32 x 8 columns (an interface across x and one across y, a corner of four blocks): the same solution to the tolerance of the solve.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 40,
+ "files": [
+  "blocks.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "multiblock"
+ ],
+ "same_as": "nhflow_3d_si_mb_nh_split2",
+ "same_as_rtol": 1e-06
+}

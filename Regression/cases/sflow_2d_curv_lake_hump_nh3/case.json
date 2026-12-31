@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_curv_lake_island",
+ "ctrl_set": {
+  "A 220": "3"
+ },
+ "ctrl_add": [
+  "A 246 0",
+  "F 72 2.0 10.0 2.0 10.0 1.3"
+ ],
+ "steps": 100,
+ "description": "sflow_2d_curv_lake_island (explicit, A 210 3, the wavy curvilinear grid with the emerged island) with a hump of 0.3 m in a corner (F 72) and the non-hydrostatic pressure with improved dispersion (A 220 3), breaking off, 100 steps: the wave runs along the walls of the grid and up the island (wetting and drying, the dispersion term next to dry cells, the ghost cells of Uest at the walls).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "curvilinear",
+  "nonhydrostatic",
+  "wetting_drying"
+ ],
+ "covers": [
+  "sflow_pjm_quad curvilinear with A 220 3: upgrad (the dry cells with the mean level of their wet neighbours), quad_calc_curv at the walls"
+ ],
+ "architect": "Hans Bihs"
+}

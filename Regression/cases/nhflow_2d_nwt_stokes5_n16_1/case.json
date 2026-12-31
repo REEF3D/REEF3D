@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_2d_nwt_stokes5",
+ "np": 1,
+ "ctrl_add": [
+  "N 16 1"
+ ],
+ "same_as": "nhflow_2d_nwt_stokes5",
+ "description": "nhflow_2d_nwt_stokes5 with N 16 1, REEF3D's default (the suite runs the other cases with N 16 0): the NHFLOW pressure on the CPU on every machine (a small grid), bit for bit nhflow_2d_nwt_stokes5",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "waves",
+  "iowave",
+  "solver"
+ ],
+ "covers": [
+  "reefmg_core::device_key: N 16 1, the NHFLOW pressure"
+ ]
+}

@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_si12_solids_hs",
+ "ctrl_set": {
+  "A 220": "3",
+  "N 44": null
+ },
+ "description": "sflow_2d_si12_solids_hs with the non-hydrostatic pressure A 220 3. The CPU run of the device cases sflow_2d_si12_solids_nh_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "solids",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "sflow_momentum_SI with A 220 3 and solid cells inside the grid"
+ ],
+ "architect": "Hans Bihs"
+}

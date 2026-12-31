@@ -31,27 +31,33 @@ class solver2D;
 class ioflow;
 class sixdof;
 
-#include<functional>
+#include <functional>
 
 using namespace std;
 
-class sflow_momentum 
+class sflow_device;
+
+class sflow_momentum
 {
 public:
-
     // checkpoints (P 48, I 45): the arrays of the object that carry over to the next step
-    virtual void ckpt_fields(const std::function<void(const char*, char, double*)>&, const std::function<void(const char*, char, int*)>&) {}
+    virtual void ckpt_fields(const std::function<void(const char *, char, double *)> &, const std::function<void(const char *, char, int *)> &) {}
     // after a restart from a checkpoint (the state of a step: the start-up of the first step is done)
     virtual void ckpt_restored() {}
     // the water column was changed after the step (REEF3D::HYDRO losses): the semi-implicit scheme keeps its
     // own copy of the column for the next step (sflow_momentum_SI::si_restore)
-    virtual void water_column(lexer*, fdm2D*) {}
+    virtual void water_column(lexer *, fdm2D *) {}
     // the discharges over the open boundaries of the step [m3/s], inflow and outflow positive (REEF3D::HYDRO budget);
     // false: not known exactly (explicit schemes: the budget takes the ioflow discharges)
-    virtual bool boundary_flow(double&, double&) { return false; }
+    virtual bool boundary_flow(double &, double &) { return false; }
+    // SFLOW on a device (A 270): the state of the cells was set from the device; ghost cells and the staggered
+    // diagnostics of the output from it
+    virtual void device_fields(lexer *, fdm2D *, ghostcell *) {}
+    // SFLOW on a device, semi-implicit step: the open edges of the step from the cells along them (sflow_momentum_SI)
+    virtual void device_edges(lexer *, fdm2D *, ghostcell *, sflow_device *) {}
 
-	virtual void start(lexer*, fdm2D*, ghostcell*)=0;
-    virtual void ini(lexer*, fdm2D*, ghostcell*)=0;
+    virtual void start(lexer *, fdm2D *, ghostcell *) = 0;
+    virtual void ini(lexer *, fdm2D *, ghostcell *) = 0;
 };
 
 #endif

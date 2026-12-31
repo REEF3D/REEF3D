@@ -23,7 +23,7 @@ Architect: Hans Bihs
 #ifndef SIXDOF_DEFORM_H_
 #define SIXDOF_DEFORM_H_
 
-#include<vector>
+#include <vector>
 
 class sixdof_geometry;
 
@@ -90,78 +90,87 @@ class sixdof_geometry;
 class sixdof_deform
 {
 public:
-
     sixdof_deform(int type, double a, double lambda, double f, double tramp, int lateral, bool recoil);
 
     // body length, head position and mass distribution along x of the undeformed body frame hull
-    void setup(const sixdof_geometry&);
+    void setup(const sixdof_geometry &);
 
     // kinematics at time t: ramp and recoil terms
     void set_time(double t);
-    double time() const {return t_;}
+    double time() const { return t_; }
 
     // lateral displacement and lateral velocity at the body-frame axial coordinate x (relative to the
     // CoG), types 1-3
     double disp(double x) const;
     double vel(double x) const;
-    
+
     // all types: displacement and velocity (axial, lateral) of the material point (x, l) of the
     // undeformed body frame, and the velocity at the point (x, l) of the deformed body
     void displacement(double x, double l, double &dx, double &dl) const;
     void velocity(double x, double l, double &vx, double &vl) const;
     void velocity_at(double x, double l, double &vx, double &vl) const;
-    bool inextensible() const {return inext_;}
-    
+    bool inextensible() const { return inext_; }
+
     // discrete recoil correction (X 198): rigid motion in the plane of the undulation after the
     // recoil (translation axial/lateral, rotation psi from the axis towards the lateral axis, about
     // the CoG) and its rates
-    struct correction {double tx = 0.0, tl = 0.0, psi = 0.0, vx = 0.0, vl = 0.0, psit = 0.0;};
-    const correction &corr() const {return cr_;}
-    void set_corr(const correction &c) {cr_ = c; corr_on_ = true;}
+    struct correction
+    {
+        double tx = 0.0, tl = 0.0, psi = 0.0, vx = 0.0, vl = 0.0, psit = 0.0;
+    };
+    const correction &corr() const { return cr_; }
+    void set_corr(const correction &c)
+    {
+        cr_ = c;
+        corr_on_ = true;
+    }
 
     // gait control (X 199 id t f a b t_s): from time t the targets f [Hz], a, b, settling time t_s [s]
     // (0: half a tail beat); a target at t <= 0 sets the start values
-    struct gait_target {double t, f, a, b, ts;};
+    struct gait_target
+    {
+        double t, f, a, b, ts;
+    };
     void set_gait(std::vector<gait_target>);
     // a target after the last one (the brain, X 193), and the largest frequency it may ask for (fixes
     // the step of the recoil quadrature; before set_gait)
-    void push_gait(const gait_target&);
-    void set_fcap(double f) {fcap_ = f;}
-    bool gait_on() const {return gait_on_;}
+    void push_gait(const gait_target &);
+    void set_fcap(double f) { fcap_ = f; }
+    bool gait_on() const { return gait_on_; }
     // the bias along the body (X 200, types 11-13): 0 uniform curvature, 1 the curvature along the envelope
-    void set_bias_shape(int w) {bshape_ = w;}
-    int bias_shape() const {return bshape_;}
-    double amp_factor() const {return gcur_.a;}
-    double bias() const {return gcur_.b;}
-    
+    void set_bias_shape(int w) { bshape_ = w; }
+    int bias_shape() const { return bshape_; }
+    double amp_factor() const { return gcur_.a; }
+    double bias() const { return gcur_.b; }
+
     // lateral axis of the body frame: 1 y, 2 z
-    int lateral() const {return lat_;}
+    int lateral() const { return lat_; }
 
     // diagnostics
-    double length() const {return L_;}
-    double xhead() const {return xhead_;}
-    double xtail() const {return xtail_;}
-    double frequency() const {return gait_on_ ? gcur_.f : f_;}
-    double tail_amplitude() const {return L_*envelope(1.0)*gcur_.a;}     // peak-to-peak / 2 at the tail tip (r = 1)
-    double ramp() const {return r_;}
-    double recoil0() const {return c0_;}
-    double recoil1() const {return c1_;}
-    double volume() const {return vol_;}
+    double length() const { return L_; }
+    double xhead() const { return xhead_; }
+    double xtail() const { return xtail_; }
+    double frequency() const { return gait_on_ ? gcur_.f : f_; }
+    double phase() const { return gait_on_ ? gcur_.ph : 2.0 * 3.14159265358979323846 * f_ * t_; }  // of the undulation at the time [rad]
+    double tail_amplitude() const { return L_ * envelope(1.0) * gcur_.a; }                         // peak-to-peak / 2 at the tail tip (r = 1)
+    double ramp() const { return r_; }
+    double recoil0() const { return c0_; }
+    double recoil1() const { return c1_; }
+    double volume() const { return vol_; }
 
 private:
-
-    void displacement_raw(double, double, double&, double&) const;
-    void velocity_raw(double, double, double&, double&) const;
-    void velocity_at_raw(double, double, double&, double&) const;
-    void correct_velocity(double, double, double&, double&) const;
+    void displacement_raw(double, double, double &, double &) const;
+    void velocity_raw(double, double, double &, double &) const;
+    void velocity_at_raw(double, double, double &, double &) const;
+    void correct_velocity(double, double, double &, double &) const;
     correction cr_;
     bool corr_on_ = false;
-    
+
     double envelope(double) const;
     double envelope_s(double) const;
     double bias_weight(double) const;
-    void raw(double, double&, double&) const;       // h and dh/dt without the recoil terms
-    void fit(const std::vector<double>&, double&, double&) const;
+    void raw(double, double &, double &) const;  // h and dh/dt without the recoil terms
+    void fit(const std::vector<double> &, double &, double &) const;
 
     const int type_;
     const bool inext_;
@@ -171,17 +180,24 @@ private:
 
     // gait control: the state at time t (phase, f, a, b and their rates) and the segments between
     // the target times (start time, start state, targets, lambda)
-    struct gait_state {double ph = 0.0, f = 0.0, ft = 0.0, a = 1.0, at = 0.0, b = 0.0, bt = 0.0;};
-    struct gait_seg {double t0, F, A, B, lam; gait_state s0;};
-    static gait_state evolve(const gait_seg&, double);
+    struct gait_state
+    {
+        double ph = 0.0, f = 0.0, ft = 0.0, a = 1.0, at = 0.0, b = 0.0, bt = 0.0;
+    };
+    struct gait_seg
+    {
+        double t0, F, A, B, lam;
+        gait_state s0;
+    };
+    static gait_state evolve(const gait_seg &, double);
     gait_state gait(double) const;
     std::vector<gait_seg> gseg_;
     bool gait_on_ = false, bias_now_ = false;
     int bshape_ = 0;
     gait_state gcur_;
     double fmax_ = 0.0, fcap_ = 0.0;
-    void add_seg(const gait_target&);
-    
+    void add_seg(const gait_target &);
+
     double t_ = 0.0, r_ = 0.0, rdot_ = 0.0;
     double c0_ = 0.0, c1_ = 0.0, d0_ = 0.0, d1_ = 0.0;
 
@@ -190,28 +206,31 @@ private:
     // mass (volume) distribution along x: bin centres and volumes
     std::vector<double> xb_, mb_;
     double S0_ = 0.0, S1_ = 0.0, S2_ = 0.0;
-    
+
     // ... and the first and second moments of the lateral coordinate per bin, the moment of inertia
     // of the volume in the plane of the undulation
     std::vector<double> n1b_, n2b_;
     double In_ = 0.0;
-    
+
     // inextensible midline (types 11-13): tables over the arc length, recoil (translation cx, cl,
     // rotation phi and their rates; phi integrated in time)
-    struct station {double th, tht, ths, y, yt, ax, axt;};
+    struct station
+    {
+        double th, tht, ths, y, yt, ax, axt;
+    };
     struct mtab
     {
         std::vector<double> th, tht, ym, ymt, ax, axt;
         double cx, cl, vx, vl, phit;
     };
-    void midline(double, double, double, mtab&) const;
-    void ramp(double, double&, double&) const;
-    void at(double, station&) const;
-    void at(const mtab&, double, station&) const;
+    void midline(double, double, double, mtab &) const;
+    void ramp(double, double &, double &) const;
+    void at(double, station &) const;
+    void at(const mtab &, double, station &) const;
     double phit_at(double) const;
     double phi_at(double);
     mtab tab_;
-    std::vector<double> phik_;      // recoil rotation at the multiples of T/64
+    std::vector<double> phik_;  // recoil rotation at the multiples of T/64
     double cx_ = 0.0, cl_ = 0.0, phi_ = 0.0, vx_ = 0.0, vl_ = 0.0, phit_ = 0.0;
 };
 

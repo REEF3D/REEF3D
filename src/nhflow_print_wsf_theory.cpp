@@ -20,48 +20,51 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"nhflow_print_wsf_theory.h"
-#include"lexer.h"
-#include"fdm.h"
-#include"ghostcell.h"
-#include"ioflow.h"
-#include<sys/stat.h>
-#include<sys/types.h>
+#include "nhflow_print_wsf_theory.h"
+#include "fdm.h"
+#include "ghostcell.h"
+#include "ioflow.h"
+#include "lexer.h"
+#include "output_folder.h"
+#include "reefckpt.h"
+#include <sys/stat.h>
+#include <sys/types.h>
 
 nhflow_print_wsf_theory::nhflow_print_wsf_theory(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-	gauge_num = p->P50;
-	x = p->P50_x;
-	y = p->P50_y;
+    gauge_num = p->P50;
+    x = p->P50_x;
+    y = p->P50_y;
 
-    if(p->P50>0)
-	{
-	gauge_num = p->P50;
-	x = p->P50_x;
-	y = p->P50_y;
-	}
-
-	// Create Folder
-	if(p->mpirank==0)
-	mkdir("./REEF3D_NHFLOW_WSF",0777);
-
-    if(p->mpirank==0 && p->P50>0)
+    if(p->P50 > 0)
     {
-    // open file
-    wsfout.open("./REEF3D_NHFLOW_WSF/REEF3D-NHFLOW-WSF-HG-THEORY.dat");
+        gauge_num = p->P50;
+        x = p->P50_x;
+        y = p->P50_y;
+    }
 
-    wsfout<<"number of gauges:  "<<gauge_num<<endl<<endl;
-    wsfout<<"x_coord     y_coord"<<endl;
-    for(n=0;n<gauge_num;++n)
-    wsfout<<n+1<<"\t "<<p->Xout(x[n],y[n])<<"\t "<<p->Yout(x[n],y[n])<<endl;
+    if(p->mpirank == 0 && p->P50 > 0)
+    {
+        // open file
+        output_folder_of("./REEF3D_NHFLOW_WSF/REEF3D-NHFLOW-WSF-HG-THEORY.dat");
+        // a restart (I 45): the file of the checkpoint continues (cut back to it), its header is there
+        if(reefckpt_open(wsfout, "./REEF3D_NHFLOW_WSF/REEF3D-NHFLOW-WSF-HG-THEORY.dat", p->I45))
+        {
+            wsfout << "number of gauges:  " << gauge_num << endl
+                   << endl;
+            wsfout << "x_coord     y_coord" << endl;
+            for(n = 0; n < gauge_num; ++n)
+                wsfout << n + 1 << "\t " << p->Xout(x[n], y[n]) << "\t " << p->Yout(x[n], y[n]) << endl;
 
-    wsfout<<endl<<endl;
+            wsfout << endl
+                   << endl;
 
-    wsfout<<"time";
-    for(n=0;n<gauge_num;++n)
-    wsfout<<"\t P"<<n+1;
+            wsfout << "time";
+            for(n = 0; n < gauge_num; ++n)
+                wsfout << "\t P" << n + 1;
 
-    wsfout<<endl;
+            wsfout << endl;
+        }
     }
 }
 
@@ -74,11 +77,11 @@ void nhflow_print_wsf_theory::height_gauge(lexer *p, fdm_nhf *d, ghostcell *pgc,
 {
 
     // write to file
-    if(p->mpirank==0)
+    if(p->mpirank == 0)
     {
-    wsfout<<setprecision(9)<<p->simtime<<"\t";
-    for(n=0;n<gauge_num;++n)
-    wsfout<<setprecision(9)<<pflow->wave_fsf(p,pgc,x[n])-p->wd<<"  \t  ";
-    wsfout<<endl;
+        wsfout << setprecision(9) << p->simtime << "\t";
+        for(n = 0; n < gauge_num; ++n)
+            wsfout << setprecision(9) << pflow->wave_fsf(p, pgc, x[n]) - p->wd << "  \t  ";
+        wsfout << endl;
     }
 }

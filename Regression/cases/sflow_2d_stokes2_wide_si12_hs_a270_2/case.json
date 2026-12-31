@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_stokes2_wide_si12_hs",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_stokes2_wide_si12_hs",
+ "same_as_rtol": 0.005,
+ "description": "sflow_2d_stokes2_wide_si12_hs on the reference device in single precision (A 270 2): the relaxation wave generation on the device (the targets of iowave::wavegen_2D_precalc from the host every step; level, momenta and velocities relaxed as eta_relax, um_relax, vm_relax, wm_relax; zero gradient of the velocities at the inflow side), within 0.005 of the CPU run (the cross-flow Q of this tank along x is round-off: same_as_atol 1e-06), in single precision the steep front of the hydrostatic wave in the eta solve of the semi-implicit step (needs patch Metal GPU/SFLOW/0035).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "waves",
+  "iowave",
+  "relaxation",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): the relaxation wave generation (B 98 2)"
+ ],
+ "architect": "Hans Bihs",
+ "same_as_atol": 1e-06
+}

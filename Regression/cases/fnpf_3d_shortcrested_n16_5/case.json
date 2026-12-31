@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_shortcrested",
+ "np": 2,
+ "ctrl_add": [
+  "N 16 5"
+ ],
+ "same_as": "fnpf_3d_shortcrested",
+ "same_as_rtol": 1e-05,
+ "description": "fnpf_3d_shortcrested with N 16 5, the Metal GPU whatever the size of the grid (what N 16 1 was before it became the default): on an Apple Silicon Mac the V-cycle of both ranks on the GPU, the free surface within 1e-5 of the CPU run; on other machines the CPU with the message that the build has no Metal GPU, bit for bit",
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "iowave",
+  "irregular",
+  "mpi",
+  "solver"
+ ],
+ "covers": [
+  "N 16 5: the Metal device below the size limit of the default; the fallback and its message on a build without Metal"
+ ]
+}

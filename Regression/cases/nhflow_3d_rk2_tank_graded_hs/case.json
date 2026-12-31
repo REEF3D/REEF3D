@@ -1,0 +1,15 @@
+{
+ "description": "Explicit NHFLOW (SSP-RK2), hydrostatic: the closed tank of the Metal GPU stage 0/1 measurements (200 m x 20 m x 4 m) at dx 1 m, 200 x 20 x 10 cells with the vertical grading of B 103 5, a hump of 0.1 m over the first 30 m, N 47 0.5 (with N 47 1.0 the hydrostatic step is unstable on this grid, CPU and device alike); 40 steps. The CPU run of nhflow_3d_rk2_tank_graded_hs_a500_3.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 40,
+ "tags": [
+  "3d",
+  "nhflow",
+  "hydrostatic"
+ ],
+ "covers": [
+  "NHFLOW explicit hydrostatic step with graded sigma layers (the CPU run of the device case)"
+ ],
+ "architect": "Hans Bihs"
+}

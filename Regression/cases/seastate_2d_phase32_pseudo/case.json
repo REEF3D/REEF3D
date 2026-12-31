@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_bathy_raster",
+ "ctrl_set": {
+  "A 706": "600.0"
+ },
+ "ctrl_add": [
+  "A 783 1"
+ ],
+ "description": "seastate_2d_phase32_default with A 783 1: the pseudo time step A 706 600 s as before Phase 32; every iteration is a time step, more iterations to the same stop test. Validation in Dropbox SEASTATE/validation/87_widar_pseudo_step.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "A 783 1: seastate_f_transport rdt = 1/A 706, the log line of the pseudo time step"
+ ]
+}

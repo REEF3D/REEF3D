@@ -20,25 +20,24 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"lexer.h"
+#include "lexer.h"
 
 void lexer::flagini2D()
 {
     control_calc();
 
-	grid2Dsize();
+    grid2Dsize();
 
-	
-	x_dir=y_dir=z_dir=1.0;
-	
-	if(i_dir==0)
-	x_dir=0.0;
-	
-	if(j_dir==0)
-	y_dir=0.0;
-	
-	if(k_dir==0)
-	z_dir=0.0;
+    x_dir = y_dir = z_dir = 1.0;
+
+    if(i_dir == 0)
+        x_dir = 0.0;
+
+    if(j_dir == 0)
+        y_dir = 0.0;
+
+    if(k_dir == 0)
+        z_dir = 0.0;
 }
 
 void lexer::gridini2D()
@@ -47,19 +46,17 @@ void lexer::gridini2D()
     Iarray(sizeS2, 5);
     Iarray(sizeS4, 5);
 
-    for(int n=0;n<5;++n)
+    for(int n = 0; n < 5; ++n)
     {
-    sizeS1[n]=0;
-    sizeS2[n]=0;
-    sizeS4[n]=0;
-    }	
-    
-    Iarray(IOSL,imax*jmax);
-    
-    for(i=-margin; i<knox+margin; ++i)
-    for(j=-margin; j<knoy+margin; ++j)
-    IOSL[(i-imin)*jmax + j-jmin] = 0;
-	
-}
+        sizeS1[n] = 0;
+        sizeS2[n] = 0;
+        sizeS4[n] = 0;
+    }
 
+    Iarray(IOSL, imax * jmax);
+
+    for(i = -margin; i < knox + margin; ++i)
+        for(j = -jmargin; j < knoy + jmargin; ++j)
+            IOSL[(i - imin) * jmax + j - jmin] = 0;
+}
 

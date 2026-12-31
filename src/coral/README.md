@@ -30,7 +30,7 @@ Architect: Hans Bihs
 | `loadcase/` | load case definitions and batch runs (IEC 61400-1/-3 design load cases, wave energy power matrices) |
 | `post/` | statistics, rainflow counting, damage-equivalent loads, extremes, power matrices |
 | `reef3d/` | the link to REEF3D: driver hook, fluid interfaces (CFD, NHFLOW, FNPF), loads from the resolved fluid, body motion back to the fluid, adapters to existing REEF3D code (6DOF, beam, mooring, PTO) |
-| `app/` | standalone CORAL executable (no fluid grid); not part of the REEF3D build |
+| `app/` | standalone CORAL executable (no fluid grid); not part of the REEF3D build: `CORAL coral.txt` runs it, `CORAL coral.txt check` only reads it (the model built, the panel solver's work left out; errors with their line, exit 1), `CORAL coral.txt replay <journal>` replays a coupled run |
 
 Each folder has a README with its scope and planned content.
 

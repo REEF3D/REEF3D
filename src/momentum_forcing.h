@@ -23,9 +23,9 @@ Author: Hans Bihs
 #ifndef MOMENTUM_FORCING_H_
 #define MOMENTUM_FORCING_H_
 
-#include"increment.h"
-#include<vector>
-#include<functional>
+#include "increment.h"
+#include <functional>
+#include <vector>
 
 class lexer;
 class fdm;
@@ -46,25 +46,29 @@ using namespace std;
 class momentum_forcing : public increment
 {
 public:
-	momentum_forcing(lexer*);
-	virtual ~momentum_forcing();
-	void momentum_forcing_start(fdm*,lexer*,ghostcell*, sixdof*, fsi*,
-                                field&,field&,field&,field&,field&,field&,int,double,bool);
+    momentum_forcing(lexer *);
+    virtual ~momentum_forcing();
+    void momentum_forcing_start(fdm *, lexer *, ghostcell *, sixdof *, fsi *,
+                                field &, field &, field &, field &, field &, field &, int, double, bool);
 
     // DEM coupling, set by the CFD driver (shared by all momentum schemes)
     inline static dem *pdem = nullptr;
     inline static sediment *psed = nullptr;
     // CPM on the CFD mesh refinement, two-way coupling (Q 50 1): the momentum source of the parcels on
     // every grid of the refinement (cfd_amr_cpm.cpp; psed is the sediment of one grid)
-    inline static std::function<void(lexer*,fdm*,double,field&,field&,field&)> amr_psed;
+    inline static std::function<void(lexer *, fdm *, double, field &, field &, field &)> amr_psed;
+
+    // the rod trees of level 0 (Z 20; nullptr before the first forcing), for the patches of the CFD
+    // mesh refinement (cfd_amr::rod_sample, rod_forces)
+    rodtree_coupling *rodtrees() const { return prodtree; }
 
 private:
-	double uplus,ks_plus,dist,ks,ustar;
-	int ii,jj,kk;
-	double value;
-	int gcval_u,gcval_v,gcval_w;
+    double uplus, ks_plus, dist, ks, ustar;
+    int ii, jj, kk;
+    double value;
+    int gcval_u, gcval_v, gcval_w;
     double starttime, endtime;
-    
+
     // flexible rod trees (Z 20), created on first use
     rodtree_coupling *prodtree;
 

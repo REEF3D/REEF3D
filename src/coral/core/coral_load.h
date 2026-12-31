@@ -30,6 +30,8 @@ Architect: Hans Bihs
 // kinematics_points(): the points where the load asks a sampled wave source (the resolved fluid of REEF3D)
 // for the kinematics, so that the coupling can sample the fluid there once per fluid step.
 // save_state()/load_state(): the history of the load for a restart (coral_state.h).
+// tubes(): the members of the load as closed circular tubes at the current state (the shape of the structure for
+// the output, coral_shape.h), nothing for loads without members.
 // coupling() tells the Jacobian which bodies the load couples: global (any body may act on any other;
 // the default), local (only the bodies listed by coupled_bodies() and the generalized coordinates
 // listed by coupled_coordinates()), diagonal (each body only on itself, e.g. gravity). Local and
@@ -42,60 +44,87 @@ Architect: Hans Bihs
 #ifndef CORAL_LOAD_H_
 #define CORAL_LOAD_H_
 
-#include"coral/core/coral_types.h"
-#include<Eigen/Sparse>
-#include<string>
-#include<vector>
+#include "coral/core/coral_types.h"
+#include <Eigen/Sparse>
+#include <string>
+#include <vector>
 
-namespace coral
+namespace coral {
+class model;
+
+enum class coupling_kind { global,
+                           local,
+                           diagonal };
+using triplet = Eigen::Triplet<double>;
+
+// a member as a closed circular tube from a to b (global), diameter Da at a and Db at b; estimated: the diameter is
+// not given in the input (a beam section without D: from its stiffness, see coral_beam.h); body: the body it
+// moves with (-1: the ground, or a beam element between two bodies); ref: a direction across the axis that turns
+// with the body (the points of the tube then move with it), zero: chosen from the axis alone
+struct tube_shape
 {
-    class model;
+    Vec3 a = Vec3::Zero(), b = Vec3::Zero();
+    double Da = 0.0, Db = 0.0;
+    bool estimated = false;
+    int body = -1;
+    Vec3 ref = Vec3::Zero();
+};
 
-    enum class coupling_kind {global, local, diagonal};
-    using triplet = Eigen::Triplet<double>;
+class load
+{
+public:
+    virtual ~load() = default;
 
-    class load
+    virtual std::string name() const = 0;
+
+    // called once before the first step (state of the model at t0)
+    virtual void initialize(const model &, double /*t0*/) {}
+
+    // add the generalized forces (size model::ndof()) of the current state at time t
+    virtual void eval(const model &, double t, VecX &f) const = 0;
+
+    // converged step from t-dt to t
+    virtual void commit(const model &, double /*t*/, double /*dt*/) {}
+
+    // static mode (model::static_begin, static_end; the static equilibrium and the stiffness of the linear
+    // analysis): while it is on, eval() gives the load of the configuration at rest. A load with a state of its
+    // own that follows the bodies (dynamic mooring lines) puts that state into its own equilibrium for every
+    // configuration it is evaluated at, instead of keeping it (a frozen line is a stiff spring)
+    virtual void static_mode(const model &, double /*t*/, bool /*on*/) {}
+
+    // bodies whose state changes the forces of the load on each other
+    virtual coupling_kind coupling() const { return coupling_kind::global; }
+    virtual void coupled_bodies(std::vector<int> &) const {}
+    virtual void coupled_coordinates(std::vector<int> &) const {}
+
+    // analytic tangent (rows and columns: generalized degrees of freedom of the model)
+    virtual bool has_tangent() const { return false; }
+    virtual void tangent(const model &, double /*t*/, double /*cK*/, double /*cC*/, double /*cM*/,
+                         std::vector<triplet> &) const {}
+
+    // points at which the load takes the wave kinematics from source (a wave_kinematics, see
+    // hydro/coral_waves.h), at their current positions, in the order of the indices of its requests;
+    // nothing if the load does not use that source
+    virtual void kinematics_points(const model &, const void * /*source*/, std::vector<Vec3> &) const {}
+
+    // potential energy of conservative loads (energy checks), 0 otherwise
+    virtual double potential(const model &) const { return 0.0; }
+
+    // output channels: names once, values per output
+    virtual void channel_names(std::vector<std::string> &) const {}
+    virtual void channel_values(const model &, double /*t*/, std::vector<double> &) const {}
+    // the state the load carries from step to step (restart of REEF3D from a checkpoint; loads
+    // without a history have none): appended to the vector, taken back from position k
+    virtual void save_state(std::vector<double> &) const {}
+    virtual bool load_state(const std::vector<double> &, size_t &k)
     {
-    public:
-        virtual ~load() = default;
+        (void)k;
+        return true;
+    }
 
-        virtual std::string name() const = 0;
-
-        // called once before the first step (state of the model at t0)
-        virtual void initialize(const model&, double /*t0*/) {}
-
-        // add the generalized forces (size model::ndof()) of the current state at time t
-        virtual void eval(const model&, double t, VecX &f) const = 0;
-
-        // converged step from t-dt to t
-        virtual void commit(const model&, double /*t*/, double /*dt*/) {}
-
-        // bodies whose state changes the forces of the load on each other
-        virtual coupling_kind coupling() const {return coupling_kind::global;}
-        virtual void coupled_bodies(std::vector<int>&) const {}
-        virtual void coupled_coordinates(std::vector<int>&) const {}
-
-        // analytic tangent (rows and columns: generalized degrees of freedom of the model)
-        virtual bool has_tangent() const {return false;}
-        virtual void tangent(const model&, double /*t*/, double /*cK*/, double /*cC*/, double /*cM*/,
-                             std::vector<triplet>&) const {}
-
-        // points at which the load takes the wave kinematics from source (a wave_kinematics, see
-        // hydro/coral_waves.h), at their current positions, in the order of the indices of its requests;
-        // nothing if the load does not use that source
-        virtual void kinematics_points(const model&, const void* /*source*/, std::vector<Vec3>&) const {}
-
-        // potential energy of conservative loads (energy checks), 0 otherwise
-        virtual double potential(const model&) const {return 0.0;}
-
-        // output channels: names once, values per output
-        virtual void channel_names(std::vector<std::string>&) const {}
-        virtual void channel_values(const model&, double /*t*/, std::vector<double>&) const {}
-        // the state the load carries from step to step (restart of REEF3D from a checkpoint; loads
-        // without a history have none): appended to the vector, taken back from position k
-        virtual void save_state(std::vector<double>&) const {}
-        virtual bool load_state(const std::vector<double>&, size_t &k) {(void)k; return true;}
-    };
-}
+    // the members of the load as tubes at the current state, appended
+    virtual void tubes(const model &, std::vector<tube_shape> &) const {}
+};
+}  // namespace coral
 
 #endif

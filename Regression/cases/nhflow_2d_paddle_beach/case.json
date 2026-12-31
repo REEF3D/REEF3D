@@ -1,0 +1,21 @@
+{
+ "description": "NHFLOW 2D flume 5 m long, h = 0.5 m, piston wavemaker (B 92 21, B 98 3) at x-, 0.5 Hz waves; absorbing piston paddle at x+ (B 99 9, AwaSys system 2 type, band B 539 0.25 - 2 Hz): FIR filter of the surface at the paddle face, moving-wall ghost cells, dp/dn = 0 at the paddle",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "wavemaker.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "iowave_paddle (nhflow_paddle_beach, paddle_gauge)",
+  "arc_paddle (filter design, update)",
+  "nhflow_poisson / pcorr paddle_xp"
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "description": "A piece (5 m x 5 m, dx 0.0375 m) of the basin of the ship case (shipwaves): the canal with one bank (S 62 slope up to dry land, bed smoothed by A 209 2), 0.3 m of water and a hump of 3 cm, A 210 12, A 220 3, A 221 2, dt 0.02 s, 20 steps. The gravity-wave Courant number is 0.94, above the 0.7 up to which A 220 3 keeps the fourth-order operators (sflow_momentum_SI::ho_begin): the deep water has the second-order ones, the shallow bank the fourth-order ones. The CPU run of the device cases sflow_2d_si12_quay_hump_nh_a270_*.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 20,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "a221"
+ ],
+ "covers": [
+  "sflow_momentum_SI::ho_begin: the fourth-order operators off above a gravity-wave Courant number of 0.7 with A 220 3"
+ ],
+ "architect": "Hans Bihs"
+}

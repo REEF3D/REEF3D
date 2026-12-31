@@ -23,8 +23,8 @@ Author: Hans Bihs
 #ifndef SFLOW_TIMESTEP_SI_H_
 #define SFLOW_TIMESTEP_SI_H_
 
-#include"sflow_timestep.h"
-#include"increment.h"
+#include "increment.h"
+#include "sflow_timestep.h"
 
 using namespace std;
 
@@ -42,21 +42,27 @@ using namespace std;
 class sflow_timestep_SI final : public sflow_timestep, public increment
 {
 public:
-	sflow_timestep_SI(lexer*,fdm2D*);
-	virtual ~sflow_timestep_SI();
+    sflow_timestep_SI(lexer *, fdm2D *);
+    virtual ~sflow_timestep_SI();
 
-    void start(lexer*,fdm2D*,ghostcell*) override final;
-	void ini(lexer*,fdm2D*,ghostcell*) override final;
+    void start(lexer *, fdm2D *, ghostcell *) override final;
+    void ini(lexer *, fdm2D *, ghostcell *) override final;
 
 private:
-    double advective(lexer*,fdm2D*,ghostcell*,double&);
+    double advective(lexer *, fdm2D *, ghostcell *, double &);
 
 public:
     // the wave limit without A 228 > 0 of a cell of width dx and water depth h (sflow_amr::si_timestep: the patches)
-    static double wave_cap(lexer*, double dx, double h);
+    static double wave_cap(lexer *, double dx, double h);
 
-	double wd_criterion,cfl;
-    double capw;        // the wave limit of the step (A 228 <= 0)
+    // the factor of the advective limit (A 210 11, A 220 2/3, A 235 the flow Courant number)
+    static double flowfac(lexer *);
+
+    // the factor of a cell with the velocities u, v and the depth h (A 236 1: fast flow)
+    static double flowfac_cell(lexer *, double fac, double u, double v, double h);
+
+    double wd_criterion, cfl;
+    double capw;  // the wave limit of the step (A 228 <= 0)
 };
 
 #endif

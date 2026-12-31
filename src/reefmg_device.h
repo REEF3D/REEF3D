@@ -23,10 +23,16 @@ Architect: Hans Bihs
 #ifndef REEFMG_DEVICE_H_
 #define REEFMG_DEVICE_H_
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
-namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail;}
+namespace rmg_kern {
+struct rmg_lp;
+struct rmg_tp;
+struct rmg_tail;
+struct rmg_dfp;
+}  // namespace rmg_kern
 
 //  The REEFMG preconditioner on a device (N 16).
 //
@@ -45,6 +51,9 @@ namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail;}
 //  arr() are host-visible (unified memory on Apple Silicon) and may be used
 //  by the host only between sync() and the next queued kernel.
 //
+//  With N 28 the outer BiCGStab runs on the device as well, in double-float
+//  (outer_df()): the ranks write b and x once per solve and read x back.
+//
 //  Devices (reefmg_device_create; N 16 1 and 2 the first, 3 and 4 the
 //  second - 2 and 4 with the Krylov solve on the device, krylov()):
 //    1  Metal - the GPU of an Apple Silicon Mac (reefmg_device_metal.cpp,
@@ -60,13 +69,83 @@ namespace rmg_kern {struct rmg_lp; struct rmg_tp; struct rmg_tail;}
 //  preconditioned direction y, the preconditioned residual z, A z (the
 //  shadow residual is RMG_F); RMG_KD: the partial sums of the dot products
 //  (RMG_DOTG per product)
-enum rmg_array {RMG_P=0, RMG_N, RMG_S, RMG_W, RMG_E, RMG_T, RMG_B, RMG_TC, RMG_TI,
-                RMG_U, RMG_F, RMG_R, RMG_ACT, RMG_HX, RMG_HY,
-                RMG_HN, RMG_HS, RMG_HW, RMG_HE, RMG_HB, RMG_HC,
-                RMG_KR, RMG_KP, RMG_KV, RMG_KY, RMG_KZ, RMG_KT, RMG_KD, RMG_NARRAY};
+enum rmg_array { RMG_P = 0,
+                 RMG_N,
+                 RMG_S,
+                 RMG_W,
+                 RMG_E,
+                 RMG_T,
+                 RMG_B,
+                 RMG_TC,
+                 RMG_TI,
+                 RMG_U,
+                 RMG_F,
+                 RMG_R,
+                 RMG_ACT,
+                 RMG_HX,
+                 RMG_HY,
+                 RMG_HN,
+                 RMG_HS,
+                 RMG_HW,
+                 RMG_HE,
+                 RMG_HB,
+                 RMG_HC,
+                 RMG_KR,
+                 RMG_KP,
+                 RMG_KV,
+                 RMG_KY,
+                 RMG_KZ,
+                 RMG_KT,
+                 RMG_KD,
+                 RMG_MC,
+                 RMG_ML,
+                 RMG_PL,
+                 RMG_NL,
+                 RMG_SL,
+                 RMG_WL,
+                 RMG_EL,
+                 RMG_TL,
+                 RMG_BL,
+                 RMG_MCL,
+                 RMG_MLL,
+                 RMG_DX,
+                 RMG_DB,
+                 RMG_DR,
+                 RMG_DV,
+                 RMG_DT,
+                 RMG_DP,
+                 RMG_DH,
+                 RMG_DS,
+                 RMG_DY,
+                 RMG_DZ,
+                 RMG_DD,
+                 RMG_NARRAY };
+
+//  RMG_MC, RMG_ML: level 0 without its stored rows (N 27, FNPF): RMG_MCN planes of one
+//  layer of per-column data, and the per-layer factors (4 nz floats), see rmg_mf_row in
+//  reefmg_device_kernels.h
+const int RMG_MCN = 16;
+
+//  N 27 on level 0 (rmg_level_desc::mf): 1 the regular columns are smoothed from their column data
+//  (rmg_smooth_mf) and not factored, their rows are still uploaded and read by the restriction, the
+//  coarsening and the Krylov products; 2 their rows are not uploaded at all: the restriction
+//  (rmg_restrict_residual_mfc, one thread per coarse column), the coarsening and the Krylov products
+//  (rmg_apply_mf) take their couplings from the column data too. A regular column has act 2.
+
+//  The outer iteration on the device in double-float (N 28, outer_df()), level 0 only:
+//  RMG_PL..RMG_BL the low parts of the stored rows (row = RMG_P.. + RMG_PL.., float(d) and
+//  float(d - float(d)) of the double row), RMG_MCL, RMG_MLL those of RMG_MC, RMG_ML; the
+//  double-float vectors (two floats per entry, rmg_kern::rmg_df) x, b, r (and s), A y, A z:
+//  RMG_DX, RMG_DB, RMG_DR, RMG_DV, RMG_DT; the single ones p, the shadow residual, s, y = V p,
+//  z = V s: RMG_DP, RMG_DH, RMG_DS, RMG_DY, RMG_DZ; RMG_DD the partial sums (2 RMG_DOTG pairs)
 
 //  work items of a dot product, each summing every RMG_DOTG-th entry
-const int RMG_DOTG=16384;
+const int RMG_DOTG = 16384;
+//  floats after the partial sums in RMG_KD: the scalars of krylov_gpu (rmg_kern::RMG_KS_*) and the sums of k_ksum
+const int RMG_KSN = 640;
+//  work items of the outer_df kernels: RMG_DOTG unless REEFMG_DF_ITEMS (environment) sets
+//  another number, up to RMG_DFGMAX (the size of RMG_DD)
+const int RMG_DFGMAX = 65536;
 
 //  Byte offsets of the arrays of one level in a single block of memory, each
 //  aligned to 256 bytes; floats, except RMG_ACT (one byte per cell) and the
@@ -81,49 +160,75 @@ struct rmg_layout
     long off[RMG_NARRAY];
     long bytes;
 
-    int hh,si;   // entries per colour of a row, row length (see reefmg_device_kernels.h)
+    int hh, si;  // entries per colour of a row, row length (see reefmg_device_kernels.h)
     long sk;     // plane
 
-    rmg_layout(int nx,int ny,int nz,bool h16,bool kry=false)
+    rmg_layout(int nx, int ny, int nz, bool h16, bool kry = false, bool mf = false, bool df = false)
     {
-        hh=(ny+3)/2;
-        si=2*hh;
-        sk=(long)(nx+2)*si;
-        const long N=sk*nz;
-        long o=0;
-        for(int a=0;a<RMG_NARRAY;++a)
+        hh = (ny + 3) / 2;
+        si = 2 * hh;
+        sk = (long)(nx + 2) * si;
+        const long N = sk * nz;
+        long o = 0;
+        for(int a = 0; a < RMG_NARRAY; ++a)
         {
-            off[a]=o;
-            long n=N*4;
-            if(a==RMG_ACT) n=N;
-            if(a==RMG_R)   n=0;     // the residual is not stored (k_restrict computes it)
-            if(a==RMG_HX)  n=(long)(nx+2)*4;
-            if(a==RMG_HY)  n=(long)(ny+2)*4;
-            if(a==RMG_TC && h16) n=0;
-            if(a>=RMG_HN && a<=RMG_HC) n=h16? N*2 : 0;
-            if(a>=RMG_KR && a<=RMG_KT) n=kry? N*4 : 0;
-            if(a==RMG_KD) n=kry? 2L*RMG_DOTG*4 : 0;
-            o+=(n+255)/256*256;
+            off[a] = o;
+            long n = N * 4;
+            if(a == RMG_ACT)
+                n = N;
+            if(a == RMG_R)
+                n = 0;  // the residual is not stored (k_restrict computes it)
+            if(a == RMG_HX)
+                n = (long)(nx + 2) * 4;
+            if(a == RMG_HY)
+                n = (long)(ny + 2) * 4;
+            if(a == RMG_TC && h16)
+                n = 0;
+            if(a >= RMG_HN && a <= RMG_HC)
+                n = h16 ? N * 2 : 0;
+            if(a >= RMG_KR && a <= RMG_KT)
+                n = kry ? N * 4 : 0;
+            if(a == RMG_KD)
+                n = kry ? 2L * RMG_DOTG * 4 + RMG_KSN * 4L : 0;
+            if(a == RMG_MC)
+                n = mf ? (long)RMG_MCN * sk * 4 : 0;
+            if(a == RMG_ML)
+                n = mf ? 4L * nz * 4 : 0;
+            if(a >= RMG_PL && a <= RMG_BL)
+                n = df ? N * 4 : 0;
+            if(a == RMG_MCL)
+                n = (df && mf) ? (long)RMG_MCN * sk * 4 : 0;
+            if(a == RMG_MLL)
+                n = (df && mf) ? 4L * nz * 4 : 0;
+            if(a >= RMG_DX && a <= RMG_DT)
+                n = df ? N * 8 : 0;
+            if(a >= RMG_DP && a <= RMG_DZ)
+                n = df ? N * 4 : 0;
+            if(a == RMG_DD)
+                n = df ? 2L * RMG_DFGMAX * 8 : 0;
+            o += (n + 255) / 256 * 256;
         }
-        bytes=o;
+        bytes = o;
     }
 };
 
 struct rmg_level_desc
 {
-    int nx,ny,nz;   // extent
-    int rx,ry;      // coarsening ratio from the level above (1 or 2), ignored for level 0
-    int kry;        // level 0: the vectors of the Krylov solve (krylov()), 0 or 1
+    int nx, ny, nz;  // extent
+    int rx, ry;      // coarsening ratio from the level above (1 or 2), ignored for level 0
+    int kry;         // level 0: the vectors of the Krylov solve (krylov()), 0 or 1
+    int mf = 0;      // level 0: the per-column data of N 27 (RMG_MC, RMG_ML): 0, 1 or 2, see RMG_MCN
+    int df = 0;      // level 0: the arrays of the outer iteration in double-float (N 28, outer_df())
 };
 
 class reefmg_device
 {
 public:
     reefmg_device();
-    virtual ~reefmg_device(){}
+    virtual ~reefmg_device() {}
 
     //  "Metal GPU Apple M3 Max", "reference (CPU, single threaded)"
-    virtual std::string name() const=0;
+    virtual std::string name() const = 0;
 
     //  The hierarchy, level 0 first; h16: half-precision smoother
     //  coefficients (N 21).  ext0: if not null, level 0 lives in this host
@@ -131,10 +236,10 @@ public:
     //  shared with the caller; returns false with a message if the device
     //  cannot use it (the caller retries with ext0 = null and copies).  The
     //  levels from 1 on are one block of memory (for the tail, below).
-    virtual bool build(const std::vector<rmg_level_desc> &lv,int perx,int pery,bool h16,void *ext0,std::string &err)=0;
+    virtual bool build(const std::vector<rmg_level_desc> &lv, int perx, int pery, bool h16, void *ext0, std::string &err) = 0;
 
     //  host-visible array a of level l
-    virtual void* arr(int l,int a)=0;
+    virtual void *arr(int l, int a) = 0;
 
     //  coarse operators and the factorisations of levels 0 .. nuse-1 from
     //  the fine coefficients and activity (queued)
@@ -146,7 +251,7 @@ public:
     //  coarsest used level gets coarse_sweeps symmetric sweeps.
     //  ncycle > 1: that many V-cycles, each starting from the result of the
     //  previous one (stationary multigrid on the fp32 operator)
-    void vcycle(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle=1);
+    void vcycle(int nuse, int pre, int post, int sweepstyle, int coarse_sweeps, int ncycle = 1);
 
     //  The Krylov solve on the device (N 16 2 and 4): u(0) = A^-1 f(0) with
     //  the device's single-precision fine operator, by BiCGStab from u = 0,
@@ -156,32 +261,66 @@ public:
     //  at every dot product.  Needs the Krylov vectors on level 0
     //  (rmg_level_desc::kry).  Returns the iterations; relres the residual
     //  reduction reached (in single precision).  f(0) is not changed.
-    int krylov(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
-               double tol,int maxit,double &relres);
+    int krylov(int nuse, int pre, int post, int sweepstyle, int coarse_sweeps, int ncycle,
+               double tol, int maxit, double &relres);
+
+    //  krylov() with the scalars and the stop on the device: the sums of the dot products and the scalars of
+    //  BiCGStab are kernels (k_ksum, k_kstep: single precision, in RMG_KD after the partial sums), and every
+    //  kernel of an iteration after the stop does nothing (the gate, kgate). The host queues a batch of
+    //  iterations (as many as the last solve needed, at least 1) and waits once; if the iteration has not
+    //  stopped, one more at a time (polls). The same iteration as krylov() but for the scalars in single
+    //  precision; x starts as 0. Not with the column data of N 27 or periodic levels (krylov() then).
+    int krylov_gpu(int nuse, int pre, int post, int sweepstyle, int coarse_sweeps, int ncycle,
+                   double tol, int maxit, double &relres);
+    //  krylov_gpu's waits for the stop since the last reset_vcycles()
+    long krylov_polls() const { return npoll; }
+    //  the iterations krylov_gpu queues before its first poll (the count of the last solve): a caller with two kinds
+    //  of solve on one device (NHFLOW: the projection and the diffusion) keeps one count for each
+    int batch() const { return kbatch; }
+    void set_batch(int b) { kbatch = std::max(b, 1); }
+
+    //  N 28, the outer iteration on the device: x = A^-1 b with the exact operator (the stored
+    //  rows and the column data of level 0 in double-float, see RMG_PL), by BiCGStab of
+    //  reefmg_core::solve, right-preconditioned by ncycle V-cycles (as vcycle), from x in RMG_DX,
+    //  b in RMG_DB, until |r| <= tol |b| (tol < 0: |r| <= -tol |r0|) or maxit iterations; x
+    //  (RMG_DX) holds the solution.  The scalars are summed and kept in double on the host,
+    //  which waits for the device at every dot product.  Returns the iterations, relres the
+    //  residual reduction |r| / |b| of the recurrence, bn |b| (0: b = 0, x is not changed);
+    //  -1 if the device failed (the caller's sync reports it).  Needs rmg_level_desc::df.
+    int outer_df(int nuse, int pre, int post, int sweepstyle, int coarse_sweeps, int ncycle,
+                 double tol, int maxit, double &relres, double &bn);
+    int df_items() const { return dfg; }
+    //  outer_df's iterations since the last reset_vcycles()
+    long outer_iterations() const { return nouter; }
 
     //  wait for everything queued; false with a message if the device failed
-    virtual bool sync(std::string &err)=0;
+    virtual bool sync(std::string &err) = 0;
 
     //  bytes held by the device (without an external level 0)
-    virtual long memory_bytes() const=0;
+    virtual long memory_bytes() const = 0;
 
     //  seconds the device was busy (Metal: GPU start to end of every command
     //  buffer) since the last reset; 0 where not measured
-    virtual double gpu_time() const {return 0.0;}
-    virtual void reset_gpu_time(){}
+    virtual double gpu_time() const { return 0.0; }
+    virtual void reset_gpu_time() {}
 
     //  Metal with the environment variable REEFMG_DEVICE_PROFILE=1: every
     //  kernel is committed and timed on its own (slow, for analysis only);
     //  this reports the GPU time per kind of kernel
-    virtual std::string profile_report() const {return "";}
+    virtual std::string profile_report() const { return ""; }
 
     //  V-cycles run since the last reset (vcycle and krylov)
-    long vcycles() const {return nvc;}
-    void reset_vcycles(){nvc=0;}
+    long vcycles() const { return nvc; }
+    void reset_vcycles()
+    {
+        nvc = 0;
+        nouter = 0;
+        npoll = 0;
+    }
 
-    int levels() const {return (int)desc.size();}
-    const rmg_level_desc& level(int l) const {return desc[l];}
-    bool half() const {return h16;}
+    int levels() const { return (int)desc.size(); }
+    const rmg_level_desc &level(int l) const { return desc[l]; }
+    bool half() const { return h16; }
 
     //  The tail: the small coarse levels at the bottom of a V-cycle run as
     //  ONE unit of work (Metal: one dispatch of one threadgroup) instead of
@@ -192,80 +331,111 @@ public:
     //  alone if it has up to 4096.  Default 2048, environment variable
     //  REEFMG_DEVICE_TAIL to try others (0: the coarsest level only, -1: no
     //  tail, every step its own dispatch).
-    void set_tail_columns(long c){tailcols=c;}
-    long tail_columns() const {return tailcols;}
+    void set_tail_columns(long c) { tailcols = c; }
+    long tail_columns() const { return tailcols; }
     //  first level of the tail of a hierarchy of nuse levels; nuse if none
     int tail_level(int nuse) const;
 
 protected:
     //  queued kernels, implemented by each device
     //  zero: first half-sweep from u = 0 (the other colour not read, set to 0)
-    virtual void k_smooth(int l,int colour,int zero)=0;
-    virtual void k_restrict(int l)=0;        // f(l+1) = R (f - A u)(l), u(l+1) = 0
-    virtual void k_prolong(int l)=0;         // u(l) += P u(l+1)
-    virtual void k_coarsen(int l)=0;         // level l+1 from level l
-    virtual void k_factor(int l)=0;
-    virtual void k_wrap(int l,int a)=0;      // periodic halo of array a of level l
-    virtual void k_zero(int l,int a)=0;
+    virtual void k_smooth(int l, int colour, int zero) = 0;
+    virtual void k_restrict(int l) = 0;  // f(l+1) = R (f - A u)(l), u(l+1) = 0
+    virtual void k_prolong(int l) = 0;   // u(l) += P u(l+1)
+    virtual void k_coarsen(int l) = 0;   // level l+1 from level l
+    virtual void k_factor(int l) = 0;
+    virtual void k_wrap(int l, int a) = 0;  // periodic halo of array a of level l
+    virtual void k_zero(int l, int a) = 0;
     //  the Krylov solve, level 0 (arrays of level l):
     //  y = A u (f < 0) or y = f - A u, at every cell of the level
-    virtual void k_apply(int l,int f,int u,int y)=0;
+    virtual void k_apply(int l, int f, int u, int y) = 0;
     //  w = c0 w + c1 a + c2 b, every entry of the level (w not read if c0 = 0)
-    virtual void k_axpy3(int l,int w,float c0,int a,float c1,int b,float c2)=0;
+    virtual void k_axpy3(int l, int w, float c0, int a, float c1, int b, float c2) = 0;
     //  the partial sums of (a,b) and (c,d) into RMG_KD
-    virtual void k_dot2(int l,int a,int b,int c,int d)=0;
+    virtual void k_dot2(int l, int a, int b, int c, int d) = 0;
     //  k_axpy3, and the partial sums of (w,w) and (w,h) of the new w into RMG_KD
-    virtual void k_axpy3_dot(int l,int w,float c0,int a,float c1,int b,float c2,int h)=0;
+    virtual void k_axpy3_dot(int l, int w, float c0, int a, float c1, int b, float c2, int h) = 0;
+    //  krylov_gpu: the sums of the partial sums of RMG_KD (256 work items), and one step of the scalars
+    //  (rmg_kern::rmg_kstep, one work item); k_axpy3 and k_axpy3_dot with c0, c1, c2 from the scalars at ks
+    virtual void k_ksum() = 0;
+    virtual void k_kstep(int op, int first, float tol, float maxit) = 0;
+    virtual void k_axpy3k(int l, int w, int a, int b, int ks) = 0;
+    virtual void k_axpy3k_dot(int l, int w, int a, int b, int h, int ks) = 0;
+    //  the gate of krylov_gpu: kernels queued while kgate >= 0 do nothing where the scalar kgate is 0
+    //  (k_ksum and k_kstep are never gated); true where the reference device skips such a kernel now
+    int kgate = -1;
+    bool gated();
+    //  outer_df() on level 0 (rmg_kern::rmg_df_resid ..): r = b - A x (x, b, r of RMG_DX, RMG_DB,
+    //  RMG_DR; RMG_DH, RMG_DP = r single); y = A u of a single u into the double-float y, with the
+    //  partial sums of (y,h) (mode 0, h = RMG_DH) or (y,y) and (y,s) (mode 1, s = RMG_DR); s = r -
+    //  alpha v (RMG_DR, RMG_DV), its single copy RMG_DS; x += alpha y + omega z, r -= omega t
+    //  (mode 1; mode 0 x += alpha y); p = r + beta (p - omega v)
+    virtual void k_df_resid() = 0;
+    virtual void k_df_apply(int u, int y, int mode) = 0;
+    virtual void k_df_supd(double alpha) = 0;
+    virtual void k_df_xr(double alpha, double omega, int mode) = 0;
+    virtual void k_df_p(double beta, double omega) = 0;
+    //  the scalars of an outer_df kernel: alpha, omega (or beta, omega) in double-float
+    rmg_kern::rmg_dfp dfp(int mode, double a, double b) const;
+    //  sync, then the partial sums of RMG_DD in double
+    bool dfdots(double &d1, double &d2);
+
     //  the V-cycle of levels lt .. nuse-1 (lt >= 1) as one unit of work,
     //  from the parameters of tail_params; by default step by step
-    virtual void k_tail(int lt,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps);
+    virtual void k_tail(int lt, int nuse, int pre, int post, int sweepstyle, int coarse_sweeps);
 
     //  the arrays the kernels use for f and u of level 0: RMG_F and RMG_U,
     //  or two of the Krylov vectors while krylov() applies the V-cycle to
     //  them; amap() gives the array a kernel binds for array a of level l
-    int fa=RMG_F, ua=RMG_U;
-    int amap(int l,int a) const
+    int fa = RMG_F, ua = RMG_U;
+    int amap(int l, int a) const
     {
-        if(l==0 && a==RMG_F) return fa;
-        if(l==0 && a==RMG_U) return ua;
+        if(l == 0 && a == RMG_F)
+            return fa;
+        if(l == 0 && a == RMG_U)
+            return ua;
         return a;
     }
 
     //  krylov(): y = V(x) with the V-cycle of vcycle(), and the two dot
     //  products queued last (sync, then the partial sums in double)
-    void kprecond(int x,int y,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle);
-    bool kdots(double &d1,double &d2);
+    void kprecond(int x, int y, int nuse, int pre, int post, int sweepstyle, int coarse_sweeps, int ncycle);
+    bool kdots(double &d1, double &d2);
 
-    void smooth(int l,int sweeps,int dir,bool from_zero=false);
-    void cycle(int l,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,bool from_zero=false);
+    void smooth(int l, int sweeps, int dir, bool from_zero = false);
+    void cycle(int l, int nuse, int pre, int post, int sweepstyle, int coarse_sweeps, bool from_zero = false);
 
     //  build(): the layouts, and the byte offset of every level from 1 on
     //  in the block of the coarse levels; returns the block's size
-    long plan_levels(const std::vector<rmg_level_desc> &lv,int px,int py,bool half16);
+    long plan_levels(const std::vector<rmg_level_desc> &lv, int px, int py, bool half16);
     //  the tail's parameters, offsets from the start of level lt
-    void tail_params(int lt,int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,rmg_kern::rmg_tail &X) const;
+    void tail_params(int lt, int nuse, int pre, int post, int sweepstyle, int coarse_sweeps, rmg_kern::rmg_tail &X) const;
     rmg_kern::rmg_lp lp(int l) const;
     rmg_kern::rmg_tp tp(int l) const;
 
     std::vector<rmg_level_desc> desc;
     std::vector<rmg_layout> lay;
-    std::vector<long> lbase;    // byte offset of level l in the coarse block (0 for level 0)
-    int perx=0, pery=0;
-    bool h16=false;
-    long tailcols=2048;
-    int tail0=-1;               // tail of the V-cycle being queued
-    long nvc=0;                 // see vcycles()
+    std::vector<long> lbase;  // byte offset of level l in the coarse block (0 for level 0)
+    int perx = 0, pery = 0;
+    bool h16 = false;
+    long tailcols = 2048;
+    int tail0 = -1;      // tail of the V-cycle being queued
+    long nvc = 0;        // see vcycles()
+    long nouter = 0;     // see outer_iterations()
+    long npoll = 0;      // see krylov_polls()
+    int kbatch = 2;      // krylov_gpu: the iterations queued at first (the last solve's)
+    int dfg = RMG_DOTG;  // work items of the outer_df kernels (REEFMG_DF_ITEMS)
 };
 
 //  kind 1 Metal, 2 reference.  Returns 0 with a message in err if the kind
 //  is not available (not built in, no GPU).
-reefmg_device* reefmg_device_create(int kind,std::string &err);
+reefmg_device *reefmg_device_create(int kind, std::string &err);
 
 //  The Metal device (reefmg_device_metal.cpp) is part of every macOS build;
 //  -DREEF3D_NO_METAL leaves it out.
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
 #define REEF3D_METAL 1
-reefmg_device* reefmg_device_metal_create(std::string &err);
+reefmg_device *reefmg_device_metal_create(std::string &err);
 #else
 #define REEF3D_METAL 0
 #endif

@@ -20,37 +20,37 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"sediment_f.h"
-#include"lexer.h"
-#include"fdm.h"
-#include"fdm_nhf.h"
-#include"fdm2D.h"
-#include"ghostcell.h"
-#include"sediment_fdm.h"
-#include"sediment_curv.h"
+#include "fdm.h"
+#include "fdm2D.h"
+#include "fdm_nhf.h"
+#include "ghostcell.h"
+#include "lexer.h"
+#include "sediment_curv.h"
+#include "sediment_f.h"
+#include "sediment_fdm.h"
 
-void sediment_f::prep_cfd(lexer *p, fdm *a,ghostcell *pgc)
-{    
+void sediment_f::prep_cfd(lexer *p, fdm *a, ghostcell *pgc)
+{
     // vel prep --------
-    pgc->start1(p,a->u,14);
-	pgc->start2(p,a->v,15);
-	pgc->start3(p,a->w,16);
-    
+    pgc->start1(p, a->u, 14);
+    pgc->start2(p, a->v, 15);
+    pgc->start3(p, a->w, 16);
+
     // find bedk -------
-    fill_bedk(p,a,pgc);
-    
-    fill_PQ_cfd(p,a,pgc);
-    
-    waterlevel(p,a,pgc);
+    fill_bedk(p, a, pgc);
+
+    fill_PQ_cfd(p, a, pgc);
+
+    waterlevel(p, a, pgc);
 }
 
-void sediment_f::prep_nhflow(lexer *p, fdm_nhf *d,ghostcell *pgc)
-{    
-    fill_PQ_nhflow(p,d,pgc);
-    
-    // S 37 2: bed shear stress (S 16 1) and transport direction (P, Q) from the phase-lead velocity
-    if(p->S37==2 && p->geo_curv==0)
-    phase_lead_nhflow(p,d,pgc);
+void sediment_f::prep_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    fill_PQ_nhflow(p, d, pgc);
+
+    // S 37 2: bed shear stress (S 16 1, log-law part of S 16 2) and transport direction (P, Q) from the phase-lead velocity
+    if(p->S37 == 2 && p->geo_curv == 0)
+        phase_lead_nhflow(p, d, pgc);
 }
 
 /*--------------------------------------------------------------------
@@ -69,46 +69,46 @@ conc 1: the reference concentration cbe as well (once per sediment step).
 --------------------------------------------------------------------*/
 void sediment_f::thin_water(lexer *p, ghostcell *pgc, int conc)
 {
-    if(p->S131<=0.0 && p->S132<=0.0)
-    return;
-    
-    double h,u,v,f;
-    
+    if(p->S131 <= 0.0 && p->S132 <= 0.0)
+        return;
+
+    double h, u, v, f;
+
     SEDSLICELOOP
     {
-    h = MAX(s->waterlevel(i,j),0.0);
-    
-    f = 1.0;
-    
-    if(p->S132>0.0)
-    f = MAX(0.0, MIN(1.0, h/p->S132 - 1.0));
-    
-        if(s->pmix==nullptr)
+        h = MAX(s->waterlevel(i, j), 0.0);
+
+        f = 1.0;
+
+        if(p->S132 > 0.0)
+            f = MAX(0.0, MIN(1.0, h / p->S132 - 1.0));
+
+        if(s->pmix == nullptr)
         {
-        s->qbe(i,j) *= f;
-        
-            if(p->S131>0.0)
+            s->qbe(i, j) *= f;
+
+            if(p->S131 > 0.0)
             {
-                if(p->geo_curv==1)
-                sediment_curv::cellvel(p,s,i,j,u,v);
+                if(p->geo_curv == 1)
+                    sediment_curv::cellvel(p, s, i, j, u, v);
                 else
                 {
-                u = 0.5*(s->P(i,j)+s->P(i-1,j));
-                v = 0.5*(s->Q(i,j)+s->Q(i,j-1));
+                    u = 0.5 * (s->P(i, j) + s->P(i - 1, j));
+                    v = 0.5 * (s->Q(i, j) + s->Q(i, j - 1));
                 }
-            
-            s->qbe(i,j) = MIN(s->qbe(i,j), p->S131*h*sqrt(u*u + v*v));
+
+                s->qbe(i, j) = MIN(s->qbe(i, j), p->S131 * h * sqrt(u * u + v * v));
             }
         }
-    
-    if(conc==1)
-    s->cbe(i,j) *= f;
+
+        if(conc == 1)
+            s->cbe(i, j) *= f;
     }
-    
-    pgc->gcsl_start4(p,s->qbe,1);
+
+    pgc->gcsl_start4(p, s->qbe, 1);
 }
 
 void sediment_f::prep_sflow(lexer *p, fdm2D *b, ghostcell *pgc, slice &P, slice &Q)
 {
-    fill_PQ_sflow(p,b,pgc,P,Q);
+    fill_PQ_sflow(p, b, pgc, P, Q);
 }

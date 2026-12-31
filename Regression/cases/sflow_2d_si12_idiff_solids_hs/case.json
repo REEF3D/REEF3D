@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si12_beach_hs",
+ "ctrl_set": {
+  "A 212": "2",
+  "W 2": "0.01"
+ },
+ "description": "sflow_2d_si12_beach_hs with the implicit horizontal diffusion (A 212 2, W 2 0.01 m2/s): sflow_idiff with A 210 12 next to solids, dry land and the beach (8.5e-3 m from A 212 0 after 60 steps). The CPU run of the device cases sflow_2d_si12_idiff_solids_hs_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "diffusion",
+  "solids",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_idiff::diff_u, diff_v (A 212 2) with the semi-implicit step"
+ ],
+ "architect": "Hans Bihs"
+}

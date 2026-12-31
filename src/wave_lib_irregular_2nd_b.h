@@ -23,56 +23,60 @@ Author: Hans Bihs
 #ifndef WAVE_LIB_IRREGULAR_2ND_B_H_
 #define WAVE_LIB_IRREGULAR_2ND_B_H_
 
-#include"wave_lib_precalc.h"
-#include"wave_lib_parameters.h"
-#include"wave_lib_spectrum.h"
-#include"increment.h"
-#include"wave_lib_irregular_2nd_cache.h"
-#include"wave_lib_zgroup.h"
+#include "increment.h"
+#include "wave_lib_irregular_2nd_cache.h"
+#include "wave_lib_parameters.h"
+#include "wave_lib_precalc.h"
+#include "wave_lib_spectrum.h"
+#include "wave_lib_zgroup.h"
 
 using namespace std;
 
-class wave_lib_irregular_2nd_b final : public wave_lib_precalc, public wave_lib_parameters, public wave_lib_spectrum,
-                               public increment
+class wave_lib_irregular_2nd_b final : public wave_lib_precalc, public wave_lib_parameters, public wave_lib_spectrum, public increment
 {
 public:
+    void wave_mean(lexer *, double &, double &, double &) override final;
     void ckpt_state(std::vector<double> &v) override { zg.state(v); }
-    void ckpt_restore(const std::vector<double> &v, size_t &k) override { zg.restore(v,k); }
-    int wave_lexer_fields() const override {return 0;}
-    wave_lib_irregular_2nd_b(lexer*, ghostcell*);
-	virtual ~wave_lib_irregular_2nd_b();
-    
-    double wave_u(lexer*,double,double,double) override final;
-    double wave_v(lexer*,double,double,double) override final;
-    double wave_w(lexer*,double,double,double) override final;
-    double wave_eta(lexer*,double,double) override final;
-    double wave_fi(lexer*,double,double,double) override final;
-    
-    void parameters(lexer*,ghostcell*) override final;
-    void wave_prestep(lexer*,ghostcell*) override final;
-    
+    void ckpt_restore(const std::vector<double> &v, size_t &k) override { zg.restore(v, k); }
+    void wave_cache_groups(std::vector<int> &g) const override { g = zg.gq; }
+    int wave_lexer_fields() const override { return 0; }
+    wave_lib_irregular_2nd_b(lexer *, ghostcell *);
+    virtual ~wave_lib_irregular_2nd_b();
+
+    double wave_u(lexer *, double, double, double) override final;
+    double wave_v(lexer *, double, double, double) override final;
+    double wave_w(lexer *, double, double, double) override final;
+    double wave_eta(lexer *, double, double) override final;
+    double wave_fi(lexer *, double, double, double) override final;
+
+    void parameters(lexer *, ghostcell *) override final;
+    void wave_prestep(lexer *, ghostcell *) override final;
+    bool wave_mass_flux(lexer *, double &, double &) override final;  // B 533
+
     // cached-point evaluation (wave_lib_irregular_2nd_cache.h)
-    void wave_cache_points(lexer*, const std::vector<double>&, const std::vector<double>&) override final;
-    double wave_eta_c(lexer*, int) override final;
-    double wave_fi_c(lexer*, int, double) override final;
-    double wave_u_c(lexer*, int, double) override final;
-    double wave_v_c(lexer*, int, double) override final;
-    double wave_w_c(lexer*, int, double) override final;
-    void wave_uvw_c(lexer*, int, double, double&, double&, double&) override final;
-    void wave_eta_series(lexer*, double, double, const std::vector<double>&, std::vector<double>&) override final;
-    
+    void wave_cache_points(lexer *, const std::vector<double> &, const std::vector<double> &) override final;
+    double wave_eta_c(lexer *, int) override final;
+    double wave_fi_c(lexer *, int, double) override final;
+    double wave_u_c(lexer *, int, double) override final;
+    double wave_v_c(lexer *, int, double) override final;
+    double wave_w_c(lexer *, int, double) override final;
+    void wave_uvw_c(lexer *, int, double, double &, double &, double &) override final;
+    void wave_eta_series(lexer *, double, double, const std::vector<double> &, std::vector<double> &) override final;
+
 private:
-    void terms(lexer*);
-    void direct(lexer*, double, double);
-    void rotate(lexer*, double&, double&);
-    
-    double singamma,cosgamma;
-    
+    void terms(lexer *);
+    void direct(lexer *, double, double);
+    void rotate(lexer *, double &, double &);
+
+    double singamma, cosgamma;
+
     wave_lib_irregular_2nd_terms tt;      // second-order theory
     wave_lib_irregular_2nd_cache cc, dc;  // cached points / direct evaluation
     wave_lib_zgroup zg;                   // cached points: groups with the same phases, tables in z
-    
-    int Nw=0, B130v=0;   // p->wN, p->B130 at construction
+    bool sdm = false;                     // B 537 1: return current (urx, ury) of zero mean mass flux in u, v and the potential
+    double urx = 0.0, ury = 0.0;
+
+    int Nw = 0, B130v = 0;  // p->wN, p->B130 at construction
 };
 
 #endif

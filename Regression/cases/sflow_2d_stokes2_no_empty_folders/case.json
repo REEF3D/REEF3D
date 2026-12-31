@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_stokes2",
+ "steps": 101,
+ "tags": [
+  "2d",
+  "sflow",
+  "folders"
+ ],
+ "description": "sflow_2d_stokes2 for 101 steps: SFLOW wave tank with gauges, free surface every 100 steps; no empty REEF3D_* folder (patch 0036)",
+ "covers": [
+  "output_folder_of (output_folder.h)"
+ ],
+ "no_empty_folders": true,
+ "folders_present": [
+  "REEF3D_SFLOW_WSF",
+  "REEF3D_SFLOW_VTP_FSF"
+ ]
+}

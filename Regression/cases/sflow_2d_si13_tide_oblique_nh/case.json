@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_si13_tide_oblique",
+ "ctrl_set": {
+  "A 220": "3",
+  "A 246": "0",
+  "A 248": "0"
+ },
+ "description": "sflow_2d_si13_tide_oblique with the non-hydrostatic pressure A 220 3 (no breaking): the open edges (Riemann on sides 1 and 3, Flather on 2 and 4) in the coupled level and pressure system. The CPU run of the device cases sflow_2d_si13_tide_oblique_nh_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "tide"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 13 with the non-hydrostatic pressure A 220 3: Riemann and Flather edges in the coupled eta-P system"
+ ],
+ "architect": "Hans Bihs"
+}

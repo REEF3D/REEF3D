@@ -36,7 +36,13 @@ Architect: Hans Bihs
 // sign change that is a root; without one: no induction and converged = false.
 // Loads per unit span: fn = 1/2 rho W^2 c cn (along Vx, thrust), ft = 1/2 rho W^2 c ct (along Vy, driving torque),
 // mz = 1/2 rho W^2 c^2 cm (pitching moment, nose up positive), W^2 = (Vx (1 - a))^2 + (Vy (1 + a'))^2.
-// Without inflow normal to the plane or in it (Vx <= 0 or Vy <= 0), or with induction off: no induction. At the tip
+// Without inflow normal to the plane or in it (Vx <= 0 or Vy <= 0), or with induction off: no induction. Towards these
+// limits the inductions fade out: a and a' are multiplied by s(Vx/(e W0)) s(Vy/(e W0)), W0 = |(Vx, Vy)|,
+// s(x) = 3x^2 - 2x^3 on [0, 1], and bounded by 1/(1 - w) before (w the product; near Vy = 0 a feathered blade's a' passes a
+// pole) (induction_fade e, default 0.05: the inflow within about 3 deg of the rotor plane or of
+// the axis, e.g. a rotor turning in still air, or an idling rotor at rest), so that the load stays continuous where the
+// solution switches to no induction (an implicit time step needs that; an operating rotor's stations stay outside the
+// fade down to a local speed ratio 0.05 and up to 20). At the tip
 // (r >= R) with the tip loss, and at the hub (r <= R_hub) with the hub loss, F = 0: a = 1, a' = 0 as AeroDyn (the
 // limit of the momentum balance for F -> 0): the element's load without axial inflow (phi = 0, W = Vy; region 4).
 // Where the windmill root has passed phi = 0 (a -> 1: the residual positive from eps on, no root in (0, pi/2]),
@@ -52,73 +58,73 @@ Architect: Hans Bihs
 #ifndef CORAL_BEM_H_
 #define CORAL_BEM_H_
 
-#include"coral/aero/coral_airfoil.h"
-#include<string>
-#include<vector>
+#include "coral/aero/coral_airfoil.h"
+#include <string>
+#include <vector>
 
-namespace coral
+namespace coral {
+struct bem_options
 {
-    struct bem_options
-    {
-        bool induction = true;
-        bool tip_loss = true, hub_loss = true;
-        bool tangential = true;        // a'
-        bool drag_in_induction = true; // cd in cn and ct of the momentum balance (AeroDyn's AIDrag, TIDrag)
-        bool buhl = true;              // Buhl's high-induction correction, else the momentum relation a = k/(1 + k) for all k
-        double tol = 1.0e-10;          // on phi
-    };
+    bool induction = true;
+    bool tip_loss = true, hub_loss = true;
+    bool tangential = true;         // a'
+    bool drag_in_induction = true;  // cd in cn and ct of the momentum balance (AeroDyn's AIDrag, TIDrag)
+    bool buhl = true;               // Buhl's high-induction correction, else the momentum relation a = k/(1 + k) for all k
+    double tol = 1.0e-10;           // on phi
+    double induction_fade = 0.05;   // the inductions fade out within this fraction of W0 from Vx = 0 and Vy = 0 (0: off)
+};
 
-    struct bem_element
-    {
-        double r = 0.0, chord = 0.0, theta = 0.0;   // radius, chord, twist + pitch [rad]
-        double R = 1.0, R_hub = 0.0;                // tip and hub radius
-        int B = 3;
-        const airfoil *af = nullptr;
-        double re = 0.0;                             // Reynolds number for the table blending (0: first table)
-    };
+struct bem_element
+{
+    double r = 0.0, chord = 0.0, theta = 0.0;  // radius, chord, twist + pitch [rad]
+    double R = 1.0, R_hub = 0.0;               // tip and hub radius
+    int B = 3;
+    const airfoil *af = nullptr;
+    double re = 0.0;  // Reynolds number for the table blending (0: first table)
+};
 
-    struct bem_result
-    {
-        double phi = 0.0, alpha = 0.0, a = 0.0, ap = 0.0, F = 1.0, W = 0.0;
-        double cl = 0.0, cd = 0.0, cm = 0.0, cn = 0.0, ct = 0.0;
-        double fn = 0.0, ft = 0.0, mz = 0.0;         // per unit span
-        int region = 0;     // 0 no induction, 1 windmill (0, pi/2], 2 propeller brake, 3 (pi/2, pi), 4 a = 1 (phi = 0)
-        bool converged = true;
-    };
+struct bem_result
+{
+    double phi = 0.0, alpha = 0.0, a = 0.0, ap = 0.0, F = 1.0, W = 0.0;
+    double cl = 0.0, cd = 0.0, cm = 0.0, cn = 0.0, ct = 0.0;
+    double fn = 0.0, ft = 0.0, mz = 0.0;  // per unit span
+    int region = 0;                       // 0 no induction, 1 windmill (0, pi/2], 2 propeller brake, 3 (pi/2, pi), 4 a = 1 (phi = 0)
+    bool converged = true;
+};
 
-    bem_result bem_solve(const bem_element&, double Vx, double Vy, double rho, const bem_options& = bem_options(), double skew=0.0);
-    // the residual of Ning's method at phi (tests)
-    double bem_residual(const bem_element&, double Vx, double Vy, double phi, const bem_options&, double *a=nullptr, double *ap=nullptr);
+bem_result bem_solve(const bem_element &, double Vx, double Vy, double rho, const bem_options & = bem_options(), double skew = 0.0);
+// the residual of Ning's method at phi (tests)
+double bem_residual(const bem_element &, double Vx, double Vy, double phi, const bem_options &, double *a = nullptr, double *ap = nullptr);
 
-    struct blade_station
-    {
-        double r = 0.0;          // radius from the rotor axis
-        double chord = 0.0;
-        double twist = 0.0;      // rad
-        int airfoil = 0;         // index into rotor_def::airfoils
-    };
+struct blade_station
+{
+    double r = 0.0;  // radius from the rotor axis
+    double chord = 0.0;
+    double twist = 0.0;  // rad
+    int airfoil = 0;     // index into rotor_def::airfoils
+};
 
-    struct rotor_def
-    {
-        int B = 3;
-        double R_hub = 0.0, R_tip = 1.0;
-        std::vector<blade_station> stations;     // increasing r
-        std::vector<airfoil> airfoils;
-    };
+struct rotor_def
+{
+    int B = 3;
+    double R_hub = 0.0, R_tip = 1.0;
+    std::vector<blade_station> stations;  // increasing r
+    std::vector<airfoil> airfoils;
+};
 
-    struct rotor_result
-    {
-        double T = 0.0, Q = 0.0, P = 0.0;        // thrust, torque, power
-        double Cp = 0.0, Ct = 0.0, lambda = 0.0;
-        std::vector<bem_result> el;
-    };
+struct rotor_result
+{
+    double T = 0.0, Q = 0.0, P = 0.0;  // thrust, torque, power
+    double Cp = 0.0, Ct = 0.0, lambda = 0.0;
+    std::vector<bem_result> el;
+};
 
-    // AeroDyn 15 blade file: NumBlNds rows BlSpn BlCrvAC BlSwpAC BlCrvAng BlTwist BlChord BlAFID [...]; the stations at
-    // r = R_hub + BlSpn (the span from the blade root), twist in rad, airfoil = BlAFID - 1 (the order of AeroDyn's AFNames)
-    bool read_aerodyn_blade(const std::string &file, double R_hub, std::vector<blade_station>&, std::string &msg);
-    bool read_aerodyn_blade_string(const std::string &text, double R_hub, std::vector<blade_station>&, std::string &msg);
+// AeroDyn 15 blade file: NumBlNds rows BlSpn BlCrvAC BlSwpAC BlCrvAng BlTwist BlChord BlAFID [...]; the stations at
+// r = R_hub + BlSpn (the span from the blade root), twist in rad, airfoil = BlAFID - 1 (the order of AeroDyn's AFNames)
+bool read_aerodyn_blade(const std::string &file, double R_hub, std::vector<blade_station> &, std::string &msg);
+bool read_aerodyn_blade_string(const std::string &text, double R_hub, std::vector<blade_station> &, std::string &msg);
 
-    rotor_result rotor_steady(const rotor_def&, double U, double Omega, double pitch, double rho, const bem_options& = bem_options());
-}
+rotor_result rotor_steady(const rotor_def &, double U, double Omega, double pitch, double rho, const bem_options & = bem_options());
+}  // namespace coral
 
 #endif

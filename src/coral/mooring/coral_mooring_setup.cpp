@@ -23,15 +23,15 @@ Architect: Hans Bihs
 // REEF3D::CORAL: mooring systems: set-up (lines, points, start shapes, sub-step), start, settling, outputs and
 // checkpoints (the dynamics in coral_mooring.cpp, the static equilibrium in coral_mooring_static.cpp)
 
-#include"coral/mooring/coral_mooring.h"
-#include"coral/core/coral_model.h"
-#include<algorithm>
-#include<cmath>
-#include<limits>
-#include<stdexcept>
+#include "coral/core/coral_model.h"
+#include "coral/mooring/coral_mooring.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <ostream>
+#include <stdexcept>
 
-namespace coral
-{
+namespace coral {
 
 mooring_system::mooring_system(const model &m, std::shared_ptr<const wave_kinematics> waves, const Vec3 &current,
                                const std::string &name)
@@ -41,8 +41,8 @@ mooring_system::mooring_system(const model &m, std::shared_ptr<const wave_kinema
 
 int mooring_system::find_point(const std::string &n) const
 {
-    for(size_t j=0; j<points_.size(); ++j)
-        if(points_[j].name==n)
+    for(size_t j = 0; j < points_.size(); ++j)
+        if(points_[j].name == n)
             return (int)j;
     return -1;
 }
@@ -52,7 +52,7 @@ int mooring_system::find_point(const std::string &n) const
 void mooring_system::break_line(int k, int e, double t)
 {
     line_t &L = lines_[k];
-    const int i = L.off + (e==0 ? 0 : L.N);
+    const int i = L.off + (e == 0 ? 0 : L.N);
     const Vec3 r = r_[i], v = v_[i];
     // the end leaves its attachment or point
     if(L.att[e] >= 0)
@@ -60,8 +60,9 @@ void mooring_system::break_line(int k, int e, double t)
         const int a = L.att[e];
         att_.erase(att_.begin() + a);
         for(line_t &M : lines_)
-            for(int f=0; f<2; ++f)
-                if(M.att[f] > a) --M.att[f];
+            for(int f = 0; f < 2; ++f)
+                if(M.att[f] > a)
+                    --M.att[f];
         L.att[e] = -1;
     }
     std::vector<Vec3> lr(r_.begin(), r_.begin() + (r_.size() - points_.size())), pr, lv(v_.begin(), v_.begin() + (v_.size() - points_.size())), pv;
@@ -71,7 +72,7 @@ void mooring_system::break_line(int k, int e, double t)
         pv.push_back(v_[P.idx]);
     }
     point_t P;
-    P.name = L.name + (e==0 ? ".a" : ".b");
+    P.name = L.name + (e == 0 ? ".a" : ".b");
     P.zbed = L.zbed;
     P.surf = L.surf;
     P.fbed = L.fbed;
@@ -87,8 +88,10 @@ void mooring_system::break_line(int k, int e, double t)
     if(viv_)
         viv_start();
     // the velocities stay
-    for(size_t q=0; q<lv.size(); ++q) v_[q] = lv[q];
-    for(size_t j=0; j<points_.size(); ++j) v_[points_[j].idx] = pv[j];
+    for(size_t q = 0; q < lv.size(); ++q)
+        v_[q] = lv[q];
+    for(size_t j = 0; j < points_.size(); ++j)
+        v_[points_[j].idx] = pv[j];
     update_dt();
 }
 
@@ -107,16 +110,16 @@ void mooring_system::layout(const std::vector<Vec3> &line_r, const std::vector<V
     v_.assign(r_.size(), Vec3::Zero());
     free_.clear();
     for(const line_t &L : lines_)
-        for(int i=1; i<L.N; ++i)
+        for(int i = 1; i < L.N; ++i)
             free_.push_back(L.off + i);
     for(const point_t &P : points_)
         free_.push_back(P.idx);
     for(attach_t &a : att_)
-        a.idx = lines_[a.line].off + (a.end==0 ? 0 : lines_[a.line].N);
+        a.idx = lines_[a.line].off + (a.end == 0 ? 0 : lines_[a.line].N);
     for(point_t &P : points_)
         P.ends.clear();
-    for(size_t k=0; k<lines_.size(); ++k)
-        for(int e=0; e<2; ++e)
+    for(size_t k = 0; k < lines_.size(); ++k)
+        for(int e = 0; e < 2; ++e)
             if(lines_[k].pt[e] >= 0)
                 points_[lines_[k].pt[e]].ends.push_back({(int)k, e});
     ++gen_;
@@ -154,20 +157,21 @@ bool mooring_system::line_catenary(const line_t &L, const Vec3 &pa, const Vec3 &
     const mooring_props &p = L.p;
     const int N = L.N;
     const double l_ = L.l;
-    const double A = 0.25*M_PI*p.d*p.d;
+    const double A = 0.25 * M_PI * p.d * p.d;
     // a floating line (buoyancy above its weight) is the catenary of its net buoyancy upside down
-    const double wn = (p.mass - p.rho*A)*gm;
+    const double wn = (p.mass - p.rho * A) * gm;
     if(wn < 0.0 && gm > 0.0)
     {
         line_t M = L;
-        M.p.mass = 2.0*p.rho*A - p.mass;    // the mirrored line weighs what the line lifts
+        M.p.mass = 2.0 * p.rho * A - p.mass;  // the mirrored line weighs what the line lifts
         M.zbed = -1.0e30;
         const Vec3 fa(pa(0), pa(1), -pa(2)), fb(pb(0), pb(1), -pb(2));
         const bool ok = line_catenary(M, fa, fb, gm, Fa, Fb, nodes);
         Fa(2) = -Fa(2);
         Fb(2) = -Fb(2);
         if(nodes)
-            for(Vec3 &x : *nodes) x(2) = -x(2);
+            for(Vec3 &x : *nodes)
+                x(2) = -x(2);
         return ok;
     }
     // initial shape: catenary between the lower and the upper end (seabed at the lower end), straight
@@ -178,46 +182,46 @@ bool mooring_system::line_catenary(const line_t &L, const Vec3 &pa, const Vec3 &
     const double zF = dh(2);
     dh(2) = 0.0;
     const double xF = dh.norm();
-    const Vec3 eh = xF > 0.0 ? Vec3(dh/xF) : Vec3::UnitX();
+    const Vec3 eh = xF > 0.0 ? Vec3(dh / xF) : Vec3::UnitX();
     catenary_line cl;
     cl.L = p.L;
     cl.EA = p.EA_secant();
-    cl.CB = (L.zbed > lo(2) - 1.0e-6*p.L) ? std::max(p.CB, 0.0) : -1.0;
-    cl.w = wn;     // no gravity: straight
+    cl.CB = (L.zbed > lo(2) - 1.0e-6 * p.L) ? std::max(p.CB, 0.0) : -1.0;
+    cl.w = wn;  // no gravity: straight
     double H = -1.0, V = 0.0;
-    const bool ok = cl.w > 0.0 && xF > 1.0e-6*p.L && catenary_solve(cl, xF, zF, H, V);
+    const bool ok = cl.w > 0.0 && xF > 1.0e-6 * p.L && catenary_solve(cl, xF, zF, H, V);
     Fa.setZero();
     Fb.setZero();
     if(ok)
     {
         double HA, VA;
         catenary_anchor(cl, H, V, HA, VA);
-        const Vec3 Fup = -H*eh - V*Vec3::UnitZ(), Flo = HA*eh + VA*Vec3::UnitZ();
+        const Vec3 Fup = -H * eh - V * Vec3::UnitZ(), Flo = HA * eh + VA * Vec3::UnitZ();
         Fa = a_low ? Flo : Fup;
         Fb = a_low ? Fup : Flo;
     }
     if(!nodes)
         return ok;
     std::vector<Vec3> &rl = *nodes;
-    rl.assign(N+1, Vec3::Zero());
+    rl.assign(N + 1, Vec3::Zero());
     // the profile's horizontal extent is scaled to the span (exact for a taut catenary; a slack line
     // is spread over the span with slack segments)
     double xend = xF, zend = zF;
     if(ok)
         catenary_profile(cl, H, V, p.L, xend, zend);
-    const double sx = (ok && xend > 0.0) ? xF/xend : 1.0;
-    for(int i=0; i<=N; ++i)
+    const double sx = (ok && xend > 0.0) ? xF / xend : 1.0;
+    for(int i = 0; i <= N; ++i)
     {
-        const double s = i*l_;
+        const double s = i * l_;
         Vec3 q;
         if(ok)
         {
             double x, z;
             catenary_profile(cl, H, V, s, x, z);
-            q = lo + sx*x*eh + z*Vec3::UnitZ();
+            q = lo + sx * x * eh + z * Vec3::UnitZ();
         }
         else
-            q = lo + (up - lo)*(s/p.L);
+            q = lo + (up - lo) * (s / p.L);
         rl[a_low ? i : N - i] = q;
     }
     rl[0] = pa;
@@ -232,12 +236,12 @@ std::vector<Vec3> mooring_junctions(const Vec3 &pa, const Vec3 &pb, const std::v
     for(const mooring_props &p : sec)
     {
         Lt += p.L;
-        wl += (p.mass - p.rho*0.25*M_PI*p.d*p.d)*g*p.L;
-        c += p.L/p.EA_secant();
+        wl += (p.mass - p.rho * 0.25 * M_PI * p.d * p.d) * g * p.L;
+        c += p.L / p.EA_secant();
     }
-    std::vector<double> sa;          // arc length of the junctions from end a
+    std::vector<double> sa;  // arc length of the junctions from end a
     double acc = 0.0;
-    for(size_t k=0; k+1<sec.size(); ++k)
+    for(size_t k = 0; k + 1 < sec.size(); ++k)
     {
         acc += sec[k].L;
         sa.push_back(acc);
@@ -248,18 +252,18 @@ std::vector<Vec3> mooring_junctions(const Vec3 &pa, const Vec3 &pb, const std::v
     const double zF = dh(2);
     dh(2) = 0.0;
     const double xF = dh.norm();
-    const Vec3 eh = xF > 0.0 ? Vec3(dh/xF) : Vec3::UnitX();
+    const Vec3 eh = xF > 0.0 ? Vec3(dh / xF) : Vec3::UnitX();
     catenary_line cl;
     cl.L = Lt;
-    cl.EA = Lt/c;
-    cl.CB = (z_seabed > lo(2) - 1.0e-6*Lt) ? 0.0 : -1.0;
-    cl.w = wl/Lt;
+    cl.EA = Lt / c;
+    cl.CB = (z_seabed > lo(2) - 1.0e-6 * Lt) ? 0.0 : -1.0;
+    cl.w = wl / Lt;
     double H = -1.0, V = 0.0;
-    const bool ok = cl.w > 0.0 && xF > 1.0e-6*Lt && catenary_solve(cl, xF, zF, H, V);
+    const bool ok = cl.w > 0.0 && xF > 1.0e-6 * Lt && catenary_solve(cl, xF, zF, H, V);
     double xend = xF, zend = zF;
     if(ok)
         catenary_profile(cl, H, V, Lt, xend, zend);
-    const double sx = (ok && xend > 0.0) ? xF/xend : 1.0;
+    const double sx = (ok && xend > 0.0) ? xF / xend : 1.0;
     std::vector<Vec3> J;
     for(double s : sa)
     {
@@ -268,12 +272,83 @@ std::vector<Vec3> mooring_junctions(const Vec3 &pa, const Vec3 &pb, const std::v
         {
             double x, z;
             catenary_profile(cl, H, V, sl, x, z);
-            J.push_back(lo + sx*x*eh + z*Vec3::UnitZ());
+            J.push_back(lo + sx * x * eh + z * Vec3::UnitZ());
         }
         else
-            J.push_back(pa + (pb - pa)*(s/Lt));
+            J.push_back(pa + (pb - pa) * (s / Lt));
     }
     return J;
+}
+
+double mooring_pretension_length(const Vec3 &pa, const Vec3 &pb, const mooring_props &p, double T, int e, double z_seabed,
+                                 double g)
+{
+    const double EA = p.EA_secant();
+    const double w = (p.mass - p.rho * 0.25 * M_PI * p.d * p.d) * g;
+    const double S = (pb - pa).norm();
+    const bool a_low = pa(2) <= pb(2);
+    const bool at_up = (e == 0) != a_low;  // the tension is asked at the upper end
+    const Vec3 lo = a_low ? pa : pb, up = a_low ? pb : pa;
+    Vec3 dh = up - lo;
+    const double zF = dh(2);
+    dh(2) = 0.0;
+    const double xF = dh.norm();
+    // the straight elastic line: S = L (1 + Tm/EA), Tm the mean tension (T less or more half the weight along it)
+    double Ls = S / (1.0 + T / EA);
+    const double wa = S > 0.0 ? w * zF / S : 0.0;
+    for(int i = 0; i < 100; ++i)
+    {
+        const double Tm = std::max(at_up ? T - 0.5 * wa * Ls : T + 0.5 * wa * Ls, 1.0e-3 * T);
+        const double Ln = S / (1.0 + Tm / EA);
+        if(std::fabs(Ln - Ls) <= 1.0e-14 * S)
+        {
+            Ls = Ln;
+            break;
+        }
+        Ls = Ln;
+    }
+    if(!(w > 0.0) || !(xF > 1.0e-3 * S))
+        return Ls;
+    // the elastic catenary: the tension at the end decreases with L; bisection between the straight line with twice
+    // the tension (tauter) and a length that gives less
+    catenary_line cl;
+    cl.EA = EA;
+    cl.w = w;
+    cl.CB = (z_seabed > lo(2) - 1.0e-6 * S) ? std::max(p.CB, 0.0) : -1.0;
+    auto tension = [&](double L, double &Te)
+    {
+        cl.L = L;
+        double H = -1.0, V = 0.0;
+        if(!catenary_solve(cl, xF, zF, H, V))
+            return false;
+        double HA, VA;
+        catenary_anchor(cl, H, V, HA, VA);
+        Te = at_up ? std::hypot(H, V) : std::hypot(HA, VA);
+        return std::isfinite(Te);
+    };
+    double lo_L = S / (1.0 + 2.0 * T / EA), hi_L = std::max(Ls, lo_L), Th = 0.0;
+    bool ok = false;
+    for(int i = 0; i < 60 && !ok; ++i)
+    {
+        if(tension(hi_L, Th) && Th < T)
+            ok = true;
+        else
+            hi_L *= 1.25;
+        if(hi_L > 50.0 * S)
+            break;
+    }
+    double Tl = 0.0;
+    if(!ok || !tension(lo_L, Tl) || Tl < T)
+        return Ls;
+    for(int i = 0; i < 200 && hi_L - lo_L > 1.0e-13 * hi_L; ++i)
+    {
+        const double Lm = 0.5 * (lo_L + hi_L);
+        double Tm;
+        if(!tension(Lm, Tm))
+            return Ls;
+        (Tm > T ? lo_L : hi_L) = Lm;
+    }
+    return 0.5 * (lo_L + hi_L);
 }
 
 int mooring_system::add_line(const model &m, const std::string &name, const mooring_end &a, const mooring_end &b,
@@ -283,40 +358,30 @@ int mooring_system::add_line(const model &m, const std::string &name, const moor
     L.name = name;
     L.p = p;
     L.N = std::max(nseg, 2);
-    L.l = p.L/L.N;
+    L.l = p.L / L.N;
     // BA < 0: the damping ratio -BA of the axial mode of a segment, BA = -BA l sqrt(EA m) (MoorDyn's BA/-zeta)
     if(p.BA < 0.0)
-        L.p.BA = -p.BA*L.l*std::sqrt(p.EA_secant()*p.mass);
+    {
+        L.zeta = -p.BA;
+        L.p.BA = L.zeta * L.l * std::sqrt(p.EA_secant() * p.mass);
+    }
     L.zbed = z_seabed;
     L.surf = sb_ && z_seabed > -1.0e29;
     L.fbed = fbed_ && z_seabed > -1.0e29;
-    const double l_ = L.l;
-    const double mn0 = p.mass*l_;
-    // explicit RK4: dt from the axial and seabed frequencies and the damping
-    double dtc = 0.5*std::sqrt(mn0/(p.EA_max()/l_));
-    if(p.kb > 0.0) dtc = std::min(dtc, 0.5*std::sqrt(mn0/(p.kb*p.d*l_)));
-    const double cmax = 2.0*L.p.BA/l_ + p.cb*p.d*l_;
-    if(cmax > 0.0) dtc = std::min(dtc, 0.5*mn0/cmax);
-    // bending: the zig-zag mode of the nodes, omega = 4 sqrt(EI/m)/l^2 (clamped ends: twice the end stiffness)
-    if(p.EI > 0.0 && p.mass > 0.0) dtc = std::min(dtc, 0.25*l_*l_*std::sqrt(p.mass/(2.0*p.EI)));
     // stick-slip friction: the shear spring and damper of the anchors (only where stiffer than the seabed's)
     const double mua = p.mu_axial >= 0.0 ? p.mu_axial : p.mu;
     if((p.mu > 0.0 || mua > 0.0) && !(p.v_eps > 0.0))
-    {
         stick_ = true;
-        if(p.ks > p.kb) dtc = std::min(dtc, 0.5*std::sqrt(mn0/(p.ks*p.d*l_)));
-        if(p.cs > p.cb) dtc = std::min(dtc, 0.5*mn0/(2.0*L.p.BA/l_ + p.cs*p.d*l_));
-    }
     st_ = stick_t();
     // vortex-induced vibration: the phases start in initialize()
     if(p.Cl > 0.0)
         viv_ = true;
     vv_ = viv_t();
-    L.dt = dtc;
+    L.dt = line_dt(L);
     // the ends: global positions
     const mooring_end *ends[2] = {&a, &b};
     Vec3 pe[2];
-    for(int e=0; e<2; ++e)
+    for(int e = 0; e < 2; ++e)
     {
         const mooring_end &E = *ends[e];
         if(E.point >= 0)
@@ -339,7 +404,7 @@ int mooring_system::add_line(const model &m, const std::string &name, const moor
     lr.insert(lr.end(), rl.begin(), rl.end());
     lines_.push_back(L);
     const int k = (int)lines_.size() - 1;
-    for(int e=0; e<2; ++e)
+    for(int e = 0; e < 2; ++e)
         if(lines_[k].pt[e] < 0)
         {
             attach_t at;
@@ -347,13 +412,209 @@ int mooring_system::add_line(const model &m, const std::string &name, const moor
             at.s = m.body(at.body).to_body(pe[e]);
             at.line = k;
             at.end = e;
-            at.r = pe[e];
+            at.r = at.r0 = pe[e];
             lines_[k].att[e] = (int)att_.size();
             att_.push_back(at);
         }
     layout(lr, pr);
     update_dt();
     return k;
+}
+
+// explicit RK4: the sub-step of a line from the axial and seabed frequencies, the damping, bending and the
+// stick-slip anchors
+double mooring_system::line_dt(const line_t &L) const
+{
+    const mooring_props &p = L.p;
+    const double l_ = L.l;
+    const double mn0 = p.mass * l_;
+    double dtc = 0.5 * std::sqrt(mn0 / (p.EA_max() / l_));
+    if(p.kb > 0.0)
+        dtc = std::min(dtc, 0.5 * std::sqrt(mn0 / (p.kb * p.d * l_)));
+    const double cmax = 2.0 * p.BA / l_ + p.cb * p.d * l_;
+    if(cmax > 0.0)
+        dtc = std::min(dtc, 0.5 * mn0 / cmax);
+    // bending: the zig-zag mode of the nodes, omega = 4 sqrt(EI/m)/l^2 (clamped ends: twice the end stiffness)
+    if(p.EI > 0.0 && p.mass > 0.0)
+        dtc = std::min(dtc, 0.25 * l_ * l_ * std::sqrt(p.mass / (2.0 * p.EI)));
+    const double mua = p.mu_axial >= 0.0 ? p.mu_axial : p.mu;
+    if((p.mu > 0.0 || mua > 0.0) && !(p.v_eps > 0.0))
+    {
+        if(p.ks > p.kb)
+            dtc = std::min(dtc, 0.5 * std::sqrt(mn0 / (p.ks * p.d * l_)));
+        if(p.cs > p.cb)
+            dtc = std::min(dtc, 0.5 * mn0 / (2.0 * p.BA / l_ + p.cs * p.d * l_));
+    }
+    return dtc;
+}
+
+void mooring_system::set_length(int k, double Ln)
+{
+    line_t &L = lines_[k];
+    L.p.L = Ln;
+    L.l = Ln / L.N;
+    if(L.zeta > 0.0)
+        L.p.BA = L.zeta * L.l * std::sqrt(L.p.EA_secant() * L.p.mass);
+    L.dt = line_dt(L);
+    update_dt();
+}
+
+// the pretension solve: the unstretched lengths of the lines with a pretension, so that their end segments carry it in
+// the static equilibrium of the system between the start positions of the body ends (the same lengths after a restart,
+// whatever the bodies' pose then). Per line a bracketed secant (Illinois) on T(L), decreasing in L; the lines of a
+// system with points are updated together, each from its own bracket, until all are within 1e-9 T
+void mooring_system::pretension(const model &m, double t)
+{
+    if(pre_done_)
+        return;
+    pre_done_ = true;
+    std::vector<int> K;
+    for(size_t k = 0; k < lines_.size(); ++k)
+        if(lines_[k].preT > 0.0)
+            K.push_back((int)k);
+    if(K.empty())
+        return;
+    if(!static_start_)
+        throw std::runtime_error("coral::mooring_system: the pretension of line " + lines_[K[0]].name + " needs the static start (no no_static)");
+    // the state stays as it was (a restart has its own)
+    const std::vector<Vec3> r0 = r_, v0 = v_;
+    const std::vector<attach_t> a0 = att_;
+    const stick_t s0 = st_;
+    const int kmode0 = kmode_;
+    // the elastic tension of the end segment at end e of line k in the converged shape
+    auto end_tension = [&](int k)
+    {
+        const line_t &L = lines_[k];
+        const int i = L.pre_end == 0 ? L.off : L.off + L.N - 1;
+        const double e = (r_[i + 1] - r_[i]).norm() / L.l - 1.0;
+        return e > 0.0 ? L.p.elastic(e) : 0.0;
+    };
+    // the straight distance of the ends: the longest sensible line hangs 20 times it onto the seabed
+    auto chord = [&](int k)
+    {
+        const line_t &L = lines_[k];
+        return (r_[L.off + L.N] - r_[L.off]).norm();
+    };
+    // T(top) - T(bottom) = w (z_top - z_bottom) along a catenary: the upper end of a line between fixed ends carries at
+    // least the weight of the line over the height between them
+    for(int k : K)
+    {
+        const line_t &L = lines_[k];
+        if(L.pt[0] >= 0 || L.pt[1] >= 0)
+            continue;
+        const double w = (L.p.mass - L.p.rho * 0.25 * M_PI * L.p.d * L.p.d) * m.gravity.norm();
+        const double dz = r_[L.off + (L.pre_end == 0 ? 0 : L.N)](2) - r_[L.off + (L.pre_end == 0 ? L.N : 0)](2);
+        if(w * dz > 0.0 && L.preT <= w * dz)
+            throw std::runtime_error("coral::mooring_system: line " + L.name + ": the pretension " + std::to_string(L.preT) + " N is below the weight in water of the line over the height between its ends, " + std::to_string(w * dz) + " N");
+    }
+    struct bracket
+    {
+        double lo = -1.0, Tlo = 0.0, hi = -1.0, Thi = 0.0;
+        int side = 0;
+        double L1 = -1.0, T1 = 0.0;
+    };
+    std::vector<bracket> br(K.size());
+    std::vector<double> S(K.size());
+    bool conv = false;
+    int it = 0;
+    for(; it < 200 && !conv; ++it)
+    {
+        if(!equilibrium_at(m, t, true))
+        {
+            std::string n;
+            for(int k : K)
+                n += (n.empty() ? "" : ", ") + lines_[k].name;
+            throw std::runtime_error("coral::mooring_system: the pretension solve of " + n + " found no static equilibrium "
+                                                                                             "(length " +
+                                     std::to_string(lines_[K[0]].p.L) + " m)");
+        }
+        if(it == 0)
+            for(size_t q = 0; q < K.size(); ++q)
+                S[q] = chord(K[q]);
+        conv = true;
+        for(size_t q = 0; q < K.size(); ++q)
+        {
+            const int k = K[q];
+            line_t &L = lines_[k];
+            const double T = end_tension(k), Tt = L.preT, Lc = L.p.L;
+            if(std::fabs(T - Tt) <= 1.0e-9 * Tt)
+                continue;
+            conv = false;
+            bracket &b = br[q];
+            // T(L) decreases: too taut, the length is a lower bound; too slack, an upper one
+            int side;
+            if(T > Tt)
+            {
+                b.lo = Lc;
+                b.Tlo = T - Tt;
+                side = -1;
+            }
+            else
+            {
+                b.hi = Lc;
+                b.Thi = T - Tt;
+                side = 1;
+            }
+            double Ln;
+            if(b.lo > 0.0 && b.hi > 0.0)
+            {
+                // Illinois: halve the weight of the end that stays twice
+                if(side == b.side)
+                {
+                    if(side < 0)
+                        b.Thi *= 0.5;
+                    else
+                        b.Tlo *= 0.5;
+                }
+                Ln = b.lo + (b.hi - b.lo) * b.Tlo / (b.Tlo - b.Thi);
+                if(!(Ln > b.lo && Ln < b.hi))
+                    Ln = 0.5 * (b.lo + b.hi);
+            }
+            else
+            {
+                // no bracket yet: secant through the last two lengths, else the taut line's dT/dL = -(EA + T)/L,
+                // a factor of at most 1.5 per iteration
+                double s = -(L.p.EA_secant() + T) / Lc;
+                bool stall = false;
+                if(b.L1 > 0.0 && std::fabs(Lc - b.L1) > 0.0)
+                {
+                    const double sc = (T - b.T1) / (Lc - b.L1);
+                    if(sc < 0.0)
+                        s = sc;
+                    // T(L) rising (a line lying on its seabed, its nodes sinking into it; a heavy line hanging between
+                    // two ends): a factor 1.5 towards the target (a flat T(L) takes the factor through the limit below)
+                    stall = !(sc < 0.0);
+                }
+                Ln = Lc - (T - Tt) / s;
+                Ln = std::min(std::max(Ln, Lc / 1.5), Lc * 1.5);
+                if(stall)
+                    Ln = side < 0 ? 1.5 * Lc : Lc / 1.5;
+                if(side < 0 && Ln > 20.0 * std::max(S[q], 1.0e-12))
+                    throw std::runtime_error("coral::mooring_system: line " + L.name + " cannot reach the pretension " + std::to_string(Tt) + " N (below the weight of the line hanging from that end)");
+            }
+            b.side = side;
+            b.L1 = Lc;
+            b.T1 = T;
+            set_length(k, Ln);
+        }
+    }
+    if(!conv)
+        throw std::runtime_error("coral::mooring_system: the pretension solve of line " + lines_[K[0]].name + " did not converge");
+    if(msg_)
+        for(int k : K)
+        {
+            const std::streamsize pr = msg_->precision(10);
+            (*msg_) << "CORAL: mooring line " << lines_[k].name << ": pretension " << lines_[k].preT << " N at end "
+                    << (lines_[k].pre_end == 0 ? "a" : "b") << ", unstretched length " << lines_[k].p.L << " m (" << it << " static solves)" << std::endl;
+            msg_->precision(pr);
+        }
+    r_ = r0;
+    v_ = v0;
+    att_ = a0;
+    st_ = s0;
+    kmode_ = kmode0;
+    ++gen_;
+    cvalid_ = false;
 }
 
 void mooring_system::set_seabed(std::shared_ptr<const seabed_surface> sb, bool fluid_bed)
@@ -382,11 +643,11 @@ void mooring_system::set_clamp(int k, int e, const model &m, const Vec3 &dir)
     attach_t &a = att_[L.att[e]];
     Vec3 d = dir;
     if(d.norm() <= 0.0)
-        d = r_[L.off + (e==0 ? 1 : L.N - 1)] - r_[a.idx];
+        d = r_[L.off + (e == 0 ? 1 : L.N - 1)] - r_[a.idx];
     if(d.norm() <= 0.0)
         throw std::runtime_error("coral::mooring_system: line " + L.name + ": no clamp direction");
     d.normalize();
-    a.ds = m.body(a.body).R.transpose()*d;
+    a.ds = m.body(a.body).R.transpose() * d;
     a.d = d;
     L.clamp[e] = true;
     L.cd[e] = d;
@@ -403,10 +664,9 @@ void mooring_system::set_dt_line(double dt)
 void mooring_system::set_current_profile(const std::vector<double> &z, const std::vector<Vec3> &u)
 {
     if(z.size() != u.size())
-        throw std::runtime_error("coral::mooring_system " + name_ + ": current profile with " + std::to_string(z.size())
-                                 + " heights and " + std::to_string(u.size()) + " velocities");
-    for(size_t j=1; j<z.size(); ++j)
-        if(!(z[j] > z[j-1]))
+        throw std::runtime_error("coral::mooring_system " + name_ + ": current profile with " + std::to_string(z.size()) + " heights and " + std::to_string(u.size()) + " velocities");
+    for(size_t j = 1; j < z.size(); ++j)
+        if(!(z[j] > z[j - 1]))
             throw std::runtime_error("coral::mooring_system " + name_ + ": the heights of the current profile must increase");
     cz_ = z;
     cu_ = u;
@@ -415,16 +675,17 @@ void mooring_system::set_current_profile(const std::vector<double> &z, const std
 Vec3 mooring_system::current_at(double z) const
 {
     const size_t n = cz_.size();
-    if(n==0)
+    if(n == 0)
         return current_;
-    if(n==1 || z <= cz_[0])
+    if(n == 1 || z <= cz_[0])
         return current_ + cu_[0];
-    if(z >= cz_[n-1])
-        return current_ + cu_[n-1];
+    if(z >= cz_[n - 1])
+        return current_ + cu_[n - 1];
     size_t j = 1;
-    while(z > cz_[j]) ++j;
-    const double f = (z - cz_[j-1])/(cz_[j] - cz_[j-1]);
-    return current_ + cu_[j-1] + f*(cu_[j] - cu_[j-1]);
+    while(z > cz_[j])
+        ++j;
+    const double f = (z - cz_[j - 1]) / (cz_[j] - cz_[j - 1]);
+    return current_ + cu_[j - 1] + f * (cu_[j] - cu_[j - 1]);
 }
 
 void mooring_system::update_dt()
@@ -438,19 +699,19 @@ void mooring_system::update_dt()
         const mooring_point_props &p = P.p;
         double M = p.mass;
         for(const auto &e : P.ends)
-            M += 0.5*lines_[e.first].p.mass*lines_[e.first].l;
-        const double rv = std::cbrt(0.75*p.volume/M_PI);
+            M += 0.5 * lines_[e.first].p.mass * lines_[e.first].l;
+        const double rv = std::cbrt(0.75 * p.volume / M_PI);
         const double rc = p.radius >= 0.0 ? p.radius : rv;
         if(rc <= 0.0)
             continue;
-        const double Ac = M_PI*rc*rc;
+        const double Ac = M_PI * rc * rc;
         // the stick-slip anchor's shear spring and damper where stiffer than the contact's
         const bool st = p.mu > 0.0 && !(p.v_eps > 0.0);
         const double kc = st ? std::max(p.kb, p.ks) : p.kb, cc = st ? std::max(p.cb, p.cs) : p.cb;
         if(kc > 0.0 && M > 0.0)
-            dt = std::min(dt, 0.5*std::sqrt(M/(kc*Ac)));
+            dt = std::min(dt, 0.5 * std::sqrt(M / (kc * Ac)));
         if(cc > 0.0 && M > 0.0)
-            dt = std::min(dt, 0.5*M/(cc*Ac));
+            dt = std::min(dt, 0.5 * M / (cc * Ac));
     }
     dt_ = dt_set_ > 0.0 ? dt_set_ : dt;
 }
@@ -474,7 +735,7 @@ double mooring_system::line_tension(int k, int j) const
         return 0.0;
     // negative: a segment that pushes (BA_slack)
     const double T = L.Tc[j].norm();
-    return L.Tc[j].dot(r_[L.off+j+1] - r_[L.off+j]) < 0.0 ? -T : T;
+    return L.Tc[j].dot(r_[L.off + j + 1] - r_[L.off + j]) < 0.0 ? -T : T;
 }
 
 void mooring_system::keep_converged()
@@ -483,13 +744,13 @@ void mooring_system::keep_converged()
     for(line_t &L : lines_)
     {
         L.Tc = L.T;
-        for(int e=0; e<2; ++e)
+        for(int e = 0; e < 2; ++e)
         {
             L.Fc[e] = L.att[e] >= 0 ? att_[L.att[e]].F : L.F[e];
             ok = ok && L.Fc[e].allFinite();
         }
     }
-    for(size_t i=0; i<r_.size() && ok; ++i)
+    for(size_t i = 0; i < r_.size() && ok; ++i)
         ok = r_[i].allFinite() && v_[i].allFinite();
     if(!ok)
     {
@@ -497,17 +758,23 @@ void mooring_system::keep_converged()
         for(const line_t &L : lines_)
         {
             bool f = L.Fc[0].allFinite() && L.Fc[1].allFinite();
-            for(int i=0; i<=L.N && f; ++i)
-                f = r_[L.off+i].allFinite() && v_[L.off+i].allFinite();
-            if(!f) {n = L.name; break;}
+            for(int i = 0; i <= L.N && f; ++i)
+                f = r_[L.off + i].allFinite() && v_[L.off + i].allFinite();
+            if(!f)
+            {
+                n = L.name;
+                break;
+            }
         }
         throw std::runtime_error("coral::mooring_line " + n + ": the line state is not finite (the explicit "
-                                 "scheme became unstable): set a smaller dt_line (now " + std::to_string(dt_) + " s)");
+                                                              "scheme became unstable): set a smaller dt_line (now " +
+                                 std::to_string(dt_) + " s)");
     }
 }
 
 void mooring_system::initialize(const model &m, double t0)
 {
+    pretension(m, t0);
     if(static_start_ && !started_)
         equilibrium(m, t0);
     started_ = true;
@@ -522,7 +789,7 @@ void mooring_system::initialize(const model &m, double t0)
         r_[a.idx] = a.r;
         v_[a.idx] = a.v;
         if(!a.ds.isZero())
-            lines_[a.line].cd[a.end] = a.d = B.R*a.ds;
+            lines_[a.line].cd[a.end] = a.d = B.R * a.ds;
     }
     {
         state p{r_, v_};
@@ -546,7 +813,7 @@ void mooring_system::initialize(const model &m, double t0)
     for(attach_t &at : att_)
     {
         const line_t &L = lines_[at.line];
-        at.F = L.F[at.end] - L.M[at.end]*m.body(at.body).point_acceleration(at.s);
+        at.F = L.F[at.end] - L.M[at.end] * m.body(at.body).point_acceleration(at.s);
     }
     keep_converged();
     cvalid_ = false;
@@ -554,6 +821,7 @@ void mooring_system::initialize(const model &m, double t0)
 
 void mooring_system::settle(const model &m, double T)
 {
+    pretension(m, t_);
     std::vector<end_motion> em;
     for(attach_t &a : att_)
     {
@@ -561,14 +829,15 @@ void mooring_system::settle(const model &m, double T)
         r_[a.idx] = a.r;
         em.push_back(end_motion{a.r, Vec3::Zero(), a.r, Vec3::Zero()});
         if(!a.ds.isZero())
-            em.back().d0 = em.back().d1 = a.d = m.body(a.body).R*a.ds;
+            em.back().d0 = em.back().d1 = a.d = m.body(a.body).R * a.ds;
     }
     ++gen_;
     state s{r_, v_};
     // critical-type damping of the slowest pendulum mode of the line, about 1/s; the water at rest (the
     // surface at the start time t_)
     integrate(s, em, t_, t_ + T, 2.0, true);
-    for(auto &x : s.v) x.setZero();
+    for(auto &x : s.v)
+        x.setZero();
     for(attach_t &a : att_)
     {
         a.v.setZero();
@@ -592,11 +861,11 @@ void mooring_system::channel_names(std::vector<std::string> &c) const
         if(L.has_break)
             c.push_back(L.name + "_broken");
         if(L.out_p)
-            for(int i=0; i<=L.N; ++i)
+            for(int i = 0; i <= L.N; ++i)
                 for(const char *x : {"_x", "_y", "_z"})
                     c.push_back(L.name + "_n" + std::to_string(i) + x);
         if(L.out_t)
-            for(int j=0; j<L.N; ++j)
+            for(int j = 0; j < L.N; ++j)
                 c.push_back(L.name + "_T" + std::to_string(j));
     }
     for(const point_t &P : points_)
@@ -605,30 +874,35 @@ void mooring_system::channel_names(std::vector<std::string> &c) const
                 c.push_back(P.name + "_" + x);
 }
 
-void mooring_system::channel_values(const model&, double, std::vector<double> &v) const
+void mooring_system::channel_values(const model &, double, std::vector<double> &v) const
 {
-    for(size_t k=0; k<lines_.size(); ++k)
+    for(size_t k = 0; k < lines_.size(); ++k)
     {
         const line_t &L = lines_[k];
-        for(int i=0; i<3; ++i) v.push_back(L.Fc[0](i));
-        for(int i=0; i<3; ++i) v.push_back(L.Fc[1](i));
+        for(int i = 0; i < 3; ++i)
+            v.push_back(L.Fc[0](i));
+        for(int i = 0; i < 3; ++i)
+            v.push_back(L.Fc[1](i));
         double tm = 0.0;
-        for(int j=0; j<L.N; ++j) tm = std::max(tm, line_tension((int)k, j));
+        for(int j = 0; j < L.N; ++j)
+            tm = std::max(tm, line_tension((int)k, j));
         v.push_back(tm);
         v.push_back(line_tension((int)k, 0));
         v.push_back(line_tension((int)k, L.N - 1));
         if(L.has_break)
             v.push_back(L.broken >= 0 ? 1.0 : 0.0);
         if(L.out_p)
-            for(int i=0; i<=L.N; ++i)
-                for(int d=0; d<3; ++d) v.push_back(r_[L.off + i](d));
+            for(int i = 0; i <= L.N; ++i)
+                for(int d = 0; d < 3; ++d)
+                    v.push_back(r_[L.off + i](d));
         if(L.out_t)
-            for(int j=0; j<L.N; ++j)
+            for(int j = 0; j < L.N; ++j)
                 v.push_back(line_tension((int)k, j));
     }
     for(const point_t &P : points_)
         if(!P.free_end)
-            for(int i=0; i<3; ++i) v.push_back(r_[P.idx](i));
+            for(int i = 0; i < 3; ++i)
+                v.push_back(r_[P.idx](i));
 }
 
 // ---- restart from a checkpoint: the converged nodes, tensions and end forces, the attachments
@@ -637,48 +911,66 @@ void mooring_system::save_state(std::vector<double> &v) const
 {
     state_out o{v};
     // the breaks in their order (they change the layout)
-    std::vector<std::pair<double,int>> br;
-    for(size_t k=0; k<lines_.size(); ++k)
+    std::vector<std::pair<double, int>> br;
+    for(size_t k = 0; k < lines_.size(); ++k)
         if(lines_[k].broken >= 0)
-            br.push_back({lines_[k].t_broken, 2*(int)k + lines_[k].broken});
+            br.push_back({lines_[k].t_broken, 2 * (int)k + lines_[k].broken});
     std::sort(br.begin(), br.end());
-    o.list(br, [&](const std::pair<double,int> &b){o.d(b.first); o.i(b.second);});
-    o.list(r_, [&](const Vec3 &x){o.m(x);});
-    o.list(v_, [&](const Vec3 &x){o.m(x);});
+    o.list(br, [&](const std::pair<double, int> &b)
+           {o.d(b.first); o.i(b.second); });
+    o.list(r_, [&](const Vec3 &x)
+           { o.m(x); });
+    o.list(v_, [&](const Vec3 &x)
+           { o.m(x); });
     o.d(t_);
-    o.list(lines_, [&](const line_t &L){o.list(L.Tc, [&](const Vec3 &x){o.m(x);}); o.m(L.Fc[0]); o.m(L.Fc[1]);});
-    o.list(att_, [&](const attach_t &a){o.m(a.r); o.m(a.v); o.m(a.F); o.m(a.d);});
+    o.list(lines_, [&](const line_t &L)
+           {o.list(L.Tc, [&](const Vec3 &x){o.m(x);}); o.m(L.Fc[0]); o.m(L.Fc[1]); });
+    o.list(att_, [&](const attach_t &a)
+           {o.m(a.r); o.m(a.v); o.m(a.F); o.m(a.d); });
     // stick-slip friction: the anchors and sliding flags
     if(stick_)
     {
-        o.list(st_.a, [&](const Vec3 &x){o.m(x);});
-        o.list(st_.slip, [&](signed char c){o.i((int)c);});
+        o.list(st_.a, [&](const Vec3 &x)
+               { o.m(x); });
+        o.list(st_.slip, [&](signed char c)
+               { o.i((int)c); });
     }
     // vortex-induced vibration: the phases, mean squares and accelerations
     if(viv_)
     {
-        o.list(vv_.phi, [&](double x){o.d(x);});
-        o.list(vv_.y2, [&](double x){o.d(x);});
-        o.list(vv_.a2, [&](double x){o.d(x);});
-        o.list(vv_.acc, [&](const Vec3 &x){o.m(x);});
+        o.list(vv_.phi, [&](double x)
+               { o.d(x); });
+        o.list(vv_.y2, [&](double x)
+               { o.d(x); });
+        o.list(vv_.a2, [&](double x)
+               { o.d(x); });
+        o.list(vv_.acc, [&](const Vec3 &x)
+               { o.m(x); });
     }
 }
 
 bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
 {
     state_in in{v, k};
-    std::vector<std::pair<double,int>> br;
-    in.list(br, [&](std::pair<double,int> &b){in.d(b.first); in.i(b.second);});
+    std::vector<std::pair<double, int>> br;
+    in.list(br, [&](std::pair<double, int> &b)
+            {in.d(b.first); in.i(b.second); });
     for(const auto &b : br)
     {
-        const int q = b.second/2, e = b.second%2;
-        if(q < 0 || q >= (int)lines_.size()) {in.ok = false; break;}
+        const int q = b.second / 2, e = b.second % 2;
+        if(q < 0 || q >= (int)lines_.size())
+        {
+            in.ok = false;
+            break;
+        }
         if(lines_[q].broken < 0)
             break_line(q, e, b.first);
     }
     std::vector<Vec3> r, vv;
-    in.list(r, [&](Vec3 &x){in.m(x);});
-    in.list(vv, [&](Vec3 &x){in.m(x);});
+    in.list(r, [&](Vec3 &x)
+            { in.m(x); });
+    in.list(vv, [&](Vec3 &x)
+            { in.m(x); });
     in.d(t_);
     if(r.size() != r_.size() || vv.size() != v_.size())
         in.ok = false;
@@ -691,10 +983,11 @@ bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
     in.i(nl);
     if(nl != lines_.size())
         in.ok = false;
-    for(size_t q=0; q<nl && in.ok; ++q)
+    for(size_t q = 0; q < nl && in.ok; ++q)
     {
         line_t &L = lines_[q];
-        in.list(L.Tc, [&](Vec3 &x){in.m(x);});
+        in.list(L.Tc, [&](Vec3 &x)
+                { in.m(x); });
         in.m(L.Fc[0]);
         in.m(L.Fc[1]);
     }
@@ -702,7 +995,7 @@ bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
     in.i(na);
     if(na != att_.size())
         in.ok = false;
-    for(size_t q=0; q<na && in.ok; ++q)
+    for(size_t q = 0; q < na && in.ok; ++q)
     {
         in.m(att_[q].r);
         in.m(att_[q].v);
@@ -711,18 +1004,24 @@ bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
     }
     if(stick_ && in.ok)
     {
-        in.list(st_.a, [&](Vec3 &x){in.m(x);});
-        in.list(st_.slip, [&](signed char &c){int q = 0; in.i(q); c = (signed char)q;});
+        in.list(st_.a, [&](Vec3 &x)
+                { in.m(x); });
+        in.list(st_.slip, [&](signed char &c)
+                {int q = 0; in.i(q); c = (signed char)q; });
         if(st_.a.size() != st_.slip.size() || st_.a.size() > r_.size())
             in.ok = false;
     }
     if(viv_ && in.ok)
     {
         viv_t &V = vv_;
-        in.list(V.phi, [&](double &x){in.d(x);});
-        in.list(V.y2, [&](double &x){in.d(x);});
-        in.list(V.a2, [&](double &x){in.d(x);});
-        in.list(V.acc, [&](Vec3 &x){in.m(x);});
+        in.list(V.phi, [&](double &x)
+                { in.d(x); });
+        in.list(V.y2, [&](double &x)
+                { in.d(x); });
+        in.list(V.a2, [&](double &x)
+                { in.d(x); });
+        in.list(V.acc, [&](Vec3 &x)
+                { in.m(x); });
         const size_t n = r_.size();
         if(V.phi.size() != n || V.y2.size() != n || V.a2.size() != n || V.acc.size() != n)
             in.ok = false;
@@ -730,7 +1029,8 @@ bool mooring_system::load_state(const std::vector<double> &v, size_t &k)
         {
             V.ps.assign(n, 0.0);
             V.pd.assign(n, 0.0);
-            for(int q=0; q<3; ++q) V.d[q].assign(n, 0.0);
+            for(int q = 0; q < 3; ++q)
+                V.d[q].assign(n, 0.0);
         }
     }
     started_ = true;
@@ -751,4 +1051,4 @@ mooring_line::mooring_line(const model &m, const mooring_end &a, const mooring_e
     set_dt_line(dt_line);
 }
 
-}
+}  // namespace coral

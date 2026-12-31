@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_nh_a512_2",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_3d_rk3_waves_oblique_nh_a512_2",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_3d_rk3_waves_oblique_nh_a512_2 on the reference device in single precision (A 500 2; the systems solved with REEFMG for the increment over the stage input): the implicit momentum diffusion (nhk_dmat), within 0.0001 of the CPU run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the implicit momentum diffusion A 512 2"
+ ],
+ "architect": "Hans Bihs"
+}

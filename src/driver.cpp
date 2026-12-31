@@ -20,157 +20,177 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"driver.h"
-#include"regression_dump.h"
-#include"ghostcell.h"
-#include"fdm.h"
-#include"fdm2D.h"
-#include"fdm_fnpf.h"
-#include"fdm_nhf.h"
-#include"lexer.h"
-#include"waves_header.h"
-#include"patchBC.h"
-#include"runlog.h"
-#include"reefckpt.h"
-#include"seastate_f.h"
-#include"met_provider.h"
-#include"cfd_amr.h"
-#include"reefcouple.h"
-#include"seastate_remote.h"
-#include"coral/reef3d/coral_reef3d.h"
-#include"coral/reef3d/coral_fluid_sampler.h"
+#include "driver.h"
+#include "cfd_amr.h"
+#include "coral/reef3d/coral_fluid_sampler.h"
+#include "coral/reef3d/coral_reef3d.h"
+#include "fdm.h"
+#include "fdm2D.h"
+#include "fdm_fnpf.h"
+#include "fdm_nhf.h"
+#include "fnpf_amr.h"
+#include "ghostcell.h"
+#include "lexer.h"
+#include "met_provider.h"
+#include "nhflow_device_runner.h"
+#include "nhflow_memory.h"
+#include "patchBC.h"
+#include "reefckpt.h"
+#include "reefcouple.h"
+#include "regression_dump.h"
+#include "runlog.h"
+#include "seastate_f.h"
+#include "seastate_remote.h"
+#include "waves_header.h"
 
-driver::driver(int& argc, char **argv)
+driver::driver(int &argc, char **argv)
 {
-	p = new lexer;
-	pgc = new ghostcell(argc,argv,p);
+    p = new lexer;
+    pgc = new ghostcell(argc, argv, p);
 
-	if(p->mpirank==0)
+    if(p->mpirank == 0)
     {
-    cout<<endl<<"REEF3D (c) 2008-2026 Hans Bihs"<<endl;
-    sprintf(version,"v_261116");
-    cout<<endl<<":: Open-Source Hydrodynamics" <<endl;
-    cout<<endl<<version<<endl;
-    cout<<endl<<"github branch: "<<BRANCH<<endl;
-    cout<<endl<<"github version: "<<VERSION<<endl;
+        cout << endl
+             << "REEF3D (c) 2008-2026 Hans Bihs" << endl;
+        sprintf(version, "v_261216");
+        cout << endl
+             << ":: Open-Source Hydrodynamics" << endl;
+        cout << endl
+             << version << endl;
+        cout << endl
+             << "github branch: " << BRANCH << endl;
+        cout << endl
+             << "github version: " << VERSION << endl;
     }
 
     pgc->mpi_check(p);
-    
-	p->lexer_read(pgc);
-    
+
+    p->lexer_read(pgc);
+
     // coupled run (several models in one MPI job): roles and intercommunicators
-    reefcouple::roles(p,pgc);
+    reefcouple::roles(p, pgc);
 
     // SEASTATE remote waves (A 750 2): host and wave model
-    seastate_remote::roles(p,pgc);
-    
+    seastate_remote::roles(p, pgc);
+
     p->vellast();
 
     // I 45 <count>: the restart from REEF3D_Checkpoint/<count> instead of the latest
     reefckpt::restart_from(p->I45_count);
 
     // a restart: the sizes of the outputs at its checkpoint (the outputs are cut back to them when opened)
-    if(p->I45==1)
-    reefckpt_outputs_restart();
-    
-	pgc->gc_ini(p);
+    if(p->I45 == 1)
+        reefckpt_outputs_restart();
+
+    pgc->gc_ini(p);
     pgc->gcx_ini(p);
-    
+
     p->gridini(pgc);
     patchBC_logic();
 
     // run log: REEF3D_Case/REEF3D_<SOLVER>_run.jsonl (rank 0 writes)
-    p->plog = new runlog(p,VERSION);
+    p->plog = new runlog(p, VERSION);
 
-
-    if(p->mpirank==0)
+    if(p->mpirank == 0)
     {
-    if(p->A10==2)
-    cout<<endl<<"REEF3D::SFLOW" <<endl<<endl;
+        if(p->A10 == 2)
+            cout << endl
+                 << "REEF3D::SFLOW" << endl
+                 << endl;
 
-    if(p->A10==3)
-    cout<<endl<<"REEF3D::FNPF" <<endl<<endl;
+        if(p->A10 == 3)
+            cout << endl
+                 << "REEF3D::FNPF" << endl
+                 << endl;
 
-    if(p->A10==5)
-    cout<<endl<<"REEF3D::NHFLOW"<<endl<<endl;
+        if(p->A10 == 5)
+            cout << endl
+                 << "REEF3D::NHFLOW" << endl
+                 << endl;
 
-    if(p->A10==6)
-    cout<<endl<<"REEF3D::CFD" <<endl<<endl;
+        if(p->A10 == 6)
+            cout << endl
+                 << "REEF3D::CFD" << endl
+                 << endl;
 
-    if(p->A10==7)
-    cout<<endl<<"REEF3D::SEASTATE" <<endl<<endl;
+        if(p->A10 == 7)
+            cout << endl
+                 << "REEF3D::SEASTATE" << endl
+                 << endl;
     }
 
     // PTF (A 10 4) was removed
-    if(p->A10==4)
+    if(p->A10 == 4)
     {
-        if(p->mpirank==0)
-        cout<<endl<<"A 10 4: REEF3D::PTF has been removed, use REEF3D::FNPF (A 10 3) or REEF3D::CFD (A 10 6)."<<endl<<endl;
+        if(p->mpirank == 0)
+            cout << endl
+                 << "A 10 4: REEF3D::PTF has been removed, use REEF3D::FNPF (A 10 3) or REEF3D::CFD (A 10 6)." << endl
+                 << endl;
 
         pgc->final(true);
     }
 
     // atmospheric forcing (W 200): input checks for every model
-    met_provider::check(p,pgc);
+    met_provider::check(p, pgc);
 
     // checkpoints (P 48): a case they do not cover says so now, not only at the first checkpoint (reefrun_ckpt)
-    if((p->A10==3 || p->A10==5 || p->A10==6) && (p->P48>0 || p->P48_dt>0.0))
-    ckpt();
+    if((p->A10 == 3 || p->A10 == 5 || p->A10 == 6) && (p->P48 > 0 || p->P48_dt > 0.0))
+        ckpt();
 
-// 2D Framework - SFLOW
-    if(p->A10==2)
+    // 2D Framework - SFLOW
+    if(p->A10 == 2)
     {
         p->flagini2D();
         p->gridini2D();
-        makegrid2D(p,pgc);
-        pBC->patchBC_ini(p,pgc);
+        makegrid2D(p, pgc);
+        pBC->patchBC_ini(p, pgc);
         sflow_driver();
     }
 
-// 2D Framework - SEASTATE
-    if(p->A10==7)
+    // 2D Framework - SEASTATE
+    if(p->A10 == 7)
     {
         p->flagini2D();
         p->gridini2D();
-        makegrid2D(p,pgc);
+        makegrid2D(p, pgc);
         seastate_driver();
     }
 
-// 3D Framework
+    // 3D Framework
     // sigma grid - FNPF
-    if(p->A10==3)
+    if(p->A10 == 3)
     {
         p->flagini();
         pgc->flagfield(p);
-        makegrid_sigma(p,pgc);
-        makegrid2D_basic(p,pgc);
+        makegrid_sigma(p, pgc);
+        makegrid2D_basic(p, pgc);
 
         fnpf_driver();
     }
 
     // sigma grid - NHFLOW
-    if(p->A10==5)
+    if(p->A10 == 5)
     {
         BASELOOP
-        if(p->flagslice4[IJ]<0)
-        p->flag4[IJK]=-10;
+        if(p->flagslice4[IJ] < 0)
+            p->flag4[IJK] = -10;
 
         p->flagini();
         pgc->flagfield(p);
-        makegrid_sigma(p,pgc);
-        makegrid2D(p,pgc);
+        makegrid_sigma(p, pgc);
+        makegrid2D(p, pgc);
+        pBC->patchBC_ini(p, pgc);
 
         nhflow_driver();
     }
 
     // fixed grid - CFD
-    if(p->A10==6)
+    if(p->A10 == 6)
     {
         p->flagini();
         pgc->flagfield(p);
-        makegrid(p,pgc);
-        makegrid2D(p,pgc);
+        makegrid(p, pgc);
+        makegrid2D(p, pgc);
 
         cfd_driver();
     }
@@ -178,20 +198,23 @@ driver::driver(int& argc, char **argv)
 
 void driver::sflow_driver()
 {
-    if(p->mpirank==0)
-	cout<<"initialize fdm"<<endl;
+    if(p->mpirank == 0)
+        cout << "initialize fdm" << endl;
 
-    b=new fdm2D(p);
-    bb=b;
-    
+    b = new fdm2D(p);
+    bb = b;
+
     pgc->fdm2D_update(b);
 
-    psflow = new sflow_f(p,b,pgc,pBC);
+    psflow = new sflow_f(p, b, pgc, pBC);
 
-    makegrid2D_cds(p,pgc,b);
+    makegrid2D_cds(p, pgc, b);
+
+    // the boundary lists of the 3D grid and the sigma heights are read by the grid set-up only (lexer_gridini.cpp)
+    p->gridfree_sflow();
 
     // Start SFLOW
-	psflow->start(p,b,pgc);
+    psflow->start(p, b, pgc);
 }
 
 void driver::seastate_driver()
@@ -202,55 +225,54 @@ void driver::seastate_driver()
     pgc->sizeS_update(p);
 
     // remote waves (A 750 2): driven by the host model of the MPI job (seastate_remote)
-    if(p->A750==2)
+    if(p->A750 == 2)
     {
-    seastate_remote_wave *pr = new seastate_remote_wave(p);
-    pr->run(p,pgc);
-    return;
+        seastate_remote_wave *pr = new seastate_remote_wave(p);
+        pr->run(p, pgc);
+        return;
     }
 
-    pseastate = new seastate_f(p,pgc);
+    pseastate = new seastate_f(p, pgc);
 
     // Start SEASTATE
-    pseastate->start(p,pgc);
+    pseastate->start(p, pgc);
 }
 
 void driver::fnpf_driver()
 {
-    if(p->mpirank==0)
-	cout<<"initialize fdm"<<endl;
+    if(p->mpirank == 0)
+        cout << "initialize fdm" << endl;
 
     p->grid2Dsize();
 
-    c=new fdm_fnpf(p);
+    c = new fdm_fnpf(p);
 
     pgc->fdm_fnpf_update(c);
 
-    makegrid_sigma_cds(p,pgc);
+    makegrid_sigma_cds(p, pgc);
 
     logic_fnpf();
 
     driver_ini_fnpf();
 
     preg = new regression_dump(p);
-    preg->fnpf_ini(p,c,pgc);
+    preg->fnpf_ini(p, c, pgc);
 
     coral_ini();
-    
+
     // the 3D flags only the grid set-up reads (CFD velocity and solid forcing flags) are given back;
     // kept with mesh refinement, floating bodies and CORAL, which build or move geometry later
-    if(pfamr==nullptr && p->X10==0 && pcoral==nullptr)
-    p->flagfree_fnpf();
-    
+    if(pfamr == nullptr && p->X10 == 0 && pcoral == nullptr)
+        p->flagfree_fnpf();
+
     // ZSN/ZSP (the heights of the sigma nodes and cells): read in the time steps only by floating
     // bodies (X 10), velocity probes (P 65, P 66), kinematics and forces (P 85, P 88), Dirichlet wave
     // generation and the active beach (B 98, B 99 > 2), mesh refinement and the ice; otherwise given
     // back after the initialisation (fivec_relax, I 30 0) and no longer filled by sigma_update
-    if(pfamr==nullptr && pcoral==nullptr && p->X10==0 && p->P65==0 && p->P66==0 && p->P85==0 && p->P88==0
-    && p->P140==0 && p->B98<=2 && p->B99<=2 && p->A380==0)
+    if(pfamr == nullptr && pcoral == nullptr && p->X10 == 0 && p->P65 == 0 && p->P66 == 0 && p->P85 == 0 && p->P88 == 0 && p->P140 == 0 && p->B98 <= 2 && p->B99 <= 2 && p->A380 == 0)
     {
-    p->del_Darray(p->ZSN,p->imax*p->jmax*(p->kmax+1));
-    p->del_Darray(p->ZSP,p->imax*p->jmax*p->kmax);
+        p->del_Darray(p->ZSN, p->imax * p->jmax * (p->kmax + 1));
+        p->del_Darray(p->ZSP, p->imax * p->jmax * p->kmax);
     }
 
     // Start MAINLOOP
@@ -259,23 +281,39 @@ void driver::fnpf_driver()
 
 void driver::nhflow_driver()
 {
-    if(p->mpirank==0)
-	cout<<"initialize fdm"<<endl;
+    if(p->mpirank == 0)
+        cout << "initialize fdm" << endl;
 
-	d=new fdm_nhf(p);
+    d = new fdm_nhf(p);
 
     pgc->fdm_nhf_update(d);
 
-    makegrid_sigma_cds(p,pgc);
+    makegrid_sigma_cds(p, pgc);
 
     logic_nhflow();
 
     driver_ini_nhflow();
 
     preg = new regression_dump(p);
-    preg->nhflow_ini(p,d,pgc);
+    preg->nhflow_ini(p, d, pgc);
 
     coral_ini();
+
+    // NHFLOW on a device (A 500): the device takes the momentum step and the time step control (nhflow_device_runner.h);
+    // a case it cannot run stays on the CPU step
+    if(nhflow_device_runner::wanted(p))
+        nhflow_device_runner::create(p, d, pgc, pnhfmom, pnhfstep, pflow, preg, pnhfturb);
+
+    // the semi-implicit NHFLOW (A 510 11-13) after the initialisation: with the one-step predictor (A 510 11) on one
+    // Cartesian grid, without mesh refinement, CORAL, floating bodies, sediment and DEM, the 3D flags only the grid
+    // set-up reads are given back (lexer::flagfree_nhflow_si); always the zero pages of the fields (nhflow_memory.h)
+    if(p->A534 == 1)
+    {
+        if(p->A510 == 1 && !nhflow_hll_faces(p) && pnhfamr == nullptr && pcoral == nullptr && p->X10 == 0 && p->S10 == 0 && p->E10 == 0)
+            p->flagfree_nhflow_si();
+
+        nhflow_memory_trim(p, d, pgc);
+    }
 
     // Start MAINLOOP
     loop_nhflow();
@@ -283,12 +321,12 @@ void driver::nhflow_driver()
 
 void driver::cfd_driver()
 {
-    if(p->mpirank==0)
-	cout<<"initialize fdm "<<endl;
+    if(p->mpirank == 0)
+        cout << "initialize fdm " << endl;
 
-    a=new fdm(p);
+    a = new fdm(p);
 
-	aa=a;
+    aa = a;
     pgc->fdm_update(a);
 
     logic_cfd();
@@ -296,20 +334,20 @@ void driver::cfd_driver()
     driver_ini_cfd();
 
     // mesh refinement (G 1 > 0): patches from the boxes G 15, initialised from level 0
-    if(cfd_amr::scope(p,pgc))
+    if(cfd_amr::scope(p, pgc))
     {
-        pcfdamr = new cfd_amr(p,a,pgc,pmom,ppress,ppois,pflow,pvrans,pfsi,pini,pturb,p6dof);
-        pcfdamr->scalar_objects(pheat,pconc);
-        pcfdamr->ini(p,a,pgc);
+        pcfdamr = new cfd_amr(p, a, pgc, pmom, ppress, ppois, pflow, pvrans, pfsi, pini, pturb, p6dof);
+        pcfdamr->scalar_objects(pheat, pconc);
+        pcfdamr->ini(p, a, pgc);
         pprint->amr_probes(pcfdamr);
     }
 
     // restart from the latest checkpoint (I 45 1): the state at the end of its step
-    if(p->I45==1)
-    ckpt_read();
+    if(p->I45 == 1)
+        ckpt_read();
 
     preg = new regression_dump(p);
-    preg->cfd_ini(p,a,pgc,pturb,pconc);
+    preg->cfd_ini(p, a, pgc, pturb, pconc);
 
     coral_ini();
 
@@ -320,25 +358,25 @@ void driver::cfd_driver()
 // REEF3D::CORAL (Z 40 1): the CORAL model of coral.txt, in step with the fluid time
 void driver::coral_ini()
 {
-    if(p->Z40>0)
+    if(p->Z40 > 0)
     {
-        pcoral = new coral_reef3d(p,pgc);
-        
+        pcoral = new coral_reef3d(p, pgc);
+
         // the fluid at points for CORAL's sampled wave kinematics (fluid_kinematics)
-        if(p->A10==3)
-        pcoral->set_sampler(new coral_sampler_fnpf(p,c));
-        
-        if(p->A10==5)
-        pcoral->set_sampler(new coral_sampler_nhflow(p,d));
-        
+        if(p->A10 == 3)
+            pcoral->set_sampler(new coral_sampler_fnpf(p, c, pgc, pfamr));
+
+        if(p->A10 == 5)
+            pcoral->set_sampler(new coral_sampler_nhflow(p, d));
+
         // restart from a checkpoint (I 45 1): the state of CORAL read with the fluid
-        if(p->I45==1)
+        if(p->I45 == 1)
         {
-        pcoral->restart(coral_ckpt);
-        coral_ckpt.clear();
+            pcoral->restart(coral_ckpt);
+            coral_ckpt.clear();
         }
-        
-        pcoral->ini(p,pgc);
+
+        pcoral->ini(p, pgc);
     }
 }
 

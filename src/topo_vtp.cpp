@@ -20,30 +20,27 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"topo_vtp.h"
-#include"lexer.h"
-#include"fdm.h"
-#include"ghostcell.h"
-#include<sys/stat.h>
-#include<sys/types.h>
+#include "topo_vtp.h"
+#include "fdm.h"
+#include "ghostcell.h"
+#include "lexer.h"
+#include <sys/stat.h>
+#include <sys/types.h>
 
-topo_vtp::topo_vtp(lexer* p)
+topo_vtp::topo_vtp(lexer *p)
 {
-    // Create Folder
-    if(p->mpirank==0)
-        mkdir("./REEF3D_CFD_Topo",0777);
 
-    topoprintcount=0;
-    polygon_sum=0;
+    topoprintcount = 0;
+    polygon_sum = 0;
 
     SLICEBASELOOP
-        ++polygon_sum;
+    ++polygon_sum;
 
-    polygon_sum*=2;
+    polygon_sum *= 2;
 }
 
 void topo_vtp::start(lexer *p, fdm *a, ghostcell *pgc, sediment *psed)
 {
-    print(p,a,pgc,psed);
+    print(p, a, pgc, psed);
     ++topoprintcount;
 }

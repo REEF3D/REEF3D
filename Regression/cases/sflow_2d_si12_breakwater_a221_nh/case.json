@@ -1,0 +1,39 @@
+{
+ "base": "sflow_2d_si_breakwater_a221_mpi2",
+ "np": 1,
+ "steps": 60,
+ "ctrl_set": {
+  "A 210": "12",
+  "A 246": "0",
+  "A 248": "0",
+  "B 90": null,
+  "B 92": null,
+  "B 93": null,
+  "B 95": null,
+  "B 96": null,
+  "B 98": null,
+  "B 99": null
+ },
+ "ctrl_add": [
+  "F 72 60.0 90.0 60.0 120.0 11.0"
+ ],
+ "control_set": {
+  "C 11": "21",
+  "C 12": "21",
+  "C 13": "21",
+  "C 14": "21"
+ },
+ "description": "sflow_2d_si_breakwater_a221_mpi2 on one rank with the SSP-RK2 predictor (A 210 12), without the wave generation (walls on all sides; the waves from a block of water 1 m above the level) and without breaking, 60 steps: the dry breakwater next to 10 m of water as a wall (A 221 2) with the non-hydrostatic pressure A 220 3. The CPU run of the device cases sflow_2d_si12_breakwater_a221_nh_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "a221"
+ ],
+ "covers": [
+  "SFLOW semi-implicit A 210 12 with A 220 3 and A 221 2: dry land next to deep water as a wall"
+ ],
+ "architect": "Hans Bihs"
+}

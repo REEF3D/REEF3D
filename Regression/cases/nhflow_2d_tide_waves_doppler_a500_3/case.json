@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_2d_tide_waves_doppler",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_2d_tide_waves_doppler",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_2d_tide_waves_doppler on the reference device in double precision (A 500 3): waves on the tide (B 530 2): the generation zone relaxes to the background plus the wave whose k the host updates every 10 steps: every step to round-off of the CPU step (check mode); within 1e-9 of the CPU run (the non-hydrostatic pressure of these long waves is small, its relative difference the largest).",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "tide",
+  "iowave",
+  "bc_zone",
+  "background",
+  "doppler",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the generation zone with a background, B 530 with harmonic waves"
+ ],
+ "architect": "Hans Bihs"
+}

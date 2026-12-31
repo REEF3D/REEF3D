@@ -23,10 +23,10 @@ Architect: Hans Bihs
 #ifndef BREAKING_CREST3D_H_
 #define BREAKING_CREST3D_H_
 
-#include"increment.h"
-#include<vector>
-#include<functional>
-#include<fstream>
+#include "increment.h"
+#include <fstream>
+#include <functional>
+#include <vector>
 
 class lexer;
 class ghostcell;
@@ -68,24 +68,24 @@ using namespace std;
 
 struct bc3_point
 {
-    double x=0.0, y=0.0, nx=1.0, ny=0.0;   // crest position, unit ridge normal (direction of travel)
-    double eta=0.0, us=0.0, wl=0.0, d=0.0; // crest elevation, u_s.n, total water depth at the crest, step along n
-    double C=0.0, B=0.0, b=0.0, ton=-1.0e20;
-    double eps=0.0, nu=0.0, dpn=0.0, H=0.0, ht=0.0, L=0.0, sa=0.0, sb=0.0, sback=0.0, kw=0.0;
-    long long id=0;
-    int state=0, hasC=0, nh=0, nbh=0, i=0, j=0, rank=0;
-    double th[8], xh[8], yh[8];            // position samples (t, x, y), oldest first
-    double tb[8], bh[8];                   // B samples (t, B)
+    double x = 0.0, y = 0.0, nx = 1.0, ny = 0.0;    // crest position, unit ridge normal (direction of travel)
+    double eta = 0.0, us = 0.0, wl = 0.0, d = 0.0;  // crest elevation, u_s.n, total water depth at the crest, step along n
+    double C = 0.0, B = 0.0, b = 0.0, ton = -1.0e20;
+    double eps = 0.0, nu = 0.0, dpn = 0.0, H = 0.0, ht = 0.0, L = 0.0, sa = 0.0, sb = 0.0, sback = 0.0, kw = 0.0;
+    long long id = 0;
+    int state = 0, hasC = 0, nh = 0, nbh = 0, i = 0, j = 0, rank = 0;
+    double th[8], xh[8], yh[8];  // position samples (t, x, y), oldest first
+    double tb[8], bh[8];         // B samples (t, B)
     // model 5 (A 350 5, A 550 5): breaker scales frozen at onset, the B samples of the window |B - Bth| < win for
     // Gamma = T_b dB/dt (sums of t - g0, B, (t - g0)^2, (t - g0) B), the absorbing pressure and the mechanism
-    double Lb=0.0, Hb=0.0, cb=0.0, Tb=0.0, Gam=0.0, g0=0.0, gs[5]={0.0,0.0,0.0,0.0,0.0}, nua=0.0, dpa=0.0, wdeep=0.0;
-    int gclosed=0, mech=0;                 // window closed (B above it after onset); 0 viscosity, 1 absorbing pressure
+    double Lb = 0.0, Hb = 0.0, cb = 0.0, Tb = 0.0, Gam = 0.0, g0 = 0.0, gs[5] = {0.0, 0.0, 0.0, 0.0, 0.0}, nua = 0.0, dpa = 0.0, wdeep = 0.0;
+    int gclosed = 0, mech = 0;  // window closed (B above it after onset); 0 viscosity, 1 absorbing pressure
 };
 
 class breaking_crest3d : public increment
 {
 public:
-    breaking_crest3d(lexer*);
+    breaking_crest3d(lexer *);
     virtual ~breaking_crest3d();
 
     // parameters
@@ -96,24 +96,25 @@ public:
     double Hmin = 0.0;          // smallest crest-to-trough height
     double Cmin = 0.5;          // onset only for crests travelling at least at Cmin of the linear phase speed
     double Tdom = 0.0;          // period of the generated waves (0: unknown, the phase speed from k = 2 pi / L)
+    double Treg = 0.0;          // period of regular generated waves (0: irregular or none): crest wavelength L at least the linear one
     int deep = 1;               // deep-water strength: 1 b(Gamma) (Derakhti et al. 2018), 2 (model 5) b(S) (Romero et al. 2012), 0 off
     // model 5 (A 350 5, fnpf_breaking_barthelemy.cpp): breaker scales at onset from linear dispersion at k_b = 2 pi / L
     // (c_b, T_b), b from the breaker slope (deep 2) or from Gamma = T_b dB/dt fitted over |B - Bth| < win (deep 1),
     // b <= bmax, eps = b c_b^5/g, a deep-water breaker active for tau T_b and dissipated by an absorbing surface
     // pressure, one event per steepening; bores (shallow water) as model 4. BonN fades out between N = 120 and 200.
     int model = 4;
-    double win = 0.03;          // half width of the B window of the Gamma fit
-    double tau = 0.75;          // active breaking duration / T_b (deep-water breakers)
-    double bmax = 0.068;        // largest b
-    double nuacap = 1.0e20;     // largest absorbing-pressure coefficient (explicit term: 0.25 dx/dt, caller)
-    double Slim = 0.44;         // limiting slope k H/2 (Stokes); onset above 1.25 Slim whatever B, no end above Slim
-    double fvisc = 1.0;         // model 5, deep-water breakers: share of eps dissipated by the viscosity (the rest: pressure)
+    double win = 0.03;       // half width of the B window of the Gamma fit
+    double tau = 0.75;       // active breaking duration / T_b (deep-water breakers)
+    double bmax = 0.068;     // largest b
+    double nuacap = 1.0e20;  // largest absorbing-pressure coefficient (explicit term: 0.25 dx/dt, caller)
+    double Slim = 0.44;      // limiting slope k H/2 (Stokes); onset above 1.25 Slim whatever B, no end above Slim
+    double fvisc = 1.0;      // model 5, deep-water breakers: share of eps dissipated by the viscosity (the rest: pressure)
 
     // one tracking step at time t: eta, horizontal surface velocity (us, vs), total water depth WL, wet flags,
     // zone (int per slice cell, 1: no crests, may be nullptr). With the velocity potential at the surface (phi,
     // FNPF) u_s.n is the derivative of the parabola of phi along n at the crest, otherwise the parabola of
     // (us, vs).n through -d, 0, +d at the crest.
-    void detect(lexer*, ghostcell*, slice &eta, slice &us, slice &vs, slice &WL, int *zone, double t, slice *phi=nullptr);
+    void detect(lexer *, ghostcell *, slice &eta, slice &us, slice &vs, slice &WL, int *zone, double t, slice *phi = nullptr);
 
     // rays of the candidates, state, strength and painting.
     //   sback(point)              length of the interval behind the crest that is painted (0: crest to trough)
@@ -123,13 +124,16 @@ public:
     // vb: viscosity (max), brk: flags 1, kw: wavenumber 2 pi / L of the ray of the largest viscosity (may be nullptr);
     // vbd, kwd (model 5, NHFLOW A 550 5): the viscosity and wavenumber of the deep-water breakers (mech 1) in their own
     // fields, without brk (nullptr: in vb with the others)
-    void rays(lexer*, ghostcell*, slice &eta, slice &WL, double t,
-              const std::function<double(const bc3_point&)> &sback,
-              const std::function<double(const bc3_point&, double, double)> &integrand,
-              const std::function<double(const bc3_point&)> &epsf,
+    void rays(lexer *, ghostcell *, slice &eta, slice &WL, double t,
+              const std::function<double(const bc3_point &)> &sback,
+              const std::function<double(const bc3_point &, double, double)> &integrand,
+              const std::function<double(const bc3_point &)> &epsf,
               slice &vb, int *brk, slice *kw,
-              const std::function<double(const bc3_point&, double, double)> *integrand_pa=nullptr, slice *pa=nullptr,
-              slice *vbd=nullptr, slice *kwd=nullptr);
+              const std::function<double(const bc3_point &, double, double)> *integrand_pa = nullptr, slice *pa = nullptr,
+              slice *vbd = nullptr, slice *kwd = nullptr);
+
+    // NHFLOW A 577: crest-to-trough height H of the breaking rays painted with the flags (largest), nullptr: none
+    slice *Hout = nullptr;
 
     // the rays of the last call (all ranks have them) and the number of breaking crest points
     std::vector<bc3_point> cand;
@@ -139,31 +143,31 @@ public:
     double deepest_onset = -1.0e20;
 
     // crest log (P 59 1): rank 0 writes the candidates
-    void log(lexer*, double t, const char *file);
+    void log(lexer *, double t, const char *file);
 
     // bilinear value of a slice at (x, y); valid within one cell outside the own subdomain
-    double ip(lexer*, slice&, double x, double y);
+    double ip(lexer *, slice &, double x, double y);
     // cell containing (x, y) (own cells and ghosts), -1e9 when outside
-    int cell_i(lexer*, double x);
-    int cell_j(lexer*, double y);
-    bool own(lexer*, double x, double y);
+    int cell_i(lexer *, double x);
+    int cell_j(lexer *, double y);
+    bool own(lexer *, double x, double y);
 
 private:
-    std::vector<bc3_point> pts, prev, halo;   // crest points of this step, of the last step, neighbours' of the last step
+    std::vector<bc3_point> pts, prev, halo;  // crest points of this step, of the last step, neighbours' of the last step
     long long nextid = 0;
-    double tprev = -1.0e20;   // time of the last detect
+    double tprev = -1.0e20;  // time of the last detect
     int nproc = 1, rank = 0;
     std::ofstream logf;
 
-    bool wetcell(lexer*, int, int);
-    
+    bool wetcell(lexer *, int, int);
+
     // the sides of the domain that are walls (1: x-, 2: x+, 3: y-, 4: y+; no inflow / outflow cells on any rank),
     // set at the first rays(): a ray that reaches a wall slides along it instead of ending there
-    int wallside[5] = {-1,0,0,0,0};
-    void walls(lexer*, ghostcell*);
-    bool clampxy(lexer*, double &x, double &y);
-    double celld(lexer*, int, int, double, double);
-    void exchange_halo(lexer*);
+    int wallside[5] = {-1, 0, 0, 0, 0};
+    void walls(lexer *, ghostcell *);
+    bool clampxy(lexer *, double &x, double &y);
+    double celld(lexer *, int, int, double, double);
+    void exchange_halo(lexer *);
 };
 
 #endif

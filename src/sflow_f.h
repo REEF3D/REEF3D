@@ -23,12 +23,12 @@ Author: Hans Bihs
 #ifndef SFLOW_F_H_
 #define SFLOW_F_H_
 
-#include"sflow.h"
-#include"increment.h"
-#include<iostream>
-#include<fstream>
-#include<vector>
-#include<string>
+#include "increment.h"
+#include "sflow.h"
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
 
 class lexer;
 class fdm2D;
@@ -41,9 +41,9 @@ class sflow_pressure;
 class solver2D;
 class ioflow;
 class sflow_fsf;
+class sflow_release;
 class sflow_vtp_fsf;
 class sflow_vtp_bed;
-class sflow_convection;
 class sflow_HLL;
 class sflow_signal_speed;
 class sflow_reconstruct;
@@ -56,71 +56,89 @@ class patchBC_interface;
 class sixdof;
 class sflow_amr;
 class reefrun_ckpt;
+class sflow_device;
+class regression_dump;
 
 using namespace std;
 
 class sflow_f final : public sflow, public increment
 {
 public:
-	sflow_f(lexer*, fdm2D*,ghostcell*,patchBC_interface*);
-	virtual ~sflow_f();
-	
-	void start(lexer*, fdm2D*, ghostcell*) override final;
-	
+    sflow_f(lexer *, fdm2D *, ghostcell *, patchBC_interface *);
+    virtual ~sflow_f();
+
+    void start(lexer *, fdm2D *, ghostcell *) override final;
+
 private:
-	void logic(lexer*, fdm2D*, ghostcell*);
-	void ini(lexer*, fdm2D*, ghostcell*);
-	void loop(lexer*, fdm2D*, ghostcell*);
-    
-    void ini_fsf(lexer*, fdm2D*, ghostcell*);
-    void ini_fsf_2(lexer*, fdm2D*, ghostcell*);
-    void ini_wl(lexer*, fdm2D*, ghostcell*);
-    void ini_river(lexer*, fdm2D*, ghostcell*, int);   // F 65: river free surface along i (sflow_f_ini_river.cpp)
-	
-	void maxcoor(lexer*, fdm2D*, ghostcell*);
-	
-	// main loop: screen output, breaking cells, timers, emergency stop (sflow_f.cpp)
-	void screen_step(lexer*);
-	void breaking_count(lexer*, fdm2D*, ghostcell*);
-	void screen_timing(lexer*, ghostcell*, double);
-	void emergency_stop(lexer*, fdm2D*, ghostcell*);
-    
+    void logic(lexer *, fdm2D *, ghostcell *);
+    void ini(lexer *, fdm2D *, ghostcell *);
+    void loop(lexer *, fdm2D *, ghostcell *);
+
+    void ini_fsf(lexer *, fdm2D *, ghostcell *);
+    void ini_fsf_2(lexer *, fdm2D *, ghostcell *);
+    void ini_wl(lexer *, fdm2D *, ghostcell *);
+    void ini_river(lexer *, fdm2D *, ghostcell *, int);  // F 65: river free surface along i (sflow_f_ini_river.cpp)
+
+    void maxcoor(lexer *, fdm2D *, ghostcell *);
+
+    // main loop: screen output, breaking cells, timers, emergency stop (sflow_f.cpp)
+    void screen_step(lexer *);
+    void breaking_count(lexer *, fdm2D *, ghostcell *);
+    void screen_timing(lexer *, ghostcell *, double);
+    void emergency_stop(lexer *, fdm2D *, ghostcell *);
+
     // checkpoints (P 48, I 45) and the rebalance (G 46): the hooks of SFLOW (sflow_f_ckpt.cpp) for
     // the run part (reefrun_ckpt.h)
-    std::string ckpt_unsupported(lexer*);
-    reefrun_ckpt& ckpt(lexer*, fdm2D*, ghostcell*);
+    std::string ckpt_unsupported(lexer *);
+    reefrun_ckpt &ckpt(lexer *, fdm2D *, ghostcell *);
     reefrun_ckpt *rck = nullptr;
 
-    void log_ini(lexer*);
-    void mainlog(lexer*);
-	
-	sflow_timestep *ptime;
-	sflow_momentum *pmom;
-	sflow_pressure *ppress;
+    // SFLOW on a device (A 270, sflow_device.h): set-up, the time step of the main loop, the fields of fdm2D
+    // from the device when the host reads them (sflow_f_device.cpp)
+    void device_ini(lexer *, fdm2D *, ghostcell *);
+    void device_step(lexer *, fdm2D *, ghostcell *, regression_dump &);
+    bool device_fields_due(lexer *, regression_dump &);
+    void device_pull(lexer *, fdm2D *, ghostcell *);
+    void device_gauges(lexer *, fdm2D *, ghostcell *);  // the cells around the wave gauges (P 51) in a step without device_pull
+    void device_edges(lexer *, fdm2D *, ghostcell *);
+    void device_ship(lexer *, fdm2D *, ghostcell *);    // X 10 3: the body to the end of the step, its pressure to the device
+    bool device_probes_local(lexer *);                  // the depth-averaged probes (P 63) away from the edges of the grid
+    void device_probes(lexer *, fdm2D *, ghostcell *);  // ... their cells and staggered diagnostics in a step without device_pull
+    void device_end(lexer *);
+    sflow_device *pdev = nullptr;
+    int device_pulled = -1;           // the step the fields of fdm2D are from
+    std::vector<double> device_ckpt;  // the state of the device from the checkpoint of a restart (I 45), for device_ini
+
+    void log_ini(lexer *);
+    void mainlog(lexer *);
+
+    sflow_timestep *ptime;
+    sflow_momentum *pmom;
+    sflow_pressure *ppress;
     sflow_forcing *psfdf;
-	solver2D *psolv;
-	solver2D *ppoissonsolv;
-	ioflow *pflow;
-	sflow_fsf *pfsf;
-	sflow_vtp_fsf *pprint;
-	sflow_vtp_bed *pprintbed;
-	sflow_convection *pconvec;
-	sflow_HLL *phll;
+    solver2D *psolv;
+    solver2D *ppoissonsolv;
+    ioflow *pflow;
+    sflow_fsf *pfsf;
+    sflow_vtp_fsf *pprint;
+    sflow_vtp_bed *pprintbed;
+    sflow_HLL *phll;
     sflow_signal_speed *pss;
     sflow_reconstruct *precon;
-	sflow_diffusion *pdiff;
+    sflow_diffusion *pdiff;
     sflow_turbulence *pturb;
     sediment *psed;
     sflow_potential *potflow;
 
     patchBC_interface *pBC;
-    
+
     sixdof *p6dof;
     sflow_amr *pamr = nullptr;
-    hydro_couple *pcpl = nullptr;      // REEF3D::HYDRO catchment model coupled (R 100 2)
-	
-	double starttime, endtime;
-    
+    sflow_release *prelease = nullptr;  // F 74: staged release of the material of F 73
+    hydro_couple *pcpl = nullptr;       // REEF3D::HYDRO catchment model coupled (R 100 2)
+
+    double starttime, endtime;
+
     ofstream mainlogout;
 };
 

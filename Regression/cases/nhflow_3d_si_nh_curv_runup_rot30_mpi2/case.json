@@ -1,0 +1,25 @@
+{
+ "description": "NHFLOW semi-implicit step with the non-hydrostatic pressure and wetting and drying (A 520 2, A 537 1, A 510 11) on a curvilinear grid turned by 30 deg (G 50 2), 2 ranks: a hump of 6 cm runs up a 1:10 beach (basin 20 x 0.8 m, d 0.5 m, 200 x 4 x 5 cells, bed in the node levels of curvgrid.dat, dt 0.02 s) and down again. Gauges (P 51) and probes (P 64, P 65) in physical coordinates (needs patch v53): the rank whose cell holds the point writes it. Reference made with v53 alone. Against the Cartesian run eta differs by 6 mm at the shoreline from step 387 on (the Froude limiter per component in the film of the run-down); with the optional patches v54 and v55 it is 6e-10 m over 2000 steps.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 450,
+ "files": [
+  "curvgrid.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_print_wsf, nhflow_probe_press, nhflow_probe_vel: ini_location on a curvilinear grid (geo_cell)",
+  "nhflow_momentum_SI: wetting and drying with A 520 2 on a curvilinear grid",
+  "nhflow_momentum_SI::nh_solve: ghost cells of d->P",
+  "nhflow_momentum_func::velcalc: Froude limiter in the run-down"
+ ],
+ "architect": "Hans Bihs"
+}

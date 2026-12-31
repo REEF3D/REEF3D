@@ -1,0 +1,19 @@
+{
+ "base": "fnpf_3d_coast_features_mpi2",
+ "np": 2,
+ "ctrl_add": [
+  "N 27 1"
+ ],
+ "same_as": "fnpf_3d_coast_features_mpi2",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_coast_features_mpi2 with the matrix-free exact operator in the regular columns (N 27 1): the columns next to dry land, the island and the lagoon keep their stored rows; same_as the run with the stored rows within 1e-8",
+ "tags": [
+  "3d",
+  "fnpf",
+  "solver",
+  "mpi"
+ ],
+ "covers": [
+  "N 27 1: wet columns next to dry ones are not regular (stored rows)"
+ ]
+}

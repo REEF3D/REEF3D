@@ -1,0 +1,19 @@
+{
+ "base": "seastate_2d_wind",
+ "ctrl_set": {
+  "A 707": "60",
+  "A 783": "0"
+ },
+ "ctrl_add": [
+  "A 767 1"
+ ],
+ "description": "seastate_2d_wind with the source terms once per iteration (A 767 1) and A 783 0 (the base has A 783 1): the pseudo time step A 706 stays in use, the lagged source terms need it (without it the iteration goes into a two-cycle). Validation in Dropbox SEASTATE/validation/87_widar_pseudo_step.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "A 783 0 with A 767 1: the pseudo time step kept"
+ ]
+}

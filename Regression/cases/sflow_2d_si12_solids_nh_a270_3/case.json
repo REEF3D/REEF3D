@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si12_solids_nh",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_si12_solids_nh",
+ "same_as_rtol": 0.001,
+ "description": "sflow_2d_si12_solids_nh on the reference device in double (A 270 3): solids inside the grid with the non-hydrostatic pressure on the device, within 0.001 of the CPU run (the pressure; level and discharges within about 1e-6).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "solids",
+  "nonhydrostatic",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): solids inside the grid, A 220 3"
+ ],
+ "architect": "Hans Bihs"
+}

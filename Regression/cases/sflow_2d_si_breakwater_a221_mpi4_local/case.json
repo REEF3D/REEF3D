@@ -1,0 +1,9 @@
+{
+ "base": "sflow_2d_si_breakwater_a221_mpi4",
+ "env": {"REEF3D_WAVEGEN_LOCAL": "1"},
+ "same_as": "sflow_2d_si_breakwater_a221_mpi4",
+ "description": "sflow_2d_si_breakwater_a221_mpi4 with REEF3D_WAVEGEN_LOCAL=1: each rank its own columns; ranks: bitwise the spread (NHFLOW Wave Generation Spread patch 0007)",
+ "tags": ["2d", "sflow", "waves", "iowave", "wetdry", "nonhydrostatic", "semi_implicit", "mpi"],
+ "covers": ["REEF3D_WAVEGEN_LOCAL with the SFLOW SI stage"],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,22 @@
+{
+ "description": "FNPF 2D flume, h = 1 m, double-flap wavemaker (B 92 23, hinges 0.3 / 0.65 m, top 1.05 m) with active absorption (B 98 4) against the linear elevation of the flap signal at the first cell (wave_eta_arc), wall at x+ 10 m away; the signal stops at 12 s and the reflected waves leave through the wavemaker",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 2000,
+ "files": [
+  "wavemaker.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "fnpf",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "wave_lib_flap_double::wave_eta_arc",
+  "wave_lib_wavemaker2nd::make_etatable_double",
+  "iowave_fnpf_dirichlet-wavegen (B 98 4 with a wavemaker)"
+ ],
+ "architect": "Hans Bihs"
+}

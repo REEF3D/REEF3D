@@ -23,7 +23,7 @@ Author: Hans Bihs
 #ifndef SFLOW_TURB_PARABOLIC_H_
 #define SFLOW_TURB_PARABOLIC_H_
 
-#include"sflow_turb_io_void.h"
+#include "sflow_turb_io_void.h"
 
 using namespace std;
 
@@ -31,13 +31,12 @@ class sflow_turb_parabolic final : public sflow_turb_io_void
 {
 
 public:
-    sflow_turb_parabolic(lexer*);
-	virtual ~sflow_turb_parabolic();
-    
-	void start(lexer*, fdm2D*, ghostcell*, sflow_convection*, sflow_diffusion*, solver2D*, ioflow*) override final;
-	void ktimesave(lexer*, fdm2D*, ghostcell*) override final;
-	void etimesave(lexer*, fdm2D*, ghostcell*) override final;
-	
+    sflow_turb_parabolic(lexer *);
+    virtual ~sflow_turb_parabolic();
+
+    void start(lexer *, fdm2D *, ghostcell *, sflow_diffusion *, solver2D *, ioflow *) override final;
+    void ktimesave(lexer *, fdm2D *, ghostcell *) override final;
+    void etimesave(lexer *, fdm2D *, ghostcell *) override final;
 };
 
 #endif

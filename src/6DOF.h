@@ -23,8 +23,8 @@ Author: Hans Bihs
 #ifndef SIXDOF_H_
 #define SIXDOF_H_
 
-#include<vector>
-#include<functional>
+#include <functional>
+#include <vector>
 
 class lexer;
 class fdm;
@@ -42,77 +42,94 @@ class sixdof
 public:
     virtual ~sixdof() {}
 
-    virtual void start_cfd(lexer*,fdm*,ghostcell*,int,field&,field&,field&,field&,field&,field&,bool)=0;
+    virtual void start_cfd(lexer *, fdm *, ghostcell *, int, field &, field &, field &, field &, field &, field &, bool) = 0;
     // X 198 2: the bodies fitted again to the projected velocity of the stage and the fluid of their hulls forced
     // again (u += alpha dt f); the caller projects once more
-    virtual void refit_cfd(lexer*,fdm*,ghostcell*,int,field&,field&,field&,field&,field&,field&,double) {}
+    virtual void refit_cfd(lexer *, fdm *, ghostcell *, int, field &, field &, field &, field &, field &, field &, double) {}
     // CFD X 14 11: the added mass of the hull on the grid, after the projection of the step with its matrix
     // (6DOF_obj_cfd_addedmass.cpp)
-    virtual void added_mass_cfd(lexer*,fdm*,ghostcell*,solver*) {}
-    virtual void start_nhflow(lexer*,fdm_nhf*,ghostcell*,int,double*,double*,double*,double*,double*,double*,slice&,slice&,bool)=0;
-    virtual void start_sflow(lexer*,fdm2D*,ghostcell*,int,slice&,slice&,slice&,slice&,slice&,slice&,slice&,bool)=0;
-    
-    virtual void reforce_nhflow(lexer*,fdm_nhf*,ghostcell*,int,double*,double*,double*,double*,double*,double*,slice&,slice&,bool)=0;
+    virtual void added_mass_cfd(lexer *, fdm *, ghostcell *, solver *) {}
+    virtual void start_nhflow(lexer *, fdm_nhf *, ghostcell *, int, double *, double *, double *, double *, double *, double *, slice &, slice &, bool) = 0;
+    virtual void start_sflow(lexer *, fdm2D *, ghostcell *, int, slice &, slice &, slice &, slice &, slice &, slice &, slice &, bool) = 0;
+
+    virtual void reforce_nhflow(lexer *, fdm_nhf *, ghostcell *, int, double *, double *, double *, double *, double *, double *, slice &, slice &, bool) = 0;
     // NHFLOW direct forcing with the body in the projection (X 15 11): the added mass of the hulls on the grid, after
     // the projection of stage s with its matrix (6DOF_obj_nhflow_addedmass.cpp)
-    virtual void added_mass_nhflow(lexer*,fdm_nhf*,ghostcell*,solver*,slice&,int) {};
-    
+    virtual void added_mass_nhflow(lexer *, fdm_nhf *, ghostcell *, solver *, slice &, int) {};
+
     // impermeable membranes (X 330): implicit forcing before the projection, loads after it
-    virtual void membrane_forcing_nhflow(lexer*,fdm_nhf*,ghostcell*,double,double*,double*,double*,slice&) {};
-    virtual void membrane_reaction_nhflow(lexer*,fdm_nhf*,ghostcell*,double,slice&,bool) {};
+    virtual void membrane_forcing_nhflow(lexer *, fdm_nhf *, ghostcell *, double, double *, double *, double *, slice &) {};
+    virtual void membrane_reaction_nhflow(lexer *, fdm_nhf *, ghostcell *, double, slice &, bool) {};
     // strong coupling (membrane.dat 'coupling iterated'): repeated projection, see nhflow_forcing::projection
-    virtual bool membrane_iterated() {return false;};
-    virtual void membrane_reforce_nhflow(lexer*,fdm_nhf*,ghostcell*,double,double*,double*,double*,slice&) {};
-    virtual bool membrane_couple_nhflow(lexer*,fdm_nhf*,ghostcell*,int,double,slice&,int) {return true;};
-    
+    virtual bool membrane_iterated() { return false; };
+    virtual void membrane_reforce_nhflow(lexer *, fdm_nhf *, ghostcell *, double, double *, double *, double *, slice &) {};
+    virtual bool membrane_couple_nhflow(lexer *, fdm_nhf *, ghostcell *, int, double, slice &, int) { return true; };
+
     // pierced-column water level (X 13, nhflow_fsf_body): signed distance of the top cell centre of
     // every column to the hull at the pose of stage iter (negative inside); false: not available,
     // the caller falls back to d->FB of the last ray cast
-    virtual bool top_phi_nhflow(lexer*,fdm_nhf*,ghostcell*,int,slice&,slice&) {return false;};
-    
+    virtual bool top_phi_nhflow(lexer *, fdm_nhf *, ghostcell *, int, slice &, slice &) { return false; };
+
     // hull as the top of the water columns (X 13 2, nhflow_fsf_hull): keel height S, cover and the
     // body velocity (us, vs, ws) at the keel point of every column at the pose of stage iter;
     // false: not available
-    virtual bool keel_nhflow(lexer*,fdm_nhf*,ghostcell*,int,slice&,slice&,slice&,slice&,slice&,slice&) {return false;};
-    
+    virtual bool keel_nhflow(lexer *, fdm_nhf *, ghostcell *, int, slice &, slice &, slice &, slice &, slice &, slice &) { return false; };
+
     // CFD mesh refinement (cfd_amr): the forces of the nets (X 320) as of their last stage onto the
     // grid of a patch (its lexer and fdm), added to Fext, Gext, Hext
-    virtual void amr_net_forces(lexer*,fdm*,int,const std::function<void(const double*,int*)>&) {}
-    
-    virtual void ini(lexer*,ghostcell*)=0;
+    virtual void amr_net_forces(lexer *, fdm *, int, const std::function<void(const double *, int *)> &) {}
+
+    virtual void ini(lexer *, ghostcell *) = 0;
     // runtime coupling (reefcouple, I 243): number of bodies and the state of body n: CoG (3), velocity
     // (3), angular velocity (3, inertial frame), rotation body -> inertial (9, row-major)
-    virtual int body_count() const {return 0;}
-    virtual void body_state(int, double*) const {}
+    virtual int body_count() const { return 0; }
+    virtual void body_state(int, double *) const {}
 
     // checkpoints (P 48, I 45): the state of the bodies (the same on all ranks); restore false: the
     // checkpoint does not fit the bodies of this run
-    virtual void ckpt_state(lexer*, std::vector<double>&) {}
-    virtual bool ckpt_restore(lexer*, ghostcell*, const std::vector<double>&) {return true;}
-    virtual double* ckpt_slice() {return nullptr;}     // a slice of the grid kept over the steps (NHFLOW ship-wave pressure patch)
+    virtual void ckpt_state(lexer *, std::vector<double> &) {}
+    virtual bool ckpt_restore(lexer *, ghostcell *, const std::vector<double> &) { return true; }
+    virtual double *ckpt_slice() { return nullptr; }  // a slice of the grid kept over the steps (NHFLOW ship-wave pressure patch)
     // the slices of the bodies on a horizontal grid (SFLOW): name, kind S, pointer
-    virtual void ckpt_fields(const std::function<void(const char*,char,double*)>&, const std::function<void(const char*,char,int*)>&) {}
-    virtual void initialize(lexer*, fdm*, ghostcell*)=0;
-    virtual void initialize(lexer*, fdm2D*, ghostcell*)=0;
-    virtual void initialize(lexer*, fdm_nhf*, ghostcell*)=0;
-	
-    virtual void isource(lexer*,fdm*,ghostcell*)=0;
-    virtual void jsource(lexer*,fdm*,ghostcell*)=0;
-    virtual void ksource(lexer*,fdm*,ghostcell*)=0;
-    
-    virtual void isource(lexer*,fdm_nhf*,ghostcell*,slice&)=0;
-    virtual void jsource(lexer*,fdm_nhf*,ghostcell*,slice&)=0;
-    virtual void ksource(lexer*,fdm_nhf*,ghostcell*,slice&)=0;
-    
-    virtual void isource2D(lexer*,fdm2D*,ghostcell*)=0;
-    virtual void jsource2D(lexer*,fdm2D*,ghostcell*)=0;
+    virtual void ckpt_fields(const std::function<void(const char *, char, double *)> &, const std::function<void(const char *, char, int *)> &) {}
+    virtual void initialize(lexer *, fdm *, ghostcell *) = 0;
+    virtual void initialize(lexer *, fdm2D *, ghostcell *) = 0;
+    virtual void initialize(lexer *, fdm_nhf *, ghostcell *) = 0;
+
+    virtual void isource(lexer *, fdm *, ghostcell *) = 0;
+    virtual void jsource(lexer *, fdm *, ghostcell *) = 0;
+    virtual void ksource(lexer *, fdm *, ghostcell *) = 0;
+
+    virtual void isource(lexer *, fdm_nhf *, ghostcell *, slice &) = 0;
+    virtual void jsource(lexer *, fdm_nhf *, ghostcell *, slice &) = 0;
+    virtual void ksource(lexer *, fdm_nhf *, ghostcell *, slice &) = 0;
+
+    virtual void isource2D(lexer *, fdm2D *, ghostcell *) = 0;
+    virtual void jsource2D(lexer *, fdm2D *, ghostcell *) = 0;
 
     // SFLOW ship waves (X 10 3) with the semi-implicit step (A 210 12/13): the pressure of the step is the mean of the
     // pressure of its start and of its end (the step moves the body first)
     virtual void sflow_midpoint(bool) {}
     // the pressure of the step (the stored sign: minus the pressure on the water) into ps, all cells of the array;
     // false: none
-    virtual bool sflow_press_step(lexer*, slice&) { return false; }
+    virtual bool sflow_press_step(lexer *, slice &) { return false; }
+    // SFLOW on a device (A 270) with the ship pressure (X 10 3): the body computes its level set, draft and pressure
+    // only in a window of cells around the hull (false: not available, e.g. more than one body)
+    virtual bool sflow_window(lexer *, bool) { return false; }
+    // ... the pressure of the step (as sflow_press_step) of the cells i0 <= i < i1, j0 <= j < j1 into v, row by row: the
+    // window and the one of the step before; false: none
+    virtual bool sflow_press_window(lexer *, int &, int &, int &, int &, std::vector<double> &) { return false; }
+    // NHFLOW ship waves (X 10 3) with the semi-implicit step (A 510 11/12/13): the pressure of the ship at the pose of
+    // the body (the stored sign: minus the pressure on the water) into ps, all cells of the array; false: none
+    virtual bool nhflow_press(lexer *, slice &) { return false; }
+    // the semi-implicit NHFLOW (A 510 11/12/13): the bodies were advanced for this step (fb_step), so that the level of
+    // the pierced columns (X 13 1, top_phi_nhflow) takes the pose without advancing them again
+    virtual void nhflow_mark_advanced(lexer *, int) {}
+    // the semi-implicit NHFLOW: the Darcy-Forchheimer resistance of the porous floating body (X 16) on the velocities
+    // U, V, W (the predictor), into FX, FY, FZ (as nhflow_forcing: added as dt CPORNH F WL to the momentum), with the
+    // reaction on the body for its loads
+    virtual void porous_forcing_nhflow(lexer *, fdm_nhf *, ghostcell *, double *, double *, double *, double *, double *, double *,
+                                       slice &) {}
 };
 
 #endif

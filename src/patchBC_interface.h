@@ -23,42 +23,46 @@ Author: Hans Bihs
 #ifndef PATCHBC_INTERFACE_H_
 #define PATCHBC_INTERFACE_H_
 
-#include"increment.h"
+#include "increment.h"
 
 class lexer;
 class fdm;
 class fdm2D;
+class fdm_nhf;
 class ghostcell;
 class field;
 class slice;
 
-#include"patch_obj.h"
+#include "patch_obj.h"
 
 using namespace std;
 
 class patchBC_interface
 {
 public:
-    
     virtual ~patchBC_interface() = default;
-    
-    virtual void patchBC_ini(lexer*, ghostcell*)=0;
-    
+
+    virtual void patchBC_ini(lexer *, ghostcell *) = 0;
+
     // BC update ::CFD
-    virtual void patchBC_ioflow(lexer*, fdm*, ghostcell*, field&,field&,field&)=0;
-    virtual void patchBC_rkioflow(lexer*, fdm*, ghostcell*, field&,field&,field&)=0;
-    virtual void patchBC_discharge(lexer*, fdm*, ghostcell*)=0;
-    virtual void patchBC_pressure(lexer*, fdm*, ghostcell*, field&)=0;
-    virtual void patchBC_waterlevel(lexer*, fdm*, ghostcell*, field&)=0;
-    
+    virtual void patchBC_ioflow(lexer *, fdm *, ghostcell *, field &, field &, field &) = 0;
+    virtual void patchBC_rkioflow(lexer *, fdm *, ghostcell *, field &, field &, field &) = 0;
+    virtual void patchBC_discharge(lexer *, fdm *, ghostcell *) = 0;
+    virtual void patchBC_pressure(lexer *, fdm *, ghostcell *, field &) = 0;
+    virtual void patchBC_waterlevel(lexer *, fdm *, ghostcell *, field &) = 0;
+
     // BC update ::SFLOW
-    virtual void patchBC_ioflow2D(lexer*, ghostcell*, slice&, slice&, slice&, slice&)=0;
-    virtual void patchBC_discharge2D(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, slice&)=0;
-    virtual void patchBC_waterlevel2D(lexer*, fdm2D*, ghostcell*, slice&)=0;
-    
+    virtual void patchBC_ioflow2D(lexer *, ghostcell *, slice &, slice &, slice &, slice &) = 0;
+    virtual void patchBC_discharge2D(lexer *, fdm2D *, ghostcell *, slice &, slice &, slice &, slice &) = 0;
+    virtual void patchBC_waterlevel2D(lexer *, fdm2D *, ghostcell *, slice &) = 0;
+
+    // BC update ::NHFLOW semi-implicit (A 510 11/12/13): the hydrographs, the measured discharge, area and mean
+    // velocity of the patches and the inlet velocity of a discharge (Uq); the ghost cells and the boundary faces are
+    // set by nhflow_momentum_SI (patch_ghosts, bc_setup)
+    virtual void patchBC_discharge_nhflow(lexer *, fdm_nhf *, ghostcell *) {}
+
     patch_obj **patch = nullptr;
     int obj_count = 0;
-    
 };
 
 #endif

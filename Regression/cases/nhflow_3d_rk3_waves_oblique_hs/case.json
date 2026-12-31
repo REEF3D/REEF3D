@@ -1,0 +1,16 @@
+{
+ "description": "Explicit NHFLOW (SSP-RK3), hydrostatic (A 520 0): linear waves (B 92 2, H 0.02 m, T 2.5 s) at 15 degrees to x (B 105) in a closed basin 16 m x 8 m, 0.4 m deep, 80 x 40 x 6 cells; the relaxation zone of the generation over 5 m (B 98 2, no ramp), the relaxation beach over 6 m (B 99 2); 150 steps. The CPU run of the device cases nhflow_3d_rk3_waves_oblique_hs_a500_*.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 150,
+ "tags": [
+  "3d",
+  "nhflow",
+  "hydrostatic",
+  "waves"
+ ],
+ "covers": [
+  "NHFLOW explicit hydrostatic step with the relaxation zones (iowave WL_relax, U_relax, V_relax, W_relax), oblique linear waves (the CPU run of the device cases)"
+ ],
+ "architect": "Hans Bihs"
+}

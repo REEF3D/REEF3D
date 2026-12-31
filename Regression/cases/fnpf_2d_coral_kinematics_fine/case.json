@@ -1,0 +1,10 @@
+{
+ "description": "fnpf_2d_coral_kinematics on a uniform 0.05 m grid, 15 s: the reference of fnpf_2d_coral_kinematics_amr (the spacing of its patch).",
+ "base": "fnpf_2d_regular",
+ "time": 15,
+ "control_set": {"B 1": "0.05", "B 2": "800 1 10"},
+ "ctrl_add": ["Z 40 1"],
+ "files": ["coral.txt"],
+ "tags": ["2d", "fnpf", "coral"],
+ "covers": ["the uniform reference of fnpf_2d_coral_kinematics_amr"]
+}

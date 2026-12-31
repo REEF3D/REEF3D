@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_3d_curv_dambreak_rot90",
+ "ctrl_add": [
+  "A 520 0"
+ ],
+ "description": "nhflow_3d_curv_dambreak_rot90 hydrostatic (A 520 0): the dam break with wetting and drying on the grid turned by 90 degrees; the CPU run of the device cases `_a500_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "curvilinear",
+  "wetdry"
+ ],
+ "covers": [
+  "NHFLOW curvilinear grid (G 50), hydrostatic"
+ ],
+ "architect": "Hans Bihs"
+}

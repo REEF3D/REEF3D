@@ -1,0 +1,20 @@
+{
+ "base": "seastate_2d_wind",
+ "ctrl_add": [
+  "A 767 1",
+  "A 759 2"
+ ],
+ "same_as": "seastate_2d_phase21b_once",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase21b_once (Komen and DIA with the SWAN limiter, the source terms once per iteration, A 767 1) with the DIA quadruplets of all cells on the reference device (A 759 2, Phase 34: the kernels of seastate_device_kernels.h in single precision, before the sweeps of every iteration; the terms of all four quadrants kept); within 1e-4 of the CPU run (regression.py ranks)",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device (A 759), reference device: sdk_sa_all, sdk_gather",
+  "seastate_implicit::device_fill",
+  "seastate_source::compute with external_dia"
+ ]
+}

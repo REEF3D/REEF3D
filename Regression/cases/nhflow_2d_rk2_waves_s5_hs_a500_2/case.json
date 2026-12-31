@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_2d_rk2_waves_s5_hs",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_2d_rk2_waves_s5_hs",
+ "same_as_rtol": 0.0002,
+ "description": "nhflow_2d_rk2_waves_s5_hs on the reference device in single precision (A 500 2), the arithmetic of the Metal GPU: within 0.0002 of the CPU run (the largest difference of a field relative to its largest value; the gauges agree to 3e-7 m).",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "hydrostatic",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the relaxation zones of the waves, SSP-RK2, 5th-order Stokes waves, the ramp (B 101 1), single precision"
+ ],
+ "architect": "Hans Bihs"
+}

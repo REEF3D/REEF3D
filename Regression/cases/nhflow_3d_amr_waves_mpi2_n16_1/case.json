@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_amr_waves_mpi2",
+ "np": 2,
+ "ctrl_add": [
+  "N 16 1"
+ ],
+ "same_as": "nhflow_3d_amr_waves_mpi2",
+ "description": "nhflow_3d_amr_waves_mpi2 with N 16 1, REEF3D's default (the suite runs the other cases with N 16 0): the default leaves the level-0 multigrid of the mesh refinement on the CPU on every machine and for every size (N 16 3 or 5 put it on a device), bit for bit nhflow_3d_amr_waves_mpi2",
+ "tags": [
+  "3d",
+  "nhflow",
+  "amr",
+  "waves",
+  "mpi",
+  "solver"
+ ],
+ "covers": [
+  "reefmg_core::device_key with cells -1: the level-0 multigrid of REEFAMR is not part of the default"
+ ]
+}

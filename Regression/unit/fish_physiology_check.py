@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+# The physiology of the agent fish (tools/fish_physiology/physiology.py) and the cage stages of fish_agents3d.py, no
+# REEF3D run needed:
+#   * U_crit(W, T): the fit of Hvas et al. (2021) at the fish of Athammer et al. (2024), held beyond its maximum in W
+#   * below the aerobic limit no debt; at rest the oxygen uptake is SMR
+#   * at a constant speed above it the fish is exhausted after C/(m - 1); a debt is paid back as the model says
+#   * the U_crit test on the model gives back U_crit (the calibration); the fluctuating currents of Athammer et al.:
+#     at 80 and 100 % U_crit most fish endure 4 h, at 140 % none does
+#   * fish_agents3d.py with "physiology" and "stages": in a weak current the school circles, in a current above every
+#     fish's preferred speed every fish stands on it facing upstream, and exhausted fish end on the downstream net
+#   * the glide by a drag law (C_glide); in 0.9 m/s the fish burst and glide, at a lower cost than steady swimming, and
+#     hold their station; a fish pressed against the net escapes (patch 0044)
+#   * the forces of the fish on the water (fish_forces.dat for X 340): they cancel for fish standing on the current, and
+#     the fish held by the net are a sink (patch 0045); the oxygen they take (fish_oxygen.dat for C 30, patch 0046)
+#   * hypoxia: the scope left below o2_lim, the debt; the oxygen of a REEF3D field at each fish; the school moving to
+#     the better water (patch 0047); a series of REEF3D fields in time (patch 0049); the oxygen in time blocks (patch 0053);
+#     a series that grows while the fish swim, for the coupled run (patch 0054)
+#   python3 fish_physiology_check.py        exit 1 on a failure
+# Architect: Hans Bihs
+import math, os, sys
+import numpy as np
+
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(here, "..", "..", "tools", "fish_physiology"))
+sys.path.insert(0, os.path.join(here, "..", "..", "tools", "fish_agents"))
+import physiology as ph       # noqa: E402
+
+nfail = npass = 0
+
+
+def check(ok, what):
+    global nfail, npass
+    print(("  ok    " if ok else "  FAIL  ") + what)
+    if ok:
+        npass += 1
+    else:
+        nfail += 1
+
+
+# 1. U_crit(W, T)
+u = float(ph.ucrit_cm(837.0, 9.0))
+check(abs(u - 90.9) < 0.2, "U_crit fit at 837 g, 9 C: %.1f cm/s (90.9 by hand; Athammer et al. measured 94.5)" % u)
+check(abs(float(ph.ucrit_cm(5000.0, 12.0)) - float(ph.ucrit_cm(1640.0, 12.0))) < 0.05,
+      "U_crit fit held at its maximum beyond 1640 g: %.1f cm/s at 5 kg" % float(ph.ucrit_cm(5000.0, 12.0)))
+
+# 2. below the aerobic limit; at rest
+P = ph.Physiology(3, 1.0, vary=False)
+for _ in range(3600):
+    st = P.step(np.array([0.0, 0.5, 0.97 * P.p["u_a"]]), 1.0)
+check(np.all(P.D == 0.0) and abs(st["MO2"][0] - P.p["r_s"] * P.p["MMR"]) < 1e-9 and abs(st["m"][2] - 1.0) < 0.1,
+      "below the aerobic limit no debt in 1 h; at rest MO2 = SMR (%.0f mg/kg/h); demand at 0.97 U_a %.2f MMR"
+      % (st["MO2"][0], st["m"][2]))
+
+# 3. exhausted at a constant speed after C/(m - 1); the recovery
+P = ph.Physiology(1, 1.0, vary=False)
+U = np.array([1.2])
+m = float(P.demand(U)[0])
+t = 0.0
+while not P.exhausted[0]:
+    P.step(U, 0.1); t += 0.1
+te = P.C[0] / (m - 1.0)
+check(abs(t - te) < 0.11, "exhausted at 1.2 U_crit after %.1f s (C/(m - 1) = %.1f s)" % (t, te))
+check(np.all(P.u_max() == P.u_aerobic()), "the exhausted fish swims no faster than U_a (%.3f m/s)" % P.u_aerobic()[0])
+D0 = P.D[0]
+tr = P.p["tau_r"]
+for _ in range(600):
+    P.step(np.array([0.0]), 1.0)
+# at rest: all the spare scope 1 - r_s while D > tau_r, then first order
+sp = 1.0 - P.p["r_s"]
+t1 = max(0.0, (D0 - tr) / sp)
+De = (D0 - sp * 600.0) if 600.0 <= t1 else min(D0, tr) * math.exp(-sp * (600.0 - t1) / tr)
+check(abs(P.D[0] - De) < 1e-3 * D0, "the debt after 10 min at rest: %.1f s at MMR (the model: %.1f)" % (P.D[0], De))
+check(not P.exhausted[0] if P.D[0] <= P.p["f_resume"] * P.C[0] else P.exhausted[0],
+      "exhausted until the debt is back to f_resume C (debt %.0f of %.0f)" % (P.D[0], P.C[0]))
+
+# 4. the calibration: the U_crit test on the model, the fluctuating currents
+uc, _ = ph.brett(n=300, ucrit=ph.ATHAMMER_UCRIT, dt=2.0, seed=3)
+check(abs(uc.mean() / ph.ATHAMMER_UCRIT - 1.0) < 0.03, "the U_crit test on the model: %.3f m/s (the fish: %.3f)" % (uc.mean(), ph.ATHAMMER_UCRIT))
+end = []
+for k in (0, 1, 3):
+    g = ph.ATHAMMER[k]
+    te, _ = ph.fluctuating(g["peak"], g["min"], g["mean"], g["period"], n=300, dt=1.0, seed=3)
+    end.append(float(np.isnan(te).mean()))
+check(end[0] > 0.95 and end[1] > 0.7 and end[2] < 0.05,
+      "fluctuating currents: endured 4 h at 80 %% %.2f, 100 %% %.2f, 140 %% %.2f (observed 1, 1, 0)" % tuple(end))
+
+# 5. the cage stages
+import fish_agents3d as f3     # noqa: E402
+base = {"T": 120.0, "dt": 0.02, "out_dt": 1.0, "seed": 4,
+        "body": {"L": 0.6, "f0": 1.6, "s": 0.55, "n_up": 3.0, "n_down": 4.3, "tau_coast": 9.0, "C_brake": 3.5, "r_fish": 0.1, "at_rest": 1},
+        "brain": {"U_des": 0.25, "b_max": 1.0, "D": 1.5, "s0": 0.55, "n_u": 3.0, "n_d": 4.3, "s_sd": 0.1, "tau_c": 9.0},
+        "box": [0, 20, 0, 16, 0, 7], "walls": [0, 0, 1, 1], "nets": [[10.0, 8.0, 4.0, 1.0, 6.0]],
+        "physiology": {"W": 2500, "T": 12}, "stages": {"U_pref": [0.30, 0.03], "h": 0.1, "lead": 1.0},
+        "fish": {"n": 20, "school": {"c": [10.0, 8.0], "r": [1.5, 3.3], "z": [2.0, 5.0], "U": 0.25, "dir": 1,
+                 "d_sep": 0.5, "d_ali": 1.5, "d_coh": 2.0, "lead": 1.0, "leash": 1.8}}}
+res = {}
+for name, u, extra in (("weak", 0.05, {}), ("strong", 0.6, {}), ("exhaust", 0.95, {"C": 2.0, "cv_C": 0.0, "f_resume": 0.0})):
+    c = dict(base, flow={"type": "uniform", "u": [u, 0.0, 0.0]}, physiology=dict(base["physiology"], **extra))
+    fish, rows = f3.run(c)
+    R = np.array(rows); R = R[R[:, 0] > 90.0]
+    res[name] = R
+Rw, Rs, Re = res["weak"], res["strong"], res["exhaust"]
+check(np.all(Rw[:, 11] == 0), "cage, 0.05 m/s: every fish circles (stage 0 in %.0f %% of the samples)" % (100 * np.mean(Rw[:, 11] == 0)))
+hs = np.radians(Rs[:, 5]); up = np.mean(np.cos(hs) < -0.9)
+check(np.all(Rs[:, 11] >= 1) and up > 0.9, "cage, 0.6 m/s: every fish stands on the current (stage 1-2), %.0f %% facing upstream" % (100 * up))
+xr = (Re[:, 2] - 10.0) / 4.0
+check(np.all(Re[:, 11] == 3) and np.mean(xr > 0.7) > 0.9,
+      "cage, 0.95 m/s, little capacity: every fish exhausted, %.0f %% on the downstream net (x > 0.7 r)" % (100 * np.mean(xr > 0.7)))
+
+
+# 6. the burst and glide, the glide by a drag law, the escape from the net (patch 0044)
+Ug, t, C, L_ = 1.0 / 0.55, 0.0, 0.13, 0.6
+bd = dict(base["body"], C_glide=C, k=1.3, k_brake=1.77)
+for _ in range(100):
+    Ug, _k = f3.body_step3(Ug, 1.6, 0.0, 0.0, 1.0, 0.01, bd); t += 0.01
+Ue = 1.0 / (1.0 + C * 1.0 * t / L_)
+check(abs(0.55 * Ug - Ue) < 2e-3, "the glide by the drag law C_glide 0.13: %.4f m/s after 1 s (U0/(1 + C U0 t/L) = %.4f)" % (0.55 * Ug, Ue))
+out = {}
+for name, bg, cg in (("steady", 0, 0.0), ("bg", 1, 0.13)):
+    c = dict(base, flow={"type": "uniform", "u": [0.9, 0.0, 0.0]}, body=dict(base["body"], C_glide=cg),
+             stages=dict(base["stages"], burst_glide=bg))
+    fish, rows = f3.run(c)
+    R = np.array(rows); out[name] = R[R[:, 0] > 60.0]
+Rst, Rbg = out["steady"], out["bg"]
+gl = np.mean(Rbg[:, 8] < 0.5)
+check(np.all(Rbg[:, 11] == 2) and 0.2 < gl < 0.8, "cage, 0.9 m/s: every fish bursts and glides (stage 2), gliding in %.0f %% of the samples" % (100 * gl))
+check(Rbg[:, 13].mean() < 0.85 * Rst[:, 13].mean() and np.mean((Rbg[:, 2] - 10.0) / 4.0) < 0.4,
+      "cage, 0.9 m/s: the burst and glide costs less (MO2 %.0f against %.0f steady) and holds the station (mean x/r %.2f)"
+      % (Rbg[:, 13].mean(), Rst[:, 13].mean(), np.mean((Rbg[:, 2] - 10.0) / 4.0)))
+f = f3.Fish3(0, 13.85, 8.0, 3.0, 0.0, None, dict(base["body"]), base["brain"], 0.0)     # on the downstream net, facing downstream
+f.stage, f.station, f.goal, f.pin = 1, [11.0, 8.0, 3.0], [10.4, 8.0, 3.0], 2.5
+st = {"net_escape": 1, "t_pin": 2.0, "net": [10.0, 8.0, 4.0, 1.0, 6.0]}
+f3.gait_override(f, 0, 100.0, st, (np.array([0.5]), np.array([0.0])), dict(base["body"]), 0.6)
+check(f.escape is not None and f.g["f"][2] == 3.2 and f.g["a"][2] == 1.0 and abs(f.g["b"][2]) == 1.0,
+      "the escape: a fish pressed against the net for 2.5 s turns hard (b %.1f) at its fastest gait (%.1f Hz)" % (f.g["b"][2], f.g["f"][2]))
+
+
+# 7. the forces of the fish on the water for REEF3D (X 340, patch 0045): standing in 0.6 m/s the drag and the thrust
+# of the fish cancel; exhausted on the downstream net in 0.95 m/s they are a sink against the current
+import tempfile                # noqa: E402
+fres = {}
+with tempfile.TemporaryDirectory() as d:
+    for name, u, extra in (("strong", 0.6, {}), ("exhaust", 0.95, {"C": 2.0, "cv_C": 0.0, "f_resume": 0.0})):
+        fp = os.path.join(d, name + ".dat")
+        c = dict(base, flow={"type": "uniform", "u": [u, 0.0, 0.0]}, physiology=dict(base["physiology"], **extra),
+                 forces={"file": fp, "t0": 90.0, "t1": 120.0, "rep": 10.0, "every": 5})
+        f3.run(c)
+        hdr = [l for l in open(fp) if l.startswith("# the mean per sample")][0].split()
+        Fm = np.loadtxt(fp, comments="#")
+        fres[name] = (Fm[:, 3].sum(), Fm[:, 4].sum(), 10.0 * float(hdr[hdr.index("drag") + 1]), 10.0 * float(hdr[hdr.index("held") + 4]))
+Fs, Fe = fres["strong"], fres["exhaust"]
+check(abs(Fs[0]) < 0.05 * Fs[2], "the forces on the water, 0.6 m/s standing: the sum %.2f N against a drag of %.1f N (they cancel)" % (Fs[0], Fs[2]))
+check(Fe[0] < -0.5 * Fe[3] and Fe[3] > 0.0, "... exhausted on the net in 0.95 m/s: a sink of %.1f N against the current (held %.1f N)" % (Fe[0], Fe[3]))
+
+# 8. the oxygen the fish take, for REEF3D (C 30, fish_oxygen.dat, patch 0046): the file holds MO2 times the mass, times
+# the fish per agent
+with tempfile.TemporaryDirectory() as d:
+    fp, fo = os.path.join(d, "f.dat"), os.path.join(d, "o.dat")
+    c = dict(base, T=60.0, flow={"type": "uniform", "u": [0.1, 0.0, 0.0]},
+             forces={"file": fp, "oxygen": fo, "t0": 30.0, "t1": 60.0, "rep": 10.0, "every": 5})
+    fish, rows = f3.run(c)
+    Ro = np.array(rows); Ro = Ro[(Ro[:, 0] > 30.0) & (Ro[:, 0] <= 60.0)]
+    mo = np.loadtxt(fo, comments="#")[:, 3].sum()
+    me = Ro[:, 13].mean() * 2.5 * len(fish) * 10.0 * 1.0e-6 / 3600.0
+check(abs(mo / me - 1.0) < 0.03, "the oxygen of the fish for REEF3D: %.4g kg/s in the file, %.4g from MO2 x 2.5 kg x 20 x 10 fish" % (mo, me))
+
+# 9. hypoxia (patch 0047): the scope the fish has left below o2_lim (o2_cap), its fatigue; the oxygen of a REEF3D field
+# (an npz with C) read at each fish; the school moves to the better water
+P = ph.Physiology(4, 1.0, vary=False)
+cap = P.o2_cap(np.array([0.9, 0.55, 0.35, 0.2]))
+rs = P.p["r_s"]
+check(np.allclose(cap, [1.0, rs + 0.5 * (1.0 - rs), rs, rs * 0.2 / 0.35]),
+      "the scope in hypoxia: %.3f / %.3f / %.3f / %.3f of MMR at 90 / 55 / 35 / 20 %% saturation" % tuple(cap))
+P = ph.Physiology(2, 1.0, vary=False)
+Uh = np.array([1.0, 1.0]) * float(P.u_aerobic()[0]) * 0.8
+for _ in range(600):
+    sth = P.step(Uh, 1.0, np.array([1.0, 0.45]))
+check(P.D[0] == 0.0 and P.D[1] > 0.0 and sth["MO2"][1] < sth["MO2"][0],
+      "at 0.8 U_a: no debt at 100 %%, a debt at 45 %% (F %.2f; MO2 %.0f against %.0f mg/kg/h)" % (sth["F"][1], sth["MO2"][1], sth["MO2"][0]))
+with tempfile.TemporaryDirectory() as d:
+    xs, ys, zs = np.linspace(0, 20, 41), np.linspace(0, 16, 33), np.linspace(0, 7, 15)
+    Zg = np.meshgrid(zs, ys, xs, indexing="ij")[0]
+    Ug = np.zeros(Zg.shape + (3,), np.float32); Ug[..., 0] = 0.05
+    np.savez(os.path.join(d, "f.npz"), xs=xs, ys=ys, zs=zs, U=Ug, C=(0.2 + 0.1 * Zg).astype(np.float32))
+    o2 = {}
+    for av in (0.0, 2.0):
+        c = dict(base, T=180.0, flow={"type": "npz", "file": os.path.join(d, "f.npz")}, hypoxia={"avoid": av})
+        fish, rows = f3.run(c)
+        Rh = np.array(rows)
+        o2[av] = Rh[Rh[:, 0] > 90.0][:, 16].mean()
+    err = np.abs(Rh[:, 16] - (0.2 + 0.1 * Rh[:, 4])).max()
+    wm = f3.welfare_metrics(rows)
+check(err < 2e-3 and "below60" in wm, "the oxygen at the fish from the npz field: within %.1e of 0.2 + 0.1 z; time below 60 %%: %.2f"
+      % (err, wm["below60"]))
+check(o2[2.0] > o2[0.0] + 0.1, "the school moves to the better water: %.0f %% at the fish against %.0f %% without avoiding"
+      % (100 * o2[2.0], 100 * o2[0.0]))
+
+# 10. a series of REEF3D fields for the agents (patch 0049): the velocity and the oxygen linear in time between the
+# outputs and held beyond them, t0 the time of the series at the agents' t = 0
+with tempfile.TemporaryDirectory() as d:
+    xs, ys, zs = np.linspace(0, 20, 11), np.linspace(0, 16, 9), np.linspace(0, 7, 8)
+    nn = (len(zs), len(ys), len(xs))
+    Us = np.zeros((3,) + nn + (3,), np.float32); Us[0, ..., 0] = 0.1; Us[1, ..., 0] = 0.3; Us[2, ..., 0] = -0.1
+    Cs = np.stack([np.full(nn, 1.0), np.full(nn, 0.5), np.full(nn, 0.9)]).astype(np.float32)
+    np.savez(os.path.join(d, "s.npz"), xs=xs, ys=ys, zs=zs, U=Us, C=Cs, t=np.array([100.0, 200.0, 300.0]))
+    fl = f3.NpzFlow3(os.path.join(d, "s.npz"), 1.0, 100.0)
+    got = []
+    for tq in (0.0, 50.0, 150.0, 400.0):
+        fl.set_time(tq)
+        got.append((float(fl(tq, np.array([5.0]), np.array([5.0]), np.array([3.0]))[0][0]), float(fl.oxygen(5.0, 5.0, 3.0)[0])))
+check(np.allclose(got, [(0.1, 1.0), (0.2, 0.75), (0.1, 0.7), (-0.1, 0.9)], atol=1e-6),
+      "a series of fields: u and O2 at t 0 / 50 / 150 / 400 s: %s (linear between the outputs, a reversal held)" %
+      " / ".join("%.2f, %.2f" % g for g in got))
+
+# 11. the oxygen of moving fish in time blocks (patch 0053, "oxygen_every"): a block per window at its middle, the time
+# of the REEF3D run (the flow's t0 added); the blocks' mean the uptake over the windows; "copies" doubles each block
+with tempfile.TemporaryDirectory() as d:
+    fp, fo = os.path.join(d, "f.dat"), os.path.join(d, "o.dat")
+    c = dict(base, T=60.0, flow={"type": "uniform", "u": [0.1, 0.0, 0.0]},
+             forces={"file": fp, "oxygen": fo, "t0": 0.0, "t1": 60.0, "rep": 10.0, "every": 5, "oxygen_every": 20.0,
+                     "copies": [[0.0, 18.0]]})
+    fish, rows = f3.run(c)
+    Ro = np.array(rows)
+    tb, mb = [], []
+    for line in open(fo):
+        if line.startswith("time"):
+            tb.append(float(line.split()[1])); mb.append(0.0)
+        elif line.strip() and not line.startswith("#"):
+            mb[-1] += float(line.split()[3])
+    me = [Ro[(Ro[:, 0] > w * 20.0) & (Ro[:, 0] <= (w + 1) * 20.0), 13].mean() * 2.5 * len(fish) * 10.0 * 2 * 1.0e-6 / 3600.0 for w in range(3)]
+check(tb == [10.0, 30.0, 50.0] and all(abs(a / b - 1.0) < 0.05 for a, b in zip(mb, me)),
+      "the oxygen in time blocks: at %s s, %s kg/s against %s from MO2 (twice: one copy)" %
+      (tb, " / ".join("%.4g" % v for v in mb), " / ".join("%.4g" % v for v in me)))
+
+# 12. a series that grows while the fish swim (patch 0054, the flow's "live", for coupled_tide.py): past its last
+# output the fish wait until the file reaches their time; their tracks are those with the whole series from the start,
+# and "tracks_live" writes them as they are made
+import threading, time       # noqa: E402
+with tempfile.TemporaryDirectory() as d:
+    xs, ys, zs = np.linspace(0, 20, 11), np.linspace(0, 16, 9), np.linspace(0, 7, 8)
+    nn = (len(zs), len(ys), len(xs))
+    ts = np.array([0.0, 20.0, 40.0, 60.0])
+    Us = np.zeros((4,) + nn + (3,), np.float32); Us[..., 0] = np.array([0.05, 0.2, -0.1, 0.1])[:, None, None, None]
+    Cs = (np.array([0.9, 0.5, 0.4, 0.8])[:, None, None, None] * np.ones(nn)).astype(np.float32)
+    full, part = os.path.join(d, "full.npz"), os.path.join(d, "live.npz")
+    np.savez(full, xs=xs, ys=ys, zs=zs, U=Us, C=Cs, t=ts)
+    np.savez(part, xs=xs, ys=ys, zs=zs, U=Us[:2], C=Cs[:2], t=ts[:2])
+    c = dict(base, T=60.0, hypoxia={"avoid": 2.0})
+    _, rows_a = f3.run(dict(c, flow={"type": "npz", "file": full}))
+
+    def grow():
+        time.sleep(1.5)
+        tmp = os.path.join(d, "tmp.npz")
+        np.savez(tmp, xs=xs, ys=ys, zs=zs, U=Us, C=Cs, t=ts)
+        os.utime(tmp, (time.time() + 5, time.time() + 5))        # a new modification time whatever the clock's resolution
+        os.replace(tmp, part)
+    th = threading.Thread(target=grow); th.start()
+    tl = os.path.join(d, "live.csv")
+    w0 = time.time()
+    _, rows_b = f3.run(dict(c, flow={"type": "npz", "file": part, "live": {"poll": 0.1}}, tracks_live=tl))
+    waited = time.time() - w0
+    th.join()
+    lines = open(tl).read().splitlines() if os.path.exists(tl) else ["(no live tracks)"]
+check(rows_a == rows_b and lines[0] == f3.track_header(rows_a[0]).strip() and lines[1:] == [f3.track_line(r).strip() for r in rows_a],
+      "a series that grows while the fish swim: the same %d tracks as with the whole series (waited %.1f s), written live" %
+      (len(rows_b), waited))
+
+print("%d passed, %d failed" % (npass, nfail))
+sys.exit(1 if nfail else 0)

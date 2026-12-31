@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_3d_lake_dry_mpi2",
+ "ctrl_set": {
+  "A 320": "2"
+ },
+ "description": "FNPF 3D lake with dry land of fnpf_3d_lake_dry_mpi2 (RK4, A 343 1, a third of the columns dry, 2 ranks) with A 320 2: both horizontal directions, cds2 rows next to dry columns, side walls by the mirror image, on 2 ranks.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "wetdry",
+  "geodat",
+  "solver",
+  "mpi"
+ ],
+ "covers": [
+  "A 320 2 in 3D",
+  "A 320 2 next to dry columns",
+  "A 320 2 on several ranks in 3D"
+ ]
+}

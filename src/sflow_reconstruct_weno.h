@@ -23,10 +23,10 @@ Author: Hans Bihs
 #ifndef SFLOW_RECONSTRUCT_WENO_H_
 #define SFLOW_RECONSTRUCT_WENO_H_
 
-#include"sflow_reconstruct.h"
-#include"weno_nug_func.h"
-#include"slice4.h"
-#include<vector>
+#include "sflow_reconstruct.h"
+#include "slice4.h"
+#include "weno_nug_func.h"
+#include <vector>
 
 class lexer;
 class ghostcell;
@@ -39,28 +39,32 @@ using namespace std;
 class sflow_reconstruct_weno final : public sflow_reconstruct, public weno_nug_func
 {
 public:
-	sflow_reconstruct_weno(lexer*,patchBC_interface*);
-	sflow_reconstruct_weno(lexer*,patchBC_interface*,int);   // own WENO tables (SFLOW AMR patch)
-	virtual ~sflow_reconstruct_weno();
+    sflow_reconstruct_weno(lexer *, patchBC_interface *);
+    sflow_reconstruct_weno(lexer *, patchBC_interface *, int);  // own WENO tables (SFLOW AMR patch)
+    virtual ~sflow_reconstruct_weno();
 
-    void reconstruct_x(lexer*,ghostcell*,fdm2D*,slice&,slice&,slice&) override final;
-    void reconstruct_y(lexer*,ghostcell*,fdm2D*,slice&,slice&,slice&) override final;
-    void reconstruct_WL(lexer*,ghostcell*,fdm2D*) override final;
-    void prepare(lexer*) override final;
-    
+    void reconstruct_x(lexer *, ghostcell *, fdm2D *, slice &, slice &, slice &) override final;
+    void reconstruct_y(lexer *, ghostcell *, fdm2D *, slice &, slice &, slice &) override final;
+    void reconstruct_WL(lexer *, ghostcell *, fdm2D *) override final;
+    void prepare(lexer *) override final;
 
 private:
-    inline void iqmin(lexer*, slice&);
-    inline void iqmax(lexer*, slice&);
-    inline void jqmin(lexer*, slice&);
-    inline void jqmax(lexer*, slice&);
+    inline void iqmin(lexer *, slice &);
+    inline void iqmax(lexer *, slice &);
+    inline void jqmin(lexer *, slice &);
+    inline void jqmax(lexer *, slice &);
+
+    void ytab_fill(lexer *);
 
     int qq;
-    
+
+    // one row of left and right face values; the WENO coefficients of the y-faces, flat (ytab_fill)
+    std::vector<double> rowL, rowR, ytab;
+
     // dry cells in the stencil of a wet cell (prepare), per direction: 0 WENO, 1 the cell value, 2 the central stencil
-    std::vector<unsigned char> drx,dry;
+    std::vector<unsigned char> drx, dry;
     bool drs;
-    
+
     patchBC_interface *pBC;
 };
 

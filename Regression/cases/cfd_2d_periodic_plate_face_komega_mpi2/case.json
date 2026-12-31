@@ -1,0 +1,1 @@
+{"description": "cfd_2d_periodic_plate_face_komega on 2 ranks split in x (M 20 4): periodic in z inside each rank with the exchanges on (do_comms), periodic in x across the ranks.", "np": 2, "steps": 300, "tags": ["2d", "turbulence", "periodic", "solid", "mpi"], "covers": ["gc_flag_periodic", "gcdf_update flagsf periodic"]}

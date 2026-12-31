@@ -1,0 +1,31 @@
+{
+ "base": "nhflow_2d_beach_suspended_mpi2",
+ "ctrl_add": [
+  "S 150 1",
+  "S 156 1",
+  "S 37 2"
+ ],
+ "ctrl_set": {
+  "P 48": "400",
+  "P 49": "0"
+ },
+ "np": 2,
+ "steps": 1200,
+ "description": "nhflow_2d_beach_suspended_mpi2 with the seepage through the beach with mass exchange (S 150 1), the transient pore pressure (S 156 1) and the phase-lead near-bed velocity (S 37 2), a checkpoint every 400 steps, all kept: the uninterrupted run of nhflow_2d_beach_seepage_restart.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "sediment",
+  "suspended",
+  "waves",
+  "wetdry",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "sediment_f::seepage_nhflow (S 150 1)",
+  "sediment_f::porepressure_nhflow (S 156)",
+  "sediment_f::phase_lead_nhflow (S 37 2)",
+  "sediment_f::state_fields, ckpt_state version 2, ckpt_rank_state with the pore head"
+ ]
+}

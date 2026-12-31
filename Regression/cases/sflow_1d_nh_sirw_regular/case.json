@@ -1,0 +1,17 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 2000,
+ "description": "SFLOW non-hydrostatic (A 220 1), explicit: regular waves H 2 cm, T 2 s (B 92 2) in a 30 m flume, 0.4 m deep, wall at x+. B 98 8 with the reference period B 528 2.0 (band 0.2-1.5 Hz, linear dispersion): the waves reflected at the wall leave through the inlet, the standing wave stays at 37 mm at x = 2 m (with B 98 3 at dx 0.05 it grows to 110 mm).",
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "nonhydrostatic",
+  "waves"
+ ],
+ "covers": [
+  "iowave::wavegen2D B 98 8 (SFLOW) with linear dispersion"
+ ],
+ "architect": "Hans Bihs"
+}

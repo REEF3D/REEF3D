@@ -1,0 +1,4 @@
+# the oxygen taken by a few fish [kg/s] (Regression: cfd_3d_fish_oxygen): x y z m
+0.60 0.30 0.20 2.0e-7
+0.70 0.50 0.15 3.0e-7
+0.75 0.70 0.25 1.0e-7

@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_box_channel_fr077_a270_3",
+ "steps": 200,
+ "ctrl_set": {
+  "P 48": "50",
+  "P 49": "0"
+ },
+ "description": "sflow_2d_box_channel_fr077_a270_3, 200 steps, with a checkpoint every 50 steps (P 48 50, P 49 0) on the device: the uninterrupted run of sflow_2d_box_channel_fr077_a270_3_restart (needs patch Metal GPU/SFLOW/0037).",
+ "tags": [
+  "2d",
+  "sflow",
+  "inflow",
+  "outflow",
+  "device",
+  "checkpoint"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): checkpoints of in- and outflow (B 60) (sflow_device::save)"
+ ],
+ "architect": "Hans Bihs"
+}

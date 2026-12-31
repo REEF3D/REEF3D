@@ -1,0 +1,13 @@
+# REEF3D::CORAL model for fnpf_2d_coral_strip_pressure: a held column (strip_member, D 0.1 m, bottom end at -1 m, closed)
+# at x = 8 m in 2 m of water; CORAL's still water level is REEF3D's z = 2. No Morison coefficients: the vertical force
+# is the buoyancy and the dynamic pressure on the end face, from the potential of FNPF sampled at the end.
+# Architect: Hans Bihs
+rho 1000
+time dt 0.01 end 100
+output dt 0.02 file col.dat
+waves depth 2
+fluid_kinematics order 2
+fluid_coupling origin 0 0 2
+body b mass 10 inertia 1 1 1 cog 8 0.05 -0.5
+joint hold fixed ground b point 8 0.05 -0.5
+strip_member col body b p1 8 0.05 -1 p2 8 0.05 0.3 D 0.1 Cd 0 Ca 0 Cm 0 n 26 end1 Ca_end 0 Cd_end 0

@@ -1,0 +1,10 @@
+{
+ "base": "sflow_2d_si_breakwater_a221_mpi2",
+ "np": 4,
+ "control_set": {"M 20": "3", "M 30": "2 2 1"},
+ "env": {"REEF3D_WAVEGEN_SPREAD": "1"},
+ "description": "sflow_2d_si_breakwater_a221_mpi2 (A 210 11, B 95) on 4 ranks, 2 x 2 subdomains of equal width: the targets at t^{n+1} from wavegen_2D_stage through the spread, then the main loop's call at the same time on the same bed, which asks for nothing (the early return made collective). ranks: bitwise sflow_2d_si_breakwater_a221_mpi4_local (NHFLOW Wave Generation Spread patch 0007)",
+ "tags": ["2d", "sflow", "waves", "iowave", "wetdry", "nonhydrostatic", "semi_implicit", "mpi"],
+ "covers": ["iowave::wavegen_2D_stage and the collective early return with the spread"],
+ "architect": "Hans Bihs"
+}

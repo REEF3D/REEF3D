@@ -1,0 +1,28 @@
+{
+ "base": "sflow_2d_si_nh_bump_current_dt_mpi2",
+ "np": 1,
+ "control_set": {
+  "M 10": "1"
+ },
+ "ctrl_set": {
+  "M 10": "1",
+  "I 11": null
+ },
+ "ctrl_add": [
+  "F 65 2",
+  "A 246 0"
+ ],
+ "description": "sflow_2d_si_nh_bump_current_dt_mpi2 on one rank (200 x 4 cells, A 210 12, A 220 2, B 60 1 with the outflow level of F 50 2), with the river initialisation F 65 2 in place of the potential flow (I 11 1 needs hypre; without an initialisation the current over the bump runs away on the outflow side), breaking off, 400 steps. The CPU run of the device cases sflow_2d_si_nh_bump_current_dt_a270_*.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "current",
+  "inflow"
+ ],
+ "covers": [
+  "sflow_momentum_SI_nh with in- and outflow (B 60), one rank"
+ ],
+ "architect": "Hans Bihs"
+}

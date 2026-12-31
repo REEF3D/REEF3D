@@ -1,0 +1,26 @@
+{
+ "base": "cfd_3d_net_wall_lagoon",
+ "steps": 11,
+ "ctrl_set": {
+  "P 10": "3"
+ },
+ "tags": [
+  "3d",
+  "net",
+  "mpi",
+  "lagoon",
+  "folders"
+ ],
+ "description": "cfd_3d_net_wall_lagoon with the 3D output as VTR (P 10 3) and P 18 1: the volume goes into the LAGOON store (patch 0034; before: no volume output at all), no REEF3D_CFD_VTR folder, no empty REEF3D_* folder",
+ "covers": [
+  "printer_CFD (lagoon_output for P 10 3)",
+  "lagoon_store::parse_vtu_header (VTR)"
+ ],
+ "folders_absent": [
+  "REEF3D_CFD_VTR"
+ ],
+ "files_present": [
+  "REEF3D_CFD.lagoon/volume/blocks/b0000/velocity/c/*"
+ ],
+ "no_empty_folders": true
+}

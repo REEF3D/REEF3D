@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_si_blockform_tide_points",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "same_as": "nhflow_3d_si_blockform_tide_points",
+ "same_as_rtol": 0.0002,
+ "description": "nhflow_3d_si_blockform_tide_points on the reference device in single precision (A 500 2): the hydrostatic semi-implicit step of the device (nhflow_device_si.cpp, nhflow_device_kernels_si.h; the eta system solved by the host).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "tide",
+  "background",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the semi-implicit step, single precision"
+ ],
+ "architect": "Hans Bihs"
+}

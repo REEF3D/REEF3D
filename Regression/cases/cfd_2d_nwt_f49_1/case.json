@@ -1,0 +1,10 @@
+{
+ "base": "cfd_2d_nwt",
+ "ctrl_add": [
+  "F 49 1"
+ ],
+ "same_as": "cfd_2d_nwt",
+ "description": "cfd_2d_nwt with F 49 1, REEF3D's default (the suite runs the other cases with F 49 0): the reinitialisation goes to the Metal GPU only on an Apple Silicon Mac and only for grids from 100,000 cells, so this grid of 8000 cells stays on the CPU on every machine, without a message, and the run is cfd_2d_nwt bit for bit",
+ "tags": ["quick", "2d", "waves", "levelset", "device"],
+ "covers": ["reini_RK3::device_setup: F 49 1 on a machine without the Metal GPU or on a small grid is the CPU path"]
+}

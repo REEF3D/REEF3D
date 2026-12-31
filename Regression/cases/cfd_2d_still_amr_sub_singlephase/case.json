@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_still_amr_singlephase_g19",
+ "np": 1,
+ "steps": 60,
+ "ctrl_add": [
+  "G 7 1"
+ ],
+ "description": "cfd_2d_still_amr_singlephase_g19 with subcycling (G 7 1): the single phase in the level projections (pr_level: the ghost fluid method at the patch edges, the extension of the level, single_extend_level) and in the synchronisation (pr_sync_project: gs, gf at the patch edges, the extension of all levels). Still water at rest within 2e-5 m/s (validation CFD AMR speed/30).",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "amr",
+  "singlephase",
+  "still",
+  "sub"
+ ],
+ "covers": [
+  "pr_level and pr_sync_project with F 41 1, single_extend_level"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -23,118 +23,116 @@ Author: Hans Bihs
 #ifndef FDM2D_H_
 #define FDM2D_H_
 
-#include"slice1.h"
-#include"slice2.h"
-#include"slice4.h"
-#include"slice5.h"
-#include"sliceint1.h"
-#include"sliceint2.h"
-#include"sliceint4.h"
-#include"sliceint5.h"
-#include"increment.h"
-#include"vec2D.h"
-#include"matrix2D.h"
-#include"looping.h"
-#include<iostream>
+#include "increment.h"
+#include "looping.h"
+#include "matrix2D.h"
+#include "slice1.h"
+#include "slice2.h"
+#include "slice4.h"
+#include "slice5.h"
+#include "sliceint1.h"
+#include "sliceint2.h"
+#include "sliceint4.h"
+#include "sliceint5.h"
+#include "vec2D.h"
+#include <iostream>
 
 class lexer;
 class seastate_sflow;
 class met_forcing;
 class hydro_sflow;
+class slide2D;
 
 using namespace std;
 
 class fdm2D : public increment
 {
 public:
+    fdm2D(lexer *);
 
-    fdm2D(lexer*);
+    double gi, gj, gk;
 
-	double gi,gj,gk;
-    
-    slice4 U,V,W,UH,VH,WH;
-    slice4 UA,VA,MX,MY;
-    
-    slice1 Fx,Fs,Fn,FEx;
-    slice2 Fy,Fe,Fw,FEy;
-    
-    slice1 Ss,Sn,SSx;
-    slice2 Se,Sw,SSy;
-    
-    slice1 Un,Us;
-    slice2 Ue,Uw;
-    
-    slice1 Vn,Vs;
-    slice2 Ve,Vw;
-    
-    slice1 Wn,Ws;
-    slice2 We,Ww;
-    
-    slice1 UHn,UHs;
-    slice2 UHe,UHw;
-    
-    slice1 VHn,VHs;
-    slice2 VHe,VHw;
-    
-    slice1 WHn,WHs;
-    slice2 WHe,WHw;   
-    
+    slice4 U, V, W, UH, VH, WH;
+    slice4 UA, VA, MX, MY;
+
+    slice1 Fx, Fs, Fn, FEx;
+    slice2 Fy, Fe, Fw, FEy;
+
+    slice1 Ss, Sn;
+    slice2 Se, Sw;
+    // face states: Vn..Uw, Wn..Ww, WHn..WHw and QUn..QVw only with the options that read them (sflow_memory.h)
+
+    slice1 Un, Us;
+    slice2 Ue, Uw;
+
+    slice1 Vn, Vs;
+    slice2 Ve, Vw;
+
+    slice1 Wn, Ws;
+    slice2 We, Ww;
+
+    slice1 UHn, UHs;
+    slice2 UHe, UHw;
+
+    slice1 VHn, VHs;
+    slice2 VHe, VHw;
+
+    slice1 WHn, WHs;
+    slice2 WHe, WHw;
+
     // Boussinesq (A 220 4): reconstructed conserved momentum V for the HLL dissipation
-    slice1 QUn,QUs;
-    slice2 QUe,QUw;
-    slice1 QVn,QVs;
-    slice2 QVe,QVw;
-    
+    slice1 QUn, QUs;
+    slice2 QUe, QUw;
+    slice1 QVn, QVs;
+    slice2 QVe, QVw;
 
-    slice1 ETAs,ETAn;
-    slice2 ETAe,ETAw;
-    slice1 Ds,Dn;
-    slice2 De,Dw;
+    slice1 ETAs, ETAn;
+    slice2 ETAe, ETAw;
+    slice1 Ds, Dn;
+    slice2 De, Dw;
     slice1 dfx;
     slice2 dfy;
-    
+
     slice4 WL;
-    
-    
-    
+
     // ---------------------
-    slice4 eta,eta_n;
-    slice1 P,Pn,F;
-    slice2 Q,Qn,G;
-    slice4 H,L;
-    slice4 Fext,Gext,Hext;
+    slice4 eta, eta_n;
+    slice1 P, F;
+    slice2 Q, G;
+    slice4 H, L;
+    slice4 Fext, Gext, Hext;
     slice4 ws;
     slice4 press;
-    slice4 eddyv,kin,eps;
-	slice1 hx;
-	slice2 hy;
-	slice4 hp,dpx,dpy;
+    slice4 eddyv, kin;
+    slice1 hx;
+    slice2 hy;
+    slice4 hp;
     slice4 test;
-    slice4 pbh;     // body pressure head press/(rho g) [m] of the X 10 3 pressure patch (<= 0)
-    slice4 Hs,fs;
+    slice4 pbh;  // body pressure head press/(rho g) [m] of the X 10 3 pressure patch (<= 0)
+    slice4 Hs, fs;
     slice1 fx;
     slice2 fy;
     slice4 fz;
-    
-    slice4 bed,bed0,depth;
-    slice4 solidbed,topobed;
+
+    slice4 bed, bed0, depth;
+    slice4 solidbed, topobed;
     slice5 bednode;
     sliceint5 nodeval;
-    sliceint4 breaking; 
+    sliceint4 breaking;
     slice4 breaking_print;
-    slice4 vb;          // breaking eddy viscosity (A 246 4, sflow_breaking_kb), m2/s
-    
-    sliceint1 wet1,deep1;
-    sliceint2 wet2,deep2;
-    
+    slice4 vb;  // breaking eddy viscosity (A 246 4, sflow_breaking_kb), m2/s
+
+    sliceint1 wet1, deep1;
+    sliceint2 wet2, deep2;
+
     slice4 ks;
-    slice4 spiral;      // S 98: the intensity I of the spiral flow from the sediment (S 95), m/s
-	
-	vec2D xvec,rhsvec;
+    slice4 spiral;  // S 98: the intensity I of the spiral flow from the sediment (S 95), m/s
+
+    vec2D xvec, rhsvec;
 
     // REEF3D::SEASTATE coupling (A 750 1), nullptr otherwise
     seastate_sflow *wave = nullptr;
-    
+
     // depth-averaged suspended load (S 120 > 0, sediment_susp2D): the mass flux of the continuity of the time step,
     // RK-weighted over the stages (sflow_eta::update), and the step it belongs to
     slice1 *FEacc_x = nullptr;
@@ -147,14 +145,16 @@ public:
     // REEF3D::HYDRO (R 10, R 20, R 30, R 40, R 50) of level 0, nullptr otherwise
     hydro_sflow *hydro = nullptr;
 
-	matrix2D M;
+    // two-layer landslide (W 150): the slide layer under the water, nullptr otherwise
+    slide2D *slide = nullptr;
 
-    double maxF,maxG,maxH,maxK,maxE;
-	double inverse,sigT,Ui,Ua,Uo;
-	const double cmu;
-	
-	double t1,t2,t3,t4,t5;
-    
+    matrix2D M;
+
+    double maxF, maxG, maxH, maxK, maxE;
+    double inverse, sigT, Ui, Ua, Uo;
+    const double cmu;
+
+    double t1, t2, t3, t4, t5;
 };
 
 #endif

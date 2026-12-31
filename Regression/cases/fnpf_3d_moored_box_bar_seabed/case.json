@@ -1,0 +1,18 @@
+{
+ "description": "the moored box of Wu et al. (2019) / Soydan et al. (2025) Sec. 3.1 on a coarse grid (0.05 m) in Wave-1 (H 0.12 m, T 1.8 s): four slack bar lines (X 310 2, EA 19 N) that lie on the bed. Where the free bar line would hang below the anchor, the elastic catenary with the bed at the anchor level gives the shape, the tensions and the force on the body (before: the body felt the free line through the bed, only the printed tension was the catenary's); REEF3D_6DOF_mooring_force_<n>.dat with the fairlead (T) and the anchor tension (T_anchor). REEF3D_FNPF_6DOF compared.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 30,
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "mooring"
+ ],
+ "covers": [
+  "mooring_barQuasiStatic::checkBottom: switch to the catenary on the bed (f[0][2] < 0)",
+  "mooring_Catenary::getShape/shapeForces: the force of the line on the bed",
+  "mooring force output with T_anchor"
+ ]
+}

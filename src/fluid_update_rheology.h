@@ -23,31 +23,34 @@ Author: Hans Bihs
 #ifndef FLUID_UPDATE_RHEOLOGY_H_
 #define FLUID_UPDATE_RHEOLOGY_H_
 
-#include"fluid_update.h"
-#include"increment.h"
+#include "fluid_update.h"
+#include "increment.h"
 
 class lexer;
 class fdm;
 class ghostcell;
 class rheology;
+class rheology_cfd_core;
 
 class fluid_update_rheology : public fluid_update, increment
 {
 public:
-    fluid_update_rheology(lexer*);
+    fluid_update_rheology(lexer *);
     virtual ~fluid_update_rheology();
 
-    void start(lexer*, fdm*, ghostcell*, field&, field&, field&);
+    void start(lexer *, fdm *, ghostcell *, field &, field &, field &);
 
 private:
+    void start_3phase(lexer *, fdm *, ghostcell *, field &, field &, field &);
+
     rheology *prheo;
+    rheology_cfd_core *pcore;  // the rheology core (W 130 > 0), else nullptr
     int iter;
-    const double ro1,ro2;
+    const double ro1, ro2;
     const double visc2;
     double visc1;
 
     int iocheck;
-
 };
 
 #endif

@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_nwt",
+ "np": 8,
+ "steps": 100,
+ "description": "cfd_2d_nwt on 8 ranks in a row (400 x 20 cells, 50 columns per rank), N 15 1 by default for CFD: the coarse-grid agglomeration of REEFMG telescoped over two stages (8 -> 2 -> 1 ranks: groups of four gather their coarsest blocks onto a leader, the two leaders coarsen further and gather onto one), the first case with more than one group. Up to 3 x 3 ranks or 7 in a row there is one group, which is bitwise the gather onto every rank of before patch REEFMG/0020.",
+ "tags": [
+  "2d",
+  "waves",
+  "levelset",
+  "mpi",
+  "reefmg"
+ ],
+ "covers": [
+  "reefmg_core::setup_agglomeration with several groups: leaders' Cartesian communicator, stage reefmg on the gathered blocks, recursion",
+  "reefmg_core::gather_coarse_matrix, coarse_solve_agg: group gather and scatter, 2 sweeps on the spread stage"
+ ]
+}

@@ -20,27 +20,29 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"cfd_amr.h"
-#include"reef3d_mpmd.h"
-#include"lexer.h"
-#include"fdm.h"
-#include"ghostcell.h"
-#include"heaviside.h"
-#include"interface_width.h"
-#include"momentum_rk.h"
-#include"turbulence.h"
-#include"6DOF_cfd.h"
-#include"cfd_amr_6dof.h"
-#include"pjm_corr.h"
-#include"reefamr_krylov.h"
-#include"field1.h"
-#include"field2.h"
-#include"field3.h"
-#include"field4.h"
-#include<cmath>
-#include<iostream>
-#include<iomanip>
-#include<algorithm>
+#include "6DOF_cfd.h"
+#include "cfd_amr.h"
+#include "cfd_amr_6dof.h"
+#include "fdm.h"
+#include "field1.h"
+#include "field2.h"
+#include "field3.h"
+#include "field4.h"
+#include "ghostcell.h"
+#include "heaviside.h"
+#include "interface_width.h"
+#include "lexer.h"
+#include "momentum_rk.h"
+#include "pjm_corr.h"
+#include "reef3d_mpmd.h"
+#include "reefamr_krylov.h"
+#include "turbulence.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
 
 //  Subcycling in time (G 7 1) and the composite volume correction of the level set (F 46 2, 3).
 //
@@ -61,25 +63,27 @@ Architect: Hans Bihs
 //  last finest stage).  The one-step scheme (N 40 5) takes the same steps with the order of
 //  momentum_rk::step_ssp (patch_step_onestep).
 
-namespace
-{
+namespace {
 inline void cdecode(const lexer *q, int qq, int &i, int &j, int &k)
 {
-    const int jk = q->jmax*q->kmax;
-    i = qq/jk + q->imin;
-    const int r = qq%jk;
-    j = r/q->kmax + q->jmin;
-    k = r%q->kmax + q->kmin;
+    const int jk = q->jmax * q->kmax;
+    i = qq / jk + q->imin;
+    const int r = qq % jk;
+    j = r / q->kmax + q->jmin;
+    k = r % q->kmax + q->kmin;
 }
-}
+}  // namespace
 
 cfd_amr_tlev::cfd_amr_tlev(lexer *q, const vector<int> &types) : n((int)types.size())
 {
-    auto make = [&](int type) -> field*
+    auto make = [&](int type) -> field *
     {
-        if(type==0) return new field1(q);
-        if(type==1) return new field2(q);
-        if(type==2) return new field3(q);
+        if(type == 0)
+            return new field1(q);
+        if(type == 1)
+            return new field2(q);
+        if(type == 2)
+            return new field3(q);
         return new field4(q);
     };
     for(int type : types)
@@ -91,7 +95,7 @@ cfd_amr_tlev::cfd_amr_tlev(lexer *q, const vector<int> &types) : n((int)types.si
 
 cfd_amr_tlev::~cfd_amr_tlev()
 {
-    for(int m=0; m<n; ++m)
+    for(int m = 0; m < n; ++m)
     {
         delete o[m];
         delete t[m];
@@ -99,35 +103,34 @@ cfd_amr_tlev::~cfd_amr_tlev()
 }
 
 // the field of time level m of grid g (the registry: the fields with AF_TIME in their order)
-field& cfd_amr::stf(int g, int m)
+field &cfd_amr::stf(int g, int m)
 {
     for(const cfd_amr_field &e : reg)
-    if(e.tl==m)
-    return rf(e,g);
-    return rf(reg[0],g);
+        if(e.tl == m)
+            return rf(e, g);
+    return rf(reg[0], g);
 }
 
-namespace
-{
-inline size_t asize(const lexer *q) { return (size_t)q->imax*q->jmax*q->kmax; }
-}
+namespace {
+inline size_t asize(const lexer *q) { return (size_t)q->imax * q->jmax * q->kmax; }
+}  // namespace
 
 // the state of the grids of level l at the start of their step
 void cfd_amr::save_old(int l)
 {
     vector<int> gs;
-    if(l==0)
-    gs.push_back(-1);
+    if(l == 0)
+        gs.push_back(-1);
     else
-    gs = lev[l];
+        gs = lev[l];
 
     for(int g : gs)
     {
-        if(gts(g)==nullptr)
-        continue;
+        if(gts(g) == nullptr)
+            continue;
         const size_t n = asize(glex(g));
-        for(int m=0; m<gts(g)->n; ++m)
-        std::copy(stf(g,m).V,stf(g,m).V+n,gts(g)->o[m]->V);
+        for(int m = 0; m < gts(g)->n; ++m)
+            std::copy(stf(g, m).V, stf(g, m).V + n, gts(g)->o[m]->V);
     }
 }
 
@@ -135,19 +138,19 @@ void cfd_amr::save_old(int l)
 void cfd_amr::interp(int l, double th)
 {
     vector<int> gs;
-    if(l==0)
-    gs.push_back(-1);
+    if(l == 0)
+        gs.push_back(-1);
     else
-    gs = lev[l];
+        gs = lev[l];
 
     for(int g : gs)
     {
-        if(gts(g)==nullptr)
-        continue;
+        if(gts(g) == nullptr)
+            continue;
         const size_t n = asize(glex(g));
-        for(int m=0; m<gts(g)->n; ++m)
+        for(int m = 0; m < gts(g)->n; ++m)
         {
-            const double *o = gts(g)->o[m]->V, *c = stf(g,m).V;
+            const double *o = gts(g)->o[m]->V, *c = stf(g, m).V;
             double *t = gts(g)->t[m]->V;
             // the pressure of a step belongs to its middle: linear between the middles of the
             // steps (the start value at -1/2, the end value at 1/2), beyond the middle extrapolated;
@@ -159,17 +162,17 @@ void cfd_amr::interp(int l, double th)
             // the end value in the interface band and the air (phi < 3 psi; G 28: 3 psi_rho),
             // extrapolated in the water (held everywhere, the waves lost 1-3.5 % of their amplitude
             // along two levels)
-            const double w = (m!=tl_press) ? th : (press_step ? th+0.5 : 1.0);
-            if(m==tl_press && l>=1 && w>1.0)
+            const double w = (m != tl_press) ? th : (press_step ? th + 0.5 : 1.0);
+            if(m == tl_press && l >= 1 && w > 1.0)
             {
-                const double *ph = stf(g,tl_phi).V;
-                const double band = 3.0*interface_band(glex(g));
-                for(size_t q=0; q<n; ++q)
-                t[q] = o[q] + ((ph[q]<band) ? 1.0 : w)*(c[q]-o[q]);
+                const double *ph = stf(g, tl_phi).V;
+                const double band = 3.0 * interface_band(glex(g));
+                for(size_t q = 0; q < n; ++q)
+                    t[q] = o[q] + ((ph[q] < band) ? 1.0 : w) * (c[q] - o[q]);
                 continue;
             }
-            for(size_t q=0; q<n; ++q)
-            t[q] = o[q] + w*(c[q]-o[q]);
+            for(size_t q = 0; q < n; ++q)
+                t[q] = o[q] + w * (c[q] - o[q]);
         }
     }
 }
@@ -177,19 +180,20 @@ void cfd_amr::interp(int l, double th)
 // the cells around the patches of level l at the time th of the step of level l-1
 void cfd_amr::fill_level(int l, double th)
 {
-    interp(l-1,th);
+    interp(l - 1, th);
 
     vector<fspec> fs;
     for(const cfd_amr_field &e : reg)
-    if(e.roles & AF_TIME)
-    {
-        const int m = e.tl;
-        fs.push_back({e.type,e.prolong,[this,m,l](int g) -> field& { return glevel(g)==l ? stf(g,m) : tsf(g,m); }});
-    }
-    fill(l,fs);
+        if(e.roles & AF_TIME)
+        {
+            const int m = e.tl;
+            fs.push_back({e.type, e.prolong, [this, m, l](int g) -> field &
+                          { return glevel(g) == l ? stf(g, m) : tsf(g, m); }});
+        }
+    fill(l, fs);
 
     for(int id : lev[l])
-    margin_rovisc(id);
+        margin_rovisc(id);
 }
 
 // restriction of level l onto the grids of level l-1 at the end of their step: velocities (faces),
@@ -205,37 +209,37 @@ void cfd_amr::fill_level(int l, double th)
 // by 1.3x per level-0 step and stopped at 0.92 s with 6500 m/s (validation 80).  SSP-RK3 damps it.
 void cfd_amr::restrict_sub(int l)
 {
-    vector<std::function<field&(int)>> cells = rcells(AF_RSTEP), faces = rfaces(AF_RSTEP);
+    vector<std::function<field &(int)>> cells = rcells(AF_RSTEP), faces = rfaces(AF_RSTEP);
 
     // heat, concentration: the coarse cells at the patch edges take the fluxes of the patches
     if(scal)
-    sc_reflux(l);
+        sc_reflux(l);
 
-    const bool keep_edges = (mom0->amr_stages()==1);
+    const bool keep_edges = (mom0->amr_stages() == 1);
     vector<double> ek;
     if(keep_edges)
-    for(const cfd_amr_cf &F : cf)
-    if(glevel(F.pid)==l)
-    ek.push_back(gmom(F.gface)->amr_velout(gfd(F.gface),F.d,0)(F.cf[0],F.cf[1],F.cf[2]));
+        for(const cfd_amr_cf &F : cf)
+            if(glevel(F.pid) == l)
+                ek.push_back(gmom(F.gface)->amr_velout(gfd(F.gface), F.d, 0)(F.cf[0], F.cf[1], F.cf[2]));
 
-    restrict_level(l,cells,faces);
+    restrict_level(l, cells, faces);
 
     if(keep_edges)
     {
         size_t m = 0;
         for(const cfd_amr_cf &F : cf)
-        if(glevel(F.pid)==l)
-        gmom(F.gface)->amr_velout(gfd(F.gface),F.d,0)(F.cf[0],F.cf[1],F.cf[2]) = ek[m++];
+            if(glevel(F.pid) == l)
+                gmom(F.gface)->amr_velout(gfd(F.gface), F.d, 0)(F.cf[0], F.cf[1], F.cf[2]) = ek[m++];
     }
 
-    if(l==1)
+    if(l == 1)
     {
-        bc_grid(-1,AF_BCSTEP);
+        bc_grid(-1, AF_BCSTEP);
         if(turb)
-        pturb0->gcupdate(p0,a0,pgc0);
+            pturb0->gcupdate(p0, a0, pgc0);
     }
     else
-    fill_level(l-1,th_end[l-1]);
+        fill_level(l - 1, th_end[l - 1]);
 }
 
 // one step of size dt of the patches of level l, starting at th0 of the step of level l-1
@@ -247,7 +251,7 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
     {
         cfd_amr_patch *c = CP(id);
         lexer *pp = c->pp;
-        pp->dt_old = (c->dt_l>0.0) ? c->dt_l : dt;
+        pp->dt_old = (c->dt_l > 0.0) ? c->dt_l : dt;
         pp->dt = dt;
         c->dt_l = dt;
         pp->simtime = t;
@@ -257,195 +261,203 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
 
     // the turbulence model (the cells around the patches filled at the start of the step)
     if(turb)
-    turb_step(l);
+        turb_step(l);
 
     // heat, concentration (the cells around the patches linear in time on the coarser level)
     if(scal)
-    sc_step_level(l,dt,th0);
+        sc_step_level(l, dt, th0);
 
     for(int id : lev[l])
     {
-        cfd_amr_scope ps(pgc,CP(id)->a,a0);
-        CP(id)->pmom->amr_step_begin(CP(id)->pp,CP(id)->a,pgc);
+        cfd_amr_scope ps(pgc, CP(id)->a, a0);
+        CP(id)->pmom->amr_step_begin(CP(id)->pp, CP(id)->a, pgc);
     }
 
     const int stages = mom0->amr_stages();
 
     // the one-step scheme (N 40 5): floating bodies as in the stages below, a level coarser than the
     // finest with a predicted copy, the finest advances them (one stage)
-    if(stages==1)
+    if(stages == 1)
     {
-        if(bodies && l<maxlev)
-        for(int nb=0; nb<b6->objects(); ++nb)
-        b6->object(nb)->amr_save();
+        if(bodies && l < maxlev)
+            for(int nb = 0; nb < b6->objects(); ++nb)
+                b6->object(nb)->amr_save();
 
-        patch_step_onestep(l,th0,t,dt);
-        vr_record(l,dt);
+        patch_step_onestep(l, th0, t, dt);
+        vr_record(l, dt);
 
-        if(bodies && l==maxlev)
+        if(bodies && l == maxlev)
         {
             const double dts = p0->dt;
             p0->dt = dt;
-            for(int nb=0; nb<b6->objects(); ++nb)
+            for(int nb = 0; nb < b6->objects(); ++nb)
             {
-            b6->object(nb)->saveTimeStep(p0,0);
-            b6->object(nb)->deform_step_end();
+                b6->object(nb)->saveTimeStep(p0, 0);
+                b6->object(nb)->deform_step_end();
             }
             p0->dt = dts;
         }
 
-        if(bodies && l<maxlev)
-        for(int nb=0; nb<b6->objects(); ++nb)
-        b6->object(nb)->amr_restore(p0,pgc0);
+        if(bodies && l < maxlev)
+            for(int nb = 0; nb < b6->objects(); ++nb)
+                b6->object(nb)->amr_restore(p0, pgc0);
 
         if(turb)
-        for(int id : lev[l])
-        {
-            cfd_amr_scope ps(pgc,CP(id)->a,a0);
-            CP(id)->pturb->ktimesave(CP(id)->pp,CP(id)->a,pgc);
-            CP(id)->pturb->etimesave(CP(id)->pp,CP(id)->a,pgc);
-        }
+            for(int id : lev[l])
+            {
+                cfd_amr_scope ps(pgc, CP(id)->a, a0);
+                CP(id)->pturb->ktimesave(CP(id)->pp, CP(id)->a, pgc);
+                CP(id)->pturb->etimesave(CP(id)->pp, CP(id)->a, pgc);
+            }
         return;
     }
 
     // floating bodies: a level coarser than the finest steps with a predicted copy
-    if(bodies && l<maxlev)
-    for(int nb=0; nb<b6->objects(); ++nb)
-    b6->object(nb)->amr_save();
+    if(bodies && l < maxlev)
+        for(int nb = 0; nb < b6->objects(); ++nb)
+            b6->object(nb)->amr_save();
 
-    for(int s=0; s<stages; ++s)
+    for(int s = 0; s < stages; ++s)
     {
-        const double thi = th0 + 0.5*tin[s];
-        const double tho = th0 + 0.5*tout[s];
+        const double thi = th0 + 0.5 * tin[s];
+        const double tho = th0 + 0.5 * tout[s];
 
         // stage input around the patches: the coarser level at the input time of the stage
-        interp(l-1,thi);
+        interp(l - 1, thi);
         {
             vector<fspec> fs;
-            for(int c=0; c<3; ++c)
-            fs.push_back({c,1,[this,s,c,l](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_vel(gfd(g),c,s) : tsf(g,c); }});
+            for(int c = 0; c < 3; ++c)
+                fs.push_back({c, 1, [this, s, c, l](int g) -> field &
+                              { return glevel(g) == l ? gmom(g)->amr_vel(gfd(g), c, s) : tsf(g, c); }});
             for(const cfd_amr_field &e : reg)
-            if(e.roles & AF_STAGEIN)
-            {
-                const cfd_amr_field *pe = &e;
-                fs.push_back({e.type,e.prolong,[this,pe,l](int g) -> field& { return glevel(g)==l ? rf(*pe,g) : tsf(g,pe->tl); }});
-            }
+                if(e.roles & AF_STAGEIN)
+                {
+                    const cfd_amr_field *pe = &e;
+                    fs.push_back({e.type, e.prolong, [this, pe, l](int g) -> field &
+                                  { return glevel(g) == l ? rf(*pe, g) : tsf(g, pe->tl); }});
+                }
             const int tp = tl_phi;
-            if(s==0)
-            fs.push_back({CELL,0,[this,l,tp](int g) -> field& { return glevel(g)==l ? gfd(g)->phi : tsf(g,tp); },
-                                 [this](int g) -> field& { return gmom(g)->amr_phi_in(0); }});
+            if(s == 0)
+                fs.push_back({CELL, 0, [this, l, tp](int g) -> field &
+                              { return glevel(g) == l ? gfd(g)->phi : tsf(g, tp); },
+                              [this](int g) -> field &
+                              { return gmom(g)->amr_phi_in(0); }});
             else
-            fs.push_back({CELL,0,[this,s,l,tp](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_phi_in(s) : tsf(g,tp); }});
-            fill(l,fs);
+                fs.push_back({CELL, 0, [this, s, l, tp](int g) -> field &
+                              { return glevel(g) == l ? gmom(g)->amr_phi_in(s) : tsf(g, tp); }});
+            fill(l, fs);
             for(int id : lev[l])
-            margin_rovisc(id);
+                margin_rovisc(id);
         }
 
         {
-        cfd_amr_wclock wc(wtp);
-        for(int id : lev[l])
-        {
-            cfd_amr_scope ps(pgc,CP(id)->a,a0);
-            CP(id)->pmom->amr_ls_transport(CP(id)->pp,CP(id)->a,pgc,s);
-        }
+            cfd_amr_wclock wc(wtp);
+            for(int id : lev[l])
+            {
+                cfd_amr_scope ps(pgc, CP(id)->a, a0);
+                CP(id)->pmom->amr_ls_transport(CP(id)->pp, CP(id)->a, pgc, s);
+            }
         }
 
         // the coarser level at the output time of the stage
-        interp(l-1,tho);
+        interp(l - 1, tho);
 
         vector<fspec> fo;
         const int tp = tl_phi;
-        fo.push_back({CELL,0,[this,s,l,tp](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_phi_out(s) : tsf(g,tp); }});
-        fill(l,fo);
+        fo.push_back({CELL, 0, [this, s, l, tp](int g) -> field &
+                      { return glevel(g) == l ? gmom(g)->amr_phi_out(s) : tsf(g, tp); }});
+        fill(l, fo);
 
-        const int iters = mom0->amr_reini_iters(p0,s);
-        for(int it=0; it<iters; ++it)
+        const int iters = mom0->amr_reini_iters(p0, s);
+        for(int it = 0; it < iters; ++it)
         {
-            if(it>0)
-            fill(l,fo);
+            if(it > 0)
+                fill(l, fo);
 
             cfd_amr_wclock wc(wtp);
             for(int id : lev[l])
             {
-                cfd_amr_scope ps(pgc,CP(id)->a,a0);
-                if(it==0)
+                cfd_amr_scope ps(pgc, CP(id)->a, a0);
+                if(it == 0)
                 {
-                patch_relax_phi(id,CP(id)->pmom->amr_phi_out(s));
-                CP(id)->pmom->amr_ls_finish(CP(id)->pp,CP(id)->a,pgc,s,false,1);
+                    patch_relax_phi(id, CP(id)->pmom->amr_phi_out(s));
+                    CP(id)->pmom->amr_ls_finish(CP(id)->pp, CP(id)->a, pgc, s, false, 1);
                 }
                 else
-                CP(id)->pmom->amr_ls_reini(CP(id)->pp,CP(id)->a,pgc,s,1);
+                    CP(id)->pmom->amr_ls_reini(CP(id)->pp, CP(id)->a, pgc, s, 1);
             }
         }
 
         // momentum: the Dirichlet values of the implicit diffusion around the patch
         {
             vector<fspec> fs;
-            for(int c=0; c<3; ++c)
-            fs.push_back({c,1,[this,s,c,l](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_vel(gfd(g),c,s) : tsf(g,c); },
-                              [this,s,c](int g) -> field& { return gmom(g)->amr_velout(gfd(g),c,s); }});
-            fill(l,fs);
+            for(int c = 0; c < 3; ++c)
+                fs.push_back({c, 1, [this, s, c, l](int g) -> field &
+                              { return glevel(g) == l ? gmom(g)->amr_vel(gfd(g), c, s) : tsf(g, c); },
+                              [this, s, c](int g) -> field &
+                              { return gmom(g)->amr_velout(gfd(g), c, s); }});
+            fill(l, fs);
         }
-        edge_faces(l,s);
+        edge_faces(l, s);
 
         // X 198 (fluid-momentum coupling) on the finest level: the patches predict, the bodies are
         // fitted to the predicted velocity of all of them and advanced, then the patches are forced
-        const bool fit = bodies && l==maxlev && p0->X198>0;
-        
+        const bool fit = bodies && l == maxlev && p0->X198 > 0;
+
         // the bodies at the output time of the stage
         if(bodies && !fit)
-        body_stage(l,s,t,dt);
+            body_stage(l, s, t, dt);
 
         {
-        cfd_amr_wclock wc(wtp);
-        for(int id : lev[l])
-        {
-            cfd_amr_scope ps(pgc,CP(id)->a,a0);
-            CP(id)->pmom->amr_momentum(CP(id)->pp,CP(id)->a,pgc,CP(id)->pvrans,(sixdof*)CP(id)->p6dof,s,fit ? 3 : patch_forcing());
-        }
-        }
-        
-        if(fit)
-        {
-            body_fit(l,s,t);
-            body_stage(l,s,t,dt);
-            
             cfd_amr_wclock wc(wtp);
             for(int id : lev[l])
             {
-                cfd_amr_scope ps(pgc,CP(id)->a,a0);
-                CP(id)->pmom->amr_forcing(CP(id)->pp,CP(id)->a,pgc,(sixdof*)CP(id)->p6dof,s);
+                cfd_amr_scope ps(pgc, CP(id)->a, a0);
+                CP(id)->pmom->amr_momentum(CP(id)->pp, CP(id)->a, pgc, CP(id)->pvrans, (sixdof *)CP(id)->p6dof, s, fit ? 3 : patch_forcing());
+            }
+        }
+
+        if(fit)
+        {
+            body_fit(l, s, t);
+            body_stage(l, s, t, dt);
+
+            cfd_amr_wclock wc(wtp);
+            for(int id : lev[l])
+            {
+                cfd_amr_scope ps(pgc, CP(id)->a, a0);
+                CP(id)->pmom->amr_forcing(CP(id)->pp, CP(id)->a, pgc, (sixdof *)CP(id)->p6dof, s);
             }
         }
 
         // the projection of the level with the coarse flux at the patch edges
-        pr_level(p0,pgc,l,s);
-        
+        pr_level(p0, pgc, l, s);
+
         // X 198 2: the bodies refitted to the projected velocity of the patches, the patches forced
         // again, a second projection of the level
-        if(fit && p0->X198==2)
+        if(fit && p0->X198 == 2)
         {
-            body_refit(l,s);
-            
+            body_refit(l, s);
+
             {
-            cfd_amr_wclock wc(wtp);
-            for(int id : lev[l])
-            {
-                cfd_amr_scope ps(pgc,CP(id)->a,a0);
-                CP(id)->pmom->amr_forcing(CP(id)->pp,CP(id)->a,pgc,(sixdof*)CP(id)->p6dof,s);
+                cfd_amr_wclock wc(wtp);
+                for(int id : lev[l])
+                {
+                    cfd_amr_scope ps(pgc, CP(id)->a, a0);
+                    CP(id)->pmom->amr_forcing(CP(id)->pp, CP(id)->a, pgc, (sixdof *)CP(id)->p6dof, s);
+                }
             }
-            }
-            
-            pr_level(p0,pgc,l,s);
+
+            pr_level(p0, pgc, l, s);
         }
 
         {
-        cfd_amr_wclock wc(wtp);
-        for(int id : lev[l])
-        {
-            cfd_amr_scope ps(pgc,CP(id)->a,a0);
-            CP(id)->pmom->amr_stage_end(CP(id)->pp,CP(id)->a,pgc,s);
-        }
+            cfd_amr_wclock wc(wtp);
+            for(int id : lev[l])
+            {
+                cfd_amr_scope ps(pgc, CP(id)->a, a0);
+                CP(id)->pmom->amr_stage_end(CP(id)->pp, CP(id)->a, pgc, s);
+            }
         }
 
         // the finest level: the loads after its stage, on the finest grid at every hull triangle;
@@ -455,36 +467,36 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
         // answers in the next stage: a towed box, the vertical force of the first finest step
         // 0.2-0.3 N below that of the second); once per level-0 step the file had the second only,
         // 8-11 % off the uniform grid instead of 3-4 % (validation 53)
-        if(bodies && l==maxlev)
-        body_loads(s,t,s==stages-1);
+        if(bodies && l == maxlev)
+            body_loads(s, t, s == stages - 1);
     }
 
     // W 32: the faces at the patch edges at the end of the step (the volume registers)
-    vr_record(l,dt);
+    vr_record(l, dt);
 
-    if(bodies && l==maxlev)
+    if(bodies && l == maxlev)
     {
         const double dts = p0->dt;
         p0->dt = dt;
-        for(int nb=0; nb<b6->objects(); ++nb)
+        for(int nb = 0; nb < b6->objects(); ++nb)
         {
-        b6->object(nb)->saveTimeStep(p0,stages-1);
-        b6->object(nb)->deform_step_end();
+            b6->object(nb)->saveTimeStep(p0, stages - 1);
+            b6->object(nb)->deform_step_end();
         }
         p0->dt = dts;
     }
 
-    if(bodies && l<maxlev)
-    for(int nb=0; nb<b6->objects(); ++nb)
-    b6->object(nb)->amr_restore(p0,pgc0);
+    if(bodies && l < maxlev)
+        for(int nb = 0; nb < b6->objects(); ++nb)
+            b6->object(nb)->amr_restore(p0, pgc0);
 
     if(turb)
-    for(int id : lev[l])
-    {
-        cfd_amr_scope ps(pgc,CP(id)->a,a0);
-        CP(id)->pturb->ktimesave(CP(id)->pp,CP(id)->a,pgc);
-        CP(id)->pturb->etimesave(CP(id)->pp,CP(id)->a,pgc);
-    }
+        for(int id : lev[l])
+        {
+            cfd_amr_scope ps(pgc, CP(id)->a, a0);
+            CP(id)->pturb->ktimesave(CP(id)->pp, CP(id)->a, pgc);
+            CP(id)->pturb->etimesave(CP(id)->pp, CP(id)->a, pgc);
+        }
 }
 
 // the step of the patches of level l with the one-step scheme (N 40 5), as momentum_rk::step_ssp:
@@ -505,161 +517,169 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
 
     // the input of the step around the patches: velocities, the fields of the stage input, the
     // level set into the input of its transport
-    interp(l-1,thi);
+    interp(l - 1, thi);
     {
         vector<fspec> fs;
-        for(int c=0; c<3; ++c)
-        fs.push_back({c,1,[this,c,l](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_vel(gfd(g),c,0) : tsf(g,c); }});
+        for(int c = 0; c < 3; ++c)
+            fs.push_back({c, 1, [this, c, l](int g) -> field &
+                          { return glevel(g) == l ? gmom(g)->amr_vel(gfd(g), c, 0) : tsf(g, c); }});
         for(const cfd_amr_field &e : reg)
-        if(e.roles & AF_STAGEIN)
-        {
-            const cfd_amr_field *pe = &e;
-            fs.push_back({e.type,e.prolong,[this,pe,l](int g) -> field& { return glevel(g)==l ? rf(*pe,g) : tsf(g,pe->tl); }});
-        }
-        fs.push_back({CELL,0,[this,l,tp](int g) -> field& { return glevel(g)==l ? gfd(g)->phi : tsf(g,tp); },
-                             [this](int g) -> field& { return gmom(g)->amr_phi_in(0); }});
-        fill(l,fs);
+            if(e.roles & AF_STAGEIN)
+            {
+                const cfd_amr_field *pe = &e;
+                fs.push_back({e.type, e.prolong, [this, pe, l](int g) -> field &
+                              { return glevel(g) == l ? rf(*pe, g) : tsf(g, pe->tl); }});
+            }
+        fs.push_back({CELL, 0, [this, l, tp](int g) -> field &
+                      { return glevel(g) == l ? gfd(g)->phi : tsf(g, tp); },
+                      [this](int g) -> field &
+                      { return gmom(g)->amr_phi_in(0); }});
+        fill(l, fs);
         for(int id : lev[l])
-        margin_rovisc(id);
+            margin_rovisc(id);
     }
 
     // the coarser level at the end of the step: the Dirichlet values of the implicit diffusion
-    interp(l-1,tho);
+    interp(l - 1, tho);
     {
         vector<fspec> fs;
-        for(int c=0; c<3; ++c)
-        fs.push_back({c,1,[this,c,l](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_vel(gfd(g),c,0) : tsf(g,c); },
-                          [this,c](int g) -> field& { return gmom(g)->amr_velout(gfd(g),c,0); }});
-        fill(l,fs);
+        for(int c = 0; c < 3; ++c)
+            fs.push_back({c, 1, [this, c, l](int g) -> field &
+                          { return glevel(g) == l ? gmom(g)->amr_vel(gfd(g), c, 0) : tsf(g, c); },
+                          [this, c](int g) -> field &
+                          { return gmom(g)->amr_velout(gfd(g), c, 0); }});
+        fill(l, fs);
     }
-    edge_faces(l,s);
+    edge_faces(l, s);
 
     // the bodies at the end of the step (the loads of the last step of the finest level)
     if(bodies)
-    body_stage(l,s,t,dt);
+        body_stage(l, s, t, dt);
 
     {
-    cfd_amr_wclock wc(wtp);
-    for(int id : lev[l])
-    {
-        cfd_amr_scope ps(pgc,CP(id)->a,a0);
-        CP(id)->pmom->amr_momentum(CP(id)->pp,CP(id)->a,pgc,CP(id)->pvrans,(sixdof*)CP(id)->p6dof,s,patch_forcing());
-    }
+        cfd_amr_wclock wc(wtp);
+        for(int id : lev[l])
+        {
+            cfd_amr_scope ps(pgc, CP(id)->a, a0);
+            CP(id)->pmom->amr_momentum(CP(id)->pp, CP(id)->a, pgc, CP(id)->pvrans, (sixdof *)CP(id)->p6dof, s, patch_forcing());
+        }
     }
 
     // the projection of the level with the coarse flux at the patch edges (at the end of the step);
     // it leaves the coarse u(n+1) in the cells around the patches
-    pr_level(p0,pgc,l,s);
+    pr_level(p0, pgc, l, s);
 
     // the level set with the projected u(n+1); N 63 2, 3: its SSP-RK stages, the cells around the
     // patches of every stage from the coarser level at the time of the stage (SSP-RK2: 0, 1, SSP-RK3:
     // 0, 1, 1/2 of the step)
-    if(mom0->ls_rk_n()>1)
+    if(mom0->ls_rk_n() > 1)
     {
-        static const double tin2[2] = {0.0,1.0}, tin3[3] = {0.0,1.0,0.5};
+        static const double tin2[2] = {0.0, 1.0}, tin3[3] = {0.0, 1.0, 0.5};
         const int nk = mom0->ls_rk_n();
 
         for(int id : lev[l])
         {
-            cfd_amr_scope ps(pgc,CP(id)->a,a0);
-            CP(id)->pmom->ls_rk_begin(CP(id)->pp,CP(id)->a);
+            cfd_amr_scope ps(pgc, CP(id)->a, a0);
+            CP(id)->pmom->ls_rk_begin(CP(id)->pp, CP(id)->a);
         }
 
-        for(int k=0; k<nk; ++k)
+        for(int k = 0; k < nk; ++k)
         {
-            if(k>0)
+            if(k > 0)
             {
                 for(int id : lev[l])
                 {
-                    cfd_amr_scope ps(pgc,CP(id)->a,a0);
-                    CP(id)->pmom->ls_rk_ghost(CP(id)->pp,pgc);
+                    cfd_amr_scope ps(pgc, CP(id)->a, a0);
+                    CP(id)->pmom->ls_rk_ghost(CP(id)->pp, pgc);
                 }
-                interp(l-1,th0 + 0.5*((nk==3) ? tin3[k] : tin2[k]));
+                interp(l - 1, th0 + 0.5 * ((nk == 3) ? tin3[k] : tin2[k]));
                 vector<fspec> fk;
-                fk.push_back({CELL,0,[this,l,tp](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_phi_in(0) : tsf(g,tp); }});
-                fill(l,fk);
+                fk.push_back({CELL, 0, [this, l, tp](int g) -> field &
+                              { return glevel(g) == l ? gmom(g)->amr_phi_in(0) : tsf(g, tp); }});
+                fill(l, fk);
             }
 
             cfd_amr_wclock wc(wtp);
             for(int id : lev[l])
             {
-                cfd_amr_scope ps(pgc,CP(id)->a,a0);
+                cfd_amr_scope ps(pgc, CP(id)->a, a0);
                 fdm *fa = CP(id)->a;
                 momentum_rk *m = CP(id)->pmom;
-                m->ls_rk_stage(CP(id)->pp,fa,k,m->ls_vel(fa,0),m->ls_vel(fa,1),m->ls_vel(fa,2));
+                m->ls_rk_stage(CP(id)->pp, fa, k, m->ls_vel(fa, 0), m->ls_vel(fa, 1), m->ls_vel(fa, 2));
             }
         }
 
         // the coarser level at the end of the step again (the level set of the output)
-        interp(l-1,tho);
+        interp(l - 1, tho);
     }
     else
     {
-    cfd_amr_wclock wc(wtp);
-    for(int id : lev[l])
-    {
-        cfd_amr_scope ps(pgc,CP(id)->a,a0);
-        CP(id)->pmom->amr_ls_transport(CP(id)->pp,CP(id)->a,pgc,s);
-    }
+        cfd_amr_wclock wc(wtp);
+        for(int id : lev[l])
+        {
+            cfd_amr_scope ps(pgc, CP(id)->a, a0);
+            CP(id)->pmom->amr_ls_transport(CP(id)->pp, CP(id)->a, pgc, s);
+        }
     }
 
     vector<fspec> fo;
-    fo.push_back({CELL,0,[this,l,tp](int g) -> field& { return glevel(g)==l ? gmom(g)->amr_phi_out(0) : tsf(g,tp); }});
-    fill(l,fo);
+    fo.push_back({CELL, 0, [this, l, tp](int g) -> field &
+                  { return glevel(g) == l ? gmom(g)->amr_phi_out(0) : tsf(g, tp); }});
+    fill(l, fo);
 
-    const int iters = mom0->amr_reini_iters(p0,s);
-    for(int it=0; it<iters; ++it)
+    const int iters = mom0->amr_reini_iters(p0, s);
+    for(int it = 0; it < iters; ++it)
     {
-        if(it>0)
-        fill(l,fo);
+        if(it > 0)
+            fill(l, fo);
 
         cfd_amr_wclock wc(wtp);
         for(int id : lev[l])
         {
-            cfd_amr_scope ps(pgc,CP(id)->a,a0);
-            if(it==0)
+            cfd_amr_scope ps(pgc, CP(id)->a, a0);
+            if(it == 0)
             {
-            patch_relax_phi(id,CP(id)->pmom->amr_phi_out(s));
-            CP(id)->pmom->amr_ls_finish(CP(id)->pp,CP(id)->a,pgc,s,false,1);
+                patch_relax_phi(id, CP(id)->pmom->amr_phi_out(s));
+                CP(id)->pmom->amr_ls_finish(CP(id)->pp, CP(id)->a, pgc, s, false, 1);
             }
             else
-            CP(id)->pmom->amr_ls_reini(CP(id)->pp,CP(id)->a,pgc,s,1);
+                CP(id)->pmom->amr_ls_reini(CP(id)->pp, CP(id)->a, pgc, s, 1);
         }
     }
 
     {
-    cfd_amr_wclock wc(wtp);
-    for(int id : lev[l])
-    {
-        cfd_amr_scope ps(pgc,CP(id)->a,a0);
-        CP(id)->pmom->amr_stage_end(CP(id)->pp,CP(id)->a,pgc,s);
-    }
+        cfd_amr_wclock wc(wtp);
+        for(int id : lev[l])
+        {
+            cfd_amr_scope ps(pgc, CP(id)->a, a0);
+            CP(id)->pmom->amr_stage_end(CP(id)->pp, CP(id)->a, pgc, s);
+        }
     }
 
     // the finest level: the loads after its step, on the finest grid at every hull triangle
-    if(bodies && l==maxlev)
-    body_loads(s,t,true);
+    if(bodies && l == maxlev)
+        body_loads(s, t, true);
 }
 
 // two steps of level l per step (of size dtc, from the time tc) of level l-1, each followed by the
 // steps of the finer levels; then level l restricted onto level l-1
 void cfd_amr::advance(int l, double dtc, double tc)
 {
-    for(int m=0; m<2; ++m)
+    for(int m = 0; m < 2; ++m)
     {
-        const double th0 = 0.5*m;
+        const double th0 = 0.5 * m;
 
-        fill_level(l,th0);
-        if(l<maxlev)
-        save_old(l);
+        fill_level(l, th0);
+        if(l < maxlev)
+            save_old(l);
 
-        patch_step(l,0.5*dtc,th0,tc+th0*dtc);
+        patch_step(l, 0.5 * dtc, th0, tc + th0 * dtc);
 
-        th_end[l] = th0+0.5;
-        fill_level(l,th_end[l]);
+        th_end[l] = th0 + 0.5;
+        fill_level(l, th_end[l]);
 
-        if(l<maxlev)
-        advance(l+1,0.5*dtc,tc+th0*dtc);
+        if(l < maxlev)
+            advance(l + 1, 0.5 * dtc, tc + th0 * dtc);
     }
 
     restrict_sub(l);
@@ -671,12 +691,12 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
     const double t0 = MPI_Wtime();
 
     for(auto q : P)
-    q->pp->count = p->count;
+        q->pp->count = p->count;
 
-    if(p->F46==2 || p->F46==3)
+    if(p->F46 == 2 || p->F46 == 3)
     {
         double V, dV;
-        volume(V,dV);
+        volume(V, dV);
         vol_step = V;
         if(!vol_ini)
         {
@@ -693,7 +713,7 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
 
     // heat, concentration on level 0 (the flux registers of the level-1 edges start with its fluxes)
     if(scal)
-    sc_step_level(0,p->dt,0.0);
+        sc_step_level(0, p->dt, 0.0);
 
     // the bodies: level 0 steps with a predicted copy (the finest level advances them).  The
     // copy does not force the body in the level-0 cells under the patches: the hull on the coarse
@@ -704,76 +724,77 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
     // at the end of their steps and taken by the synchronisation
     if(bodies)
     {
-        for(int nb=0; nb<b6->objects(); ++nb)
-        b6->object(nb)->amr_save();
+        for(int nb = 0; nb < b6->objects(); ++nb)
+            b6->object(nb)->amr_save();
         b6->amr_predict = true;
 
-        cover0.assign((size_t)p->imax*p->jmax*p->kmax,0);
-        for(int i=0; i<p->knox; ++i)
-        for(int j=0; j<p->knoy; ++j)
-        for(int k=0; k<p->knoz; ++k)
-        {
-            const int I[3] = {i+org[0],j+org[1],k+org[2]};
-            if(covered(0,I))
-            cover0[(size_t)(i-p->imin)*p->jmax*p->kmax + (size_t)(j-p->jmin)*p->kmax + (k-p->kmin)] = 1;
-        }
-        for(int nb=0; nb<b6->objects(); ++nb)
-        b6->object(nb)->amr_cover = cover0.data();
+        cover0.assign((size_t)p->imax * p->jmax * p->kmax, 0);
+        for(int i = 0; i < p->knox; ++i)
+            for(int j = 0; j < p->knoy; ++j)
+                for(int k = 0; k < p->knoz; ++k)
+                {
+                    const int I[3] = {i + org[0], j + org[1], k + org[2]};
+                    if(covered(0, I))
+                        cover0[(size_t)(i - p->imin) * p->jmax * p->kmax + (size_t)(j - p->jmin) * p->kmax + (k - p->kmin)] = 1;
+                }
+        for(int nb = 0; nb < b6->objects(); ++nb)
+            b6->object(nb)->amr_cover = cover0.data();
     }
 
-    mom0->amr_step_begin(p,a,pgc);
+    mom0->amr_step_begin(p, a, pgc);
     // the one-step scheme (N 40 5): the momentum and the projection first, then the level set with
     // the projected u(n+1) (momentum_rk::step_ssp)
-    if(mom0->amr_stages()==1)
+    if(mom0->amr_stages() == 1)
     {
-        mom0->amr_momentum(p,a,pgc,pvrans,p6dof,0,1);
-        mom0->amr_projection(p,a,pgc,0);
-        mom0->amr_ls_transport(p,a,pgc,0);
-        mom0->amr_ls_finish(p,a,pgc,0,false,-1);
-        mom0->amr_stage_end(p,a,pgc,0);
+        mom0->amr_momentum(p, a, pgc, pvrans, p6dof, 0, 1);
+        mom0->amr_projection(p, a, pgc, 0);
+        mom0->amr_ls_transport(p, a, pgc, 0);
+        mom0->amr_ls_finish(p, a, pgc, 0, false, -1);
+        mom0->amr_stage_end(p, a, pgc, 0);
     }
     else
-    for(int s=0; s<mom0->amr_stages(); ++s)
-    {
-        mom0->amr_ls_transport(p,a,pgc,s);
-        mom0->amr_ls_finish(p,a,pgc,s,false,-1);
-        mom0->amr_momentum(p,a,pgc,pvrans,p6dof,s,1);
-        mom0->amr_projection(p,a,pgc,s);
-        mom0->amr_stage_end(p,a,pgc,s);
-    }
+        for(int s = 0; s < mom0->amr_stages(); ++s)
+        {
+            mom0->amr_ls_transport(p, a, pgc, s);
+            mom0->amr_ls_finish(p, a, pgc, s, false, -1);
+            mom0->amr_momentum(p, a, pgc, pvrans, p6dof, s, 1);
+            mom0->amr_projection(p, a, pgc, s);
+            mom0->amr_stage_end(p, a, pgc, s);
+        }
 
-    vr_record(0,p->dt);
+    vr_record(0, p->dt);
 
     const double t1 = MPI_Wtime();
-    tm[4] += t1-t0;
+    tm[4] += t1 - t0;
 
     if(bodies)
     {
         b6->amr_predict = false;
-        for(int nb=0; nb<b6->objects(); ++nb)
+        for(int nb = 0; nb < b6->objects(); ++nb)
         {
             b6->object(nb)->amr_cover = nullptr;
-            b6->object(nb)->amr_restore(p0,pgc0);
+            b6->object(nb)->amr_restore(p0, pgc0);
         }
     }
 
-    advance(1,p->dt,p->simtime);
+    advance(1, p->dt, p->simtime);
 
     // the coarser levels take the fluxes of the patches at their edges: one composite projection
-    pr_sync_project(p,pgc);
+    pr_sync_project(p, pgc);
 
     press_step = true;
 
     if(bodies)
-    body_end();
+        body_end();
 
-    volume_correct(p,pgc);
+    volume_edge(p);
+    volume_correct(p, pgc);
 
-    if(adapt && p->G2>0 && p->count%p->G2==0)
-    regrid(p,pgc);
-    replace_static(p,pgc);
+    if(adapt && p->G2 > 0 && p->count % p->G2 == 0)
+        regrid(p, pgc);
+    replace_static(p, pgc);
 
-    tm[7] += MPI_Wtime()-t0;
+    tm[7] += MPI_Wtime() - t0;
 }
 
 // --------------------------------------------------------------------- floating bodies (G 7 1)
@@ -784,8 +805,8 @@ void cfd_amr::body_stage(int l, int s, double t, double dt)
     const double dts = p0->dt, ts = p0->simtime;
     p0->dt = dt;
     p0->simtime = t;
-    for(int nb=0; nb<b6->objects(); ++nb)
-    b6->object(nb)->amr_stage_cfd(p0,a0,pgc0,s);
+    for(int nb = 0; nb < b6->objects(); ++nb)
+        b6->object(nb)->amr_stage_cfd(p0, a0, pgc0, s);
     p0->dt = dts;
     p0->simtime = ts;
 }
@@ -797,56 +818,56 @@ void cfd_amr::body_fit(int l, int s, double t)
 {
     const double ts = p0->simtime;
     p0->simtime = t;
-    
-    for(int nb=0; nb<b6->objects(); ++nb)
+
+    for(int nb = 0; nb < b6->objects(); ++nb)
     {
         sixdof_obj_cfd *o = b6->object(nb);
-        
+
         // the patches: no level-0 cover
         const char *cover = o->amr_cover;
         o->amr_cover = nullptr;
-        
+
         o->momentum_deform_begin();
         for(int id : lev[l])
         {
-            cfd_amr_scope ps(pgc0,CP(id)->a,a0);
-            o->momentum_deform_add(CP(id)->pp,CP(id)->a);
+            cfd_amr_scope ps(pgc0, CP(id)->a, a0);
+            o->momentum_deform_add(CP(id)->pp, CP(id)->a);
         }
-        o->momentum_deform_end(p0,pgc0);
-        
-        o->momentum_fit_begin(p0,s);
+        o->momentum_deform_end(p0, pgc0);
+
+        o->momentum_fit_begin(p0, s);
         for(int id : lev[l])
         {
-            cfd_amr_scope ps(pgc0,CP(id)->a,a0);
-            o->momentum_fit_add(CP(id)->pp,CP(id)->a,gmom(id)->amr_velout(CP(id)->a,0,s),gmom(id)->amr_velout(CP(id)->a,1,s),gmom(id)->amr_velout(CP(id)->a,2,s));
+            cfd_amr_scope ps(pgc0, CP(id)->a, a0);
+            o->momentum_fit_add(CP(id)->pp, CP(id)->a, gmom(id)->amr_velout(CP(id)->a, 0, s), gmom(id)->amr_velout(CP(id)->a, 1, s), gmom(id)->amr_velout(CP(id)->a, 2, s));
         }
-        o->momentum_fit_end(p0,pgc0);
-        
+        o->momentum_fit_end(p0, pgc0);
+
         o->amr_cover = cover;
     }
-    
+
     p0->simtime = ts;
 }
 
 // X 198 2: the bodies at the rigid-body motion of the projected velocity of stage s on the patches of level l
 void cfd_amr::body_refit(int l, int s)
 {
-    for(int nb=0; nb<b6->objects(); ++nb)
+    for(int nb = 0; nb < b6->objects(); ++nb)
     {
         sixdof_obj_cfd *o = b6->object(nb);
-        
+
         const char *cover = o->amr_cover;
         o->amr_cover = nullptr;
-        
-        o->momentum_fit_begin(p0,-1);
+
+        o->momentum_fit_begin(p0, -1);
         for(int id : lev[l])
         {
-            cfd_amr_scope ps(pgc0,CP(id)->a,a0);
-            o->momentum_fit_add(CP(id)->pp,CP(id)->a,gmom(id)->amr_velout(CP(id)->a,0,s),gmom(id)->amr_velout(CP(id)->a,1,s),gmom(id)->amr_velout(CP(id)->a,2,s));
+            cfd_amr_scope ps(pgc0, CP(id)->a, a0);
+            o->momentum_fit_add(CP(id)->pp, CP(id)->a, gmom(id)->amr_velout(CP(id)->a, 0, s), gmom(id)->amr_velout(CP(id)->a, 1, s), gmom(id)->amr_velout(CP(id)->a, 2, s));
         }
-        o->momentum_fit_end(p0,pgc0);
-        o->momentum_refit_set(p0,pgc0);
-        
+        o->momentum_fit_end(p0, pgc0);
+        o->momentum_refit_set(p0, pgc0);
+
         o->amr_cover = cover;
     }
 }
@@ -857,19 +878,21 @@ void cfd_amr::body_loads(int s, double t, bool fin)
 {
     // the cells around the patches that copy a patch of the same level: up to date (the loads
     // take the patch values there, finest_grid)
-    for(int l=1; l<=maxlev; ++l)
+    for(int l = 1; l <= maxlev; ++l)
     {
         vector<fspec> fs;
-        for(int c=0; c<3; ++c)
-        fs.push_back({c,1,[this,c](int g) -> field& { if(c==0) return gfd(g)->u; if(c==1) return gfd(g)->v; return gfd(g)->w; }});
-        fs.push_back({CELL,0,[this](int g) -> field& { return gfd(g)->press; }});
-        fill(l,fs,true);
+        for(int c = 0; c < 3; ++c)
+            fs.push_back({c, 1, [this, c](int g) -> field &
+                          { if(c==0) return gfd(g)->u; if(c==1) return gfd(g)->v; return gfd(g)->w; }});
+        fs.push_back({CELL, 0, [this](int g) -> field &
+                      { return gfd(g)->press; }});
+        fill(l, fs, true);
     }
 
     const double ts = p0->simtime;
     p0->simtime = t;
-    for(int nb=0; nb<b6->objects(); ++nb)
-    b6->object(nb)->hydrodynamic_forces_cfd(p0,a0,pgc0,a0->u,a0->v,a0->w,s,fin);
+    for(int nb = 0; nb < b6->objects(); ++nb)
+        b6->object(nb)->hydrodynamic_forces_cfd(p0, a0, pgc0, a0->u, a0->v, a0->w, s, fin);
     p0->simtime = ts;
 }
 
@@ -877,23 +900,23 @@ void cfd_amr::body_loads(int s, double t, bool fin)
 // level-0 step
 void cfd_amr::body_end()
 {
-    for(int nb=0; nb<b6->objects(); ++nb)
+    for(int nb = 0; nb < b6->objects(); ++nb)
     {
         sixdof_obj_cfd *o = b6->object(nb);
-        o->update_position_3D(p0,a0,pgc0,true);
+        o->update_position_3D(p0, a0, pgc0, true);
 
-        if(p0->X50==1)
-        o->print_vtp(p0,pgc0);
+        if(p0->X50 == 1)
+            o->print_vtp(p0, pgc0);
 
-        if(p0->X50==2)
-        o->print_stl(p0,pgc0);
+        if(p0->X50 == 2)
+            o->print_stl(p0, pgc0);
 
-        o->print_parameter(p0,pgc0);
-        
+        o->print_parameter(p0, pgc0);
+
         // lateral line (X 194) on level 0
-        o->lateral_line(p0,a0,pgc0);
+        o->lateral_line(p0, a0, pgc0);
     }
-    pgc0->gcdf_update(p0,a0);
+    pgc0->gcdf_update(p0, a0);
 }
 
 // --------------------------------------------------------------------- composite volume (F 46)
@@ -902,22 +925,22 @@ void cfd_amr::body_end()
 void cfd_amr::volume(double &V, double &dV)
 {
     V = dV = 0.0;
-    for(int g=-1; g<(int)P.size(); ++g)
+    for(int g = -1; g < (int)P.size(); ++g)
     {
         lexer *q = glex(g);
         field &f = gfd(g)->phi;
-        for(int qq : lq[g+1])
+        for(int qq : lq[g + 1])
         {
             int i, j, k;
-            cdecode(q,qq,i,j,k);
-            const double dv = q->DXN[i+marge]*q->DYN[j+marge]*q->DZN[k+marge];
-            const double e = interface_width(q,f,i,j,k);
-            V += dv*heaviside(f.V[qq],e);
-            dV += dv*heaviside_delta(f.V[qq],e);
+            cdecode(q, qq, i, j, k);
+            const double dv = q->DXN[i + marge] * q->DYN[j + marge] * q->DZN[k + marge];
+            const double e = interface_width(q, f, i, j, k);
+            V += dv * heaviside(f.V[qq], e);
+            dV += dv * heaviside_delta(f.V[qq], e);
         }
     }
-    double s[2] = {V,dV};
-    MPI_Allreduce(MPI_IN_PLACE,s,2,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+    double s[2] = {V, dV};
+    MPI_Allreduce(MPI_IN_PLACE, s, 2, MPI_DOUBLE, MPI_SUM, reef3d_comm());
     V = s[0];
     dV = s[1];
 }
@@ -927,58 +950,141 @@ void cfd_amr::volume(double &V, double &dV)
 // iterations; then density and viscosity of all grids
 void cfd_amr::volume_correct(lexer *p, ghostcell *pgc)
 {
-    if(p->F46!=2 && p->F46!=3)
-    return;
+    if(p->F46 != 2 && p->F46 != 3)
+        return;
 
     double target = vol_step;
-    if(p->F46==3)
+    if(p->F46 == 3)
     {
-        vol_net += p->Qi*p->dt - p->Qo*p->dt;
+        vol_net += p->Qi * p->dt - p->Qo * p->dt;
         target = vol_net;
     }
 
-    for(int n=0; n<p->F47; ++n)
+    for(int n = 0; n < p->F47; ++n)
     {
         double V, dV;
-        volume(V,dV);
-        if(dV<=1.0e-20)
-        break;
-        const double w = (target-V)/dV;
-        for(int g=-1; g<(int)P.size(); ++g)
+        volume(V, dV);
+        if(dV <= 1.0e-20)
+            break;
+        const double w = (target - V) / dV;
+        for(int g = -1; g < (int)P.size(); ++g)
         {
             field &f = gfd(g)->phi;
             const size_t na = asize(glex(g));
-            for(size_t q=0; q<na; ++q)
-            f.V[q] += w;
+            for(size_t q = 0; q < na; ++q)
+                f.V[q] += w;
         }
     }
 
     rovisc_all();
 }
 
+// REEF3D_AMR_VOLEDGE=1 in the environment (a diagnostic, G 40 0): the water volume that crosses the
+// faces between a patch and the coarser level, as the patch and as the coarser level see it, at the
+// end of the step before the volume correction.  Per face (the fine face, area A, dir = +1: the
+// coarse cell at +d) the flux dir u H A with
+//   fine:    u of the fine face, H of the level set at the fine face (the fine cell and the cell
+//            around the patch) with the interface width of the patch
+//   coarse:  u of the coarse face, H of the level set at the coarse face (the coarse leaf cell and
+//            the covered parent) with the interface width of the coarser grid
+// A flux register of the volume (as the one of heat and concentration, sc_reflux) would give the
+// coarse cell the difference.  Written per step to REEF3D_CFD_AMR_voledge.dat:
+//   count  simtime  dt  V  V-V(start of step)  dt Qf  dt Qc  dt (Qf-Qc): the part of u, the part of
+//   H at the faces normal to x and y, the part of H at the faces normal to z, dt sum |u dH A|,
+//   dt sum |u H A| (the fine side), the number of faces in the interface band
+void cfd_amr::volume_edge(lexer *p)
+{
+    static const bool on = (getenv("REEF3D_AMR_VOLEDGE") != nullptr && atoi(getenv("REEF3D_AMR_VOLEDGE")) == 1);
+    if(!on || place)
+        return;
+
+    // sums: Qf, Qc, u part, H part (x, y), H part (z), |u dH A|, |u H A|, faces in the band
+    double s[8] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    for(size_t n = 0; n < cf.size(); ++n)
+    {
+        const cfd_amr_cf &F = cf[n];
+        lexer *qf = CP(F.pid)->pp;
+        fdm *af = CP(F.pid)->a;
+        lexer *qc = glex(F.gc);
+        fdm *ac = gfd(F.gc);
+
+        const double *dn[3] = {qf->DXN, qf->DYN, qf->DZN};
+        double A = F.ap;
+        for(int t = 0; t < 3; ++t)
+            if(t != F.d)
+                A *= dn[t][F.fi[t] + marge];
+
+        field &uf = (F.d == 0) ? static_cast<field &>(af->u) : ((F.d == 1) ? static_cast<field &>(af->v) : static_cast<field &>(af->w));
+        fdm *ag = gfd(F.gface);
+        field &uc = (F.d == 0) ? static_cast<field &>(ag->u) : ((F.d == 1) ? static_cast<field &>(ag->v) : static_cast<field &>(ag->w));
+        const double vf = uf(F.ff[0], F.ff[1], F.ff[2]);
+        const double vc = uc(F.cf[0], F.cf[1], F.cf[2]);
+
+        const double ef = interface_width(qf, af->phi, F.fi[0], F.fi[1], F.fi[2]);
+        const double ec = interface_width(qc, ac->phi, F.ci[0], F.ci[1], F.ci[2]);
+        const double pf = 0.5 * (af->phi.V[F.qf] + af->phi.V[F.qm]);
+        const double pc = 0.5 * (ac->phi.V[F.qc] + gfd(F.gp)->phi.V[F.qp]);
+        const double Hf = heaviside(pf, ef);
+        const double Hc = heaviside(pc, ec);
+
+        const double d = double(F.dir);
+        s[0] += d * vf * Hf * A;
+        s[1] += d * vc * Hc * A;
+        s[2] += d * (vf - vc) * Hf * A;
+        s[(F.d == 2) ? 4 : 3] += d * vc * (Hf - Hc) * A;
+        s[5] += fabs(vc * (Hf - Hc) * A);
+        s[6] += fabs(vf * Hf * A);
+        if(fabs(pf) < ef || fabs(pc) < ec)
+            s[7] += 1.0;
+    }
+    MPI_Allreduce(MPI_IN_PLACE, s, 8, MPI_DOUBLE, MPI_SUM, reef3d_comm());
+
+    double V, dV;
+    volume(V, dV);
+
+    static double Vold = -1.0;
+    static bool first = true;
+    if(p->mpirank == 0)
+    {
+        ofstream out("REEF3D_CFD_AMR_voledge.dat", first ? ios::trunc : ios::app);
+        if(first)
+            out << "# count simtime dt V dV_step dtQf dtQc dQ_u dQ_H_xy dQ_H_z abs_dQ_H abs_Qf nband" << endl;
+        out << setprecision(12) << p->count << " " << p->simtime << " " << p->dt << " " << V << " " << (Vold < 0.0 ? 0.0 : V - Vold) << " "
+            << p->dt * s[0] << " " << p->dt * s[1] << " " << p->dt * s[2] << " " << p->dt * s[3] << " " << p->dt * s[4] << " " << p->dt * s[5] << " " << p->dt * s[6] << " " << s[7] << endl;
+    }
+    first = false;
+
+    // the volume the next step starts with: after the volume correction, if any
+    Vold = V;
+    if(p->F46 == 2)
+        Vold = vol_step;
+    if(p->F46 == 3)
+        Vold = vol_net + p->Qi * p->dt - p->Qo * p->dt;
+}
+
 // density and viscosity of all grids from the level set (as fluid_update_fsf)
 void cfd_amr::rovisc_all()
 {
-    for(int g=-1; g<npat; ++g)
+    for(int g = -1; g < npat; ++g)
     {
         lexer *q = glex(g);
         fdm *a = gfd(g);
-        for(int i=0; i<q->knox; ++i)
-        for(int j=0; j<q->knoy; ++j)
-        for(int k=0; k<q->knoz; ++k)
-        {
-            const double H = heaviside(a->phi(i,j,k),interface_width(q,a->phi,i,j,k));
-            const double sv = sval(g,i,j,k);
-            a->ro(i,j,k) = rmix(q,H,sv);
-            a->visc(i,j,k) = vmix(q,H,sv);
-        }
-        if(g>=0)
-        margin_rovisc(g);
+        for(int i = 0; i < q->knox; ++i)
+            for(int j = 0; j < q->knoy; ++j)
+                for(int k = 0; k < q->knoz; ++k)
+                {
+                    const double H = heaviside(a->phi(i, j, k), interface_width(q, a->phi, i, j, k));
+                    const double sv = sval(g, i, j, k);
+                    a->ro(i, j, k) = rmix(q, H, sv);
+                    a->visc(i, j, k) = vmix(q, H, sv);
+                }
+        if(g >= 0)
+            margin_rovisc(g);
     }
 
-    pgc0->start4(p0,a0->phi,gcval_phi);
-    pgc0->start4(p0,a0->ro,1);
-    pgc0->start4(p0,a0->visc,1);
+    pgc0->start4(p0, a0->phi, gcval_phi);
+    pgc0->start4(p0, a0->ro, 1);
+    pgc0->start4(p0, a0->visc, 1);
 }
 
 // --------------------------------------------------------------------- compressible air (W 32, G 7 1)
@@ -1006,82 +1112,84 @@ void cfd_amr::rovisc_all()
 
 void cfd_amr::vr_reset()
 {
-    if(p0->W32<=0)
-    return;
+    if(p0->W32 <= 0)
+        return;
 
-    vr_f.assign(cf.size(),0.0);
-    vr_c.assign(cf.size(),0.0);
+    vr_f.assign(cf.size(), 0.0);
+    vr_c.assign(cf.size(), 0.0);
 }
 
 void cfd_amr::vr_record(int l, double dt)
 {
-    if(p0->W32<=0 || vr_f.size()!=cf.size())
-    return;
+    if(p0->W32 <= 0 || vr_f.size() != cf.size())
+        return;
 
-    const int s = mom0->amr_stages()-1;
+    const int s = mom0->amr_stages() - 1;
 
     // the coarse side of the level-1 edges with G 40: the level-0 faces into the shadows
-    if(l==0 && place)
+    if(l == 0 && place)
     {
-        vector<std::function<field&(int)>> f;
-        for(int c=0; c<3; ++c)
-        f.push_back([this,s,c](int g) -> field& { return gmom(g)->amr_velout(gfd(g),c,s); });
+        vector<std::function<field &(int)>> f;
+        for(int c = 0; c < 3; ++c)
+            f.push_back([this, s, c](int g) -> field &
+                        { return gmom(g)->amr_velout(gfd(g), c, s); });
         sh_down_f(f);
     }
 
-    for(size_t n=0; n<cf.size(); ++n)
+    for(size_t n = 0; n < cf.size(); ++n)
     {
         const cfd_amr_cf &F = cf[n];
         const int lf = glevel(F.pid);
-        if(lf==l && l>=1)
-        vr_f[n] += dt*F.area*F.ap*CP(F.pid)->pmom->amr_velout(CP(F.pid)->a,F.d,s)(F.ff[0],F.ff[1],F.ff[2]);
-        if(lf==l+1)
-        vr_c[n] += dt*F.area*F.ap*gmom(F.gface)->amr_velout(gfd(F.gface),F.d,s)(F.cf[0],F.cf[1],F.cf[2]);
+        if(lf == l && l >= 1)
+            vr_f[n] += dt * F.area * F.ap * CP(F.pid)->pmom->amr_velout(CP(F.pid)->a, F.d, s)(F.ff[0], F.ff[1], F.ff[2]);
+        if(lf == l + 1)
+            vr_c[n] += dt * F.area * F.ap * gmom(F.gface)->amr_velout(gfd(F.gface), F.d, s)(F.cf[0], F.cf[1], F.cf[2]);
     }
 }
 
 void cfd_amr::vr_sync_rhs()
 {
-    if(p0->W32<=0 || vr_f.size()!=cf.size())
-    return;
+    if(p0->W32 <= 0 || vr_f.size() != cf.size())
+        return;
 
     const int KT = REEFAMR_NTMP;
     const double dt = p0->dt;
 
-    for(int g=-1; g<(int)P.size(); ++g)
+    for(int g = -1; g < (int)P.size(); ++g)
     {
         const lexer *q = glex(g);
-        std::fill(pvec(g,KT),pvec(g,KT)+(size_t)q->imax*q->jmax*q->kmax,0.0);
+        std::fill(pvec(g, KT), pvec(g, KT) + (size_t)q->imax * q->jmax * q->kmax, 0.0);
     }
 
     // the coarse cell next to the edge: the mismatch of the face (mean velocity over the step) as
     // the divergence it adds to the cell; the face is the - face of the cell if it lies at +d
-    for(size_t n=0; n<cf.size(); ++n)
+    for(size_t n = 0; n < cf.size(); ++n)
     {
         const cfd_amr_cf &F = cf[n];
         const lexer *q = glex(F.gc);
-        const double *dn = (F.d==0) ? q->DXN : (F.d==1 ? q->DYN : q->DZN);
-        const double dx = dn[F.ci[F.d]+marge];
-        const double du = (vr_f[n]-vr_c[n])/dt;
-        const double ddiv = (F.dir>0 ? -1.0 : 1.0)*du/dx;
-        pvec(F.gc,KT)[F.qc] -= ddiv/dt;
+        const double *dn = (F.d == 0) ? q->DXN : (F.d == 1 ? q->DYN : q->DZN);
+        const double dx = dn[F.ci[F.d] + marge];
+        const double du = (vr_f[n] - vr_c[n]) / dt;
+        const double ddiv = (F.dir > 0 ? -1.0 : 1.0) * du / dx;
+        pvec(F.gc, KT)[F.qc] -= ddiv / dt;
     }
 
     // G 40: the coarse cells of the level-1 edges are in the shadows, their rows on level 0
     if(place)
     {
-        vector<std::function<field&(int)>> f(1,[this,KT](int g) -> field& { return pfield(g,KT); });
-        sh_run(pu_cc,f,true);
+        vector<std::function<field &(int)>> f(1, [this, KT](int g) -> field &
+                                              { return pfield(g, KT); });
+        sh_run(pu_cc, f, true);
     }
 
     for(int g : prg)
     {
-        const vector<double> &K = (g<0) ? press0->comp_k : CP(g)->ppress->comp_k;
-        const double *T = pvec(g,KT);
-        double *b = pvec(g,REEFAMR_NS);
-        const vector<int> &LQ = lq[g+1], &LR = lr[g+1];
-        for(size_t n=0; n<LQ.size(); ++n)
-        if((size_t)LR[n]<K.size() && K[LR[n]]>0.0)
-        b[LQ[n]] = T[LQ[n]];
+        const vector<double> &K = (g < 0) ? press0->comp_k : CP(g)->ppress->comp_k;
+        const double *T = pvec(g, KT);
+        double *b = pvec(g, REEFAMR_NS);
+        const vector<int> &LQ = lq[g + 1], &LR = lr[g + 1];
+        for(size_t n = 0; n < LQ.size(); ++n)
+            if((size_t)LR[n] < K.size() && K[LR[n]] > 0.0)
+                b[LQ[n]] = T[LQ[n]];
     }
 }

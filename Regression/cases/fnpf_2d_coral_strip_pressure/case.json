@@ -1,0 +1,9 @@
+{
+ "description": "REEF3D::CORAL one-way kinematics with the dynamic pressure (Z 40 1, fluid_kinematics): a held strip_member column with a closed bottom end in the FNPF 2D regular-wave tank of fnpf_2d_regular; the samples carry FNPF's velocity potential, CORAL takes p_dyn = -rho (d phi/dt + u^2/2) on the end face (vertical wave force rho g A a cosh(k(z+d))/cosh(kd), 0 without the potential); REEF3D_CORAL/col.dat compared.",
+ "base": "fnpf_2d_regular",
+ "steps": 600,
+ "ctrl_add": ["Z 40 1"],
+ "files": ["coral.txt"],
+ "tags": ["2d", "fnpf", "coral"],
+ "covers": ["coral_sampler_fnpf potential Fi", "CORAL sampled_kinematics dynamic pressure", "strip_hydro end pressure with a sampled source"]
+}

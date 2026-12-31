@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_2d_rk3_flume_hs",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_2d_rk3_flume_hs",
+ "same_as_rtol": 1e-10,
+ "description": "nhflow_2d_rk3_flume_hs on the reference device in double (A 500 3): SSP-RK3 with the increment form of the last stage of the level, j_dir 0, within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "hydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): SSP-RK3, one cell in y"
+ ],
+ "architect": "Hans Bihs"
+}

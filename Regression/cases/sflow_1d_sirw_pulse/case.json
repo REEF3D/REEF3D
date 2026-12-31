@@ -1,0 +1,21 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 2000,
+ "files": [
+  "wavemaker_eta.dat"
+ ],
+ "description": "SFLOW hydrostatic, explicit: a 20 mm pulse from the eta time series of B 92 20 (wavemaker_eta.dat) in a 30 m flume, 0.4 m deep, with a wall at x+ (C 12 21). B 98 8: Dirichlet generation with SIRW absorption (B 534 9.0 0.8 0.15 1.0, shallow-water dispersion in the filters) and the shallow-water velocity of the remaining deviation: the pulse reflected at the wall leaves through the inlet (0.5 mm of 20 mm left 25 s after the pulse came back to the inlet; with B 98 3 it returns at full height).",
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "waves"
+ ],
+ "covers": [
+  "iowave::wavegen2D B 98 8 (SFLOW)",
+  "arc_sirw swdisp",
+  "iowave::sirw_ini for SFLOW"
+ ],
+ "architect": "Hans Bihs"
+}

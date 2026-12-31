@@ -1,0 +1,30 @@
+{
+ "base": "cfd_3d_heave_sphere_6dof",
+ "steps": 11,
+ "ctrl_add": [
+  "X 50 2",
+  "P 20 5"
+ ],
+ "keep_keys": [
+  "P 20"
+ ],
+ "tags": [
+  "3d",
+  "6dof",
+  "floating",
+  "mpi",
+  "folders"
+ ],
+ "description": "cfd_3d_heave_sphere_6dof with the body as STL files (X 50 2, P 20 5): REEF3D_CFD_6DOF_STL is made with the first STL file (before: never made, the STL files lost), no REEF3D_CFD_6DOF_VTP, no _Normals_VTP (patch 0035), no empty REEF3D_* folder",
+ "covers": [
+  "sixdof_obj::print_stl, print_ini_stl"
+ ],
+ "folders_absent": [
+  "REEF3D_CFD_6DOF_VTP",
+  "REEF3D_CFD_6DOF_Normals_VTP"
+ ],
+ "files_present": [
+  "REEF3D_CFD_6DOF_STL/REEF3D-6DOF-0-*.stl"
+ ],
+ "no_empty_folders": true
+}

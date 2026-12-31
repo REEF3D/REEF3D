@@ -1,0 +1,19 @@
+# rolling and twisting friction (mu_r = 0.1, mu_t = 0.05) with contacts from the first step:
+# spheres rolling and spinning on the floor across the partition edge, and spheres and boxes
+# settling onto them
+material 1 2650 0.5 0.3 0.1 0.05
+wall_material 0.5 0.3 0.1 0.05
+node_spacing 0.2
+shape 1 sphere 0.003
+shape 2 box 0.008 0.006 0.004
+wall 0 0 1  0 0 0
+wall 1 0 0  0 0 0
+wall -1 0 0  0.2 0 0
+wall 0 1 0  0 0 0
+wall 0 -1 0  0 0.2 0
+particle 1 1  0.080 0.05 0.003  0 0 0   0.3 0.0 0.0   0 100 0
+particle 1 1  0.120 0.10 0.003  0 0 0  -0.3 0.1 0.0   0 0 50
+particle 1 1  0.090 0.15 0.003  0 0 0   0.2 -0.2 0.0
+particle 1 1  0.110 0.03 0.003  0 0 0  -0.2 0.0 0.0   0 0 -80
+block 1 1  6 6 2  0.07 0.07 0.0031  0.012 0.012 0.0062
+block 2 1  5 5 1  0.076 0.076 0.02  0.012 0.012 0.01 1 7

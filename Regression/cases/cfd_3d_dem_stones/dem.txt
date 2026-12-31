@@ -1,0 +1,21 @@
+# STL stones (2 shapes, about 20 mm) and spheres of 6 mm radius in the tank of cfd_3d_dem_pile: three
+# fixed stones on the floor across the partition edge, stones and spheres resting on them and falling
+# onto them. The spheres are larger than three cells of the level-set grids of the stones.
+material 1 2650 0.7 0.2
+wall_material 0.7 0.2
+shape 1 stl stone1.stl
+shape 2 stl stone3.stl
+shape 3 sphere 0.006
+wall 0 0 1  0 0 0
+wall 1 0 0  0 0 0
+wall -1 0 0  0.2 0 0
+wall 0 1 0  0 0 0
+wall 0 -1 0  0 0.2 0
+fixed 1 1  0.075 0.10 0.012
+fixed 2 1  0.100 0.10 0.012  0 0 40
+fixed 1 1  0.125 0.10 0.012  0 0 90
+particle 3 1  0.087 0.10 0.0275  0 0 0   0.1 0.0 0.0
+particle 3 1  0.113 0.10 0.0275  0 0 0  -0.1 0.05 0.0
+particle 2 1  0.100 0.10 0.0420  20 10 0
+particle 1 1  0.080 0.13 0.0300  0 30 0   0.0 -0.2 -0.3
+particle 3 1  0.120 0.07 0.0300  0 0 0    0.0 0.2 -0.3

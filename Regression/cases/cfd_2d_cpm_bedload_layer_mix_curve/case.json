@@ -1,0 +1,10 @@
+{
+ "base": "cfd_2d_cpm_bedload_layer",
+ "ctrl_add": ["S 68 4"],
+ "ctrl_set": {"W 20": "10.0"},
+ "files": ["grading.dat"],
+ "steps": 200,
+ "tags": ["quick", "2d", "cpm"],
+ "description": "as cfd_2d_cpm_bedload_layer (W 20 10) with a graded bed from a sieve curve (S 68 4: grading.dat, 0.125-2 mm, four fractions of equal width in log d; S 20 from the d50 of the curve)",
+ "covers": ["grading curve from file (S 68, read_grading.cpp): fractions of the curve as S 51, S 20 the d50 of the curve", "CPM graded sediment seeded from the fractions of the curve"]
+}

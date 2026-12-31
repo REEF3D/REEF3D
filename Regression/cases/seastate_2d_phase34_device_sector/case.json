@@ -1,0 +1,18 @@
+{
+ "base": "seastate_2d_phase10_sector",
+ "ctrl_add": [
+  "A 767 1",
+  "A 759 2"
+ ],
+ "same_as": "seastate_2d_phase21b_once_sector",
+ "same_as_rtol": 0.0001,
+ "description": "seastate_2d_phase21b_once_sector (computational sector A 717, the source terms once per iteration) with the DIA on the reference device (A 759 2): the directions of the sector only, no interaction beyond its ends; within 1e-4 of the CPU run",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_device (A 759) on a computational sector (A 717): sdk_dir"
+ ]
+}

@@ -23,8 +23,13 @@ Architect: Hans Bihs
 #ifndef NHFLOW_PJM_HO_H_
 #define NHFLOW_PJM_HO_H_
 
-// Fourth-order horizontal operators of the explicit NHFLOW projection (A 510 2 / 3, A 520 1 / 2),
-// shared by nhflow_pjm and nhflow_pjm_corr.
+// Fourth-order horizontal operators of the explicit NHFLOW projection (A 508 1 with A 510 2 / 3, A 520 1 / 2),
+// shared by nhflow_pjm and nhflow_pjm_corr. Option, default off (A 508 0: second order).
+//
+// Off by default since they were made the default in e8fd50ad8 ('nhflow ml 04'): in breaking waves without a
+// breaking model (Cox et al. 1996, 1:35 slope, dx 1 cm, 31 layers, k-omega, A 550 0) the fourth-order divergence
+// and gradient with the compact second-order Poisson matrix grew grid-scale noise at the bore fronts from
+// t ~ 15 s that filled the surf zone and ran offshore; with the second-order operators the same case stays smooth.
 //
 // The divergence at the pressure nodes and the gradient of the non-hydrostatic pressure at the cell centres are
 // central differences over 2 dx on the collocated grid: (f_{i+1} - f_{i-1})/(2 dx). Their product has the symbol
@@ -41,29 +46,28 @@ Architect: Hans Bihs
 // second order elsewhere (next to walls and open boundaries, dry or shallow columns, solids) and on curvilinear,
 // multi-block and refined grids, with membranes, thin bodies and floating bodies.
 
-#include"lexer.h"
-#include"fdm_nhf.h"
-#include"increment.h"
-#include<cmath>
+#include "fdm_nhf.h"
+#include "increment.h"
+#include "lexer.h"
+#include <cmath>
 
-namespace nhflow_pjm_ho
-{
+namespace nhflow_pjm_ho {
 
 inline bool active(lexer *p, fdm_nhf *d)
 {
-    return p->geo_curv==0 && p->G1==0 && p->geo_mb==0 && p->X10==0 && d->MBETA==nullptr && d->thinbody==nullptr;
+    return p->A508 == 1 && p->geo_curv == 0 && p->G1 == 0 && p->geo_mb == 0 && p->X10 == 0 && d->MBETA == nullptr && d->thinbody == nullptr;
 }
 
 inline bool column(lexer *p, int a, int b)
 {
-    const int q = (a-p->imin)*p->jmax + (b-p->jmin);
-    return p->wet[q]==1 && p->deep[q]==1;
+    const int q = (a - p->imin) * p->jmax + (b - p->jmin);
+    return p->wet[q] == 1 && p->deep[q] == 1;
 }
 
 inline bool cell(lexer *p, fdm_nhf *d, int a, int b, int c)
 {
-    const int q = (a-p->imin)*p->jmax*p->kmax + (b-p->jmin)*p->kmax + c-p->kmin;
-    return p->flag4[q]>0 && !(d->SOLID[q]<0.0);   // SOLID: 0 everywhere without solids
+    const int q = (a - p->imin) * p->jmax * p->kmax + (b - p->jmin) * p->kmax + c - p->kmin;
+    return p->flag4[q] > 0 && !(d->SOLID[q] < 0.0);  // SOLID: 0 everywhere without solids
 }
 
 // the stencil i-2 .. i+2 of the cell (i,j,k)
@@ -71,14 +75,14 @@ inline bool x(lexer *p, fdm_nhf *d, int i, int j, int k)
 {
     const int marge = increment::marge;
     const double dx = p->DXP[IP];
-    
-    if(fabs(p->DXP[IM1]-dx)>1.0e-8*dx || fabs(p->DXP[IM2]-dx)>1.0e-8*dx || fabs(p->DXP[IP1]-dx)>1.0e-8*dx)
-    return false;
-    
-    for(int q=-2; q<=2; ++q)
-    if(q!=0 && (!cell(p,d,i+q,j,k) || !column(p,i+q,j)))
-    return false;
-    
+
+    if(fabs(p->DXP[IM1] - dx) > 1.0e-8 * dx || fabs(p->DXP[IM2] - dx) > 1.0e-8 * dx || fabs(p->DXP[IP1] - dx) > 1.0e-8 * dx)
+        return false;
+
+    for(int q = -2; q <= 2; ++q)
+        if(q != 0 && (!cell(p, d, i + q, j, k) || !column(p, i + q, j)))
+            return false;
+
     return true;
 }
 
@@ -87,17 +91,17 @@ inline bool y(lexer *p, fdm_nhf *d, int i, int j, int k)
 {
     const int marge = increment::marge;
     const double dy = p->DYP[JP];
-    
-    if(p->j_dir==0)
-    return false;
-    
-    if(fabs(p->DYP[JM1]-dy)>1.0e-8*dy || fabs(p->DYP[JM2]-dy)>1.0e-8*dy || fabs(p->DYP[JP1]-dy)>1.0e-8*dy)
-    return false;
-    
-    for(int q=-2; q<=2; ++q)
-    if(q!=0 && (!cell(p,d,i,j+q,k) || !column(p,i,j+q)))
-    return false;
-    
+
+    if(p->j_dir == 0)
+        return false;
+
+    if(fabs(p->DYP[JM1] - dy) > 1.0e-8 * dy || fabs(p->DYP[JM2] - dy) > 1.0e-8 * dy || fabs(p->DYP[JP1] - dy) > 1.0e-8 * dy)
+        return false;
+
+    for(int q = -2; q <= 2; ++q)
+        if(q != 0 && (!cell(p, d, i, j + q, k) || !column(p, i, j + q)))
+            return false;
+
     return true;
 }
 
@@ -105,17 +109,19 @@ inline bool y(lexer *p, fdm_nhf *d, int i, int j, int k)
 inline double gradx(lexer *p, double *P, int i, int j, int k)
 {
     const int marge = increment::marge;
-    auto m = [&](int q) { const int n = (i+q-p->imin)*p->jmax*p->kmaxF + (j-p->jmin)*p->kmaxF + k-p->kmin; return 0.5*(P[n]+P[n+1]); };
-    
-    return (8.0*(m(1)-m(-1)) - (m(2)-m(-2)))/(6.0*(p->DXP[IP]+p->DXP[IM1]));
+    auto m = [&](int q)
+    { const int n = (i+q-p->imin)*p->jmax*p->kmaxF + (j-p->jmin)*p->kmaxF + k-p->kmin; return 0.5*(P[n]+P[n+1]); };
+
+    return (8.0 * (m(1) - m(-1)) - (m(2) - m(-2))) / (6.0 * (p->DXP[IP] + p->DXP[IM1]));
 }
 
 inline double grady(lexer *p, double *P, int i, int j, int k)
 {
     const int marge = increment::marge;
-    auto m = [&](int q) { const int n = (i-p->imin)*p->jmax*p->kmaxF + (j+q-p->jmin)*p->kmaxF + k-p->kmin; return 0.5*(P[n]+P[n+1]); };
-    
-    return (8.0*(m(1)-m(-1)) - (m(2)-m(-2)))/(6.0*(p->DYP[JP]+p->DYP[JM1]));
+    auto m = [&](int q)
+    { const int n = (i-p->imin)*p->jmax*p->kmaxF + (j+q-p->jmin)*p->kmaxF + k-p->kmin; return 0.5*(P[n]+P[n+1]); };
+
+    return (8.0 * (m(1) - m(-1)) - (m(2) - m(-2))) / (6.0 * (p->DYP[JP] + p->DYP[JM1]));
 }
 
 // d/dx and d/dy at the pressure node k of the column (i,j) of a cell field: the node value is (1-fac) f_k + fac f_{k-1},
@@ -123,19 +129,21 @@ inline double grady(lexer *p, double *P, int i, int j, int k)
 inline double divx(lexer *p, double *U, int i, int j, int k, double fac)
 {
     const int marge = increment::marge;
-    auto m = [&](int q) { const int n = (i+q-p->imin)*p->jmax*p->kmax + (j-p->jmin)*p->kmax + k-p->kmin; return (1.0-fac)*U[n] + (k==0 ? 0.0 : fac*U[n-1]); };
-    
-    return (8.0*(m(1)-m(-1)) - (m(2)-m(-2)))/(6.0*(p->DXP[IP]+p->DXP[IM1]));
+    auto m = [&](int q)
+    { const int n = (i+q-p->imin)*p->jmax*p->kmax + (j-p->jmin)*p->kmax + k-p->kmin; return (1.0-fac)*U[n] + (k==0 ? 0.0 : fac*U[n-1]); };
+
+    return (8.0 * (m(1) - m(-1)) - (m(2) - m(-2))) / (6.0 * (p->DXP[IP] + p->DXP[IM1]));
 }
 
 inline double divy(lexer *p, double *V, int i, int j, int k, double fac)
 {
     const int marge = increment::marge;
-    auto m = [&](int q) { const int n = (i-p->imin)*p->jmax*p->kmax + (j+q-p->jmin)*p->kmax + k-p->kmin; return (1.0-fac)*V[n] + (k==0 ? 0.0 : fac*V[n-1]); };
-    
-    return (8.0*(m(1)-m(-1)) - (m(2)-m(-2)))/(6.0*(p->DYP[JP]+p->DYP[JM1]));
+    auto m = [&](int q)
+    { const int n = (i-p->imin)*p->jmax*p->kmax + (j+q-p->jmin)*p->kmax + k-p->kmin; return (1.0-fac)*V[n] + (k==0 ? 0.0 : fac*V[n-1]); };
+
+    return (8.0 * (m(1) - m(-1)) - (m(2) - m(-2))) / (6.0 * (p->DYP[JP] + p->DYP[JM1]));
 }
 
-}
+}  // namespace nhflow_pjm_ho
 
 #endif

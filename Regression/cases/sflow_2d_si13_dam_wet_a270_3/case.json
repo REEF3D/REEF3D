@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si13_dam_wet",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_si13_dam_wet",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_si13_dam_wet on the reference device in double (A 270 3): the stage state of fast flow (A 236: depth, velocity and discharge of the stage) with the SSP-RK3 predictor on the device, within 1e-08 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "dambreak",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270), semi-implicit step A 210 13: the stage state of fast flow (A 236: depth, velocity and discharge of the stage) with the SSP-RK3 predictor"
+ ],
+ "architect": "Hans Bihs"
+}

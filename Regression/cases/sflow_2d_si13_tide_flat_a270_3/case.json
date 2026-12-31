@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si13_tide_flat",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_si13_tide_flat",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_si13_tide_flat on the reference device in double (A 270 3): the SSP-RK3 predictor with wetting and drying and a Riemann edge on the device, within 1e-08 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "hydrostatic",
+  "tide",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270), semi-implicit step A 210 13: the SSP-RK3 predictor with wetting and drying and a Riemann edge"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_curv_dambreak_rot90_onestep",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_si_curv_dambreak_rot90_onestep",
+ "same_as_rtol": 1e-08,
+ "same_as_atol": 1e-10,
+ "description": "sflow_2d_si_curv_dambreak_rot90_onestep on the reference device in double (A 270 3): the semi-implicit step on a curvilinear grid on the device (the BCG/WENO fluxes with the face normals, the divergence with the face lengths and areas, the eta system with the normal distances of the centres, the cell momentum from the mean normals of the open and wall faces, the Froude limit on the magnitude), within 1e-08 of the CPU run (atol 1e-10) (the CPU eta solve to its default N 44) (needs patch Metal GPU/SFLOW/0039).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): curvilinear grids (G 50), the semi-implicit step A 210 11/12/13"
+ ],
+ "architect": "Hans Bihs"
+}

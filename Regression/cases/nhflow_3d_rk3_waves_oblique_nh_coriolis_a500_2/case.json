@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_nh_coriolis",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_3d_rk3_waves_oblique_nh_coriolis",
+ "same_as_rtol": 0.02,
+ "description": "nhflow_3d_rk3_waves_oblique_nh_coriolis on the reference device in single precision (A 500 2): the oblique waves with the strong f-plane Coriolis force (W 211 1), the Coriolis force in nhk_mom from the momenta of the stage input.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "coriolis",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the Coriolis force (W 211), single precision"
+ ],
+ "architect": "Hans Bihs"
+}

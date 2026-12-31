@@ -20,43 +20,44 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Authors: Hans Bihs, Alexander Hanke
 --------------------------------------------------------------------*/
 
-#include"CPM.h"
-#include"lexer.h"
-#include"fdm.h"
-#include"ghostcell.h"
-#include"sediment_fdm.h"
+#include "CPM.h"
+#include "CPM_wallcell.h"
+#include "fdm.h"
+#include "ghostcell.h"
+#include "lexer.h"
+#include "sediment_fdm.h"
 
 // gradient with linear extrapolation into the ghost cells at physical boundaries
 void CPM::gradient(lexer *p, ghostcell *pgc, field &f, field &gx, field &gy, field &gz)
 {
-    double fm,fp;
-    
+    double fm, fp;
+
     BASELOOP
     {
         // x
-        fm = wallcell(p,i-1,j,k) ? 2.0*f(i,j,k)-f(i+1,j,k) : f(i-1,j,k);
-        fp = wallcell(p,i+1,j,k) ? 2.0*f(i,j,k)-f(i-1,j,k) : f(i+1,j,k);
-        gx(i,j,k) = (fp-fm)/(p->DXP[IM1]+p->DXP[IP]);
-        
+        fm = wallcell(p, i - 1, j, k) ? 2.0 * f(i, j, k) - f(i + 1, j, k) : f(i - 1, j, k);
+        fp = wallcell(p, i + 1, j, k) ? 2.0 * f(i, j, k) - f(i - 1, j, k) : f(i + 1, j, k);
+        gx(i, j, k) = (fp - fm) / (p->DXP[IM1] + p->DXP[IP]);
+
         // y
-        if(p->j_dir==1)
+        if(p->j_dir == 1)
         {
-        fm = wallcell(p,i,j-1,k) ? 2.0*f(i,j,k)-f(i,j+1,k) : f(i,j-1,k);
-        fp = wallcell(p,i,j+1,k) ? 2.0*f(i,j,k)-f(i,j-1,k) : f(i,j+1,k);
-        gy(i,j,k) = (fp-fm)/(p->DYP[JM1]+p->DYP[JP]);
+            fm = wallcell(p, i, j - 1, k) ? 2.0 * f(i, j, k) - f(i, j + 1, k) : f(i, j - 1, k);
+            fp = wallcell(p, i, j + 1, k) ? 2.0 * f(i, j, k) - f(i, j - 1, k) : f(i, j + 1, k);
+            gy(i, j, k) = (fp - fm) / (p->DYP[JM1] + p->DYP[JP]);
         }
         else
-        gy(i,j,k) = 0.0;
-        
+            gy(i, j, k) = 0.0;
+
         // z
-        fm = wallcell(p,i,j,k-1) ? 2.0*f(i,j,k)-f(i,j,k+1) : f(i,j,k-1);
-        fp = wallcell(p,i,j,k+1) ? 2.0*f(i,j,k)-f(i,j,k-1) : f(i,j,k+1);
-        gz(i,j,k) = (fp-fm)/(p->DZP[KM1]+p->DZP[KP]);
+        fm = wallcell(p, i, j, k - 1) ? 2.0 * f(i, j, k) - f(i, j, k + 1) : f(i, j, k - 1);
+        fp = wallcell(p, i, j, k + 1) ? 2.0 * f(i, j, k) - f(i, j, k - 1) : f(i, j, k + 1);
+        gz(i, j, k) = (fp - fm) / (p->DZP[KM1] + p->DZP[KP]);
     }
-    
-    pgc->start4a(p,gx,1);
-    pgc->start4a(p,gy,1);
-    pgc->start4a(p,gz,1);
+
+    pgc->start4a(p, gx, 1);
+    pgc->start4a(p, gy, 1);
+    pgc->start4a(p, gz, 1);
 }
 
 // gradient of the particle normal stress
@@ -68,47 +69,48 @@ void CPM::gradient(lexer *p, ghostcell *pgc, field &f, field &gx, field &gy, fie
 // inside a solid none at all
 void CPM::stress_gradient(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 {
-    if(p->solidread<=0)
+    if(p->solidread <= 0)
     {
-        gradient(p,pgc,Tau,dTx,dTy,dTz);
+        gradient(p, pgc, Tau, dTx, dTy, dTz);
         return;
     }
 
-    auto wall = [&](int ii, int jj, int kk) {return wallcell(p,ii,jj,kk) || a->solid(ii,jj,kk)<0.0;};
+    auto wall = [&](int ii, int jj, int kk)
+    { return wallcell(p, ii, jj, kk) || a->solid(ii, jj, kk) < 0.0; };
 
     // gradient of one direction from the neighbours m (minus) and p (plus), walls mirrored
     auto grad = [&](bool wm, bool wp, double fc, double fm, double fp, double hm, double hp) -> double
     {
         if(wm && wp)
-        return 0.0;
+            return 0.0;
 
         if(wm)
-        fm = 2.0*fc - fp;
+            fm = 2.0 * fc - fp;
 
         if(wp)
-        fp = 2.0*fc - fm;
+            fp = 2.0 * fc - fm;
 
-        return (fp-fm)/(hm+hp);
+        return (fp - fm) / (hm + hp);
     };
 
     BASELOOP
     {
-        if(a->solid(i,j,k)<0.0)
+        if(a->solid(i, j, k) < 0.0)
         {
-            dTx(i,j,k) = dTy(i,j,k) = dTz(i,j,k) = 0.0;
+            dTx(i, j, k) = dTy(i, j, k) = dTz(i, j, k) = 0.0;
             continue;
         }
 
-        dTx(i,j,k) = grad(wall(i-1,j,k),wall(i+1,j,k),Tau(i,j,k),Tau(i-1,j,k),Tau(i+1,j,k),p->DXP[IM1],p->DXP[IP]);
+        dTx(i, j, k) = grad(wall(i - 1, j, k), wall(i + 1, j, k), Tau(i, j, k), Tau(i - 1, j, k), Tau(i + 1, j, k), p->DXP[IM1], p->DXP[IP]);
 
-        dTy(i,j,k) = p->j_dir==1 ? grad(wall(i,j-1,k),wall(i,j+1,k),Tau(i,j,k),Tau(i,j-1,k),Tau(i,j+1,k),p->DYP[JM1],p->DYP[JP]) : 0.0;
+        dTy(i, j, k) = p->j_dir == 1 ? grad(wall(i, j - 1, k), wall(i, j + 1, k), Tau(i, j, k), Tau(i, j - 1, k), Tau(i, j + 1, k), p->DYP[JM1], p->DYP[JP]) : 0.0;
 
-        dTz(i,j,k) = grad(wall(i,j,k-1),wall(i,j,k+1),Tau(i,j,k),Tau(i,j,k-1),Tau(i,j,k+1),p->DZP[KM1],p->DZP[KP]);
+        dTz(i, j, k) = grad(wall(i, j, k - 1), wall(i, j, k + 1), Tau(i, j, k), Tau(i, j, k - 1), Tau(i, j, k + 1), p->DZP[KM1], p->DZP[KP]);
     }
 
-    pgc->start4a(p,dTx,1);
-    pgc->start4a(p,dTy,1);
-    pgc->start4a(p,dTz,1);
+    pgc->start4a(p, dTx, 1);
+    pgc->start4a(p, dTy, 1);
+    pgc->start4a(p, dTz, 1);
 }
 
 // fluid pressure gradient at the particles
@@ -123,81 +125,81 @@ void CPM::stress_gradient(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 void CPM::pressure_gradient(lexer *p, fdm *a, ghostcell *pgc, sediment_fdm *s)
 {
     double hs;
-    const bool seep = p->Q69>0 && p->S10!=2;
-    
+    const bool seep = p->Q69 > 0 && p->S10 != 2;
+
     if(seep)
-    seepage_update(p,a,pgc);
-    
+        seepage_update(p, a, pgc);
+
     auto nofluid = [&](int ii, int jj, int kk) -> bool
     {
-        return a->topo(ii,jj,kk)<0.0 || (p->solidread>0 && a->solid(ii,jj,kk)<0.0);
+        return a->topo(ii, jj, kk) < 0.0 || (p->solidread > 0 && a->solid(ii, jj, kk) < 0.0);
     };
-    
+
     // pressure of the neighbour (ii,jj,kk) at the distance (dx,dy,dz) from the cell (i,j,k)
     auto pnb = [&](int ii, int jj, int kk, double dx, double dy, double dz) -> double
     {
-        if(p->S10!=2 && nofluid(ii,jj,kk))
+        if(p->S10 != 2 && nofluid(ii, jj, kk))
         {
-            if(seep && seep_bed(p,a,ii,jj,kk))
-            return Pse(ii,jj,kk) + p->W1*(p->W20*p->XP[ii+marge] + p->W21*p->YP[jj+marge] + p->W22*p->ZP[kk+marge]);
-            
-            return a->press(i,j,k) + p->W1*(p->W20*dx + p->W21*dy + p->W22*dz);
+            if(seep && seep_bed(p, a, ii, jj, kk))
+                return Pse(ii, jj, kk) + p->W1 * (p->W20 * p->XP[ii + marge] + p->W21 * p->YP[jj + marge] + p->W22 * p->ZP[kk + marge]);
+
+            return a->press(i, j, k) + p->W1 * (p->W20 * dx + p->W21 * dy + p->W22 * dz);
         }
-        
-        return a->press(ii,jj,kk);
+
+        return a->press(ii, jj, kk);
     };
-    
+
     // seepage: gradient of p* in a cell of the bed; walls and solid bodies mirror the cell
     auto pse = [&](int ii, int jj, int kk) -> double
     {
-        if(wallcell(p,ii,jj,kk) || (p->solidread>0 && a->solid(ii,jj,kk)<0.0))
-        return Pse(i,j,k);
-        
-        return Pse(ii,jj,kk);
+        if(wallcell(p, ii, jj, kk) || (p->solidread > 0 && a->solid(ii, jj, kk) < 0.0))
+            return Pse(i, j, k);
+
+        return Pse(ii, jj, kk);
     };
-    
+
     BASELOOP
     {
-        if(p->S10!=2 && nofluid(i,j,k))
+        if(p->S10 != 2 && nofluid(i, j, k))
         {
-            dPx(i,j,k) = p->W1*p->W20;
-            dPy(i,j,k) = p->W1*p->W21;
-            dPz(i,j,k) = p->W1*p->W22;
-            
+            dPx(i, j, k) = p->W1 * p->W20;
+            dPy(i, j, k) = p->W1 * p->W21;
+            dPz(i, j, k) = p->W1 * p->W22;
+
             // excess pore pressure of the seepage: the force on the bed per unit volume, taken by the grains
-            if(seep && seep_bed(p,a,i,j,k))
+            if(seep && seep_bed(p, a, i, j, k))
             {
-                double tdiv = MAX(Ts(i,j,k), 0.5*theta_bed);
-                
-                dPx(i,j,k) += (pse(i+1,j,k) - pse(i-1,j,k))/(p->DXP[IM1]+p->DXP[IP])/tdiv;
-                
-                if(p->j_dir==1)
-                dPy(i,j,k) += (pse(i,j+1,k) - pse(i,j-1,k))/(p->DYP[JM1]+p->DYP[JP])/tdiv;
-                
-                dPz(i,j,k) += Gsz(i,j,k)/tdiv;
+                double tdiv = MAX(Ts(i, j, k), 0.5 * theta_bed);
+
+                dPx(i, j, k) += (pse(i + 1, j, k) - pse(i - 1, j, k)) / (p->DXP[IM1] + p->DXP[IP]) / tdiv;
+
+                if(p->j_dir == 1)
+                    dPy(i, j, k) += (pse(i, j + 1, k) - pse(i, j - 1, k)) / (p->DYP[JM1] + p->DYP[JP]) / tdiv;
+
+                dPz(i, j, k) += Gsz(i, j, k) / tdiv;
             }
-            
+
             continue;
         }
-        
-        dPx(i,j,k) = (pnb(i+1,j,k,p->DXP[IP],0.0,0.0) - pnb(i-1,j,k,-p->DXP[IM1],0.0,0.0))/(p->DXP[IM1]+p->DXP[IP]);
-        dPy(i,j,k) = p->j_dir==1 ? (pnb(i,j+1,k,0.0,p->DYP[JP],0.0) - pnb(i,j-1,k,0.0,-p->DYP[JM1],0.0))/(p->DYP[JM1]+p->DYP[JP]) : 0.0;
-        dPz(i,j,k) = (pnb(i,j,k+1,0.0,0.0,p->DZP[KP]) - pnb(i,j,k-1,0.0,0.0,-p->DZP[KM1]))/(p->DZP[KM1]+p->DZP[KP]);
-        
-        if(p->S10!=2)
+
+        dPx(i, j, k) = (pnb(i + 1, j, k, p->DXP[IP], 0.0, 0.0) - pnb(i - 1, j, k, -p->DXP[IM1], 0.0, 0.0)) / (p->DXP[IM1] + p->DXP[IP]);
+        dPy(i, j, k) = p->j_dir == 1 ? (pnb(i, j + 1, k, 0.0, p->DYP[JP], 0.0) - pnb(i, j - 1, k, 0.0, -p->DYP[JM1], 0.0)) / (p->DYP[JM1] + p->DYP[JP]) : 0.0;
+        dPz(i, j, k) = (pnb(i, j, k + 1, 0.0, 0.0, p->DZP[KP]) - pnb(i, j, k - 1, 0.0, 0.0, -p->DZP[KM1])) / (p->DZP[KM1] + p->DZP[KP]);
+
+        if(p->S10 != 2)
         {
             // inside the bed seen by the parcels (with the bedload layer Q 58 the iso-surface): the pore pressure,
             // switched at the bed surface (a smooth step over the interface width of the free surface,
             // F 45 h, would replace the dynamic pressure gradient of the flow in the first cells above the bed)
-            hs = ((p->Q58>0 && zsplit==0) ? Tiso(i,j,k) : a->topo(i,j,k)) >= 0.0 ? 1.0 : 0.0;
-            
-            dPx(i,j,k) = hs*dPx(i,j,k) + (1.0-hs)*p->W1*p->W20;
-            dPy(i,j,k) = hs*dPy(i,j,k) + (1.0-hs)*p->W1*p->W21;
-            dPz(i,j,k) = hs*dPz(i,j,k) + (1.0-hs)*p->W1*p->W22;
+            hs = ((p->Q58 > 0 && zsplit == 0) ? Tiso(i, j, k) : a->topo(i, j, k)) >= 0.0 ? 1.0 : 0.0;
+
+            dPx(i, j, k) = hs * dPx(i, j, k) + (1.0 - hs) * p->W1 * p->W20;
+            dPy(i, j, k) = hs * dPy(i, j, k) + (1.0 - hs) * p->W1 * p->W21;
+            dPz(i, j, k) = hs * dPz(i, j, k) + (1.0 - hs) * p->W1 * p->W22;
         }
     }
 
-    pgc->start4a(p,dPx,1);
-    pgc->start4a(p,dPy,1);
-    pgc->start4a(p,dPz,1);
+    pgc->start4a(p, dPx, 1);
+    pgc->start4a(p, dPy, 1);
+    pgc->start4a(p, dPz, 1);
 }

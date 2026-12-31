@@ -1,0 +1,11 @@
+{
+ "base": "cfd_3d_dambreak_corner_mpi2",
+ "ctrl_add": [
+  "F 49 2"
+ ],
+ "same_as": "cfd_3d_dambreak_corner_mpi2",
+ "same_as_rtol": 0.001,
+ "description": "cfd_3d_dambreak_corner_mpi2 with the reinitialisation of the level set on the reference device (F 49 2): 3D with all three directions active, zero gradient on the six sides, 2 ranks writing their blocks into the shared memory of the device; `same_as` the CPU run within 1e-3 (`regression.py ranks`)",
+ "tags": ["3d", "dambreak", "levelset", "device", "mpi"],
+ "covers": ["level set device path (F 49) in 3D on 2 ranks", "halo in y of the device layout"]
+}

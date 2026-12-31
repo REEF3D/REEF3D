@@ -23,10 +23,10 @@ Author: Hans Bihs
 #ifndef NHFLOW_SI_NHMG_H_
 #define NHFLOW_SI_NHMG_H_
 
-#include<vector>
-#include<memory>
-#include<utility>
-#include<mpi.h>
+#include <memory>
+#include <mpi.h>
+#include <utility>
+#include <vector>
 
 // Multigrid for the coupled eta-phi system of the semi-implicit non-hydrostatic NHFLOW (nhflow_momentum_SI_nh.cpp),
 // after the multilayer solver of Popinet 2020: the relaxation solves the unknowns of a whole column at
@@ -46,17 +46,21 @@ Author: Hans Bihs
 // iterations for 32 / 128 / 512 columns, the K-cycle 13 / 18 / 18. MPI: the halo of one column per level from the
 // neighbouring ranks of the Cartesian partition (p->nb1..nb4); all ranks have the same number of levels; the coarsest
 // level by sweeps.
-template<class T> class nhflow_si_nhmg_core;
+template<class T>
+class nhflow_si_nhmg_core;
 
 // an entry of the pattern of a block row: its column c and its place o in the stored block
-struct nhmg_pent { int c, o; };
+struct nhmg_pent
+{
+    int c, o;
+};
 
 class nhflow_si_nhmg
 {
 public:
     // the level-0 box of the rank: nx x ny columns, B unknowns per column; nb: the ranks in -x, +x, -y, +y (< 0 none)
     // mask (5 B^2, optional): the entries (d, r, c) that can be nonzero; the diagonal block (d = 0) is always stored in full
-    void setup(MPI_Comm comm, int B, int nx, int ny, const int nb[4], const std::vector<char> *mask=nullptr);
+    void setup(MPI_Comm comm, int B, int nx, int ny, const int nb[4], const std::vector<char> *mask = nullptr);
 
     // block d (0 the cell, 1 +x, 2 -x, 3 +y, 4 -y) of the row of column (ix,iy) on level 0; set(): an entry (row r, column
     // c) and its place in the pattern of the products; get(): entry e = r B + c (0 where not stored); scale_rows(): the
@@ -64,18 +68,28 @@ public:
     // the entries written through block() and all in the pattern)
     void set(int ix, int iy, int d, int r, int c, double v)
     {
-        const int sl = slot[(size_t)d*BB + r*B + c];
-        if(sl<0) { if(v==0.0) return; make_dense(); set(ix,iy,d,r,c,v); return; }
-        A0[(size_t)(ix*ny0 + iy)*CS + offs[d] + sl] = v;
-        nz0[(size_t)d*BB + r*B + c] = 1;
+        const int sl = slot[(size_t)d * BB + r * B + c];
+        if(sl < 0)
+        {
+            if(v == 0.0)
+                return;
+            make_dense();
+            set(ix, iy, d, r, c, v);
+            return;
+        }
+        A0[(size_t)(ix * ny0 + iy) * CS + offs[d] + sl] = v;
+        nz0[(size_t)d * BB + r * B + c] = 1;
     }
     double get(int ix, int iy, int d, int e) const
     {
-        const int sl = slot[(size_t)d*BB + e];
-        return sl<0 ? 0.0 : A0[(size_t)(ix*ny0 + iy)*CS + offs[d] + sl];
+        const int sl = slot[(size_t)d * BB + e];
+        return sl < 0 ? 0.0 : A0[(size_t)(ix * ny0 + iy) * CS + offs[d] + sl];
     }
     void scale_rows(int ix, int iy, int d, int r0, double s);
-    double* block(int ix, int iy, int d) { return &A0[(size_t)(ix*ny0 + iy)*CS + offs[d]]; }
+    // the blocks 0 .. nd-1 of the column (ix,iy) at once from a full array A (block d, row r, column c at (d B + r) B + c;
+    // the zeros not stored), the rows r0 .. B-1 times s; the same as set() of every nonzero entry and scale_rows()
+    void set_column(int ix, int iy, int nd, const double *A, int r0, double s);
+    double *block(int ix, int iy, int d) { return &A0[(size_t)(ix * ny0 + iy) * CS + offs[d]]; }
     void mark_all();
     void zero();
     void make_dense();
@@ -83,14 +97,15 @@ public:
     // the storage of the blocks (the cores of the preconditioner use the same): entry (d, r, c) at offs[d] + slot[d B^2 +
     // r B + c] of the column (-1: not stored), CS entries per column; sl[d]: the stored entries (r B + c, place)
     std::vector<int> slot;
-    int offs[5] = {0,0,0,0,0};
+    int offs[5] = {0, 0, 0, 0, 0};
     int CS = 0;
-    std::vector<std::vector<std::pair<int,int>>> sl;
+    std::vector<std::vector<std::pair<int, int>>> sl;
+    std::vector<std::vector<int>> offp;  // the entries outside the pattern per block (set_column)
 
     // the pattern of level 0 (the products skip the entries that are zero in every column); refresh: the preconditioner
     // from the current level-0 blocks (without: the one of an earlier step, FGMRES is flexible)
-    void finalize(bool refresh=true);
-    void pattern();     // the pattern of level 0 only (the products, no preconditioner)
+    void finalize(bool refresh = true);
+    void pattern();  // the pattern of level 0 only (the products, no preconditioner)
 
     // y = A x (double) and z = M^-1 r (one cycle) on level 0, vectors of nx*ny*B (column (ix,iy), unknown t at (ix*ny + iy)*B + t)
     void matvec(const double *x, double *y);
@@ -102,22 +117,26 @@ public:
     // single precision about 10 % less time for the step than double, the fused residual about 5 %. Tried and not taken
     // (128^2 x 4): the V-cycle 13.6 iterations instead of 5.3, 13.9 s instead of 11.2 (omega_c 1.5: 14.0 iterations);
     // ktol 0.25: 5.7 iterations, no faster; two sweeps: 4.6 iterations, 7 % slower
-    bool single = true;         // the preconditioner in single precision (vectors, blocks, the halo messages)
-    bool kcycle = true;         // Krylov-accelerated coarse corrections (K-cycle); false: V-cycle
-    bool fused = true;          // the residual after the pre-smoothing only on the colour relaxed first (zero on the one relaxed last)
-    double omega_c = 1.0;       // over-correction of the coarse correction (V-cycle)
-    double ktol = 0.0625;       // K-cycle: the second GCR step when |r|^2 after the first > ktol |b|^2
+    bool single = true;    // the preconditioner in single precision (vectors, blocks, the halo messages)
+    bool kcycle = true;    // Krylov-accelerated coarse corrections (K-cycle); false: V-cycle
+    bool fused = true;     // the residual after the pre-smoothing only on the colour relaxed first (zero on the one relaxed last)
+    double omega_c = 1.0;  // over-correction of the coarse correction (V-cycle)
+    double ktol = 0.0625;  // K-cycle: the second GCR step when |r|^2 after the first > ktol |b|^2
     int npre = 1, npost = 1, ncoarse = 20;
 
 private:
     MPI_Comm comm;
-    int B=0, BB=0, nx0=0, ny0=0, nlev=0;
+    int B = 0, BB = 0, nx0 = 0, ny0 = 0, nlev = 0;
     int nb[4];
-    bool alone = true;      // no neighbouring rank: no halo exchange
+    bool alone = true;  // no neighbouring rank: no halo exchange
     std::vector<double> A0, xh0, sbuf, rbuf;
     std::vector<char> nz0;
     std::vector<std::vector<nhmg_pent>> pat0;
     bool dense = false;
+
+public:
+    bool arrow = false;  // the neighbour blocks in the layout of the mask of nh_mask: fixed-size kernels (bmul)
+private:
     void layout(const std::vector<char> *mask);
     std::shared_ptr<nhflow_si_nhmg_core<float>> cf;
     std::shared_ptr<nhflow_si_nhmg_core<double>> cd;

@@ -20,37 +20,40 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Authors: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"6DOF_motionext_file.h"
-#include"lexer.h"
-#include"fdm.h"
-#include"ghostcell.h"
+#include "6DOF_motionext_file.h"
+#include "fdm.h"
+#include "ghostcell.h"
+#include "lexer.h"
 
 void sixdof_motionext_file::read_format_1(lexer *p, ghostcell *pgc)
 {
     char name[100];
-	
-	// the file of the body (several bodies), otherwise the common one
-	sprintf(name,"6DOF_motion-%i.dat",id);
 
-	if(!std::ifstream(name))
-	sprintf(name,"6DOF_motion.dat");
+    // the file of the body (several bodies), otherwise the common one
+    sprintf(name, "6DOF_motion-%i.dat", id);
 
-    try {
+    if(!std::ifstream(name))
+        sprintf(name, "6DOF_motion.dat");
+
+    try
+    {
         auto table = readTable(name, colnum);
         ptnum = table.size();
-        
+
         // copy data directly
         data = std::move(table);
-    } catch(const std::exception& e) {
+    }
+    catch(const std::exception &e)
+    {
         cout << "Error: " << e.what() << endl;
         pgc->final(EXIT_FAILURE);
     }
-    
-    ts = data[0][0];
-    te = data[ptnum-1][0];
 
-// add deltas
-    for(qn=0;qn<ptnum;++qn)
-    data[qn][0] += p->X241;
-    
+    // add deltas
+    for(qn = 0; qn < ptnum; ++qn)
+        data[qn][0] += p->X241;
+
+    // the time range of the shifted file (taken before the shift, X 241 moved the samples but not the range)
+    ts = data[0][0];
+    te = data[ptnum - 1][0];
 }

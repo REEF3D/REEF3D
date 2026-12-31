@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_tide_oblique",
+ "ctrl_add": [
+  "A 220 0",
+  "W 211 1",
+  "W 212 1.0e-3"
+ ],
+ "description": "sflow_2d_tide_oblique hydrostatic (A 220 0) with the Coriolis force (W 211 1): Riemann edges at x- and y-, Flather edges at x+ and y+; the CPU run of the device cases *_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "tide",
+  "hydrostatic"
+ ],
+ "covers": [
+  "SFLOW explicit hydrostatic step with open edges and the Coriolis force (the scheme of the device path A 270)"
+ ],
+ "architect": "Hans Bihs"
+}

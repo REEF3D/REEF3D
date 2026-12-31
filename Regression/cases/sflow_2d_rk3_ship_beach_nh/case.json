@@ -1,0 +1,17 @@
+{
+ "description": "sflow_2d_rk2_ship_beach_hs with SSP-RK3 (A 210 3) and the non-hydrostatic pressure A 220 3, dry land as walls (A 221 2): the numerical beach of the ship case (B 99 1, B 107 at x+ and along both sides) on the level, the momenta and the pressure; N 44 1e-14; 150 steps. The CPU run of the device cases sflow_2d_rk3_ship_beach_nh_a270_*.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 150,
+ "tags": [
+  "2d",
+  "sflow",
+  "solids",
+  "relaxation",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "SFLOW explicit step RK3 with the non-hydrostatic pressure and the numerical beach (the CPU run of the device cases)"
+ ],
+ "architect": "Hans Bihs"
+}

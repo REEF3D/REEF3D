@@ -1,0 +1,5 @@
+# floe in regular waves (H = 0.04 m, T = 1.5 s, wave length 2.83 m), 2D flume: length 0.28 m, thickness 0.04 m,
+# density 900; large particle (d_eq/dx >= E 12): surface-piercing, coupled one-way, local water level
+material 1 900 0.3 0.1
+shape 1 box 0.28 0.05 0.04
+particle 1 1  3.5 0.025 0.484

@@ -1,0 +1,21 @@
+{
+ "base": "fnpf_2d_standing_a301",
+ "ctrl_set": {
+  "A 320": "2"
+ },
+ "control_add": [
+  "B 101 1",
+  "B 111 1.5"
+ ],
+ "description": "FNPF 2D linear standing wave of fnpf_2d_standing_a320_2 on a grid stretched in x (DIVEMesh B 101 1, B 111 1.5: the cells at the two walls 2.4 times those in the middle): the fourth-order stencils at the walls with weights on the mirror images of the nodes at the wall face. With the weights on the ghost cell centres the phase speed error with 16 cells was +0.18 %, with the mirror images +0.06 % (FNPF_check/validation/02).",
+ "tags": [
+  "quick",
+  "2d",
+  "fnpf",
+  "solver"
+ ],
+ "covers": [
+  "A 320 2 on a non-uniform horizontal grid",
+  "A 320 2: wall stencils on a stretched grid"
+ ]
+}

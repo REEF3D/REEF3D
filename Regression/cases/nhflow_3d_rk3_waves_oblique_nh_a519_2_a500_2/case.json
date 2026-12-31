@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_nh_a519_2",
+ "ctrl_add": [
+  "A 500 2"
+ ],
+ "same_as": "nhflow_3d_rk3_waves_oblique_nh_a519_2",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_3d_rk3_waves_oblique_nh_a519_2 on the reference device in single precision (A 500 2): the bed friction of the bottom cells and the wall friction (A 519 2, nhflow_bcmom) in nhk_mom, within 0.0001 of the CPU run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): bed and wall friction A 519"
+ ],
+ "architect": "Hans Bihs"
+}

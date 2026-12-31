@@ -35,10 +35,35 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   at the end of the step (`sixdof_nhflow::ext_loads`)
 * resolved kinematics (`fluid_kinematics`, FNPF and NHFLOW): `coral_fluid_sampler.h/.cpp` interpolate
   velocity and free surface of the fluid grid at the CORAL points (FNPF: sigma grid, the top cell
-  sampled just below the surface; NHFLOW: cell centres), once per fluid step, reduced over the ranks
+  sampled just below the surface; NHFLOW: cell centres), once per fluid step, reduced over the ranks.
+  FNPF with mesh refinement (G 1): a point reads the finest patch that holds it two cells inside its
+  interior, on the rank of that patch (`amr_points`, as the probes P 65; with G 40 1 that need not be
+  the rank of its level-0 cell), else level 0; the patches have their own U, V, W, WL, bed and Fi
+  from the end of the step. Before, every point read level 0, also inside a refined zone.
+  Regression cases `fnpf_2d_coral_kinematics_amr` (1 rank), `_amr_place_mpi2` (2 ranks, G 40 1) and
+  `_fine` (uniform 0.05 m, the spacing of the patch), piles at x = 21 m, 15 s: the rms difference of
+  the rigid pile's Morison force to the uniform 0.05 m grid over 5-15 s is 0.39 % reading level 0
+  and 0.29 % reading the patch; the placed run gives the loads of the 1-rank run to 2e-7 N. A point
+  within two cells of a patch edge (at x = 20 m the placed patches end at the rank cut) reads level 0.
+  Moored box with dynamic lines and Morison members (Wu et al. 2019, wave 1, one level 0.04 → 0.02 m,
+  2 ranks, 30 s), first harmonic over 10-30 s against the uniform 0.02 m grid, level-0 → patch
+  sampling: pitch +8.3 → −0.1 %, face member Fx −25.0 → −1.1 %, bottom members Fz +157/+166 →
+  +0.4/+1.5 %, pressure moment My −30.8 → +0.3 %, line tensions +2.1/+2.7 → 0.0/−0.2 %.
+  NHFLOW still reads level 0.
 * record and replay: `fluid_coupling record <file>` writes every fluid input into
   `REEF3D_CORAL/<file>`; the standalone `CORAL` replays it without the fluid (a changed structure
   with the same fluid points and strips: a tower, an RNA, a controller study on the same loads)
+* LAGOON store (`P 18`): the mooring lines (`particles/coral_mooring`, role mooring, `Tension` at the points, each segment a line cell with its line number) and the
+  shape of the structure (`particles/coral_structure`, role structure, triangles: `coral/io/coral_shape.h`; the CORAL
+  body of each point, the part of each triangle: 1 hulls and members, 2 beam elements, 3 blades, 4 hub and nacelle),
+  and the bodies with a shape (`shape <body> stl ...`) as rigid bodies (`bodies/nhflow_body` etc., the set LAGOON plays as floating bodies; `bodies/coral_body` beside
+  the fluid solver's own 6DOF bodies, which LAGOON then does not play: the mesh once, the motion
+  per output; in the time of the fluid an output is written once CORAL is the lag past it, so the last lag seconds of a
+  run have none; not continued after a restart)
+  in the store of the fluid solver, in its frame (`fluid_coupling origin`), at the outputs of the 6DOF bodies; without
+  6DOF bodies (`X 10 0`, e.g. a farm on the sampled kinematics of FNPF) at the outputs the bodies would have (FNPF and
+  NHFLOW: `P 181`/`P 182` and the windows `P 185`, with `P 19 1` `P 20`/`P 30`; CFD: `P 20`/`P 30`, windows `P 35`),
+  continued after a restart
 * `coral_sixdof_pto.cpp`: the PTO of the REEF3D 6DOF body of FNPF and NHFLOW (ctrl.txt X 500 - X 508;
   members of `sixdof_obj`, formerly `6DOF_obj_pto.cpp`): joint, elements and controllers from
   `pto/`, the stage times and energy weights of the body's Runge-Kutta scheme, the linearly implicit

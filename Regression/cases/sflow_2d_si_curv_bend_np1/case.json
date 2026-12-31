@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_curv_bend_np1",
+ "ctrl_set": {
+  "A 210": "13"
+ },
+ "description": "sflow_2d_curv_bend_np1 semi-implicit (A 210 13): the river bend with Manning friction, inflow (B 60, W 10) at x- and the outflow level (F 50 2, F 62) at x+ on a curvilinear grid, one rank. The eta solve to N 44 1e-14 for the device cases sflow_2d_si_curv_bend_np1_a270_*.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "river"
+ ],
+ "covers": [
+  "sflow_momentum_SI curvilinear: in- and outflow (B 60) along the face normals (bc_setup)"
+ ],
+ "ctrl_add": [
+  "A 227 0.55",
+  "A 228 0.5",
+  "N 44 1.0e-14",
+  "N 46 5000"
+ ],
+ "architect": "Hans Bihs"
+}

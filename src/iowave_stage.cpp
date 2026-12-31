@@ -20,13 +20,14 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"iowave.h"
-#include"lexer.h"
-#include"fdm2D.h"
-#include"fdm_nhf.h"
-#include"fdm_fnpf.h"
-#include"ghostcell.h"
-#include<cmath>
+#include "fdm2D.h"
+#include "fdm_fnpf.h"
+#include "fdm_nhf.h"
+#include "ghostcell.h"
+#include "iowave.h"
+#include "lexer.h"
+#include "nhflow_rankprof.h"
+#include <cmath>
 
 //  B 95: step-size consistent relaxation zones (SFLOW and NHFLOW, B 98 2).
 //
@@ -50,43 +51,43 @@ void iowave::relax_stage_factor(lexer *p, double w)
 {
     double f = w;
 
-    if(p->B95!=0.0)
+    if(p->B95 != 0.0)
     {
-    double dtref = p->B95;
-    if(p->B95<0.0)
-    dtref = (p->G7==1 && p->G1>0) ? p->dt/double(1<<p->G1) : p->dt;
+        double dtref = p->B95;
+        if(p->B95 < 0.0)
+            dtref = (p->G7 == 1 && p->G1 > 0) ? p->dt / double(1 << p->G1) : p->dt;
 
-    f *= p->dt/(dtref>1.0e-20 ? dtref : 1.0e-20);
+        f *= p->dt / (dtref > 1.0e-20 ? dtref : 1.0e-20);
     }
 
-    if(relax4_wg0==nullptr)
+    if(relax4_wg0 == nullptr)
     {
         relax4_wg0 = new slice4(p);
         relax4_nb0 = new slice4(p);
         SLICEBASELOOP
         {
-        (*relax4_wg0)(i,j) = relax4_wg(i,j);
-        (*relax4_nb0)(i,j) = relax4_nb(i,j);
+            (*relax4_wg0)(i, j) = relax4_wg(i, j);
+            (*relax4_nb0)(i, j) = relax4_nb(i, j);
         }
         relax_fac = 1.0;
     }
 
-    if(f==relax_fac)
-    return;
+    if(f == relax_fac)
+        return;
 
     relax_fac = f;
     SLICEBASELOOP
     {
-    const double rw = (*relax4_wg0)(i,j), rb = (*relax4_nb0)(i,j);
-    relax4_wg(i,j) = (rw>0.0 && rw<1.0) ? pow(rw,f) : rw;
-    relax4_nb(i,j) = (rb>0.0 && rb<1.0) ? pow(rb,f) : rb;
+        const double rw = (*relax4_wg0)(i, j), rb = (*relax4_nb0)(i, j);
+        relax4_wg(i, j) = (rw > 0.0 && rw < 1.0) ? pow(rw, f) : rw;
+        relax4_nb(i, j) = (rb > 0.0 && rb < 1.0) ? pow(rb, f) : rb;
     }
 }
 
 void iowave::wavegen_stage_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double t)
 {
-    if(p->B95==0.0 || p->B98!=2)
-    return;
+    if(p->B95 == 0.0 || p->B98 != 2)
+        return;
 
     relax_stage_factor(p);
 
@@ -94,33 +95,39 @@ void iowave::wavegen_stage_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, double t
     const double ts = p->simtime;
     p->simtime = t;
 
-    starttime=pgc->timer();
+    starttime = pgc->timer();
 
-    if(p->B89==0)
-    nhflow_precalc_relax(p,d,pgc);
+    if(p->B89 == 0)
+        nhflow_precalc_relax(p, d, pgc);
 
-    if(p->B89==1)
+    if(p->B89 == 1)
     {
-    nhflow_wavegen_precalc_decomp_time(p,pgc);
-    nhflow_wavegen_precalc_decomp_relax(p,d,pgc);
+        nhflow_wavegen_precalc_decomp_time(p, pgc);
+        nhflow_wavegen_precalc_decomp_relax(p, d, pgc);
     }
 
-    p->wavecalctime+=pgc->timer()-starttime;
+    const double tw = pgc->timer() - starttime;
+    p->wavecalctime += tw;
+    nhflow_rankprof::t[nhflow_rankprof::stage] += tw;
 
     p->wavetime = t;
     p->simtime = ts;
+
+    nhf_stage_done = true;
 }
 
 void iowave::wavegen_2D_stage(lexer *p, fdm2D *b, ghostcell *pgc, double t)
 {
-    if(p->B95==0.0 || p->B98!=2)
-    return;
+    if(p->B95 == 0.0 || p->B98 != 2)
+        return;
 
     relax_stage_factor(p);
 
     const double ts = p->simtime;
     p->simtime = t;
-    wavegen_2D_precalc(p,b,pgc);
+    const double ts0 = pgc->timer();
+    wavegen_2D_precalc(p, b, pgc);
+    nhflow_rankprof::t[nhflow_rankprof::stage] += pgc->timer() - ts0;
     p->wavetime = t;
     p->simtime = ts;
 }
@@ -128,17 +135,17 @@ void iowave::wavegen_2D_stage(lexer *p, fdm2D *b, ghostcell *pgc, double t)
 void iowave::wavegen_stage_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double t, double w)
 {
     // the zones of the stage: RK3 without B 95 keeps its factors (w = 1, nothing is touched)
-    if(p->B95!=0.0 || w!=1.0 || relax4_wg0!=nullptr)
-    relax_stage_factor(p,w);
+    if(p->B95 != 0.0 || w != 1.0 || relax4_wg0 != nullptr)
+        relax_stage_factor(p, w);
 
-    if(p->B95==0.0 || p->B98!=2)
-    return;
+    if(p->B95 == 0.0 || p->B98 != 2)
+        return;
 
     // the targets are those of this time already (RK4: two stages at t+dt/2, two at t+dt)
-    if(stage_count==p->count && stage_time==t)
+    if(stage_count == p->count && stage_time == t)
     {
-    p->wavetime = t;
-    return;
+        p->wavetime = t;
+        return;
     }
     stage_count = p->count;
     stage_time = t;
@@ -147,18 +154,18 @@ void iowave::wavegen_stage_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double t,
     const double ts = p->simtime;
     p->simtime = t;
 
-    starttime=pgc->timer();
+    starttime = pgc->timer();
 
-    if(p->B89==0 && relax_gen)
-    fnpf_precalc_relax(p,pgc);
+    if(p->B89 == 0 && relax_gen)
+        fnpf_precalc_relax(p, pgc);
 
-    if(p->B89==1)
+    if(p->B89 == 1)
     {
-    wavegen_precalc_decomp_time_fnpf(p,pgc);
-    wavegen_precalc_decomp_relax_fnpf(p,pgc);
+        wavegen_precalc_decomp_time_fnpf(p, pgc);
+        wavegen_precalc_decomp_relax_fnpf(p, pgc);
     }
 
-    p->wavecalctime+=pgc->timer()-starttime;
+    p->wavecalctime += pgc->timer() - starttime;
 
     p->wavetime = t;
     p->simtime = ts;

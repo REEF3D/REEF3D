@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_wetdry_island_hs",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_wetdry_island_hs",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_wetdry_island_hs on the reference device in double (A 270 3): the kernels of the device path reproduce the CPU step to round-off (within 1e-10 after 150 steps).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "wetdry",
+  "hydrostatic",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): sflow_device, the kernels of sflow_device_kernels.h in double",
+  "sflow_f::device_step, device_pull"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,7 @@
+# cfd_3d_fish_oxygen_switch_restart: the school has come (its uptake without time lines), as a coupled run writes the
+# fish's uptake for the next segment
+factor 0.0 0.5
+factor 2.0 2.0
+crit 0.35
+0.70 0.70 0.15 2.0e-7
+0.75 0.75 0.25 2.5e-7

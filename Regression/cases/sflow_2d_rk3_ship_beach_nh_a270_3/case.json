@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_rk3_ship_beach_nh",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_rk3_ship_beach_nh",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_rk3_ship_beach_nh on the reference device in double (A 270 3): SSP-RK3 with the non-hydrostatic pressure on the device and the numerical beach (the pressure relaxed in the zones after the projection of a stage and again at its end, as the CPU does in sflow_pjm_quad and stage_finish), within 1e-08 of the CPU run.",
+ "tags": [
+  "2d",
+  "sflow",
+  "relaxation",
+  "nonhydrostatic",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): the explicit step RK3 with the non-hydrostatic pressure and the numerical beach"
+ ],
+ "architect": "Hans Bihs"
+}

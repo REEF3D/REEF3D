@@ -1,0 +1,19 @@
+{
+ "base": "fnpf_3d_shortcrested_n16_4",
+ "np": 2,
+ "ctrl_add": [
+  "N 27 1"
+ ],
+ "same_as": "fnpf_3d_shortcrested_n16_4",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_shortcrested_n16_4 (the Krylov solve on the reference device) with the matrix-free exact operator of the GCR on the CPU ranks (N 27 1); same_as the run with the stored rows within 1e-8",
+ "tags": [
+  "3d",
+  "fnpf",
+  "solver",
+  "mpi"
+ ],
+ "covers": [
+  "N 27 1 with the device path (N 16 4)"
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_stokes2_wide_si12_hs",
+ "ctrl_set": {
+  "A 220": "3",
+  "A 246": "0"
+ },
+ "description": "sflow_2d_stokes2_wide_si12_hs with the semi-implicit step A 210 12 with the non-hydrostatic pressure A 220 3: the relaxation wave generation (B 98 2) and the beach (B 99 1); the CPU run of the device cases sflow_2d_stokes2_wide_si12_nh_a270_*",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "waves",
+  "iowave",
+  "relaxation",
+  "semi_implicit",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "iowave_sflow_relax (B 98 2) with the semi-implicit step A 210 12 with the non-hydrostatic pressure A 220 3"
+ ],
+ "architect": "Hans Bihs"
+}

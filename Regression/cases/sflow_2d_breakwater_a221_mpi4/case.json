@@ -1,0 +1,10 @@
+{
+ "base": "sflow_2d_breakwater_a221_mpi2",
+ "np": 4,
+ "control_set": {"M 20": "3", "M 30": "2 2 1"},
+ "env": {"REEF3D_WAVEGEN_SPREAD": "1"},
+ "description": "sflow_2d_breakwater_a221_mpi2 on 4 ranks, 2 x 2 subdomains of equal width (M 20 3, M 30 2 2 1): the generation zone (x < 50 m) on the two ranks of the first half in x, the other two without zone columns; the wave theory spread over the 4 ranks (iowave_sflow_precalc.cpp, sflow_precalc_relax_dist: eta and the depth-averaged u, v, w at the B 160 + 1 levels by the evaluators), REEF3D_WAVEGEN_SPREAD=1 (the measurement of patch 0005 keeps a zone this small local). ranks: bitwise sflow_2d_breakwater_a221_mpi4_local (NHFLOW Wave Generation Spread patch 0007)",
+ "tags": ["2d", "sflow", "waves", "iowave", "wetdry", "nonhydrostatic", "mpi"],
+ "covers": ["iowave::sflow_precalc_relax_dist, wavegen_spread"],
+ "architect": "Hans Bihs"
+}

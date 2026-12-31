@@ -1,0 +1,20 @@
+{
+ "description": "The numerical beach (B 90 1, B 99 1, the zones of B 107 at x+ and y-) with the semi-implicit step: 30 m x 15 m, dx 0.2 m, 1 m of water, a solid block, a bank to dry land, the in- and outflow sides closed (DIVEMesh 7 without B 60: walls), two humps of 0.1 m, one inside the x+ zone; A 210 12, A 220 0, A 221 2, N 44 1e-13, 80 steps. The CPU run of the device cases sflow_2d_si12_beach_hs_a270_*.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 80,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "relaxation",
+  "solids",
+  "wetdry",
+  "a221"
+ ],
+ "covers": [
+  "sflow_momentum_SI::relax with the numerical beach of iowave (eta_relax, um_relax, vm_relax)"
+ ],
+ "architect": "Hans Bihs"
+}

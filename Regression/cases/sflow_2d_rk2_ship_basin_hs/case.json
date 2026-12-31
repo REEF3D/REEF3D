@@ -1,0 +1,15 @@
+{
+ "description": "The basin of the ship case at dx 0.15 m with the explicit step A 210 2, hydrostatic, without the ship and the beach: the quays (solids, one-cell thin walls where the banks rise above the top of the grid, corners), the banks with dry land, outflow sides (C 12-14 7) with the level of F 50 2, a hump of 0.02 m; 150 steps (the waves reach the quays and the sides). The CPU run of the device cases sflow_2d_rk2_ship_basin_hs_a270_*.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 150,
+ "tags": [
+  "2d",
+  "sflow",
+  "solids"
+ ],
+ "covers": [
+  "SFLOW explicit step: solids, corners (dgcslpol4), outflow sides with F 50 2 (the CPU run of the device cases)"
+ ],
+ "architect": "Hans Bihs"
+}

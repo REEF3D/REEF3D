@@ -1,0 +1,39 @@
+{
+ "base": "fnpf_2d_coral_mooring_system_lagoon",
+ "steps": 60,
+ "ctrl_set": {
+  "P 10": "1",
+  "P 30": "0.1",
+  "P 180": "1"
+ },
+ "ctrl_add": [
+  "P 182 0.1"
+ ],
+ "keep_keys": [
+  "P 30"
+ ],
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "coral",
+  "lagoon",
+  "folders"
+ ],
+ "description": "fnpf_2d_coral_mooring_system_lagoon with the volume (P 10 1, P 30 0.1) and the free surface (P 180 1, P 182 0.1) as well in the LAGOON store (P 18 1), 60 steps: no REEF3D_FNPF_VTU, REEF3D_FNPF_VTP_FSF, REEF3D_FNPF_VTP_BED, REEF3D_FNPF_6DOF_VTP, REEF3D_FNPF_6DOF_Normals_VTP; REEF3D_FNPF_6DOF with the body's logs is made; no empty REEF3D_* folder at all (patch 0036)",
+ "covers": [
+  "lagoon_output::folders_at_start (printer_fnpf, fnpf_vtp_fsf, fnpf_vtp_bed, sixdof_obj::print_ini_vtp)"
+ ],
+ "folders_absent": [
+  "REEF3D_FNPF_VTU",
+  "REEF3D_FNPF_VTP_FSF",
+  "REEF3D_FNPF_VTP_BED",
+  "REEF3D_FNPF_6DOF_VTP",
+  "REEF3D_FNPF_6DOF_Normals_VTP"
+ ],
+ "folders_present": [
+  "REEF3D_FNPF_6DOF",
+  "REEF3D_FNPF.lagoon"
+ ],
+ "no_empty_folders": true
+}

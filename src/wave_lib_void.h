@@ -23,29 +23,36 @@ Author: Hans Bihs
 #ifndef WAVE_LIB_VOID_H_
 #define WAVE_LIB_VOID_H_
 
-#include"wave_lib_precalc.h"
-#include"wave_lib_parameters.h"
-#include"increment.h"
+#include "increment.h"
+#include "wave_lib_parameters.h"
+#include "wave_lib_precalc.h"
 
 using namespace std;
 
 class wave_lib_void final : public wave_lib_precalc, public wave_lib_parameters, public increment
 {
 public:
-    wave_lib_void(lexer*, ghostcell*);
-	virtual ~wave_lib_void();
+    wave_lib_void(lexer *, ghostcell *);
+    virtual ~wave_lib_void();
 
-    double wave_u(lexer*,double,double,double) override final;
-    double wave_v(lexer*,double,double,double) override final;
-    double wave_w(lexer*,double,double,double) override final;
-    double wave_eta(lexer*,double,double) override final;
-    double wave_fi(lexer*,double,double,double) override final;
+    double wave_u(lexer *, double, double, double) override final;
+    double wave_v(lexer *, double, double, double) override final;
+    double wave_w(lexer *, double, double, double) override final;
+    double wave_eta(lexer *, double, double) override final;
+    double wave_fi(lexer *, double, double, double) override final;
 
-    void parameters(lexer*,ghostcell*) override final;
-    void wave_prestep(lexer*,ghostcell*) override final;
-    
+    void parameters(lexer *, ghostcell *) override final;
+    void wave_prestep(lexer *, ghostcell *) override final;
+
+    // no wave: no harmonics (the NHFLOW device, nhflow_device_waves.h)
+    bool wave_harmonics(wave_harm &h) const override final
+    {
+        h = wave_harm();
+        return true;
+    }
+
 private:
-    double singamma,cosgamma;
+    double singamma, cosgamma;
 };
 
 #endif

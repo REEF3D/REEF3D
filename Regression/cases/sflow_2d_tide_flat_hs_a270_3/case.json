@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_tide_flat_hs",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_tide_flat_hs",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_tide_flat_hs on the reference device in double (A 270 3): within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "tide",
+  "hydrostatic",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): open edge with wetting and drying"
+ ],
+ "architect": "Hans Bihs"
+}

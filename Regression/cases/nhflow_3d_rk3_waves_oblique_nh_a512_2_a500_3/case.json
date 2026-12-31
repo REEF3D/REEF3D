@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_nh_a512_2",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_3d_rk3_waves_oblique_nh_a512_2",
+ "same_as_rtol": 1e-10,
+ "description": "nhflow_3d_rk3_waves_oblique_nh_a512_2 on the reference device in double precision (A 500 3; the systems solved on the host with the solver of the CPU): the implicit momentum diffusion (nhk_dmat), within 1e-10 of the CPU run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "waves",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the implicit momentum diffusion A 512 2"
+ ],
+ "architect": "Hans Bihs"
+}

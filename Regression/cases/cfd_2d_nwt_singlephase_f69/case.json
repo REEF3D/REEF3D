@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_nwt_singlephase_f67",
+ "np": 1,
+ "steps": 100,
+ "ctrl_add": [
+  "F 69 1"
+ ],
+ "description": "cfd_2d_nwt_singlephase_f67 with F 69 1: the local volume correction with the relaxation zones (their change of the level set is no loss) and the open boundaries (the cells next to them left out) (validation CFD AMR speed/32).",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "singlephase"
+ ],
+ "covers": [
+  "levelset_volume_local with the relaxation zones and the open boundaries (lvc_r0, lvc_r1, the cells next to an in- or outflow)"
+ ],
+ "architect": "Hans Bihs"
+}

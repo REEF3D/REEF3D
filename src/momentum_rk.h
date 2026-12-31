@@ -23,14 +23,14 @@ Author: Hans Bihs
 #ifndef MOMENTUM_RK_H_
 #define MOMENTUM_RK_H_
 
-#include"momentum.h"
-#include"momentum_forcing.h"
-#include"bcmom.h"
-#include"field1.h"
-#include"field2.h"
-#include"field3.h"
-#include"field4.h"
-#include<vector>
+#include "bcmom.h"
+#include "field1.h"
+#include "field2.h"
+#include "field3.h"
+#include "field4.h"
+#include "momentum.h"
+#include "momentum_forcing.h"
+#include <vector>
 
 class convection;
 class diffusion;
@@ -138,120 +138,128 @@ diffusion are added.
 class pic;
 
 class cfd_singlephase;
+class rheology_cfd_wall;
+
 class momentum_rk final : public momentum, public momentum_forcing, public bcmom
 {
 public:
-	momentum_rk(lexer*, fdm*, ghostcell*, convection*, convection*, diffusion*, pressure*, poisson*,
-                turbulence*, solver*, solver*, ioflow*, heat*&, concentration*&, reini*, fsi*);
-	virtual ~momentum_rk();
-	void start(lexer*, fdm*, ghostcell*, vrans*, sixdof*) override final;
+    momentum_rk(lexer *, fdm *, ghostcell *, convection *, convection *, diffusion *, pressure *, poisson *,
+                turbulence *, solver *, solver *, ioflow *, heat *&, concentration *&, reini *, fsi *);
+    virtual ~momentum_rk();
+    void start(lexer *, fdm *, ghostcell *, vrans *, sixdof *) override final;
 
     // PIC (F 81 2, pic_f): the convection is left out on the faces in the water
     static pic *ppic;
 
     // mesh refinement (cfd_amr, G 15): the SSP step in parts, called grid by grid with the fills of
     // the patches and the composite projection in between (step_ssp calls them in this order)
-    int amr_stages() const {return stages;}
-    bool amr_ssp() const {return scheme==SSP && !conservative;}
+    int amr_stages() const { return stages; }
+    bool amr_ssp() const { return scheme == SSP && !conservative; }
     // N 40 6: the weight of the projection of the half step (s 0: dt/2) and of the full step (s 1: dt)
-    double amr_alpha(int s) const {return twoproj ? (s==0 ? 0.5 : 1.0) : ssp_b[s];}
+    double amr_alpha(int s) const { return twoproj ? (s == 0 ? 0.5 : 1.0) : ssp_b[s]; }
     // N 40 6 (step_twoproj) in parts, called grid by grid: the momentum of the half step (half true:
     // u(n) -> u* in urk2) or of the full step (half false: u(n) -> u* in a->u with the advecting
     // velocity u(n+1/2)) with the forcing (1: all, 2: solids and topography only, 0: none), and the
     // level set, density and viscosity of the middle of the step. The stage index of the accessors
     // (amr_vel, amr_velout, amr_alpha) is 0 for the half step, 1 for the full step; the level set
     // of both is ls (amr_phi_in, amr_phi_out)
-    bool amr_twoproj() const {return twoproj;}
-    void amr_twoproj_momentum(lexer*, fdm*, ghostcell*, vrans*, sixdof*, bool, int);
-    void amr_twoproj_mid(lexer*, fdm*, ghostcell*);
-    void amr_step_begin(lexer*, fdm*, ghostcell*);
-    void amr_ls_transport(lexer*, fdm*, ghostcell*, int);
-    void amr_ls_finish(lexer*, fdm*, ghostcell*, int, bool, int);
-    void amr_ls_reini(lexer*, fdm*, ghostcell*, int, int);
-    int amr_reini_iters(lexer*, int) const;
-    void amr_momentum(lexer*, fdm*, ghostcell*, vrans*, sixdof*, int, int);
+    bool amr_twoproj() const { return twoproj; }
+    void amr_twoproj_momentum(lexer *, fdm *, ghostcell *, vrans *, sixdof *, bool, int);
+    void amr_twoproj_mid(lexer *, fdm *, ghostcell *);
+    void amr_step_begin(lexer *, fdm *, ghostcell *);
+    void amr_ls_transport(lexer *, fdm *, ghostcell *, int);
+    void amr_ls_finish(lexer *, fdm *, ghostcell *, int, bool, int);
+    void amr_ls_reini(lexer *, fdm *, ghostcell *, int, int);
+    int amr_reini_iters(lexer *, int) const;
+    void amr_momentum(lexer *, fdm *, ghostcell *, vrans *, sixdof *, int, int);
     // forcing 3 of amr_momentum: the predictor alone, the forcing of the bodies later (X 198: the
     // fluid-momentum coupling fits the bodies to the predicted velocity of all patches first)
-    void amr_forcing(lexer*, fdm*, ghostcell*, sixdof*, int);
-    void amr_project_after(lexer*, fdm*, ghostcell*, field&, field&, field&);
-    void amr_projection(lexer*, fdm*, ghostcell*, int);
-    void amr_solid_forcing(lexer*, fdm*, ghostcell*, field&, field&, field&, double);
-    void amr_stage_end(lexer*, fdm*, ghostcell*, int);
-    field& amr_vel(fdm*, int c, int s);
-    field& amr_velout(fdm*, int c, int s);
-    field4& amr_phi_in(int s);
-    field4& amr_phi_out(int s);
+    void amr_forcing(lexer *, fdm *, ghostcell *, sixdof *, int);
+    void amr_project_after(lexer *, fdm *, ghostcell *, field &, field &, field &);
+    void amr_projection(lexer *, fdm *, ghostcell *, int);
+    void amr_solid_forcing(lexer *, fdm *, ghostcell *, field &, field &, field &, double);
+    void amr_stage_end(lexer *, fdm *, ghostcell *, int);
+    field &amr_vel(fdm *, int c, int s);
+    field &amr_velout(fdm *, int c, int s);
+    field4 &amr_phi_in(int s);
+    field4 &amr_phi_out(int s);
 
     // N 63 2, 3: the level set of the one-step schemes with the scheme of F 35 in SSP-RK2 or SSP-RK3
     // stages with the velocity of the step (U, V, W fixed); the mesh refinement calls the stages grid
     // by grid with the fills of the patches in between (cfd_amr), level 0 alone takes them in
     // amr_ls_transport.  ls_rk_n: the number of stages (1: one forward-Euler step, N 63 0, 1)
-    int ls_rk_n() const {return lsrk_n;}
-    void ls_rk_begin(lexer*, fdm*);
-    void ls_rk_stage(lexer*, fdm*, int st, field&, field&, field&);
-    void ls_rk_ghost(lexer*, ghostcell*);
-    field& ls_vel(fdm*, int c);
+    int ls_rk_n() const { return lsrk_n; }
+    void ls_rk_begin(lexer *, fdm *);
+    void ls_rk_stage(lexer *, fdm *, int st, field &, field &, field &);
+    void ls_rk_ghost(lexer *, ghostcell *);
+    field &ls_vel(fdm *, int c);
 
     // the diffusion and its solver (the mesh refinement: the implicit diffusion of heat and
     // concentration on the grid of this object)
-    diffusion* amr_diffusion() { return pdiff; }
-    solver* amr_solver() { return psolv; }
+    diffusion *amr_diffusion() { return pdiff; }
+    solver *amr_solver() { return psolv; }
 
     // F 41 1, 2: the single-phase level set of this grid (nullptr: two phases); F 41 2 keeps the
     // fields of the air pockets there (cfd_pocket.h)
-    cfd_singlephase* single() { return psingle; }
+    cfd_singlephase *single() { return psingle; }
 
 private:
-    enum {SSP=0, LOWSTORAGE=1};
+    enum { SSP = 0,
+           LOWSTORAGE = 1 };
 
-    void step_ssp(lexer*, fdm*, ghostcell*, vrans*, sixdof*);
-    void step_twoproj(lexer*, fdm*, ghostcell*, vrans*, sixdof*);
-    void component_onestep(lexer*, fdm*, ghostcell*, vrans*, int, field&, field&, field&, field&, field&, double, bool);
-    void twoproj_forcing(lexer*, fdm*, ghostcell*, sixdof*, field&, field&, field&, double, bool, int);
+    void step_ssp(lexer *, fdm *, ghostcell *, vrans *, sixdof *);
+    void step_twoproj(lexer *, fdm *, ghostcell *, vrans *, sixdof *);
+    void component_onestep(lexer *, fdm *, ghostcell *, vrans *, int, field &, field &, field &, field &, field &, double, bool);
+    void twoproj_forcing(lexer *, fdm *, ghostcell *, sixdof *, field &, field &, field &, double, bool, int);
 
-    void step_lowstorage(lexer*, fdm*, ghostcell*, vrans*, sixdof*);
+    void step_lowstorage(lexer *, fdm *, ghostcell *, vrans *, sixdof *);
 
-    void levelset_transport(lexer*, fdm*, ghostcell*, int);
-    void levelset_finish(lexer*, fdm*, ghostcell*, int, bool, int);
-    void levelset_lowstorage(lexer*, fdm*, ghostcell*, int);
+    void levelset_transport(lexer *, fdm *, ghostcell *, int);
+    void levelset_finish(lexer *, fdm *, ghostcell *, int, bool, int);
+    void levelset_volume_local(lexer *, fdm *, ghostcell *, field &);  // F 69: the local volume correction
+    std::vector<double> lvc_h;                                         // F 69: H(phi) at the start of the step (all cells, with the margin)
+    std::vector<double> lvc_r0, lvc_r1;                                // F 69: H(phi) before and after the relaxation, the boundary values and the solids
+    void levelset_h(lexer *, field &, std::vector<double> &);
+    double levelset_volume(lexer *, ghostcell *, field &);
+    void levelset_lowstorage(lexer *, fdm *, ghostcell *, int);
 
-    void component_ssp(lexer*, fdm*, ghostcell*, vrans*, int, int);
-    void convection_conservative(lexer*, fdm*, ghostcell*, int);
-    void component_lowstorage(lexer*, fdm*, ghostcell*, vrans*, int, int);
+    void component_ssp(lexer *, fdm *, ghostcell *, vrans *, int, int);
+    void convection_conservative(lexer *, fdm *, ghostcell *, int);
+    void component_lowstorage(lexer *, fdm *, ghostcell *, vrans *, int, int);
 
-    void sources(lexer*, fdm*, ghostcell*, vrans*, int, field&);
-    void rhs(lexer*, fdm*, int);
-    void convection_start(lexer*, fdm*, int, field&, field&, field&, field&);
-    void diffusion_start(lexer*, fdm*, ghostcell*, int, field&, field&, field&, field&, double);
-    void projection(lexer*, fdm*, ghostcell*, field&, field&, field&, double);
+    void sources(lexer *, fdm *, ghostcell *, vrans *, int, field &);
+    void rhs(lexer *, fdm *, int);
+    void convection_start(lexer *, fdm *, int, field &, field &, field &, field &);
+    void diffusion_start(lexer *, fdm *, ghostcell *, int, field &, field &, field &, field &, double);
+    void projection(lexer *, fdm *, ghostcell *, field &, field &, field &, double);
 
     // second-order implicit diffusion
-    void imex_step_setup(lexer*);
-    void imex_pre(lexer*, fdm*, int, int, field&);
-    void imex_accumulate(lexer*, fdm*, ghostcell*, int, field&, field&, field&);
-    field& DC(int c);
+    void imex_step_setup(lexer *);
+    void imex_pre(lexer *, fdm *, int, int, field &);
+    void imex_accumulate(lexer *, fdm *, ghostcell *, int, field &, field &, field &);
+    field &DC(int c);
 
     // stage fields
-    field& vel(fdm*, int c, int s);         // input velocity component c of SSP stage s
-    field& velout(fdm*, int c, int s);      // output velocity component c of SSP stage s
-    field& comp(fdm*, field&, field&, field&, int c);
-    field& FGH(fdm*, int c);
-    void clear_FGH(lexer*, fdm*);
+    field &vel(fdm *, int c, int s);     // input velocity component c of SSP stage s
+    field &velout(fdm *, int c, int s);  // output velocity component c of SSP stage s
+    field &comp(fdm *, field &, field &, field &, int c);
+    field &FGH(fdm *, int c);
+    void clear_FGH(lexer *, fdm *);
 
     // conservative form
-    void face_density(lexer*, fdm*, ghostcell*, field&, field&, field&);
-    double vel_limiter(lexer*, fdm*, field&, field&, field&, field&);
-    double ro_filter(lexer*, fdm*, field&);
-    field& M(int c, int idx);
-    field& RO(int c, int idx);
-    field& UR(int c);
+    void face_density(lexer *, fdm *, ghostcell *, field &, field &, field &);
+    double vel_limiter(lexer *, fdm *, field &, field &, field &, field &);
+    double ro_filter(lexer *, fdm *, field &);
+    field &M(int c, int idx);
+    field &RO(int c, int idx);
+    field &UR(int c);
 
     int scheme;
     int stages;
-    bool twoproj;       // N 40 6: one step with two projections (step_twoproj)
+    bool twoproj;  // N 40 6: one step with two projections (step_twoproj)
     bool levelset;
     bool conservative;
-    std::vector<double> csave;   // the right-hand side before the convection (PIC, F 81 2)
+    std::vector<double> csave;  // the right-hand side before the convection (PIC, F 81 2)
 
     // SSP: u(s+1) = ssp_a[s] u(n) + ssp_b[s] (u(s) + dt F)
     double ssp_a[3], ssp_b[3];
@@ -261,8 +269,8 @@ private:
 
     // SSP: stage velocities; low storage: urk1 = stage velocity, urk2 = convection of the previous stage
     field1 urk1, urk2, fx;
-	field2 vrk1, vrk2, fy;
-	field3 wrk1, wrk2, fz;
+    field2 vrk1, vrk2, fy;
+    field3 wrk1, wrk2, fz;
 
     // level set (N40 = 2, 3, 4): ls = phi(n), frk1/frk2 = stages; low storage: frk1 = convection of the previous stage;
     // N 40 5 with N 59: frk1 = the level set before its last transport (phiold)
@@ -275,22 +283,25 @@ private:
     // from the input of its first stage and kept for the stages of the step
     std::vector<unsigned char> lsband, lsband_work;
     double lsband_w = 0.0;
-    void ls_band_begin(lexer*, field&);
+    void ls_band_begin(lexer *, field &);
     int lsrk_n = 1;
-    void ls_rk_all(lexer*, fdm*, ghostcell*, field&, field&, field&);
+    void ls_rk_all(lexer *, fdm *, ghostcell *, field &, field &, field &);
 
     // N 40 5 with N 59: the mass transport of the momentum starts from the level set before its last
     // transport (frk1), kept by amr_ls_transport; phiold_valid: kept in the last step of this grid (1),
     // a double for the checkpoints (ckpt_registry)
-    cfd_singlephase *psingle = nullptr;   // F 41 1: the velocity of the water extended into the air after the projections
+    rheology_cfd_wall *pwall = nullptr;  // W 135: side-wall friction of the rheology (point-implicit, after the VRANS drag)
+    cfd_singlephase *psingle = nullptr;  // F 41 1: the velocity of the water extended into the air after the projections
     bool phiold;
+    bool pgold;    // N 67 1 (N 40 5): the pressure gradient of the momentum step with the face density of frk1
+    bool keepold;  // phiold or pgold: frk1 kept
     double phiold_valid;
     unsigned long long ckid_phiold;
 
     // second-order implicit diffusion: implicit weight, accumulation weight of the solved D and
     // whether the accumulated correction is added, per stage
     bool imex;
-    double imex_valid;          // D(u(n)) of the last step available (1); a double for the checkpoints (ckpt_registry)
+    double imex_valid;  // D(u(n)) of the last step available (1); a double for the checkpoints (ckpt_registry)
     unsigned long long ckid_imex;
     double imex_g[3], imex_w[3];
     bool imex_use[3];
@@ -312,19 +323,19 @@ private:
     fluid_update *pupdate;
     picard *ppicard;
 
-	int gcval_u, gcval_v, gcval_w;
+    int gcval_u, gcval_v, gcval_w;
     int gcval_phi;
-	double starttime;
+    double starttime;
 
-	convection *pconvec;
+    convection *pconvec;
     convection *pfsfdisc;
-	diffusion *pdiff;
-	pressure *ppress;
-	poisson *ppois;
-	turbulence *pturb;
-	solver *psolv;
+    diffusion *pdiff;
+    pressure *ppress;
+    poisson *ppois;
+    turbulence *pturb;
+    solver *psolv;
     solver *ppoissonsolv;
-	ioflow *pflow;
+    ioflow *pflow;
     reini *preini;
     sixdof *p6dof;
     fsi *pfsi;

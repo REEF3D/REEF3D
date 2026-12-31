@@ -1,0 +1,17 @@
+{
+ "base": "seastate_2d_phase34_device",
+ "ctrl_add": [
+  "A 798 2"
+ ],
+ "same_as": "seastate_2d_phase34_device",
+ "description": "seastate_2d_phase34_device with 2 threads (A 798 2): the reference device and the fill of the cells on both threads; the result of one thread, bitwise",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_implicit::device_fill with threads",
+  "seastate_device reference device with threads"
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 20,
+ "description": "Still water (1.0 m) in a closed tank 1.2 x 1.2 m (dx 20 mm) with a submerged block 0.2 x 0.2 m (S 10, z 0.2-0.4 m) and one refined level whose box (G 15, x 0.6-1.2 m, z 0-0.3 m) has its corner in the middle of the block, so a vertical and a horizontal patch edge run through it. G 17 1, G 28 3, **P 93 1**: the force on the block (P 81) with the pressure relative to rho_w g (still water level - z) on the stitched surface plus that reference over the closed surface of level 0. Without the key the gaps of the stitched surface weigh with the full pressure (Fx -0.093 N on the symmetric block, with the box edge only across z -0.66 N, 8 % of the buoyancy of 7.83 N), with it Fx -0.007 N.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "solid",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "force::force_calc, force::force_sum with P 93 1 (hyd 1, 2), force::hyd_on",
+  "cfd_amr::patch_forces, force::patch_sum"
+ ]
+}

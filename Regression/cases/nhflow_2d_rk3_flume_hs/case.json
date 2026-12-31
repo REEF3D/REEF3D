@@ -1,0 +1,15 @@
+{
+ "description": "Explicit NHFLOW (SSP-RK3), hydrostatic (A 520 0), one cell in y: a closed flume 6 m long, 0.4 m deep with a bed step of 0.15 m in the second half, 60 x 8 cells, a hump of 0.1 m over the first metre; 150 steps. The CPU run of the device cases nhflow_2d_rk3_flume_hs_a500_*.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 150,
+ "tags": [
+  "2d",
+  "nhflow",
+  "hydrostatic"
+ ],
+ "covers": [
+  "NHFLOW explicit hydrostatic step, SSP-RK3, one cell in y (the CPU run of the device cases)"
+ ],
+ "architect": "Hans Bihs"
+}

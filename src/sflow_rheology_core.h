@@ -23,10 +23,10 @@ Author: Hans Bihs
 #ifndef SFLOW_RHEOLOGY_CORE_H_
 #define SFLOW_RHEOLOGY_CORE_H_
 
-#include"sflow_rheology.h"
-#include"increment.h"
-#include"slice4.h"
-#include"rheology_core.h"
+#include "increment.h"
+#include "rheology_core.h"
+#include "sflow_rheology.h"
+#include "slice4.h"
 
 // SFLOW adapter of the rheology core (W 120 > 0): single-layer depth-averaged flow of a
 // rheological material (debris flow, mudflow, granular avalanche, landslide runout).
@@ -42,27 +42,27 @@ Author: Hans Bihs
 class sflow_rheology_core final : public sflow_rheology, public increment
 {
 public:
-    sflow_rheology_core(lexer*);
-	virtual ~sflow_rheology_core() = default;
-    
-	void u_source(lexer*, fdm2D*, slice&, slice&, slice&) override final;
-    void v_source(lexer*, fdm2D*, slice&, slice&, slice&) override final;
-    
-    void ini(lexer*, fdm2D*, ghostcell*) override final;
-    void implicit(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&, double, bool) override final;
-    
+    sflow_rheology_core(lexer *);
+    virtual ~sflow_rheology_core() = default;
+
+    void u_source(lexer *, fdm2D *, slice &, slice &, slice &) override final;
+    void v_source(lexer *, fdm2D *, slice &, slice &, slice &) override final;
+
+    void ini(lexer *, fdm2D *, ghostcell *) override final;
+    void implicit(lexer *, fdm2D *, ghostcell *, slice &, slice &, slice &, double, bool) override final;
+
     bool si_friction() const override final { return true; }
-    double si_factor(lexer*, fdm2D*, int, int, int, double, double, double) override final;
-    void si_end(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&) override final;
-    
+    double si_factor(lexer *, fdm2D *, int, int, int, double, double, double, double) override final;
+    void si_end(lexer *, fdm2D *, ghostcell *, slice &, slice &, slice &) override final;
+
     slice4 lambda;
-    
+
 private:
-    double gn(lexer*, fdm2D*);
-    double gn_at(lexer*, fdm2D*, int, int);
-    double lambda_mid(lexer*, double, double);
-    void pore_update(lexer*, fdm2D*, ghostcell*, slice&, slice&, slice&);
-    
+    double gn(lexer *, fdm2D *);
+    double gn_at(lexer *, fdm2D *, int, int);
+    double lambda_mid(lexer *, double, double);
+    void pore_update(lexer *, fdm2D *, ghostcell *, slice &, slice &, slice &);
+
     rheo::basal_params q;
     slice4 lnew;
 };

@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_wetdry_island_hs",
+ "ctrl_add": [
+  "A 270 2"
+ ],
+ "same_as": "sflow_2d_wetdry_island_hs",
+ "same_as_rtol": 1e-05,
+ "description": "sflow_2d_wetdry_island_hs on the reference device in single precision (A 270 2), the arithmetic of the Metal GPU: within 1e-5 of the CPU run after 150 steps (eta to 2e-7 m).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "wetdry",
+  "hydrostatic",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270) in single precision: eta as two floats, mass-flux dissipation from eta"
+ ],
+ "architect": "Hans Bihs"
+}

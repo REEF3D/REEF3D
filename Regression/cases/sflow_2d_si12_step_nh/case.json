@@ -1,0 +1,17 @@
+{
+ "description": "A step in the bed under water (2.5 m x 0.3 m, dx 0.0375 m, walls): 0.3 m of water, a shelf with 0.05 m above a step of 0.25 m (6.7 per cell), A 210 12, A 220 3, a level 1e-5 m higher at the far end, 100 steps. A step of the bed steeper than 2 per cell is a wall for the non-hydrostatic pressure terms of its face and for the bed slope of the constraint (sflow_momentum_SI::nh_steep); without it the run blows up after about 40 steps (1e3 m/s), at dx 0.075 m after about 300 steps. The CPU run of the device cases sflow_2d_si12_step_nh_a270_*.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "sflow_momentum_SI::nh_assemble: a step of the bed steeper than nh_steep per cell as a wall of the non-hydrostatic pressure"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_wetdry_island_hs_rk2",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_wetdry_island_hs_rk2",
+ "same_as_rtol": 1e-10,
+ "description": "sflow_2d_wetdry_island_hs_rk2 on the reference device in double (A 270 3): SSP-RK2 and A 243 1 on the device, within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "wetdry",
+  "hydrostatic",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): SSP-RK2, wetting and drying A 243 1"
+ ],
+ "architect": "Hans Bihs"
+}

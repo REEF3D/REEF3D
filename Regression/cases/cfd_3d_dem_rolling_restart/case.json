@@ -1,0 +1,29 @@
+{
+ "base": "cfd_3d_dem_rolling_ckpt",
+ "np": 2,
+ "steps": 30,
+ "same_as": "cfd_3d_dem_rolling_ckpt",
+ "chain": [
+  {
+   "case": "cfd_3d_dem_rolling_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_DEM"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "description": "the restart of cfd_3d_dem_rolling_ckpt from its checkpoint at step 20 (I 45 20): the angular impulses of the rolling and twisting friction are in the checkpoint; regression.py ranks: the final state and the text outputs (state and contact file) bitwise those of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "dem_core::cache_restore: angular impulses (cacheM)"
+ ]
+}

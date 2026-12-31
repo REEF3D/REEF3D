@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_rk2_basin_hs",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_3d_rk2_basin_hs",
+ "same_as_rtol": 1e-10,
+ "description": "nhflow_3d_rk2_basin_hs on the reference device in double (A 500 3): the hydrostatic step on the device, the ghost cells of the walls and the bed from the gather lists of the CPU's boundary routines, within 1e-10 of the CPU run.",
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "hydrostatic",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the explicit hydrostatic step, SSP-RK2, walls and bed step"
+ ],
+ "architect": "Hans Bihs"
+}

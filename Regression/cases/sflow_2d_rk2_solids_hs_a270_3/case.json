@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_rk2_solids_hs",
+ "ctrl_add": [
+  "A 270 3"
+ ],
+ "same_as": "sflow_2d_rk2_solids_hs",
+ "same_as_rtol": 1e-08,
+ "description": "sflow_2d_rk2_solids_hs on the reference device in double (A 270 3): solids inside the grid with the explicit step on the device (the walls of the solids in the face kernels, the ghost cells of the solids in the order of the boundary list: level, velocities, momenta), within 1e-8 of the CPU run (the level to round-off).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "solids",
+  "device"
+ ],
+ "covers": [
+  "SFLOW device path (A 270): solids inside the grid, explicit step"
+ ],
+ "architect": "Hans Bihs"
+}

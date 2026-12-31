@@ -1,0 +1,22 @@
+{
+ "description": "NHFLOW 2D flume, h = 0.5 m, piston wavemaker at x- with paddle absorption (B 92 21, B 98 9, band B 538 0.25 - 2 Hz): the deviation from the linear near field of the paddle signal (wave_eta_arc) at the paddle face, moving-wall ghost cells; wall at x+, 5 m long, the reflected waves are back at the paddle after about 5 s",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "wavemaker.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "waves",
+  "iowave"
+ ],
+ "covers": [
+  "iowave_nhflow_active-wavegen (B 98 9)",
+  "iowave_paddle (paddle_gauge x-)",
+  "arc_paddle",
+  "nhflow_poisson / pcorr paddle_xm"
+ ]
+}

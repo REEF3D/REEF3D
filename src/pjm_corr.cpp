@@ -20,101 +20,101 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"pjm_corr.h"
-#include"pic_gfm.h"
-#include"solid_closed.h"
-#include"forcing_share.h"
-#include"solid_aperture.h"
-#include"lexer.h"
-#include"fdm.h" 
-#include"ghostcell.h"
-#include"poisson.h"
-#include"solver.h"
-#include"momentum.h"
-#include"ioflow.h"
-#include"heat.h"
-#include"concentration.h"
-#include"density_f.h"
-#include"density_df.h"
-#include"density_sf.h"
-#include"density_comp.h"
-#include"density_conc.h"
-#include"density_heat.h"
-#include"density_vof.h"
-#include"density_rheo.h"
-#include"density_pst.h"
-#include"CPM.h"
- 
-pjm_corr::pjm_corr(lexer* p, fdm *a, ghostcell *pgc, heat *&pheat, concentration *&pconc) : pcorr(p), pn(p), pressure_reference(p)
+#include "pjm_corr.h"
+#include "CPM.h"
+#include "concentration.h"
+#include "density_comp.h"
+#include "density_conc.h"
+#include "density_df.h"
+#include "density_f.h"
+#include "density_heat.h"
+#include "density_pst.h"
+#include "density_rheo.h"
+#include "density_sf.h"
+#include "density_vof.h"
+#include "fdm.h"
+#include "forcing_share.h"
+#include "ghostcell.h"
+#include "heat.h"
+#include "ioflow.h"
+#include "lexer.h"
+#include "momentum.h"
+#include "pic_gfm.h"
+#include "poisson.h"
+#include "rheology_cfd_3phase.h"
+#include "solid_aperture.h"
+#include "solid_closed.h"
+#include "solver.h"
+
+pjm_corr::pjm_corr(lexer *p, fdm *a, ghostcell *pgc, heat *&pheat, concentration *&pconc) : pcorr(p), pn(p), pressure_reference(p)
 {
     comp_ini(p);
 
-    if(p->F80==0 && p->F300==0 && p->W90==0)
+    if(p->F80 == 0 && p->F300 == 0 && p->W90 == 0)
     {
-        if(p->W30==0 && p->C10==0 && p->H10==0)
+        if(p->W30 == 0 && p->C10 == 0 && p->H10 == 0)
         {
-        if(p->X10==0 && p->Q10==0)
-        pd = new density_f(p);
-        
-        if(p->X10==0 && p->Q10>=1)
-        pd = new density_f(p);
-        
-        if(p->X10==1)  
-        pd = new density_df(p);        
+            if(p->X10 == 0 && p->Q10 == 0)
+                pd = new density_f(p);
+
+            if(p->X10 == 0 && p->Q10 >= 1)
+                pd = new density_f(p);
+
+            if(p->X10 == 1)
+                pd = new density_df(p);
         }
-        
-        if(p->H10==0 && p->W30==1)
-        pd = new density_comp(p);
-        
-        if(p->H10>0 && p->C10==0)
-        pd = new density_heat(p,pheat);
-        
-        if(p->C10>0 && p->H10==0)
-        pd = new density_conc(p,pconc);
+
+        if(p->H10 == 0 && p->W30 == 1)
+            pd = new density_comp(p);
+
+        if(p->H10 > 0 && p->C10 == 0)
+            pd = new density_heat(p, pheat);
+
+        if(p->C10 > 0 && p->H10 == 0)
+            pd = new density_conc(p, pconc);
     }
-    
-    if(p->F80>0 && p->H10==0 && p->W30==0  && p->F300==0 && p->W90==0)
-	pd = new density_vof(p);
-    
-    if(p->F30>0 && p->H10==0 && p->W30==0  && p->F300==0 && p->W90>0)
-    pd = new density_rheo(p);
-    
-    if(p->F300>=1)
-    pd = new density_rheo(p);
-    
-    
-    gcval_press=40;  
-	
-	gcval_u=7;
-	gcval_v=8;
-	gcval_w=9;
+
+    if(p->F80 > 0 && p->H10 == 0 && p->W30 == 0 && p->F300 == 0 && p->W90 == 0)
+        pd = new density_vof(p);
+
+    if(p->F30 > 0 && p->H10 == 0 && p->W30 == 0 && p->F300 == 0 && p->W90 > 0)
+        pd = new density_rheo(p);
+
+    if(p->F300 >= 1)
+        pd = new density_rheo(p);
+
+    gcval_press = 40;
+
+    gcval_u = 7;
+    gcval_v = 8;
+    gcval_w = 9;
 }
 
 pjm_corr::~pjm_corr()
 {
 }
 
-void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pgc, ioflow *pflow, field& uvel, field& vvel, field& wvel, double alpha)
+void pjm_corr::start(fdm *a, lexer *p, poisson *ppois, solver *psolv, ghostcell *pgc, ioflow *pflow, field &uvel, field &vvel, field &wvel, double alpha)
 {
-    if(p->mpirank==0 && (p->count%p->P12==0))
-    cout<<".";
-    
-    starttime=pgc->timer();
-    
-    amr_prepare(p,a,ppois,pgc,uvel,vvel,wvel,alpha);
+    if(p->mpirank == 0 && (p->count % p->P12 == 0))
+        cout << ".";
 
-    psolv->start(p,a,pgc,pcorr,a->rhsvec,5);
+    starttime = pgc->timer();
 
-    amr_finish(p,a,pgc,uvel,vvel,wvel,alpha);
+    amr_prepare(p, a, ppois, pgc, uvel, vvel, wvel, alpha);
 
-    p->poissoniter=p->solveriter;
+    psolv->start(p, a, pgc, pcorr, a->rhsvec, 5);
+
+    amr_finish(p, a, pgc, uvel, vvel, wvel, alpha);
+
+    p->poissoniter = p->solveriter;
 
     // poissontime: all projections of the step (the driver prints the sum and resets it)
-    const double ptime=pgc->timer()-starttime;
-	p->poissontime+=ptime;
+    const double ptime = pgc->timer() - starttime;
+    p->poissontime += ptime;
 
-	if(p->mpirank==0 && (p->count%p->P12==0))
-	cout<<"piter: "<<p->solveriter<<"  ptime: "<<setprecision(3)<<ptime<<endl;
+    if(p->mpirank == 0 && (p->count % p->P12 == 0))
+        cout << "piter: " << p->solveriter << "  ptime: " << setprecision(3) << ptime << endl;
 }
 
 // the parts of start before and after the solve (mesh refinement, cfd_amr: the composite solve of
@@ -124,284 +124,283 @@ void pjm_corr::amr_prepare(lexer *p, fdm *a, poisson *ppois, ghostcell *pgc, fie
     // W 32: the pressure at the start of the step, the reference of the compressibility terms. SSP
     // Runge-Kutta and N 40 5: the first stage (alpha 1). N 40 6: the half step (alpha 1/2); the full
     // step (alpha 1) keeps p(n), its pressure is p(n+1/2) of the half step
-    if(p->W32>0 && fabs(alpha-(p->N40==6 ? 0.5 : 1.0))<1.0e-12)
-    LOOP
-    pn(i,j,k) = a->press(i,j,k);
+    if(p->W32 > 0 && fabs(alpha - (p->N40 == 6 ? 0.5 : 1.0)) < 1.0e-12)
+        LOOP
+            pn(i, j, k) = a->press(i, j, k);
 
-	vel_setup(p,a,pgc,uvel,vvel,wvel,alpha);	
+    vel_setup(p, a, pgc, uvel, vvel, wvel, alpha);
 
     // D 1 2: the open fractions of the faces at the solids and the bed
-    solid_aperture_update(p,a,pgc);
+    solid_aperture_update(p, a, pgc);
 
-    rhs(p,a,pgc,uvel,vvel,wvel,alpha);
-    
-    ppois->start(p,a,pcorr);
+    rhs(p, a, pgc, uvel, vvel, wvel, alpha);
 
-    if(p->W32>0)
-    comp_terms(p,a,uvel,vvel,wvel,alpha);
+    ppois->start(p, a, pcorr);
+
+    if(p->W32 > 0)
+        comp_terms(p, a, uvel, vvel, wvel, alpha);
 }
 
 void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &vvel, field &wvel, double alpha)
 {
-    pgc->start4(p,pcorr,gcval_press);
-    presscorr(p,a,uvel,vvel,wvel,pcorr,alpha);
+    pgc->start4(p, pcorr, gcval_press);
+    presscorr(p, a, uvel, vvel, wvel, pcorr, alpha);
 
     // PIC single phase (F 81 1): the pressure is 0 at the free surface, no reference
     if(!gfm_single(p))
-    reference_start(p,a,pgc);
-	pgc->start4(p,a->press,gcval_press);
+        reference_start(p, a, pgc);
+    pgc->start4(p, a->press, gcval_press);
 
     // D 1 2: the pressure of the cells inside the solids from the fluid
-    solid_press_extend(p,a,pgc,a->press,gcval_press);
-    
-	ucorr(p,a,uvel,alpha);
-	vcorr(p,a,vvel,alpha);
-	wcorr(p,a,wvel,alpha);
+    solid_press_extend(p, a, pgc, a->press, gcval_press);
+
+    ucorr(p, a, uvel, alpha);
+    vcorr(p, a, vvel, alpha);
+    wcorr(p, a, wvel, alpha);
 }
 
-void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
+void pjm_corr::ucorr(lexer *p, fdm *a, field &uvel, double alpha)
 {
     // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface
     if(gfm_single(p))
     {
-    ULOOP
-    if(!solid_face_closed(p,a,i,j,k,1,0,0))
-	uvel(i,j,k) -= alpha*p->dt*CPOR1*PORVAL1*pic_gfm_grad(p,a,pcorr,i,j,k,1,0,0,p->DXP[IP])/pd->roface(p,a,1,0,0);
-    return;
+        ULOOP
+        if(!solid_face_closed(p, a, i, j, k, 1, 0, 0))
+            uvel(i, j, k) -= alpha * p->dt * CPOR1 * PORVAL1 * pic_gfm_grad(p, a, pcorr, i, j, k, 1, 0, 0, p->DXP[IP]) / pd->roface(p, a, 1, 0, 0);
+        return;
     }
 
     // X 49: the share of the face taken by the direct forcing is not corrected (forcing_share.h)
-    if(p->X49>0)
+    if(p->X49 > 0)
     {
+        ULOOP
+        if(!solid_face_closed(p, a, i, j, k, 1, 0, 0))
+            uvel(i, j, k) -= forcing_open_face(p, a, i, j, k, 0) * alpha * p->dt * CPOR1 * PORVAL1 * ((pcorr(i + 1, j, k) - pcorr(i, j, k)) / (p->DXP[IP] * pd->roface(p, a, 1, 0, 0)));
+        return;
+    }
+
     ULOOP
-    if(!solid_face_closed(p,a,i,j,k,1,0,0))
-	uvel(i,j,k) -= forcing_open_face(p,a,i,j,k,0)*alpha*p->dt*CPOR1*PORVAL1*((pcorr(i+1,j,k)-pcorr(i,j,k))
-	/(p->DXP[IP]*pd->roface(p,a,1,0,0)));
-    return;
-    }
-
-	ULOOP
-    if(!solid_face_closed(p,a,i,j,k,1,0,0))
-	uvel(i,j,k) -= alpha*p->dt*CPOR1*PORVAL1*((pcorr(i+1,j,k)-pcorr(i,j,k))
-	/(p->DXP[IP]*pd->roface(p,a,1,0,0)));
+    if(!solid_face_closed(p, a, i, j, k, 1, 0, 0))
+        uvel(i, j, k) -= alpha * p->dt * CPOR1 * PORVAL1 * ((pcorr(i + 1, j, k) - pcorr(i, j, k)) / (p->DXP[IP] * pd->roface(p, a, 1, 0, 0)));
 }
 
-void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
+void pjm_corr::vcorr(lexer *p, fdm *a, field &vvel, double alpha)
 {
     if(gfm_single(p))
     {
-    if(p->j_dir==1)
-    VLOOP
-    if(!solid_face_closed(p,a,i,j,k,0,1,0))
-	vvel(i,j,k) -= alpha*p->dt*CPOR2*PORVAL2*pic_gfm_grad(p,a,pcorr,i,j,k,0,1,0,p->DYP[JP])/pd->roface(p,a,0,1,0);
-    return;
+        if(p->j_dir == 1)
+            VLOOP
+        if(!solid_face_closed(p, a, i, j, k, 0, 1, 0))
+            vvel(i, j, k) -= alpha * p->dt * CPOR2 * PORVAL2 * pic_gfm_grad(p, a, pcorr, i, j, k, 0, 1, 0, p->DYP[JP]) / pd->roface(p, a, 0, 1, 0);
+        return;
     }
 
-    if(p->X49>0)
+    if(p->X49 > 0)
     {
-    if(p->j_dir==1)
-	VLOOP
-    if(!solid_face_closed(p,a,i,j,k,0,1,0))
-	vvel(i,j,k) -= forcing_open_face(p,a,i,j,k,1)*alpha*p->dt*CPOR2*PORVAL2*((pcorr(i,j+1,k)-pcorr(i,j,k))
-	/(p->DYP[JP]*pd->roface(p,a,0,1,0)));
-    return;
+        if(p->j_dir == 1)
+            VLOOP
+        if(!solid_face_closed(p, a, i, j, k, 0, 1, 0))
+            vvel(i, j, k) -= forcing_open_face(p, a, i, j, k, 1) * alpha * p->dt * CPOR2 * PORVAL2 * ((pcorr(i, j + 1, k) - pcorr(i, j, k)) / (p->DYP[JP] * pd->roface(p, a, 0, 1, 0)));
+        return;
     }
 
-    if(p->j_dir==1)
-	VLOOP
-    if(!solid_face_closed(p,a,i,j,k,0,1,0))
-	vvel(i,j,k) -= alpha*p->dt*CPOR2*PORVAL2*((pcorr(i,j+1,k)-pcorr(i,j,k))
-	/(p->DYP[JP]*pd->roface(p,a,0,1,0)));
+    if(p->j_dir == 1)
+        VLOOP
+    if(!solid_face_closed(p, a, i, j, k, 0, 1, 0))
+        vvel(i, j, k) -= alpha * p->dt * CPOR2 * PORVAL2 * ((pcorr(i, j + 1, k) - pcorr(i, j, k)) / (p->DYP[JP] * pd->roface(p, a, 0, 1, 0)));
 }
 
-void pjm_corr::wcorr(lexer* p, fdm* a, field& wvel,double alpha)
+void pjm_corr::wcorr(lexer *p, fdm *a, field &wvel, double alpha)
 {
     if(gfm_single(p))
     {
-    WLOOP
-    if(!solid_face_closed(p,a,i,j,k,0,0,1))
-	wvel(i,j,k) -= alpha*p->dt*CPOR3*PORVAL3*pic_gfm_grad(p,a,pcorr,i,j,k,0,0,1,p->DZP[KP])/pd->roface(p,a,0,0,1);
-    return;
+        WLOOP
+        if(!solid_face_closed(p, a, i, j, k, 0, 0, 1))
+            wvel(i, j, k) -= alpha * p->dt * CPOR3 * PORVAL3 * pic_gfm_grad(p, a, pcorr, i, j, k, 0, 0, 1, p->DZP[KP]) / pd->roface(p, a, 0, 0, 1);
+        return;
     }
 
-    if(p->X49>0)
+    if(p->X49 > 0)
     {
-    WLOOP
-    if(!solid_face_closed(p,a,i,j,k,0,0,1))
-	wvel(i,j,k) -= forcing_open_face(p,a,i,j,k,2)*alpha*p->dt*CPOR3*PORVAL3*((pcorr(i,j,k+1)-pcorr(i,j,k))
-	/(p->DZP[KP]*pd->roface(p,a,0,0,1)));
-    return;
+        WLOOP
+        if(!solid_face_closed(p, a, i, j, k, 0, 0, 1))
+            wvel(i, j, k) -= forcing_open_face(p, a, i, j, k, 2) * alpha * p->dt * CPOR3 * PORVAL3 * ((pcorr(i, j, k + 1) - pcorr(i, j, k)) / (p->DZP[KP] * pd->roface(p, a, 0, 0, 1)));
+        return;
     }
 
-	WLOOP
-    if(!solid_face_closed(p,a,i,j,k,0,0,1))
-	wvel(i,j,k) -= alpha*p->dt*CPOR3*PORVAL3*((pcorr(i,j,k+1)-pcorr(i,j,k))
-	/(p->DZP[KP]*pd->roface(p,a,0,0,1)));
+    WLOOP
+    if(!solid_face_closed(p, a, i, j, k, 0, 0, 1))
+        wvel(i, j, k) -= alpha * p->dt * CPOR3 * PORVAL3 * ((pcorr(i, j, k + 1) - pcorr(i, j, k)) / (p->DZP[KP] * pd->roface(p, a, 0, 0, 1)));
 }
 
-void pjm_corr::presscorr(lexer* p, fdm* a, field& uvel, field& vvel, field& wvel, field& pcorr, double alpha)
+void pjm_corr::presscorr(lexer *p, fdm *a, field &uvel, field &vvel, field &wvel, field &pcorr, double alpha)
 {
     // PIC single phase (F 81 1): 0 in the air (the gradients of the ghost fluid method do not use
     // the pressure there, pic_gfm_grad)
     if(gfm_single(p))
     {
-    // (F 41 2: the pressure of the air pocket of the cell, pic_gfm_air)
-    LOOP
-    a->press(i,j,k) = pic_gfm_water(p,a,i,j,k) ? a->press(i,j,k) + pcorr(i,j,k) : pic_gfm_air(p,i,j,k);
-    return;
+        // (F 41 2: the pressure of the air pocket of the cell, pic_gfm_air)
+        LOOP
+            a->press(i, j, k) = pic_gfm_water(p, a, i, j, k) ? a->press(i, j, k) + pcorr(i, j, k) : pic_gfm_air(p, i, j, k);
+        return;
     }
 
     LOOP
-    a->press(i,j,k) += pcorr(i,j,k); 
+        a->press(i, j, k) += pcorr(i, j, k);
 }
- 
-void pjm_corr::rhs(lexer *p, fdm* a, ghostcell *pgc, field &u, field &v, field &w,double alpha)
+
+void pjm_corr::rhs(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w, double alpha)
 {
-	
-    count=0;
+
+    count = 0;
     LOOP
     {
-	a->rhsvec.V[count]=0.0;
-    ++count;
+        a->rhsvec.V[count] = 0.0;
+        ++count;
     }
-    
+
     LOOP
-    pcorr(i,j,k)=0.0;
-    
-    pgc->start4(p,pcorr,1);
+        pcorr(i, j, k) = 0.0;
+
+    pgc->start4(p, pcorr, 1);
 
     // D 32: the faces closed in the solids (solid_closed.h) take no flux.  The forcing left the
     // share 1-H of the velocity there (H < 1 within the smoothing width of the solid surface) and
     // the next predictor would add the pressure gradient across the closed face: set to 0
     if(solid_walls(p))
-    LOOP
-    {
-        if(p->flag4[Ip1JK]>0 && solid_face_closed(p,a,i,j,k,1,0,0))
-        u(i,j,k) = 0.0;
-        if(p->flag4[Im1JK]>0 && solid_face_closed(p,a,i,j,k,-1,0,0))
-        u(i-1,j,k) = 0.0;
-
-        if(p->j_dir==1)
+        LOOP
         {
-        if(p->flag4[IJp1K]>0 && solid_face_closed(p,a,i,j,k,0,1,0))
-        v(i,j,k) = 0.0;
-        if(p->flag4[IJm1K]>0 && solid_face_closed(p,a,i,j,k,0,-1,0))
-        v(i,j-1,k) = 0.0;
-        }
+            if(p->flag4[Ip1JK] > 0 && solid_face_closed(p, a, i, j, k, 1, 0, 0))
+                u(i, j, k) = 0.0;
+            if(p->flag4[Im1JK] > 0 && solid_face_closed(p, a, i, j, k, -1, 0, 0))
+                u(i - 1, j, k) = 0.0;
 
-        if(p->flag4[IJKp1]>0 && solid_face_closed(p,a,i,j,k,0,0,1))
-        w(i,j,k) = 0.0;
-        if(p->flag4[IJKm1]>0 && solid_face_closed(p,a,i,j,k,0,0,-1))
-        w(i,j,k-1) = 0.0;
-    }
+            if(p->j_dir == 1)
+            {
+                if(p->flag4[IJp1K] > 0 && solid_face_closed(p, a, i, j, k, 0, 1, 0))
+                    v(i, j, k) = 0.0;
+                if(p->flag4[IJm1K] > 0 && solid_face_closed(p, a, i, j, k, 0, -1, 0))
+                    v(i, j - 1, k) = 0.0;
+            }
+
+            if(p->flag4[IJKp1] > 0 && solid_face_closed(p, a, i, j, k, 0, 0, 1))
+                w(i, j, k) = 0.0;
+            if(p->flag4[IJKm1] > 0 && solid_face_closed(p, a, i, j, k, 0, 0, -1))
+                w(i, j, k - 1) = 0.0;
+        }
 
     // D 1 2: the fluxes through the open fractions of the faces (solid_aperture.h); the faces at the
     // edges of the domain are whole
-    if(p->D1==2 && solid_walls(p))
+    if(p->D1 == 2 && solid_walls(p))
     {
-    count=0;
-    LOOP
-    {
-    const double Ae = p->flag4[Ip1JK]>0 ? a->apx(i,j,k) : 1.0;
-    const double Aw = p->flag4[Im1JK]>0 ? a->apx(i-1,j,k) : 1.0;
-    const double An = (p->j_dir==1 && p->flag4[IJp1K]>0) ? a->apy(i,j,k) : 1.0;
-    const double As = (p->j_dir==1 && p->flag4[IJm1K]>0) ? a->apy(i,j-1,k) : 1.0;
-    const double At = p->flag4[IJKp1]>0 ? a->apz(i,j,k) : 1.0;
-    const double Ab = p->flag4[IJKm1]>0 ? a->apz(i,j,k-1) : 1.0;
+        count = 0;
+        LOOP
+        {
+            const double Ae = p->flag4[Ip1JK] > 0 ? a->apx(i, j, k) : 1.0;
+            const double Aw = p->flag4[Im1JK] > 0 ? a->apx(i - 1, j, k) : 1.0;
+            const double An = (p->j_dir == 1 && p->flag4[IJp1K] > 0) ? a->apy(i, j, k) : 1.0;
+            const double As = (p->j_dir == 1 && p->flag4[IJm1K] > 0) ? a->apy(i, j - 1, k) : 1.0;
+            const double At = p->flag4[IJKp1] > 0 ? a->apz(i, j, k) : 1.0;
+            const double Ab = p->flag4[IJKm1] > 0 ? a->apz(i, j, k - 1) : 1.0;
 
-    a->rhsvec.V[count] =  -(Ae*u.V[IJK] - Aw*u.V[Im1JK])/(alpha*p->dt*p->DXN[IP])
-                          -(An*v.V[IJK] - As*v.V[IJm1K])/(alpha*p->dt*p->DYN[JP])*p->y_dir
-                          -(At*w.V[IJK] - Ab*w.V[IJKm1])/(alpha*p->dt*p->DZN[KP]);
-    ++count;
-    }
+            a->rhsvec.V[count] = -(Ae * u.V[IJK] - Aw * u.V[Im1JK]) / (alpha * p->dt * p->DXN[IP]) - (An * v.V[IJK] - As * v.V[IJm1K]) / (alpha * p->dt * p->DYN[JP]) * p->y_dir - (At * w.V[IJK] - Ab * w.V[IJKm1]) / (alpha * p->dt * p->DZN[KP]);
+            ++count;
+        }
     }
     else
     {
-    count=0;
-    LOOP
-    {
-    a->rhsvec.V[count] =  -(u.V[IJK] - u.V[Im1JK])/(alpha*p->dt*p->DXN[IP])
-                          -(v.V[IJK] - v.V[IJm1K])/(alpha*p->dt*p->DYN[JP])*p->y_dir
-                          -(w.V[IJK] - w.V[IJKm1])/(alpha*p->dt*p->DZN[KP]);
-                           
-    ++count;
-    }
-    }
-    
-    // CPM two-way coupling: mixture continuity, div(u) = -div(theta u_p)
-    if(CPM::coupled!=nullptr)
-    {
-        count=0;
+        count = 0;
         LOOP
         {
-        a->rhsvec.V[count] += CPM::coupled->Dsrc(i,j,k)/(alpha*p->dt);
-        ++count;
+            a->rhsvec.V[count] = -(u.V[IJK] - u.V[Im1JK]) / (alpha * p->dt * p->DXN[IP]) - (v.V[IJK] - v.V[IJm1K]) / (alpha * p->dt * p->DYN[JP]) * p->y_dir - (w.V[IJK] - w.V[IJKm1]) / (alpha * p->dt * p->DZN[KP]);
+
+            ++count;
+        }
+    }
+
+    // CPM two-way coupling: mixture continuity, div(u) = -div(theta u_p)
+    if(CPM::coupled != nullptr)
+    {
+        count = 0;
+        LOOP
+        {
+            a->rhsvec.V[count] += CPM::coupled->Dsrc(i, j, k) / (alpha * p->dt);
+            ++count;
+        }
+    }
+
+    // three-phase slide with imbibition (W 136): div(u) = dsrc, the water that fills the pores of the slide leaves the
+    // water next to it, the pore air joins the air
+    if(rheology_cfd_3phase::self != nullptr && rheology_cfd_3phase::self->imb)
+    {
+        count = 0;
+        LOOP
+        {
+            a->rhsvec.V[count] += rheology_cfd_3phase::self->dsrc(i, j, k) / (alpha * p->dt);
+            ++count;
         }
     }
 }
- 
-void pjm_corr::vel_setup(lexer *p, fdm* a, ghostcell *pgc, field &u, field &v, field &w,double alpha)
+
+void pjm_corr::vel_setup(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w, double alpha)
 {
-	pgc->start1(p,u,gcval_u);
-	pgc->start2(p,v,gcval_v);
-	pgc->start3(p,w,gcval_w);
+    pgc->start1(p, u, gcval_u);
+    pgc->start2(p, v, gcval_v);
+    pgc->start3(p, w, gcval_w);
 }
 
-void pjm_corr::upgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
+void pjm_corr::upgrad(lexer *p, fdm *a, slice &eta, slice &eta_n)
 {
     // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface, as in
     // the correction (pjm_corr::ucorr), so that the pressure is 0 at the surface after it
     if(gfm_single(p))
     {
-    ULOOP
-    a->F(i,j,k) -= PORVAL1*pic_gfm_grad(p,a,a->press,i,j,k,1,0,0,p->DXP[IP])/pd->roface(p,a,1,0,0);
-    return;
+        ULOOP
+        a->F(i, j, k) -= PORVAL1 * pic_gfm_grad(p, a, a->press, i, j, k, 1, 0, 0, p->DXP[IP]) / pd->roface(p, a, 1, 0, 0);
+        return;
     }
 
     ULOOP
-    a->F(i,j,k) -= PORVAL1*(a->press(i+1,j,k)-a->press(i,j,k))/(p->DXP[IP]*pd->roface(p,a,1,0,0));
+    a->F(i, j, k) -= PORVAL1 * (a->press(i + 1, j, k) - a->press(i, j, k)) / (p->DXP[IP] * pd->roface(p, a, 1, 0, 0));
 }
 
-void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
+void pjm_corr::vpgrad(lexer *p, fdm *a, slice &eta, slice &eta_n)
 {
     // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface, as in
     // the correction (pjm_corr::vcorr), so that the pressure is 0 at the surface after it
     if(gfm_single(p))
     {
-    if(p->j_dir==1)
-    VLOOP
-    a->G(i,j,k) -= PORVAL2*pic_gfm_grad(p,a,a->press,i,j,k,0,1,0,p->DYP[JP])/pd->roface(p,a,0,1,0);
-    return;
+        if(p->j_dir == 1)
+            VLOOP
+        a->G(i, j, k) -= PORVAL2 * pic_gfm_grad(p, a, a->press, i, j, k, 0, 1, 0, p->DYP[JP]) / pd->roface(p, a, 0, 1, 0);
+        return;
     }
 
-    if(p->j_dir==1)
-    VLOOP
-    a->G(i,j,k) -= PORVAL2*(a->press(i,j+1,k)-a->press(i,j,k))/(p->DYP[JP]*pd->roface(p,a,0,1,0));
+    if(p->j_dir == 1)
+        VLOOP
+    a->G(i, j, k) -= PORVAL2 * (a->press(i, j + 1, k) - a->press(i, j, k)) / (p->DYP[JP] * pd->roface(p, a, 0, 1, 0));
 }
 
-void pjm_corr::wpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
+void pjm_corr::wpgrad(lexer *p, fdm *a, slice &eta, slice &eta_n)
 {
     // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface, as in
     // the correction (pjm_corr::wcorr), so that the pressure is 0 at the surface after it
     if(gfm_single(p))
     {
-    WLOOP
-    a->H(i,j,k) -= PORVAL3*pic_gfm_grad(p,a,a->press,i,j,k,0,0,1,p->DZP[KP])/pd->roface(p,a,0,0,1);
-    return;
+        WLOOP
+        a->H(i, j, k) -= PORVAL3 * pic_gfm_grad(p, a, a->press, i, j, k, 0, 0, 1, p->DZP[KP]) / pd->roface(p, a, 0, 0, 1);
+        return;
     }
 
     WLOOP
-    a->H(i,j,k) -= PORVAL3*(a->press(i,j,k+1)-a->press(i,j,k))/(p->DZP[KP]*pd->roface(p,a,0,0,1));
+    a->H(i, j, k) -= PORVAL3 * (a->press(i, j, k + 1) - a->press(i, j, k)) / (p->DZP[KP] * pd->roface(p, a, 0, 0, 1));
 }
 
-void pjm_corr::ini(lexer*p,fdm* a, ghostcell *pgc)
+void pjm_corr::ini(lexer *p, fdm *a, ghostcell *pgc)
 {
-    reference_ini(p,a,pgc);
+    reference_ini(p, a, pgc);
 
     LOOP
-    pn(i,j,k) = a->press(i,j,k);
+        pn(i, j, k) = a->press(i, j, k);
 }
-
-
-
 

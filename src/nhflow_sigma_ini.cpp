@@ -20,55 +20,58 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"nhflow_sigma.h"
-#include"lexer.h"
-#include"fdm_nhf.h"
-#include"ghostcell.h"
+#include "fdm_nhf.h"
+#include "ghostcell.h"
+#include "lexer.h"
+#include "nhflow_sigma.h"
 
-#define WLVL (fabs(d->WL(i,j))>(p->A544)?d->WL(i,j):1.0e20)
+#define WLVL (fabs(d->WL(i, j)) > (p->A544) ? d->WL(i, j) : 1.0e20)
 
 void nhflow_sigma::sigma_ini(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &eta)
-{	
-    d->wd_criterion=p->A544;
-    
+{
+    d->wd_criterion = p->A544;
+
     FLOOP
-    p->sig[FIJK] =  p->ZN[KP];
-    
+    p->sig[FIJK] = p->ZN[KP];
+
     // bc
     SLICELOOP4
     {
-        k=0;
-        if(p->nb5==-2)
+        k = 0;
+        if(p->nb5 == -2)
         {
             p->sig[FIJKm1] = p->ZN[KM1];
-            p->sig[FIJKm2] = p->ZN[KM2];
-            p->sig[FIJKm3] = p->ZN[KM3];
+            if(k - 2 >= p->kmin)
+                p->sig[FIJKm2] = p->ZN[KM2];
+            if(k - 3 >= p->kmin)
+                p->sig[FIJKm3] = p->ZN[KM3];
         }
-        
-        k=p->knoz;
-        if(p->nb6==-2)
+
+        k = p->knoz;
+        if(p->nb6 == -2)
         {
             p->sig[FIJKp1] = p->ZN[KP1];
-            p->sig[FIJKp2] = p->ZN[KP2];
-            p->sig[FIJKp3] = p->ZN[KP3];
-        } 
+            if(k + 2 < p->kmin + p->kmaxF)
+                p->sig[FIJKp2] = p->ZN[KP2];
+            if(k + 3 < p->kmin + p->kmaxF)
+                p->sig[FIJKp3] = p->ZN[KP3];
+        }
     }
-    
-    pgc->start7S(p,p->sig,1);
 
-    
+    pgc->start7S(p, p->sig, 1);
+
     SLICELOOP4
     {
-    d->Bx(i,j) = 0.0;
-    d->By(i,j) = 0.0;
+        d->Bx(i, j) = 0.0;
+        d->By(i, j) = 0.0;
     }
-    
-    pgc->gcsl_start4(p,d->Bx,50);
-    pgc->gcsl_start4(p,d->By,50);
-    
+
+    pgc->gcsl_start4(p, d->Bx, 50);
+    pgc->gcsl_start4(p, d->By, 50);
+
     SLICELOOP4
     p->sigz[IJ] = 0.0;
-    
+
     SLICELOOP4
     p->sigt[FIJK] = 0.0;
 }

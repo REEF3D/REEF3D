@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_nh",
+ "ctrl_add": [
+  "A 519 2",
+  "B 50 0.05",
+  "B 57 0.05"
+ ],
+ "description": "nhflow_3d_rk3_waves_oblique_nh with bed and wall friction (A 519 2, ks 0.05 m at the bed and the side walls): the implicit bed friction of the bottom cells after the update of the stage (nhflow_bcmom::bed_friction_update) and the friction of the side walls y = 0 and y = 8 m on u and w (wall_friction); the CPU run of the device cases `_a500_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "nonhydrostatic",
+  "waves"
+ ],
+ "covers": [
+  "NHFLOW bed and wall friction A 519 2 with the explicit step"
+ ],
+ "architect": "Hans Bihs"
+}

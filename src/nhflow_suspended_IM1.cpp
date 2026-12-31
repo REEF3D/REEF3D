@@ -20,32 +20,33 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"nhflow_suspended_IM1.h"
-#include"lexer.h"
-#include"fdm_nhf.h"
-#include"ghostcell.h"
-#include"sediment_inflow.h"
-#include"nhflow_scalar_convection.h"
-#include"nhflow_diffusion.h"
-#include"ioflow.h"
-#include"solver.h"
-#include"sediment_fdm.h"
-#include"ckpt_registry.h"
+#include "nhflow_suspended_IM1.h"
+#include "ckpt_registry.h"
+#include "fdm_nhf.h"
+#include "ghostcell.h"
+#include "ioflow.h"
+#include "lexer.h"
+#include "nhflow_breaking_profile.h"
+#include "nhflow_diffusion.h"
+#include "nhflow_scalar_convection.h"
+#include "sediment_fdm.h"
+#include "sediment_inflow.h"
+#include "solver.h"
 
-nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p)
+nhflow_suspended_IM1::nhflow_suspended_IM1(lexer *p) : ED(p), RT(p)
 {
-	gcval_susp=60;
+    gcval_susp = 60;
 
-    p->Darray(WVEL,p->imax*p->jmax*(p->kmax+2));
-    p->Darray(WLN,p->imax*p->jmax);
-    p->Iarray(WETS,p->imax*p->jmax);
-    wl_ini=0;
-    
+    p->Darray(WVEL, p->imax * p->jmax * (p->kmax + 2));
+    p->Darray(WLN, p->imax * p->jmax);
+    p->Iarray(WETS, p->imax * p->jmax);
+    wl_ini = 0;
+
     SLICEBASELOOP
-    ED(i,j)=RT(i,j)=0.0;
-    
-    acc[0]=acc[1]=0.0;
-    ckid = ckpt_registry::add_raw(p,acc,2,false);
+    ED(i, j) = RT(i, j) = 0.0;
+
+    acc[0] = acc[1] = 0.0;
+    ckid = ckpt_registry::add_raw(p, acc, 2, false);
 }
 
 nhflow_suspended_IM1::~nhflow_suspended_IM1()
@@ -55,84 +56,84 @@ nhflow_suspended_IM1::~nhflow_suspended_IM1()
 
 void nhflow_suspended_IM1::start(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_scalar_convection *pconvec, nhflow_diffusion *pdiff, solver *psolv, ioflow *pflow, sediment_fdm *s)
 {
-    starttime=pgc->timer();
-    wet_columns(p,d);
+    starttime = pgc->timer();
+    wet_columns(p, d);
     pconvec->wet_mask(WETS);
-    drysave(p,d,s);
-    clearrhs(p,d);
-    fill_wvel(p,d,pgc,s);
-    inflow_conc(p,d,s);
-    pconvec->start(p,d,d->CONC,4,d->U,d->V,WVEL);
-    
+    drysave(p, d, s);
+    clearrhs(p, d);
+    fill_wvel(p, d, pgc, s);
+    inflow_conc(p, d, s);
+    pconvec->start(p, d, d->CONC, 4, d->U, d->V, WVEL);
+
     // diffusion: conservative for D*C (diffusion()); curvilinear grid (G 50): the chain-rule form of nhflow_idiff
-    if(p->geo_curv==1)
-    pdiff->diff_scalar(p,d,pgc,psolv,d->CONC,1.0,1.0);
+    if(p->geo_curv == 1)
+        pdiff->diff_scalar(p, d, pgc, psolv, d->CONC, 1.0, 1.0);
     else
-    diffusion(p,d);
-    settling_fit(p,d,s);
-	suspsource(p,d,d->CONC,s);
-	timesource(p,d,d->CONC);
-    bcsusp_start(p,d,pgc,s,d->CONC);
-    
+        diffusion(p, d);
+    settling_fit(p, d, s);
+    suspsource(p, d, d->CONC, s);
+    timesource(p, d, d->CONC);
+    bcsusp_start(p, d, pgc, s, d->CONC);
+
     // stopping criterion of the solve: N 43 (1e-5) is an absolute residual in 1/s per cell, far above the
     // concentrations of a suspended load (1e-5 to 1e-2); with it the solve stops after one iteration and leaves
     // an error of 1e-4 of the suspended volume per 100 steps in the sediment balance (thin water: more)
     {
-    const double n43 = p->N43;
-    p->N43 = MIN(n43, 1.0e-12);
-    
-    psolv->startV(p,pgc,d->CONC,d->rhsvec,d->M,4);
-    
-    p->N43 = n43;
+        const double n43 = p->N43;
+        p->N43 = MIN(n43, 1.0e-12);
+
+        psolv->startV(p, pgc, d->CONC, d->rhsvec, d->M, 4);
+
+        p->N43 = n43;
     }
-	pgc->start60V(p,d->CONC,gcval_susp);
-    fillconc(p,d,pgc,s);
-    
+    pgc->start60V(p, d->CONC, gcval_susp);
+    fillconc(p, d, pgc, s);
+
     // the exchange with the bed of this solve, for the bed update (S 62 1)
-    exchange_sum(p,d,s);
-    
+    exchange_sum(p, d, s);
+
     // depth belonging to the new concentration, for the D^n/D^(n+1) ratio of the next time step
     SLICELOOP4
-    WLN[IJ] = d->WL(i,j);
-    wl_ini=1;
-    
-	p->susptime=pgc->timer()-starttime;
-	p->suspiter=p->solveriter;
-	if(p->mpirank==0 && (p->count%p->P12==0))
-	cout<<"suspiter: "<<p->suspiter<<"  susptime: "<<setprecision(3)<<p->susptime<<endl;
-    
+    WLN[IJ] = d->WL(i, j);
+    wl_ini = 1;
+
+    p->susptime = pgc->timer() - starttime;
+    p->suspiter = p->solveriter;
+    if(p->mpirank == 0 && (p->count % p->P12 == 0))
+        cout << "suspiter: " << p->suspiter << "  susptime: " << setprecision(3) << p->susptime << endl;
+
     // sediment balance (every P 12 steps): suspended volume, bed change (solids) since the start, the sediment
     // of dried columns not yet deposited and the exchange since the last bed update, which the bed takes in the
     // next sediment step (S 62 1); closed domains: the sum stays constant when the sediment time step is the flow
     // time since the last bed update (S 15 4, or S 15 3 with S 42 1, S 44 1) and S 17 1, S 35 1
-    if(p->count%p->P12==0)
+    if(p->count % p->P12 == 0)
     {
-    double vol=0.0, bed=0.0, dry=0.0, pend=0.0;
-    
-    // the plan area of a column: on a curvilinear grid (G 50) AREA2D (DXN, DYN are the spacings of the index grid)
-    auto area = [&](int a, int b) { const int q = (a-p->imin)*p->jmax + (b-p->jmin); return p->geo_curv==1 ? p->AREA2D[q] : p->DXN[a+marge]*p->DYN[b+marge]; };
-    
-    SLICELOOP4
-    pend += ED(i,j)*area(i,j);
-    
-    LOOP
-    if(p->DF[IJK]>0 && WETS[IJ]==1)
-    vol += MAX(d->CONC[IJK],0.0)*p->DZN[KP]*MAX(d->WL(i,j),0.0)*area(i,j);
-    
-    SEDSLICELOOP
-    {
-    bed += (1.0-p->S24)*(s->bedzh(i,j)-s->bedzh0(i,j))*area(i,j);
-    dry += s->dryd(i,j)*area(i,j);
-    }
-    
-    vol = pgc->globalsum(vol);
-    bed = pgc->globalsum(bed);
-    dry = pgc->globalsum(dry);
-    pend = pgc->globalsum(pend);
-    
-    if(p->mpirank==0)
-    cout<<"suspended load (S 12): volume "<<setprecision(8)<<vol<<" m^3, bed change "<<bed<<" m^3, dried columns "<<dry
-        <<" m^3, pending exchange "<<-pend<<" m^3, balance "<<vol+bed+dry-pend<<" m^3"<<endl;
+        double vol = 0.0, bed = 0.0, dry = 0.0, pend = 0.0;
+
+        // the plan area of a column: on a curvilinear grid (G 50) AREA2D (DXN, DYN are the spacings of the index grid)
+        auto area = [&](int a, int b)
+        { const int q = (a-p->imin)*p->jmax + (b-p->jmin); return p->geo_curv==1 ? p->AREA2D[q] : p->DXN[a+marge]*p->DYN[b+marge]; };
+
+        SLICELOOP4
+        pend += ED(i, j) * area(i, j);
+
+        LOOP if(p->DF[IJK] > 0 && WETS[IJ] == 1)
+            vol += MAX(d->CONC[IJK], 0.0) * p->DZN[KP] * MAX(d->WL(i, j), 0.0) * area(i, j);
+
+        SEDSLICELOOP
+        {
+            bed += (1.0 - p->S24) * (s->bedzh(i, j) - s->bedzh0(i, j)) * area(i, j);
+            dry += s->dryd(i, j) * area(i, j);
+        }
+
+        vol = pgc->globalsum(vol);
+        bed = pgc->globalsum(bed);
+        dry = pgc->globalsum(dry);
+        pend = pgc->globalsum(pend);
+
+        if(p->mpirank == 0)
+            cout << "suspended load (S 12): volume " << setprecision(8) << vol << " m^3, bed change " << bed << " m^3, dried columns " << dry
+                 << " m^3, pending exchange " << -pend << " m^3, balance " << vol + bed + dry - pend << " m^3" << endl;
     }
 }
 
@@ -148,31 +149,31 @@ to the bed (drysave), as for the dry columns of the explicit momentum.
 --------------------------------------------------------------------*/
 void nhflow_suspended_IM1::wet_columns(lexer *p, fdm_nhf *d)
 {
-    const double hmin = p->A534==1 ? p->A544 : 0.0;
-    
-    for(i=p->imin; i<p->imin+p->imax; ++i)
-    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
-    WETS[IJ] = (p->wet[IJ]==1 && d->WL(i,j)>hmin) ? 1 : 0;
+    const double hmin = p->A534 == 1 ? p->A544 : 0.0;
+
+    for(i = p->imin; i < p->imin + p->imax; ++i)
+        for(j = p->jmin; j < p->jmin + p->jmax; ++j)
+            WETS[IJ] = (p->wet[IJ] == 1 && d->WL(i, j) > hmin) ? 1 : 0;
 }
 
-void nhflow_suspended_IM1::timesource(lexer* p, fdm_nhf *d, double *FN)
+void nhflow_suspended_IM1::timesource(lexer *p, fdm_nhf *d, double *FN)
 {
     // conservative form for D*C with the transport coefficients divided by D^(n+1):
     //   (D^(n+1) C^(n+1) - D^n C^n)/(D^(n+1) dt) = C^(n+1)/dt - (D^n/D^(n+1)) C^n/dt
     // D^n: depth at the end of the last solve (includes bed changes and the flow step since then)
-    int count=0;
-    double hn,ho;
+    int count = 0;
+    double hn, ho;
 
     LOOP
     {
-        hn = MAX(d->WL(i,j),1.0e-20);
-        ho = wl_ini==1?MAX(WLN[IJ],0.0):hn;
-        
-        d->M.p[count]+= 1.0/p->dt;
+        hn = MAX(d->WL(i, j), 1.0e-20);
+        ho = wl_ini == 1 ? MAX(WLN[IJ], 0.0) : hn;
 
-        d->rhsvec.V[count] += d->L[IJK] + (ho/hn)*d->CONC[IJK]/p->dt;
+        d->M.p[count] += 1.0 / p->dt;
 
-	++count;
+        d->rhsvec.V[count] += d->L[IJK] + (ho / hn) * d->CONC[IJK] / p->dt;
+
+        ++count;
     }
 }
 
@@ -184,15 +185,15 @@ void nhflow_suspended_IM1::drysave(lexer *p, fdm_nhf *d, sediment_fdm *s)
 {
     // columns that fell dry since the last solve: the solve sets their concentration to zero,
     // so the sediment they still hold (D^n C^n) is handed to the bed (deposited by the Exner step)
-    if(wl_ini==0)
-    return;
-    
+    if(wl_ini == 0)
+        return;
+
     SLICELOOP4
-    if(WETS[IJ]==0)
+    if(WETS[IJ] == 0)
     {
         KLOOP
         PCHECK
-        s->dryd(i,j) += MAX(d->CONC[IJK],0.0)*p->DZN[KP]*MAX(WLN[IJ],0.0);
+        s->dryd(i, j) += MAX(d->CONC[IJK], 0.0) * p->DZN[KP] * MAX(WLN[IJ], 0.0);
     }
 }
 
@@ -204,23 +205,23 @@ void nhflow_suspended_IM1::fill_wvel(lexer *p, fdm_nhf *d, ghostcell *pgc, sedim
     // Face k lies between cells k-1 and k; bed (k=0) and surface (k=knoz) faces stay closed,
     // bed exchange is handled by suspsource().
     // S 127 1: hindered settling (Richardson-Zaki), in the bed exchange as well (suspsource); S 127 0: ws
-    double ws_eff,nval,Re_p,cface;
+    double ws_eff, nval, Re_p, cface;
 
-    Re_p = s->ws*p->S20/p->W2;
-    nval = (4.7 + 0.41*pow(Re_p,0.75))/(1 + 0.175*pow(Re_p,0.75));
+    Re_p = s->ws * p->S20 / p->W2;
+    nval = (4.7 + 0.41 * pow(Re_p, 0.75)) / (1 + 0.175 * pow(Re_p, 0.75));
 
     FLOOP
     {
-    WVEL[FIJK] = 0.0;
+        WVEL[FIJK] = 0.0;
 
-        if(k>0 && k<p->knoz && p->DF[IJK]>0 && WETS[IJ]==1)
+        if(k > 0 && k < p->knoz && p->DF[IJK] > 0 && WETS[IJ] == 1)
         {
-        cface = 0.5*(d->CONC[IJK] + d->CONC[IJKm1]);
-        ws_eff = s->ws;
-        
-        if(p->S127==1)
-        ws_eff *= pow(MAX(1.0 - cface/0.635, 0.0), nval);
-        WVEL[FIJK] = d->omegaF[FIJK] - ws_eff;
+            cface = 0.5 * (d->CONC[IJK] + d->CONC[IJKm1]);
+            ws_eff = s->ws;
+
+            if(p->S127 == 1)
+                ws_eff *= pow(MAX(1.0 - cface / 0.635, 0.0), nval);
+            WVEL[FIJK] = d->omegaF[FIJK] - ws_eff;
         }
     }
 }
@@ -247,156 +248,190 @@ explicit: the mixed terms, D eps s_x C_sigma through the vertical faces of the c
 --------------------------------------------------------------------*/
 void nhflow_suspended_IM1::diffusion(lexer *p, fdm_nhf *d)
 {
-    const bool ydir = p->j_dir==1;
+    const bool ydir = p->j_dir == 1;
     const double *C = d->CONC;
-    
-    auto c3 = [&](int a, int b, int c) { return (a-p->imin)*p->jmax*p->kmax + (b-p->jmin)*p->kmax + c-p->kmin; };
-    auto f3 = [&](int a, int b, int c) { return (a-p->imin)*p->jmax*p->kmaxF + (b-p->jmin)*p->kmaxF + c-p->kmin; };
-    auto c2 = [&](int a, int b) { return (a-p->imin)*p->jmax + (b-p->jmin); };
-    
+
+    auto c3 = [&](int a, int b, int c)
+    { return (a - p->imin) * p->jmax * p->kmax + (b - p->jmin) * p->kmax + c - p->kmin; };
+    auto f3 = [&](int a, int b, int c)
+    { return (a - p->imin) * p->jmax * p->kmaxF + (b - p->jmin) * p->kmaxF + c - p->kmin; };
+    auto c2 = [&](int a, int b)
+    { return (a - p->imin) * p->jmax + (b - p->jmin); };
+
     // a cell of the solve
     auto act = [&](int a, int b, int c)
     {
-        if(c<0 || c>=p->knoz)
-        return false;
-        
-        const int q = c3(a,b,c);
-        return p->flag4[q]>0 && p->DF[q]>0 && WETS[c2(a,b)]==1;
+        if(c < 0 || c >= p->knoz)
+            return false;
+
+        const int q = c3(a, b, c);
+        return p->flag4[q] > 0 && p->DF[q] > 0 && WETS[c2(a, b)] == 1;
     };
-    
-    auto eps = [&](int a, int b, int c) { const int q = c3(a,b,c); return d->VISC[q] + d->EV0[q]; };
-    auto wl  = [&](int a, int b) { return MAX(d->WL(a,b),1.0e-20); };
-    
+
+    auto eps = [&](int a, int b, int c)
+    { const int q = c3(a,b,c); return d->VISC[q] + d->EV0[q]; };
+
+    // S 135: the breaking viscosity vb (A 550) in the sediment diffusivity: along the layers (horizontal faces) in full,
+    // on the sigma faces (vertical diffusion) with the share S 135; the mixed terms and the sigx, sigy parts of the
+    // sigma faces keep eps (as the momentum with A 556 < 1, nhflow_vbsig). The momentum takes vb on the sigma faces
+    // with A 556, the sediment with S 135: the vertical mixing of the sediment by the breaking turbulence does not
+    // depend on how much of it the momentum (which has the k-omega viscosity as well) needs
+    const double fb = (p->S135 > 0.0 && p->A550 > 0) ? p->S135 : 0.0;
+    auto vbl = [&](int a, int b, int c)
+    { return (fb > 0.0 && c >= 0 && c < p->knoz) ? nhflow_vb_layer(p, d, a, b, c) : 0.0; };
+    // S 137: the turbulence of the plunging jet, sqrt(k) 0.1 H_b with k = k_p exp(-d/(S 139 H_b)), d the depth of the
+    // cell below the surface (nhflow_breaking::plunge), in all directions; S 144 its share in the sediment diffusivity
+    // (the bed shear of bedshear_nhflow keeps the impact in full): with S 139 3 and S 142 20 it is estimated at 0.05-0.1 m^2/s
+    // over the whole column, mixes the sand lifted at the impact up to the surface and lets the undertow carry it
+    // offshore of the breakpoint
+    auto epl = [&](int a, int b, int c)
+    {
+        if(p->S137 <= 0.0 || p->S144 <= 0.0 || c < 0 || c >= p->knoz || d->plk(a, b) <= 0.0 || d->plh(a, b) <= 0.0)
+            return 0.0;
+
+        const double ds = (1.0 - p->ZP[c + marge]) * MAX(d->WL(a, b), 0.0);
+
+        return p->S144 * 0.1 * d->plh(a, b) * sqrt(d->plk(a, b) * exp(-ds / (MAX(p->S139, 1.0e-6) * d->plh(a, b))));
+    };
+    auto epsh = [&](int a, int b, int c)
+    { return eps(a, b, c) + vbl(a, b, c) + epl(a, b, c); };
+    auto epsv = [&](int a, int b, int c)
+    { return eps(a, b, c) + fb * vbl(a, b, c) + epl(a, b, c); };
+    auto wl = [&](int a, int b)
+    { return MAX(d->WL(a, b), 1.0e-20); };
+
     // sigma slopes at the cell centre
-    auto sxc = [&](int a, int b, int c) { return 0.5*(p->sigx[f3(a,b,c)] + p->sigx[f3(a,b,c+1)]); };
-    auto syc = [&](int a, int b, int c) { return 0.5*(p->sigy[f3(a,b,c)] + p->sigy[f3(a,b,c+1)]); };
-    
+    auto sxc = [&](int a, int b, int c)
+    { return 0.5 * (p->sigx[f3(a, b, c)] + p->sigx[f3(a, b, c + 1)]); };
+    auto syc = [&](int a, int b, int c)
+    { return 0.5 * (p->sigy[f3(a, b, c)] + p->sigy[f3(a, b, c + 1)]); };
+
     // gradients at the cell centre: central, one-sided next to cells outside the solve
     auto dcds = [&](int a, int b, int c)
     {
-        const bool up = act(a,b,c+1), dn = act(a,b,c-1);
-        
+        const bool up = act(a, b, c + 1), dn = act(a, b, c - 1);
+
         if(up && dn)
-        return (C[c3(a,b,c+1)] - C[c3(a,b,c-1)])/(p->DZP[c+marge] + p->DZP[c-1+marge]);
-        
+            return (C[c3(a, b, c + 1)] - C[c3(a, b, c - 1)]) / (p->DZP[c + marge] + p->DZP[c - 1 + marge]);
+
         if(up)
-        return (C[c3(a,b,c+1)] - C[c3(a,b,c)])/p->DZP[c+marge];
-        
+            return (C[c3(a, b, c + 1)] - C[c3(a, b, c)]) / p->DZP[c + marge];
+
         if(dn)
-        return (C[c3(a,b,c)] - C[c3(a,b,c-1)])/p->DZP[c-1+marge];
-        
+            return (C[c3(a, b, c)] - C[c3(a, b, c - 1)]) / p->DZP[c - 1 + marge];
+
         return 0.0;
     };
-    
+
     auto dcdx = [&](int a, int b, int c)
     {
-        const bool e = act(a+1,b,c), w = act(a-1,b,c);
-        
+        const bool e = act(a + 1, b, c), w = act(a - 1, b, c);
+
         if(e && w)
-        return (C[c3(a+1,b,c)] - C[c3(a-1,b,c)])/(p->DXP[a+marge] + p->DXP[a-1+marge]);
-        
+            return (C[c3(a + 1, b, c)] - C[c3(a - 1, b, c)]) / (p->DXP[a + marge] + p->DXP[a - 1 + marge]);
+
         if(e)
-        return (C[c3(a+1,b,c)] - C[c3(a,b,c)])/p->DXP[a+marge];
-        
+            return (C[c3(a + 1, b, c)] - C[c3(a, b, c)]) / p->DXP[a + marge];
+
         if(w)
-        return (C[c3(a,b,c)] - C[c3(a-1,b,c)])/p->DXP[a-1+marge];
-        
+            return (C[c3(a, b, c)] - C[c3(a - 1, b, c)]) / p->DXP[a - 1 + marge];
+
         return 0.0;
     };
-    
+
     auto dcdy = [&](int a, int b, int c)
     {
-        const bool e = act(a,b+1,c), w = act(a,b-1,c);
-        
+        const bool e = act(a, b + 1, c), w = act(a, b - 1, c);
+
         if(e && w)
-        return (C[c3(a,b+1,c)] - C[c3(a,b-1,c)])/(p->DYP[b+marge] + p->DYP[b-1+marge]);
-        
+            return (C[c3(a, b + 1, c)] - C[c3(a, b - 1, c)]) / (p->DYP[b + marge] + p->DYP[b - 1 + marge]);
+
         if(e)
-        return (C[c3(a,b+1,c)] - C[c3(a,b,c)])/p->DYP[b+marge];
-        
+            return (C[c3(a, b + 1, c)] - C[c3(a, b, c)]) / p->DYP[b + marge];
+
         if(w)
-        return (C[c3(a,b,c)] - C[c3(a,b-1,c)])/p->DYP[b-1+marge];
-        
+            return (C[c3(a, b, c)] - C[c3(a, b - 1, c)]) / p->DYP[b - 1 + marge];
+
         return 0.0;
     };
-    
+
     // mixed fluxes: the face between (a,b,c) and (a+1,b,c), (a,b+1,c), (a,b,c+1)
     auto fx = [&](int a, int b, int c)
     {
-        if(!act(a,b,c) || !act(a+1,b,c))
-        return 0.0;
-        
-        return 0.5*(wl(a,b) + wl(a+1,b)) * 0.5*(eps(a,b,c) + eps(a+1,b,c))
-             * 0.5*(sxc(a,b,c) + sxc(a+1,b,c)) * 0.5*(dcds(a,b,c) + dcds(a+1,b,c));
+        if(!act(a, b, c) || !act(a + 1, b, c))
+            return 0.0;
+
+        return 0.5 * (wl(a, b) + wl(a + 1, b)) * 0.5 * (eps(a, b, c) + eps(a + 1, b, c)) * 0.5 * (sxc(a, b, c) + sxc(a + 1, b, c)) * 0.5 * (dcds(a, b, c) + dcds(a + 1, b, c));
     };
-    
+
     auto fy = [&](int a, int b, int c)
     {
-        if(!act(a,b,c) || !act(a,b+1,c))
-        return 0.0;
-        
-        return 0.5*(wl(a,b) + wl(a,b+1)) * 0.5*(eps(a,b,c) + eps(a,b+1,c))
-             * 0.5*(syc(a,b,c) + syc(a,b+1,c)) * 0.5*(dcds(a,b,c) + dcds(a,b+1,c));
+        if(!act(a, b, c) || !act(a, b + 1, c))
+            return 0.0;
+
+        return 0.5 * (wl(a, b) + wl(a, b + 1)) * 0.5 * (eps(a, b, c) + eps(a, b + 1, c)) * 0.5 * (syc(a, b, c) + syc(a, b + 1, c)) * 0.5 * (dcds(a, b, c) + dcds(a, b + 1, c));
     };
-    
+
     auto fz = [&](int a, int b, int c)
     {
-        if(!act(a,b,c) || !act(a,b,c+1))
-        return 0.0;
-        
-        double v = p->sigx[f3(a,b,c+1)]*0.5*(dcdx(a,b,c) + dcdx(a,b,c+1));
-        
+        if(!act(a, b, c) || !act(a, b, c + 1))
+            return 0.0;
+
+        double v = p->sigx[f3(a, b, c + 1)] * 0.5 * (dcdx(a, b, c) + dcdx(a, b, c + 1));
+
         if(ydir)
-        v += p->sigy[f3(a,b,c+1)]*0.5*(dcdy(a,b,c) + dcdy(a,b,c+1));
-        
-        return 0.5*(eps(a,b,c) + eps(a,b,c+1))*v;
+            v += p->sigy[f3(a, b, c + 1)] * 0.5 * (dcdy(a, b, c) + dcdy(a, b, c + 1));
+
+        return 0.5 * (eps(a, b, c) + eps(a, b, c + 1)) * v;
     };
-    
-    n=0;
+
+    n = 0;
     LOOP
     {
-        if(act(i,j,k))
+        if(act(i, j, k))
         {
-        const double hp = wl(i,j);
-        const double ep = eps(i,j,k);
-        const double sz2 = p->sigz[IJ]*p->sigz[IJ];
-        
-        // horizontal
-        const double aE = 0.5*(ep + eps(i+1,j,k))*(act(i+1,j,k) ? 0.5*(hp + wl(i+1,j)) : hp)/(hp*p->DXN[IP]*p->DXP[IP]);
-        const double aW = 0.5*(ep + eps(i-1,j,k))*(act(i-1,j,k) ? 0.5*(hp + wl(i-1,j)) : hp)/(hp*p->DXN[IP]*p->DXP[IM1]);
-        
-        d->M.p[n] += aE + aW;
-        d->M.n[n] -= aE;
-        d->M.s[n] -= aW;
-        
-        d->rhsvec.V[n] += (fx(i,j,k) - fx(i-1,j,k))/(hp*p->DXN[IP]);
-        
+            const double hp = wl(i, j);
+            const double ep = eps(i, j, k);
+            const double eh = epsh(i, j, k);
+            const double ev = epsv(i, j, k);
+            const double sz2 = p->sigz[IJ] * p->sigz[IJ];
+
+            // horizontal
+            const double aE = 0.5 * (eh + epsh(i + 1, j, k)) * (act(i + 1, j, k) ? 0.5 * (hp + wl(i + 1, j)) : hp) / (hp * p->DXN[IP] * p->DXP[IP]);
+            const double aW = 0.5 * (eh + epsh(i - 1, j, k)) * (act(i - 1, j, k) ? 0.5 * (hp + wl(i - 1, j)) : hp) / (hp * p->DXN[IP] * p->DXP[IM1]);
+
+            d->M.p[n] += aE + aW;
+            d->M.n[n] -= aE;
+            d->M.s[n] -= aW;
+
+            d->rhsvec.V[n] += (fx(i, j, k) - fx(i - 1, j, k)) / (hp * p->DXN[IP]);
+
             if(ydir)
             {
-            const double aN = 0.5*(ep + eps(i,j+1,k))*(act(i,j+1,k) ? 0.5*(hp + wl(i,j+1)) : hp)/(hp*p->DYN[JP]*p->DYP[JP]);
-            const double aS = 0.5*(ep + eps(i,j-1,k))*(act(i,j-1,k) ? 0.5*(hp + wl(i,j-1)) : hp)/(hp*p->DYN[JP]*p->DYP[JM1]);
-            
-            d->M.p[n] += aN + aS;
-            d->M.w[n] -= aN;
-            d->M.e[n] -= aS;
-            
-            d->rhsvec.V[n] += (fy(i,j,k) - fy(i,j-1,k))/(hp*p->DYN[JP]);
+                const double aN = 0.5 * (eh + epsh(i, j + 1, k)) * (act(i, j + 1, k) ? 0.5 * (hp + wl(i, j + 1)) : hp) / (hp * p->DYN[JP] * p->DYP[JP]);
+                const double aS = 0.5 * (eh + epsh(i, j - 1, k)) * (act(i, j - 1, k) ? 0.5 * (hp + wl(i, j - 1)) : hp) / (hp * p->DYN[JP] * p->DYP[JM1]);
+
+                d->M.p[n] += aN + aS;
+                d->M.w[n] -= aN;
+                d->M.e[n] -= aS;
+
+                d->rhsvec.V[n] += (fy(i, j, k) - fy(i, j - 1, k)) / (hp * p->DYN[JP]);
             }
-        
-        // vertical: s^2 of the sigma faces (the links through the bed and the free surface are folded by bcsusp_start)
-        const double gT = pow(p->sigx[FIJKp1],2.0) + pow(p->sigy[FIJKp1],2.0) + sz2;
-        const double gB = pow(p->sigx[FIJK],2.0) + pow(p->sigy[FIJK],2.0) + sz2;
-        
-        const double aT = 0.5*(ep + eps(i,j,k+1))*gT/(p->DZN[KP]*p->DZP[KP]);
-        const double aB = 0.5*(ep + eps(i,j,k-1))*gB/(p->DZN[KP]*p->DZP[KM1]);
-        
-        d->M.p[n] += aT + aB;
-        d->M.t[n] -= aT;
-        d->M.b[n] -= aB;
-        
-        d->rhsvec.V[n] += (fz(i,j,k) - fz(i,j,k-1))/p->DZN[KP];
+
+            // vertical: s^2 of the sigma faces (the links through the bed and the free surface are folded by bcsusp_start)
+            const double gT = pow(p->sigx[FIJKp1], 2.0) + pow(p->sigy[FIJKp1], 2.0) + sz2;
+            const double gB = pow(p->sigx[FIJK], 2.0) + pow(p->sigy[FIJK], 2.0) + sz2;
+
+            const double aT = (0.5 * (ep + eps(i, j, k + 1)) * (gT - sz2) + 0.5 * (ev + epsv(i, j, k + 1)) * sz2) / (p->DZN[KP] * p->DZP[KP]);
+            const double aB = (0.5 * (ep + eps(i, j, k - 1)) * (gB - sz2) + 0.5 * (ev + epsv(i, j, k - 1)) * sz2) / (p->DZN[KP] * p->DZP[KM1]);
+
+            d->M.p[n] += aT + aB;
+            d->M.t[n] -= aT;
+            d->M.b[n] -= aB;
+
+            d->rhsvec.V[n] += (fz(i, j, k) - fz(i, j, k - 1)) / p->DZN[KP];
         }
-    ++n;
+        ++n;
     }
 }
 
@@ -420,107 +455,123 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
     // above. The same flux leaves the bottom cell and enters the cell above (conservative).
     auto fit = [](double eps, double wd)
     {
-        if(eps<=1.0e-20 || wd<=0.0)
-        return 0.0;
-        
-        const double x = 0.5*wd/eps;
-        
-        if(x>30.0)
-        return -eps;
-        
-        if(x<1.0e-4)
-        return -eps*x;
-        
-        const double e = exp(-2.0*x);
-        
-        return eps*(x*(1.0+e)/(1.0-e) - 1.0 - x);
+        if(eps <= 1.0e-20 || wd <= 0.0)
+            return 0.0;
+
+        const double x = 0.5 * wd / eps;
+
+        if(x > 30.0)
+            return -eps;
+
+        if(x < 1.0e-4)
+            return -eps * x;
+
+        const double e = exp(-2.0 * x);
+
+        return eps * (x * (1.0 + e) / (1.0 - e) - 1.0 - x);
     };
-    
-    double eps,c;
-    
-    n=0;
+
+    double eps, c;
+
+    // S 135: the share of the breaking viscosity on the sigma faces (as diffusion())
+    const double fb = (p->S135 > 0.0 && p->A550 > 0) ? p->S135 : 0.0;
+    // S 137: the plunging jet with the share S 144 (as diffusion())
+    auto epl2 = [&](int kk)
+    {
+        if(p->S137 <= 0.0 || p->S144 <= 0.0 || kk < 0 || kk >= p->knoz || d->plk(i, j) <= 0.0 || d->plh(i, j) <= 0.0)
+            return 0.0;
+
+        const double ds = (1.0 - p->ZP[kk + marge]) * MAX(d->WL(i, j), 0.0);
+
+        return p->S144 * 0.1 * d->plh(i, j) * sqrt(d->plk(i, j) * exp(-ds / (MAX(p->S139, 1.0e-6) * d->plh(i, j))));
+    };
+    auto vbv2 = [&](int kk1, int kk2)
+    { return (fb > 0.0 ? fb * 0.5 * (nhflow_vb_layer(p, d, i, j, kk1) + nhflow_vb_layer(p, d, i, j, kk2)) : 0.0) + 0.5 * (epl2(kk1) + epl2(kk2)); };
+
+    n = 0;
     LOOP
     {
-        if(p->DF[IJK]>0 && WETS[IJ]==1)
+        if(p->DF[IJK] > 0 && WETS[IJ] == 1)
         {
-        const double epsP = d->VISC[IJK] + d->EV0[IJK];
-        const double sz2 = p->sigz[IJ]*p->sigz[IJ];
-        const double sxyz2 = pow(0.5*(p->sigx[FIJK]+p->sigx[FIJKp1]),2.0) + pow(0.5*(p->sigy[FIJK]+p->sigy[FIJKp1]),2.0) + sz2;
-        const bool bedcell = p->DFBED[IJ]>0 && p->knoz>1;
-        
+            const double epsP = d->VISC[IJK] + d->EV0[IJK];
+            const double sz2 = p->sigz[IJ] * p->sigz[IJ];
+            const double sxyz2 = pow(0.5 * (p->sigx[FIJK] + p->sigx[FIJKp1]), 2.0) + pow(0.5 * (p->sigy[FIJK] + p->sigy[FIJKp1]), 2.0) + sz2;
+            const bool bedcell = p->DFBED[IJ] > 0 && p->knoz > 1;
+
             // the face between the bottom cell and the cell above, seen from either cell
-            if(bedcell && (k==0 || k==1) && p->DF[k==0 ? IJKp1 : IJKm1]>0)
+            if(bedcell && (k == 0 || k == 1) && p->DF[k == 0 ? IJKp1 : IJKm1] > 0)
             {
-            const int kb = k;
-            k=0;
-            const double zc = p->ZP[KP]*d->WL(i,j);
-            const double dzs = p->DZP[KP];
-            const double wface = fabs(WVEL[FIJKp1]);
-            eps = 0.5*(d->VISC[IJK] + d->EV0[IJK] + d->VISC[IJKp1] + d->EV0[IJKp1]);
-            // s^2 of this sigma face, the coefficient of diffusion(): the same from both cells (the cell value sxyz2
-            // differs between them where the depth changes along x; curvilinear grid: nhflow_idiff, the cell value)
-            const double sface2 = p->geo_curv==1 ? sxyz2 : pow(p->sigx[FIJKp1],2.0) + pow(p->sigy[FIJKp1],2.0) + sz2;
-            k=kb;
-            
-            // sigma distance from the node of the bottom cell to the centre above
-            const double dzn = MAX(dzs - MAX(s->rbz(i,j)-zc,0.0)/MAX(d->WL(i,j),1.0e-20), 0.25*dzs);
-            const double phi = s->rbf(i,j);
-            
-            const double a_old = eps*sface2/(dzs*p->DZN[KP]);
-            const double a_new = (eps*sface2 + fit(eps, wface*dzn*d->WL(i,j))*sz2)/(dzn*p->DZN[KP]);
-            
-                if(k==0)
+                const int kb = k;
+                k = 0;
+                const double zc = p->ZP[KP] * d->WL(i, j);
+                const double dzs = p->DZP[KP];
+                const double wface = fabs(WVEL[FIJKp1]);
+                eps = 0.5 * (d->VISC[IJK] + d->EV0[IJK] + d->VISC[IJKp1] + d->EV0[IJKp1]);
+                // s^2 of this sigma face, the coefficient of diffusion(): the same from both cells (the cell value sxyz2
+                // differs between them where the depth changes along x; curvilinear grid: nhflow_idiff, the cell value)
+                const double sface2 = p->geo_curv == 1 ? sxyz2 : pow(p->sigx[FIJKp1], 2.0) + pow(p->sigy[FIJKp1], 2.0) + sz2;
+                k = kb;
+
+                // sigma distance from the node of the bottom cell to the centre above
+                const double dzn = MAX(dzs - MAX(s->rbz(i, j) - zc, 0.0) / MAX(d->WL(i, j), 1.0e-20), 0.25 * dzs);
+                const double phi = s->rbf(i, j);
+
+                const double epv = eps + vbv2(0, 1);
+                const double a_old = (eps * (sface2 - sz2) + epv * sz2) / (dzs * p->DZN[KP]);
+                const double a_new = (eps * (sface2 - sz2) + epv * sz2 + fit(epv, wface * dzn * d->WL(i, j)) * sz2) / (dzn * p->DZN[KP]);
+
+                if(k == 0)
                 {
-                d->M.t[n] -= a_new - a_old;
-                d->M.p[n] += a_new*phi - a_old;
+                    d->M.t[n] -= a_new - a_old;
+                    d->M.p[n] += a_new * phi - a_old;
                 }
-                
-                if(k==1)
+
+                if(k == 1)
                 {
-                d->M.b[n] -= a_new*phi - a_old;
-                d->M.p[n] += a_new - a_old;
+                    d->M.b[n] -= a_new * phi - a_old;
+                    d->M.p[n] += a_new - a_old;
                 }
             }
-        
+
             // face above
-            if(k<p->knoz-1 && p->DF[IJKp1]>0 && !(bedcell && k==0))
+            if(k < p->knoz - 1 && p->DF[IJKp1] > 0 && !(bedcell && k == 0))
             {
-            eps = 0.5*(epsP + d->VISC[IJKp1] + d->EV0[IJKp1]);
-            c = fit(eps, fabs(WVEL[FIJKp1])*p->DZP[KP]*d->WL(i,j))*sz2/(p->DZP[KP]*p->DZN[KP]);
-            
-            d->M.t[n] -= c;
-            d->M.p[n] += c;
+                eps = 0.5 * (epsP + d->VISC[IJKp1] + d->EV0[IJKp1]) + vbv2(k, k + 1);
+                c = fit(eps, fabs(WVEL[FIJKp1]) * p->DZP[KP] * d->WL(i, j)) * sz2 / (p->DZP[KP] * p->DZN[KP]);
+
+                d->M.t[n] -= c;
+                d->M.p[n] += c;
             }
-            
+
             // face below
-            if(k>0 && p->DF[IJKm1]>0 && !(bedcell && k==1))
+            if(k > 0 && p->DF[IJKm1] > 0 && !(bedcell && k == 1))
             {
-            eps = 0.5*(epsP + d->VISC[IJKm1] + d->EV0[IJKm1]);
-            c = fit(eps, fabs(WVEL[FIJK])*p->DZP[KM1]*d->WL(i,j))*sz2/(p->DZP[KM1]*p->DZN[KP]);
-            
-            d->M.b[n] -= c;
-            d->M.p[n] += c;
+                eps = 0.5 * (epsP + d->VISC[IJKm1] + d->EV0[IJKm1]) + vbv2(k, k - 1);
+                c = fit(eps, fabs(WVEL[FIJK]) * p->DZP[KM1] * d->WL(i, j)) * sz2 / (p->DZP[KM1] * p->DZN[KP]);
+
+                d->M.b[n] -= c;
+                d->M.p[n] += c;
             }
         }
-    ++n;
+        ++n;
     }
 }
 
-void nhflow_suspended_IM1::suspsource(lexer* p, fdm_nhf *d, double *CONC, sediment_fdm *s)
-{    
-    double zdist,wsb;
-    
-    const double Re_p = s->ws*p->S20/p->W2;
-    const double nval = (4.7 + 0.41*pow(Re_p,0.75))/(1 + 0.175*pow(Re_p,0.75));
-    
+void nhflow_suspended_IM1::suspsource(lexer *p, fdm_nhf *d, double *CONC, sediment_fdm *s)
+{
+    double zdist, wsb;
+
+    const double Re_p = s->ws * p->S20 / p->W2;
+    const double nval = (4.7 + 0.41 * pow(Re_p, 0.75)) / (1 + 0.175 * pow(Re_p, 0.75));
+
     // no exchange velocity where the water column has no exchange with the bed in this solve (dry columns, columns
     // not deeper than the film, solids): the Exner step takes wsx (cbn - cb) (sediment_exner::susp_ED)
     SLICELOOP4
-    s->wsx(i,j) = 0.0;
-    
-    count=0;
+    s->wsx(i, j) = 0.0;
+
+    count = 0;
     LOOP
-    {   
+    {
         // exchange with the bed only where the Exner equation applies it (erodible region S71-S72, DFBED>0),
         // otherwise erosion from or deposition onto a fixed bed creates or deletes sediment
         // E - D = ws (c_a - c_0/rbe) = wsx (cbe - c_0), wsx = ws/rbe: pick-up ws c_a at the reference level z = a
@@ -528,22 +579,22 @@ void nhflow_suspended_IM1::suspsource(lexer* p, fdm_nhf *d, double *CONC, sedime
         // (bedconc_VR: cbe = rbe c_a is the cell mean). The equilibrium c_0 = cbe is that of ws (cbe - c_0); away
         // from it the exchange does not slow down with the thickness of the bottom cell (rbe << 1 in a thick
         // cell). S 127 1: the fall velocity hindered with the concentration of the cell, as at the faces above.
-        if(k==0 && p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72)
+        if(k == 0 && p->DF[IJK] > 0 && WETS[IJ] == 1 && p->DFBED[IJ] > 0 && p->XP[IP] >= p->S71 && p->XP[IP] <= p->S72)
         {
-        zdist = p->DZN[KP]*d->WL(i,j);
-        
-        wsb = s->ws;
-        
-        if(p->S127==1)
-        wsb *= pow(MAX(1.0 - MAX(d->CONC[IJK],0.0)/0.635, 0.0), nval);
-        
-        s->wsx(i,j) = wsb/MAX(s->rbe(i,j),1.0e-8);
-        
-        d->rhsvec.V[count]  += s->wsx(i,j)*s->cbe(i,j)/zdist;
-        d->M.p[count] += s->wsx(i,j)/zdist;
+            zdist = p->DZN[KP] * d->WL(i, j);
+
+            wsb = s->ws;
+
+            if(p->S127 == 1)
+                wsb *= pow(MAX(1.0 - MAX(d->CONC[IJK], 0.0) / 0.635, 0.0), nval);
+
+            s->wsx(i, j) = wsb / MAX(s->rbe(i, j), 1.0e-8);
+
+            d->rhsvec.V[count] += s->wsx(i, j) * s->cbe(i, j) / zdist;
+            d->M.p[count] += s->wsx(i, j) / zdist;
         }
-        
-	++count;
+
+        ++count;
     }
 }
 
@@ -554,175 +605,174 @@ void nhflow_suspended_IM1::inflow_conc(lexer *p, fdm_nhf *d, sediment_fdm *s)
     // while that column is clear); bcsusp_start takes them as the upwind (Dirichlet) value of the inflow face.
     // C_in < 0: zero gradient (the face coefficient is folded into the diagonal). All four edges of the domain.
     cin_on = 0;
-    
-    const double cin = (s->pinflow!=nullptr) ? s->pinflow->conc(p) : p->S124;
-    
-    if(cin<0.0)
-    return;
-    
+
+    const double cin = (s->pinflow != nullptr) ? s->pinflow->conc(p) : p->S124;
+
+    if(cin < 0.0)
+        return;
+
     cin_on = 1;
-    
+
     double cm;
-    
+
     // x-
-    if(p->origin_i==0)
-    for(j=0; j<p->knoy; ++j)
-    {
-    i=0;
-    cm=0.0;
-    
-        for(k=0; k<p->knoz; ++k)
-        cm += MAX(d->CONC[IJK],0.0)*p->DZN[KP];
-    
-        for(k=0; k<p->knoz; ++k)
-        if(p->IO[Im1JK]==1)
-        d->CONC[Im1JK] = d->CONC[Im2JK] = d->CONC[Im3JK] = (cm>1.0e-12) ? cin*MAX(d->CONC[IJK],0.0)/cm : cin;
-    }
-    
+    if(p->origin_i == 0)
+        for(j = 0; j < p->knoy; ++j)
+        {
+            i = 0;
+            cm = 0.0;
+
+            for(k = 0; k < p->knoz; ++k)
+                cm += MAX(d->CONC[IJK], 0.0) * p->DZN[KP];
+
+            for(k = 0; k < p->knoz; ++k)
+                if(p->IO[Im1JK] == 1)
+                    d->CONC[Im1JK] = d->CONC[Im2JK] = d->CONC[Im3JK] = (cm > 1.0e-12) ? cin * MAX(d->CONC[IJK], 0.0) / cm : cin;
+        }
+
     // x+
-    if(p->origin_i+p->knox==p->gknox)
-    for(j=0; j<p->knoy; ++j)
-    {
-    i=p->knox-1;
-    cm=0.0;
-    
-        for(k=0; k<p->knoz; ++k)
-        cm += MAX(d->CONC[IJK],0.0)*p->DZN[KP];
-    
-        for(k=0; k<p->knoz; ++k)
-        if(p->IO[Ip1JK]==1)
-        d->CONC[Ip1JK] = d->CONC[Ip2JK] = d->CONC[Ip3JK] = (cm>1.0e-12) ? cin*MAX(d->CONC[IJK],0.0)/cm : cin;
-    }
-    
+    if(p->origin_i + p->knox == p->gknox)
+        for(j = 0; j < p->knoy; ++j)
+        {
+            i = p->knox - 1;
+            cm = 0.0;
+
+            for(k = 0; k < p->knoz; ++k)
+                cm += MAX(d->CONC[IJK], 0.0) * p->DZN[KP];
+
+            for(k = 0; k < p->knoz; ++k)
+                if(p->IO[Ip1JK] == 1)
+                    d->CONC[Ip1JK] = d->CONC[Ip2JK] = d->CONC[Ip3JK] = (cm > 1.0e-12) ? cin * MAX(d->CONC[IJK], 0.0) / cm : cin;
+        }
+
     // y-
-    if(p->j_dir==1 && p->origin_j==0)
-    for(i=0; i<p->knox; ++i)
-    {
-    j=0;
-    cm=0.0;
-    
-        for(k=0; k<p->knoz; ++k)
-        cm += MAX(d->CONC[IJK],0.0)*p->DZN[KP];
-    
-        for(k=0; k<p->knoz; ++k)
-        if(p->IO[IJm1K]==1)
-        d->CONC[IJm1K] = d->CONC[IJm2K] = d->CONC[IJm3K] = (cm>1.0e-12) ? cin*MAX(d->CONC[IJK],0.0)/cm : cin;
-    }
-    
+    if(p->j_dir == 1 && p->origin_j == 0)
+        for(i = 0; i < p->knox; ++i)
+        {
+            j = 0;
+            cm = 0.0;
+
+            for(k = 0; k < p->knoz; ++k)
+                cm += MAX(d->CONC[IJK], 0.0) * p->DZN[KP];
+
+            for(k = 0; k < p->knoz; ++k)
+                if(p->IO[IJm1K] == 1)
+                    d->CONC[IJm1K] = d->CONC[IJm2K] = d->CONC[IJm3K] = (cm > 1.0e-12) ? cin * MAX(d->CONC[IJK], 0.0) / cm : cin;
+        }
+
     // y+
-    if(p->j_dir==1 && p->origin_j+p->knoy==p->gknoy)
-    for(i=0; i<p->knox; ++i)
-    {
-    j=p->knoy-1;
-    cm=0.0;
-    
-        for(k=0; k<p->knoz; ++k)
-        cm += MAX(d->CONC[IJK],0.0)*p->DZN[KP];
-    
-        for(k=0; k<p->knoz; ++k)
-        if(p->IO[IJp1K]==1)
-        d->CONC[IJp1K] = d->CONC[IJp2K] = d->CONC[IJp3K] = (cm>1.0e-12) ? cin*MAX(d->CONC[IJK],0.0)/cm : cin;
-    }
+    if(p->j_dir == 1 && p->origin_j + p->knoy == p->gknoy)
+        for(i = 0; i < p->knox; ++i)
+        {
+            j = p->knoy - 1;
+            cm = 0.0;
+
+            for(k = 0; k < p->knoz; ++k)
+                cm += MAX(d->CONC[IJK], 0.0) * p->DZN[KP];
+
+            for(k = 0; k < p->knoz; ++k)
+                if(p->IO[IJp1K] == 1)
+                    d->CONC[IJp1K] = d->CONC[IJp2K] = d->CONC[IJp3K] = (cm > 1.0e-12) ? cin * MAX(d->CONC[IJK], 0.0) / cm : cin;
+        }
 }
 
 void nhflow_suspended_IM1::bcsusp_start(lexer *p, fdm_nhf *d, ghostcell *pgc, sediment_fdm *s, double *CONC)
 {
-        n=0;
-        LOOP
+    n = 0;
+    LOOP
+    {
+        if(p->DF[IJK] > 0 && WETS[IJ] == 1)
         {
-            if(p->DF[IJK]>0 && WETS[IJ]==1)
-            {
             // closed faces (walls, domain edges, solid and dry neighbours, bed, free surface):
             // implicit zero gradient, the off-diagonal is folded into the diagonal, so the
             // diffusive flux through the face is exactly zero (explicit C^n left a flux ~ C^(n+1)-C^n);
             // at inflow edges the inflow concentration is the cell value
-            if(cin_on==1 && i+p->origin_i==0 && p->IO[Im1JK]==1 && p->DF[Im1JK]>0)
+            if(cin_on == 1 && i + p->origin_i == 0 && p->IO[Im1JK] == 1 && p->DF[Im1JK] > 0)
             {
-            d->rhsvec.V[n] -= d->M.s[n]*CONC[Im1JK];
-            d->M.s[n] = 0.0;
-            }
-            
-            if(cin_on==1 && i+p->origin_i==p->gknox-1 && p->IO[Ip1JK]==1 && p->DF[Ip1JK]>0)
-            {
-            d->rhsvec.V[n] -= d->M.n[n]*CONC[Ip1JK];
-            d->M.n[n] = 0.0;
-            }
-            
-            if(cin_on==1 && p->j_dir==1 && j+p->origin_j==0 && p->IO[IJm1K]==1 && p->DF[IJm1K]>0)
-            {
-            d->rhsvec.V[n] -= d->M.e[n]*CONC[IJm1K];
-            d->M.e[n] = 0.0;
-            }
-            
-            if(cin_on==1 && p->j_dir==1 && j+p->origin_j==p->gknoy-1 && p->IO[IJp1K]==1 && p->DF[IJp1K]>0)
-            {
-            d->rhsvec.V[n] -= d->M.w[n]*CONC[IJp1K];
-            d->M.w[n] = 0.0;
-            }
-            
-            if(p->flag4[Im1JK]<0 || p->DF[Im1JK]<0 || WETS[Im1J]==0)
-            {
-            d->M.p[n] += d->M.s[n];
-            d->M.s[n] = 0.0;
-            }
-            
-            if(p->flag4[Ip1JK]<0 || p->DF[Ip1JK]<0 || WETS[Ip1J]==0)
-            {
-            d->M.p[n] += d->M.n[n];
-            d->M.n[n] = 0.0;
-            }
-            
-            if(p->j_dir==1)
-            if(p->flag4[IJm1K]<0 || p->DF[IJm1K]<0 || WETS[IJm1]==0)
-            {
-            d->M.p[n] += d->M.e[n];
-            d->M.e[n] = 0.0;
-            }
-            
-            if(p->j_dir==1)
-            if(p->flag4[IJp1K]<0 || p->DF[IJp1K]<0 || WETS[IJp1]==0)
-            {
-            d->M.p[n] += d->M.w[n];
-            d->M.w[n] = 0.0;
-            }
-            
-            // bed: no diffusive flux, the exchange with the bed is in suspsource (implicit zero gradient)
-            if(k==0)
-            {
-            d->M.p[n] += d->M.b[n];
-            d->M.b[n] = 0.0;
-            }
-            
-            if((p->flag4[IJKm1]<0 || p->DF[IJKm1]<0) && k>0)
-            {
-            d->M.p[n] += d->M.b[n];
-            d->M.b[n] = 0.0;
-            }
-            
-            if((p->flag4[IJKp1]<0 || p->DF[IJKp1]<0) && k<p->knoz-1)
-            {
-            d->M.p[n] += d->M.t[n];
-            d->M.t[n] = 0.0;
-            }
-            
-            // free surface: impermeable, implicit zero gradient (no diffusive loss)
-            if(k==p->knoz-1)
-            {
-            d->M.p[n] += d->M.t[n];
-            d->M.t[n] = 0.0;
-            }
+                d->rhsvec.V[n] -= d->M.s[n] * CONC[Im1JK];
+                d->M.s[n] = 0.0;
             }
 
-        ++n;
-        }
-        
-        
-    // turn off inside direct forcing body
-        n=0;
-        LOOP
-        {
-            if(p->DF[IJK]<0 || WETS[IJ]==0)
+            if(cin_on == 1 && i + p->origin_i == p->gknox - 1 && p->IO[Ip1JK] == 1 && p->DF[Ip1JK] > 0)
             {
+                d->rhsvec.V[n] -= d->M.n[n] * CONC[Ip1JK];
+                d->M.n[n] = 0.0;
+            }
+
+            if(cin_on == 1 && p->j_dir == 1 && j + p->origin_j == 0 && p->IO[IJm1K] == 1 && p->DF[IJm1K] > 0)
+            {
+                d->rhsvec.V[n] -= d->M.e[n] * CONC[IJm1K];
+                d->M.e[n] = 0.0;
+            }
+
+            if(cin_on == 1 && p->j_dir == 1 && j + p->origin_j == p->gknoy - 1 && p->IO[IJp1K] == 1 && p->DF[IJp1K] > 0)
+            {
+                d->rhsvec.V[n] -= d->M.w[n] * CONC[IJp1K];
+                d->M.w[n] = 0.0;
+            }
+
+            if(p->flag4[Im1JK] < 0 || p->DF[Im1JK] < 0 || WETS[Im1J] == 0)
+            {
+                d->M.p[n] += d->M.s[n];
+                d->M.s[n] = 0.0;
+            }
+
+            if(p->flag4[Ip1JK] < 0 || p->DF[Ip1JK] < 0 || WETS[Ip1J] == 0)
+            {
+                d->M.p[n] += d->M.n[n];
+                d->M.n[n] = 0.0;
+            }
+
+            if(p->j_dir == 1)
+                if(p->flag4[IJm1K] < 0 || p->DF[IJm1K] < 0 || WETS[IJm1] == 0)
+                {
+                    d->M.p[n] += d->M.e[n];
+                    d->M.e[n] = 0.0;
+                }
+
+            if(p->j_dir == 1)
+                if(p->flag4[IJp1K] < 0 || p->DF[IJp1K] < 0 || WETS[IJp1] == 0)
+                {
+                    d->M.p[n] += d->M.w[n];
+                    d->M.w[n] = 0.0;
+                }
+
+            // bed: no diffusive flux, the exchange with the bed is in suspsource (implicit zero gradient)
+            if(k == 0)
+            {
+                d->M.p[n] += d->M.b[n];
+                d->M.b[n] = 0.0;
+            }
+
+            if((p->flag4[IJKm1] < 0 || p->DF[IJKm1] < 0) && k > 0)
+            {
+                d->M.p[n] += d->M.b[n];
+                d->M.b[n] = 0.0;
+            }
+
+            if((p->flag4[IJKp1] < 0 || p->DF[IJKp1] < 0) && k < p->knoz - 1)
+            {
+                d->M.p[n] += d->M.t[n];
+                d->M.t[n] = 0.0;
+            }
+
+            // free surface: impermeable, implicit zero gradient (no diffusive loss)
+            if(k == p->knoz - 1)
+            {
+                d->M.p[n] += d->M.t[n];
+                d->M.t[n] = 0.0;
+            }
+        }
+
+        ++n;
+    }
+
+    // turn off inside direct forcing body
+    n = 0;
+    LOOP
+    {
+        if(p->DF[IJK] < 0 || WETS[IJ] == 0)
+        {
             d->M.p[n] = 1.0;
 
             d->M.n[n] = 0.0;
@@ -733,67 +783,65 @@ void nhflow_suspended_IM1::bcsusp_start(lexer *p, fdm_nhf *d, ghostcell *pgc, se
 
             d->M.t[n] = 0.0;
             d->M.b[n] = 0.0;
-            
+
             d->rhsvec.V[n] = 0.0;
-            }
-        ++n;
         }
+        ++n;
+    }
 }
 
-void nhflow_suspended_IM1::fillconc(lexer* p, fdm_nhf *d, ghostcell *pgc, sediment_fdm *s)
+void nhflow_suspended_IM1::fillconc(lexer *p, fdm_nhf *d, ghostcell *pgc, sediment_fdm *s)
 {
-    k=0;
+    k = 0;
     SLICELOOP4
     {
-    if(p->DF[IJK]<0 || WETS[IJ]==0)
-    s->cb(i,j) = 0.0;
-    
-        if(p->DF[IJK]>0 && WETS[IJ]==1)
+        if(p->DF[IJK] < 0 || WETS[IJ] == 0)
+            s->cb(i, j) = 0.0;
+
+        if(p->DF[IJK] > 0 && WETS[IJ] == 1)
         {
             // cell value at the level of cbe (bedconc_VR gives cbe at the first cell centre); no upper
             // cap, the bed exchange in suspsource() uses the unclipped concentration
-            s->cb(i,j) = MAX(d->CONC[IJK],0.0);
+            s->cb(i, j) = MAX(d->CONC[IJK], 0.0);
         }
-    }    
-    pgc->gcsl_start4(p,s->cb,1);
-    
-    
+    }
+    pgc->gcsl_start4(p, s->cb, 1);
+
     double Uh;
-    
+
     SEDSLICELOOP
-    s->qbs(i,j) = 0.0;
-    
+    s->qbs(i, j) = 0.0;
+
     SEDSLICELOOP
     KLOOP
     {
-        Uh = sqrt(d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK]);
-        
-        s->qbs(i,j) += Uh*d->CONC[IJK]*p->DZN[KP]*d->WL(i,j);
+        Uh = sqrt(d->U[IJK] * d->U[IJK] + d->V[IJK] * d->V[IJK]);
+
+        s->qbs(i, j) += Uh * d->CONC[IJK] * p->DZN[KP] * d->WL(i, j);
     }
-    
-    pgc->gcsl_start4(p,s->qbs,1);
+
+    pgc->gcsl_start4(p, s->qbs, 1);
 }
 
-void nhflow_suspended_IM1::clearrhs(lexer* p, fdm_nhf *d)
+void nhflow_suspended_IM1::clearrhs(lexer *p, fdm_nhf *d)
 {
-    n=0;
+    n = 0;
     LOOP
-    {    
-    d->rhsvec.V[n]=0.0;
-    d->L[IJK]=0.0;
-    
-    
-            d->M.p[n] = 0.0;
+    {
+        d->rhsvec.V[n] = 0.0;
+        d->L[IJK] = 0.0;
 
-            d->M.n[n] = 0.0;
-            d->M.s[n] = 0.0;
+        d->M.p[n] = 0.0;
 
-            d->M.w[n] = 0.0;
-            d->M.e[n] = 0.0;
+        d->M.n[n] = 0.0;
+        d->M.s[n] = 0.0;
 
-            d->M.t[n] = 0.0;
-            d->M.b[n] = 0.0;
-	++n;
+        d->M.w[n] = 0.0;
+        d->M.e[n] = 0.0;
+
+        d->M.t[n] = 0.0;
+        d->M.b[n] = 0.0;
+        ++n;
     }
 }
 
@@ -801,14 +849,14 @@ void nhflow_suspended_IM1::exchange_sum(lexer *p, fdm_nhf *d, sediment_fdm *s)
 {
     // the implicit exchange of the solve, wsx (cbe - c_0) on the cells of suspsource; the bed takes it from the
     // start of the sediment transport on (susp_ED: sediment_fdm::started)
-    if(p->S62!=1 || !sediment_fdm::started(p))
-    return;
-    
-    k=0;
+    if(p->S62 != 1 || !sediment_fdm::started(p))
+        return;
+
+    k = 0;
     SLICELOOP4
-    if(p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72)
-    ED(i,j) += s->wsx(i,j)*(s->cbe(i,j) - d->CONC[IJK])*p->dt;
-    
+    if(p->DF[IJK] > 0 && WETS[IJ] == 1 && p->DFBED[IJ] > 0 && p->XP[IP] >= p->S71 && p->XP[IP] <= p->S72)
+        ED(i, j) += s->wsx(i, j) * (s->cbe(i, j) - d->CONC[IJK]) * p->dt;
+
     acc[0] += p->dt;
     acc[1] += 1.0;
 }
@@ -819,23 +867,23 @@ void nhflow_suspended_IM1::bed_rate(lexer *p, ghostcell *pgc, sediment_fdm *s)
     // several flow steps (S 44 > 1, S 42 2, 3): the mean rate of all of them, so that with S 15 4 the bed takes
     // exactly the exchange of the water column
     s->edrate = nullptr;
-    
-    if(acc[1]<1.5 || acc[0]<=0.0)
-    return;
-    
+
+    if(acc[1] < 1.5 || acc[0] <= 0.0)
+        return;
+
     SLICELOOP4
-    RT(i,j) = ED(i,j)/acc[0];
-    
-    pgc->gcsl_start4(p,RT,1);
-    
+    RT(i, j) = ED(i, j) / acc[0];
+
+    pgc->gcsl_start4(p, RT, 1);
+
     s->edrate = &RT;
 }
 
 void nhflow_suspended_IM1::bed_done(lexer *p, sediment_fdm *s)
 {
     SLICEBASELOOP
-    ED(i,j) = 0.0;
-    
+    ED(i, j) = 0.0;
+
     acc[0] = acc[1] = 0.0;
     s->edrate = nullptr;
 }

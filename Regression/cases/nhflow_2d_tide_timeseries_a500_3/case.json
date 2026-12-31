@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_2d_tide_timeseries",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_2d_tide_timeseries",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_2d_tide_timeseries on the reference device in double precision (A 500 3): the tide of a time series (B 510 2) through a Riemann edge: every step to round-off of the CPU step (check mode); within 1e-9 of the CPU run (the non-hydrostatic pressure of these long waves is small, its relative difference the largest).",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "tide",
+  "iowave",
+  "bc_zone",
+  "background",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the background of a time series at the open edges"
+ ],
+ "architect": "Hans Bihs"
+}

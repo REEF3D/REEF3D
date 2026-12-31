@@ -23,8 +23,9 @@ Authors: Hans Bihs, Tobias Martin
 #ifndef SIXDOF_OBJ_2D_H_
 #define SIXDOF_OBJ_2D_H_
 
-#include"6DOF_obj.h"
-#include<functional>
+#include "6DOF_obj.h"
+#include <functional>
+#include <vector>
 
 //  6DOF body on a horizontal (2D) grid: level set of the waterline section and the pressure
 //  patch of the hull (ship waves, X 400) for SFLOW and the NHFLOW ship-wave mode (X 10 3).
@@ -32,43 +33,91 @@ Authors: Hans Bihs, Tobias Martin
 class sixdof_obj_2D : public sixdof_obj
 {
 public:
-    
-    sixdof_obj_2D(lexer*, ghostcell*, int);
-	virtual ~sixdof_obj_2D();
-    
-    void initialize_shipwave(lexer*,ghostcell*,slice&,slice&);
-    void update_position_2D(lexer*, ghostcell*,slice&);
-    double Hsolidface_2D(lexer*, int,int);
-    void updateForcing_box(lexer*, ghostcell*, slice&);
-    void updateForcing_stl(lexer*, ghostcell*, slice&, slice&);
-    void updateForcing_oned(lexer*, ghostcell*, slice&);
-    void update_forcing_sflow(lexer*, ghostcell*, slice&, slice&, slice&, slice&, slice&, slice&, int);
-    void solve_eqmotion_sflow(lexer*,ghostcell*,int,bool);
-    void solve_eqmotion_oneway_sflow(lexer*,ghostcell*,int,bool);
-    slice& amr_fs() {return fs;}
+    sixdof_obj_2D(lexer *, ghostcell *, int);
+    virtual ~sixdof_obj_2D();
+
+    void initialize_shipwave(lexer *, ghostcell *, slice &, slice &);
+    void update_position_2D(lexer *, ghostcell *, slice &);
+    double Hsolidface_2D(lexer *, int, int);
+    void updateForcing_box(lexer *, ghostcell *, slice &);
+    void updateForcing_stl(lexer *, ghostcell *, slice &, slice &);
+    void updateForcing_oned(lexer *, ghostcell *, slice &);
+    void update_forcing_sflow(lexer *, ghostcell *, slice &, slice &, slice &, slice &, slice &, slice &, int);
+    void solve_eqmotion_sflow(lexer *, ghostcell *, int, bool);
+    void solve_eqmotion_oneway_sflow(lexer *, ghostcell *, int, bool);
+    slice &amr_fs() { return fs; }
     // checkpoints (P 48, I 45): the slices of the body on the grid (level set of the waterline
     // section, draft, pressure patch, their stage values), name with the prefix
-    void ckpt_2D_fields(const char*, const std::function<void(const char*,char,double*)>&, const std::function<void(const char*,char,int*)>&);
+    void ckpt_2D_fields(const char *, const std::function<void(const char *, char, double *)> &, const std::function<void(const char *, char, int *)> &);
 
 protected:
-    
-    void geometry_parameters_2D(lexer*, ghostcell*);
-    void update_trimesh_2D(lexer*, ghostcell*);
-    void ray_cast_2D(lexer*, ghostcell*);
-    void draft_extension(lexer*, ghostcell*);   // X 411 1
-    void ray_cast_2D_io_x(lexer*, ghostcell*,int,int);
-    void ray_cast_2D_io_ycorr(lexer*, ghostcell*,int,int);
-    void ray_cast_2D_x(lexer*, ghostcell*,int,int);
-    void ray_cast_2D_y(lexer*, ghostcell*,int,int);
-    void ray_cast_2D_z(lexer*, ghostcell*,int,int);
-    void reini_2D(lexer*,ghostcell*,slice&);
-    void ray_cast_2D_curv(lexer*, ghostcell*);   // curvilinear grid (G 50): waterline segments, exact distance
+    void geometry_parameters_2D(lexer *, ghostcell *);
+    void update_trimesh_2D(lexer *, ghostcell *);
+    void ray_cast_2D(lexer *, ghostcell *);
+    void draft_extension(lexer *, ghostcell *);  // X 411 1
+    void ray_cast_2D_io_x(lexer *, ghostcell *, int, int);
+    void ray_cast_2D_io_ycorr(lexer *, ghostcell *, int, int);
+    void ray_cast_2D_x(lexer *, ghostcell *, int, int);
+    void ray_cast_2D_y(lexer *, ghostcell *, int, int);
+    void ray_cast_2D_z(lexer *, ghostcell *, int, int);
+    void reini_2D(lexer *, ghostcell *, slice &);
+    void ray_cast_2D_curv(lexer *, ghostcell *);  // curvilinear grid (G 50): waterline segments, exact distance
     double curv_dsm = 0.0;
-    void disc_2D(lexer*,ghostcell*,slice&);
-    void time_preproc_2D(lexer*);
-    
-    slice4 press,lrk1,lrk2,K,dts,fs,Ls,Bs,Rxmin,Rxmax,Rymin,Rymax,draft;
-    sliceint5 cl,cr,fsio;
+    void disc_2D(lexer *, ghostcell *, slice &);
+    void time_preproc_2D(lexer *);
+
+    slice4 press, lrk1, lrk2, K, dts, fs, Ls, Bs, Rxmin, Rxmax, Rymin, Rymax, draft;
+    sliceint5 cl, cr, fsio;
+
+public:
+    // SFLOW on a device (A 270) with the ship pressure (X 10 3, X 400 10): the level set, the draft and the pressure
+    // only in a window of cells around the hull (ship_window); off (the default): the whole grid, as before
+    void window_on(bool on)
+    {
+        wfirst = wfirst || (on && !wwin);
+        wwin = on;
+    }
+    //  ... with the semi-implicit step (the threads of the ship, ship_threads)
+    void window_si(bool si) { wsi = si; }
+    void window(int &i0, int &i1, int &j0, int &j1) const
+    {
+        i0 = wi0;
+        i1 = wi1;
+        j0 = wj0;
+        j1 = wj1;
+    }
+    //  ... the boundary values of a slice that changes only in the window: the boundary cells near the windows of this
+    //  step and the last (ghostcell::gcsl_start4_box), the others keep theirs; without the window, or in the step it
+    //  is switched on (the whole grid set), all of them (ghostcell::gcsl_start4)
+    void wgcsl(lexer *, ghostcell *, slice &);
+
+protected:
+    void ship_window(lexer *);
+    //  ... with the window: the triangles the rays can hit, from the transformation of the triangles with the extent of
+    //  the hull (sixdof_geometry::transform_window): the ones across the still water level (io_x, io_ycorr, x, y), the
+    //  ones not above it (z, on threads)
+    void ray_pass(const std::function<void(int, int)> &);
+    void ray_cast_2D_z_window(lexer *);  // ray_cast_2D_z over the triangles not above the still water level, on threads
+    bool ray_z_tri(lexer *, int, double *, bool);
+    std::vector<double> zbuf;
+    int ship_threads() const;
+    std::vector<int> rlw, rlz;
+    const std::vector<int> *rl = nullptr;  // the list of the pass, or all triangles
+    bool rbb = false;
+    double rbx0, rbx1, rby0, rby1;
+    bool wwin = false;
+    bool wsi = false;
+    bool wfirst = false;  // the window has just been switched on: the cells outside it far from the hull
+    bool wcopy = false;   // ... and the level set of the whole grid to the copy of the SFLOW grid (fsglobal)
+    int wi0 = 0, wi1 = 0, wj0 = 0, wj1 = 0;
+    bool wgfull = true;                      // wgcsl: all boundary cells
+    int wg0 = 0, wg1 = 0, wg2 = 0, wg3 = 0;  // ... else the ones in these cells
 };
+
+// the cells of the window in the order of SLICELOOP4 (the whole grid without the window)
+#define WSLICELOOP4                \
+    for(i = wi0; i < wi1; ++i)     \
+        for(j = wj0; j < wj1; ++j) \
+    PSLICECHECK4
 
 #endif

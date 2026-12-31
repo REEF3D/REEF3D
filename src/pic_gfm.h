@@ -23,7 +23,7 @@ Architect: Hans Bihs
 #ifndef PIC_GFM_H_
 #define PIC_GFM_H_
 
-#include<functional>
+#include <functional>
 
 class lexer;
 class fdm;
@@ -46,15 +46,26 @@ const double PIC_GFM_THETA = 0.05;
 // at 2-4 cm/s. The single-phase level set (F 41 1, 2): phi >= 0, as before
 const double PIC_GFM_WET = 0.01;
 
-bool pic_gfm_water(lexer*, fdm*, int, int, int);
+bool pic_gfm_water(lexer *, fdm *, int, int, int);
+
+// the level set from which a cell counts as water in the ghost fluid method of grid p: F 81 1
+// PIC_GFM_WET h, F 41 1 F 66 h (h the mean spacing of the grid; 0 by default)
+double pic_gfm_wet_level(lexer *);
+
+// F 66: set once by driver_logic_cfd for the single-phase level set (F 41 1)
+void pic_gfm_wet41(double);
+
+// the same level for the sign tests of the single-phase level set outside pic_gfm (the extension of
+// cfd_singlephase, the faces of the patch edges): F 66 h, 0 with F 81 1 (as before there)
+double pic_gfm_wet41_level(lexer *);
 
 // the single phase with p = 0 at the free surface by the ghost fluid method: PIC single phase (F 81 1)
 // or the single-phase level set (F 41 1, cfd_singlephase.h)
-bool gfm_single(lexer*);
+bool gfm_single(lexer *);
 
 // the Poisson matrix (poisson_pcorr): rows of the cells in the air p = 0, the faces of the water
 // to them with the diagonal 1/theta
-void pic_gfm_matrix(lexer*, fdm*);
+void pic_gfm_matrix(lexer *, fdm *);
 
 // theta of the ghost fluid method: the distance from the cell centre in the water (level set fin)
 // to the surface, in the spacing to the centre in the air (fout), at least PIC_GFM_THETA
@@ -64,18 +75,18 @@ double pic_gfm_theta(double fin, double fout);
 // are assembled by the composite operator, with the ghost fluid method across them there.
 // pic_gfm_matrix leaves the faces for which keep(p,i,j,k,s) is true (s: 0 +i, 1 -i, 2 +j, 3 -j,
 // 4 +k, 5 -k); nullptr: none
-void pic_gfm_keep(const std::function<bool(lexer*,int,int,int,int)> *keep);
+void pic_gfm_keep(const std::function<bool(lexer *, int, int, int, int)> *keep);
 
 // F 41 2, the closed air pockets (cfd_pocket.h): the pressure of the air at the surface is that of the
 // pocket of the cell in the air (0 in the atmosphere). pic_gfm_air_field registers the field of these
 // pressures of a grid (cfd_singlephase::pa; lexer nullptr: removes the field); pic_gfm_air the value of
 // a cell (0 without a field)
-void pic_gfm_air_field(lexer*, field*);
-double pic_gfm_air(lexer*, int, int, int);
+void pic_gfm_air_field(lexer *, field *);
+double pic_gfm_air(lexer *, int, int, int);
 
 // the gradient of the pressure across the face from (i,j,k) in the direction (di,dj,dk), spacing dx.
 // For the pressure (a->press) the surface has the pressure of the air pocket (F 41 2, pic_gfm_air);
 // for the correction (pcorr) 0: the projection keeps it
-double pic_gfm_grad(lexer*, fdm*, field&, int, int, int, int, int, int, double);
+double pic_gfm_grad(lexer *, fdm *, field &, int, int, int, int, int, int, double);
 
 #endif

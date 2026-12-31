@@ -20,13 +20,14 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Author: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"interface_width.h"
-#include"density_rheo.h"
-#include"lexer.h"
-#include"fdm.h"
-#include"heaviside.h"
+#include "density_rheo.h"
+#include "fdm.h"
+#include "heaviside.h"
+#include "interface_width.h"
+#include "lexer.h"
+#include "rheology_cfd_3phase.h"
 
-density_rheo::density_rheo(lexer* p) 
+density_rheo::density_rheo(lexer *p)
 {
 }
 
@@ -36,16 +37,16 @@ density_rheo::~density_rheo()
 
 double density_rheo::roface(lexer *p, fdm *a, int aa, int bb, int cc)
 {
-    phival = 0.5*(a->phi(i,j,k) + a->phi(i+aa,j+bb,k+cc));
+    phival = 0.5 * (a->phi(i, j, k) + a->phi(i + aa, j + bb, k + cc));
 
-    H = heaviside_face(p,a->phi,phival,i,j,k,aa,bb,cc);
-    
-    roval = p->W1*H + p->W3*(1.0-H);
+    H = heaviside_face(p, a->phi, phival, i, j, k, aa, bb, cc);
 
-    return roval;          
+    roval = p->W1 * H + p->W3 * (1.0 - H);
 
+    // three-phase slide model (W 140): the mixture with the slide fraction of the face
+    if(rheology_cfd_3phase::self != nullptr)
+        roval = rheology_cfd_3phase::self->rho_face(p, aa, bb, cc, H);
+
+    return roval;
 }
-
-
-
 

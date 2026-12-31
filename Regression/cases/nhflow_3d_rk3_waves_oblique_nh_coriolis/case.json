@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_rk3_waves_oblique_nh",
+ "ctrl_add": [
+  "W 211 1",
+  "W 212 0.05"
+ ],
+ "description": "nhflow_3d_rk3_waves_oblique_nh with a strong f-plane Coriolis force (W 211 1, W 212 0.05 1/s, so that it shows in the short run): the CPU run of the device cases `_a500_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "coriolis"
+ ],
+ "covers": [
+  "met_forcing Coriolis W 211 1, non-hydrostatic"
+ ],
+ "architect": "Hans Bihs"
+}

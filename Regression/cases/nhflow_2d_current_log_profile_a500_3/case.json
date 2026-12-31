@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_2d_current_log_profile",
+ "ctrl_add": [
+  "A 500 3"
+ ],
+ "same_as": "nhflow_2d_current_log_profile",
+ "same_as_rtol": 1e-09,
+ "description": "nhflow_2d_current_log_profile on the reference device in double precision (A 500 3): the current with the log profile of B 513 through Riemann edges: every step to round-off of the CPU step (check mode); within 1e-9 of the CPU run (the non-hydrostatic pressure of these long waves is small, its relative difference the largest).",
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "current",
+  "iowave",
+  "bc_zone",
+  "background",
+  "profile",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (A 500): the vertical profile of the background (B 513) at the inflow of an open edge"
+ ],
+ "architect": "Hans Bihs"
+}

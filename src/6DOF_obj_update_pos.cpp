@@ -20,11 +20,11 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Authors: Tobias Martin, Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"6DOF_obj_cfd.h"
-#include"lexer.h"
-#include"fdm.h"
-#include"ghostcell.h"
-#include<algorithm>
+#include "6DOF_obj_cfd.h"
+#include "fdm.h"
+#include "ghostcell.h"
+#include "lexer.h"
+#include <algorithm>
 
 void sixdof_obj_cfd::update_position_3D(lexer *p, fdm *a, ghostcell *pgc, bool finalize)
 {
@@ -32,36 +32,35 @@ void sixdof_obj_cfd::update_position_3D(lexer *p, fdm *a, ghostcell *pgc, bool f
     rb.euler_angles();
 
     // Update STL mesh
-    update_trimesh_3D(p,a,pgc,finalize);
-    
-    // Update angular velocities 
-    rb.update_omega();
-    
-    // the pose and velocity: in the 6DOF log files (REEF3D_*_6DOF), no longer on the terminal
+    update_trimesh_3D(p, a, pgc, finalize);
 
+    // Update angular velocities
+    rb.update_omega();
+
+    // the pose and velocity: in the 6DOF log files (REEF3D_*_6DOF), no longer on the terminal
 }
 
 void sixdof_obj_cfd::update_trimesh_3D(lexer *p, fdm *a, ghostcell *pgc, bool finalize)
 {
-	// Update position of triangles 
-    geom.transform(R_,c_);
+    // Update position of triangles
+    geom.transform(R_, c_);
 
     // the triangles as at the last cast on this grid (a fixed body, or a body at rest): the level set
     // of that cast. The ray cast and the reinitialisation of a fixed hull took more than half of the
     // run time at every stage (OF1 in current); the level set is the same to the bit.
-    if(fb_unchanged(p,a,pgc))
+    if(fb_unchanged(p, a, pgc))
     {
-        std::copy(fbc_v.begin(),fbc_v.end(),a->fb.V);
+        std::copy(fbc_v.begin(), fbc_v.end(), a->fb.V);
         return;
     }
 
     // Update floating level set function
-	ray_cast(p,a,pgc);
-	reini_RK2(p,a,pgc,a->fb);
-    
-    pgc->start4a(p,a->fb,50);
-    
-    fb_store(p,a);
+    ray_cast(p, a, pgc);
+    reini_RK2(p, a, pgc, a->fb);
+
+    pgc->start4a(p, a->fb, 50);
+
+    fb_store(p, a);
 }
 
 // true on all ranks if the triangles of the body are those of the last cast on the grid of a (bitwise),
@@ -69,40 +68,48 @@ void sixdof_obj_cfd::update_trimesh_3D(lexer *p, fdm *a, ghostcell *pgc, bool fi
 bool sixdof_obj_cfd::fb_unchanged(lexer *p, fdm *a, ghostcell *pgc)
 {
     const int n = amr_tricount();
-    int same = (fbc_a==a && (int)fbc_v.size()==p->imax*p->jmax*p->kmax && (int)fbc_tri.size()==9*n) ? 1 : 0;
-    
+    int same = (fbc_a == a && (int)fbc_v.size() == p->imax * p->jmax * p->kmax && (int)fbc_tri.size() == 9 * n) ? 1 : 0;
+
+    // G 42 (CFD mesh refinement): the level set of the last cast is kept until a vertex has moved
+    // more than G 42 times the cell size of this grid since that cast, as on the patches
+    // (cfd_amr_6dof::start_bodies).  The ship of a lock moves 0.6 % of a fine cell in a step; its
+    // ray cast and reinitialisation on level 0 at every stage were 11.5 % of the run (the mini lock
+    // of Ship Hydrodynamics validation 49, validation CFD AMR speed/22).  The forcing velocity is
+    // that of the stage.  G 42 0 and without refinement: the same triangles to the bit
+    const double tol = (p->G1 > 0 && p->G42 > 0.0) ? p->G42 * p->DXM : 0.0;
+
     size_t c = 0;
-    for(int d=0; d<3 && same; ++d)
+    for(int d = 0; d < 3 && same; ++d)
     {
         double **t = amr_tri(d);
-        for(int q=0; q<n && same; ++q)
-        for(int e=0; e<3; ++e)
-        {
-            if(fbc_tri[c]!=t[q][e])
-            same = 0;
-            ++c;
-        }
+        for(int q = 0; q < n && same; ++q)
+            for(int e = 0; e < 3; ++e)
+            {
+                if(tol > 0.0 ? !(fabs(fbc_tri[c] - t[q][e]) <= tol) : fbc_tri[c] != t[q][e])
+                    same = 0;
+                ++c;
+            }
     }
-    
+
     // the ray cast and the reinitialisation exchange ghost cells: all ranks take the same branch
-    return pgc->globalimin(same)==1;
+    return pgc->globalimin(same) == 1;
 }
 
 void sixdof_obj_cfd::fb_store(lexer *p, fdm *a)
 {
     const int n = amr_tricount();
-    
-    fbc_tri.resize(9*n);
+
+    fbc_tri.resize(9 * n);
     size_t c = 0;
-    for(int d=0; d<3; ++d)
+    for(int d = 0; d < 3; ++d)
     {
         double **t = amr_tri(d);
-        for(int q=0; q<n; ++q)
-        for(int e=0; e<3; ++e)
-        fbc_tri[c++] = t[q][e];
+        for(int q = 0; q < n; ++q)
+            for(int e = 0; e < 3; ++e)
+                fbc_tri[c++] = t[q][e];
     }
-    
-    fbc_v.assign(a->fb.V, a->fb.V + p->imax*p->jmax*p->kmax);
+
+    fbc_v.assign(a->fb.V, a->fb.V + p->imax * p->jmax * p->kmax);
     fbc_a = a;
 }
 

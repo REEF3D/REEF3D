@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_shortcrested_n16_3",
+ "np": 2,
+ "ctrl_add": [
+  "N 28 1"
+ ],
+ "same_as": "fnpf_3d_shortcrested_n16_3",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_shortcrested_n16_3 with N 28 1 (no N 27): the outer BiCGStab on the reference device in double-float with the stored rows only (their low parts RMG_PL..RMG_BL from reefmg::fine_column); same_as the run with the outer iteration on the CPU ranks within 1e-8 (patch FNPF_matrix_free/0008)",
+ "tags": [
+  "3d",
+  "fnpf",
+  "solver",
+  "mpi",
+  "device"
+ ],
+ "covers": [
+  "N 28 1 with the stored rows of every column"
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 10,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Dry box (0.04 x 0.04 x 0.02 m, mu 0.5) on a wall plane with gravity tilted by 28 deg (W 20, W 22), fixed step 50 ms: the manifold reduction takes the points that touch first (smallest gap now or with the free velocities at the end of the step), so the four corners of the face carry the box; before, nodes on the sides 10 mm up took two of the places, the box tipped over and slid 45 % too fast. Exact acceleration g (sin 28 - 0.5 cos 28) = 0.2747 m/s2. Check cases: Dropbox/Claude/dem_review/validation/04_large_steps.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem"
+ ],
+ "covers": [
+  "dem_core::reduce: points that touch first (band above the smallest gap)"
+ ]
+}

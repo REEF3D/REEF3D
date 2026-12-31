@@ -1,0 +1,29 @@
+{
+ "base": "nhflow_3d_si_blockform_curv_tide",
+ "ctrl_set": {
+  "A 600": "2",
+  "A 601": "20.0 12.0",
+  "A 607": "32.0 10.0",
+  "A 608": "300.0",
+  "A 620": "2",
+  "A 622": "1"
+ },
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "steps": 100,
+ "description": "nhflow_3d_si_blockform_curv_tide with salinity and temperature: the tide brings sea water (A 607 32 psu, 10 C; Thatcher-Harleman A 608 300 s) through the Riemann and Flather edges into water of 20 psu, 12 C, UNESCO 1981 (A 620 2), with Coriolis and friction: the CPU run of the device cases `_a500_*`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "tide",
+  "tracer",
+  "density"
+ ],
+ "covers": [
+  "the tracers at radiating edges (Thatcher-Harleman per layer), two tracers with UNESCO"
+ ],
+ "architect": "Hans Bihs"
+}
