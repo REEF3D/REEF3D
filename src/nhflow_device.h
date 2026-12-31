@@ -158,7 +158,7 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 // the non-hydrostatic pressure in the semi-implicit step (A 520 > 0, nhflow_device_nh.cpp): slices ...
                 NA_CWH, NA_CWO, NA_CAC, NA_CPW, NA_CDE, NA_CEP, // ... the depth at t^{n+1/2}, of t^{n-1}, the non-hydrostatic
                                                 // columns, the wet area of the mass rows, eta^{n+1} - eta^n, eta^{n-1} ...
-                NA_CWS, NA_CPH, NA_CPO, NA_CPG, // ... cells: w*, phi, phi of the step before, the extrapolated phi ...
+                NA_CWS, NA_CPH, NA_CPO, NA_CPG, NA_CCX, NA_CCY, // ... cells: w*, phi, phi of the step before, the extrapolated phi ...
                 NA_CNX, NA_CNY,                 // ... the discharges of phi on the faces ...
                 NA_CZN, NA_CMG,                 // ... sigma of the interfaces, the matrix, the levels and the vectors of the solve
                 NA_HDX, NA_HDR, NA_HDP, NA_HDA, // ... the implicit horizontal diffusion of one grid (A 512 2, si_hdiff): the
@@ -595,8 +595,11 @@ private:
     bool si_allwet(long ub) const;
     //  A 512 2 on one grid: the implicit horizontal diffusion of the predictor (nhflow_momentum_SI::hdiffusion_implicit)
     bool hdon=false;
-    bool stl=false;              // the second-order time levels of one Cartesian grid (tl2 of the CPU object) ...
+    bool stl=false;              // the second-order time levels of one grid, Cartesian or curvilinear (tl2 of the CPU object) ...
     bool tlini=false;            // ... omega of the step before exists ...
+    bool scvn=false;            // ... one curvilinear grid that is not orthogonal (cvE): the non-orthogonal part of the gradients
+    void si_dry_level(lexer *p);                 // eta of the solve as the level of the explicit gradient terms (dry_level)
+    void si_curv_corr(lexer *p, bool rhs);       // curv_corr_update
     bool houx=false, houy=false; // ... uniform spacing in x, y: the fourth-order operators
     void si_omega(const nhf_host_par &H, int det);
     // the relaxation zones of the step (nhflow_momentum_SI::rz_targets, relax): szon 0 none, 1 after the solve (A 505 0), 2 in
@@ -610,7 +613,7 @@ private:
 
     // the non-hydrostatic pressure in the semi-implicit step (nhflow_device_nh.cpp)
     struct nh_level {int nx=0, ny=0, rx=1, ry=1; long D=0, O=0, V=0, b=0, x=0;};
-    bool cnh=false;              // A 520 > 0 with the semi-implicit step of one Cartesian grid ...
+    bool cnh=false;              // A 520 > 0 with the semi-implicit step of one grid ...
     bool chist=false;            // ... a step before exists (the extrapolation of the start) ...
     static const int cm=16;      // ... the vectors of FGMRES before a restart ...
     std::vector<nh_level> cl;
@@ -633,6 +636,8 @@ private:
     void nh_faces(const nhf_host_par &H);
     void nh_rows(const nhf_host_par &H, int kernel);
     void nh_solve(lexer *p);
+    void nh_solve1(lexer *p, int nco);
+    void nh_curv_corr(const nhf_host_par&);
     void nh_pattern0(lexer *p, int itwd);
     void nh_allwet();
     void nh_dryrows();
@@ -681,7 +686,7 @@ public:
     void si_pend(lexer*,int pass);
     void si_assemble(lexer*);
     void si_asm_faces(lexer*);              // si_assemble in two: the faces ...
-    void si_asm_rhs(lexer*);                // ... the right-hand side (the refined patches between them)
+    void si_asm_rhs(lexer*,bool warm=false);                // ... the right-hand side (the refined patches between them)
     void si_faces(lexer*,bool last=false);  // last: after the coupled solve (inflow or outflow of the open faces from q^{n+1})
     void si_end(lexer*);
     void si_reduce(lexer*);

@@ -40,6 +40,7 @@ Architect: Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"host_threads.h"
+#include"sflow_curv.h"
 #include<cmath>
 #include<atomic>
 #include<chrono>
@@ -65,11 +66,28 @@ long nhflow_device::nh_levels(lexer *p)
     const long KB = p->knoz+1;
     double hx=0.0, hy=0.0;
 
+    if(p->geo_curv==1)
+    {
+        // the mean normal distances of the columns (nhflow_momentum_SI::nh_spacing)
+        int i,j;
+        SLICELOOP4
+        {
+        hx += sflow_curv::dnorm(p,1,i,j)/(double(p->knox)*p->knoy);
+        hy += sflow_curv::dnorm(p,2,i,j)/(double(p->knox)*p->knoy);
+        }
+
+        if(!std::isfinite(hx) || !std::isfinite(hy) || hx<=0.0 || hy<=0.0)
+        hx = hy = 1.0;
+    }
+
+    else
+    {
     for(int q=0; q<p->knox; ++q)
     hx += p->DXN[q+p->marge]/double(p->knox);
 
     for(int q=0; q<p->knoy; ++q)
     hy += p->DYN[q+p->marge]/double(p->knoy);
+    }
 
     cl.clear();
     int ax = p->knox, ay = p->knoy;
@@ -434,7 +452,7 @@ void nhflow_device::nh_faces(const nhf_host_par &H)
     int *k = K.a;
     k[0]=offF[x ? NA_SHX : NA_SHY]; k[1]=offF[x ? NA_CNX : NA_CNY]; k[2]=offF[NA_CPH]; k[3]=offF[NA_CPG]; k[4]=offF[NA_CWH];
     k[5]=offF[NA_BED]; k[6]=offF[NA_DZN]; k[7]=offF[NA_CZN]; k[8]=offF[x ? NA_DXP : NA_DYP]; k[9]=offF[NA_TLHC];
-    k[10]=offB[x ? NB_FS1 : NB_FS2]; k[11]=offB[NB_FS4];
+    k[10]=offB[x ? NB_FS1 : NB_FS2]; k[11]=offB[NB_FS4]; k[12]=offF[NA_SGE]; k[13]=scvn ? int(offF[x ? NA_CCX : NA_CCY]) : -1;
     run(NHK_cnq,K);
     }
 }
@@ -455,7 +473,7 @@ void nhflow_device::nh_rows(const nhf_host_par &H, int kernel)
     k[23]=int(offF[NA_CMG]+cl[0].D); k[24]=int(offF[NA_CMG]+cl[0].O); k[25]=offB[NB_FS4]; k[26]=offF[NA_SE0]; k[27]=offF[NA_CDE];
     k[28]=offF[NA_STX]; k[29]=offF[NA_STY]; k[30]=offF[NA_SQX]; k[31]=offF[NA_SQY]; k[32]=offF[NA_CPH]; k[33]=offF[NA_CWS];
     k[34]=int(offF[NA_CMG]+cl[0].b); k[35]=offF[NA_DEP]; k[36]=offI[NI_CNB]; k[37]=offF[NA_SBN]; k[38]=offF[NA_SBF];
-    k[39]=offF[NA_SBQ]; k[40]=offI[NI_SBW]; k[41]=offF[NA_RZS];
+    k[39]=offF[NA_SBQ]; k[40]=offI[NI_SBW]; k[41]=offF[NA_RZS]; k[42]=offF[NA_SGE];
     run(kernel,K);
 }
 
@@ -655,8 +673,41 @@ template<class R> int nhflow_device::nh_lagpat(lexer *p, bool set, long &nact)
     return n;
 }
 
-// nh_solve: eta^{n+1} and the pressure of the step from the coupled system, the face discharges and the transport with them
+// the coupled solve of the step.  A curvilinear grid that is not orthogonal: further solves with the explicit parts of the
+// gradient of eta^{n+1} and of phi from the solve before (step_single, nhco_it)
 void nhflow_device::nh_solve(lexer *p)
+{
+    nh_solve1(p,0);
+
+    if(scvn && fail.empty())
+    for(int it=1; it<=si->nhco_n && fail.empty(); ++it)
+    {
+    si_curv_corr(p,false);
+    nh_solve1(p,it);
+    }
+}
+
+// nh_curv_phi_corr: the explicit part of the discharges of phi of a grid that is not orthogonal, with phi of the step before
+// (extrapolated) or of the solve before
+void nhflow_device::nh_curv_corr(const nhf_host_par &H)
+{
+    for(int dir=1; dir<=2; ++dir)
+    {
+    nhf_host_par K = H;
+    columns(K);
+    K.form = dir;
+    const bool x = dir==1;
+    int *k = K.a;
+    k[0]=offF[x ? NA_SHX : NA_SHY]; k[1]=offF[x ? NA_CCX : NA_CCY]; k[2]=offF[NA_CPG]; k[3]=offF[NA_CWH]; k[4]=offF[NA_BED];
+    k[5]=offF[NA_DZN]; k[6]=offF[NA_CZN]; k[7]=offF[NA_SGE]; k[8]=offB[x ? NB_FS1 : NB_FS2]; k[9]=offB[NB_FS4];
+    k[10]=offB[NB_WET];
+    run(NHK_ccor,K);
+    }
+}
+
+// nh_solve: eta^{n+1} and the pressure of the step from the coupled system, the face discharges and the transport with them;
+// nco > 0: a further solve of the step
+void nhflow_device::nh_solve1(lexer *p, int nco)
 {
     const double t0 = nh_now();
     std::string err;
@@ -673,6 +724,7 @@ void nhflow_device::nh_solve(lexer *p)
     k[6]=offF[NA_WH0]; k[7]=offF[NA_SWP]; k[8]=offF[NA_VISC]; k[9]=offF[NA_EV]; k[10]=offF[NA_DZN]; k[11]=offF[NA_DZP];
     k[12]=offB[NB_FS4]; k[13]=offB[NB_WET]; k[14]=offB[NB_DEEP];
     k[15]=offF[NA_RZS];
+    K.form = nco>0 ? 1 : 0;
     run(NHK_cprep,K);
     }
 
@@ -683,13 +735,16 @@ void nhflow_device::nh_solve(lexer *p)
     K.i0 = K.j0 = -1;
     K.ni = K.knox+2;
     K.nj = K.knoy+2;
-    K.form = chist ? 0 : 1;
+    K.form = nco>0 ? 2 : (chist ? 0 : 1);
     int *k = K.a;
     k[0]=offF[NA_CDE]; k[1]=offF[NA_SE0]; k[2]=offF[NA_CEP]; k[3]=offF[NA_CPH]; k[4]=offF[NA_CPO]; k[5]=offF[NA_CPG];
     k[6]=offF[NA_CAC]; k[7]=offF[NA_SETI]; k[8]=offB[NB_FS4];
     run(NHK_cguess,K);
     chist = true;
     }
+
+    if(scvn)
+    nh_curv_corr(H);
 
     const int itwd = p->A537==1 ? 20 : 1;
     bool dryreg = false, restarted = false, allhyd = false;
@@ -771,8 +826,9 @@ void nhflow_device::nh_solve(lexer *p)
             // the hierarchy: as nh_solve_mg
             long nact = 0;
             const int pchg = bits==64 ? nh_lagpat<double>(p,false,nact) : nh_lagpat<float>(p,false,nact);
-            const bool refresh = !cfresh || clagc+1>=4 || fabs(p->dt/std::max(clagdt,1.0e-20) - 1.0)>0.1 || cit1>clagit+1
-                                 || pchg>0 || dryreg;
+            // (a further solve of the step has the matrix of the one before)
+            const bool refresh = !cfresh || pchg>0 || dryreg
+                                 || (nco==0 && (clagc+1>=4 || fabs(p->dt/std::max(clagdt,1.0e-20) - 1.0)>0.1 || cit1>clagit+1));
             double res = 0.0;
             const int it = nh_krylov(r0,beta,stop,refresh,res);
             ok = it>=0;
@@ -784,7 +840,7 @@ void nhflow_device::nh_solve(lexer *p)
             if(cwasfresh)
             { if(bits==64) nh_lagpat<double>(p,true,nact); else nh_lagpat<float>(p,true,nact); }
 
-            if(itw==0)
+            if(itw==0 && nco==0)
             {
             it1 = it;
 
@@ -864,6 +920,7 @@ void nhflow_device::nh_solve(lexer *p)
         }
     }
 
+    if(nco==0)
     cit1 = it1;
 
     // the solution: the face discharges and the transport of the step
