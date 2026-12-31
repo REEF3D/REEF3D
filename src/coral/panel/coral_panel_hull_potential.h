@@ -28,9 +28,7 @@ Author: Ahmet Soydan
 //   from the sources (Lagally): F = - rho sum m v, m = sigma A the strength [m^3/s], v the flow of everything outside of the hull
 //   from the pressures: p = - rho/2 V^2, V the whole velocity on the surface
 // The first is the better one: the pressures need the velocities where the hull is most curved.
-// The water plane: a rigid mirror (1), none (0), or the potential 0 on it (-1: motions far faster than waves of the size of the hull, w^2 L/g >> 1, as the blades of a
-// propeller make them; the sources of the image have the other sign). There the forces above are not for use: the pressure is that of io/coral_hull_pressure.h.
-//   With -1 the matrix is almost singular for flat panels closer to the plane than they are wide (a counter): not to be used for a ship until it is solved for the potential.
+// The water plane: a rigid mirror, or none. The potential 0 on it (motions far faster than waves of the size of the hull) needs dipoles: coral_panel_hull_dipoles.h.
 // Not here: waves (coral_panel_resistance.h), the boundary layer.
 
 #ifndef CORAL_PANEL_HULL_POTENTIAL_H_
@@ -43,19 +41,20 @@ Author: Ahmet Soydan
 
 namespace coral
 {
+    // the panels of m without lids; throws if there are none, if the hull is not closed (water: but for the water plane) or, with water, reaches above z = 0
+    std::vector<panel> closed_hull(const panel_mesh &m, bool water);
+
     class hull_potential
     {
     public:
-        // panels below z = 0, lids left out; water: 1, 0 or -1, see above; with 0 m is a closed body
-        explicit hull_potential(const panel_mesh &m, int water=1);
+        // panels below z = 0, lids left out; without the mirror m is a closed body
+        explicit hull_potential(const panel_mesh &m, bool mirror=true);
 
         int size() const {return (int)p_.size();}
         const panel &at(int i) const {return p_[i];}
-        int water() const {return water_;}
-        bool mirror() const {return water_ > 0;}
+        bool mirror() const {return mirror_;}
 
-        // source strengths [m/s] that keep the outer flow v (at the centroids) out of the hull; their sum over the area is 0, as for any closed body (not with the
-        // potential 0 on the water plane: water goes through that)
+        // source strengths [m/s] that keep the outer flow v (at the centroids) out of the hull; their sum over the area is 0, as for any closed body
         VecX sources(const std::vector<Vec3> &v) const;
         // velocity of the sources at x; at the panel 'self' from outside
         Vec3 velocity(const VecX &s, const Vec3 &x, int self=-1) const;
@@ -72,7 +71,7 @@ namespace coral
         Vec3 unit(int j, const Vec3 &x, bool self, double *phi=nullptr) const;      // velocity of the panel j with the strength 1, and of its image; its potential
 
         std::vector<panel> p_;
-        int water_;
+        bool mirror_;
         std::shared_ptr<const Eigen::PartialPivLU<MatX>> lu_;
     };
 }

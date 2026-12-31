@@ -1076,6 +1076,7 @@
           <File Name="coral/panel/README.md"/>
           <File Name="coral/panel/coral_panel_control.h"/>
           <File Name="coral/panel/coral_panel_green.h"/>
+          <File Name="coral/panel/coral_panel_hull_dipoles.h"/>
           <File Name="coral/panel/coral_panel_hull_potential.h"/>
           <File Name="coral/panel/coral_panel_images.h"/>
           <File Name="coral/panel/coral_panel_images.cpp"/>
@@ -3041,6 +3042,7 @@
         <VirtualDirectory Name="Panel">
           <File Name="coral/panel/coral_panel_green.cpp"/>
           <File Name="coral/panel/coral_panel_hmatrix.cpp"/>
+          <File Name="coral/panel/coral_panel_hull_dipoles.cpp"/>
           <File Name="coral/panel/coral_panel_hull_potential.cpp"/>
           <File Name="coral/panel/coral_panel_mesh.cpp"/>
           <File Name="coral/panel/coral_panel_modes.cpp"/>

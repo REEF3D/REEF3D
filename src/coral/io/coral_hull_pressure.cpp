@@ -33,7 +33,7 @@ namespace coral
 {
 
 hull_pressure::hull_pressure(const panel_mesh &hull, prop_load &prop, double rho, const hull_pressure_settings &s)
-    : prop_(prop), rho_(rho), s_(s), hull_(hull, s.deep ? 0 : -1)
+    : prop_(prop), rho_(rho), s_(s), hull_(hull, !s.deep)
 {
     const int st = prop_.settings().flow.steps, Z = prop_.flow().geometry().blades;
     nh_ = std::min(s_.harmonics, st/(10*Z));
@@ -46,6 +46,7 @@ hull_pressure::hull_pressure(const panel_mesh &hull, prop_load &prop, double rho
     const int looks = std::max(6*nh_, 24)*(st%Z ? Z : 1);
     for(every_ = passage_/looks; every_ > 1 && passage_%every_; --every_) {}
     every_ = std::max(every_, 1);
+    if(!s_.deep) fast_ = std::make_unique<hull_dipoles>(hull);
     prop_.after.push_back([this] {step();});
 }
 
@@ -60,18 +61,8 @@ void hull_pressure::initialize(const model &m, double)
     stream_ = prop_.water() - b.point_velocity(b.to_body(at_.o));       // also across the shaft
     // the flow about the hull does not rise the water: with a mirror
     V0_.assign(n, stream_);
-    {
-        std::vector<Vec3> v;
-        if(s_.deep) v = hull_.on_hull(hull_.sources(V0_));
-        else
-        {
-            panel_mesh m0;
-            for(int i = 0; i < n; ++i) m0.p.push_back(hull_.at(i));
-            const hull_potential h(m0);
-            v = h.on_hull(h.sources(V0_));
-        }
-        for(int i = 0; i < n; ++i) V0_[i] += v[i];
-    }
+    const std::vector<Vec3> v = hull_.on_hull(hull_.sources(V0_));
+    for(int i = 0; i < n; ++i) V0_[i] += v[i];
     near_.clear();
     const double R = prop_.flow().geometry().tip_radius();
     for(int i = 0; i < n; ++i) if(at_.in[i] == 0.0 && at_.X[i].norm() < s_.reach*R) near_.push_back(i);
@@ -165,11 +156,16 @@ void hull_pressure::solve()
                 v[near_[k]] = a + b;
                 q_[h][near_[k]] += part(c, s[0], a, stream_);
             }
-            const VecX s = hull_.sources(v);
+            // what the hull adds: 'deep' from sources
+            hull_dipoles::flow f;
+            VecX s;
+            if(fast_) f = fast_->answer(v);
+            else s = hull_.sources(v);
             parallel_for(n, [&](int i)
             {
                 if(at_.in[i] > 0.0) return;
-                p_[h][i] += part(c, phi[i] + hull_.potential(s, hull_.at(i).c, i), v[i] + hull_.velocity(s, hull_.at(i).c, i), V0_[i]);
+                const Vec3 &x = hull_.at(i).c;
+                p_[h][i] += part(c, phi[i] + (fast_ ? f.phi(i) : hull_.potential(s, x, i)), v[i] + (fast_ ? f.v[i] : hull_.velocity(s, x, i)), V0_[i]);
             });
         }
     }

@@ -129,7 +129,7 @@ The growth with the revolutions is right: 2.1 times from 9.9 to 19.1 1/s, measur
 
 * the force across the ship on the rudder changes by 31 kN, 1.3 % of the thrust. In its loudest direction the rudder is 27 dB below the propeller: its own sound does not count;
 * the propeller itself is 1.6 dB louder with the rudder behind it, at a thrust 5 % higher: leave the rudder in the run for that, `blade_rate` is not needed;
-* **the hull's part is missing, and at the blade rate it is large.** By a study with boundary elements a rigid hull raises the radiated power there by 7 dB for a cavity and by 12 dB for the thrust, because it keeps the water surface away from the source; from 100 Hz on by 1 dB or less, with 10 to 20 dB in single directions. CORAL does not compute this.
+* **the hull's part is missing, and at the blade rate it is large.** By a study with boundary elements a rigid hull raises the radiated power there by 7 dB for a cavity and by 13 dB for the thrust, because it keeps the water surface away from the source; from 100 Hz on by 1 dB or less, with 10 to 20 dB in single directions. CORAL does not compute this.
 
 **Two changes after the first results.** (1) The edge of the stream first took the speeds of the wake inside and outside of it as its jump (U/V 1.67). The shear of a wake is spread, not an edge, so now only what the propeller adds is the jump (about 1.2), as without a ship. The change at 9.9 1/s went from 7.2 to 8.1 N. (2) The hub of the propeller is left out of what the rudder feels: the ship's boss is there. With the leading edge of the rudder 5 cm from the end of the hub (full scale) and 28 x 14 panels on a blade the run grew without limit. This gave 8.2 for 8.1 N, and at full scale 31 for 40 kN of fluctuating force. Neither was chosen by the measurement, which stays far away in all of them.
 
@@ -222,26 +222,38 @@ PPTC under the wall of the tunnel, wetted, shaft at 12 degrees, blade rate in kP
 * **Near the propeller use this word, not `acoustic_observer`.** The sound of the blades alone leaves out the quadrupoles, at this distance the vortices of the slipstream that pass by: up to 43 % off at p10 (limit 2 %, missed). A surface around the propeller (`acoustic_permeable`) has them and agrees with this word within 1.2 % at p2 and p5 and 7 % at p10.
 * In the middle of a large plate the pressure is 2.0004 times that without it (exact: 2), with panels of 0.04 D.
 
-**Do not use it on a ship at present (found 2026-12-31).** On the water plane the potential is 0, by sources of the other sign on the image of the hull. Where the hull is flat and closer to the water than its panels are wide, as a counter is, panel and image cancel and the strengths grow without sense. For a slowly pulsating cavity above this propeller, against boundary elements that solve for the potential and do not have this error: largest pressure 2.4 times too large with 1091 half panels, 0.89 of it with 2112, 0.2 to 20 times on three other meshes. The numbers below are from the hull with 2112 panels, probably 10 to 20 % too low; the comparison of the two hulls says nothing. A wall, a plate and `deep` are not affected, `hull_propeller` neither (its image has the same sign). Numbers: `acoustics/validation/10_kcs_rudder`.
+**On the water plane the potential is 0: dipoles on the hull (`panel/coral_panel_hull_dipoles`), since 2026-12-31.** Before, there were sources, with the other sign on the image of the hull. In a flat counter close to the water the two cancel, and the velocity along the hull, a part of the pressure, comes out too small: on a plate 0.0001 radii deep it was missing altogether. The new one has it to 2 % there, and on half a sphere the force to 0.2 % (sources 2.5 %). What it changes on the KCS (same propeller, coarse: 12 x 8 panels, 100 steps):
+
+| panels on the half hull | pressure on the counter, wetted: sources, dipoles [kPa] | with a cavity | vertical force, wetted [kN] | with a cavity |
+|---|---|---|---|---|
+| 1091 | 1.61, 1.74 | 5.06, 5.22 | 55.8, 55.4 | 238, 237 |
+| 2112 | 1.84, 2.04 | 5.55, 5.83 | 50.6, 40.7 | 242, 236 |
+| 3313 | 1.97, 2.15 | 5.66, 5.94 | 29.5, 31.7 | 236, 236 |
+| 3696 | 1.99, 2.12 | 5.73, 5.90 | 38.3, 36.9 | 240, 232 |
+
+The pressure on the counter rises by 3 to 11 % and is the same within 5 % on the three finer hulls (sources: 8 %).
+
+A note of 2026-12-31 in this place said that the pressures on a ship were 0.2 to 20 times the right ones. **That was wrong**: the error was in the test program that measured it, see `acoustics/validation/10_kcs_rudder`. `deep`, a wall and a plate have no water plane and give the same digits as before.
 
 KCS, ship of 230 m, 24 knots, blade rate 8 Hz. **Not validated: no measured pressures of this hull were found.**
 
 | blade rate | wetted | with the computed cavity (upper bound) |
 |---|---|---|
-| largest pressure outside the radius of the propeller, on the counter above it | 1.83 kPa | 7.1 kPa |
-| vertical force | 63 kN, 3.4 % of the thrust | 416 kN |
+| largest pressure outside the radius of the propeller, on the counter above it | 2.04 kPa | 7.3 kPa |
+| vertical force | 53 kN, 2.9 % of the thrust | 413 kN |
 
 **What can be trusted there** (change of the wetted blade rate):
 
 | | pressure on the counter | vertical force | largest pressure of all |
 |---|---|---|---|
-| 2112 for 1091 panels on the half hull | +14 % | -7 % | 3.4 times as large |
-| finer panels on the propeller | 0.1 % | +4 % | 0.5 % |
+| 2112 for 1091 panels on the half hull | +17 % | -22 % | 3.4 times as large |
+| finer panels on the propeller | 0.0 % | +4 % | 0.5 % |
 | 240 steps for 120 | 0.1 % | +1 % | 0.0 % |
-| `reach 8` / `reach 16` / all | 0.0 % | 45 / 56 / 63 kN | 0.0 % |
+| `reach 8` / `reach 16` / all | 0.0 % | 36 / 47 / 53 kN | 0.0 % |
 
 * **The largest pressure of all is on the end of the boss next to the roots of the blades and is that of the size of the panels there: do not use it.** The head of the file also gives the largest one outside the radius of the propeller: use that.
-* **The pressure on the counter is probably 10 % or so too low.** It still rises with finer hull panels: +14 % here (limit 5 %, missed), another +7 % with 3696 panels (a coarser propeller there). At the same places, 1 and 2 m from the centre line, these two finer hulls agree within -12 and +8 %.
+* **The pressure on the counter is good to 5 % or so as far as the panels go:** 2.04, 2.15 and 2.12 kPa on the three finer hulls of the table above; 1091 half panels are too few (-15 %).
+* **The vertical force without a cavity is not settled:** 41, 32 and 37 kN on the same three hulls. With the cavity it is the same within 2 %.
 * The phase of the blade rate turns by 5 degrees for each degree around the shaft. One panel next to the centre line spans 130 degrees of it on the coarsest hull, 90 and 65 on the others: over the propeller, panels should not be wider than a fifth of its diameter.
 * `reach` is good for pressures, not for the force.
 

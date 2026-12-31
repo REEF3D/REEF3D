@@ -23,15 +23,13 @@ Author: Ahmet Soydan
 // REEF3D::CORAL: the pressures that a turning propeller (prop/coral_prop_load.h) makes on a hull near it, at the blade rate and its harmonics ("pressure pulses").
 //
 // The potential of the blades (thickness, load, wakes, and a cavity if there is one) at the panels of the hull through one blade passage, the one that ends with the given
-// number of revolutions, and from it the harmonics h of the blade rate. For each of them sources on the hull that let no water through it
-// (panel/coral_panel_hull_potential.h). On the water plane z = 0 the potential is 0: a propeller is much faster than waves of the size of a ship. Pressure:
+// number of revolutions, and from it the harmonics h of the blade rate. For each of them dipoles on the hull that let no water through it
+// (panel/coral_panel_hull_dipoles.h). On the water plane z = 0 the potential is 0: a propeller is much faster than waves of the size of a ship. Pressure:
 //   p = - rho (d/dt + V0 grad) phi,   phi: of propeller, hull and their images; V0: the flow about the hull without propeller, as a potential flow
 // Linear: the products of the propeller's own velocities are left out, as in the sound of the blades. Water that does not give way: right
 // near the propeller, where the distance is small against the wave length of the sound (8 Hz: 187 m), not along a whole ship. A hull that does not move or shake. No boundary
 // layer (its effect is on the small term with V0).
-// WRONG, to be corrected: where the hull is flat and closer to the water plane than its panels are wide (a counter), panel and image of the other sign cancel and the sources
-// grow without sense: 0.2 to 20 times the right largest pressure, depending on the mesh (io/README.md). Not with 'deep'.
-// 'deep': no water plane, the hull is a closed body in water without end (a plate, a wall).
+// 'deep': no water plane, the hull is a closed body in water without end (a plate, a wall), with sources on it (panel/coral_panel_hull_potential.h).
 // The panels in the hub of the propeller (the end of the boss) get no pressure. Those of the boss that lie on the hub of the propeller's model, which goes on upstream, see the
 // propeller's flow as it is one of its hub panels farther out, and none of it through them: on the hub itself it is that of one flat panel, 30 times as large.
 // 'reach': panels farther than so many radii do not get the propeller's flow, only that of the other panels, to save time on a long ship: the pressures near the propeller stay, the
@@ -48,8 +46,10 @@ Author: Ahmet Soydan
 
 #include"coral/core/coral_load.h"
 #include"coral/io/coral_hull_place.h"
+#include"coral/panel/coral_panel_hull_dipoles.h"
 #include<complex>
 #include<iostream>
+#include<memory>
 #include<string>
 #include<vector>
 
@@ -96,7 +96,8 @@ namespace coral
         double rho_;
         hull_pressure_settings s_;
         int nh_, passage_, every_;                              // steps
-        hull_potential hull_;
+        hull_potential hull_;                                   // the flow of the water about the hull; deep: the pulses too
+        std::unique_ptr<const hull_dipoles> fast_;              // the pulses, not deep
         hull_place at_;
         std::vector<Vec3> V0_;                                  // global
         Vec3 stream_ = Vec3::Zero();                            // of the water relative to the hull, far away

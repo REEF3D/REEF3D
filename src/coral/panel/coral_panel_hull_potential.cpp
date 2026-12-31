@@ -29,20 +29,26 @@ Author: Ahmet Soydan
 namespace coral
 {
 
-hull_potential::hull_potential(const panel_mesh &m, int water) : water_(water)
+std::vector<panel> closed_hull(const panel_mesh &m, bool water)
 {
-    for(const panel &q : m.p) if(!q.lid) p_.push_back(q);
-    const int n = size();
-    if(n < 4) throw std::runtime_error("hull flow: no panels");
+    std::vector<panel> p;
+    for(const panel &q : m.p) if(!q.lid) p.push_back(q);
+    if(p.size() < 4) throw std::runtime_error("hull flow: no panels");
     double top = 0.0, big = 0.0;
-    for(const panel &q : p_) {for(int k = 0; k < q.nv; ++k) top = std::max(top, q.v[k].z()); big = std::max(big, q.size);}
-    if(water_ && top > 0.01*big) throw std::runtime_error("hull flow: the mesh reaches above the water, z = 0");
+    for(const panel &q : p) {for(int k = 0; k < q.nv; ++k) top = std::max(top, q.v[k].z()); big = std::max(big, q.size);}
+    if(water && top > 0.01*big) throw std::runtime_error("hull flow: the mesh reaches above the water, z = 0");
     // open edges leave a hole through which water would go
     Vec3 a = Vec3::Zero();
     double S = 0.0;
-    for(const panel &q : p_) {a += q.area*q.n; S += q.area;}
-    if(water_) a.z() = 0.0;
+    for(const panel &q : p) {a += q.area*q.n; S += q.area;}
+    if(water) a.z() = 0.0;
     if(a.norm() > 1e-3*S) throw std::runtime_error("hull flow: the mesh is not closed below the water (sum of its normals " + std::to_string(a.norm()/S) + " of its area)");
+    return p;
+}
+
+hull_potential::hull_potential(const panel_mesh &m, bool mirror) : p_(closed_hull(m, mirror)), mirror_(mirror)
+{
+    const int n = size();
     MatX A(n, n);
     parallel_for(n, [&](int j) {for(int i = 0; i < n; ++i) A(i, j) = p_[i].n.dot(unit(j, p_[i].c, i == j));});
     lu_ = std::make_shared<const Eigen::PartialPivLU<MatX>>(std::move(A));
@@ -51,7 +57,7 @@ hull_potential::hull_potential(const panel_mesh &m, int water) : water_(water)
 Vec3 hull_potential::unit(int j, const Vec3 &x, bool self, double *phi) const
 {
     double s;
-    const Vec3 g = -panel_images(p_[j], x, self, 0, water_, s)/(4.0*M_PI);
+    const Vec3 g = -panel_images(p_[j], x, self, 0, mirror_ ? 1 : 0, s)/(4.0*M_PI);
     if(phi) *phi = -s/(4.0*M_PI);
     return g;
 }
@@ -61,7 +67,6 @@ VecX hull_potential::sources(const std::vector<Vec3> &v) const
     VecX b(size());
     for(int i = 0; i < size(); ++i) b(i) = -p_[i].n.dot(v[i]);
     VecX s = lu_->solve(b);
-    if(water_ < 0) return s;
     // a closed hull neither gives nor takes water. On flat panels a little is left; in the ship's own stream it would be a force that is not there
     double m = 0.0, S = 0.0;
     for(int i = 0; i < size(); ++i) {m += s(i)*p_[i].area; S += p_[i].area;}

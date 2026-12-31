@@ -20,12 +20,12 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 Author: Ahmet Soydan
 --------------------------------------------------------------------*/
-// REEF3D::CORAL unit test of a propeller behind its ship (coral/io/coral_hull_propeller, coral/panel/coral_panel_hull_potential, coral/prop/coral_prop_effective).
+// REEF3D::CORAL unit test of a propeller behind its ship (coral/io/coral_hull_propeller, coral/panel/coral_panel_hull_potential and _hull_dipoles, coral/prop/coral_prop_effective).
 // The flow about a hull: a sphere in a stream and beside a source against the exact solution, forces from the sources and from the pressures, the water plane against a
 // second sphere, errors of the mesh. The contraction of a sheared wake against the exact solution for a constant w/r, conservation of w/r. Both together, a spheroid
 // ahead of E779A: force and velocities against a second computation in this test with other means, the thrust deduction against the momentum theory (Dickmann), a boss that ends in the hub,
 // the force on the ship, repetition, options, wake files, left-handed, another heading, restart, errors of the input.
-// Pressures on the hull (coral/io/coral_hull_pressure): the potential 0 on the water plane against a twin of the other sign and against the exact solution for half a sphere, the pressures
+// Pressures on the hull (coral/io/coral_hull_pressure): the potential 0 on the water plane against sources with a twin of the other sign and against exact solutions for half a sphere and a plate on the water, the pressures
 // against a second computation with other means and, for the propeller alone, against the sound of its blades (FW-H), a plate (factor 2), ship under way, left-handed, restart, file.
 // Revolutions from the balance of the forces (coral/io/coral_self_propulsion): against an ordinary run, from other starts, given thrust, given deduction, identity, with a cavity.
 // Author: Ahmet Soydan
@@ -36,6 +36,7 @@ Author: Ahmet Soydan
 #include"coral/io/coral_input.h"
 #include"coral/io/coral_self_propulsion.h"
 #include"coral/panel/coral_panel_green.h"
+#include"coral/panel/coral_panel_hull_dipoles.h"
 #include"coral/panel/coral_panel_hull_potential.h"
 #include"coral/prop/coral_prop_effective.h"
 #include"coral/prop/coral_prop_flow.h"
@@ -757,66 +758,167 @@ static void test_input()
 using cd = std::complex<double>;
 static Vec3 up_down(const Vec3 &x) {return Vec3(x.x(), x.y(), -x.z());}
 
+// velocity of dipoles 1 on a panel: the vortices along its edges, with the angles at their ends
+static Vec3 ring(const panel &q, const Vec3 &x)
+{
+    Vec3 v = Vec3::Zero();
+    for(int k = 0; k < q.nv; ++k)
+    {
+        const Vec3 a = x - q.v[k], b = x - q.v[(k + 1)%q.nv], t = (a - b).normalized(), d = a - a.dot(t)*t;
+        if((a - b).norm() > 0.0) v -= (a.dot(t)/a.norm() - b.dot(t)/b.norm())/(4.0*M_PI*d.squaredNorm())*t.cross(d);
+    }
+    return v;
+}
+// root mean square over the area: of a - b, and of b
+static double rms(const hull_dipoles &h, const std::function<double(int)> &a, const std::function<double(int)> &b)
+{
+    double e = 0.0, q = 0.0;
+    for(int i = 0; i < h.size(); ++i) {e += std::pow(a(i) - b(i), 2)*h.at(i).area; q += std::pow(b(i), 2)*h.at(i).area;}
+    return std::sqrt(e/q);
+}
+static double rms(const hull_dipoles &h, const std::vector<Vec3> &a, const std::vector<Vec3> &b, double within=1e9)
+{
+    double e = 0.0, q = 0.0;
+    for(int i = 0; i < h.size(); ++i) if(h.at(i).c.norm() < within) {e += (a[i] - b[i]).squaredNorm()*h.at(i).area; q += b[i].squaredNorm()*h.at(i).area;}
+    return std::sqrt(e/q);
+}
 static void test_plane()
 {
     std::cout<<"potential 0 on the water plane"<<std::endl;
     const double R = 0.5;
-    const panel_mesh m = panel_mesh::sphere(R, -0.8, 24, 12);
     const Vec3 at(0.9, 0.2, -0.6);
     auto outer = [&](const Vec3 &x) {return Vec3(of_source(x, at, 1.0) - of_source(x, up_down(at), 1.0));};
-    // the same with a twin above whose sources have the other sign, in water without end
-    panel_mesh two = m;
-    for(const panel &q : m.p)
+    // a closed body below the water, and the same with a twin above whose sources have the other sign, in water without end
+    double e[2][2];
+    for(int k = 0; k < 2; ++k)
     {
-        std::vector<Vec3> v;
-        for(int k = q.nv - 1; k >= 0; --k) v.push_back(up_down(q.v[k]));
-        two.add(v, 0);
-    }
-    const hull_potential a(m, -1), b(two, 0);
-    std::vector<Vec3> va, vb;
-    for(int i = 0; i < a.size(); ++i) va.push_back(outer(a.at(i).c));
-    for(int i = 0; i < b.size(); ++i) vb.push_back(outer(b.at(i).c));
-    const VecX sa = a.sources(va), sb = b.sources(vb);
-    double worst = 0.0, grad = 0.0, plane = 0.0, wall = 0.0, skin = 0.0;
-    for(int i = 0; i < a.size(); i += 7)
-    {
-        const Vec3 &c = a.at(i).c;
-        worst = std::max({worst, (a.velocity(sa, c, i) - b.velocity(sb, c, i)).norm(), std::fabs(a.potential(sa, c, i) - b.potential(sb, c, i))});
-        wall = std::max(wall, std::fabs(a.at(i).n.dot(va[i] + a.velocity(sa, c, i))));
-        // on the panel the potential is that of the points near it, on either side
-        const Vec3 x = c + 0.4*a.at(i).n;
-        for(int k = 0; k < 3; ++k)
+        const panel_mesh m = panel_mesh::sphere(R, -0.8, k ? 48 : 24, k ? 24 : 12);
+        panel_mesh two = m;
+        for(const panel &q : m.p)
         {
-            // steps longer than where the panels far away change to points
-            const Vec3 e = 5e-3*Vec3::Unit(k);
-            if((x + e).z() < 0.0) grad = std::max(grad, std::fabs((a.potential(sa, x + e) - a.potential(sa, x - e))/1e-2 - a.velocity(sa, x)(k)));
+            std::vector<Vec3> v;
+            for(int l = q.nv - 1; l >= 0; --l) v.push_back(up_down(q.v[l]));
+            two.add(v, 0);
         }
-        skin = std::max(skin, std::fabs(a.potential(sa, c + 1e-6*a.at(i).n) - a.potential(sa, c, i)));
-        plane = std::max(plane, std::fabs(a.potential(sa, Vec3(c.x(), c.y(), 0.0))));
+        const hull_dipoles a(m);
+        const hull_potential b(two, false);
+        std::vector<Vec3> va, vb, u;
+        for(int i = 0; i < a.size(); ++i) va.push_back(outer(a.at(i).c));
+        for(int i = 0; i < b.size(); ++i) vb.push_back(outer(b.at(i).c));
+        const VecX sb = b.sources(vb);
+        const auto f = a.answer(va);
+        for(int i = 0; i < a.size(); ++i) u.push_back(b.velocity(sb, a.at(i).c, i));
+        e[k][0] = rms(a, [&](int i) {return f.phi(i);}, [&](int i) {return b.potential(sb, a.at(i).c, i);});
+        e[k][1] = rms(a, f.v, u);
+        if(k) continue;
+        // no water through the panels; the potential on them is the one from outside
+        const VecX s = a.dipoles(va);
+        double wall = -1e9, low = 1e9, skin = 0.0, plane = 0.0, big = 0.0, mean = 0.0, S = 0.0;
+        for(int i = 0; i < a.size(); ++i) {mean += s(i)*a.at(i).area; S += a.at(i).area; big = std::max(big, va[i].norm());}
+        for(int i = 0; i < a.size(); i += 7)
+        {
+            const panel &q = a.at(i);
+            const double h = 1e-3*q.size;
+            const double p0 = a.potential(s, q.c + h*q.n), p1 = a.potential(s, q.c + 2.0*h*q.n);
+            Vec3 v = va[i];
+            for(int j = 0; j < a.size(); ++j) v += s(j)*(ring(a.at(j), q.c) - up_down(ring(a.at(j), up_down(q.c))));
+            wall = std::max(wall, q.n.dot(v)); low = std::min(low, q.n.dot(v));
+            skin = std::max(skin, std::fabs(2.0*p0 - p1 - f.phi(i)));
+            plane = std::max(plane, std::fabs(a.potential(s, Vec3(q.c.x(), q.c.y(), 0.0))));
+        }
+        // what the flat panels let through is the same everywhere
+        check(wall - low < 1e-12*big && std::fabs(wall) < 2e-3*big && skin < 1e-5 && plane < 1e-15,
+              fmt("a ball below the water: %.1e m/s through its panels, the same through all (%.1e), beside %.2f outside; the potential on them is that beside them (%.1e), on the water plane %.1e", wall, wall - low, big, skin, plane));
+        check(std::fabs(mean/S) < 0.02*s.cwiseAbs().maxCoeff(), fmt("closed below the water: mean of the dipoles %.1e of the largest one", mean/S/s.cwiseAbs().maxCoeff()));
+        // one panel from far away: a dipole and its image
+        VecX one = VecX::Zero(a.size());
+        one(5) = 1.0;
+        const Vec3 x(7.0, 3.0, -4.0);
+        const panel &q = a.at(5);
+        auto dip = [&](const Vec3 &x) {const Vec3 d = x - q.c; return q.area*q.n.dot(d)/(4.0*M_PI*std::pow(d.norm(), 3));};
+        const double far = a.potential(one, x)/(dip(x) - dip(up_down(x)));
+        check(std::fabs(far - 1.0) < 1e-3, fmt("one panel from far away over a dipole with its image: %.6f", far));
     }
-    check(worst < 1e-6 && wall < 1e-12, fmt("as with a twin of the other sign above: %.1e; nothing through the hull: %.1e", worst, wall));
-    check(plane < 1e-15 && grad < 5e-4 && skin < 1e-5, fmt("0 on the plane (%.1e), the velocity is its gradient (%.1e m/s; at the panels %.2f), no jump at a panel (%.1e)", plane, grad, va[0].norm(), skin));
-    // one panel from far away: a point source and its image
+    check(e[1][0] < 0.04 && e[1][0] < 0.7*e[0][0] && e[1][1] < 0.04 && e[1][1] < 0.6*e[0][1], fmt("a ball beside a source, against sources with a twin of the other sign above: potential %.4f, velocity %.4f; with panels of twice the size %.4f, %.4f", e[1][0], e[1][1], e[0][0], e[0][1]));
+    // half a sphere: in water that goes up, phi = W z (1 + R^3/(2 r^3)), and beside a source: sum n/(n + 1) R^(2n+1)/(r r0)^(n+1) P_n. Water goes through the plane
+    auto beside = [&](const Vec3 &x, const Vec3 &y)
     {
-        VecX s = VecX::Zero(a.size());
-        s(5) = 1.0;
-        const Vec3 x(7.0, 3.0, -4.0), c = a.at(5).c;
-        const double exact = -a.at(5).area/(4.0*M_PI)*(1.0/(x - c).norm() - 1.0/(x - up_down(c)).norm()), far = a.potential(s, x)/exact;
-        check(std::fabs(far - 1.0) < 1e-3, fmt("one panel from far away over a point source with its image: %.6f", far));
-    }
-    // half a sphere in water that goes up: whole sphere, phi = W z (1 + R^3/(2 r^3)), 1.5 W z on it. Water goes through the plane
-    double last = 0.0, now = 0.0;
-    for(int n : {16, 32})
+        const double r = x.norm()*y.norm()/(R*R), c = x.dot(y)/(x.norm()*y.norm());
+        double P0 = 1.0, P1 = c, o = 0.0;
+        for(int n = 1; n < 200; ++n)
+        {
+            if(n > 1) {const double P = ((2*n - 1)*c*P1 - (n - 1)*P0)/n; P0 = P1; P1 = P;}
+            o += n/(n + 1.0)*P1/std::pow(r, n + 1.0);
+        }
+        return o/(4.0*M_PI*R);
+    };
+    const Vec3 y(0.65, 0.1, -0.3);
+    double g[2][6];
+    for(int k = 0; k < 2; ++k)
     {
-        const hull_potential h(panel_mesh::sphere(R, 0.0, 2*n, n/2), -1);
-        const VecX s = h.sources(std::vector<Vec3>(h.size(), Vec3::UnitZ()));
-        last = now;
-        now = 0.0;
-        double q = 0.0;
-        for(int i = 0; i < h.size(); ++i) {const Vec3 &c = h.at(i).c; const double e = c.z() + h.potential(s, c, i) - 1.5*c.z(); now += e*e*h.at(i).area; q += 2.25*c.z()*c.z()*h.at(i).area;}
-        now = std::sqrt(now/q);
+        const int n = k ? 32 : 16;
+        panel_mesh m = panel_mesh::sphere(R, 0.0, 2*n, n/2);
+        // every fifth panel in five strips: the middle ones have no corner in common with the panels above and below them
+        {
+            const panel_mesh whole = m;
+            m.p.clear();
+            for(size_t i = 0; i < whole.p.size(); ++i)
+            {
+                const panel &q = whole.p[i];
+                if(q.nv < 4 || i%5) {m.p.push_back(q); continue;}
+                auto cut = [&](int a, int b, int l) {return Vec3(q.v[a] + (q.v[b] - q.v[a])*l/5.0);};
+                for(int l = 0; l < 5; ++l) m.add({cut(0, 1, l), cut(0, 1, l + 1), cut(3, 2, l + 1), cut(3, 2, l)}, 0);
+            }
+        }
+        const hull_dipoles h(m);
+        const int N = h.size();
+        std::vector<Vec3> v(N), w(N);
+        auto f = h.answer(std::vector<Vec3>(N, Vec3::UnitZ()));
+        double F = 0.0, exact = 0.0;
+        for(int i = 0; i < N; ++i)
+        {
+            const Vec3 r = h.at(i).c.normalized();
+            w[i] = 0.5*(Vec3::UnitZ() - 3.0*r.z()*r);
+            F += f.phi(i)*h.at(i).area*h.at(i).n.z(); exact += 0.5*h.at(i).c.z()*h.at(i).area*h.at(i).n.z();
+        }
+        g[k][0] = rms(h, [&](int i) {return f.phi(i);}, [&](int i) {return 0.5*h.at(i).c.z();});
+        g[k][1] = rms(h, f.v, w);
+        g[k][4] = std::fabs(F/exact - 1.0);
+        double top = 0.0;
+        for(int i = 0; i < N; ++i) for(int l = 0; l < h.at(i).nv; ++l) if(h.at(i).v[l].z() > -1e-9) top = std::max(top, (f.v[i] - w[i]).norm());
+        g[k][5] = top;
+        for(int i = 0; i < N; ++i)
+        {
+            const Vec3 c = R*h.at(i).c.normalized();
+            v[i] = of_source(h.at(i).c, y, -1.0) - of_source(h.at(i).c, up_down(y), -1.0);          // potential 1/(4 pi r)
+            for(int l = 0; l < 3; ++l) {const Vec3 d = 1e-5*Vec3::Unit(l); w[i](l) = (beside(c + d, y) - beside(c + d, up_down(y)) - beside(c - d, y) + beside(c - d, up_down(y)))/2e-5;}
+        }
+        f = h.answer(v);
+        g[k][2] = rms(h, [&](int i) {return f.phi(i);}, [&](int i) {const Vec3 c = R*h.at(i).c.normalized(); return beside(c, y) - beside(c, up_down(y));});
+        g[k][3] = rms(h, f.v, w);
     }
-    check(now < 0.02 && now < 0.6*last, fmt("half a sphere at the water: potential on it %.4f off the exact one, with half the panels %.4f", now, last));
+    check(g[1][0] < 0.005 && g[1][4] < 0.004 && g[1][1] < 0.02 && g[1][1] < 0.5*g[0][1] && g[1][5] < 0.005, fmt("at the water line the velocity is at most %.4f of the stream's off; ", g[1][5]) + fmt("half a sphere in the water plane, water that goes up: potential %.4f off the exact one, force %.4f, velocity %.4f; with panels of twice the size %.4f, %.4f", g[1][0], g[1][4], g[1][1], g[0][0], g[0][1]));
+    check(g[1][2] < 0.02 && g[1][2] < 0.6*g[0][2] && g[1][3] < 0.1 && g[1][3] < 0.7*g[0][3], fmt("the same beside a source: potential %.4f off the exact one, velocity %.4f; with panels of twice the size %.4f, %.4f", g[1][2], g[1][3], g[0][2], g[0][3]));
+    // a plate on the water, 1e-4 of its radius deep, like a counter: phi = -2/pi sqrt(R^2 - r^2) for water that goes up with 1 m/s (a plate moved in water without end). There sources with an
+    // image of the other sign have no velocity along the plate
+    double p[2][4];
+    for(int k = 0; k < 2; ++k)
+    {
+        const int n = k ? 16 : 8;
+        const hull_dipoles h(panel_mesh::cylinder(1.0, 1e-4, 4*n, 1, n));
+        const auto f = h.answer(std::vector<Vec3>(h.size(), Vec3::UnitZ()));
+        auto on = [&](int i) {return std::max(0.0, 1.0 - h.at(i).c.head(2).squaredNorm());};
+        std::vector<Vec3> w(h.size());
+        double F = 0.0;
+        for(int i = 0; i < h.size(); ++i) {const Vec3 &c = h.at(i).c; w[i] = Vec3(0, 0, -1); if(on(i) > 0.0) w[i] += 2.0/M_PI/std::sqrt(on(i))*Vec3(c.x(), c.y(), 0.0); F += f.phi(i)*h.at(i).area*h.at(i).n.z();}
+        p[k][0] = rms(h, [&](int i) {return f.phi(i);}, [&](int i) {return -2.0/M_PI*std::sqrt(on(i));});
+        p[k][1] = rms(h, f.v, w, 0.8);
+        p[k][3] = rms(h, f.v, w, 0.985);
+        p[k][2] = std::fabs(F/(4.0/3.0) - 1.0);
+    }
+    check(throws([&] {hull_potential x(panel_mesh::sphere(R, 0.0, 16, 4), false);}, "closed"), "half a sphere is no closed body without the water plane");
+    check(p[1][0] < 0.06 && p[1][0] < 0.7*p[0][0] && p[1][1] < 0.04 && p[1][1] < 0.7*p[0][1] && p[1][3] < 0.06 && p[1][2] < 0.05 && p[1][2] < 0.7*p[0][2],
+          fmt("a plate on the water: potential %.4f, velocity %.4f (with the panels at the rim %.4f), force %.4f off the exact ones; with panels of twice the size", p[1][0], p[1][1], p[1][3], p[1][2]) + fmt(" %.4f, %.4f, %.4f", p[0][0], p[0][1], p[0][2]));
 }
 
 // pressures: the propeller of the other tests, 80 steps (two harmonics), the last quarter of the first revolution
@@ -876,31 +978,40 @@ static void test_pressure()
                 fast = std::max(fast, p.flow().velocity(where.X[i]).norm());
             }
     }
-    MatX A(n, n), B(n, n);
+    MatX A(n, n), B(n, n), D(n, n);
+    double area = 0.0;
+    for(int j = 0; j < n; ++j) area += h.hull().at(j).area;
     parallel_for(n, [&](int i)
     {
         for(int j = 0; j < n; ++j)
         {
             double s;
             Vec3 u, v;
-            rankine_panel(h.hull().at(j), h.hull().at(i).c, i == j, s, u);
-            rankine_panel(h.hull().at(j), up_down(h.hull().at(i).c), false, s, v);
-            A(i, j) = h.hull().at(i).n.dot(u - up_down(v));
+            const Vec3 &x = h.hull().at(i).c;
+            rankine_panel(h.hull().at(j), x, i == j, s, u);
+            rankine_panel(h.hull().at(j), up_down(x), false, s, v);
+            A(i, j) = h.hull().at(i).n.dot(ring(h.hull().at(j), x) - up_down(ring(h.hull().at(j), up_down(x)))) + h.hull().at(j).area/std::pow(area, 1.5);        // a closed body: the mean 0
+            D(i, j) = -h.hull().at(j).n.dot(u - v)/(4.0*M_PI);
             B(i, j) = h.hull().at(i).n.dot(u + up_down(v));
         }
     });
-    auto at = [&](const VecX &s, int i, int sign, double &F, Vec3 &u)
+    auto at = [&](const VecX &s, int i)
     {
-        F = 0.0; u.setZero();
+        Vec3 u = Vec3::Zero();
         for(int j = 0; j < n; ++j)
         {
-            double q, r;
+            double q;
             Vec3 c, d;
             rankine_panel(h.hull().at(j), h.hull().at(i).c, i == j, q, c);
-            rankine_panel(h.hull().at(j), up_down(h.hull().at(i).c), false, r, d);
-            F += s(j)*(q + sign*r); u += s(j)*(c + sign*up_down(d));
+            rankine_panel(h.hull().at(j), up_down(h.hull().at(i).c), false, q, d);
+            u += s(j)*(c + up_down(d));
         }
+        return u;
     };
+    // along the hull: from the same fit, checked with exact velocities in "plane"
+    panel_mesh same;
+    for(int i = 0; i < n; ++i) same.p.push_back(h.hull().at(i));
+    const hull_dipoles fit(same);
     VecX b(n);
     const Vec3 U(-Va, -o.drift, 0);
     for(int i = 0; i < n; ++i) b(i) = -h.hull().at(i).n.dot(U);
@@ -916,22 +1027,22 @@ static void test_pressure()
             for(int i = 0; i < n; ++i) for(int j = 0; j < 4; ++j) {c[i](j) += z*f(4*i + j, k); one[i](j) += z*g(4*i + j, k);}
         }
         VecX x(n), y(n);
+        std::vector<Vec3> re(n), im(n);
         for(int i = 0; i < n; ++i)
         {
             if(where.in[i] > 0.0) c[i].setZero();
             const Eigen::Vector3cd v = c[i].tail(3);
-            x(i) = -h.hull().at(i).n.dot(v.real()); y(i) = -h.hull().at(i).n.dot(v.imag());
+            re[i] = v.real(); im[i] = v.imag();
+            x(i) = -h.hull().at(i).n.dot(re[i]); y(i) = -h.hull().at(i).n.dot(im[i]);
         }
-        const VecX sr = lu.solve(x), si = lu.solve(y);
+        const VecX fr = D*lu.solve(x), fi = D*lu.solve(y);
+        const auto ur = fit.answer(re), ui = fit.answer(im);
         for(int i = 0; i < n; ++i) big = std::max(big, q == 1 ? std::abs(h.pressure(1, i)) : 0.0);
         for(int i = 0; i < n; i += each)
         {
-            double F0, F1, F2;
-            Vec3 u0, u1, u2;
-            at(sU, i, 1, F0, u0); at(sr, i, -1, F1, u1); at(si, i, -1, F2, u2);
-            const Vec3 V = U + u0;
-            const Eigen::Vector3cd v = c[i].tail(3) + u1.cast<cd>() + cd(0, 1)*u2.cast<cd>(), v1 = one[i].tail(3);
-            const cd P = -1000.0*(cd(0.0, q*w)*(c[i](0) + F1 + cd(0, 1)*F2) + V.cast<cd>().dot(v));
+            const Vec3 V = U + at(sU, i);
+            const Eigen::Vector3cd v = c[i].tail(3) + ur.v[i].cast<cd>() + cd(0, 1)*ui.v[i].cast<cd>(), v1 = one[i].tail(3);
+            const cd P = -1000.0*(cd(0.0, q*w)*(c[i](0) + fr(i) + cd(0, 1)*fi(i)) + V.cast<cd>().dot(v));
             const cd P1 = -1000.0*(cd(0.0, q*w)*one[i](0) + U.cast<cd>().dot(v1));
             if(where.in[i] == 0.0) {worst = std::max(worst, std::abs(P - h.pressure(q, i))); alone = std::max(alone, std::abs(P1 - h.free(q, i)));}
             else worst = std::max(worst, std::abs(h.pressure(q, i)));
@@ -1034,6 +1145,7 @@ static void test_plate()
     {
         double e[2];
         cd f = 0.0;
+        bool wet = false;
         for(int k = 0; k < 2; ++k)
         {
             box("coral_hp_box.gdf", 1.6, k ? 0.03 : 0.045, 0.0);
@@ -1043,9 +1155,10 @@ static void test_plate()
             int m = 0;
             for(int i = 0; i < h.hull().size(); ++i) if(h.hull().at(i).c.head(2).norm() < 1e-9 && h.hull().at(i).n.z() < 0.0) m = i;
             f = h.pressure(1, m)/h.free(1, m);
+            wet = wet || h.hull().mirror();
             e[k] = std::abs(f/2.0 - 1.0);
         }
-        check(e[1] < 0.06 && e[1] < 0.6*e[0], fmt("in the middle of a large plate: %.4f times the pressure without it (exact 2), %.4f off with the phase; with panels of 1.5 times the size %.4f", std::abs(f), e[1], e[0]));
+        check(!wet && e[1] < 0.06 && e[1] < 0.6*e[0], fmt("'deep': no water plane; in the middle of a large plate: %.4f times the pressure without it (exact 2), %.4f off with the phase; with panels of 1.5 times the size %.4f", std::abs(f), e[1], e[0]));
     }
     // the propeller alone against the sound through a surface around it (FW-H, coral/acoustic, coral_prop_permeable.h), without delay. The sound of the blades alone is without the
     // quadrupoles of the water around them: 7 % off here

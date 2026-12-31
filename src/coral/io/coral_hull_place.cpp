@@ -35,7 +35,7 @@ hull_place place(const hull_potential &hull, const prop_load &prop, const std::s
     const double R = g.tip_radius();
     p.o = prop.there(Vec3::Zero());
     for(int k = 0; k < 3; ++k) p.A.col(k) = prop.turned(Vec3::Unit(k));
-    if(hull.water() && !(p.o.z() + R < 0.0)) throw std::runtime_error(who + ": the propeller is not below the water, z = 0");
+    if(hull.mirror() && !(p.o.z() + R < 0.0)) throw std::runtime_error(who + ": the propeller is not below the water, z = 0");
     const int n = hull.size();
     p.X.resize(n);
     p.Y.resize(n);
