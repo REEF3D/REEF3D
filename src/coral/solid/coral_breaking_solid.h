@@ -34,7 +34,7 @@ Architect: Hans Bihs
 // the bodies, so the coupling neither drives nor damps an oscillation (a force taken at the end of the step does: the fast vibrations of
 // the solid then grow). Newton's method asks for the forces at many trial states. Between two runs they are linear,
 //   Fm = F_run + G (x - x_run),
-// G first from the elastic stiffness of the mesh (solid_part, no modes), then corrected with the difference that every further
+// G at the start from runs with the interfaces moved a little, one by one, then corrected with the difference that every further
 // run shows (Broyden), so it follows the damage. A step is run again when the state has moved so far from the last run that the error of
 // the straight line exceeds the tolerance (relative to the largest force so far or the weight), at most max_runs times. What is
 // left of it is carried to the next step, so that no impulse is lost.
@@ -109,6 +109,7 @@ namespace coral
         // force (global) and moment (axes that turn with the body since the reference) on every interface, mean over the step
         VecX mean_forces(const fem_solid&, double h) const;
         VecX forces_turned(const VecX&, const Mat3&) const;     // the forces times R
+        void probe(double h) const;                             // G_ from runs with the interfaces moved a little, one by one
         void run(const std::vector<pose>&, double t) const;
         VecX mean_now(const model&, double t) const;
         void at_end(const VecX &Fm, VecX &a1, VecX &f1) const;
@@ -139,6 +140,9 @@ namespace coral
         mutable std::vector<pose> prun_;
         mutable VecX Frun_;
         mutable MatX G_;
+        VecX D_;                                                // weights of the motions in its corrections
+        mutable double hG_ = -1.0;                              // step and number of the step of the last probe()
+        mutable long nG_ = 0;
         mutable double miss_ = 1.0, Fmax_ = 0.0;
         mutable long total_runs_ = 0;
         long nstep_ = 0;

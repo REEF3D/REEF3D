@@ -731,7 +731,8 @@ Architect: Hans Bihs
 //        forces are right within tolerance (0.001), at most max_runs (4) times. No water on it, no buoyancy of fragments. Channels
 //        <name>_<body>_Fx .. _Mz (of the solid on the body, mean over the last step, global, about its centre, with the contact and the weight of what is tied to it),
 //        <name>_damage (largest, 0 - 1), _eroded and _fragments (parts of the mass that failed or broke off), _dissipated [J], _svm_max, _runs
-//        (of the solid in the last step); surface with displacement, stress and damage in the VTP output)
+//        (of the solid in the last step), and for every 'monitor <point> <x> <y> <z>' of the file <name>_<point>_ux _uy _uz (displacement of the
+//        nearest node since the reference, global); surface with displacement, stress and damage in the VTP output)
 //   solid_water <name> solid <solid> [Ca <Ca>] [Cd <Cd>] [D <D>] [axis x|y|z] [strips <n>] [flooded] [no_waves] [no_stretching]
 //        [dry <x0> <x1> <y0> <y1> <z0> <z1>] ...
 //        (the water's pressure on the surface of an elastic solid, coral/solid/coral_solid_water.h: hydrostatic and of the undisturbed

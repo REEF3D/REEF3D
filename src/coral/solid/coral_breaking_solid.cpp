@@ -75,6 +75,8 @@ breaking_solid::breaking_solid(model &m, const std::string &name, const std::fun
         t.J = r.trace()*Mat3::Identity() - r;
         tied_.push_back(t);
     }
+    D_ = VecX::Ones(6*ib_.size());
+    for(size_t k=0; k<ib_.size(); ++k) D_.segment<3>(6*k+3).setConstant(0.5*tied_[k].J.trace()/std::max(tied_[k].m, 1.0e-30));
     G_ = -0.5*twin_->reduced_stiffness();               // the mean force over a step to its end
     integrator(st.rho_inf);
     const int n = 6*(int)ib_.size();
@@ -188,8 +190,53 @@ void breaking_solid::static_mode(const model &m, double t, bool on)
     twin_->static_mode(m, t, on);
 }
 
+void breaking_solid::probe(double h) const
+{
+    // the change of the mean force over a step h for a small motion of every interface: static stiffness for long steps, for short
+    // ones the waves that the motion sends into the solid. From here on as fast as the interfaces go now
+    std::vector<pose> p(ib_.size());
+    for(size_t k=0; k<p.size(); ++k)
+    {
+        const fem_solid::holder &q = base_->get_holder((int)k);
+        p[k] = pose{q.c + h*q.V, q.V, q.W, exp_so3(h*q.W)*q.R*Rr_[k]};
+    }
+    const Mat3 R = frame(p);
+    const auto force = [&](const std::vector<pose> &a)
+    {
+        *trial_ = *base_;
+        targets(*trial_, a);
+        trial_->advance(h);
+        ++total_runs_;
+        return VecX(forces_turned(mean_forces(*trial_, h), R.transpose()));
+    };
+    const VecX F0 = force(p);
+    MatX G = MatX::Zero(G_.rows(), G_.cols());
+    for(size_t k=0; k<p.size(); ++k)
+    {
+        if(ib_[k] < 0) continue;
+        for(int j=0; j<6; ++j)
+        {
+            std::vector<pose> a = p;
+            const double e = 1.0e-7*(j < 3 ? base_->hmin() : 1.0);
+            const Vec3 u = e*R.col(j%3);
+            if(j < 3) a[k].x += u;
+            else a[k].R = exp_so3(u)*a[k].R;
+            G.col(6*k+j) = (force(a) - F0)/e;
+        }
+    }
+    if(G.allFinite()) G_ = G;
+    hG_ = h;
+    nG_ = nstep_;
+    miss_ = 0.1;
+}
+
 void breaking_solid::run(const std::vector<pose> &p, double t) const
 {
+    if(runs_==0 && std::fabs(t - tb_ - hG_) > 1.0e-6*hG_)
+    {
+        try {probe(t - tb_);}
+        catch(const std::runtime_error&) {hG_ = t - tb_;}       // the run itself shows whether the step is too large
+    }
     const bool again = runs_ > 0 && !failed_;
     *trial_ = *base_;
     targets(*trial_, p);
@@ -212,8 +259,7 @@ void breaking_solid::run(const std::vector<pose> &p, double t) const
         if(s > 1.0e-7*std::max(Fmax_, weight_))
         {
             miss_ = std::max(0.02, size(e)/s);
-            VecX w = d;                                 // rotations as displacements over L
-            for(int i=3; i<w.size(); i+=6) w.segment<3>(i) *= L_*L_;
+            const VecX w = D_.cwiseProduct(d);          // rotations as the displacement of the tied nodes
             const double n = w.dot(d);
             if(n > 0.0) G_ += e*w.transpose()/n;
         }
@@ -336,6 +382,8 @@ void breaking_solid::commit(const model &m, double t, double)
     tb_ = t;
     step_runs_ = runs_;
     ++nstep_;
+    // the solid has changed and Newton's method no longer finds the forces in the runs it has: from anew
+    if(runs_ >= set_.max_runs && nstep_ - nG_ > 50) hG_ = -1.0;
     runs_ = 0;
     trun_ = -std::numeric_limits<double>::infinity();
 
@@ -356,6 +404,8 @@ void breaking_solid::channel_names(std::vector<std::string> &n) const
     for(const std::string &b : ibname_)
         for(const char *c : {"Fx", "Fy", "Fz", "Mx", "My", "Mz"}) n.push_back(name_ + "_" + b + "_" + c);
     for(const char *c : {"damage", "eroded", "fragments", "dissipated", "svm_max", "runs"}) n.push_back(name_ + "_" + c);
+    for(const auto &q : base_->monitors())
+        for(const char *c : {"ux", "uy", "uz"}) n.push_back(name_ + "_" + q.name + "_" + c);
 }
 
 void breaking_solid::channel_values(const model&, double, std::vector<double> &v) const
@@ -372,6 +422,8 @@ void breaking_solid::channel_values(const model&, double, std::vector<double> &v
     v.push_back(base_->dissipated_energy());
     v.push_back(base_->max_vonmises());
     v.push_back(step_runs_);
+    for(const auto &q : base_->monitors())
+        for(int i=0; i<3; ++i) v.push_back(base_->pos(q.node)(i) - base_->ref_pos(q.node)(i));
 }
 
 void breaking_solid::surface(std::vector<Vec3> &x, std::vector<Vec3> &u, std::vector<std::array<int,4>> &faces, std::vector<double> &von_mises,
