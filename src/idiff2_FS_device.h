@@ -164,6 +164,12 @@ public:
     // false: nothing done (the ghost cells are those of the host, or there is no room)
     bool force(lexer*, fdm*, const std::vector<int>* const l[3], const double* const w[3], long gen);
     void held_ghost(lexer*, int c);
+    // for work on the held velocities after the projection (cfd_singlephase_device), with device_ghosts(): the ghost
+    // cells as the host has them after a projection (gcv 10, 11, 12); is a cell one flush() brings to the host; the cells
+    // l of component c from the field of the host (put) or to it
+    void held_ghost_end(lexer *p, int c) {ghost_launch(p,c,0,hoff[c]);}
+    bool back_has(int c, long q) const {return back[c][size_t(q)]!=0;}
+    void held_cells(int c, const std::vector<int> &l, bool put);
     void held_read(int c);
     void held_done();
     bool flush();      // true: with the ghost cells (gcv 10, 11, 12)

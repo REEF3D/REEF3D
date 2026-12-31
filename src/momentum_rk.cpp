@@ -2354,12 +2354,18 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
 
     // velocities the diffusion holds on the device, corrected by the projection there: the relaxation
     // zones on the device too where the flow has them as a kernel, then to the host
-    bool relaxed = false, ghosts = false;
+    bool relaxed = false, ghosts = false, air = false;
 
     if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
     {
     relaxed = pflow->vel_relax_device(p,a,pgc,hd);
     lap(0);
+
+    // the single phase: the velocity into the air there too
+    if(psingle!=nullptr && relaxed)
+    air = psingle->air_velocity_device(p,a,hd);
+    lap(5);
+
     ghosts = hd->flush() && relaxed;
     lap(1);
     }
@@ -2405,7 +2411,7 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
     }
 
     // the velocities of the device are no longer those of the host
-    if(psingle!=nullptr || ppic!=nullptr)
+    if((psingle!=nullptr && !air) || ppic!=nullptr)
     idiff2_FS_device::mirror_end();
 
     // PIC single phase (F 81 1): the faces in the air from the water
@@ -2413,8 +2419,11 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
     ppic->air_velocity(p,a,pgc,u,v,w);
 
     // the single-phase level set (F 41 1): the faces in the air from the water
-    if(psingle!=nullptr)
+    if(psingle!=nullptr && !air)
     psingle->air_velocity(p,a,pgc,u,v,w);
+
+    if(psingle!=nullptr && air)
+    psingle->air_check(p,a,pgc,u,v,w);
 
     // (in the line above from the next step on)
     lap(5);

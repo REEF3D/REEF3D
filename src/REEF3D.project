@@ -1220,6 +1220,7 @@
         <File Name="pic_f_amr.h"/>
         <File Name="pic_gfm.h"/>
         <File Name="cfd_singlephase.h"/>
+        <File Name="cfd_singlephase_device.h"/>
         <File Name="cfd_pocket.h"/>
         <File Name="cfd_press_time.h"/>
         <File Name="cfd_ghost_device.h"/>
@@ -3200,6 +3201,7 @@
         </VirtualDirectory>
         <File Name="pic_gfm.cpp"/>
         <File Name="cfd_singlephase.cpp"/>
+        <File Name="cfd_singlephase_device.cpp"/>
         <File Name="cfd_pocket.cpp"/>
         <File Name="cfd_press_time.cpp"/>
         <File Name="pic_f_flip.cpp"/>

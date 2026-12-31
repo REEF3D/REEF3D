@@ -677,6 +677,8 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     lPHI = oPHI;
     }
 
+    phicount = p->count;
+
     // the pressure beyond the outflow is new (ioflow::pressure_io); the kernel of the correction writes the new
     // pressure of the cells there
     cfd_share::patch(cfd_share::PRESS,outg);
@@ -805,6 +807,15 @@ int pjm_corr_device::krylov(lexer *p, double tol, int &bt, double &rel)
 bool pjm_corr_device::volume(lexer *p, fdm *a, field &q, double tol)
 {
     return takes_volume(p) && self->volume_solve(p,a,q,tol);
+}
+
+long pjm_corr_device::phi_at(lexer *p, const cfd_device *r)
+{
+    if(self==nullptr || self->dev==nullptr || self->dev->root()!=r || self->phicount!=p->count
+       || self->dev->view_base()+self->lPHI+self->ncell>=long(INT_MAX))
+    return -1;
+
+    return self->dev->view_base()+self->lPHI;
 }
 
 bool pjm_corr_device::takes_volume(lexer *p)
