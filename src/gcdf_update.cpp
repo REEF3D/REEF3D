@@ -343,6 +343,10 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     // -----------------------
     // flagsf1
     
+    // (each list from 0: with the number of cells, or of the list before, left in it a list had that many entries too
+    // many, empty ones at first; after the faces became fewer, a moving bed or body, the last ones of before)
+    count=0;
+    
     BASELOOP
     if(p->flagsf1[IJK]>0)
     {
@@ -442,7 +446,9 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     
     // -----------------------
     // flagsf2
-     BASELOOP
+    count=0;
+    
+    BASELOOP
     if(p->flagsf2[IJK]>0)
     {
      
@@ -541,6 +547,7 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     
     // -----------------------
     // flagsf3
+    count=0;
     
     BASELOOP
     if(p->flagsf3[IJK]>0)
