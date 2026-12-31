@@ -177,6 +177,7 @@ reefrun_ckpt& driver::ckpt()
             if(fnpf_breaking *b = dynamic_cast<fnpf_breaking*>(ppfsg->fsf()))
             {
                 b->ckpt_fields(p,wd);
+                b->wd_ckpt_fields(p,wd,wi);
                 vector<double> bs;
                 b->ckpt_state(bs);
                 ck.rank_blob("fnpf_crests",bs);
@@ -360,7 +361,10 @@ reefrun_ckpt& driver::ckpt()
             if(ppfsg->body()!=nullptr)
             ppfsg->body()->ckpt_fields(rd,ri);
             if(fnpf_breaking *b = dynamic_cast<fnpf_breaking*>(ppfsg->fsf()))
-            b->ckpt_fields(p,rd);
+            {
+                b->ckpt_fields(p,rd);
+                b->wd_ckpt_fields(p,rd,ri);
+            }
             ppfsg->ckpt_fields([&](const char *n, char k, double *V){ rd(n,k,V); });
             ppfsg->ckpt_restore(ck.get_blob("fnpf_time"));
             }

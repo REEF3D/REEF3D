@@ -56,6 +56,9 @@ void fnpf_amr::patch_fields(reefamr_patch *q, const ckpt_visit &v)
     // A 310 5: the time level before
     if(p0->A310==5)
     theta_ckpt_fields(*FP(q),[&](const char *n, char k, double *V){ v(n,k,V,nullptr); });
+    // the wetting and drying of the patch, last for the same reason
+    if(fnpf_breaking *b = brk_obj(int(find(P.begin(),P.end(),q)-P.begin())))
+    b->wd_ckpt_fields(q->pp,fd,fi);
 }
 
 void fnpf_amr::ckpt_write(reefckpt &ck)
