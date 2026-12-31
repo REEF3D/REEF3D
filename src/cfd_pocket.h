@@ -88,6 +88,12 @@ class field;
 // The limit of 25 cells holds for PIC as well: with 9 the pieces of a breaking pocket gave 15 kPa, with 4 80 kPa,
 // and the run-up of the waves behind it was the same (PICFSF/validation/49).
 //
+// PIC, air under a ceiling: a component with a solid above at least a quarter of its cells is a pocket down to 3 (2D)
+// or 9 (3D) cells. In open water a bubble below the limit can count as atmosphere; under a deck or a parapet the last
+// layer of air then vanished, and the water met the ceiling within one step with a pressure that grew with 1/dt: a
+// cushion of 24 cells, 47 kPa on 1 cm cells and 300 kPa on 2.5 mm, against 9 kPa with the air resolved and 16 kPa
+// with it kept on 1 cm (PICFSF/validation/51).
+//
 // The volume of a component for the labelling: the cells in the air with the fraction 1/2 - phi/h
 // (at most 1), and the cells in the water next to them with the same fraction, h the mean spacing.
 //
