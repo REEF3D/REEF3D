@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_dam_breaking_crest",
+ "ctrl_set": {
+  "A 550": "5"
+ },
+ "ctrl_add": [
+  "G 1 1",
+  "G 4 4",
+  "G 10 2.4 4.0 0.0 3.0"
+ ],
+ "description": "nhflow_3d_dam_breaking_crest with A 550 5 and a refined box over the right part of the basin: the bores run into the patch with their breaking events.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "amr",
+  "breaking"
+ ],
+ "covers": [
+  "nhflow_amr::crest_patches, kennedy_patches, ken_exchange, kennedy_restrict",
+  "breaking_crest3d over a list of grids"
+ ],
+ "architect": "Hans Bihs"
+}

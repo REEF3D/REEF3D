@@ -62,59 +62,78 @@ void pic_f::pocket_ini(lexer *p)
     pic_gfm_air_field(p,ppa);
 }
 
+// the mesh refinement: the pocket of the cells in a field of cfd_amr, which the regrid carries onto new patches
+void pic_f::pocket_share(field4 *f)
+{
+    if(f==nullptr || ppa==nullptr)
+    return;
+
+    if(!pid_shared)
+    delete ppid;
+    ppid = f;
+    pid_shared = true;
+}
+
 void pic_f::pockets(lexer *p, fdm *a, ghostcell *pgc)
 {
     if(ppa==nullptr)
     return;
 
     cfd_pocket_single(p,a,pgc,*plab,*ppid,*ppa);
+    pocket_marks(p);
 
+    for(int L=0; L<2; ++L)
+    {
+    pocket_layer(p);
+    pgc->gcparax(p,*ppa,4);
+    pgc->gcparax(p,*plab,4);
+    }
+}
+
+// the cells with a pressure: 1 those in the air (0 Pa in the atmosphere)
+void pic_f::pocket_marks(lexer *p)
+{
+    const int size = p->imax*p->jmax*p->kmax;
+
+    for(int n=0; n<size; ++n)
+    plab->V[n] = ppid->V[n]>=-1.0 ? 1.0 : 0.0;
+}
+
+// the pressure one layer further into the water
+void pic_f::pocket_layer(lexer *p)
+{
     const int sx = p->jmax*p->kmax, sy = p->kmax;
     const int st[6] = {-sx, sx, -1, 1, -sy, sy};
     const int nd = p->j_dir==1 ? 6 : 4;
     double *V = ppa->V;
     field4 &mk = *plab;
 
-    // 1: a cell in the air, with a pressure (0 the atmosphere)
-    const int size = p->imax*p->jmax*p->kmax;
-
-    for(int n=0; n<size; ++n)
-    mk.V[n] = ppid->V[n]>=-1.0 ? 1.0 : 0.0;
-
     std::vector<std::pair<int,double>> val;
 
-    for(int L=0; L<2; ++L)
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int f=cell_index(p,i,j,0), e=f+p->knoz; f<e; ++f)
     {
-        val.clear();
+        if(mk.V[f]>0.5 || p->flag4[f]<=0)
+        continue;
 
-        for(int i=0; i<p->knox; ++i)
-        for(int j=0; j<p->knoy; ++j)
-        for(int f=cell_index(p,i,j,0), e=f+p->knoz; f<e; ++f)
+        double sum=0.0;
+        int cnt=0;
+
+        for(int q=0; q<nd; ++q)
+        if(mk.V[f+st[q]]>0.5)
         {
-            if(mk.V[f]>0.5 || p->flag4[f]<=0)
-            continue;
-
-            double sum=0.0;
-            int cnt=0;
-
-            for(int q=0; q<nd; ++q)
-            if(mk.V[f+st[q]]>0.5)
-            {
-            sum += V[f+st[q]];
-            ++cnt;
-            }
-
-            if(cnt>0)
-            val.push_back(std::make_pair(f,sum/double(cnt)));
+        sum += V[f+st[q]];
+        ++cnt;
         }
 
-        for(const auto &q : val)
-        {
-        V[q.first] = q.second;
-        mk.V[q.first] = 1.0;
-        }
+        if(cnt>0)
+        val.push_back(std::make_pair(f,sum/double(cnt)));
+    }
 
-        pgc->gcparax(p,*ppa,4);
-        pgc->gcparax(p,mk,4);
+    for(const auto &q : val)
+    {
+    V[q.first] = q.second;
+    mk.V[q.first] = 1.0;
     }
 }

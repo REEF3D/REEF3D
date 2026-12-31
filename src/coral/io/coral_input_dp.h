@@ -33,6 +33,8 @@ Architect: Hans Bihs
 //        waves of the file, without waves none; wind: the wind loads of that hull_wind line are fed forward (default the one of the body);
 //        reference: a new set point is approached like an oscillator of this period (60 s), at most at speed (0.5 m/s, 0.5 deg/s);
 //        smooth: weight against changes of the thrust; the hydro, hull_wind and body lines come before this one.
+//        The hydro line of the ship wants ship_axes (she yaws; then without drift_damping, and hull_calm without munk, which only a file for dp_capability keeps):
+//        a warning without.
 //        Channels <name>_ex _ey _epsi (off the reference: ahead, to port, heading [deg]), _X _Y _N (asked for), _Xg _Yg _Ng (given), _missing (force
 //        that the thrusters cannot give [N]), _P [W], _E [J], and per thruster <name>_<thruster>_T [N], _dir [deg])
 //   thruster <dp> <name> <tunnel | azimuth | propeller> at <x y z> T_max <N> [T_min <N>] [axis <deg>] [rudder <deg>]

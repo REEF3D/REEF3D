@@ -22,9 +22,12 @@ Author: Hans Bihs
 
 #include"ghostcell.h"
 #include"lexer.h"
+#include"cfd_share.h"
 
 void ghostcell::flagx(lexer* p, int *flag)
 {
+    cfd_flags_touched();
+
     // a patch of the mesh refinement (set_comms off) has no partition neighbours
     if(!do_comms)
     return;

@@ -109,6 +109,7 @@ bool coral_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int ite
     if(it==0)
     {
     sample_collar(p,d,pgc);
+    sample_bed(p,d,pgc);
     stage_begin(p,pgc,iter,alpha,WL);
     }
 
@@ -126,64 +127,97 @@ bool coral_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int ite
     if(att_[q])
     xe[q] = attached_position(q);
 
-    x_ = xbase_;
-    vs_ = vbase_;
-
-    structure_solve(p,h,1,Cr_,sharp ? vit_ : xdot_,xbase_,xe,true);
-
-    xr_ = x_;
-    vr_ = vs_;
-    x_ = xg;
-    vs_ = vg;
-
-    // fixed point on the free node velocities
     Eigen::VectorXd xin, xout;
-    if(sharp)
-    {
-        // the velocities the water sees, P v (coral_thin_wall_work.cpp); the residual against their change in the stage
-        vector<Eigen::Vector3d> a(nn), b(nn);
-        for(size_t q=0; q<nn; ++q)
-        {
-            a[q] = vit_[q];
-            b[q] = P_[q]*vr_[q];
-        }
-        group_vector(a,xin,p->j_dir==0);
-        group_vector(b,xout,p->j_dir==0);
-        
-        if(it==0)
-        xst0_ = xin;
-    }
-    else
-    {
-    group_vector(xdot_,xin,p->j_dir==0);
-    group_vector(vr_,xout,p->j_dir==0);
-    }
-
-    const double rn = (xout - xin).norm();
-    const double on = sharp ? (xout - xst0_).norm() : xout.norm();
-    const double sn = sqrt(double(MAX(1,(int)xin.size())));
-    // the unconverged Robin term C (v~ - v) acts on the structure as a spurious force; with the Robin matrix scaled
-    // by f the velocity tolerance is scaled by 1/f, so that this force error does not depend on f
-    // sharp: against the change of the velocities; the absolute tolerance is the pressure this term may leave on the fabric
-    // (a slack bag moves under loads of 1 Pa)
-    const double rtol = sharp ? prm.crtol : prm.crtol/prm.crobin;
-    const double atol = sharp ? prm.catol*h/MAX(prm.crobin*prm.ma,1.0e-20) : prm.catol/prm.crobin;
-    bool conv = rn <= rtol*on + atol*sn;
+    double rn=0.0, on=0.0, atol=0.0;
+    const double sn = sqrt(double(MAX(1,(p->j_dir==0 ? 2 : 3)*(int)gm_.size())));
+    bool conv=false;
     
-    // the structure is replicated on all ranks; agree on the decision, so that rounding differences of the reductions
-    // can never let one rank leave the loop while the others call the pressure solver again
+    auto structure = [&](double tol)
     {
-        int c = conv ? 1 : 0;
+        x_ = xbase_;
+        vs_ = vbase_;
+
+        structure_solve(p,h,1,Cr_,sharp ? vit_ : xdot_,xbase_,xe,true,tol);
+
+        xr_ = x_;
+        vr_ = vs_;
+        x_ = xg;
+        vs_ = vg;
+
+        // fixed point on the free node velocities
+        if(sharp)
+        {
+            // the velocities the water sees, P v (coral_thin_wall_work.cpp); the residual against their change in the stage
+            vector<Eigen::Vector3d> a(nn), b(nn);
+            for(size_t q=0; q<nn; ++q)
+            {
+                a[q] = vit_[q];
+                b[q] = P_[q]*vr_[q];
+            }
+            group_vector(a,xin,p->j_dir==0);
+            group_vector(b,xout,p->j_dir==0);
+            
+            if(it==0)
+            xst0_ = xin;
+        }
+        else
+        {
+        group_vector(xdot_,xin,p->j_dir==0);
+        group_vector(vr_,xout,p->j_dir==0);
+        }
+
+        rn = (xout - xin).norm();
+        on = sharp ? (xout - xst0_).norm() : xout.norm();
+        
+        if(!std::isfinite(rn))
+        stop(p,"the loads of the water on the fabric are not finite numbers");
+        
+        // the unconverged Robin term C (v~ - v) acts on the structure as a spurious force; with the Robin matrix scaled
+        // by f the velocity tolerance is scaled by 1/f, so that this force error does not depend on f
+        // sharp: against the change of the velocities; the absolute tolerance is the pressure this term may leave on the fabric
+        // (a slack bag moves under loads of 1 Pa)
+        const double rtol = sharp ? prm.crtol : prm.crtol/prm.crobin;
+        atol = sharp ? prm.catol*h/MAX(prm.crobin*prm.ma,1.0e-20) : prm.catol/prm.crobin;
+        
+        // the structure is replicated on all ranks; agree on the decision, so that rounding differences of the reductions
+        // can never let one rank leave the loop while the others call the pressure solver again
+        int c = rn <= rtol*on + atol*sn ? 1 : 0;
         MPI_Allreduce(MPI_IN_PLACE,&c,1,MPI_INT,MPI_MIN,pgc->mpi_comm);
         conv = c==1;
-    }
+    };
+    
+    // the step of the fabric to the last digits only for the end of the stage: an edge about to go slack or tight can hold up
+    // Newton's method short of it
+    const double tight = 1.0e-4;
+    const double loose = sharp ? 0.06*prm.crtol : tight;
+    const bool last = lastpass_ || it+1>=prm.citer;
+    
+    structure(last ? tight : loose);
+    
+    if(!last && conv && loose>tight)
+    structure(tight);
 
     ++citstep_;
 
     if(prm.clog==1 && p->mpirank==0)
     cout<<"Membrane "<<nMem<<" coupling: t "<<p->simtime<<" stage "<<iter<<" it "<<it<<"  |r|/|v| "<<rn/MAX(on,1.0e-20)
-        <<"  |v|rms "<<on/sn<<"  columns "<<pqn_->columns()<<endl;
+        <<"  |v|rms "<<on/sn<<"  columns "<<pqn_->columns()<<"  fabric "<<fstep_->iterations()<<" iterations, "<<fstep_->factorisations()<<" matrices so far"<<endl;
 
+    // best iterate of the stage. When the iterations end without agreement the last one can be any of them: one more
+    // projection with the velocities of the best one, and the stage takes that
+    if(it==0 || rn<rbest_)
+    {
+        rbest_ = rn;
+        xbest_ = xin;
+    }
+    
+    if(!conv && !lastpass_ && it+1>=prm.citer && rn>1.01*rbest_)
+    {
+        lastpass_ = true;
+        group_take(xbest_,sharp);
+        return false;
+    }
+    
     if(conv || it+1>=prm.citer)
     {
         cres_ = MAX(cres_, rn/MAX(on, atol*sn));
@@ -209,30 +243,31 @@ bool coral_membrane::couple_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int ite
 
     // safeguard: a residual far above the best one of this stage means the secant model (columns of earlier stages,
     // noise of the fluid solution) misleads the update: drop the history and continue with relaxed steps
-    if(it==0 || rn<rbest_)
-    rbest_ = rn;
-    
     if(it>0 && rn>10.0*rbest_ && rn>atol*sn)
     pqn_->restart();
     
-    const Eigen::VectorXd xnext = pqn_->next(xin,xout);
-    
-    if(sharp)
-    {
-        group_scatter(xnext,vit_);
-        
-        
-        vector<Eigen::Vector3d> vs = vit_;
-        smooth(vs,false);
-        
-        for(size_t q=0; q<nn; ++q)
-        if(!att_[q])
-        xdot_[q] = vs[q];
-    }
-    else
-    group_scatter(xnext,xdot_);
+    group_take(pqn_->next(xin,xout),sharp);
 
     return false;
+}
+
+void coral_membrane::group_take(const Eigen::VectorXd &x, bool sharp)
+{
+    // the velocities of the next projection
+    if(!sharp)
+    {
+        group_scatter(x,xdot_);
+        return;
+    }
+    
+    group_scatter(x,vit_);
+    
+    vector<Eigen::Vector3d> vs = vit_;
+    smooth(vs,false);
+    
+    for(size_t q=0; q<vs.size(); ++q)
+    if(!att_[q])
+    xdot_[q] = vs[q];
 }
 
 void coral_membrane::stage_begin(lexer *p, ghostcell *pgc, int iter, double alpha, slice &WL)
@@ -275,8 +310,9 @@ void coral_membrane::stage_begin(lexer *p, ghostcell *pgc, int iter, double alph
     else
     robin_matrix(p,pgc,alpha,WL);
     
-    // new base geometry, step and Robin matrix: the structure matrix is factorised again in the first iteration
-    sfac_ok_ = false;
+    // new base geometry, step and Robin matrix: the step of the fabric starts afresh in the first iteration
+    fstep_ok_ = false;
+    lastpass_ = false;
 
     pqn_->begin(iter);
 }

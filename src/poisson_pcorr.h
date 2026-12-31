@@ -46,6 +46,8 @@ public:
 private:
 
 	int n;
+    int nregions=0;            // closed regions without a pressure level of their own, last solve (poisson_regions.h)
+    int nregsaid=0;            // lines of the log about them
 
     std::vector<int> noflux;   // per cell: bit (cs-1) set for a no-flux face on side cs (bc_noflux.h)
     std::vector<int> outlet;   // per cell: bit (cs-1) set for a patch outlet face on side cs

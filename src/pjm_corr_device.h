@@ -65,12 +65,19 @@ using namespace std;
 // beyond the face is outflow_pressure() - p, worked out on the host for the cells next to the outflow and sent;
 // the kernel cfk_pout adds it to their right-hand sides.
 //
+// The single phase (F 41 1, F 81 1; pic_gfm.h): p = 0 at the free surface in the rows and in the corrections (pgr 3 of the
+// kernels), the cells in the air are not active, no level of the pressure is set.
+//
+// The solve is one V-cycle per iteration with the residual minimised (reefmg_device::set_method), on levels down to one
+// column whose coarse rows keep the distance of a fixed pressure (set_sides); where it does not get on,
+// BiCGStab from the start. REEF3D_CFD_DEVICE_PSOLVE=0: BiCGStab on the levels of REEFMG, as on the CPU.
+//
 // The solve stops at the residual reduction N 44, but not below 1e-6: single precision does not reach the
 // 1e-8 of the CPU solve (REEF3D_CFD_DEVICE_PTOL sets another value).
 //
 // Not covered, the projection of the host runs (use() and masks() print the reason once): more than one
 // rank, 2D, the mesh refinement, periodic sides, another density than the two-phase one of the level set,
-// compressible air (W 30, W 32), the single phase of PIC, X 49, closed faces in solids (D 32, D 1 2), a
+// compressible air (W 30, W 32), the closed air pockets F 41 2, the single phase with floating bodies, X 49, closed faces in solids (D 32, D 1 2), a
 // porous medium, patch outlets, CPM coupling, the three-phase slide.
 // REEF3D_CFD_DEVICE_PROJECTION=0: the projection of the host.
 // REEF3D_CFD_DEVICE_PCHECK=1: the host makes its matrix and right-hand side as well, and the largest
@@ -88,6 +95,11 @@ public:
     bool rows(lexer*, fdm*, ghostcell*, field &u, field &v, field &w, double alpha);
     bool solve(lexer*, fdm*, ghostcell*, field &u, field &v, field &w, double alpha, int &iter, double &relres);
 
+    // the solve of the volume correction of PIC (pic_f_volume.cpp) with the levels of the projection; false: nothing is
+    // changed, the host solves (REEF3D_CFD_DEVICE_PICVOL=0: always)
+    static bool volume(lexer*, fdm*, field &q, double tol);
+    static bool takes_volume(lexer*);
+
     // REEF3D_CFD_DEVICE_PCHECK=1: a->M and a->rhsvec of the host against level 0
     // rows() takes the velocities where the diffusion holds them on the device (not with the check)
     bool takes_held() const {return !failed && !chk;}
@@ -99,6 +111,12 @@ private:
     bool masks(lexer*, fdm*);
     void par(lexer*, cfd_host_par&, double alpha) const;
     void off(lexer*, const char *why);
+    int krylov(lexer*, double tol, int &bt, double &rel);
+    bool volume_solve(lexer*, fdm*, field&, double tol);
+
+    static pjm_corr_device *self;
+    std::vector<double> volrhs;
+    int vbatch = 1;
 
     idiff2_FS_device *hd = nullptr;       // the velocities of this projection are held by the diffusion
     bool abs = false;                     // the kernels run on the device of the rank, offsets from its start
@@ -113,6 +131,7 @@ private:
     long oN[3]={}, oP[3]={}, oS[3]={};
     long bM = 0;                          // the bytes of the kernels in the fixed block
     long bO = 0, oOV = 0, capo = 0;       // the outflow faces with a fixed pressure: their cells, the values
+    std::vector<int> outg;                // the pressure beyond them
     std::vector<int> outc;                // (i, j, k) of these cells
     std::vector<double> outv;
 
@@ -121,16 +140,22 @@ private:
     long rP=0, rD=0, rF=0, rU=0, rA=0;
     double ptol = 1.0e-6;
     int sweeps = 2;
+    bool minres = true;                   // REEF3D_CFD_DEVICE_PSOLVE
+    int sides = 0;                        // the sides with a fixed correction beyond the domain (set_sides)
+    bool sidesnew = false;
+    bool noopen = false;                  // no face with a fixed correction: the single phase needs a free surface
     int batch = 2;
     enum {PMAXIT=50};                     // at most so many iterations of a solve (and N 46)
 
     // the flags the bytes were made from, the cells of the four loops (for reading back)
     std::vector<int> sf[4];
+    long sfgen = -1;                    // cfd_flags_same
+    long lPHI = 0, lPR = 0;             // where the kernels read the level set and the pressure
     std::vector<unsigned char> in[4];
 
     // REEF3D_CFD_DEVICE_TIME=1
     double tput=0.0, trow=0.0, tsol=0.0, tvel=0.0, tget=0.0, tmask=0.0, gpu0=0.0, rgpu0=0.0;
-    long nstep=0, niter=0;
+    long nstep=0, niter=0, nbicg=0;
     double worst=0.0;
     double t0=0.0;
 };

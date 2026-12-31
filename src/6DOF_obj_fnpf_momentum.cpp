@@ -43,34 +43,70 @@ namespace
     const double mz_gap = 1.5, mz_width = 5.0;    // cells: from the hull to the strip, the strip
 }
 
-void sixdof_obj_fnpf::momentum_zone(lexer *p, double h)
+bool sixdof_obj_fnpf::hull_frame(lexer *p, double *z) const
 {
-    mz_h = 0.0;
+    if(tricount==0)
+    return false;
     
-    // curvilinear grid (G 50): the pressure on the hull
-    if(tricount==0 || p->geo_curv==1)
-    return;
-    
-    mz_c = p->j_dir==1 ? R_(0,0) : 1.0;
-    mz_s = p->j_dir==1 ? R_(1,0) : 0.0;
-    const double l = sqrt(mz_c*mz_c + mz_s*mz_s);
-    if(l>1.0e-6) {mz_c/=l; mz_s/=l;} else {mz_c=1.0; mz_s=0.0;}
+    double c = p->j_dir==1 ? R_(0,0) : 1.0;
+    double s = p->j_dir==1 ? R_(1,0) : 0.0;
+    const double l = sqrt(c*c + s*s);
+    if(l>1.0e-6) {c/=l; s/=l;} else {c=1.0; s=0.0;}
     
     double a0=1.0e20, a1=-1.0e20, b0=1.0e20, b1=-1.0e20;
     for(int n=0; n<tricount; ++n)
     for(int q=0; q<3; ++q)
     {
-        const double a =  mz_c*tri_x[n][q] + mz_s*tri_y[n][q];
-        const double b = -mz_s*tri_x[n][q] + mz_c*tri_y[n][q];
+        const double a =  c*tri_x[n][q] + s*tri_y[n][q];
+        const double b = -s*tri_x[n][q] + c*tri_y[n][q];
         a0 = MIN(a0,a); a1 = MAX(a1,a);
         b0 = MIN(b0,b); b1 = MAX(b1,b);
     }
     
-    mz_x0 = 0.5*(a0+a1);
-    mz_y0 = 0.5*(b0+b1);
-    mz_a = 0.5*(a1-a0) + mz_gap*h;
-    mz_b = 0.5*(b1-b0) + mz_gap*h;
+    z[0] = 0.5*(a0+a1);
+    z[1] = 0.5*(b0+b1);
+    z[2] = c;
+    z[3] = s;
+    z[4] = 0.5*(a1-a0);
+    z[5] = 0.5*(b1-b0);
+    
+    return true;
+}
+
+void sixdof_obj_fnpf::momentum_zone(lexer *p, double h)
+{
+    mz_h = 0.0;
+    double z[6];
+    
+    // curvilinear grid (G 50): the pressure on the hull
+    if(p->geo_curv==1 || !hull_frame(p,z))
+    return;
+    
+    mz_x0 = z[0];
+    mz_y0 = z[1];
+    mz_c = z[2];
+    mz_s = z[3];
+    mz_a = z[4] + mz_gap*h;
+    mz_b = z[5] + mz_gap*h;
     mz_h = h;
+}
+
+bool sixdof_obj_fnpf::momentum_box(lexer *p, int cells, int *box) const
+{
+    // the rectangle of momentum_zone with its strip: momentum_weight is 0 outside
+    if(mz_h<=0.0)
+    return false;
+    
+    const double cx = mz_c*mz_x0 - mz_s*mz_y0, cy = mz_s*mz_x0 + mz_c*mz_y0;
+    const double a = mz_a + mz_width*mz_h, b = mz_b + mz_width*mz_h;
+    const double lx = p->j_dir==1 ? fabs(mz_c)*a + fabs(mz_s)*b : a, ly = fabs(mz_s)*a + fabs(mz_c)*b;
+    
+    columns_box(p,cx-lx,cx+lx,cy-ly,cy+ly,box);
+    
+    box[0] = MAX(box[0]-cells,0); box[1] = MIN(box[1]+cells,p->knox-1);
+    box[2] = MAX(box[2]-cells,0); box[3] = MIN(box[3]+cells,p->knoy-1);
+    
+    return box[1]>=box[0] && box[3]>=box[2];
 }
 
 double sixdof_obj_fnpf::momentum_weight(const double *z, double x, double y, bool plane) const
@@ -93,6 +129,7 @@ void sixdof_obj_fnpf::momentum_sum(lexer *p, fdm_fnpf *c, const std::function<bo
     if(mz_h<=0.0 || !S.own)
     return;
     
+    int i=0, j=0, k=0;     // not those of increment: several bodies at the same time (hull_threads)
     const double rho = p->W1, id = double(n6DOF+1);
     const bool d3 = (p->j_dir==1);
     const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
@@ -102,7 +139,14 @@ void sixdof_obj_fnpf::momentum_sum(lexer *p, fdm_fnpf *c, const std::function<bo
     
     auto w2 = [&](double x, double y) {return momentum_weight(x,y,!d3);};
     
-    SLICELOOP4
+    // w at the centre and the faces of a column
+    int box[4];
+    if(!momentum_box(p,1,box))
+    return;
+    
+    for(i=box[0]; i<=box[1]; ++i)
+    for(j=box[2]; j<=box[3]; ++j)
+    PSLICECHECK4
     {
         const double x = p->XP[IP], y = p->YP[JP];
         

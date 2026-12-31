@@ -41,7 +41,7 @@ sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p), pre
         if(p->mpirank==0)
         cout<<"6DOF SFLOW: X 20 "<<p->X20<<" - several bodies only as ship waves (X 10 3) with a hull (X 400 2 or 10)"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 
@@ -50,7 +50,7 @@ sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p), pre
         if(p->mpirank==0)
         cout<<"6DOF SFLOW: X 400 2 with X 20 "<<p->X20<<" needs one box X 110 for each ship"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
     
@@ -142,7 +142,7 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
         if(win)
         for(int nb=0; nb<number6DOF; ++nb)
         {
-        const sflow_cells w = cells_of(p,nb,true);
+        const sflow_cells w = cells_of(p,nb);
 
         for(i=w.i0; i<w.i1; ++i)
         for(j=w.j0; j<w.j1; ++j)
@@ -166,7 +166,7 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
     if(finalize==1 && !mid && win)
     for(int nb=0; nb<number6DOF; ++nb)
     {
-    sflow_cells w = cells_of(p,nb,true);
+    sflow_cells w = cells_of(p,nb);
     window_edge(p,w);
 
     for(int ii=w.i0; ii<w.i1; ++ii)
@@ -178,6 +178,11 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     press_n(ii,jj) = press(ii,jj);
+
+    // SFLOW on a device: the place of the ships before their motion (sflow_hold)
+    if(win)
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->keep_place();
 
     // external dynamics (REEF3D::CORAL): the ship is connected before its first step
     if(finalize==1 && !ext_checked)
@@ -214,6 +219,9 @@ void sixdof_sflow::start_shipwave(lexer *p, ghostcell *pgc, int iter, slice &fsg
             
             fb_obj[nb]->print_parameter(p,pgc);
     }
+
+    if(finalize==1)
+    started = true;
 
     if(finalize==1 && number6DOF>1)
     {
@@ -277,7 +285,7 @@ void sixdof_sflow::hull_sum(lexer *p, ghostcell *pgc)
     // the windows of SFLOW on a device: each hull has no pressure outside its own
     for(int mb=0; mb<(win ? number6DOF : 1); ++mb)
     {
-    const sflow_cells w = cells_of(p,mb,true);
+    const sflow_cells w = cells_of(p,mb);
 
         for(i=w.i0; i<w.i1; ++i)
         for(j=w.j0; j<w.j1; ++j)
@@ -345,8 +353,31 @@ void sixdof_sflow::window_edge(lexer *p, sflow_cells &w) const
     w.j1 = p->jmin + p->jmax;
 }
 
+// the motion of a ship over the step depends on the loads at the end of the last one, so it can be done before the water has
+// its stages; not in the first step (the stations of the cross flow, the external dynamics), with the level at the hull
+// in the pressure (X 410 1) or with friction (A 218 1), which take the water or the ship of the stage
+bool sixdof_sflow::sflow_ahead(lexer *p) const
+{
+    return win && rigid_on && !mid && started && (cr_ini || !cross()) && p->X410==0 && p->A218!=1;
+}
+
+void sixdof_sflow::sflow_hold(bool on)
+{
+    if(on==held)
+    return;
+
+    held = on;
+
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->hold(on);
+}
+
 void sixdof_sflow::hull_boxes(lexer *p)
 {
+    // (the ships have moved already, the step still takes them where they were: those of its start)
+    if(held)
+    return;
+
     // one ship: once, for its length (friction)
     if(number6DOF==1 && !hbox.empty())
     return;
@@ -467,7 +498,7 @@ void sixdof_sflow::pressure_head(lexer *p, fdm2D *b, ghostcell *pgc)
     if(win)
     for(int nb=0; nb<number6DOF; ++nb)
     {
-    const sflow_cells w = cells_of(p,nb,true);
+    const sflow_cells w = cells_of(p,nb);
 
     for(i=w.i0; i<w.i1; ++i)
     for(j=w.j0; j<w.j1; ++j)
@@ -526,7 +557,7 @@ bool sixdof_sflow::sflow_press_window(lexer *p, int nb, int &i0, int &i1, int &j
     return false;
 
     // the window of the step and the one of the step before (its cells keep a pressure of zero now)
-    const sflow_cells w = cells_of(p,nb,true), o = pw[nb];
+    const sflow_cells w = cells_of(p,nb), o = pw[nb];
 
     const bool cur = w.i1>w.i0 && w.j1>w.j0, pre = o.i1>o.i0 && o.j1>o.j0;
 

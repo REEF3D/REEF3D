@@ -42,10 +42,11 @@ using namespace std;
 //    parabola through eta at -d, 0, +d along n (bilinear values), d the distance across one cell along n.
 //    The sign of n follows the crest point of the last step it continues, a new one takes the sign of u_s.n.
 // 2. tracking: a crest moves less than one cell per step, so every crest point continues the crest point of the
-//    last step nearest to its predicted position (moved by C dt along n) within two cells (same orientation). A crest
-//    point that continues no breaking crest point but lies on the front face of one of the last step takes over its
-//    breaking (and its C until it has its own): when a breaking crest turns into a bore (NHFLOW), the maximum jumps
-//    from the collapsing crest to the top of the bore ahead of it. The crest points within reach of a subdomain border are
+//    last step nearest to its predicted position (moved by C dt along n) within two cells (same orientation). The breaking
+//    of a crest point goes on in one crest point, the nearest to its predicted position; the others are its neighbours
+//    along the crest and have to reach the onset themselves. When no point continues it, or a higher maximum has formed
+//    ahead of it, one point on its front face takes over its breaking (and its C until it has its own): when a breaking
+//    crest turns into a bore (NHFLOW), the maximum jumps from the collapsing crest to the top of the bore ahead of it. The crest points within reach of a subdomain border are
 //    exchanged between the ranks, so the result does not depend on the decomposition. The crest speed C is the
 //    least-squares slope of the positions projected on n (samples every quarter cell of travel, up to 8, C from
 //    at least 4), B = u_s.n / C.
@@ -65,6 +66,14 @@ using namespace std;
 //    +- 2 cells.
 //
 // Cartesian grids (geo_curv 0), uniform or stretched.
+//
+// Mesh refinement (FNPF A 350 4/5, NHFLOW A 550 4/5 with G 1): the same steps over a list of grids (bc3_grid), level 0 and
+// the patches of this rank, one crest tracking for the hierarchy. A crest point is found on the finest grid at its
+// position (d, the resolution correction N = L/d and u_s are those of that grid; a patch also looks into the first cells
+// around it that the coarser grid fills, so that no crest is missed while it crosses the edge), and it continues a
+// crest point of any grid of the last step. The rays sample the finest grid at every sample, and every grid is painted
+// in its own cells. paint() paints one grid from the rays of the last call, moved on by C times a time shift for the
+// steps of a finer level within the step of level 0 (G 7 1).
 
 struct bc3_point
 {
@@ -80,7 +89,36 @@ struct bc3_point
     // Gamma = T_b dB/dt (sums of t - g0, B, (t - g0)^2, (t - g0) B), the absorbing pressure and the mechanism
     double Lb=0.0, Hb=0.0, cb=0.0, Tb=0.0, Gam=0.0, g0=0.0, gs[5]={0.0,0.0,0.0,0.0,0.0}, nua=0.0, dpa=0.0, wdeep=0.0;
     int gclosed=0, mech=0;                 // window closed (B above it after onset); 0 viscosity, 1 absorbing pressure
+    int grid=0, ser=0;                     // the grid of the list that found it, its number on its rank in this step
 };
+
+// a grid of the tracking: level 0, or a patch of the mesh refinement
+struct bc3_grid
+{
+    lexer *p = nullptr;
+    int i0=0, i1=0, j0=0, j1=0;            // its own cells (without the cells filled around a patch)
+    const char *cov = nullptr;             // per slice cell: 1 covered by a finer patch, 2 a filled cell around the patch that
+                                           // no patch of its level holds; nullptr: none (level 0 without refinement)
+    slice *eta=nullptr, *us=nullptr, *vs=nullptr, *WL=nullptr, *phi=nullptr;
+    const int *zone = nullptr;             // per slice cell, 1: no crests; nullptr: none
+    const std::vector<double> *box = nullptr;   // boxes xs, xe, ys, ye without crests; nullptr: none
+    // painted fields (rays, paint)
+    slice *vb=nullptr, *kw=nullptr, *pa=nullptr, *vbd=nullptr, *kwd=nullptr, *Hout=nullptr;
+    int *brk = nullptr;
+    double pacap = 1.0e20;                 // largest absorbing-pressure coefficient on this grid
+    bool paint = true;                     // painted by rays (otherwise by the caller with paint)
+};
+
+// the state of the tracking between two steps (a repeated time step, checkpoints)
+struct bc3_state
+{
+    std::vector<bc3_point> pts, halo, cand;
+    long long nextid = 0;
+    double tprev = -1.0e20, deepest_onset = -1.0e20;
+    int nbreak = 0;
+};
+
+typedef std::function<double(const bc3_point&, int, double, double)> bc3_fn;   // integrand (point, grid of the list, x, y)
 
 class breaking_crest3d : public increment
 {
@@ -132,6 +170,16 @@ public:
               const std::function<double(const bc3_point&, double, double)> *integrand_pa=nullptr, slice *pa=nullptr,
               slice *vbd=nullptr, slice *kwd=nullptr);
 
+    // the same over a list of grids (level 0 first), multi: with mesh refinement (the same on all ranks), gall: the
+    // patches may lie on any rank (G 40 1)
+    void detect(lexer*, ghostcell*, const std::vector<bc3_grid>&, double t, bool multi, bool gall);
+    void rays(lexer*, ghostcell*, const std::vector<bc3_grid>&, double t,
+              const std::function<double(const bc3_point&)> &sback, const bc3_fn &integrand,
+              const std::function<double(const bc3_point&)> &epsf, const bc3_fn *integrand_pa, bool multi);
+    void paint(lexer*, const bc3_grid&, double shift, bool multi);
+    // level 0 as a grid of the list, its own cells the whole subdomain
+    static bc3_grid grid0(lexer*);
+
     // NHFLOW A 577: crest-to-trough height H of the breaking rays painted with the flags (largest), nullptr: none
     slice *Hout = nullptr;
 
@@ -144,6 +192,14 @@ public:
 
     // crest log (P 59 1): rank 0 writes the candidates
     void log(lexer*, double t, const char *file);
+
+    // the state between two steps: a copy (a time step that is repeated, FNPF A 406) and a list of doubles for every
+    // rank (checkpoints P 48, I 45). blobs: the list of this rank (same decomposition), else those of all ranks of the
+    // checkpoint: every rank keeps the crest points of its subdomain, the others are candidates of the next matching
+    void save(bc3_state&) const;
+    void restore(const bc3_state&);
+    void ckpt_state(std::vector<double>&) const;
+    bool ckpt_restore(lexer*, const std::vector<std::vector<double>> &blobs, bool same);
 
     // bilinear value of a slice at (x, y); valid within one cell outside the own subdomain
     double ip(lexer*, slice&, double x, double y);
@@ -167,7 +223,14 @@ private:
     void walls(lexer*, ghostcell*);
     bool clampxy(lexer*, double &x, double &y);
     double celld(lexer*, int, int, double, double);
-    void exchange_halo(lexer*);
+    void range(lexer*, const bc3_grid&, bool all, const bc3_point&, double dir, double ds, int &m0, int &m1, double mg);
+    void fetch_halo(lexer*, const std::vector<bc3_grid>&);
+    void exchange_halo(lexer*, const std::vector<bc3_grid>&, bool multi, bool gall);
+    // (x, y) in an own cell of the grid that no finer patch covers
+    bool leaf(const bc3_grid&, double x, double y, bool multi);
+    double reach0(lexer*);
+    bool reach(const std::vector<bc3_grid>&, const bc3_point&, double r);
+    double gcell(const bc3_grid&, double x, double y, double nx, double ny);
 };
 
 #endif

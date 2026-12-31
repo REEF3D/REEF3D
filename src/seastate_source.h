@@ -129,7 +129,12 @@ in brackets):
                    D/E = 2 alpha f_rep Qb H/h, H = sqrt(8 E)          -> D
   breaking (1)     Battjes and Janssen (1978) (SSURF, FRABRE):
                    alpha 1, gamma 0.73, mean frequency sig_01,
-                   Newton linearisation as SWAN (SbrD)               -> P, D
+                   Newton linearisation as SWAN (SbrD). With whitecapping
+                   (A 732 >= 1) H_m = gamma d as SWAN; without it nothing else
+                   limits the steepness, and H_m is that of the paper,
+                   H_m = 0.88/k tanh(gamma k d/0.88), k = k_WAM, for which
+                   Battjes and Stive (1985) fitted gamma (the device runs
+                   with whitecapping only)                           -> P, D
   bottom friction  JONSWAP (SBOT): C_b/g^2 (sig/sinh(kd))^2,
                    C_b 0.038 m^2/s^3                                 -> D
   vegetation (1)   Dalrymple et al. (1984), Mendez and Losada (2004),
@@ -195,6 +200,7 @@ struct seastate_source_param
     bool emax = false;                   // Battjes-Janssen: total energy limited to (gamma d)^2/4 (SWAN SINTGRL)
     int breaking_model = 1;              // 1 Battjes-Janssen, 2 Roelvink (1993) for wave groups (surfbeat)
     double alpha = 1.0, gamma = 0.73, nroel = 10.0;
+    bool hmk = false;                   // Battjes-Janssen: the largest wave is limited by its steepness too (breaker_height)
 
     bool friction = false;
     double Cb = 0.038;
@@ -321,6 +327,7 @@ public:
     double ustar = 0.0;
     double brk_rate = 0.0;              // breaking: dissipation rate D/E [1/s] of the last call (roller source)
 
+    double breaker_height(double depth) const;         // Battjes-Janssen: largest wave height H_m
     static double Qb_bj(double Hrms, double Hm);      // Battjes-Janssen fraction of breaking waves
     static double ustar_wu(double U10);               // friction velocity, drag of Wu (1982)
     double ustar_of(double U10) const;                // friction velocity of the drag prm.drag

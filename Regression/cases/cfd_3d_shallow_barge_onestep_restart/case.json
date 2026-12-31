@@ -1,0 +1,29 @@
+{
+ "base": "cfd_3d_shallow_barge_onestep_ckpt",
+ "np": 1,
+ "steps": 100,
+ "same_as": "cfd_3d_shallow_barge_onestep_ckpt",
+ "chain": [
+  {
+   "case": "cfd_3d_shallow_barge_onestep_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "54"
+ },
+ "description": "the restart of cfd_3d_shallow_barge_onestep_ckpt from step 54, between two solves of the added mass (X 28 5): bitwise the uninterrupted run (regression.py ranks).",
+ "tags": [
+  "3d",
+  "6dof",
+  "floating",
+  "levelset",
+  "checkpoint"
+ ],
+ "covers": [
+  "X 14 11 with X 28 5 after a restart"
+ ]
+}

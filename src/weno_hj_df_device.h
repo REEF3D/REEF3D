@@ -90,6 +90,7 @@ private:
 
     // the ghost cells of the level set by a kernel (cfd_ghost_device.h), one rank
     bool ghosts(lexer*,ghostcell*,int gcv);
+    long flaggen = -1;                  // cfd_flags_same
     std::vector<int> kflag;             // the flags the bytes and lists are made from
     long kgen = 0, ggen = -1, capg = 0, bG = 0, oG = 0, ng = 0;
     int ggcv = -1, gcount = -1;

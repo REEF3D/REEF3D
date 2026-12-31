@@ -632,6 +632,14 @@ static void test_source()
         std::vector<float> N3=make_spectrum(sg,0.1,8.0,3.3,0.0,10.0);
         src.compute(N3.data(),20.0,ck.k.data(),ck.cg.data(),P.data(),D.data());
         check(src.Qb==0.0 && D[0]==0.0,"breaking: no dissipation for Hrms/Hm <= 0.2");
+
+        // without whitecapping: H_m of the paper with the limit of the steepness, 0.88/k tanh(gamma k d/0.88)
+        seastate_source_param sm=sp; sm.hmk=true;
+        seastate_source srm(sg,sm);
+        srm.compute(N.data(),d,ck.k.data(),ck.cg.data(),P.data(),D.data());
+        const double kw=srm.km_wam, hk=0.88/kw*std::tanh(0.73*kw*d/0.88);
+        check(close(srm.breaker_height(d),hk,1e-12) && hk<Hm && srm.Qb==seastate_source::Qb_bj(Hrms,hk),"breaking: H_m = 0.88/k tanh(gamma k d/0.88) without whitecapping");
+        check(srm.breaker_height(0.01)>0.999*0.73*0.01 && srm.breaker_height(1000.0)<1.000001*0.88/kw && src.breaker_height(d)==Hm,"breaking: H_m between gamma d (shallow) and 0.88/k (deep), gamma d with whitecapping");
     }
 
     // breaking on an opposing current (van der Westhuysen 2012): D = 0.8 max(c_sigma/sigma,0) (B/B_r)^(p/2), p without wind

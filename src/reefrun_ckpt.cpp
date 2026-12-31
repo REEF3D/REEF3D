@@ -411,7 +411,7 @@ void reefrun_ckpt::read()
             cout<<endl<<"!!! I 45: "<<m<<" !!!"<<endl<<endl;
             remove("REEF3D_Checkpoint/rebalance");
         }
-        pgc->final();
+        pgc->final(true);
         exit(1);
     };
 

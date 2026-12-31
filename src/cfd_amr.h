@@ -56,6 +56,7 @@ class sixdof;
 class wave_interface;
 class bc_zone_set;
 class sixdof_cfd;
+class sixdof_obj_cfd;
 class cfd_amr_6dof;
 class momentum;
 class momentum_rk;
@@ -224,6 +225,7 @@ struct cfd_amr_patch : public r3patch
     vrans *pvrans = nullptr;
     momentum_rk *pmom = nullptr;
     cfd_amr_6dof *p6dof = nullptr;  // the floating bodies on the patch (X 10 1)
+    field4 *ppid = nullptr;         // F 81 1 with F 41 2: the air pocket of the cells (level 0: ppid0)
     cfd_amr_scgrid *sc = nullptr;   // heat, concentration: the work fields
     vector<force*> forces;          // the forces on the solids (P 81) of the patch: per force box it reaches into
     vector<char> forces_tri;        // (triangulated)
@@ -283,6 +285,11 @@ struct cfd_amr_cf
     double sh[5];       // (the linear weights, before G 18: the hydrostatic columns of pr_hydro)
     int sc[5][3];       // (their local cell indices)
     double ufin;        // G 7 1 level projection: the corrected face velocity
+    double ucs = 0.0;   // (the coarse velocity of the stage at the face)
+    int zone = -1;      // in a relaxation zone of the waves (edge_zone; -1: not asked yet)
+    double un = 0.0, us = 0.0;  // G 7 1: the part of the face velocity that the pressure of the patch made since the
+                        // coarser level started its step (the face velocity less the coarse one at the same time):
+                        // at the start of the step of the patch, at the end of its last stage (pr_level)
     double hf, hs;      // hydrostatic pressure of the fine cell and at its position on the coarse side
     bool hok;           // (computed)
     int tq[3][2];       // transverse neighbours of the coarse cell (index, -1: not a leaf cell)
@@ -339,12 +346,21 @@ public:
     void pr_air_zero(int k, int lmin);          // F 41 1, 2, F 81 1: 0 in the covered cells in the air
     double pr_dot(int ka, int kb);
     void pr_start();
+    void pr_restart();
+    bool pr_reject(lexer *p, const char *what, int it, double bn, double &rn);
     void pr_p(double beta, double om);
     void pr_s(double alp);
     void pr_x(double alp, double om);
 
     // subcycling (cfd_amr_sub.cpp)
     void step_sub(lexer*, fdm*, ghostcell*, vrans*, sixdof*);
+    // G 7 1: the step of level 0 as 2^maxlev steps of all levels together (step_comp), while the fluxes of the two
+    // sides of a patch edge disagree (sub_check)
+    void step_small(lexer*, fdm*, ghostcell*, vrans*, sixdof*);
+    void sub_check(lexer*);
+    double sub_dis = 0.0;               // the largest disagreement in the last step (pr_level)
+    int sub_hold = 0;                   // the steps left to take that way
+    bool in_group = false;              // in step_small
     void patch_step_onestep(int l, double th0, double t, double dt);
 
     // CPM on the refinement (cfd_amr_cpm.cpp): the sediment step on the grid of CPM, before the fluid step;
@@ -362,6 +378,13 @@ public:
     // F 41 2 (cfd_pocket.h, cfd_amr_pocket.cpp): the air pockets labelled over the leaf cells of all
     // grids, once per step before the step
     void pocket_update(lexer*, ghostcell*);
+    // the same with the fields f(g,k) of grid g, k 0 the labels, 1 the pocket, 2 its pressure (PIC: pic_f_amr::pockets)
+    void pocket_grids(lexer*, ghostcell*, const std::function<field&(int,int)>&);
+    void pocket_fill(ghostcell*, const std::function<field&(int)>&);     // ghost cells of the ranks and the siblings
+    void pocket_covered(const std::function<field&(int,int)>&);         // the cells under the patches: the pocket of the finer grid
+    // PIC: layer() takes the pressure of the pockets one layer into the water on every grid, here also across the patch edges
+    void pocket_layer(const std::function<field&(int,int)>&, const std::function<void()> &layer);
+    field4 *ppid0 = nullptr;
 
     // F 41 1, 2 (cfd_amr_press.cpp): the extension of the water velocity into the air on the patches
     // after the composite projection of stage s, over all patches of a level with the fills of the
@@ -575,11 +598,25 @@ private:
     void lvc_correct(lexer*, ghostcell*);
     void lvc_level_begin(int l);        // F 69 with G 7 1, per step of level l: its patches together
     void lvc_level(int l, int s);
-    vector<double> lvc_restl;           // [l] the water the last correction of level l left
+    vector<double> lvc_restl;           // [l] the water the last correction of level l left; [0]: of lvc_step_end
     unsigned long long lvc_ckid = 0;    // (in the checkpoints)
     void lvc_cover(int l);              // the cells of level l covered by level l+1 (momentum_rk::lvc_cov)
     void lvc_flux(int l, double dt, bool fine);    // the fluxes at the edges of the patches of level l+1 (coarse side) or l (fine)
     void lvc_edge(int l);               // their difference into the balance of level l-1
+    void lvc_step_begin();              // F 69 with G 7 1 in a closed domain: the water of all levels at the start of the step
+    void lvc_step_end();                // of level 0, and its loss put back at the end over the leaf cells of all levels
+    double lvc_v0 = 0.0;
+    void lvc_body_end();                // F 69 with floating bodies: against the water after the first step
+    void lvc_covered_rovisc();
+    double lvc_vt = -1.0;               // (< 0: not yet known)
+    vector<vector<double>> lvc_sh;      // [g+1] the share of the cells outside of the hulls; empty: 1
+    double lvc_share(int g, size_t q) const { return lvc_sh.empty() ? 1.0 : lvc_sh[g+1][q]; }
+    void lvc_fill();                    // the level set around the patches from the coarser levels
+    void lvc_leaf(vector<vector<char>> &leaf);  // the leaf cells of the fluid
+    double lvc_vol(const vector<vector<char>> &leaf);   // the water in them
+    // dV put back over the leaf cells (not those of ex) of all grids where the surface is curved; lam, V0: for the diagnostic;
+    // part: with |lambda| > 0.5 as much as 0.5 gives
+    bool lvc_put(double dV, const vector<vector<char>> &leaf, const vector<vector<char>> &ex, double &lam, double &V0, bool part);
     vector<double> lvc_q;               // [l] fine less coarse, water into the cells of level l-1 next to the patches of level l
     vector<vector<double>> lvc_hn;      // [g+1] H(phi) at the start of the step (the interior and one cell around)
     double lvc_time = 0.0;              // the time of F 69 (REEF3D_AMR_LVC=1: written per step)
@@ -618,7 +655,9 @@ private:
     // multigrid (four adaptive levels with G 7 1: the level projections 13.6 iterations, 6.8 with it)
     bool pr_ras() const { return true; }
     bool pr_ovl = false;            // some patch multigrid of some rank has overlap cells (the fills of their rows, right-hand sides)
-    void pr_level(lexer*, ghostcell*, int l, int s);
+    void pr_level(lexer*, ghostcell*, int l, int s, double thv, double thp, double thl);
+    void pr_columns(int l, vector<double>&, bool);
+    bool edge_zone(cfd_amr_cf&);
     void pr_sync_project(lexer*, ghostcell*);   // G 7 1: the synchronisation projection at the end of the level-0 step
     // W 32 with G 7 1: the volume registers of the faces at the patch edges (per entry of cf, the face
     // velocity at the end of every step of the level times its step and the area weight F.area, on
@@ -673,7 +712,11 @@ private:
     // amr_restore)
     void body_stage(int l, int s, double t, double dt);
     void body_loads(int s, double t, bool fin);
+    void sync_loads(double t);
     void body_end();
+    bool hull_share_on() const;
+    void hull_share(int l);                     // the shares of the bodies on the patches of level l, for level 0
+    void body_out();
     int patch_forcing() const { return bodies ? 1 : (solids ? 2 : 0); }
     // the nets and fish (momentum_sink): their forces on the fluid on every patch, G 7 0
     void net_forces();
@@ -781,6 +824,10 @@ private:
     std::map<std::pair<int,int>,std::pair<double,double>> kc_row;     // D 32: per coarse row (grid, row) at a patch edge the sum of kc of its fine faces and the size of the couplings it folded
     std::map<int,vector<char>> pr_cmask;            // D 32: per patch the cells with a closed face (pr_prec: no coarse correction into them)
     bool d32_inside(int g, const int *q);  // D 32: the centre of a cell of grid g in a solid or the bed
+    bool pr_singular(int l, std::vector<char> &closed, std::vector<std::vector<char>> &con);     // the components whose pressure is free up to a constant
+    void pr_mean(int k, int l, const std::vector<char> &closed, const std::vector<std::vector<char>> &con);    // vector k without its mean over the coupled cells
+    void pr_shares(int l=-1);           // X 49: the closed shares of the faces between patches next to each other
+    void pr_compatible();               // X 49: the right-hand side of all grids without a net source, where the pressure is free
     void pr_rows_closed();              // D 32: the coarse rows at a patch edge left without a coupling: p x = 0
     std::map<std::tuple<int,int,int,int,int,int>,int> kidx;    // (shadow, coarse cell, d, dir) -> its key
     void sh_plans();

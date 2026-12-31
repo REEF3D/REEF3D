@@ -127,7 +127,7 @@ void concentration_io::source_ini(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"C 30: fish_oxygen.dat not found"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 

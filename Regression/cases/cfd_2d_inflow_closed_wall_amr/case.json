@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_inflow_closed_wall",
+ "steps": 30,
+ "ctrl_add": [
+  "G 1 1",
+  "G 15 1.0 1.6 0.0 0.02 0.3 0.7"
+ ],
+ "description": "cfd_2d_inflow_closed_wall with a refined box at the free surface in front of the wall: the composite projection with the pressure level of the closed region on level 0. Before patch REEFMG/0021 the composite solve ran to N 46 in every stage and the run ended at 1e15 m/s in step 8.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "solid",
+  "closed",
+  "inflow",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr_press.cpp: composite projection with a closed region, set_part_cells of the multigrids"
+ ]
+}

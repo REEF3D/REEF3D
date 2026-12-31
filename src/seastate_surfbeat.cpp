@@ -248,7 +248,8 @@ void seastate_surfbeat::series(const std::vector<double> &y, const std::vector<d
         const double D = herbers(fk[m],thk[m],kk[m],fk[n],thk[n],kk[n],h,c3,th3);
 
         const double dky = kk[n]*std::sin(thk[n]) - kk[m]*std::sin(thk[m]);
-        const std::complex<double> amp = std::polar(D*ak[m]*ak[n], -dky*y[r] + phk[n] - phk[m]);
+        // D can be negative: the amplitude outside std::polar, which needs rho >= 0 (libc++ on the Mac returns NaN)
+        const std::complex<double> amp = D*ak[m]*ak[n]*std::polar(1.0, -dky*y[r] + phk[n] - phk[m]);
 
         const int d = n-m;
         G[d]  += amp;

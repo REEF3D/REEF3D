@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_open_coast",
+ "np": 1,
+ "steps": 400,
+ "ctrl_set": {
+  "A 510": "11",
+  "N 47": "0.8",
+  "A 550": "4"
+ },
+ "description": "nhflow_3d_open_coast with the semi-implicit step (A 510 11) and the breaking viscosity A 550 4: the waves break in the side zones as in the domain, so that the longshore current is the same along the coast (iowave::relax_boxes leaves out the open sides), and the sides take no water out of the domain on average (nhflow_momentum_SI::bc_setup).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "zones",
+  "semi_implicit",
+  "breaking"
+ ],
+ "covers": [
+  "iowave::relax_boxes",
+  "nhflow_momentum_SI::bc_setup: open sides of a coast"
+ ],
+ "architect": "Hans Bihs"
+}

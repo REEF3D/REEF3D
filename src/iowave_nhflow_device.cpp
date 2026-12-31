@@ -48,7 +48,7 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
     no(!lat.empty() && w!=nullptr && !lat_built,"the open side of a coast before the initialisation");
     no(p->B99!=0 && p->B99!=1 && p->B99!=2,"a beach other than the relaxation zone (B 99 1, 2)");
     no(p->B89!=0,"the decomposed wave generation (B 89 1)");
-    no(p->B95!=0.0,"the step-size consistent zones (B 95)");
+    no(p->B95!=0.0 && p->A534!=1,"the step-size consistent zones (B 95)");
     no(p->B97!=0,"waves on the inflow current (B 97)");
     no(p->W10!=0.0,"an inflow discharge (W 10)");
     no(gen_lp || beach_lp,"the combined generation and beach (B 98 6, B 99 6)");
@@ -151,8 +151,9 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
         w->ci.push_back(i);
         w->cj.push_back(j);
         w->flag.push_back(f);
-        w->rg.push_back(relax4_wg(i,j));
-        w->rb.push_back(relax4_nb(i,j));
+        // (B 95: the factors of the reference step, relax_stage_factor)
+        w->rg.push_back(relax4_wg0!=nullptr ? (*relax4_wg0)(i,j) : relax4_wg(i,j));
+        w->rb.push_back(relax4_nb0!=nullptr ? (*relax4_nb0)(i,j) : relax4_nb(i,j));
         w->kx.push_back(kx);
         w->bg_gen.push_back(bgg);
         w->bg_beach.push_back(bgb);
@@ -201,8 +202,9 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
     return s;
 }
 
-// the time of the targets of a step: nhflow_precalc_relax at simtime (wave_eta_c, wave_uvw_c with wavetime = simtime)
-void iowave::nhflow_device_zones_time(lexer *p, double &phase, double &rmp, int &on)
+// the time t of the targets of a step: nhflow_precalc_relax at simtime (wave_eta_c, wave_uvw_c with wavetime = simtime); the
+// semi-implicit step with B 95 at simtime + dt (wavegen_stage_nhflow)
+void iowave::nhflow_device_zones_time(lexer *p, double t, double &phase, double &rmp, int &on)
 {
     wave_harm h;
     double wdepth = 0.0;
@@ -210,12 +212,16 @@ void iowave::nhflow_device_zones_time(lexer *p, double &phase, double &rmp, int 
 
     const double tpi = 2.0*PI;
 
-    phase = fmod(h.phase0 - h.omega*p->simtime,tpi);
+    phase = fmod(h.phase0 - h.omega*t,tpi);
     if(phase<0.0)
     phase += tpi;
 
+    // (ramp: simtime, with B 95 wavetime)
+    const double tw = p->wavetime;
+    p->wavetime = t;
     rmp = ramp(p);
-    on = (p->simtime>=p->wts && p->simtime<=p->wte) ? 1 : 0;
+    p->wavetime = tw;
+    on = (t>=p->wts && t<=p->wte) ? 1 : 0;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

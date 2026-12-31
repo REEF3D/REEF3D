@@ -927,12 +927,10 @@ void dem_f::set_loads(lexer *p, ghostcell *pgc)
                     B.F += core.bodies[n].cpl.Flift;
                 }
 
-                // E 26: drag torque of the flow variation over the particle
+                // E 26: drag torque of the flow variation over the particle (of the drag without the
+                // pressure gradient in it, eps B.K, for the interstitial velocity Aq/eps)
                 if(multipoint==1 && solver==5 && core.bodies[n].cpl.vq>0.0)
-                {
-                    double ec = std::max(0.2,std::min(1.0,core.bodies[n].cpl.epsf));
-                    B.T += B.K/(ec*core.bodies[n].cpl.vq)*core.bodies[n].cpl.Aq;
-                }
+                B.T += B.K/core.bodies[n].cpl.vq*core.bodies[n].cpl.Aq;
 
                 // added mass; the fluid acceleration terms use the local fluid acceleration, which
                 // contains the particle's self-induced flow, hence optional (E 22). Du/Dt is the change
@@ -1048,6 +1046,11 @@ void dem_f::drag(lexer *p, int n, double rho, double nu, double eps)
 
     // the REEF3D flow equations carry no porosity, so the fluid velocity is a superficial velocity;
     // the drag law (Di Felice) is written for the interstitial velocity u/eps
+    // The voidage function gives the drag without the pressure gradient that the resistance of the
+    // neighbours makes in the pores (settling suspension: eps^-3.7 belongs to u ~ eps^2.4 only with it). The
+    // buoyancy and the fluid acceleration (E 22) do not contain that gradient, so it is added to the drag, which
+    // is 1/eps of it then: the seepage force in an armour layer. Without it the stones of a dam in NHFLOW
+    // got half of the pressure difference between its sides (E 28 1)
     dem_vec ui = ufluid(n)/eps;
     double ur = (ui-B.v).norm();
     double Re = eps*ur*d/nu;
@@ -1071,7 +1074,7 @@ void dem_f::drag(lexer *p, int n, double rho, double nu, double eps)
     if(Re>1.0e-8)
     chi = 3.7 - 0.65*exp(-0.5*pow(1.5 - log10(Re),2.0));
 
-    B.K  = 0.5*rho*A*pow(eps,2.0-chi)*cdu;
+    B.K  = 0.5*rho*A*pow(eps,1.0-chi)*cdu;
     B.Kr = pi*rho*nu*d*d*d;
     B.uf = ui;
 }

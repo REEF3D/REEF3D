@@ -25,6 +25,8 @@ Architect: Hans Bihs
 
 #include"pic.h"
 #include"increment.h"
+#include"lexer.h"
+#include<algorithm>
 #include<cstdint>
 #include<fstream>
 #include<functional>
@@ -55,6 +57,22 @@ class fluid_update;
 class poisson;
 class solver;
 
+// REEF3D_CFD_DEVICE_TIME=1: where the time of a step with particles goes (as cfd_step_clock of cfd_device.h), at the steps
+// of P 12. A pic_lap counts for its part until it ends or another one starts inside it; a rank without water waits for
+// the others in the exchanges, so the mean over the ranks and the largest are printed
+struct pic_lap
+{
+    enum {ORDER, TOFACES, EXTEND, COLUMNS, TOPARTICLES, MOVE, REDISTRIBUTE, FRACTION, SURFACE, REINI, DENSITY, SOLVE, SHIFT, REST, N};
+
+    explicit pic_lap(int);
+    ~pic_lap();
+    static void step(lexer*, ghostcell*, size_t);
+    static void reset();                                // after the start of the run
+
+private:
+    int before;
+};
+
 class pic_f : public pic, public increment
 {
     friend class pic_f_amr;   // the particles on all grids of the mesh refinement (pic_f_amr.h)
@@ -83,11 +101,20 @@ private:
     void seed(lexer*, fdm*, ghostcell*);
     static double hash_uniform(uint64_t, uint64_t);
 
+    // the places of a particle for the interpolation: among the cell centres (c) and the faces (n) of the axes, with the
+    // weights of the upper ones (s, t). Once per particle and position, for the three components of the velocity
+    struct places
+    {
+        int i,j,k, ic,jc,kc, in,jn,kn;                  // i, j, k: the cell (pic_f::cell)
+        double sx,sy,sz, tx,ty,tz;
+    };
+
     // motion (pic_f_move.cpp)
     void move(lexer*, fdm*, ghostcell*);
     void move_all(lexer*, fdm*);
     void velocity(lexer*, fdm*, double, double, double, double&, double&, double&);
     bool blocked(lexer*, fdm*, double, double, double);
+    bool blocked(lexer*, fdm*, double, double, double, const places&);   // with the place of the position (pic_f::locate)
     bool domain(lexer*, double&, double&, double&);
     void stage_move(lexer*, fdm*, int);
     void slide(lexer*, fdm*, pic_data&, double, double, double);
@@ -102,14 +129,25 @@ private:
     void ipol3(lexer*, field&, field&, field&, double, double, double, double&, double&, double&) const;
     static double ipol_at(lexer*, field&, int, int, int, double, double, double);
     int cell(const double*, int, double) const;
+    int cellat(lexer*, int, double) const;              // the cell among the nodes of an axis, with the whole margin
+    int place(lexer*, int, double, int&, double&, int&, double&) const;
+    places locate(lexer*, double, double, double) const;
+    double value(lexer*, field&, int, const places&) const;
+    void value3(lexer*, field&, field&, field&, const places&, double&, double&, double&) const;
+    void gradient(lexer*, field&, int, const places&, double*) const;
+    void grid_ini(lexer*);
+    double gorg[3] = {0.0,0.0,0.0}, ginv[3] = {0.0,0.0,0.0};   // the nodes with equal spacing: the first guess of cellat
     int stencil(lexer*, int, double, double, double, int*, int*, int*, double*) const;
     void corner(lexer*, int, double, double, double, int&, int&, int&, double&, double&, double&) const;
     void solids(lexer*, fdm*);
     void pocket_ini(lexer*);
+    void pocket_share(field4*);
+    void pocket_marks(lexer*);
+    void pocket_layer(lexer*);
     int stencil_grad(lexer*, int, double, double, double, int*, int*, int*, double*, double*) const;
     void node(lexer*, int, int, int, int, double*) const;
     void ipol_grad(lexer*, field&, int, double, double, double, double&, double*) const;
-    void affine(lexer*, pic_data&);   // APIC: the gradients of the water velocity at the particle
+    void affine(lexer*, pic_data&, const places&);   // APIC: the gradients of the water velocity at the particle
 
     // parallel (pic_f_xchange.cpp)
     void xchange(lexer*, ghostcell*);
@@ -120,11 +158,17 @@ private:
 
     // the free surface from the particles (pic_f_phi.cpp; F 81 1, 2)
     void phi_ini(lexer*, fdm*, ghostcell*);
-    void phi_build(lexer*, fdm*, ghostcell*, bool stage=false);
+    void phi_build(lexer*, fdm*, ghostcell*, bool stage=false, bool first=false);
     void phi_band(lexer*, fdm*, ghostcell*);            // phi in the band of the surface from the water fraction
-    void phi_rest(lexer*, fdm*, ghostcell*, bool);      // the signed distance, the relaxation, density and viscosity
+    void phi_rest(lexer*, fdm*, ghostcell*, bool, bool first=false);      // the signed distance, the relaxation, density and viscosity
     void phi_water(lexer*, fdm*);                       // F 81 1: density and viscosity of the water everywhere
+    void wall_release(lexer*, fdm*, ghostcell*);        // F 81 1, D 1 2: the water lets go of the edges of the solids
     std::vector<char> sband;                            // the cells of the band (phi_band)
+    void phi_deep(lexer*, fdm*, const std::vector<double>&);
+    std::vector<char> deep,inner;                       // the cells deep in the water, those whose particles only reach such cells
+    bool halfnew = true;                                // the fluid positions changed (pic_f::support)
+    std::vector<double> halfcell;                       // half of the water of the seeding per cell, with the margin
+    bool deepkeep = false;                              // phi_band takes deep and inner of the last time
     void redistance(lexer*, fdm*, const std::vector<char>&);
     void support(lexer*, fdm*);
     void fraction_table(lexer*);
@@ -153,12 +197,15 @@ private:
     bool ballistic(lexer*, fdm*, const pic_data&) const;
     std::vector<char> reach[3];           // F 81 2: 1: the faces that have the velocity of the water, in it and extended
     double ipol_water(lexer*, field&, int, double, double, double) const;
+    bool drop_at_solid(lexer*, fdm*, const pic_data&, const places&, double&, double*);   // F 81 1: a drop at a solid, more than a cell away from the water
     void drop_stop(lexer*, fdm*, pic_data&);
-    bool solid_distance(lexer*, fdm*, double, double, double, double&, double*);
+    bool solid_distance(lexer*, fdm*, double, double, double, double&, double*, bool edges=false);
 
     // the FLIP / PIC update of the particle velocities (pic_f_flip.cpp; F 81 1, 2)
     void g2p(lexer*, fdm*);
     void p2g(lexer*, fdm*, int, const std::vector<double>&);         // the parts of step_begin
+    void p2g_sums(lexer*, const std::vector<double>&);
+    std::vector<double> gsw[3],gsv[3],glo[3],ghi[3];    // its sums at the faces: weights, momentum, lowest and highest velocity
     void excess_begin(lexer*, fdm*, int);
     void swap_xn();
     void column_sum(lexer*, fdm*, int, const std::function<void(int,int,int,double,double,double,bool)>&);
@@ -175,7 +222,7 @@ private:
     void volume_support(lexer*, fdm*);
     void volume_density(lexer*, fdm*, ghostcell*, std::vector<double>&);
     void volume_correct(lexer*, fdm*, ghostcell*);
-    void volume_source(lexer*, fdm*, const std::vector<double>&);    // its parts
+    void volume_source(lexer*, fdm*, const std::vector<double>&, bool matrix=true);    // its parts
     void volume_move(lexer*, fdm*);
     std::vector<double> vnorm;            // per cell: the water of the seeding around its centre (weights x volume)
     static constexpr double VRATE = 0.5;  // largest density error taken out in a step
@@ -188,8 +235,14 @@ private:
     bool inzone(lexer*, double, double);
     void zone_surface(lexer*, fdm*, ghostcell*, std::vector<double>&, const std::vector<double>&);
     void zone_stretch(lexer*, fdm*);
-    void water_balance(lexer*, fdm*, ghostcell*);           // the water of the flume kept by the wave generation
+    void water_balance(lexer*, fdm*, ghostcell*, double=0.0); // the water of the flume kept by the wave generation
     double water_start = -1.0, area_start = 0.0;            // at the start: water, area of its surface
+    void water_crest(lexer*, fdm*, ghostcell*);             // the crest over which water leaves the flume
+    int crest_i = 2147483647;                               // its last column: the water behind it does not count
+    double crest_x = 1.0e30;                                // its rear edge
+    double water_behind(double) const;                      // the particles behind it
+    void water_over(lexer*, ghostcell*, double);
+    std::ofstream overout;
     std::vector<double> etap, etar, zbot;   // per column of the domain: surface of the particles, relaxed, bottom
 
     // the particles of the inflow in the ghost cells (pic_f_inflow.cpp; B 60)
@@ -221,6 +274,30 @@ private:
     bool print_lagoon(lexer*, const std::vector<double>&);
     void print_vtp(lexer*, const std::vector<double>&);
     double print_interval(lexer*) const;
+
+    // the arrays of the size of the fields: f(first, last) for all of it, in 2D for the rows of the one layer of cells only
+    // (with the ghost cells in y the arrays have seven, and clearing and copying them took more than the work in the one)
+    template<class F> static void rows(lexer *p, F f)
+    {
+        if(p->j_dir==1)
+        f(0,p->imax*p->jmax*p->kmax);
+        else
+        for(int i=0; i<p->imax; ++i)
+        f((i*p->jmax-p->jmin)*p->kmax,(i*p->jmax-p->jmin+1)*p->kmax);
+    }
+    template<class T> static void clear(lexer *p, std::vector<T> &v, T val)
+    {
+        const size_t size = size_t(p->imax)*p->jmax*p->kmax;
+        if(v.size()!=size)
+        v.assign(size,val);
+        else
+        rows(p,[&](int s, int e) { std::fill(v.begin()+s,v.begin()+e,val); });
+    }
+    template<class T> static void copy(lexer *p, const T *from, std::vector<T> &v)
+    {
+        v.resize(size_t(p->imax)*p->jmax*p->kmax);
+        rows(p,[&](int s, int e) { std::copy(from+s,from+e,v.begin()+s); });
+    }
 
     std::vector<pic_data> P;
 
@@ -261,6 +338,7 @@ private:
     std::vector<char> carried[3];         // F 81 1: the faces that took the velocity of particles in this step
     std::vector<double> excess[3];        // F 81 1: at those in the air or in a solid next to the water: that velocity less the extended one
     field4 *plab=nullptr, *ppid=nullptr, *ppa=nullptr;   // F 41 2: the closed air pockets (pic_f_pocket.cpp)
+    bool pid_shared=false;                              // ppid belongs to cfd_amr (pocket_share)
     bool insolid=true, intopo=true;       // a solid, a bed in the subdomain (pic_f::solids)
     std::vector<char> kn1,kn2;            // scratch of pic_f::extend: the known faces
     std::vector<double> redc,redd;        // scratch of pic_f::redistance

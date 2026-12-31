@@ -175,7 +175,7 @@ struct sfl_par
     int gwm, gwl;        // ... a first-order irregular wave the device evaluates (sis_gwave): its components, 0 the
                          // targets come from the host; the levels of the mean over the depth (B 160)
     sfr gwd, gwpad;      // ... the still water depth
-    int curv, cvpad;     // a curvilinear grid (G 50): the faces in the frame of their normals, the metric of the cells
+    int curv, nst;       // hydraulic structures (A 238 1): the faces of their list; a curvilinear grid (G 50): the faces in the frame of their normals, the metric of the cells
                          // and faces in met (7 numbers per cell: SX1 SY1 LEN1 SX2 SY2 LEN2 AREA2D, sflow_curv)
     int io, fall;        // in- and outflow (B 60): the Froude limiter 0.1 A 531 in thin water (below A 232) next to a dry
                          // cell (velcalc); the outflow sides take the level of F 50 2/3 in every stage (ioflow_f::
@@ -208,6 +208,8 @@ struct sfl_par
     int tu, tud;         // the turbulence model (A 260; sflow_device_turb_kernels.h); its launch: stu_alg, stu_dexp, ...
     int tup;             // ... the second pass of the k-eps model
     int bri;             // the explicit step: a free outfall at the outflow side of B 60 (F 50 2/3; sflow_HLL: brink_flux)
+    int nux, nuxpad;     // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step (stu_nuf)
+    sfr nbf, nbpad;      // the semi-implicit step: the weights of the beach to this power (sflow_momentum_SI::beach_factor)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)

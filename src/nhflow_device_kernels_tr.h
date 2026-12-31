@@ -935,6 +935,16 @@ NHF_INL void nhk_tbcc(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device i
     if(na==0 && nb==0)
     return;
 
+    // the second-order time levels of one grid: a wall side counts as a face without force (ti[9]: the walls)
+    sfr da = sfr(na), db = sfr(nb);
+
+    if(P.ti[9]>=0)
+    {
+    const device sfr *wl = F + P.ti[9] + 4*q;
+    if(na>0) da += wl[0] + wl[1];
+    if(nb>0) db += wl[2] + wl[3];
+    }
+
     sfr ax=1.0f, ay=0.0f, bx=0.0f, by=1.0f;
 
     if(P.cv>=0)
@@ -954,8 +964,8 @@ NHF_INL void nhk_tbcc(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device i
 
     for(int k=0; k<K; ++k)
     {
-        const sfr ga = na>0 ? ((oe?BFx[c+k]:0.0f) + (ow?BFx[c+k-P.sjk]:0.0f))/sfr(na) : 0.0f;
-        const sfr gb = nb>0 ? ((on?BFy[c+k]:0.0f) + (os?BFy[c+k-P.kmax]:0.0f))/sfr(nb) : 0.0f;
+        const sfr ga = na>0 ? ((oe?BFx[c+k]:0.0f) + (ow?BFx[c+k-P.sjk]:0.0f))/da : 0.0f;
+        const sfr gb = nb>0 ? ((on?BFy[c+k]:0.0f) + (os?BFy[c+k-P.kmax]:0.0f))/db : 0.0f;
         sfr gx=0.0f, gy=0.0f;
 
         if(na>0 && nb>0 && nhf_abs(det)>P.r[31])

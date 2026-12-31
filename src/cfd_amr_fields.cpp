@@ -94,6 +94,11 @@ void cfd_amr::register_fields()
     {
         add("kin",CELL,1,AF_STATE|AF_TIME|T,0,0,[](fdm*, turbulence *t) -> field& { return dynamic_cast<rans_io*>(t)->kin; });
         add("eps",CELL,1,AF_STATE|AF_TIME|T,0,0,[](fdm*, turbulence *t) -> field& { return dynamic_cast<rans_io*>(t)->eps; });
+        // k-omega diffuses k and omega with the eddy viscosity without the bound of T 41 1. Without its values the cells
+        // around the patches kept those of the last boundary values of the patch: about 40 % too low in the mean
+        // (cfd_2d_komega_amr), also with T 41 0
+        if(p0->T10==2 || p0->T10==22)
+        add("eddyv0",CELL,1,AF_STATE|AF_TIME|T|TB,4,24,[](fdm*, turbulence *t) -> field& { return dynamic_cast<rans_io*>(t)->eddyv0; });
         add("walld",CELL,0,AF_STATE,0,0,[](fdm *a, turbulence*) -> field& { return a->walld; });
     }
 
@@ -107,6 +112,14 @@ void cfd_amr::register_fields()
     // density and viscosity: from the level set on every grid, restricted with it
     add("ro",CELL,0,AF_RSTEP|AF_RSTAGE|AF_BCINI|AF_BCSTEP|AF_BCSTAGE,4,1,[](fdm *a, turbulence*) -> field& { return a->ro; });
     add("visc",CELL,0,AF_RSTEP|AF_RSTAGE|AF_BCINI|AF_BCSTEP|AF_BCSTAGE,4,1,[](fdm *a, turbulence*) -> field& { return a->visc; });
+
+    // subcycling (G 7 1): the share of the bodies in the cells, for the step of level 0 (hull_share)
+    if(hull_share_on())
+    {
+        add("fbf1",CELL,2,AF_RSTEP,0,0,[](fdm *a, turbulence*) -> field& { return a->fbf1; });
+        add("fbf2",CELL,2,AF_RSTEP,0,0,[](fdm *a, turbulence*) -> field& { return a->fbf2; });
+        add("fbf3",CELL,2,AF_RSTEP,0,0,[](fdm *a, turbulence*) -> field& { return a->fbf3; });
+    }
 
     // heat T or concentration C (cfd_amr_scalar.cpp): conserved (flux registers), transported by
     // the refinement; the field of the heat / concentration object of the grid
@@ -126,8 +139,27 @@ void cfd_amr::register_fields()
     }
 
     // F 41 2: the air pocket of the cells at the last labelling (cfd_pocket.h), injected into new
-    // patches: the pockets of the next labelling find their mass there
-    if(p0->F41==2)
+    // patches: the pockets of the next labelling find their mass there.  PIC: the field of the pockets of pic_f, made
+    // here and with the patch, as the particles come onto a new patch after the regrid only (pic_f::pocket_share)
+    if(p0->F41==2 && p0->F81==1)
+    {
+        ppid0 = new field4(p0);
+        std::fill(ppid0->V,ppid0->V+(size_t)p0->imax*p0->jmax*p0->kmax,-2.0);
+
+        cfd_amr_field e;
+        e.name = "pocket";
+        e.type = CELL;
+        e.prolong = 2;
+        e.roles = AF_STATE;
+        e.gc = 0;
+        e.gcval = 0;
+        e.get = [](fdm *a, turbulence*) -> field& { return a->phi; };   // not used (pget, get0)
+        e.pget = [](cfd_amr_patch *c) -> field& { return *c->ppid; };
+        e.get0 = [this]() -> field& { return *ppid0; };
+        reg.push_back(e);
+    }
+
+    if(p0->F41==2 && p0->F81==0)
     {
         cfd_amr_field e;
         e.name = "pocket";

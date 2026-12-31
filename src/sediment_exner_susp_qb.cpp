@@ -29,21 +29,33 @@ Author: Hans Bihs
 #include"sediment_fdm.h"
 #include"sediment_mixture.h"
 
-double sediment_exner::susp_ED(lexer* p, ghostcell *pgc, sediment_fdm *s)
+// SFLOW, of the cell (ii,jj): no static i, j (sediment_rows.h)
+double sediment_exner::susp_ED_sflow(lexer* p, sediment_fdm *s, int ii, int jj)
 {
     double val=0.0;
     
-    // SFLOW depth-averaged suspended load (S 120 > 0, sediment_susp2D): the mean exchange rate E - D of the flow
+    // depth-averaged suspended load (S 120 > 0, sediment_susp2D): the mean exchange rate E - D of the flow
     // steps since the last bed update (multi-fraction bed: distributed with the active layer composition)
-    if(p->A10==2 && s->edrate!=nullptr)
-    {
-    val = (*s->edrate)(i,j);
+    if(s->edrate!=nullptr)
+    val = (*s->edrate)(ii,jj);
     
+    else
+    if(p->S62==1 && sediment_fdm::started(p))
+    val = (-s->ws)*(s->cb(ii,jj) - s->cbe(ii,jj)); 
+    
+    // multi-fraction bed: suspended exchange distributed with the active layer composition
     if(frac_k>=0)
-    val *= (*s->pmix->F[frac_k])(i,j);
+    val *= (*s->pmix->F[frac_k])(ii,jj);
     
     return val;
-    }
+}
+
+double sediment_exner::susp_ED(lexer* p, ghostcell *pgc, sediment_fdm *s)
+{
+    if(p->A10==2)
+    return susp_ED_sflow(p,s,i,j);
+    
+    double val=0.0;
     
     if(p->S62==1 && sediment_fdm::started(p))
     val = (-s->ws)*(s->cb(i,j) - s->cbe(i,j)); 

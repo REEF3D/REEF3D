@@ -94,7 +94,7 @@ public:
     // Velocities flush() brought to the host with their ghost cells are on the device still, until the next solve:
     // for the kernels of the same step that read them (level set, explicit diffusion), at from the start of the
     // device r of the rank. The ghost cells no kernel sets are sent. mirror_end(): the host changed them
-    static bool mirror(lexer*, const double *u, const double *v, const double *w, cfd_device *r, long at[3]);
+    static bool mirror(lexer*, const double *u, const double *v, const double *w, cfd_device *r, long at[3], int step=-1);
     static void mirror_end() {mholder = nullptr;}
 
     // N 60 asks for the device and the run is one the kernel covers; if not, the reason once on rank 0
@@ -238,6 +238,9 @@ private:
     bool pgon = true;
     int allhas[3] = {-1,-1,-1};
     std::vector<int> sf4;
+    long flgen[3] = {-1,-1,-1}, fl4gen = -1;    // cfd_flags_same
+    void viscosities(lexer*, fdm*);
+    long lVI = 0, lED = 0;                      // the viscosities the kernels read: oVI, oED or those of another scheme
     double ppred = 0.0, rpred = 0.0;
     long npred = 0;
 

@@ -244,8 +244,15 @@ void reefamr::ckpt_write_layout(reefckpt &ck)
     {
         const size_t n = (l<(int)gtile.size()) ? gtile[l].size() : 0;
         b.push_back(double(n));
+        const size_t b0 = b.size();
         for(size_t t=0; t<n; ++t)
         b.push_back(gtile[l][t]);
+        // the boxes of the bodies (body_whole): 2 + their number in their tiles
+        if(body_on && l<(int)body_now.size() && body_now[l].size()<250)
+        for(size_t m=0; m<body_now[l].size(); ++m)
+        for(int ti=body_now[l][m][0]; ti<=body_now[l][m][1]; ++ti)
+        for(int tj=body_now[l][m][2]; tj<=body_now[l][m][3]; ++tj)
+        b[b0+(size_t)ti*gtny[l]+tj] = double(2+m);
         const size_t na = (l<(int)tage.size()) ? tage[l].size() : 0;
         b.push_back(double(na));
         for(size_t t=0; t<na; ++t)

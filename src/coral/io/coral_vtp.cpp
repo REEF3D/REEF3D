@@ -26,6 +26,8 @@ Architect: Hans Bihs
 #include"coral/structure/coral_shell.h"
 #include"coral/hydro/coral_sheet_fluid.h"
 #include"coral/structure/coral_superelement.h"
+#include"coral/solid/coral_breaking_solid.h"
+#include"coral/solid/coral_solid_part.h"
 #include"coral/mooring/coral_mooring.h"
 #include"coral/aqua/coral_net.h"
 #include"coral/aero/coral_lifting.h"
@@ -175,6 +177,44 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
             rb->surface(pts, s);
             for(const auto &q : s) polys.push_back({q[0], q[1], q[2]});
         }
+    // the surfaces of the elastic solids (kind 10), displacement of the nodes, von Mises stress of the faces
+    const size_t nrock = polys.size();
+    disp.resize(pts.size(), Vec3::Zero());
+    std::vector<double> svm;
+    for(const auto &l : m.load_list)
+        if(const auto *sp = dynamic_cast<const solid_part*>(l.get()))
+        {
+            std::vector<Vec3> x, u;
+            std::vector<double> v;
+            sp->surface_state(m, x, u, v);
+            const int i0 = (int)pts.size();
+            pts.insert(pts.end(), x.begin(), x.end());
+            disp.insert(disp.end(), u.begin(), u.end());
+            for(const auto &q : sp->surface())
+            {
+                std::vector<int> p;
+                double a = 0.0;
+                for(int k : q)
+                    if(k >= 0) {p.push_back(i0 + k); a += v[k];}
+                svm.push_back(a/p.size());
+                polys.push_back(p);
+            }
+        }
+    // those that break, with the damage of the elements at the surface
+    std::vector<double> dmg;
+    for(const auto &l : m.load_list)
+        if(const auto *bs = dynamic_cast<const breaking_solid*>(l.get()))
+        {
+            std::vector<Vec3> x, u;
+            std::vector<std::array<int,4>> fc;
+            dmg.resize(svm.size(), 0.0);
+            bs->surface(x, u, fc, svm, dmg);
+            const int i0 = (int)pts.size();
+            pts.insert(pts.end(), x.begin(), x.end());
+            disp.insert(disp.end(), u.begin(), u.end());
+            for(const auto &q : fc) polys.push_back({i0 + q[0], i0 + q[1], i0 + q[2], i0 + q[3]});
+        }
+    dmg.resize(dmg.empty() ? 0 : svm.size(), 0.0);
     std::ofstream out(file);
     if(!out)
         return false;
@@ -191,9 +231,8 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
         out<<p(0)<<" "<<p(1)<<" "<<p(2)<<"\n";
     }
     out<<"</DataArray>\n</Points>\n";
-    if(nshell > 0)
+    if(nshell > 0 || !svm.empty())
     {
-        disp.resize(pts.size(), Vec3::Zero());
         out<<"<PointData Vectors=\"displacement\">\n<DataArray type=\"Float64\" Name=\"displacement\" NumberOfComponents=\"3\" format=\"ascii\">\n";
         for(const Vec3 &p : disp) out<<p(0)<<" "<<p(1)<<" "<<p(2)<<"\n";
         out<<"</DataArray>\n</PointData>\n";
@@ -201,17 +240,18 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
     out<<"<CellData Scalars=\"kind\">\n<DataArray type=\"Int32\" Name=\"kind\" format=\"ascii\">\n";
     for(int i=0; i<nverts; ++i) out<<"0\n";
     for(int k : kind) out<<k<<"\n";
-    for(size_t i=0; i<polys.size(); ++i) out<<(i < nshell ? "4\n" : (i < nfab ? "7\n" : (i < nsail ? "8\n" : "9\n")));
+    for(size_t i=0; i<polys.size(); ++i) out<<(i < nshell ? "4\n" : (i < nfab ? "7\n" : (i < nsail ? "8\n" : (i < nrock ? "9\n" : "10\n"))));
     out<<"</DataArray>\n";
-    if(nshell > 0)
+    if(nshell > 0 || !svm.empty())
     {
         const size_t n0 = nverts + lines.size();
-        auto scalar = [&](const char *name, const std::vector<double> &v)
+        auto scalar = [&](const char *name, const std::vector<double> &v, bool solids)
         {
             out<<"<DataArray type=\"Float64\" Name=\""<<name<<"\" format=\"ascii\">\n";
             for(size_t i=0; i<n0; ++i) out<<"0\n";
             for(double a : v) out<<a<<"\n";
-            for(size_t i=nshell; i<polys.size(); ++i) out<<"0\n";
+            for(size_t i=nshell; i<nrock; ++i) out<<"0\n";
+            for(double a : svm) out<<(solids ? a : 0.0)<<"\n";
             out<<"</DataArray>\n";
         };
         auto vector = [&](const char *name, Vec3 shell_resultants::*q)
@@ -222,10 +262,17 @@ bool write_vtp(const model &m, const std::string &file, const Vec3 &origin)
             for(size_t i=nshell; i<polys.size(); ++i) out<<"0 0 0\n";
             out<<"</DataArray>\n";
         };
-        scalar("von_Mises", vm);
-        scalar("pressure", pr);
-        vector("membrane_force_xx_yy_xy", &shell_resultants::N);
-        vector("moment_xx_yy_xy", &shell_resultants::M);
+        scalar("von_Mises", vm, true);
+        if(!dmg.empty())
+        {
+            out<<"<DataArray type=\"Float64\" Name=\"damage\" format=\"ascii\">\n";
+            for(size_t i=0; i<n0 + nrock; ++i) out<<"0\n";
+            for(double a : dmg) out<<a<<"\n";
+            out<<"</DataArray>\n";
+        }
+        if(nshell > 0) scalar("pressure", pr, false);
+        if(nshell > 0) vector("membrane_force_xx_yy_xy", &shell_resultants::N);
+        if(nshell > 0) vector("moment_xx_yy_xy", &shell_resultants::M);
     }
     // only with nets, ropes or fabric: the files of other structures stay as they are
     if(!tri.empty() || std::find_if(kind.begin(), kind.end(), [](int k) {return k > 3;}) != kind.end())

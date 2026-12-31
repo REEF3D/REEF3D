@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"slice.h"
 #include<cmath>
 #include<vector>
+#include<string>
 
 nhflow_thinbody::nhflow_thinbody(lexer *p, fdm_nhf *d, ghostcell *ppgc) : etaL(p), fp(p), cbx(p), cby(p), phi(p), rL(p), Hx(p), Hy(p), lfree(p), cr(p), cd(p), cq(p), wf(p), cz(p), atop(p), rt(p), first(true), nlowg(0), nlow(0)
 {
@@ -368,6 +369,62 @@ double nhflow_thinbody::inner_volume_local(lexer *p, fdm_nhf *d, const std::func
     V += p->DXN[IP]*p->DYN[JP]*p->DZN[KP]*d->WL(i,j);
     
     return V;
+}
+
+void nhflow_thinbody::ckpt_fields(lexer *p, const std::function<void(const char*,char,double*)> &field)
+{
+    struct {const char *n; double *f;} cells[] = {{"tb_sideC",sideC},{"tb_side0",side0},{"tb_bx",bx},{"tb_by",by},{"tb_bz",bz},
+        {"tb_ux",ux},{"tb_uy",uy},{"tb_uz",uz},{"tb_low",low},{"tb_pw",pw},{"tb_fz",fz}};
+    
+    for(auto &c : cells)
+    field(c.n,'C',c.f);
+    
+    if(linear)
+    for(int r=0; r<8; ++r)
+    field(("tb_gn"+std::to_string(r)).c_str(),'C',gn[r]);
+    
+    field("tb_sideN",'F',sideN);
+    
+    // cut faces (X 15 10): the open fractions and the water of the cells
+    if(cutmode)
+    {
+        struct {const char *n; double *f;} cuts[] = {{"tb_axl",axl},{"tb_axh",axh},{"tb_ayl",ayl},{"tb_ayh",ayh},{"tb_azc",azc},{"tb_azn",azn},{"tb_ikap",ikap}};
+        
+        for(auto &c : cuts)
+        field(c.n,'C',c.f);
+        
+        field("tb_wnode",'F',wnode);
+        field("tb_atop",'S',atop.V);
+        field("tb_cz",'S',cz.V);
+    }
+    
+    struct {const char *n; slice4 *f;} columns[] = {{"tb_etaL",&etaL},{"tb_fp",&fp},{"tb_cbx",&cbx},{"tb_cby",&cby},{"tb_phi",&phi},
+        {"tb_rL",&rL},{"tb_Hx",&Hx},{"tb_Hy",&Hy},{"tb_lfree",&lfree},{"tb_rt",&rt},{"tb_wf",&wf}};
+    
+    for(auto &c : columns)
+    field(c.n,'S',c.f->V);
+}
+
+void nhflow_thinbody::ckpt_mobilities(fdm_nhf *d, const std::function<void(const char*,char,double*)> &field)
+{
+    struct {const char *n; double *f;} cells[] = {{"MBETA",d->MBETA},{"MCHI",d->MCHI},{"MRCX",d->MRCX},{"MRCY",d->MRCY},
+        {"MBX",d->MBX},{"MBY",d->MBY},{"MBZ",d->MBZ}};
+    
+    for(auto &c : cells)
+    if(c.f!=nullptr)
+    field(c.n,'C',c.f);
+}
+
+void nhflow_thinbody::ckpt_restored(lexer *p)
+{
+    first = false;
+    nlow = 0;
+    
+    LOOP
+    if(p->wet[IJ]==1 && low[IJK]>0.5)
+    ++nlow;
+    
+    nlowg = pgc->globalisum(nlow);
 }
 
 double nhflow_thinbody::head(lexer *p, fdm_nhf *d, int i, int j, int k)

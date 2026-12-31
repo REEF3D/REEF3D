@@ -17,11 +17,13 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include "control.h"
 #include "lexer.h"
+
+bool cfd_free_body(lexer*);     // a body with a free degree of freedom (driver_loop_cfd)
 
 void control::parse(lexer* p)
 {
@@ -136,6 +138,53 @@ void control::parse(lexer* p)
     // T 46 I L: the prescribed turbulence is also the initial field, so the turbulence is initialised (as I 10 1)
     if(T46_I>0.0 && T10>0 && I40==0)
     I13=1;
+
+    // N 40 not given: SSP-RK3 (N 40 3). A CFD run with a floating body and the mesh refinement (G 1): the one-step scheme
+    // N 40 5. The loads of N 40 3 need the artificial added mass X 197 there (driver_logic_cfd), which holds a light body
+    // back when it meets the water: a box of density 100 dropped from 5 cm went 115 mm down, with N 40 5 81 mm, on the fine
+    // grid without refinement 77 mm; and N 40 5 takes about a third of the time (validation CFD AMR speed/49). Not where
+    // N 40 5 is not available (VOF F 80, F 300, Z 10, E 10, heat and concentration with refinement) or not tested with
+    // bodies (PIC F 81, W 30, W 90, X 198)
+    if(N40<0)
+    {
+        N40=3;
+
+        if(A10==6 && G1>0 && F30>0 && cfd_free_body(p)
+           && F80==0 && F81==0 && F300==0 && Z10==0 && E10==0 && H10==0 && C10==0 && W30==0 && W90==0 && X198==0)
+        {
+            N40=5;
+
+            if(p->mpirank==0)
+            cout<<"N 40 not given, floating body with mesh refinement (G 1): the one-step scheme N 40 5 (N 40 3 for SSP-RK3)"<<endl;
+        }
+    }
+
+    // N 59, N 63 not given: with the one-step scheme N 40 5 and the level set of two phases the momentum goes with the mass flux
+    // (N 59 2) and the level set with the scheme of F 35 in SSP-RK3 stages (N 63 3). Without it the crest of a wave takes on the
+    // velocity of the air: the spilling breaker of Ting & Kirby had its largest wave at 15.7 m, measured 12.7 m, with N 59 2 and
+    // N 63 3 at 12.8 m (PICFSF validation 47). Not where N 59 is not available (driver_logic_cfd) or has no density jump (F 41)
+    const bool twophase = (A10==6 && F30>0 && F80==0 && F81==0 && F41<=0 && F300==0 && H10==0 && C10==0 && W30==0 && W90==0);
+
+    if(N59<0)
+    N59 = (N40==5 && twophase) ? 2 : 0;
+
+    if(N63<0)
+    N63 = (N40==5 && twophase) ? 3 : 0;
+
+    // F 91, F 92 not given: VOF PLIC with the conservative momentum (N 40 33) needs the density of the faces from the
+    // reconstructed interface and a low threshold for its velocity, for the same reason (the same breaker: 14.5 m with F 91 0.1,
+    // F 92 2, 13.0 m with 0.01, 3)
+    if(F92<0)
+    F92 = (F80==4 && N40==33) ? 3 : 2;
+
+    if(F91<0.0)
+    F91 = (F80==4 && N40==33) ? 0.01 : 0.1;
+
+    // X 28 not given: the added mass of the bodies in every step. CFD in two phases (X 14 11): in every fifth, which gave the
+    // same motion as every step, also for a light box dropped onto the water (validation CFD AMR speed/52); the single
+    // phase, where the water meets a hull without air in between, and the particles (F 81) in every step
+    if(X28<0)
+    X28 = (A10==6 && F41!=1 && F81==0) ? 5 : 1;
 
     // floating bodies: low-storage RK3; with the CFD mesh refinement (G 1 > 0, SSP stages only)
     // the SSP-RK3 of the input (the bodies have its stage weights). So with the free surface from the particles

@@ -1,0 +1,23 @@
+{
+ "base": "fnpf_3d_amr_break_crest_adapt",
+ "np": 2,
+ "ctrl_add": [
+  "G 40 1"
+ ],
+ "description": "fnpf_3d_amr_break_crest_adapt on 2 ranks with placed patches (G 40 1): the crest points of all ranks in the matching.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "amr",
+  "adaptive",
+  "mpi",
+  "waves",
+  "breaking",
+  "coastline"
+ ],
+ "covers": [
+  "breaking_crest3d::exchange_halo with patches on any rank"
+ ],
+ "architect": "Hans Bihs",
+ "steps": 1900
+}

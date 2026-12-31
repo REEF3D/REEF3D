@@ -471,6 +471,16 @@ void nhflow_amr::sub_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_
     {
         cur_stage = s;
         hstage = s;
+
+        // A 550 4, 5: the crests of all grids at the start of the step, the cells around the patches at that time
+        if(s==0 && brk_ken)
+        {
+            if(p->A550>=4)
+            for(int l=1; l<=maxlev; ++l)
+            fill_stage(pgc,l,-1);
+            crest_track(p,d,pgc,S0);
+        }
+
         mom->phase_F(p,d,pgc,S0,s);
         mom->phase_M(p,d,pgc,S0,s);
         mom->phase_P(p,d,pgc,S0,s);
@@ -696,13 +706,28 @@ void nhflow_amr::sub_level(lexer *p, ghostcell *pgc, int l, int k, double t, dou
         }
         }
         sync_wet(pgc,l,s);
+
+        // A 550 1: the breaking of the level in its parts, the cells around the patches from the patches next to them
+        if(brk_sub)
+        breaking_patches(pgc,l);
+
+        // A 550 3, 4, 5: the breaking of the level (the parent has made its step)
+        if(brk_ken)
+        kennedy_patches(pgc,l,0.5*(double(k)+rkc(s)));
+
+        // the implicit diffusion of the patches of the level in one solve
+        const bool dlev = diff_level(p,pgc,l,s);
+
         {
         comms_off guard(pgc);
         for(int n : lev[l])
         {
             nhflow_amr_patch *c = NP(n);
             pscope ps(pgc,c->d,d0);
-            c->pmom->phase_M(c->pp,c->d,pgc,c->S,s);
+            nhflow_stage_obj S = c->S;
+            if(dlev)
+            S.pdiff = dkeep;
+            c->pmom->phase_M(c->pp,c->d,pgc,S,s);
             c->pmom->phase_P1(c->pp,c->d,pgc,c->S,s);
         }
         }
@@ -949,6 +974,10 @@ void nhflow_amr::sub_sync(lexer *p, ghostcell *pgc, int l)
 
     // A 560: the turbulence of the levels above l into level l
     turb_sync(pgc,l);
+
+    // A 550 3, 4, 5: the breaking events of the covered cells
+    if(brk_ken)
+    kennedy_restrict(l+1);
 }
 
 // coarse cells of level l next to the level-(l+1) patches: the summed fine face fluxes replace the

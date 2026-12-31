@@ -93,6 +93,10 @@ public:
     // checkpoint does not fit the bodies of this run
     virtual void ckpt_state(lexer*, std::vector<double>&) {}
     virtual bool ckpt_restore(lexer*, ghostcell*, const std::vector<double>&) {return true;}
+    // the membranes X 330 (NHFLOW): their state, the same on all ranks, and their fields on the grid (written or, with true, read)
+    virtual void membrane_ckpt_state(std::vector<double>&) {}
+    virtual bool membrane_ckpt_restore(lexer*, const std::vector<double>&) {return true;}
+    virtual void membrane_ckpt_fields(lexer*, const std::function<void(const char*,char,double*)>&, bool) {}
     virtual double* ckpt_slice() {return nullptr;}     // a slice of the grid kept over the steps (NHFLOW ship-wave pressure patch)
     // the slices of the bodies on a horizontal grid (SFLOW): name, kind S, pointer
     virtual void ckpt_fields(const std::function<void(const char*,char,double*)>&, const std::function<void(const char*,char,int*)>&) {}
@@ -126,6 +130,10 @@ public:
     // ... the pressure of the step (as sflow_press_step) around ship nb, the cells i0 <= i < i1, j0 <= j < j1 into v, row by
     // row: the window and the one of the step before; vn: the pressure of the start of the step; false: none
     virtual bool sflow_press_window(lexer*, int, int&, int&, int&, int&, std::vector<double> &v, std::vector<double> &vn) { return false; }
+    // ... explicit step with X 402 2/3: the ships may move while the device runs the first stage (sflow_ahead). The stages of
+    // the step still take them where they were: on: the place, the velocity and the pressure of before, off: the new ones
+    virtual bool sflow_ahead(lexer*) const { return false; }
+    virtual void sflow_hold(bool) {}
     // ... the cells the pressure of ship nb can reach
     virtual void sflow_window_cells(int, int&, int&, int&, int&) const {}
     // SFLOW ship waves (X 10 3): the loads on the hull and its squat from the water surface at the end of the step
@@ -155,6 +163,8 @@ public:
     // the semi-implicit NHFLOW (A 510 11/12/13): the bodies were advanced for this step (fb_step), so that the level of
     // the pierced columns (X 13 1, top_phi_nhflow) takes the pose without advancing them again
     virtual void nhflow_mark_advanced(lexer*, int) {}
+    // NHFLOW ship waves (X 10 3): the loads on the hulls and their squat at the end of the step, at the new time
+    virtual void nhflow_step_end(lexer*, fdm_nhf*, ghostcell*) {}
     // the semi-implicit NHFLOW: the Darcy-Forchheimer resistance of the porous floating body (X 16) on the velocities
     // U, V, W (the predictor), into FX, FY, FZ (as nhflow_forcing: added as dt CPORNH F WL to the momentum), with the
     // reaction on the body for its loads

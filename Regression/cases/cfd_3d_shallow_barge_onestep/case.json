@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 100,
+ "description": "a barge of 0.8 m at rest in 0.17 m of water, 0.07 m under its keel, a slice of two cells between walls, two phases, N 40 5 and no key for the coupling: X 14 11 by itself (the added mass of the hull on the grid). With the added mass of an ellipsoid in open water (X 197 1, the default before patch CFD AMR speed/0221) the load grew 2.3 times per step to 1e7 N (validation CFD AMR speed/52).",
+ "tags": [
+  "quick",
+  "3d",
+  "6dof",
+  "floating",
+  "levelset",
+  "onestep"
+ ],
+ "covers": [
+  "driver_logic_cfd: X 14 11 in two phases",
+  "control_parse: X 28 5"
+ ]
+}

@@ -229,8 +229,9 @@ public:
     // tank with subcycling 1.8 instead of 0.4 m/s
     static bool lvc_tip(double x) { return x>=0.2; }
     double lvc_hs(int q) const { return lvc_h[q]; }             // H(phi) at the start of the step
-    bool lvc_out(int q) const { return lvc_ex[q]!=0; }          // left out of the balance of the step
+    bool lvc_out(int q) const { return !lvc_ex.empty() && lvc_ex[q]!=0; }   // left out of the balance of the step (empty: a new patch)
     void lvc_add(double v) { lvc_rest += v; }                   // water for the balance of the next step
+    void lvc_clear() { lvc_rest = 0.0; }                        // (cfd_amr::lvc_step_end did it)
     std::vector<char> lvc_cov;      // the cells covered by a finer level, not in the balance of this grid (empty: none)
     bool lvc_covered(int q) const { return !lvc_cov.empty() && lvc_cov[q]!=0; }
     bool lvc_changed(int q) const { return q<(int)lvc_r0.size() && q<(int)lvc_r1.size() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12; }
@@ -278,6 +279,8 @@ private:
     bool sources_device(lexer*, fdm*, int, idiff2_FS_device*);
     void rhs(lexer*, fdm*, int);
     void convection_start(lexer*, fdm*, int, field&, field&, field&, field&);
+    void convection_div(lexer*, fdm*, int, field&, field&, field&, field&);
+    bool convection_div_on(lexer*);
     void diffusion_start(lexer*, fdm*, ghostcell*, int, field&, field&, field&, field&, double);
     void projection(lexer*, fdm*, ghostcell*, field&, field&, field&, double);
 
@@ -288,7 +291,7 @@ private:
     field& DC(int c);
     bool devpred_ok(lexer*, vrans*, int s);
     bool pgskip = false;    // N 60: the device makes the pressure gradient of this component, sources() leaves it out
-    double apt[5] = {};     // REEF3D_CFD_DEVICE_TIME=1: the parts of amr_project_after
+    double apt[6] = {};     // REEF3D_CFD_DEVICE_TIME=1: the parts of amr_project_after
     long apn = 0;
     bool gdev = false;      // N 60: rhs() may leave gravity and W 29 to the predictor kernel (no sources in rhsvec, Fext)
     bool fempty = false;    // N 60: the sources are in the predictor kernel, rhsvec and Fext are 0 (sources_device)

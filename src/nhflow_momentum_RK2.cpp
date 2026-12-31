@@ -77,6 +77,7 @@ nhflow_momentum_RK2::nhflow_momentum_RK2(lexer *p, fdm_nhf *d, ghostcell *pgc, s
     p6dof = pp6dof;
     pnhfdf = ppnhfdf;
     pmfrc = ppnhfdf;     // membranes (X 330): iterated projection in phase_P
+    brk_geo = ppnhfdf;
     pm6dof = pp6dof;
     pvrans = ppvrans;
     psed = ppsed;
@@ -429,12 +430,12 @@ void nhflow_momentum_RK2::phase_P1(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_
     // difference of the stage loads 263 N in heave, 831 N m in pitch, now 58 N, 97 N m). The motion follows the mean of
     // the stages and does not change; the force file, written with the loads of the last stage, now holds the load of
     // the motion (heave force 199 N against m z'' 326 N, now 326 N). Ship Hydrodynamics validation 57.
-    if(p->X15==11 && p->X10>0)
+    if(nhflow_bodyflux::on(p,d))
     sigma_update(p,d,pgc,WL);
     
     pnhfdf->forcing(p, d, pgc, p6dof, s, alpha, UHo, VHo, WHo, WL, fin);
     
-    if(p->X15==11 && p->X10>0)
+    if(nhflow_bodyflux::on(p,d))
     {
     nhflow_bodyflux::rc_carry(p,d,pgc,alpha);
     nhflow_bodyflux::rc_gravity(p,d,pgc,alpha*p->dt);

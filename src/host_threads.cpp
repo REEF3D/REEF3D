@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include<algorithm>
 #include<atomic>
 #include<condition_variable>
+#include<cstring>
 #include<cstdlib>
 #include<memory>
 #include<mutex>
@@ -45,17 +46,34 @@ inline void ht_relax()
 #endif
 }
 
-// the threads wait between the calls: spinning at first, then asleep (as the pool of reefamr_si.cpp)
+// one call of host_par: the parts are taken one after the other by whoever is there
+struct ht_job
+{
+    const std::function<void(int,int)> *f = nullptr;
+    int n = 0, np = 0;
+    std::atomic<int> next{0}, done{0};
+
+    void take()
+    {
+        for(int q=next.fetch_add(1); q<np; q=next.fetch_add(1))
+        {
+        (*f)(int(long(n)*q/np),int(long(n)*(q+1)/np));
+        done.fetch_add(1,std::memory_order_acq_rel);
+        }
+    }
+};
+
+// the threads wait between the calls: spinning at first, then asleep (as the pool of reefamr_si.cpp). The caller
+// waits for the parts, not for the threads: one that comes late (a machine with other work, more threads than cores)
+// finds no part left and holds up nobody; the job stays alive until it has let go of it
 struct ht_pool
 {
     std::vector<std::thread> th;
     std::mutex m;
     std::condition_variable go;
     std::atomic<long> gen{0};
-    std::atomic<int> busy{0}, next{0};
     std::atomic<bool> stop{false};
-    int n = 0, np = 0;
-    const std::function<void(int,int)> *f = nullptr;
+    std::shared_ptr<ht_job> job;    // of the last call, behind m
 
     explicit ht_pool(int nt)
     {
@@ -72,12 +90,6 @@ struct ht_pool
         go.notify_all();
         for(std::thread &t : th)
         t.join();
-    }
-
-    void take()
-    {
-        for(int q=next.fetch_add(1); q<np; q=next.fetch_add(1))
-        (*f)(int(long(n)*q/np),int(long(n)*(q+1)/np));
     }
 
     void work()
@@ -101,29 +113,42 @@ struct ht_pool
             if(stop.load())
             return;
 
+            std::shared_ptr<ht_job> j;
+            {
+            std::lock_guard<std::mutex> l(m);
             seen = gen.load(std::memory_order_acquire);
-            take();
-            busy.fetch_sub(1,std::memory_order_acq_rel);
+            j = job;
+            }
+
+            if(j!=nullptr)
+            j->take();
         }
     }
 
     void run(int nn, const std::function<void(int,int)> &ff)
     {
-        f = &ff;
-        n = nn;
-        np = std::min(nn,4*(int(th.size())+1));
-        next.store(0);
-        busy.store(int(th.size()));
-        gen.fetch_add(1,std::memory_order_acq_rel);
+        std::shared_ptr<ht_job> j = std::make_shared<ht_job>();
+        j->f = &ff;
+        j->n = nn;
+        j->np = std::min(nn,4*(int(th.size())+1));
+
         {
         std::lock_guard<std::mutex> l(m);
+        job = j;
+        gen.fetch_add(1,std::memory_order_acq_rel);
         }
         go.notify_all();
 
-        take();
+        j->take();
 
-        while(busy.load(std::memory_order_acquire)>0)
-        ht_relax();
+        // the parts still at work in other threads
+        for(int spins=0; j->done.load(std::memory_order_acquire)<j->np;)
+        {
+            if(++spins<20000)
+            ht_relax();
+            else
+            std::this_thread::yield();
+        }
     }
 };
 
@@ -166,4 +191,36 @@ void host_par(int n, const std::function<void(int,int)> &f)
     ht.reset(new ht_pool(host_threads()-1));
 
     ht->run(n,f);
+}
+
+namespace
+{
+bool ht_use = false;
+}
+
+void host_par_use(bool on)
+{
+    ht_use = on && host_threads()>1;
+}
+
+bool host_par_on()
+{
+    return ht_use;
+}
+
+bool host_same(const void *a, const void *b, size_t nbyte)
+{
+    const char *x = static_cast<const char*>(a);
+    const char *y = static_cast<const char*>(b);
+    std::atomic<bool> same{true};
+
+    host_range(long(nbyte/8),[&](long q0, long q1)
+    {
+        if(same.load(std::memory_order_relaxed) && memcmp(x+8*q0,y+8*q0,size_t(8*(q1-q0)))!=0)
+        same.store(false,std::memory_order_relaxed);
+    });
+
+    const size_t r = 8*(nbyte/8);
+
+    return same.load() && memcmp(x+r,y+r,nbyte-r)==0;
 }

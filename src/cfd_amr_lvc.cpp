@@ -45,7 +45,8 @@ Architect: Hans Bihs
 //  each grid (ls_vel), summed over the leaf cells.  A face between two cells of the same grid takes
 //  the flux of that grid.  At a patch edge the coarse leaf cell takes the fluxes of the fine faces
 //  (the list cf, as a flux register): its own face to the covered parent is left out, so what leaves
-//  the patch enters the coarse cell and the composite transport is conservative.  The difference to
+//  the patch enters the coarse cell and the composite transport is conservative (G 40: over the
+//  shadows to the rank of the coarse cell).  The difference to
 //  the volume of the level set over the leaf cells is the water the step lost; it is put back where
 //  the surface is curved, phi += lambda w h with w = min(|kappa| h, 1) of each grid, lambda by three
 //  Newton steps on the composite volume, no correction with |lambda| > 0.5.  The cells next to an
@@ -61,15 +62,11 @@ inline size_t lvc_asize(const lexer *q) { return (size_t)q->imax*q->jmax*q->kmax
 // H(phi) of every grid at the start of the step (the interior and one cell around it)
 void cfd_amr::lvc_begin(lexer *p)
 {
-    if(p->F69<=0)
+    if(p->F69<=0 || bodies)
     return;
 
     const double t0 = MPI_Wtime();
-    pgc0->start4(p0,a0->phi,gcval_phi);
-    vector<fspec> fk;
-    fk.push_back({CELL,0,[this](int g) -> field& { return gfd(g)->phi; }});
-    for(int l=1; l<=maxlev; ++l)
-    fill(l,fk);
+    lvc_fill();
 
     lvc_hn.assign(npat+1,vector<double>());
     for(int g=-1; g<npat; ++g)
@@ -95,6 +92,12 @@ void cfd_amr::lvc_begin(lexer *p)
 //  replaced by that of the finer level, water put back there would be lost). The coarser cells next to a patch
 //  took their own flux: its difference to the sum of the fine ones over the two steps (lvc_flux, lvc_edge) goes
 //  into the balance of the next step of the coarser level.
+//
+//  A level by itself cannot put back all of it: of a body of water on the edge of a patch one level has a small
+//  part with little or no curved surface (no tip, or |lambda| > 0.5), and that step was not corrected (a block of
+//  water falling through a patch: -3 to -4 %, at its two edges). In a closed domain (no cell left out on any
+//  grid) the water at the end of the step of level 0 is that at its start: the difference, all that the levels
+//  left and what went over the edges, is put back over the leaf cells of all levels (lvc_step_end).
 void cfd_amr::lvc_cover(int l)
 {
     vector<int> gs;
@@ -129,7 +132,7 @@ void cfd_amr::lvc_cover(int l)
 // the step: fine: the faces of the patches of level l; else the coarse faces of level l at the patches of level l+1
 void cfd_amr::lvc_flux(int l, double dt, bool fine)
 {
-    if(p0->F69<=0 || place)
+    if(p0->F69<=0 || place || bodies)
     return;
 
     if((int)lvc_q.size()<=maxlev)
@@ -174,7 +177,7 @@ void cfd_amr::lvc_flux(int l, double dt, bool fine)
 // after the two steps of the patches of level l
 void cfd_amr::lvc_edge(int l)
 {
-    if(p0->F69<=0 || place)
+    if(p0->F69<=0 || place || bodies)
     return;
 
     double v = lvc_q[l];
@@ -187,9 +190,176 @@ void cfd_amr::lvc_edge(int l)
     lvc_restl[l-1] += v;
 }
 
-void cfd_amr::lvc_level_begin(int l)
+// F 69 with subcycling in a closed domain: the water of all levels over the step of level 0 (see above)
+void cfd_amr::lvc_step_begin()
+{
+    if(p0->F69<=0 || bodies)
+    return;
+
+    lvc_fill();
+    vector<vector<char>> leaf;
+    lvc_leaf(leaf);
+    lvc_v0 = lvc_vol(leaf);
+}
+
+void cfd_amr::lvc_step_end()
 {
     if(p0->F69<=0)
+    return;
+
+    if(bodies)
+    {
+        lvc_body_end();
+        return;
+    }
+
+    lvc_fill();
+
+    vector<vector<char>> leaf, ex(npat+1);
+    lvc_leaf(leaf);
+
+    double nex = 0.0;
+    for(int g=-1; g<npat; ++g)
+    {
+        ex[g+1].assign(lvc_asize(glex(g)),0);
+        for(int qq : lq[g+1])
+        if(gmom(g)->lvc_out(qq))
+        nex += 1.0;
+    }
+    MPI_Allreduce(MPI_IN_PLACE,&nex,1,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+    if(nex>0.5)
+    return;
+
+    // the balances of the levels start anew
+    mom0->lvc_clear();
+    std::fill(lvc_restl.begin()+1,lvc_restl.end(),0.0);
+
+    // what is missing after the correction goes into the next step: with |lambda| > 0.5 a part only is put back (the
+    // block on the edge of the patch, a few steps), and on cells longer than high the width of the interface moves with
+    // the level set (as in momentum_rk::levelset_volume_local)
+    const double Vt = lvc_v0 + lvc_restl[0];
+    lvc_restl[0] = 0.0;
+    double lam, V0;
+    if(lvc_put(Vt-lvc_vol(leaf),leaf,ex,lam,V0,true))
+    {
+        lvc_fill();
+        lvc_restl[0] = Vt - lvc_vol(leaf);
+        lvc_covered_rovisc();
+    }
+}
+
+// density and viscosity of the covered cells: the mean of their children as after every step of the patches
+// (restrict_sub), not those of the mean level set (lvc_put); the coarser level steps with them
+void cfd_amr::lvc_covered_rovisc()
+{
+    vector<std::function<field&(int)>> cells, none;
+    cells.push_back([this](int g) -> field& { return gfd(g)->ro; });
+    cells.push_back([this](int g) -> field& { return gfd(g)->visc; });
+    for(int l=maxlev; l>=1; --l)
+    restrict_level(l,cells,none);
+    pgc0->start4(p0,a0->ro,1);
+    pgc0->start4(p0,a0->visc,1);
+}
+
+// F 69 with floating bodies in a closed domain (driver_logic_cfd), G 7 0 and G 7 1: the water outside of the hulls,
+// over the leaf cells of all levels, is that after the first step (lvc_vt, in the checkpoints).  What a step lost
+// is put back at its end (lvc_put), not in the cells of a hull; without a tip or with |lambda| > 0.5 the rest later.
+// The volume of the hull on the grid changes by a little as it moves, in both directions: against a fixed volume
+// that does not add up.  No balance per level: the levels hold the hull at different poses during a step
+void cfd_amr::lvc_body_end()
+{
+    lvc_fill();
+
+    vector<vector<char>> leaf, ex(npat+1);
+    lvc_leaf(leaf);
+
+    // the share of the cells outside of the hulls
+    lvc_sh.assign(npat+1,vector<double>());
+    for(int g=-1; g<npat; ++g)
+    {
+        const size_t n = lvc_asize(glex(g));
+        const field &b = gfd(g)->fbh4;
+        ex[g+1].assign(n,0);
+        lvc_sh[g+1].resize(n);
+        for(size_t q=0; q<n; ++q)
+        lvc_sh[g+1][q] = 1.0 - MAX(MIN(b.V[q],1.0),0.0);
+
+        // not at the hull: the surface bends there without a tip, and moved there in calm water with every small
+        // change of the volume of the hull on the grid (a box next to a gate: 0.7 m/s instead of 0.1)
+        const lexer *q = glex(g);
+        const int nh = 3, nj = (q->j_dir==1) ? nh : 0;
+        for(int qq : lq[g+1])
+        {
+            const int jk = q->jmax*q->kmax, r2 = qq%jk;
+            const int i = qq/jk + q->imin, j = r2/q->kmax + q->jmin, k = r2%q->kmax + q->kmin;
+            bool hull = false;
+            for(int ii=MAX(i-nh,-1); ii<=MIN(i+nh,q->knox) && !hull; ++ii)
+            for(int jj=MAX(j-nj,(q->j_dir==1) ? -1 : 0); jj<=MIN(j+nj,(q->j_dir==1) ? q->knoy : q->knoy-1) && !hull; ++jj)
+            for(int kk=MAX(k-nh,-1); kk<=MIN(k+nh,q->knoz) && !hull; ++kk)
+            if(lvc_sh[g+1][cell_index(q,ii,jj,kk)]<1.0)
+            hull = true;
+            ex[g+1][qq] = hull ? 1 : 0;
+        }
+    }
+
+    const double V = lvc_vol(leaf);
+    double lam, V0;
+    if(lvc_vt<0.0)
+    lvc_vt = V;
+    else if(lvc_put(lvc_vt-V,leaf,ex,lam,V0,true) && sub)
+    lvc_covered_rovisc();
+
+    lvc_sh.clear();
+}
+
+double cfd_amr::lvc_vol(const vector<vector<char>> &leaf)
+{
+    double v = 0.0;
+    for(int g=-1; g<npat; ++g)
+    {
+        lexer *q = glex(g);
+        field &f = gfd(g)->phi;
+        for(int qq : lq[g+1])
+        {
+            if(!leaf[g+1][qq])
+            continue;
+            const int jk = q->jmax*q->kmax;
+            const int i = qq/jk + q->imin, r2 = qq%jk;
+            const int j = r2/q->kmax + q->jmin, k = r2%q->kmax + q->kmin;
+            v += q->DXN[i+marge]*q->DYN[j+marge]*q->DZN[k+marge]*heaviside(f.V[qq],interface_width(q,f,i,j,k))*lvc_share(g,qq);
+        }
+    }
+    MPI_Allreduce(MPI_IN_PLACE,&v,1,MPI_DOUBLE,MPI_SUM,reef3d_comm());
+    return v;
+}
+
+// the level set of the cells around the patches (the curvature and the interface width of the cells at the edges)
+void cfd_amr::lvc_fill()
+{
+    pgc0->start4(p0,a0->phi,gcval_phi);
+    vector<fspec> fk;
+    fk.push_back({CELL,0,[this](int g) -> field& { return gfd(g)->phi; }});
+    for(int l=1; l<=maxlev; ++l)
+    fill(l,fk);
+}
+
+// the leaf cells of the fluid: a row of the composite projection, not a solid of the direct forcing
+void cfd_amr::lvc_leaf(vector<vector<char>> &leaf)
+{
+    leaf.resize(npat+1);
+    for(int g=-1; g<npat; ++g)
+    {
+        lexer *q = glex(g);
+        leaf[g+1].assign(lvc_asize(q),0);
+        for(int qq : lq[g+1])
+        if(q->flagsf4[qq]>0)
+        leaf[g+1][qq] = 1;
+    }
+}
+
+void cfd_amr::lvc_level_begin(int l)
+{
+    if(p0->F69<=0 || bodies)
     return;
 
     lvc_cover(l);
@@ -200,7 +370,7 @@ void cfd_amr::lvc_level_begin(int l)
 // after the reinitialisation of the last stage s of the step
 void cfd_amr::lvc_level(int l, int s)
 {
-    if(p0->F69<=0)
+    if(p0->F69<=0 || bodies)
     return;
 
     // the cells around the patches at the end of the step (the curvature at the edges)
@@ -245,6 +415,12 @@ void cfd_amr::lvc_level(int l, int s)
 // the loss of the step against the conservative transport of H(phi), put back where the surface is curved
 void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
 {
+    if(p->F69>0 && bodies)
+    {
+        lvc_body_end();
+        return;
+    }
+
     if(p->F69<=0 || (int)lvc_hn.size()!=npat+1)
     return;
 
@@ -253,26 +429,11 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
 
     // the level set of the end of the step around the patches (the curvature and the interface
     // width of the cells at the patch edges)
-    pgc0->start4(p0,a0->phi,gcval_phi);
-    {
-        vector<fspec> fk;
-        fk.push_back({CELL,0,[this](int g) -> field& { return gfd(g)->phi; }});
-        for(int l=1; l<=maxlev; ++l)
-        fill(l,fk);
-    }
+    lvc_fill();
 
-    // per grid: the leaf cells (fluid: a row of the composite projection, not a solid of the direct
-    // forcing) and the cells left out
-    vector<vector<char>> leaf(ng), ex(ng);
-    for(int g=-1; g<npat; ++g)
-    {
-        lexer *q = glex(g);
-        vector<char> &L = leaf[g+1];
-        L.assign(lvc_asize(q),0);
-        for(int qq : lq[g+1])
-        if(q->flagsf4[qq]>0)
-        L[qq] = 1;
-    }
+    // per grid: the leaf cells and the cells left out
+    vector<vector<char>> leaf, ex(ng);
+    lvc_leaf(leaf);
 
     for(int g=-1; g<npat; ++g)
     {
@@ -393,14 +554,28 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
 
     // the coarse leaf cells at the patch edges: the flux of the fine faces (the coarse cell at +dir of
     // the face: its outward flux -dir u H A)
+    // (G 40: the coarse cells of the shadows collect them for the ranks that hold the cells, as sc_reflux)
+    vector<vector<double>> fc;
+    if(place)
+    {
+        fc.resize(P.size()+1);
+        for(int g=-1; g<(int)P.size(); ++g)
+        if(g<0 || is_shadow(g))
+        fc[g+1].assign(lvc_asize(glex(g)),0.0);
+    }
+
     for(size_t n=0; n<cf.size(); ++n)
     {
         const cfd_amr_cf &F = cf[n];
-        lexer *qc = glex(F.gc);
-        if(F.ci[0]<0 || F.ci[0]>=qc->knox || F.ci[1]<0 || F.ci[1]>=qc->knoy || F.ci[2]<0 || F.ci[2]>=qc->knoz)
-        continue;
-        if(!leaf[F.gc+1][F.qc] || ex[F.gc+1][F.qc])
-        continue;
+        const bool sh = is_shadow(F.gc);
+        if(!sh)
+        {
+            lexer *qc = glex(F.gc);
+            if(F.ci[0]<0 || F.ci[0]>=qc->knox || F.ci[1]<0 || F.ci[1]>=qc->knoy || F.ci[2]<0 || F.ci[2]>=qc->knoz)
+            continue;
+            if(!leaf[F.gc+1][F.qc] || ex[F.gc+1][F.qc])
+            continue;
+        }
 
         lexer *qf = CP(F.pid)->pp;
         fdm *af = CP(F.pid)->a;
@@ -415,13 +590,56 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
         const vector<double> &Hf = lvc_hn[F.pid+1];
         const double hup = (vf*double(F.dir)>0.0) ? Hf[F.qf] : Hf[F.qm];
         const double fl = double(F.dir)*vf*hup*A*p->dt;
+        if(sh)
+        {
+            fc[F.gc+1][F.qc] += fl;
+            continue;
+        }
         s[0] += fl;
         s[3] += fl;
+    }
+
+    if(place)
+    {
+        auto tab = [&fc](int, int g) -> double* { return fc[g+1].data(); };
+        cplan_run(pu_cc,1,tab,tab,true);
+        for(int qq : lq[0])
+        if(leaf[0][qq] && !ex[0][qq])
+        {
+            s[0] += fc[0][qq];
+            s[3] += fc[0][qq];
+        }
     }
     MPI_Allreduce(MPI_IN_PLACE,s,5,MPI_DOUBLE,MPI_SUM,reef3d_comm());
 
     // the volume the step lost (the change by the relaxation, the boundary values and the solids not counted)
     const double dVl = s[0] - s[1] + s[2];
+
+    double lam, V0;
+    const bool ok = lvc_put(dVl,leaf,ex,lam,V0,false);
+
+    // REEF3D_AMR_LVC=1 in the environment (a diagnostic): per step the composite volume, the loss,
+    // the part of the fine fluxes at the patch edges, lambda, the leaf cells left out
+    static const bool diag = (getenv("REEF3D_AMR_LVC")!=nullptr && atoi(getenv("REEF3D_AMR_LVC"))==1);
+    if(diag && p->mpirank==0)
+    {
+        static bool first = true;
+        std::ofstream o("REEF3D_CFD_AMR_lvc.dat", first ? std::ios::trunc : std::ios::app);
+        if(first)
+        o<<"# count simtime dt V_leaf dV_loss dV_relax dt_Q_edges lambda corrected n_left_out time_F69[s]"<<std::endl;
+        first = false;
+        o<<std::setprecision(12)<<p->count<<" "<<p->simtime<<" "<<p->dt<<" "<<V0<<" "<<dVl<<" "<<s[2]<<" "<<s[3]
+         <<" "<<lam<<" "<<(ok ? 1 : 0)<<" "<<s[4]<<" "<<lvc_time+MPI_Wtime()-t0<<std::endl;
+    }
+
+    lvc_time += MPI_Wtime()-t0;
+}
+
+// dVl put back over the leaf cells of all grids that are not left out (ex): the weights, lambda, the covered cells.
+// part: with |lambda| > 0.5 as much of it as 0.5 gives. false: not corrected
+bool cfd_amr::lvc_put(double dVl, const vector<vector<char>> &leaf, const vector<vector<char>> &ex, double &lam, double &V0, bool part)
+{
+    const int ng = npat+1;
 
     // the weights: min(|kappa| h, 1) h in the interface band of the leaf cells not left out
     vector<vector<double>> wh(ng);
@@ -435,7 +653,7 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
         w.assign(lvc_asize(q),0.0);
         for(int qq : lq[g+1])
         {
-            if(!leaf[g+1][qq] || ex[g+1][qq])
+            if(!leaf[g+1][qq] || ex[g+1][qq] || lvc_share(g,qq)<1.0)
             continue;
             const int jk = q->jmax*q->kmax;
             const int i = qq/jk + q->imin, r2 = qq%jk;
@@ -485,7 +703,7 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
                 const int jk = q->jmax*q->kmax;
                 const int i = qq/jk + q->imin, r2 = qq%jk;
                 const int j = r2/q->kmax + q->jmin, k = r2%q->kmax + q->kmin;
-                const double vol = q->DXN[i+marge]*q->DYN[j+marge]*q->DZN[k+marge];
+                const double vol = q->DXN[i+marge]*q->DYN[j+marge]*q->DZN[k+marge]*lvc_share(g,qq);
                 const double eps = interface_width(q,f,i,j,k);
                 const double ph = f.V[qq] + lam*w[qq];
                 t[0] += vol*heaviside(ph,eps);
@@ -498,10 +716,10 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
         dV = t[1];
     };
 
-    double V0, dV0;
+    double dV0;
     vol_lam(0.0,V0,dV0);
     const double Vt0 = V0 + dVl;
-    double lam = 0.0;
+    lam = 0.0;
     bool ok = true;
     for(int it=0; it<3; ++it)
     {
@@ -521,30 +739,16 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
         lam += (Vt0-Vl)/dV;
     }
 
+    if(part)
+    lam = MAX(MIN(lam,0.5),-0.5);
+
     // a lambda beyond 0.5: the loss cannot be put back where the surface is curved; no correction. Nor without a tip
     // (momentum_rk::lvc_tip)
     if(fabs(lam)>0.5 || tip==0)
     ok = false;
 
-    // REEF3D_AMR_LVC=1 in the environment (a diagnostic): per step the composite volume, the loss,
-    // the part of the fine fluxes at the patch edges, lambda, the leaf cells left out
-    static const bool diag = (getenv("REEF3D_AMR_LVC")!=nullptr && atoi(getenv("REEF3D_AMR_LVC"))==1);
-    if(diag && p->mpirank==0)
-    {
-        static bool first = true;
-        std::ofstream o("REEF3D_CFD_AMR_lvc.dat", first ? std::ios::trunc : std::ios::app);
-        if(first)
-        o<<"# count simtime dt V_leaf dV_loss dV_relax dt_Q_edges lambda corrected n_left_out time_F69[s]"<<std::endl;
-        first = false;
-        o<<std::setprecision(12)<<p->count<<" "<<p->simtime<<" "<<p->dt<<" "<<V0<<" "<<dVl<<" "<<s[2]<<" "<<s[3]
-         <<" "<<lam<<" "<<(ok ? 1 : 0)<<" "<<s[4]<<" "<<lvc_time+MPI_Wtime()-t0<<std::endl;
-    }
-
     if(!ok)
-    {
-    lvc_time += MPI_Wtime()-t0;
-    return;
-    }
+    return false;
 
     for(int g=-1; g<npat; ++g)
     {
@@ -565,5 +769,5 @@ void cfd_amr::lvc_correct(lexer *p, ghostcell *pgc)
 
     // density and viscosity of all grids (the ghost cells of level 0 with them)
     rovisc_all();
-    lvc_time += MPI_Wtime()-t0;
+    return true;
 }

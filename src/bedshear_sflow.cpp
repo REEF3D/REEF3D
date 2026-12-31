@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"bedshear.h"
 #include"sediment_curv.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -33,11 +34,14 @@ Author: Hans Bihs
 // SFLOW
 void bedshear::taubed(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)
 {
-    double uabs,cf,manning,tau;
     double density=p->W1;
+
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double uabs,cf,manning,tau;
     double U,V;
 
-    SEDSLICELOOP
+    SEDROWS
     {
     tau = 0.0;
 
@@ -87,13 +91,18 @@ void bedshear::taubed(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)
     s->shearvel_eff(i,j) = sqrt(tau/density);
     s->shields_eff(i,j) = tau/((p->S22-density)*fabs(p->W22)*p->S20);
     }
+    });
 }
 
 void bedshear::taucritbed(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)
 {
 	double density = p->W1;
     
-    SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double tauc;
+
+    SEDROWS
     {
     tauc = (p->S30*fabs(p->W22)*(p->S22-p->W1))*p->S20*s->reduce(i,j);
   
@@ -103,4 +112,5 @@ void bedshear::taucritbed(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)
     
     s->MOB(i,j) = s->shields_eff(i,j)/(fabs(s->shields_crit(i,j))>1.0e-10?s->shields_crit(i,j):1.0e10);
     }
+    });
 }

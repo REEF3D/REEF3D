@@ -52,17 +52,37 @@ double cfd_press_lag(const lexer *p)
 
 namespace
 {
-double taken = 0.0;
+double taken = 0.0;         // the step that was taken
+int parts = 1;              // step_small: its number of small steps
+int next_parts = 1;
+}
+
+void cfd_press_small(int n)
+{
+    next_parts = n;
 }
 
 void cfd_press_taken(double dt)
 {
     taken = dt;
+    parts = next_parts;
+    next_parts = 1;
 }
 
-double cfd_press_step(const lexer *p, int lev)
+double cfd_press_part(const lexer *p, int lev)
 {
-    return (p->G7==1 && lev>0) ? 1.0/double(1<<lev) : 1.0;
+    if(p->G7!=1)
+    return 1.0;
+
+    if(parts>1)
+    return 1.0/double(parts);
+
+    const double lag = cfd_press_lag(p);
+
+    if(lev<=0 || lag<=0.0)
+    return 1.0;
+
+    return (lag - 0.5*(1.0-1.0/double(1<<lev)))/lag;
 }
 
 double cfd_press_time(const lexer *p, int lev)
@@ -70,7 +90,7 @@ double cfd_press_time(const lexer *p, int lev)
     if(p->count==0)
     return p->simtime;
 
-    return p->simtime - cfd_press_lag(p)*cfd_press_step(p,lev)*taken;
+    return p->simtime - cfd_press_lag(p)*cfd_press_part(p,lev)*taken;
 }
 
 bool cfd_press_skip(const lexer *p)

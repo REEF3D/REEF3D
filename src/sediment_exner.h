@@ -23,6 +23,7 @@ Author: Hans Bihs
 #ifndef SEDIMENT_EXNER_H_
 #define SEDIMENT_EXNER_H_
 
+#include"sediment_rows.h"
 #include<vector>
 #include<cstddef>
 
@@ -94,7 +95,20 @@ private:
     void topovel2(lexer*,ghostcell*,sediment_fdm*);
     void topovel3(lexer*,ghostcell*,sediment_fdm*);
     void topovel_curv(lexer*,ghostcell*,sediment_fdm*,int);   // curvilinear grid (G 50): S 31 1, 2 (sediment_exner_curv.cpp)
-    void face_closure(lexer*,double&,double&,double&,double&);
+    void face_closure(lexer*,int,int,double&,double&,double&,double&);
+    // the rate vz of the rows i0..i1-1: the relaxation zones (S 73), the suspended exchange of the 3D models and the WENO
+    // fluxes read the static i, j; without them (rate_plain) in the threads of the host (sediment_rows.h)
+    bool rate_plain(lexer*);
+    template<class F> void rate_rows(lexer *p, F &&f)
+    {
+        if(rate_plain(p))
+        sed_rows(p,f);
+        else
+        f(0,p->knox);
+    }
+    double rate_factor(lexer*,ghostcell*,int,int);
+    double rate_ED(lexer*,ghostcell*,sediment_fdm*,int,int);
+    std::vector<double> fsg[2];     // curvilinear grid: the transport direction of the i-faces and the j-faces
     void qb_clear(lexer*,sediment_fdm*);
     void qb_inflow(lexer*,sediment_fdm*,int);
     void qb_inflow(lexer*,sediment_fdm*,int,slice4&);
@@ -107,6 +121,7 @@ private:
     void  non_equillibrium_solve(lexer*,ghostcell*,sediment_fdm*);
     void non_equillibrium_solve_curv(lexer* p, ghostcell *pgc, sediment_fdm *s);     // curvilinear grid (G 50)
     double  susp_ED(lexer*,ghostcell*,sediment_fdm*);
+    double  susp_ED_sflow(lexer*,sediment_fdm*,int,int);
     void  susp_qs(lexer*,ghostcell*,sediment_fdm*);
     
     // bend morphology (sediment_exner_bend.cpp): the transverse bed slope effect (S 86) as a face flux

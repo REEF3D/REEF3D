@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
+#include"host_threads.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
 #include"weno_nug_func.h"
@@ -223,6 +224,9 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     //  (the rows of the pressure divided by the depth are symmetric), closed edges
     if(!sim && p->A220!=0)
     {
+        //  A 221 0: off within two cells of a dry cell (sflow_eta::wetdrydeep); the device has the rule of A 221 1 and 2
+        if(p->A221!=1 && p->A221!=2)
+        return "A 221 "+std::to_string(p->A221)+" with the explicit step and the non-hydrostatic pressure: A 221 1 and 2 only";
         if(p->A214!=1)
         return "the non-hydrostatic pressure with the explicit step and A 214 "+std::to_string(p->A214)+" (A 214 1 only)";
         const int mg=increment::marge;
@@ -512,11 +516,14 @@ void sflow_device::set_outlevel(double v)
 
 void sflow_device::set_walls(lexer *p,const std::vector<double> &dx,const std::vector<double> &dy)
 {
-    for(long q=0;q<N;++q)
+    host_range(N,[&](long q0,long q1)
+    {
+    for(long q=q0;q<q1;++q)
     {
         set(SFA_DWX,q,dx[q+qo]);
         set(SFA_DWY,q,dy[q+qo]);
     }
+    });
 }
 
 void sflow_device::set_beach(lexer *p,const std::vector<double> &w)
@@ -671,6 +678,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.fall=(si || p->geo_curv!=1) ? 1 : 0;
     P.bri=(!si && p->B60>0 && (p->F50==2 || p->F50==3) && p->geo_curv!=1) ? 1 : 0;
     nh=si && (p->A220==2 || p->A220==3);
+    //  hydraulic structures (A 238 1): their faces and cells
+    if(si && b->struc!=nullptr)
+    struc_lists(p,b);
     xnh=!si && (p->A220==2 || p->A220==3);
     P.xps=(!si && p->X10==3 && p->X402>=1) ? 1 : 0;
     P.rig=(!si && p->X10==3 && p->X402>=2) ? 1 : 0;
@@ -934,6 +944,16 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_LID) n=w;
             if(a==SIA_HK || a==SIA_HS) n=hull!=0 ? N*w : w;
             if(a==SIA_SPN) n=shn_on ? N*w : w;
+            //  hydraulic structures (A 238 1)
+            if(a>=SIA_STF && a<=SIA_STQ) n=0;
+            if(sth!=nullptr)
+            {
+            if(a==SIA_STF) n=5L*P.nst*w;
+            if(a==SIA_STV) n=(long)P.nst*w;
+            if(a==SIA_STC) n=struc_bytes(w);
+            if(a==SIA_STS) n=N;
+            if(a==SIA_STQ) n=N*w;
+            }
             if(a==SIA_SEX) n=28L*ny*w;
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;
@@ -1541,6 +1561,13 @@ void sflow_device::stage(int in,int out,double a)
     //  X 402 2/3: the cross flow below the hulls, then their position on the water for the next stage (on the host)
     if(hull_stage)
     {
+        if(xmid && hstg==0)
+        {
+            be->flush();
+            xmid();
+            xmid=nullptr;
+        }
+
         wait();
         hull_stage(hstg,out,a,hstg==rk-1);
     }
@@ -1577,8 +1604,9 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
 {
     step_begin(p);
 
-    //  (X 402 2/3, friction: the ships move once all stages have had their pressure and velocity)
-    if(!hull_stage)
+    //  (X 402 2/3, friction: the ships move once all stages have had their pressure and velocity, or in the first stage, and the
+    //  stages take them where they were: hull_ahead)
+    if(!hull_stage || hull_ahead)
     xmid=mid;
 
     for(int s=0;s<rk;++s)
@@ -1586,7 +1614,7 @@ void sflow_device::step(lexer *p,const std::function<void()> &mid)
 
     step_finish();
 
-    if(hull_stage)
+    if(hull_stage && !hull_ahead)
     xmid=mid;
 
     if(xmid)
@@ -1935,7 +1963,9 @@ void sflow_device::bed_set(fdm2D *b)
     const bool two=(P.mode&2)!=0;
     const int E=SFA_ETA0+(si ? le : 0), L=SFA_EL0+(si ? le : 0);
 
-    for(long q=0;q<N;++q)
+    host_range(N,[&](long q0,long q1)
+    {
+    for(long q=q0;q<q1;++q)
     {
         const double d0=get(SFA_DEP,q);
         set(SFA_DEP,q,b->depth.V[q+qo]);
@@ -1949,6 +1979,7 @@ void sflow_device::bed_set(fdm2D *b)
         set(E,q,eta);
         set(L,q,two ? eta - get(E,q) : 0.0);
     }
+    });
 }
 
 void sflow_device::bed_sweep()
@@ -2223,7 +2254,9 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
     const double lim=P.wdc + P.eps;
     const bool sifin=(si && !pre), sipre=(si && pre);
 
-    for(int i=i0;i<=i1;++i)
+    host_par_if(i1-i0+1,16L*(i1-i0+1)*(j1-j0+1),[&](int n0,int n1)
+    {
+    for(int i=i0+n0;i<i0+n1;++i)
     {
         long q=(long)(i+3)*nj + j0+3;
 
@@ -2276,4 +2309,5 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
             pwet[q]=w;
         }
     }
+    });
 }

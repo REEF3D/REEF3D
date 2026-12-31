@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"bedload_direction_f.h"
 #include"sediment_curv.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -45,11 +46,13 @@ void bedload_direction_f::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
     return;
     }
 
-	double cosa, sina;
-    double uvel,vvel,u_abs;
-    double bx0,by0;
-    
-	SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double cosa, sina;
+        double uvel,vvel,u_abs;
+        double bx0,by0;
+
+	SEDROWS
     {
         uvel=0.5*(s->P(i,j)+s->P(i-1,j));
         vvel=0.5*(s->Q(i,j)+s->Q(i,j-1));
@@ -83,6 +86,7 @@ void bedload_direction_f::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
 
         s->qbe(i,j) = s->qbe(i,j)*(1.0 - MIN(1.0, beta*(cosa*bx0 + sina*by0)));
 	}
+    });
     
     pgc->gcsl_start4(p,s->qbe,1);
     
@@ -92,11 +96,13 @@ void bedload_direction_f::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
 
 void bedload_direction_f::start_curv(lexer* p, ghostcell* pgc, sediment_fdm *s)
 {
-	double cosa, sina;
-    double uvel,vvel,u_abs;
-    double bx0,by0;
-    
-	SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double cosa, sina;
+        double uvel,vvel,u_abs;
+        double bx0,by0;
+
+	SEDROWS
     {
         if(p->geo_curv==1)
         sediment_curv::cellvel(p,s,i,j,uvel,vvel);
@@ -140,6 +146,7 @@ void bedload_direction_f::start_curv(lexer* p, ghostcell* pgc, sediment_fdm *s)
         
         s->qbe(i,j) = s->qbe(i,j)*(1.0 - MIN(1.0, beta*(cosa*bx0 + sina*by0)));
 	}
+    });
     
     pgc->gcsl_start4(p,s->qbe,1);
     

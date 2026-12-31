@@ -69,6 +69,7 @@ pic_f::pic_f(lexer *p, pic_f *b, reini *ppreini, ioflow *ppflow)
     }
 
     fmarg = p->margin;
+    grid_ini(p);
     npd = b->npd;
     npc = b->npc;
 
@@ -109,6 +110,9 @@ pic_f::pic_f(lexer *p, pic_f *b, reini *ppreini, ioflow *ppflow)
     uo = new field1(p);
     vo = new field2(p);
     wo = new field3(p);
+
+    if(b->ppa!=nullptr)
+    pocket_ini(p);
 }
 
 const char* pic_f_amr::why(lexer *p)
@@ -125,8 +129,6 @@ const char* pic_f_amr::why(lexer *p)
     return "one time step for all levels (G 7 0)";
     if(p->G40!=0)
     return "the patches on the ranks of their level-0 cells (G 40 0)";
-    if(p->F41==2)
-    return "no closed air pockets (F 41 2)";
     if(pic_dem_bodies(p))
     return "no resolved DEM bodies (E 11 2, 3)";
     if(p->B60>0)
@@ -207,6 +209,7 @@ void pic_f_amr::refinement(lexer*, fdm*, ghostcell*, cfd_amr *pc)
 {
     pamr = pc;
     pamr->pic = this;
+    g0->pocket_share(pamr->ppid0);
     g0->amr = true;
 
     dim = 0;
@@ -228,17 +231,43 @@ void pic_f_amr::refinement(lexer*, fdm*, ghostcell*, cfd_amr *pc)
     sync_grids();
     still_level();
     rehome(true);
+
+    // the seeding on level 0 does not see a solid thinner than its cells (the legs of a jacket): its particles there
+    // lie inside the solid of the finer grid. They cannot move, take part in the free surface and in the velocities
+    // next to the solid, and in a wave trough they counted as drops: left out
+    long long nin = 0;
+    each([&nin](pic_f &f, lexer *p, fdm *a, int g)
+    {
+        if(g<0 || !f.insolid)
+        return;
+
+        const size_t n = f.P.size();
+        double d, nn[3];
+
+        f.P.erase(std::remove_if(f.P.begin(),f.P.end(),[&](const pic_data &q)
+        {
+            return f.solid_distance(p,a,q.x,q.y,q.z,d,nn) && d<-0.1*p->DXM;
+        }),f.P.end());
+
+        nin += (long long)(n-f.P.size());
+    });
+
     ghosts(false);
     phi(false);
     water();
 
-    long long n[2] = {(long long)g0->P.size(), 0};
+    long long n[3] = {(long long)g0->P.size(), 0, nin};
     for(auto &q : gp)
     n[1] += (long long)q.second->P.size();
-    MPI_Allreduce(MPI_IN_PLACE,n,2,MPI_LONG_LONG,MPI_SUM,pgc0->mpi_comm);
+    MPI_Allreduce(MPI_IN_PLACE,n,3,MPI_LONG_LONG,MPI_SUM,pgc0->mpi_comm);
 
     if(p0->mpirank==0)
+    {
     std::cout<<"PIC with mesh refinement: "<<n[0]<<" particles on level 0, "<<n[1]<<" on the patches"<<std::endl;
+
+        if(n[2]>0)
+        std::cout<<"PIC with mesh refinement: "<<n[2]<<" particles inside the solids of the finer grids left out"<<std::endl;
+    }
 }
 
 void pic_f_amr::drop(r3patch *c)
@@ -266,6 +295,7 @@ void pic_f_amr::sync_grids()
         cfd_amr_scope ps(pgc0,cp->a,a0);
 
         pic_f *q = new pic_f(cp->pp,g0,cp->preini,cp->pflow);
+        q->pocket_share(cp->ppid);
         q->solids(cp->pp,cp->a);
         q->support(cp->pp,cp->a);
         gp[c] = q;
@@ -277,6 +307,29 @@ void pic_f_amr::sync_grids()
 // ---------------------------------------------------------------------------------------------
 // the step
 // ---------------------------------------------------------------------------------------------
+
+// F 41 2: as pic_f::pockets, the closed air pockets over the leaf cells of all grids (cfd_amr::pocket_grids)
+void pic_f_amr::pockets(lexer*, fdm*, ghostcell*)
+{
+    if(pamr==nullptr || g0->ppa==nullptr)
+    return;
+
+    const std::function<field&(int,int)> pf = [this](int g, int k) -> field&
+    {
+        pic_f &f = F(g);
+        return k==0 ? *f.plab : (k==1 ? *f.ppid : *f.ppa);
+    };
+    pamr->pocket_grids(p0,pgc0,pf);
+
+    each([](pic_f &f, lexer *p, fdm*, int) { f.pocket_marks(p); });
+
+    for(int L=0; L<2; ++L)
+    {
+        pamr->pocket_layer(pf,[this]() { each([](pic_f &f, lexer *p, fdm*, int) { f.pocket_layer(p); }); });
+        pamr->pocket_fill(pgc0,[this](int g) -> field& { return *F(g).ppa; });
+        pamr->pocket_fill(pgc0,[this](int g) -> field& { return *F(g).plab; });
+    }
+}
 
 // as pic_f::step_begin on all grids
 void pic_f_amr::step_begin(lexer*, fdm*, ghostcell*)
@@ -493,7 +546,15 @@ void pic_f_amr::start(lexer *p, fdm *a, ghostcell *pgc)
 
     // the waves in a closed flume (B 98 2): its water stays the same
     if(g0->relaxzones)
-    g0->water_balance(p,a,pgc);
+    {
+        double behind = 0.0;
+
+        if(g0->crest_x<1.0e29)
+        for(int g=0; g<pamr->npat; ++g)
+        behind += F(g).water_behind(g0->crest_x);
+
+        g0->water_balance(p,a,pgc,behind);
+    }
 
     log();
 

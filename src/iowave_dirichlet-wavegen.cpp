@@ -22,6 +22,8 @@ Author: Hans Bihs
 
 #include"iowave.h"
 #include"lexer.h"
+#include"cfd_ghost_device.h"
+#include"komega_device.h"
 #include"fdm.h"
 #include"ghostcell.h"
 
@@ -87,7 +89,8 @@ void iowave::dirichlet_wavegen(lexer *p, fdm* a, ghostcell* pgc, field& u, field
 		if(a->phi(i,j,k)<0.0)
 		a->eddyv(i,j,k)=MIN(a->eddyv(i,j,k),1.0e-4);
 		}
-		pgc->start4(p,a->eddyv,24);
+		cfd_host_start4(p,pgc,a->eddyv,24);
+		komega_device::eddy_inflow(p,a);
 		}
         
     

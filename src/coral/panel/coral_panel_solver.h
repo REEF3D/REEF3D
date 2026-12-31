@@ -133,6 +133,7 @@ namespace coral
         std::vector<Vec3> ref;             // per body (default the origin)
         bool ainf = true;
         bool verbose = true;
+        bool gap_pairs = false;            // the elevation on a damping lid: heading h of the first half with that of h + nh/2 (quay)
         bool symmetry = true;              // use a symmetry about y = 0 if the mesh has it
         bool symmetry_x = true;            // and about x = 0 too
         // mean drift forces (surge, sway): 0 none, 1 the body held fixed, 2 the body free (motions from M, A, B, C, c_ext,

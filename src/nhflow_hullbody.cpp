@@ -880,6 +880,47 @@ void nhflow_hullbody::amr_set(lexer *p, fdm_nhf *d, int ii, int jj, const double
     zk0[(ii-p->imin)*p->jmax + (jj-p->jmin)] = v[n++];
 }
 
+// ------------------------------------------------------------------ checkpoints
+void nhflow_hullbody::ckpt_fields(const std::function<void(const char*,char,double*)> &field)
+{
+    field("hull_side0C",'C',side0C);
+    field("hull_side0N",'F',side0N);
+    field("hull_zk0",'S',zk0);
+    
+    if(cut)
+    {
+        field("hull_solidC",'C',solidC);
+        field("hull_kapC",'C',kapC);
+    }
+}
+
+void nhflow_hullbody::ckpt_state(std::vector<double> &v) const
+{
+    v.push_back(double(nst));
+    v.insert(v.end(),Fp,Fp+6);
+    
+    for(const auto &f : Fst)
+    v.insert(v.end(),f,f+6);
+}
+
+bool nhflow_hullbody::ckpt_restore(const std::vector<double> &v)
+{
+    if(v.size()!=25)
+    return false;
+    
+    nst = int(v[0]);
+    
+    for(int q=0; q<6; ++q)
+    {
+        Fp[q] = v[1+q];
+        
+        for(int s=0; s<3; ++s)
+        Fst[s][q] = v[7+6*s+q];
+    }
+    
+    return true;
+}
+
 // ------------------------------------------------------------------ log
 void nhflow_hullbody::print(lexer *p, fdm_nhf *d, ghostcell *pgc, const double *S)
 {

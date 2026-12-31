@@ -548,6 +548,26 @@ void sflow_momentum_SI::si_restore(lexer *p, fdm2D* b, ghostcell* pgc)
     }
 }
 
+void sflow_momentum_SI::ckpt_new(lexer *p)
+{
+    // a checkpoint after a regrid: the patches new at that regrid hold NaN where the values of the step before are not known
+    // (sflow_amr::ini_patch_defaults), at least in the cells around them.  They go on as in the run that wrote the checkpoint:
+    // q_fresh at the next step (as a grid of the step before, ckpt_restored, the NaN went into the eta system)
+    bool nw = false;
+
+    SLICELOOP4
+    if(std::isnan(WLo(i,j)))
+    nw = true;
+
+    if(!nw)
+    return;
+
+    qini = false;
+    wini = true;
+    nh_first = true;
+    nh_x0 = false;
+}
+
 // a patch new at a regrid: the face discharges of t^n are those of the patches it replaces (sflow_amr::ini_patch_old), the
 // others (NaN) the mean of the cells, as at the first step (si_begin)
 void sflow_momentum_SI::q_fresh(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -604,8 +624,37 @@ void sflow_momentum_SI::q_fresh(lexer *p, fdm2D *b, ghostcell *pgc)
 
     qini = true;
 
-    // (with the non-hydrostatic pressure the terms of nh_predictor still start anew)
-    if(!nh)
+    // the non-hydrostatic pressure: the cells the patch has taken from old ones go on (a patch that is kept does, and which
+    // patches are kept depends on the ranks), the new ones start with the values of t^n for those of t^{n-1}; no
+    // increment, and AWo NaN: W advection with a forward step (nh_predictor)
+    if(nh)
+    {
+        SLICELOOP4
+        {
+        const bool w = (p->wet[IJ]==1 && b->WL(i,j)>p->A244);
+
+            if(std::isnan(Unm1(i,j)) || std::isnan(Vnm1(i,j)))
+            {
+            Unm1(i,j) = w ? b->UH(i,j)/b->WL(i,j) : 0.0;
+            Vnm1(i,j) = (w && p->j_dir==1) ? b->VH(i,j)/b->WL(i,j) : 0.0;
+            }
+
+            if(std::isnan(nEb(i,j)))
+            nEb(i,j) = b->eta(i,j);
+
+            if(std::isnan(nEo(i,j)) || std::isnan(nPo(i,j)))
+            {
+            nEo(i,j) = b->eta(i,j);
+            nPo(i,j) = b->press(i,j)/p->W1;
+            }
+
+            if(std::isnan(dNx(i,j)) || std::isnan(dNy(i,j)))
+            dNx(i,j) = dNy(i,j) = 0.0;
+        }
+
+    nh_x0 = true;
+    }
+
     nh_first = false;
 }
 
@@ -816,11 +865,13 @@ double sflow_momentum_SI::jump_cell(lexer *p, fdm2D *b, int dir, int a, int c)
         if(MAX(u2/(h*h*h),(UH0(an,cn)*UH0(an,cn) + VH0(an,cn)*VH0(an,cn))/(hn*hn*hn))<=g)
         continue;
 
-        // that slows down from the one to the other
+        // that slows down from the one to the other, by more than the round-off: two cells with one velocity (the cells of
+        // a patch interpolated from one coarse cell) got the exchange or not with the sign of 1e-17, on every number of
+        // ranks another one
         double nx,ny;
         fnorm(p,dir,s>0 ? a : an,s>0 ? c : cn,nx,ny);
 
-        if(double(s)*((UH0(an,cn)*nx + VH0(an,cn)*ny)/hn - (UH0(a,c)*nx + VH0(a,c)*ny)/h)>=0.0)
+        if(double(s)*((UH0(an,cn)*nx + VH0(an,cn)*ny)/hn - (UH0(a,c)*nx + VH0(a,c)*ny)/h)>=-1.0e-6*sqrt(g*hm))
         continue;
 
         w = MAX(w,MIN((MIN(fabs(dh),fabs(de))/hm - 0.2)/0.3,1.0));
@@ -1045,11 +1096,19 @@ void sflow_momentum_SI::drywall_cells(lexer *p, fdm2D* b, ghostcell* pgc)
         ++nd;
         }
 
+    // a block or a refined patch: the cells of this rank, told once.  No sum over the ranks: they have different numbers of
+    // patches, and the run stopped here for ever (a rank with a patch more waited for the others)
+    static bool told = false;
+
+    if(!patch)
     nd = pgc->globalisum(nd);
 
-    if(nd>0 && p->mpirank==0)
+    if(nd>0 && (patch ? !told : p->mpirank==0))
     cout<<"!!! SFLOW A 210 11/12/13 with A 220 3: "<<nd<<" cells next to dry land are deeper than "<<setprecision(3)<<sqrt(0.7/Bdisp)
         <<" cell sizes; the step is not stable there, set A 221 2 (dry land next to deep water as a wall) or A 220 2 !!!"<<endl;
+
+    if(patch && nd>0)
+    told = true;
     }
 }
 
@@ -1225,6 +1284,14 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
     const double *const pd = b->pdep.empty() ? nullptr : b->pdep.data();
     auto dry_bed = [&](int q) { if(pd!=nullptr && p->wet[q]==0 && !std::isnan(pd[q])) df = MIN(df,pd[q]); };
 
+    // the upwind side of a face: from the sign of its discharge, below qs the side with the higher level.  qs is 1e-3 of the
+    // critical flow in the film of the wetting criterion (0.1 mm/s in 1 mm).  At the face between a wet and a dry cell the
+    // solver leaves 1e-12 to 1e-8 m2/s of any sign: with a limit of 1e-12 the wet cell found the face open or closed by
+    // chance, another one with every solver tolerance and number of ranks (bowl with a rough bed: millimetres after 50
+    // steps).  (The higher level wherever the discharge comes out of a cell without water, of any size: the
+    // non-hydrostatic step became unstable).  Not with REEF3D::HYDRO rain and point sources: the runoff of the films is small
+    const double qs = hydro_sflow::wetting(p) ? 1.0e-12 : 1.0e-3*p->A244*sqrt(g*p->A244);
+
     // subgrid bathymetry (A 237 1): the flow area of the face from the raster (face_depth_sub)
     if(b->sg!=nullptr)
     {
@@ -1249,17 +1316,17 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
         }
 
         int su;
-        if(qini && qx(i,j)>1.0e-12)
+        if(qini && qx(i,j)>qs)
         su = 0;
 
         else
-        if(qini && qx(i,j)<-1.0e-12)
+        if(qini && qx(i,j)<-qs)
         su = 1;
 
         else
         su = (b->eta(i+1,j)>b->eta(i,j)) ? 1 : 0;
 
-        eu = (qini && fabs(qx(i,j))>1.0e-12) ? b->eta(i+su,j) : MAX(b->eta(i,j),b->eta(i+1,j));
+        eu = b->eta(i+su,j);
 
         h = eu + df;
 
@@ -1289,17 +1356,17 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
         }
 
         int su;
-        if(qini && qy(i,j)>1.0e-12)
+        if(qini && qy(i,j)>qs)
         su = 0;
 
         else
-        if(qini && qy(i,j)<-1.0e-12)
+        if(qini && qy(i,j)<-qs)
         su = 1;
 
         else
         su = (b->eta(i,j+1)>b->eta(i,j)) ? 1 : 0;
 
-        eu = (qini && fabs(qy(i,j))>1.0e-12) ? b->eta(i,j+su) : MAX(b->eta(i,j),b->eta(i,j+1));
+        eu = b->eta(i,j+su);
 
         h = eu + df;
 
@@ -4235,6 +4302,44 @@ void sflow_momentum_SI::cell_update_sub(lexer *p, fdm2D *b, ghostcell *pgc)
     face_velocities(p,b,pgc,b->WL);
 }
 
+// The numerical beach (B 99 1/2, B 107, B 520 1/2) multiplies the level and the velocities with its weights r once per step
+// here, but in every stage of the explicit step. A large step would damp less per time: at a tenth of the steps the waves of
+// a ship that starts came back from the end of the canal (validation 71). The weights are therefore taken to the power
+//   f = 11/6 dt/dte,
+// dte the explicit step at the Courant number 0.5, 11/6 the share of the three stages of RK3 (iowave_stage.cpp); not below 1.
+double sflow_momentum_SI::beach_dte = 0.0;
+
+double sflow_momentum_SI::beach_factor(double dt, double dte)
+{
+    return dte>0.0 ? MAX(1.0,11.0/6.0*dt/dte) : 1.0;
+}
+
+double sflow_momentum_SI::beach_dt(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    double s = 0.0;
+
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    {
+        const int q = (ii-p->imin)*p->jmax + jj-p->jmin;
+
+        if(p->flagslice4[q]<=0)
+        continue;
+
+        const double c = sqrt(fabs(p->W22)*MAX(b->depth.V[q],0.0));
+
+        if(p->geo_curv==1)
+        s = MAX(s,c*sqrt(2.0*sflow_curv::inv2(p,ii,jj)));
+
+        else
+        s = MAX(s,c/p->DXN[ii+marge] + (p->j_dir==1 ? c/p->DYN[jj+marge] : 0.0));
+    }
+
+    s = pgc->globalmax(s);
+
+    return s>0.0 ? 0.5/s : 0.0;
+}
+
 void sflow_momentum_SI::relax(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // relaxation zones (B 98 2, B 99 1/2, B 520 1/2), once per step: eta, then U, V with
@@ -4247,6 +4352,11 @@ void sflow_momentum_SI::relax(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(p->B95!=0.0 && p->B98==2)
     pflow->wavegen_2D_stage(p,b,pgc,p->simtime+p->dt);
+
+    if(!patch && beach_dte<=0.0)
+    beach_dte = beach_dt(p,b,pgc);
+
+    pflow->beach_step(p,beach_factor(p->dt,beach_dte));
 
     SLICELOOP4
     {

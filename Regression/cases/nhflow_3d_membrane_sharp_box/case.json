@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_membrane_sharp_flex",
+ "description": "NHFLOW 3D slack box bag (filling 0.8) with 'mobility sharp' in a current, the iterations with the water cut off after two projections per stage: the stage takes its best iterate, the light fabric stays quiet.",
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "membrane.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "membrane",
+  "flexible",
+  "current",
+  "mpi"
+ ],
+ "covers": [
+  "coral_fabric_step",
+  "coral_membrane::couple_nhflow (best iterate)",
+  "coral_thin_wall_work (sharp_robin)"
+ ],
+ "architect": "Hans Bihs"
+}

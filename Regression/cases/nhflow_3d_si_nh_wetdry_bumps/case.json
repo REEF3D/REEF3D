@@ -1,0 +1,20 @@
+{
+ "description": "NHFLOW semi-implicit non-hydrostatic step (A 510 12, A 520 2), Cartesian: dam break of 12 cm of water over a rough lip and a slope with bumps, 70 x 24 x 4 cells of 5 cm. Columns fall dry within a step next to non-hydrostatic ones and are hydrostatic then, with their neighbours.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 180,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::nh_wdhyd"
+ ],
+ "architect": "Hans Bihs"
+}

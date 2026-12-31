@@ -1,0 +1,22 @@
+{
+ "description": "The cylinder of nhflow_3d_curv_stl_cylinder_rot30 as a primitive (A 584) in the semi-implicit non-hydrostatic step (A 510 11, A 520 2).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 30,
+ "files": [
+  "curvgrid.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "forcing",
+  "force"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::df_columns, df_predictor, df_faces on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

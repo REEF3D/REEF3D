@@ -69,7 +69,7 @@ void sixdof_obj::ini_pto(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"6DOF PTO: X 501 axis has zero length"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 
@@ -133,7 +133,7 @@ void sixdof_obj::ini_pto(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"6DOF PTO: X 510 B Fc v_eps: the losses B and Fc must be >= 0"<<endl;
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 
@@ -372,7 +372,7 @@ void sixdof_obj::pto_tuned_passive(lexer *p, ghostcell *pgc)
         cout<<"6DOF PTO: X 506: pto_hydro.dat (columns w [rad/s], A, B_rad along the joint) not found in the case folder"<<endl;
         }
 
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
 

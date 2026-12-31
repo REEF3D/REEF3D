@@ -119,16 +119,19 @@ void flux_face_CDS2::w_flux(fdm* a, int ipol, field& wvel, double &wflux1, doubl
     // moving in z (a propeller turning about x) then builds up a spurious jet in w at its surface
     // u and v (ipol 1, 2) lie between two columns, each half of the flux is cut by the cell of its own
     // column: with the column i,j alone the two sides of a symmetric structure differed
-    const bool c1 = p->flagsf4[IJKm1]<0 && static_geometry(a,i,j,k-1);
-    const bool c2 = p->flagsf4[IJKp1]<0 && static_geometry(a,i,j,k+1);
+    // D 1 2: a cell with its centre in the solid can be open in part, the water flows through it. Only a
+    // closed face is a wall: with the flux cut at an open one the momentum that came into the control volume
+    // of w did not leave it, and w grew without limit (a jet along the edge of a box)
+    const bool c1 = p->flagsf4[IJKm1]<0 && static_geometry(a,i,j,k-1) && closed(a,i,j,k-1,k-1);
+    const bool c2 = p->flagsf4[IJKp1]<0 && static_geometry(a,i,j,k+1) && closed(a,i,j,k,k+1);
 
     if(ipol==1 || ipol==2)
     {
     const int ii = i + (ipol==1), jj = j + (ipol==2);
     const long n = (ipol==1) ? long(p->jmax)*p->kmax : long(p->kmax);
 
-    const bool d1 = p->flagsf4[IJKm1+n]<0 && static_geometry(a,ii,jj,k-1);
-    const bool d2 = p->flagsf4[IJKp1+n]<0 && static_geometry(a,ii,jj,k+1);
+    const bool d1 = p->flagsf4[IJKm1+n]<0 && static_geometry(a,ii,jj,k-1) && closed(a,ii,jj,k-1,k-1);
+    const bool d2 = p->flagsf4[IJKp1+n]<0 && static_geometry(a,ii,jj,k+1) && closed(a,ii,jj,k,k+1);
 
     if(c1 || d1)
     wflux1 = 0.5*((c1 ? 0.0 : wvel(i,j,k-1)) + (d1 ? 0.0 : wvel(ii,jj,k-1)));
@@ -154,4 +157,14 @@ bool flux_face_CDS2::static_geometry(fdm *a, int ii, int jj, int kk)
     return (p->solidread==1 && a->solid(ii,jj,kk)<0.0) || (p->toporead==1 && a->topo(ii,jj,kk)<0.0);
 }
 
+// D 1 2: the horizontal face kf at the cell kk of a solid or the bed has no open part. Without D 1 2 every
+// face at such a cell is a wall
+bool flux_face_CDS2::closed(fdm *a, int ii, int jj, int kf, int kk)
+{
+    if(p->D1!=2 || a->apz.V==nullptr)
+    return true;
 
+    const bool in = (p->solidread>0 && a->solid(ii,jj,kk)<0.0) || (p->topoforcing>0 && a->topo(ii,jj,kk)<0.0);
+
+    return !in || a->apz(ii,jj,kf)<1.0e-9;
+}

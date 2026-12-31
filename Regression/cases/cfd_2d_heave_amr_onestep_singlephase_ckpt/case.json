@@ -1,0 +1,30 @@
+{
+ "base": "cfd_2d_heave_amr",
+ "np": 2,
+ "steps": 40,
+ "control_set": {
+  "M 10": "2"
+ },
+ "ctrl_set": {
+  "M 10": "2",
+  "N 40": "5",
+  "F 41": "1",
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "description": "cfd_2d_heave_amr (a heaving box on a refined patch, G 7 0) with the one-step scheme, the single phase F 41 1 and 2 ranks, a checkpoint every 10 steps: the uninterrupted run of cfd_2d_heave_amr_onestep_singlephase_restart.",
+ "tags": [
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "onestep",
+  "amr",
+  "checkpoint",
+  "mpi"
+ ],
+ "covers": [
+  "cfd_amr::ckpt_write: the start of the composite solve (ws_old)"
+ ]
+}

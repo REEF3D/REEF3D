@@ -27,11 +27,24 @@ Author: Hans Bihs
 #include"sliceint4.h"
 #include"slice4.h"
 #include<functional>
+#include<vector>
 
 using namespace std;
 
 class ioflow;
 class breaking_crest3d;
+class nhflow_geometry;
+struct bc3_grid;
+class nhflow_breaking;
+
+// the patches of the mesh refinement for the crest tracking of A 550 4, 5 (nhflow_amr): their grids, fields and breaking
+// objects, appended to those of level 0; gall: the patches may lie on any rank; false: refinement off
+class nhflow_crest_patches
+{
+public:
+    virtual bool crest_patches(lexer*, ghostcell*, std::vector<bc3_grid>&, std::vector<fdm_nhf*>&,
+                               std::vector<nhflow_breaking*>&, bool &gall)=0;
+};
 
 class nhflow_breaking : public increment 
 {
@@ -82,18 +95,49 @@ public:
     slice4& brk_age_n() { return brkage_n; }
     slice4& brk_k_n() { return brkk_n; }
     slice4& brk_r_n() { return brkr_n; }
+    slice4& brk_age() { return brkage; }
+    slice4& brk_k() { return brkk; }
+    slice4& brk_r() { return brkr; }
+    // mesh refinement (nhflow_amr::kennedy_patches): the viscosity and its wavenumber after part 1 and after every pass of
+    // the band (kn_keep), for the cells around the patches of the next level
+    bool kn_keep = false;
+    std::vector<std::vector<double>> kn_hist;
+    // the next part 0 starts a new step (G 7 1: the steps of a level within the step of level 0)
+    void kennedy_newstep() { count_n = -1; }
     
     // A 550 4: onset from crest tracking B = u_s/C (Barthelemy et al. 2018), the seed of breaking_kennedy
     // A 550 5: in addition the deep-water breakers of FNPF A 350 5 (breaking_crest3d model 5) with their own viscosity
     void breaking_barthelemy(lexer*,fdm_nhf*,ghostcell*,slice&);
     // A 550 5: the viscosity of the deep-water breakers into vb, vbk where it is larger
     void breaking_deep(lexer*,fdm_nhf*,ghostcell*);
+    int deep_part(lexer*,fdm_nhf*,ghostcell*);      // on one grid, its number of columns
+
+    // mesh refinement: one crest tracking over level 0 and the patches, run by the object of level 0 (bt_amr set)
+    nhflow_crest_patches *bt_amr = nullptr;
+    // a patch, for the tracking: the horizontal velocity at the surface
+    void crest_velocity(lexer*,fdm_nhf*,ghostcell*);
+    void crest_fields(lexer*,bc3_grid&);            // the painted fields, set to 0
+    slice& crest_us() { return bt_us; }
+    slice& crest_vs() { return bt_vs; }
+    const std::vector<double>* crest_boxes() const { return &brk_box; }
+    // a patch: the seed and the deep-water breakers from the rays of the last tracking on level 0 (b0), moved on by shift
+    void crest_paint(lexer*,nhflow_breaking *b0,bc3_grid&,double shift);
+    double crest_time() const { return bt_time; }
+
+    // checkpoints (P 48, I 45): the events of A 550 3, 4, 5 (level 0, every block and patch), the crest tracking of
+    // A 550 4, 5 on level 0 as a list per rank
+    void ckpt_fields(lexer*,fdm_nhf*,const std::function<void(const char*, char, double*)>&);
+    void ckpt_state(std::vector<double>&) const;
+    void ckpt_restore(lexer*,const std::vector<std::vector<double>>&,bool same);
     
     // no detection in the relaxation zones of the wave generation and the numerical beach (ioflow::relax_boxes);
     // called by the momentum schemes before breaking(), builds the mask once
     void breaking_zones(lexer*,ioflow*);
     // a block of a multi-block grid (nhflow_amr): the zone columns of its edges, in(i, j) for every column with i, j set
     void breaking_zone_mask(lexer*,const std::function<void(const std::function<void(int,int)>&)>&);
+
+    // the fixed solids (A 581 - A 590), set by the momentum schemes: run-up on them is no breaking (A 550 5)
+    const nhflow_geometry *brk_geo = nullptr;
 
     
 private:
@@ -104,9 +148,15 @@ private:
     sliceint4 bx,by,bd,brkflag;
     sliceint4 brkzone;          // 1 in the relaxation zones
     bool brkzone_built = false;
+    std::vector<double> brk_box;                    // the boxes of brkzone (xs, xe, ys, ye)
+    double bt_time = 0.0;                           // time of the last tracking
     slice4 brkage,brkage_n;     // A 550 3: age of the breaking event, at the end of the stage and of the last time step
     slice4 brkvb;               // A 550 3: work array of the band
     breaking_crest3d *bt = nullptr;   // A 550 4
+    void bt_ini(lexer*);              // ... with the keys of the run
+    const nhflow_breaking *bt_src = nullptr;    // a patch of the mesh refinement: the object of level 0 with the tracking
+    sliceint4 brkwall;          // A 550 5: 0 not known yet, 1 column away from the solids, 2 within the still-water depth of one
+    bool runup(lexer*, fdm_nhf*, double age);
     slice4 bt_us, bt_vs;        // A 550 4: horizontal velocity at the surface
     slice4 bt_vbs;              // A 550 4: viscosity of the tracking (not used)
     sliceint4 brkseed;          // A 550 4: seeded columns
@@ -125,6 +175,7 @@ private:
     int on_count = 0;           // onsets (new events) of the stage and the sum of their x (log)
     double on_xsum = 0.0;
     void onset_filter(lexer*, fdm_nhf*, ghostcell*, slice&);
+    void kennedy_keep(lexer*, fdm_nhf*);
     int pl_count = 0;           // S 137: plunge-impact columns of the stage and the sum of their x (log)
     double pl_xsum = 0.0;
     double pl_hsum = 0.0;       // S 137: sum of H_b of the impact columns (log)

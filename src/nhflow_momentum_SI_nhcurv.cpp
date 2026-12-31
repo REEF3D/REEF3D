@@ -300,6 +300,11 @@ void nhflow_momentum_SI::nh_curv_phi_corr(lexer *p, fdm_nhf *d, ghostcell *pgc)
     fill([&](int a, int c) { return hh(a,c); });
     corr(chx,chy);
 
+    // a face with a non-hydrostatic column (deeper than 10 A 544) has more than half of that as its mean depth. Between two
+    // columns that are nearly dry H_f/h_f has no bound (2e-10 m: 3e7), and the term took the phi of the columns further off
+    // (the cell gradients) to 3000 m^2/s
+    const double hmin = 5.0*p->A544;
+
     for(int kk=0; kk<K; ++kk)
     {
     const double s = p->DZN[kk+marge];
@@ -317,7 +322,7 @@ void nhflow_momentum_SI::nh_curv_phi_corr(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const double fm = 0.5*(ps(i,j,kk) + ps(i+1,j,kk)), um = 0.5*(ps(i,j,kk+1) + ps(i+1,j,kk+1));
         const size_t q = sq(i,j);
 
-        if(hf>1.0e-20)
+        if(hf>hmin)
         NQcx[PIJK] = dt*(Hx(i,j)/hf)/s*(-cax[q] + um*(cbx[q] + su*chx[q]) - fm*(cbx[q] + sl*chx[q]));
         }
 
@@ -328,7 +333,7 @@ void nhflow_momentum_SI::nh_curv_phi_corr(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const double fm = 0.5*(ps(i,j,kk) + ps(i,j+1,kk)), um = 0.5*(ps(i,j,kk+1) + ps(i,j+1,kk+1));
         const size_t q = sq(i,j);
 
-        if(hf>1.0e-20)
+        if(hf>hmin)
         NQcy[PIJK] = dt*(Hy(i,j)/hf)/s*(-cay[q] + um*(cby[q] + su*chy[q]) - fm*(cby[q] + sl*chy[q]));
         }
     }

@@ -270,7 +270,8 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
                 mg0->set_device_cycle(p0->N17,p0->N19);
                 mg0->set_device_precision(p0->N21);
             }
-            if(!mg0->setup(pgc->cart(),p0->knox,p0->knoy,p0->knoz,p0->gknox,p0->gknoy,p0->N13,p0->DXN+marge-1,p0->DYN+marge-1))
+            if(!mg0->setup(pgc->cart(),p0->knox,p0->knoy,p0->knoz,p0->gknox,p0->gknoy,p0->N13,p0->DXN+marge-1,p0->DYN+marge-1,
+                           p0->periodic1>0,p0->periodic2>0 && p0->j_dir==1))
             {
                 if(p0->mpirank==0)
                 cout<<"FNPF AMR: level-0 multigrid "<<mg0->err()<<endl;
@@ -515,7 +516,7 @@ void fnpf_amr::lap_sync(int k, bool d1)
 
     restrict_col(sel);
 
-    if(p0->mpi_size>1 && wlo==0)
+    if((p0->mpi_size>1 || p0->periodic1==2 || p0->periodic2==2) && wlo==0)
     {
         double *x0 = lvec(-1,k);
         pgc0->gcparax7(p0,x0,7);
@@ -842,7 +843,7 @@ void fnpf_amr::lap_prec(int kr, int kz)
             z[fidx(p0,ii,jj,kk)] = L.act[lq] ? L.u[lq] : 0.0;
         }
 
-        if(p0->mpi_size>1)
+        if(p0->mpi_size>1 || p0->periodic1==2 || p0->periodic2==2)
         {
             pgc0->gcparax7(p0,z,7);
             pgc0->gcparax7co(p0,z,7);

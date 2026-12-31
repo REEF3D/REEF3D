@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"slice.h"
 #include"coral/reef3d/coral_iqn_ils.h"
 #include"nhflow_thinbody.h"
+#include"reefckpt.h"
 #include<mpi.h>
 #include<sys/stat.h>
 #include<fstream>
@@ -44,11 +45,12 @@ coral_membrane::coral_membrane(int num, const coral_membrane_param &mp) : nMem(n
 coral_membrane::~coral_membrane()
 {
     delete pqn_;
-    free_factor();
 }
 
 void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
+    pg_ = pgc;
+    
     if(p->A520!=1 && p->A520!=2)
     {
         if(p->mpirank==0)
@@ -56,6 +58,8 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         MPI_Abort(pgc->mpi_comm,1);
     }
 
+    check(p,d,pgc);
+    
     if(prm.structure>0 && p->X10==0 && prm.structure==1)
     {
         if(p->mpirank==0)
@@ -180,6 +184,9 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // strong coupling: elements as large as the coupling layer (1.5 delta); shorter structural modes are not seen by the
     // smeared layer, are nearly free and make the coupled fixed point slow to converge (3D: 7 instead of > 100 iterations)
     // mobility sharp, moving: the largest horizontal cell size (the loads come from the links between cell centres)
+    if(prm.h>0.0 && moving() && prm.link==2 && (prm.h<0.5*hhmax || prm.h>2.5*hhmax) && p->mpirank==0)
+    cout<<"Membrane "<<nMem<<": WARNING mesh "<<prm.h<<" m: the panels of a moving sharp membrane should be about as large as the cells ("<<hhmax<<" m)"<<endl;
+    
     if(prm.h<=0.0)
     prm.h = (iterated() && prm.link!=2) ? 1.5*delta : (moving() ? (prm.link==2 ? hhmax : dmax) : hmin);
     
@@ -266,7 +273,10 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         cout<<"Membrane "<<nMem<<": mobility sharp (blocked links with wall fluxes, no layer forcing, R_n = "<<prm.Rn<<" m/s)"
             <<", map radius "<<rmap_<<" m"<<endl;
 
-        ofstream ts((outdir+"/REEF3D_NHFLOW_Membrane_"+to_string(nMem)+".dat").c_str());
+        // a restart (I 45 1) goes on behind the checkpoint
+        ofstream ts;
+        if(reefckpt_open(ts,(outdir+"/REEF3D_NHFLOW_Membrane_"+to_string(nMem)+".dat").c_str(),p->I45))
+        {
         ts<<"# membrane "<<nMem<<" "<<prm.name<<"  delta "<<delta<<"  Rn "<<prm.Rn<<"  Rt "<<prm.Rt<<"  Afloor "<<Afloor<<"\n";
         ts<<"# time  eta_in  eta_out  dh  Q_leak[m3/s]  Fx  Fy  Fz  Fz_floor  Fz_floor_hydrostatic(-rho g dh A)  max|u_n,rel|_layer  max|U|  water_volume"
             <<"  Fx_body  Fy_body  Fz_body  floor_z_mean  floor_z_min  max|u_node|  max_tension[N/m]"
@@ -281,8 +291,81 @@ void coral_membrane::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             ts<<"  T_mooring"<<m;
         }
         ts<<"\n";
+        }
         ts.close();
     }
+}
+
+void coral_membrane::check(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    // membrane.dat against itself and against the grid
+    const bool d3 = p->j_dir==1;
+    const string head = "membrane.dat: ";
+    
+    if(prm.shape==1 && (prm.x1<=prm.x0 || (d3 && prm.y1<=prm.y0) || prm.zt<=prm.zb))
+    stop(p,head+"a box needs x0 < x1, y0 < y1 and z_bottom < z_top");
+    
+    if(prm.shape>=2 && (prm.R<=0.0 || prm.zt<=prm.zb))
+    stop(p,head+"a cylinder needs R > 0 and z_bottom < z_top");
+    
+    if(prm.fill<0.0 && prm.filling<=0.0 && prm.fill <= prm.zb - p->wd)
+    stop(p,head+"fill "+to_string(prm.fill)+" m puts the inner level below the floor of the bag");
+    
+    if(prm.collar==1 && prm.structure!=2)
+    stop(p,head+"collar needs structure flexible (a rigid bag: a floating body, X 10 1)");
+    
+    if(!prm.moor.empty() && prm.collar==0)
+    stop(p,head+"mooring needs a collar, the springs are fixed to it");
+    
+    if(prm.structure==2 && prm.collar==0 && prm.zattach>prm.zt + 1.0e-6*(prm.zt-prm.zb))
+    stop(p,head+"attach "+to_string(prm.zattach)+" m is above the top edge ("+to_string(prm.zt)+" m), nothing would hold the bag");
+    
+    // the grid and the bed below the footprint
+    double lo[3] = {p->XN[0+marge], p->YN[0+marge], 1.0e20}, hi[3] = {p->XN[p->knox+marge], p->YN[p->knoy+marge], -1.0e20};
+    
+    const double bx0 = prm.shape==1 ? prm.x0 : prm.xc-prm.R, bx1 = prm.shape==1 ? prm.x1 : prm.xc+prm.R;
+    const double by0 = prm.shape==1 ? prm.y0 : prm.yc-prm.R, by1 = prm.shape==1 ? prm.y1 : prm.yc+prm.R;
+    
+    SLICELOOP4
+    {
+        const double x = p->XP[IP], y = p->YP[JP];
+        
+        if(prm.shape==1 ? (x>bx0 && x<bx1 && (!d3 || (y>by0 && y<by1))) : hypot(x-prm.xc,y-prm.yc)<prm.R)
+        {
+            // the cone is highest at its rim
+            const double zf = prm.shape==3 ? prm.zb + (prm.zc-prm.zb)*hypot(x-prm.xc,y-prm.yc)/prm.R : prm.zb;
+            lo[2] = MIN(lo[2], zf - d->bed(i,j));
+            hi[2] = MAX(hi[2], d->bed(i,j));
+        }
+    }
+    
+    MPI_Allreduce(MPI_IN_PLACE,lo,3,MPI_DOUBLE,MPI_MIN,pgc->mpi_comm);
+    MPI_Allreduce(MPI_IN_PLACE,hi,3,MPI_DOUBLE,MPI_MAX,pgc->mpi_comm);
+    
+    if(lo[2]>1.0e19)
+    stop(p,head+"no column of the grid is inside of the bag (outside of the grid, or smaller than a cell)");
+    
+    if(lo[2]<=0.0 && prm.structure>0)
+    stop(p,head+"the floor of the bag is below the bed (bed up to "+to_string(hi[2])+" m, z_bottom "+to_string(prm.zb)+" m)");
+    
+    if(p->mpirank!=0)
+    return;
+    
+    if(lo[2]<=0.0)
+    cout<<"Membrane "<<nMem<<": WARNING the bag reaches below the bed, it stands open there"<<endl;
+    
+    const double eps = 1.0e-6*(hi[0]-lo[0]);
+    if(bx0<lo[0]-eps || bx1>hi[0]+eps || (d3 && (by0<lo[1]-eps || by1>hi[1]+eps)))
+    cout<<"Membrane "<<nMem<<": WARNING a part of the bag is outside of the grid"<<endl;
+    
+    if(prm.zt<=p->wd && prm.collar==0)
+    cout<<"Membrane "<<nMem<<": WARNING the top edge ("<<prm.zt<<" m) is not above the still water level ("<<p->wd<<" m), the bag is open to the water there"<<endl;
+    
+    if(prm.filling>0.0 && prm.fill!=0.0)
+    cout<<"Membrane "<<nMem<<": filling given, fill is not used"<<endl;
+    
+    if(prm.drain>0.0 && prm.filling<0.0)
+    cout<<"Membrane "<<nMem<<": WARNING drain without filling, nothing is pumped out"<<endl;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -566,25 +649,24 @@ bool coral_membrane::outside_footprint(double xp, double yp, double margin) cons
 
 void coral_membrane::drain_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    // pump: lower the free surface in the interior of the bag (more than 2 delta from the wall) at a constant
-    // volume rate dV/drain until the missing water is out; the momentum of the columns is kept (U, V, W unchanged)
-    if(dVdrain_<=0.0 || Vdrained_>=dVdrain_)
+    // pump: lower the free surface inside the bag at a constant volume rate dV/drain until the missing water is out; the
+    // velocities of the columns are kept. Mobility sharp: the columns whose free surface is inside (a slack bag leaves its
+    // first footprint); layer: more than 2 delta from the wall, in a small bag delta, or all inside of the wall
+    if(dVdrain_<=0.0 || Vdrained_>=(1.0-1.0e-10)*dVdrain_)
     return;
     
-    double A=0.0, gx, gy;
-    bool all=false;         // mobility sharp, a bag of a few cells: all columns with their free surface inside
+    const bool sharp = prm.link==2 && tb_!=nullptr;
+    double A=0.0, smin=0.0, gx, gy;
     
     auto interior = [&](int i, int j)
     {
-        return all ? tb_->inside_column(i,j) : footprint_distance(p->XP[IP],p->YP[JP],gx,gy)>2.0*delta;
+        const double s = footprint_distance(p->XP[IP],p->YP[JP],gx,gy);
+        return sharp ? s>-delta && tb_->inside_column(i,j) : s>smin;
     };
     
-    for(int pass=0; pass<2 && A<=0.0; ++pass)
+    for(int pass=0; pass<(sharp ? 1 : 3) && A<=0.0; ++pass)
     {
-        all = pass==1;
-        
-        if(all && (prm.link!=2 || tb_==nullptr))
-        break;
+        smin = double(2-pass)*delta;
         
         SLICELOOP4
         if(p->wet[IJ]==1 && interior(i,j))
@@ -594,19 +676,29 @@ void coral_membrane::drain_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
     
     if(A<=0.0)
-    return;
+    {
+        if(!nodrain_ && p->mpirank==0)
+        cout<<"Membrane "<<nMem<<": WARNING drain: no column of the grid has its free surface inside of the bag (t = "<<p->simtime
+            <<"), "<<dVdrain_-Vdrained_<<" m^3 are still to be pumped out"<<endl;
+        
+        nodrain_ = true;
+        return;
+    }
     
-    const double dV = MIN(dVdrain_/prm.drain*p->dt, dVdrain_-Vdrained_);
-    const double de = dV/A;
+    // not more than half of a column in one step
+    const double de = MIN(dVdrain_/prm.drain*p->dt, dVdrain_-Vdrained_)/A;
+    double dV=0.0;
     
     SLICELOOP4
     if(p->wet[IJ]==1 && interior(i,j))
     {
         const double WLo = d->WL(i,j);
-        const double f = (WLo - de)/WLo;
+        const double dc = MIN(de,0.5*WLo);
+        const double f = (WLo - dc)/WLo;
         
-        d->WL(i,j) -= de;
-        d->eta(i,j) -= de;
+        d->WL(i,j) -= dc;
+        d->eta(i,j) -= dc;
+        dV += dc*p->DXN[IP]*p->DYN[JP];
         
         KLOOP
         {
@@ -616,6 +708,7 @@ void coral_membrane::drain_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         }
     }
     
+    dV = pgc->globalsum(dV);
     Vdrained_ += dV;
     
     pgc->gcsl_start4(p,d->WL,50);
@@ -800,6 +893,7 @@ void coral_membrane::reaction_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, doubl
         restore_geometry();
         
         sample_collar(p,d,pgc);
+        sample_bed(p,d,pgc);
         advance_structure(p,p->dt);
         update_geometry();
         update_body_load(p);

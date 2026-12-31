@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 
 #include"cfd_device.h"
+#include"host_threads.h"
 #include"cfd_device_kernels.h"
 #include <vector>
 #include <cstdlib>
@@ -104,37 +105,52 @@ public:
     void put(long off,const double *src,long n) override
     {
         REAL *d = F.data()+off;
-        for(long m=0;m<n;++m)
-        d[m] = REAL(src[m]);
+        host_range(n,[=](long m0,long m1)
+        {
+            for(long m=m0;m<m1;++m)
+            d[m] = REAL(src[m]);
+        });
     }
 
     void get(long off,double *dst,long n) override
     {
         const REAL *s = F.data()+off;
-        for(long m=0;m<n;++m)
-        dst[m] = double(s[m]);
+        host_range(n,[=](long m0,long m1)
+        {
+            for(long m=m0;m<m1;++m)
+            dst[m] = double(s[m]);
+        });
     }
 
     void put_list(long off,const int *idx,long n,const double *base) override
     {
         REAL *d = F.data()+off;
-        for(long m=0;m<n;++m)
-        d[idx[m]] = REAL(base[idx[m]]);
+        host_range(n,[=](long m0,long m1)
+        {
+            for(long m=m0;m<m1;++m)
+            d[idx[m]] = REAL(base[idx[m]]);
+        });
     }
 
     void get_list(long off,const int *idx,long n,double *base) override
     {
         const REAL *s = F.data()+off;
-        for(long m=0;m<n;++m)
-        base[idx[m]] = double(s[idx[m]]);
+        host_range(n,[=](long m0,long m1)
+        {
+            for(long m=m0;m<m1;++m)
+            base[idx[m]] = double(s[idx[m]]);
+        });
     }
 
     void get_where(long off,const unsigned char *in,long n,double *base) override
     {
         const REAL *s = F.data()+off;
-        for(long m=0;m<n;++m)
-        if(in[m])
-        base[m] = double(s[m]);
+        host_range(n,[=](long m0,long m1)
+        {
+            for(long m=m0;m<m1;++m)
+            if(in[m])
+            base[m] = double(s[m]);
+        });
     }
     double sum(long off,long n) override
     {

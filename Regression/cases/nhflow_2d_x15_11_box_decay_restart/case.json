@@ -1,0 +1,35 @@
+{
+ "base": "nhflow_2d_x15_11_box_decay_ckpt",
+ "np": 1,
+ "steps": 60,
+ "same_as": "nhflow_2d_x15_11_box_decay_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_2d_x15_11_box_decay_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "40"
+ },
+ "description": "the restart of nhflow_2d_x15_11_box_decay_ckpt from step 40 (I 45 40): the body in the projection: open fractions, wall and face velocities, added mass; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "6dof",
+  "floating",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "nhflow_bodyflux::ckpt_fields (read)",
+  "sixdof_obj_nhflow::ckpt_coupling (read)"
+ ],
+ "architect": "Hans Bihs",
+ "same_as_skip": [
+  "REEF3D_NHFLOW_6DOF/REEF3D_6DOF_pierced.dat"
+ ]
+}

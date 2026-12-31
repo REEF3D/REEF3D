@@ -411,6 +411,7 @@ double sixdof_obj_nhflow::Hsolidface_nhflow(lexer *p, fdm_nhf *d, int aa, int bb
 //               the cell: no switching of cells, the volume of the body on the grid is that of the hull.
 //   forcing     u = u* + tau (u_b - u*), tau = max(2 kap - 1, 0): only where the cell centre is inside the
 //               hull, the rigid-body velocity in the cells of the body; continuous in the position of the hull.
+//               The vertical velocity below the hull only from 3/4 of the cell in the body on, growing (explicit step).
 //               The cells with their centre in the water are not forced: the body acts on them through the
 //               fluxes of its faces and the pressure. A forcing of their normal velocity with the fraction
 //               works against the projection, which has made the water flow around the hull: the pressure then
@@ -582,7 +583,19 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
         
         const double du = uf - U[IJK];
         const double dv = vf - V[IJK];
-        const double dw = wf - W[IJK];
+        double dw = wf - W[IJK];
+        
+        // below a hull (normal near the vertical) the vertical velocity of a cut cell is that of the water in its open part,
+        // the projection takes the flux of the cell from it (b W + (1 - b) w_b, nhflow_bodyflux.h): no vertical forcing up to 3/4 of the
+        // volume in the body, from there to 1 it comes in linearly. The forcing worked against the projection: box in heave
+        // with its bottom in a cell -1 to +9 % of Frank's added mass, now within 2 %. (For the x and y faces rc_carry takes the
+        // forcing out.) Beside the walls of a hull the forcing stays, weight n_z^2: it holds back the water in the strip between
+        // the wall and the face of the cell, the wave pressure below the bottom is too low by up to 20 % where the wall lies
+        // in the far half of a cell (28 x 6.5 m, dx 3 m). But without it a barge of 20 m under way over a step of the bed drew the
+        // water down in these strips at 5 m/s, and in the slivers beside a vessel free in waves it ran at 6 m/s.
+        // The semi-implicit step (A 534) keeps the full forcing.
+        if(p->A534!=1 && !wavemaker)
+        dw *= 1.0 - ez*ez*(1.0 - MIN(MAX(4.0*kap - 3.0,0.0),1.0));
         
         const double tau = 2.0*kap - 1.0;
         const double fac = 1.0/(alpha[iter]*p->dt*CPORNH);

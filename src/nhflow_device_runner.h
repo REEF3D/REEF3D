@@ -57,6 +57,7 @@ public:
     //  here, from the state before the CPU's turbulence step
     bool turb_step(lexer*,fdm_nhf*,ghostcell*,solver*,solver*) override;
     void dt_device(lexer*,fdm_nhf*,ghostcell*) override;
+    void state_host(lexer*,fdm_nhf*,ghostcell*) override;
 
 private:
     nhflow_device_runner() = default;

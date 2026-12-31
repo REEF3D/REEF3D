@@ -1,0 +1,25 @@
+{
+ "base": "cfd_2d_two_boxes_amr_sub",
+ "np": 2,
+ "control_set": {
+  "M 10": "2"
+ },
+ "ctrl_set": {
+  "M 10": "2"
+ },
+ "description": "cfd_2d_two_boxes_amr_sub on two ranks.",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "onestep",
+  "amr",
+  "subcycling",
+  "mpi"
+ ],
+ "covers": [
+  "sixdof_cfd::fbown across ranks"
+ ]
+}

@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #ifndef FDM_H_
@@ -103,6 +103,11 @@ public:
     field1 fbw1;
     field2 fbw2;
     field3 fbw3;
+    // mesh refinement with subcycling (G 7 1): the shares fbw1-3 as means over the cells, on level 0 from
+    // the hull of the patches (cfd_amr::hull_share); not allocated otherwise
+    field4 fbf1;
+    field4 fbf2;
+    field4 fbf3;
 
     // D 1 2: the open fraction of the cell faces at the static solids and the bed (solid_aperture.h)
     field1 apx;

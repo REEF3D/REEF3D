@@ -58,6 +58,9 @@ public:
     // communication, no log); the hull is at the pose of the stage (nhflow_amr_6dof)
     void set_patch() {patch=true;}
 
+    // semi-implicit step: the level of the pierced columns follows the surrounding one with a time lag (follow())
+    void set_lag() {lag=true;}
+
     // checkpoints (P 48, I 45): the footprint of the last stage and the harmonic extension (the start
     // of the next solve)
     void ckpt_fields(const std::function<void(const char*, char, double*)> &fd) { fd("fsfbody_Hb",'S',Hb.V); fd("fsfbody_etaext",'S',etaext.V); }
@@ -66,6 +69,7 @@ private:
     void solve(lexer*, fdm_nhf*, ghostcell*);
     void set_level(lexer*, fdm_nhf*, slice&, double, double);
     double normal_width(lexer*, slice&);
+    double follow(lexer*, double);
     void ring(lexer*);
     double cut_water(lexer*, fdm_nhf*, ghostcell*, slice&, double);
     double surface_open(lexer*, fdm_nhf*, slice&);
@@ -81,7 +85,7 @@ private:
     ioflow *pflow_ = nullptr;
 
     int mode,gcval_eta;
-    bool patch,told;
+    bool patch,told,lag;
     int nfoot;                      // global number of columns with Hb > 0 (last stage)
     int itstep;                     // SOR sweeps since the last log line
     bool pending;                   // level() changed WL, momentum() not yet applied

@@ -53,6 +53,16 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
     if(p->S37==1)
     bed_acceleration(p,d);
     
+    // S 28 2 with waves that the flow resolves: B 50 is the roughness of the ripples in weak flow. Strong flow washes them
+    // out: ks falls with the mobility psi = U^2/((s - 1) g d50) as the ripple roughness of van Rijn (2007, J. Hydraul. Eng.
+    // 133(6), 649-667), 150 d50 below psi = 50, 182.5 d50 - 0.65 psi d50 up to 250, 20 d50 above, here relative to
+    // 150 d50 = B 50 (d50 0.2 mm: 3 cm). U^2 = Uw^2 + Uc^2 from running means over 20 wave periods (B 93): Uc the mean
+    // velocity of the bottom cell, Uw = sqrt(2) times the standard deviation, the amplitude of the regular wave with the
+    // same variance. At least the roughness of the moving bed of S 28 1, at most a tenth of the depth: in the swash and at
+    // the dune foot S 28 2 becomes S 28 1. Not with a roughness map (B 58 1) and not with phase-averaged waves (S 110)
+    const double trip = 20.0*p->B93_2;
+    const bool ripples = (p->S28==2 && p->B58!=1 && p->B90>0 && s->pwave==nullptr && trip>0.0);
+
     SEDSLICELOOP
     {
         k=0;
@@ -65,7 +75,7 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         // the sediment take the same ks. Not more than a tenth of the water depth
         double ksi = s->ks(i,j);
 
-        if(p->S28==1)
+        if(p->S28==1 || ripples)
         {
         const double h = d->WL(i,j);
         const double u2 = d->U[IJK]*d->U[IJK] + d->V[IJK]*d->V[IJK];
@@ -83,15 +93,33 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         ksi = ksm;
         s->ks_eff(i,j) = MAX(s->ks_eff(i,j),ksm);
         d->ks(i,j) = ksm;
+
+            if(ripples && p->wet[IJ]==1)
+            {
+            s->rtm(i,j) = MIN(s->rtm(i,j) + p->dt, trip);
+            const double wr = MIN(p->dt/s->rtm(i,j), 1.0);
+
+            s->rum(i,j) += wr*(d->U[IJK] - s->rum(i,j));
+            s->rvm(i,j) += wr*(d->V[IJK] - s->rvm(i,j));
+            s->ru2(i,j) += wr*(u2 - s->ru2(i,j));
+
+            const double uc2 = s->rum(i,j)*s->rum(i,j) + s->rvm(i,j)*s->rvm(i,j);
+            const double uw2 = 2.0*MAX(s->ru2(i,j)-uc2, 0.0);
+            const double psi = (uw2 + uc2)*density/((p->S22-density)*fabs(p->W22)*p->S20);
+            const double fr = MAX(MIN((182.5 - 0.65*psi)/150.0, 1.0), 20.0/150.0);
+
+            d->ks(i,j) = MAX(MIN(fr*p->B50, ksx), ksm);
+            }
         }
 
         // S 28 2 with a flow rougher than the grains (bedforms): the velocity profile belongs to the roughness of the
         // flow, the log laws give the total bed shear stress with it (as the bed friction A 519 1) and the sediment
         // takes the skin friction share of it. The log law of the grain roughness through the same velocity gave a
         // part of the skin friction that depended on the height of the first cell centre
-        const bool part = (p->S28==2 && d->ks(i,j)>s->ks(i,j));
+        const double ksk = ripples ? ksi : s->ks(i,j);
+        const bool part = (p->S28==2 && d->ks(i,j)>ksk);
         const double ksb = part ? d->ks(i,j) : s->ks_eff(i,j);
-        const double mus = part ? skin_share(d->WL(i,j),d->ks(i,j),s->ks(i,j)) : 1.0;
+        const double mus = part ? skin_share(d->WL(i,j),d->ks(i,j),ksk) : 1.0;
 
         s->ks_bed(i,j) = ksb;
         s->skin(i,j) = mus;
@@ -485,7 +513,7 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
     s->shields_eff(i,j) = tau_eff/((p->S22-density)*fabs(p->W22)*p->S20);
     }
 
-    if(p->S28==1)
+    if(p->S28==1 || ripples)
     pgc->gcsl_start4(p,d->ks,50);
 }
 

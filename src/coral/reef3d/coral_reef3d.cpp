@@ -315,13 +315,29 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
         }
         if(!ok)
             fail("I 45: the CORAL state of the checkpoint does not fit coral.txt");
+        // whose samples of the water are whose: with walls and shells the next step uses them before new ones are taken
+        if(cp_->has_kinematics())
+        {
+            std::vector<coral::Vec3> pts;
+            cp_->kinematics_points(pts, p->simtime);
+        }
+        // the walls of the water at the positions of the checkpoint; their fields on the grid follow (driver::coral_ini)
+        if(walls_)
+        {
+            try
+            {
+                walls_->ini(p, dn_, pgc_, true);
+                if(!walls_->ckpt_restore(walls_state_))
+                    fail("I 45: the walls of the checkpoint (bag or skirt ... wall) do not fit coral.txt");
+            }
+            catch(const std::exception &e) {fail(e.what());}
+        }
         if(sheet_)
         {
             try {sheet_->ini(p, cf_, pgc_, true);}
             catch(const std::exception &e) {fail(e.what());}
         }
-        if(p->P18>0 && p->mpirank==0 && !case_->body_shapes.empty())
-            std::cout<<"CORAL: the bodies with a shape are not written to the LAGOON store after a restart"<<std::endl;
+        store_bodies(p);
         if(farm_)
             farm_->restarted();
         restart_state_.clear();
@@ -348,56 +364,7 @@ void coral_reef3d::ini(lexer *p, ghostcell*)
     {
         fail(e.what());
     }
-    // the bodies with a shape to the LAGOON store (rank 0): their outputs wait for CORAL to be the lag past them
-    if(p->P18>0 && p->mpirank==0 && !case_->body_shapes.empty())
-    {
-        // the set: <solver>_body, the name LAGOON shows and plays as floating bodies; the 6DOF bodies of the fluid solver
-        // use it themselves when there are any (X 10 1), then coral_body
-        {
-            std::string lower = p->A10==6 ? "cfd" : p->A10==3 ? "fnpf" : p->A10==2 ? "sflow" : "nhflow";
-            // (the same set, numbered after them, unless CORAL's bodies follow the fluid by a lag: the outputs of the last
-            // lag seconds would be missing there)
-            const bool beside = p->X10>0 && case_->run.out_shift > 0.0;
-            body_set_ = beside ? std::string("coral_body") : lower + "_body";
-            if(p->X10>0 && !beside)
-                body_first_ = std::max(1, p->X20);
-        }
-        body_out_ = std::make_unique<coral::body_motion_output>(*case_,
-            [this](int body, int points, const double *x0, const double *x, const double R[9], const double c[3], double time,
-                   long long step)
-            {
-                if(body_first_ > 0)
-                {
-                    // the writer of the fluid solver's 6DOF bodies
-                    if(sixdof_lagoon_bodies(p_)->output(body_first_ + body, points, x0, x, R, c, time, step))
-                        return true;
-                    std::cout<<"CORAL: WARNING the bodies could not be written to the LAGOON store, no more outputs of them"<<std::endl;
-                    return false;
-                }
-                if(!lagoon_bodies_)
-                {
-                    const std::string solver = p_->A10==6 ? "CFD" : p_->A10==3 ? "FNPF" : p_->A10==2 ? "SFLOW" : "NHFLOW";
-                    std::string run;
-                    if(p_->plog)
-                        run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p_->plog->id()) + "}";
-                    lagoon_bodies_ = std::make_unique<lagoon_bodies>("./REEF3D_" + solver + ".lagoon", solver, body_set_,
-                                                                     "REEF3D_CORAL", run);
-                }
-                if(lagoon_bodies_->output(body, points, x0, x, R, c, time, step))
-                    return true;
-                std::cout<<"CORAL: WARNING the bodies could not be written to the LAGOON store, no more outputs of them"<<std::endl;
-                return false;
-            }, cp_->time());
-        cp_->after_step = [this](double t){body_out_->after_step(t);};
-        std::cout<<"CORAL: "<<case_->body_shapes.size()<<" bod"<<(case_->body_shapes.size()>1 ? "ies" : "y")
-                 <<" with a shape in the LAGOON store (bodies/"<<body_set_<<")";
-        if(case_->run.out_shift > 0.0)
-            std::cout<<", each output written "<<case_->run.out_shift<<" s later (the lag of the bodies)";
-        std::cout<<std::endl;
-        if(p->X10>0 && body_first_ == 0)
-            std::cout<<"CORAL: NOTE the 6DOF bodies use bodies/"<<(p->A10==6 ? "cfd" : p->A10==3 ? "fnpf" : p->A10==2 ? "sflow" : "nhflow")
-                     <<"_body; LAGOON plays only that set"<<std::endl;
-    }
+    store_bodies(p);
     // P 18: the bodies wrote their first output before CORAL was set up (the fluid's initialisation): the
     // mooring lines of that output (output number 0)
     if(p->P18>0 && p->count==0)
@@ -448,13 +415,32 @@ void coral_reef3d::step_to(lexer *p, double t1)
 
 void coral_reef3d::ckpt_state(std::vector<double> &v) const
 {
-    v.push_back(1.0);   // version
+    // version; 1, 2: with the walls of the water; + 2: with the outputs of the bodies with a shape that wait for the lag
+    // (rank 0, its state is the one written)
+    const bool waiting = body_out_ && body_out_->waiting()>0;
+    v.push_back((walls_ ? 2.0 : 1.0) + (waiting ? 2.0 : 0.0));
     v.push_back(sampler_told_ ? 1.0 : 0.0);
     v.push_back(rank_diff_told_ ? 1.0 : 0.0);
     if(farm_)
         farm_->ckpt_state(v);
     if(stones_)
         stones_->ckpt_state(v);
+    if(walls_)
+    {
+        std::vector<double> w;
+        walls_->ckpt_state(w);
+        v.push_back((double)w.size());
+        v.insert(v.end(), w.begin(), w.end());
+    }
+    if(waiting)
+    {
+        v.push_back(double(body_out_->waiting()));
+        for(const std::pair<double, long long> &w : body_out_->queue())
+        {
+            v.push_back(w.first);
+            v.push_back(double(w.second));
+        }
+    }
     cp_->save_state(v);
 }
 
@@ -466,7 +452,8 @@ void coral_reef3d::restart(const std::vector<double> &v)
 
 bool coral_reef3d::load_state(const std::vector<double> &v)
 {
-    if(v.size() < 3 || int(v[0]) != 1)
+    const bool waiting = v.size()>0 && int(v[0]) > 2;
+    if(v.size() < 3 || int(v[0]) != (walls_ ? 2 : 1) + (waiting ? 2 : 0))
         return false;
     sampler_told_ = v[1] > 0.5;
     rank_diff_told_ = v[2] > 0.5;
@@ -475,6 +462,23 @@ bool coral_reef3d::load_state(const std::vector<double> &v)
         return false;
     if(stones_ && !stones_->restart(v, k))
         return false;
+    if(walls_)
+    {
+        const size_t n = k < v.size() ? (size_t)v[k++] : 0;
+        if(k + n > v.size())
+            return false;
+        walls_state_.assign(v.begin() + k, v.begin() + k + n);
+        k += n;
+    }
+    restart_waiting_.clear();
+    if(waiting)
+    {
+        if(k >= v.size() || !(v[k] >= 0.0) || v[k] > 0.5*double(v.size() - k - 1))
+            return false;
+        const size_t n = size_t(v[k++]);
+        for(size_t i=0; i<n; ++i, k+=2)
+            restart_waiting_.push_back({v[k], (long long)v[k+1]});
+    }
     return cp_->load_state(std::vector<double>(v.begin() + k, v.end()));
 }
 
@@ -605,6 +609,64 @@ void coral_reef3d::state(int n, double t, Eigen::Vector3d &c, Eigen::Matrix3d &R
 }
 
 // ---- LAGOON store (P 18)
+
+// the bodies with a shape to the LAGOON store (rank 0): their outputs wait for CORAL to be the lag past them. At the start
+// of the run, or after a restart with the state of the checkpoint: the mesh is then in the store of the new run as the
+// bodies lie there, and the outputs that were waiting at the checkpoint come first
+void coral_reef3d::store_bodies(lexer *p)
+{
+    if(p->P18<=0 || p->mpirank!=0 || case_->body_shapes.empty())
+        return;
+    // the set: <solver>_body, the name LAGOON shows and plays as floating bodies; the 6DOF bodies of the fluid solver
+    // use it themselves when there are any (X 10 1), then coral_body
+    {
+        std::string lower = p->A10==6 ? "cfd" : p->A10==3 ? "fnpf" : p->A10==2 ? "sflow" : "nhflow";
+        // (the same set, numbered after them, unless CORAL's bodies follow the fluid by a lag: the outputs of the last
+        // lag seconds would be missing there)
+        const bool beside = p->X10>0 && case_->run.out_shift > 0.0;
+        body_set_ = beside ? std::string("coral_body") : lower + "_body";
+        if(p->X10>0 && !beside)
+            body_first_ = std::max(1, p->X20);
+    }
+    body_out_ = std::make_unique<coral::body_motion_output>(*case_,
+        [this](int body, int points, const double *x0, const double *x, const double R[9], const double c[3], double time,
+               long long step)
+        {
+            if(body_first_ > 0)
+            {
+                // the writer of the fluid solver's 6DOF bodies
+                if(sixdof_lagoon_bodies(p_)->output(body_first_ + body, points, x0, x, R, c, time, step))
+                    return true;
+                std::cout<<"CORAL: WARNING the bodies could not be written to the LAGOON store, no more outputs of them"<<std::endl;
+                return false;
+            }
+            if(!lagoon_bodies_)
+            {
+                const std::string solver = p_->A10==6 ? "CFD" : p_->A10==3 ? "FNPF" : p_->A10==2 ? "SFLOW" : "NHFLOW";
+                std::string run;
+                if(p_->plog)
+                    run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p_->plog->id()) + "}";
+                lagoon_bodies_ = std::make_unique<lagoon_bodies>("./REEF3D_" + solver + ".lagoon", solver, body_set_,
+                                                                 "REEF3D_CORAL", run);
+            }
+            if(lagoon_bodies_->output(body, points, x0, x, R, c, time, step))
+                return true;
+            std::cout<<"CORAL: WARNING the bodies could not be written to the LAGOON store, no more outputs of them"<<std::endl;
+            return false;
+        }, cp_->time());
+    cp_->after_step = [this](double t){body_out_->after_step(t);};
+    std::cout<<"CORAL: "<<case_->body_shapes.size()<<" bod"<<(case_->body_shapes.size()>1 ? "ies" : "y")
+             <<" with a shape in the LAGOON store (bodies/"<<body_set_<<")";
+    if(case_->run.out_shift > 0.0)
+        std::cout<<", each output written "<<case_->run.out_shift<<" s later (the lag of the bodies)";
+    std::cout<<std::endl;
+    if(p->X10>0 && body_first_ == 0)
+        std::cout<<"CORAL: NOTE the 6DOF bodies use bodies/"<<(p->A10==6 ? "cfd" : p->A10==3 ? "fnpf" : p->A10==2 ? "sflow" : "nhflow")
+                 <<"_body; LAGOON plays only that set"<<std::endl;
+    for(const std::pair<double, long long> &w : restart_waiting_)
+        body_out_->output(w.first, w.second, cp_->time());
+    restart_waiting_.clear();
+}
 
 void coral_reef3d::store_output(lexer *p, double t, long long step)
 {

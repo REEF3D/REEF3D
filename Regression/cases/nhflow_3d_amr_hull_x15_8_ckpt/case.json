@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_amr_hull_x15_8",
+ "np": 1,
+ "steps": 12,
+ "ctrl_set": {
+  "P 48": "4",
+  "P 49": "0"
+ },
+ "description": "nhflow_3d_amr_hull_x15_8 with a checkpoint every 4 steps: the uninterrupted run of nhflow_3d_amr_hull_x15_8_restart.",
+ "tags": [
+  "3d",
+  "amr",
+  "nhflow",
+  "6dof",
+  "floating",
+  "checkpoint"
+ ],
+ "covers": [
+  "nhflow_amr_ckpt patch_fields (hull) (write)"
+ ],
+ "architect": "Hans Bihs"
+}

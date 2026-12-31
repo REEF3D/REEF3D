@@ -115,7 +115,9 @@ void wind_f::wind_forcing_ini(lexer *p, ghostcell *pgc)
 //          Energy growth gamma/omega = beta*(rho_a/rho_w)*(u*/c)^2 for every wave component,
 //          beta ~ 32 reproduces Plant (1982), gamma/omega = 0.04*(u*/c)^2.
 // mode 4 : modified Jeffreys (Touboul et al. 2006, Kharif et al. 2008):
-//          p_a = s*rho_a*(U10-c)^2*deta/dn, only on steep faces |deta/dn| > critical slope sc,
+//          p_a = s*rho_a*(U10-c*cos(a))^2*deta/dn, a = angle between the wind and the wave generation
+//          (B 105): U10-c for a following wind, U10+c for an opposing wind,
+//          only on steep faces |deta/dn| > critical slope sc,
 //          switched on smoothly over 0.8..1.0 of sc. c <= 0: celerity from wave generation.
 // passes : 1-2-1 low-pass passes on the slope. The input grows like (u*/c)^2, so without the
 //          filter unresolved grid-scale waves receive the strongest forcing and grow without bound.
@@ -124,7 +126,7 @@ void wind_f::wind_forcing_ini(lexer *p, ghostcell *pgc)
 void wind_f::wind_pressure(lexer *p, ghostcell *pgc, slice &eta, int mode, double U, double beta, 
                            double s, double sc, double cph, int passes, int decay, int area)
 {
-    double P,w,psi,dU,slope;
+    double P,w,psi,dU,slope,cosw;
     
     // pressure amplitude per unit slope, p_a = P*deta/dn
     P = 0.0;
@@ -135,7 +137,8 @@ void wind_f::wind_pressure(lexer *p, ghostcell *pgc, slice &eta, int mode, doubl
     if(mode==4)
     {
     cph = (cph>0.0) ? cph : p->wC;
-    dU = MAX(U - cph, 0.0);
+    cosw = cosa*cos(p->B105_1*(PI/180.0)) + sina*sin(p->B105_1*(PI/180.0));
+    dU = MAX(U - cph*cosw, 0.0);
     P = s*p->W3*dU*dU;
     }
     

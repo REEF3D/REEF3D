@@ -71,6 +71,7 @@ void sixdof_obj_2D::update_trimesh_2D(lexer *p, ghostcell *pgc)
     }
 
     still = p->count>0;
+    ++pose_n;
     Rs = R_;
     cs = c_;
     wds = p->wd;
@@ -81,7 +82,10 @@ void sixdof_obj_2D::update_trimesh_2D(lexer *p, ghostcell *pgc)
     }
 
     else
+    {
+    ++pose_n;
     geom.transform(R_,c_);
+    }
 
     // Update floating level set function
 	ray_cast_2D(p,pgc);
@@ -91,10 +95,34 @@ void sixdof_obj_2D::update_trimesh_2D(lexer *p, ghostcell *pgc)
 }
 
 
+void sixdof_obj_2D::hold(bool on)
+{
+    // before: other has the place of before (keep_place); after: the new one
+    std::swap(other.R,R_);
+    std::swap(other.c,c_);
+    std::swap(other.u,u_fb);
+
+    for(int q=0; q<8; ++q)
+    std::swap(other.wh[q],wh[q]);
+}
+
 void sixdof_obj_2D::wgcsl(lexer *p, ghostcell *pgc, slice &f)
 {
     if(wwin && !wgfull && p->geo_curv!=1)
-    pgc->gcsl_start4_box(p,f,50,wg0,wg1,wg2,wg3);
+    {
+        // the boundary cells near the windows, once per position
+        if(wgn!=p->gcbsl4_count)
+        {
+        wgl.clear();
+        for(int m=0; m<p->gcbsl4_count; ++m)
+        if(p->gcbsl4[m][0]>=wg0 && p->gcbsl4[m][0]<wg1 && p->gcbsl4[m][1]>=wg2 && p->gcbsl4[m][1]<wg3)
+        wgl.push_back(m);
+        wgn = p->gcbsl4_count;
+        }
+
+    pgc->gcsl_start4_box(p,f,50,wg0,wg1,wg2,wg3,&wgl);
+    }
+
 
     else
     pgc->gcsl_start4(p,f,50);
@@ -200,6 +228,8 @@ void sixdof_obj_2D::ship_window(lexer *p)
 
     if(!on && !nn)
     wg0 = wg1 = wg2 = wg3 = 0;
+
+    wgn = -1;
 
     // the cells the window leaves: far from the hull again (as the whole grid computes them; e.g. the first ray
     // casting of the set-up with the body before its initial position)

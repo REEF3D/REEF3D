@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"outflow_level.h"
 #include"ioflow_f.h"
 #include"lexer.h"
+#include"cfd_ghost_device.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"patchBC_interface.h"
@@ -213,6 +214,12 @@ double ioflow_f::wave_zvel(lexer *p, ghostcell *pgc, double x, double y, double 
 void ioflow_f::waterlevel_update(lexer *p,fdm *a,ghostcell *pgc)
 {
     double zval;
+
+    if(p->G502==0)
+    {
+    cfd_waterlevel(p,a);
+    return;
+    }
     
 	ILOOP
     JLOOP

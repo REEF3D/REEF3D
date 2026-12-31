@@ -134,10 +134,41 @@ void rans_io::gcupdate(lexer *p, fdm *a, ghostcell *pgc)
 	pgc->start4(p,eps,30);
     
     // after a state read (cfd_state_read): eddyv0 is not in the state file; k-omega diffuses k and omega
-    // with it and uses it in the omega production, so restore it from the restored eddyv
+    // with it and uses it in the omega production, so restore it from the restored eddyv. Not with T 41 1, where
+    // eddyv is the bounded value: the state read calls eddyv0_restore, and the mesh refinement, which comes here in
+    // every step, moves eddyv0 between the grids as a field of its own (cfd_amr_fields.cpp)
+    if(p->T41<=0)
     LOOP
     eddyv0(i,j,k) = a->eddyv(i,j,k);
     
+    pgc->start4(p,eddyv0,24);
+}
+
+// k-omega with T 41 1 after a state read: eddyv0 from k and omega (komega_func::eddyvisc)
+void rans_io::eddyv0_restore(lexer *p, fdm *a, ghostcell *pgc)
+{
+    if(p->T41<=0 || !(p->T10==2 || p->T10==22))
+    return;
+
+    LOOP
+    {
+        const double kv = MAX(kin(i,j,k),0.0);
+        double ev = eps(i,j,k)>1.0e-20 ? kv/eps(i,j,k) : 0.0;
+
+        if(p->T34==1)
+        ev = MIN(ev, p->T31*kv/(strainterm(p,a)+1.0e-20));
+
+        ev = MAX(ev, 0.0001*a->visc(i,j,k));
+
+        if(p->T10==22)
+        {
+        const double dxm = (p->j_dir==0) ? sqrt(p->DXN[IP]*p->DZN[KP]) : cbrt(p->DXN[IP]*p->DYN[JP]*p->DZN[KP]);
+        ev *= MIN(1.0, dxm*p->cmu*p->T23*MAX(eps(i,j,k),0.0)/sqrt(kv>1.0e-20 ? kv : 1.0e20));
+        }
+
+        eddyv0(i,j,k) = ev;
+    }
+
     pgc->start4(p,eddyv0,24);
 }
 

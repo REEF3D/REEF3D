@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 
 #include"reduction_parker.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
@@ -38,10 +39,14 @@ reduction_parker::~reduction_parker()
 
 void reduction_parker::start(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
-    double r=1.0;
-	double r1;
     
-    SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double r=1.0,r1;
+        double tetaval,alphaval,phival,tanphi;
+        double mu,qval,pval,d;
+
+    SEDROWS
     {
 	alphaval = s->alpha(i,j);
     tetaval = s->teta(i,j);
@@ -78,14 +83,15 @@ void reduction_parker::start(lexer *p, ghostcell *pgc, sediment_fdm *s)
     r=MAX(r,0.01);
     r=MIN(r,2.0);   // adverse slope at the angle of repose: 2 cos(phi), 1.73 for phi = 30 deg (1.5 cut slopes above 27 deg)
 
-	if(p->pos_x()<p->S71)
+	if(sed_x(p,i,j)<p->S71)
 	r=1.0;
 
-	if(p->pos_x()>p->S72)
+	if(sed_x(p,i,j)>p->S72)
 	r=10.0;
     
     s->reduce(i,j)=r;
     }
+    });
 }
 
 

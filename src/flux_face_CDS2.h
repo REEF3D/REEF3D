@@ -42,6 +42,7 @@ public:
     
 private:
     bool static_geometry(fdm*,int,int,int);   // cell inside a solid or the topography
+    bool closed(fdm*,int,int,int,int);        // D 1 2: a face without an open part
     lexer *p;
 
 };

@@ -31,13 +31,16 @@ Author: Hans Bihs
 //  on the patches of the mesh refinement with the patches.  REEF3D::CORAL (Z 40): its state as a blob
 //  (coral_reef3d::ckpt_state), set into the model after its set-up (coral_ini).
 //  The nets (X 320) are in the blob of their body; without a floating body (X 10 0) the fixed nets and
-//  mooring lines are the blob of sixdof_void.  DEM (E 10): its scalars, the particles of every rank.
+//  mooring lines are the blob of sixdof_void.  The membranes (X 330): a blob, and with the walls of coral.txt
+//  their fields on the grid (ckpt_walls).  The hull as a sharp thin body or with cut faces (X 15 8, X 15 10): in
+//  ckpt_walls, on the patches in nhflow_amr_ckpt.cpp; the body in the projection (X 15 11) and the open faces of the
+//  fixed solids: nhflow_bodyflux::ckpt_fields.  DEM (E 10): its scalars, the particles of every rank.
 //  Sediment (S 10): its slices and fields with those of the grid (the registry, ckpt_registry.h; NHFLOW
 //  under the tag "reg"), its scalars, those of the rank (CPM: the parcels), the sediment cell flags; the
 //  sediment of the patches and blocks of the NHFLOW mesh refinement with them (nhflow_amr_ckpt.cpp).
 //  NHFLOW long-run statistics (P 160): the record and the sums of its grids (nhflow_longrun::ckpt_write).
 //  Not there yet (refused with a message): 6DOF wavemaker objects; FEM structures, SEASTATE; NHFLOW with
-//  Lagrangian particles, membranes; CFD with FSI.
+//  Lagrangian particles; CFD with FSI.
 
 #include"driver.h"
 #include"lexer.h"
@@ -48,6 +51,8 @@ Author: Hans Bihs
 #include"fnpf_amr.h"
 #include"fnpf.h"
 #include"fnpf_body.h"
+#include"fnpf_breaking.h"
+#include"nhflow_breaking.h"
 #include"fnpf_ice.h"
 #include"reefckpt.h"
 #include"reefrun_ckpt.h"
@@ -56,9 +61,14 @@ Author: Hans Bihs
 #include"slide2D.h"
 #include"fdm_nhf.h"
 #include"nhflow_amr.h"
+#include"nhflow_thinbody.h"
+#include"nhflow_hullbody.h"
+#include"nhflow_bodyflux.h"
+#include"nhflow_moving_wall.h"
 #include"nhflow_turbulence.h"
 #include"nhflow_momentum.h"
 #include"nhflow_longrun.h"
+#include"nhflow_timestep.h"
 #include"ks_map.h"
 #include"ioflow.h"
 #include"cfd_ckpt.h"
@@ -95,9 +105,35 @@ string driver::ckpt_unsupported()
         if(p->L10>0) return "NHFLOW Lagrangian particles are not in the checkpoints yet";
         if(p->Z30>0) return "FEM structures are not in the checkpoints yet";
         if(p->A750>0) return "SEASTATE is not in the checkpoints yet";
-        if(p->X330>0 || (d!=nullptr && d->wall!=nullptr)) return "membranes are not in the checkpoints yet";
     }
     return "";
+}
+
+void driver::ckpt_walls(const std::function<void(const char*,char,double*)> &field, bool restore)
+{
+    if(p->A10!=5 || (p->X330==0 && d->wall==nullptr && d->hullbody==nullptr))
+    return;
+
+    nhflow_thinbody::ckpt_mobilities(d,field);
+
+    if(d->thinbody!=nullptr)
+    {
+        d->thinbody->ckpt_fields(p,field);
+        if(restore)
+        d->thinbody->ckpt_restored(p);
+    }
+
+    if(p->X330>0)
+    p6dof->membrane_ckpt_fields(p,field,restore);
+    if(d->wall!=nullptr)
+    d->wall->ckpt_fields(p,field,restore);
+    // the hull as a sharp thin body or with cut faces (X 15 8, X 15 10)
+    if(d->hullbody!=nullptr)
+    {
+        d->hullbody->ckpt_fields(field);
+        if(restore)
+        d->hullbody->ckpt_restored();
+    }
 }
 
 reefrun_ckpt& driver::ckpt()
@@ -130,15 +166,48 @@ reefrun_ckpt& driver::ckpt()
             ppfsg->body()->ckpt_fields(wd,wi);
             if(pfamr!=nullptr)
             pfamr->ckpt_write(ck);
+            // the time scheme (A 310 5: the time level before)
+            ppfsg->ckpt_pull();
+            ppfsg->ckpt_fields([&](const char *n, char k, double *V){ wd(n,k,V); });
+            vector<double> ts;
+            ppfsg->ckpt_state(ts);
+            ck.blob("fnpf_time",ts);
+            // the breaking model: its slices, the crest tracking (A 350 4, 5)
+            if(fnpf_breaking *b = dynamic_cast<fnpf_breaking*>(ppfsg->fsf()))
+            {
+                b->ckpt_fields(p,wd);
+                vector<double> bs;
+                b->ckpt_state(bs);
+                ck.rank_blob("fnpf_crests",bs);
+            }
         }
         if(p->A10==5)
         {
+            // a device holds the state (N 60): all fields and the state of the step on the host first
+            if(pnhfstep->pdev!=nullptr)
+            pnhfstep->pdev->state_host(p,d,pgc);
+
             nhflow_ckpt_fields(p,d,wd,wi);
             pnhfturb->ckpt_fields(wd,wi);
             pnhfmom->ckpt_fields(wd,wi);
+            // the breaking model: its events, the crest tracking (A 550 4, 5)
+            if(nhflow_breaking *b = pnhfmom->breaker())
+            {
+                b->ckpt_fields(p,d,wd);
+                vector<double> bs;
+                b->ckpt_state(bs);
+                ck.rank_blob("nhflow_crests",bs);
+            }
             if(d->slide!=nullptr)
             d->slide->ckpt_fields(wd,wi);
             wd("dem_ALPHAV",'C',pdem->ckpt_alpha());
+            ckpt_walls([&](const char *n, char k, double *V){ wd(n,k,V); },false);
+            // the body in the projection (X 15 11), the open faces of the fixed solids
+            if(nhflow_bodyflux::active(p,d))
+            {
+                nhflow_bodyflux::ckpt_fields(p,d,[&](const char *n, char k, double *V){ wd(n,k,V); },[](const char*){ return false; },false);
+                wi("FBNEAR",'S',d->FBNEAR);
+            }
             if(pnhfamr!=nullptr)
             pnhfamr->ckpt_write(ck);
             if(plongrun!=nullptr)
@@ -167,6 +236,21 @@ reefrun_ckpt& driver::ckpt()
             p6dof->ckpt_state(p,sd);
             ck.blob("sixdof",sd);
             wd("sixdof_slice",'S',p6dof->ckpt_slice());
+        }
+
+        // the membranes (X 330)
+        if(p->A10==5 && p->X330>0)
+        {
+            vector<double> sm;
+            p6dof->membrane_ckpt_state(sm);
+            ck.blob("membranes",sm);
+        }
+        // the hull of X 15 8, X 15 10: the loads of its last stages
+        if(p->A10==5 && d->hullbody!=nullptr)
+        {
+            vector<double> sh;
+            d->hullbody->ckpt_state(sh);
+            ck.blob("hullbody",sh);
         }
 
         // without a floating body: the fixed nets (X 320) and mooring lines (X 310) of sixdof_void
@@ -266,12 +350,18 @@ reefrun_ckpt& driver::ckpt()
             fnpf_ckpt_fields(p,c,rd,ri);
             if(ppfsg->body()!=nullptr)
             ppfsg->body()->ckpt_fields(rd,ri);
+            if(fnpf_breaking *b = dynamic_cast<fnpf_breaking*>(ppfsg->fsf()))
+            b->ckpt_fields(p,rd);
+            ppfsg->ckpt_fields([&](const char *n, char k, double *V){ rd(n,k,V); });
+            ppfsg->ckpt_restore(ck.get_blob("fnpf_time"));
             }
             if(p->A10==5)
             {
                 nhflow_ckpt_fields(p,d,rd,ri);
                 pnhfturb->ckpt_fields(rd,ri);
                 pnhfmom->ckpt_fields(rd,ri);
+                if(nhflow_breaking *b = pnhfmom->breaker())
+                b->ckpt_fields(p,d,rd);
                 if(d->slide!=nullptr)
                 d->slide->ckpt_fields(rd,ri);
                 rd("dem_ALPHAV",'C',pdem->ckpt_alpha());
@@ -334,6 +424,17 @@ reefrun_ckpt& driver::ckpt()
             level0();
         }
 
+        // the crest tracking of the breaking models A 350 4, 5 and A 550 4, 5 (a checkpoint without it: it starts anew)
+        auto crests = [&](const char *n)
+        {
+            return ck.same_decomposition() ? vector<vector<double>>{ck.get_rank_blob(n,p->mpirank)} : ck.get_rank_blobs(n);
+        };
+        if(p->A10==3)
+        if(fnpf_breaking *b = dynamic_cast<fnpf_breaking*>(ppfsg->fsf()))
+        b->ckpt_restore(p,crests("fnpf_crests"),ck.same_decomposition());
+        if(p->A10==5 && pnhfmom->breaker()!=nullptr)
+        pnhfmom->breaker()->ckpt_restore(p,crests("nhflow_crests"),ck.same_decomposition());
+
         // NHFLOW long-run statistics (P 160): after the patches (the blocks are grids of the record)
         if(p->A10==5 && plongrun!=nullptr && !plongrun->ckpt_read(p,d,ck,pnhfamr,msg))
         return false;
@@ -370,6 +471,38 @@ reefrun_ckpt& driver::ckpt()
             // NHFLOW: the ghost cells of the water level at the bodies (nhflow_forcing, from DF)
             if(p->A10==5 && (p->A516==2 || p->A516==4 || p->X240==21 || p->X10==4))
             pgc->gcsldf_update(p);
+        }
+
+        // the membranes (X 330): the fabric, then its fields and those of the water at it (the walls of coral.txt: coral_ini)
+        if(p->A10==5 && p->X330>0)
+        {
+            if(!ck.has("membranes") || !p6dof->membrane_ckpt_restore(p,ck.get_blob("membranes")))
+            {
+                msg = "the membranes of the checkpoint do not fit membrane.dat (X 330): number, shape, mesh, structure or mobility";
+                return false;
+            }
+            ckpt_walls([&](const char *n, char k, double *V){ rd(n,k,V); },true);
+        }
+        // the body in the projection (X 15 11), the open faces of the fixed solids
+        else
+        if(p->A10==5 && nhflow_bodyflux::on(p,d))
+        {
+            nhflow_bodyflux::ckpt_fields(p,d,[&](const char *n, char k, double *V){ rd(n,k,V); },[&](const char *n){ return ck.has(n); },true);
+            if(d->FBNEAR==nullptr && ck.has("FBNEAR"))
+            p->Iarray(d->FBNEAR,p->imax*p->jmax);
+            ri("FBNEAR",'S',d->FBNEAR);
+            if(d->MBX!=nullptr)
+            d->MPROJ = 1;
+        }
+        // the hull of X 15 8, X 15 10 (a checkpoint without it: its sides and walls start again)
+        else
+        if(p->A10==5 && d->hullbody!=nullptr)
+        {
+            if(ck.has("hullbody") && d->hullbody->ckpt_restore(ck.get_blob("hullbody")))
+            ckpt_walls([&](const char *n, char k, double *V){ rd(n,k,V); },true);
+            else
+            if(p->mpirank==0)
+            cout<<"I 45: the checkpoint has no walls of the hull (X 15 "<<p->X15<<"): they start again, the first steps differ from those of the run before"<<endl;
         }
 
         // without a floating body: the fixed nets and mooring lines

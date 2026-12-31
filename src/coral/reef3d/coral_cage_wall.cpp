@@ -226,7 +226,7 @@ coral_cage_walls::coral_cage_walls(coral::coral_case &c, coral::coupling &cp, st
     w_.push_back(std::make_unique<coral_cage_wall>(c_,(int)q));
 }
 
-bool coral_cage_walls::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
+bool coral_cage_walls::ini(lexer *p, fdm_nhf *d, ghostcell *pgc, bool restart)
 {
     const char *why = nullptr;
     
@@ -266,13 +266,18 @@ bool coral_cage_walls::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         out_.push_back(nullptr);
         if(p->mpirank==0)
         {
-            out_.back() = std::make_unique<std::ofstream>("./REEF3D_CORAL/coral_wall_" + w->name() + ".dat");
+            // (a restart: cut back to the checkpoint by coral_reef3d::ini)
+            out_.back() = std::make_unique<std::ofstream>("./REEF3D_CORAL/coral_wall_" + w->name() + ".dat", restart ? std::ios::app : std::ios::out);
+            if(!restart)
             *out_.back()<<"# "<<w->name()<<": force of the water on the fabric [N], level inside and outside [m] (means of the columns, from the still water level), water inside of all bags [m3], largest speed of the fabric normal to itself [m/s], projections per step, last residual, momentum per second that the water loses at the fabric [N]\n"
                         <<"# time Fx Fy Fz level level_out volume speed passes residual Lx Ly Lz"<<endl;
         }
     }
     
     links(p,d,pgc,p->dt);
+    
+    if(restart)
+    return false;
     
     // the water inside: at rest (a potential-flow start passes through the bag), at its level
     bool changed = false;
@@ -376,6 +381,7 @@ bool coral_cage_walls::couple(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, do
     
     if(it==0)
     {
+        last_ = false;
         cs1_ = alpha*(cs_ + 1.0);
         
         for(auto &w : w_)
@@ -417,6 +423,30 @@ bool coral_cage_walls::couple(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, do
     if(!std::isfinite(rn))
     throw std::runtime_error("the velocities of the walls are not finite");
     
+    // no agreement at the end: one more projection with the velocities of the best iterate, and the stage takes that
+    if(it==0 || rn<rbest_)
+    {
+        rbest_ = rn;
+        xbest_ = xin;
+    }
+    
+    auto take = [&](const Eigen::VectorXd &x)
+    {
+        int m=0;
+        for(auto &w : w_)
+        {
+            w->set(x.data()+m);
+            m += 3*w->n();
+        }
+    };
+    
+    if(conv==0 && !last_ && it+1>=itmax && rn>1.01*rbest_)
+    {
+        last_ = true;
+        take(xbest_);
+        return false;
+    }
+    
     if(conv==1 || it+1>=itmax)
     {
         res_ = MAX(res_, rn/MAX(on,atol*sn));
@@ -440,19 +470,10 @@ bool coral_cage_walls::couple(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter, do
     }
     
     // a residual far above the best one of this stage: the columns of earlier steps mislead, without them
-    if(it==0 || rn<rbest_)
-    rbest_ = rn;
-    
     if(it>0 && rn>10.0*rbest_ && rn>atol*sn)
     qn_.restart();
     
-    const Eigen::VectorXd x = qn_.next(xin,xout);
-    n=0;
-    for(auto &w : w_)
-    {
-        w->set(x.data()+n);
-        n += 3*w->n();
-    }
+    take(qn_.next(xin,xout));
     
     return false;
 }
@@ -589,4 +610,57 @@ void coral_cage_walls::output(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     if(p->mpirank==0 && p->count%p->P12==0)
     cout<<"CORAL: walls: "<<its_<<" projections in the step ("<<double(passes_)/double(steps_)<<" on average)"<<endl;
+}
+
+void coral_cage_wall::ckpt_sizes(double *v, bool restore)
+{
+    double *a[nsize] = {&delta,&rmap_,&hyst_,&wp_.robin};
+    
+    for(int q=0; q<nsize; ++q)
+    if(restore)
+    *a[q] = v[q];
+    else
+    v[q] = *a[q];
+}
+
+void coral_cage_walls::ckpt_state(vector<double> &v) const
+{
+    qn_.save_state(v);
+    
+    for(auto &w : w_)
+    {
+        double a[coral_cage_wall::nsize];
+        w->ckpt_sizes(a,false);
+        v.insert(v.end(),a,a+coral_cage_wall::nsize);
+    }
+    
+    for(double a : {res_, (double)open_, (double)steps_, (double)passes_})
+    v.push_back(a);
+}
+
+bool coral_cage_walls::ckpt_restore(const vector<double> &v)
+{
+    const size_t m = 4 + coral_cage_wall::nsize*w_.size();
+    
+    if(v.size()<m || !qn_.load_state(vector<double>(v.begin(),v.end()-m)))
+    return false;
+    
+    vector<double> b(v.end()-m,v.end());
+    
+    for(size_t w=0; w<w_.size(); ++w)
+    w_[w]->ckpt_sizes(b.data()+coral_cage_wall::nsize*w,true);
+    
+    const double *a = b.data() + b.size() - 4;
+    res_ = a[0];
+    open_ = (int)a[1];
+    steps_ = (long)a[2];
+    passes_ = (long)a[3];
+    
+    return true;
+}
+
+void coral_cage_walls::ckpt_fields(lexer *p, const std::function<void(const char*,char,double*)> &field, bool restore)
+{
+    for(auto &w : w_)
+    w->ckpt_fields(p,field,restore);
 }

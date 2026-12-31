@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"6DOF_geometry.h"
@@ -118,50 +118,78 @@ void sixdof_geometry::allocate(lexer *p)
 void sixdof_geometry::primitives(lexer *p, ghostcell *pgc)
 {
     int qn;
+    int entity=0;
+    
+    // Several bodies (X 20 > 1) without STL files: as many shapes as bodies, one for each, in the order X 110, X 131, X 132,
+    // X 133, X 153, X 163, X 164, and the shapes of one kind in the order of the control file. Every body took all of the
+    // shapes before (but for the ship waves of SFLOW), so two boxes were two bodies of both boxes in the same place
+    const bool ships = ((p->A10==2 || p->A10==5) && p->X10==3);
+    const int shapes = p->X110 + p->X131 + p->X132 + p->X133 + p->X153 + p->X163 + p->X164;
+    const bool several = (p->X20>1 && shapes>0 && p->X180!=1 && !ships);
+    
+    if(several && shapes!=p->X20)
+    {
+        if(p->mpirank==0 && id==0)
+        cout<<endl<<"!!! 6DOF: X 20 "<<p->X20<<" bodies need as many shapes (X 110, X 131-133, X 153, X 163, X 164), one for each: "
+            <<shapes<<" given; bodies of several shapes with STL files (X 180 1) !!!"<<endl<<endl;
+        
+        pgc->final(true);
+    }
+    
+    auto mine = [&]() {return !several || entity++==id;};
     
 	for(qn=0;qn<p->X110;++qn)
     // ship waves with several ships (X 10 3, X 20): one box each
-    if(p->A10!=2 || p->X10!=3 || p->X20<=1 || qn==id)
+    if((!ships || p->X20<=1 || qn==id) && mine())
     {
         box(p,qn);
         ++entity_count;
     }
 	
     for(qn=0;qn<p->X131;++qn)
+    if(mine())
     {
         cylinder_x(p,qn);
         ++entity_count;
     }
 	
 	for(qn=0;qn<p->X132;++qn)
+    if(mine())
     {
         cylinder_y(p,qn);
         ++entity_count;
     }
 	
 	for(qn=0;qn<p->X133;++qn)
+    if(mine())
     {
         cylinder_z(p,qn);
         ++entity_count;
     }
 	
 	for(qn=0;qn<p->X153;++qn)
+    if(mine())
     {
         wedge_sym(p,qn);
         ++entity_count;
     }
 	
     for(qn=0;qn<p->X163;++qn)
+    if(mine())
     {
         wedge(p,qn);
         ++entity_count;
     }
     
     for(qn=0;qn<p->X164;++qn)
+    if(mine())
     {
         hexahedron(p,qn);
         ++entity_count;
     }
+    
+    if(several)
+    entity_sum = entity_count;
 }
 
 void sixdof_geometry::refine(lexer *p, ghostcell *pgc)

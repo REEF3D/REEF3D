@@ -141,6 +141,7 @@ private:
     void store_mooring(lexer*, double t, long long step);
     void store_nets(lexer*, double t, long long step);
     void store_structure(lexer*, double t, long long step);
+    void store_bodies(lexer*);          // sets body_out_ up, at the start of the run or after a restart
     // the outputs to the LAGOON store without 6DOF bodies: the next output time of the interval and of each window
     // (set at ini and after a restart), and whether there is one at the end of a fluid step at time t
     void store_timing(lexer*);
@@ -174,6 +175,7 @@ private:
     fdm_nhf *dn_ = nullptr;
     bool walls_changed_ = false;
     std::vector<double> restart_state_;
+    std::vector<double> walls_state_;       // of the walls of the water, until they are set up
     bool restart_ = false;
     std::unique_ptr<lagoon_particles> lagoon_mooring_;
     bool lagoon_mooring_off_ = false;   // no mooring lines, or the store could not be written
@@ -184,6 +186,7 @@ private:
     // the bodies with a shape (rank 0; coral/io/coral_shape.h)
     std::unique_ptr<lagoon_bodies> lagoon_bodies_;
     std::unique_ptr<coral::body_motion_output> body_out_;
+    std::vector<std::pair<double, long long>> restart_waiting_; // its outputs that waited at the checkpoint (time, step)
     std::string body_set_;
     int body_first_ = 0;                // the number of CORAL's first body in the set (after the fluid solver's)
 };

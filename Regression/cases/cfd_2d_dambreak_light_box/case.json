@@ -1,0 +1,19 @@
+{
+ "np": 1,
+ "steps": 300,
+ "description": "A box of density 500 floating in a collapsing column of water, 10 cells wide, free in surge, heave and pitch. The cells inside the hull added up a pressure of 3e6 Pa (the water 3e3), shocks where the hull left them, 1700 m/s and a stop at 0.24 s; the pressure there now from the cells outside (pjm_corr: body_press_extend). F 69: the water of the cells a hull covers is kept (17 % were lost in 1 s).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "closed"
+ ],
+ "covers": [
+  "pjm_corr: body_press_extend, all cells with their centre in the hull",
+  "momentum_rk::lvc_loss: the cells taken out of the fluid by a hull",
+  "momentum_rk::lvc_grids: |lambda| > 0.5 with bodies"
+ ],
+ "architect": "Hans Bihs"
+}

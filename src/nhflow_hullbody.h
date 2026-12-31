@@ -73,6 +73,13 @@ public:
     int amr_nstate(lexer*) const;
     void amr_get(lexer*, fdm_nhf*, int, int, double*);
     void amr_set(lexer*, fdm_nhf*, int, int, const double*);
+    
+    // checkpoints (P 48, I 45): the sides of the last stage, the keel at the start of the footprint, the solid cells (X 15 10);
+    // the thin body and the mobilities have their own (nhflow_thinbody). The loads of the last stages: ckpt_state
+    void ckpt_fields(const std::function<void(const char*,char,double*)>&);
+    void ckpt_state(std::vector<double>&) const;
+    bool ckpt_restore(const std::vector<double>&);
+    void ckpt_restored() {marked = true;}
 
 private:
     void body_velocity(double, double, double, double&, double&, double&) const;

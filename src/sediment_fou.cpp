@@ -34,8 +34,10 @@ sediment_fou::~sediment_fou()
 {
 }
 
-double sediment_fou::sx(lexer *p, slice &f, double ivel1, double ivel2)
+double sediment_fou::sx(lexer *p, slice &f, double ivel1, double ivel2, int i, int j)
 {
+    double fu1=0.0,fu2=0.0,grad=0.0;
+
     if(ivel1>=0.0)
     fu1 = f(i-1,j);
     
@@ -72,8 +74,10 @@ double sediment_fou::sx(lexer *p, slice &f, double ivel1, double ivel2)
     return grad;
 }
 
-double sediment_fou::sy(lexer *p, slice &f, double jvel1, double jvel2)
+double sediment_fou::sy(lexer *p, slice &f, double jvel1, double jvel2, int i, int j)
 {
+    double fv1=0.0,fv2=0.0,grad=0.0;
+
     if(jvel1>=0.0)
     fv1 = f(i,j-1);
     

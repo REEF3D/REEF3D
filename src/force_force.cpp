@@ -254,7 +254,7 @@ void force::edge_sum(lexer *pf, fdm *af, const int *fi, lexer *pc, fdm *ac, cons
     F[4+d] -= sg*(Sc[0]-Sf[0]);
 }
 
-// the pieces of this grid: F = Fx, Fy, Fz, area, Ax, Ay, Px, area times the step of the level (added)
+// the pieces of this grid: F = Fx, Fy, Fz, area, Ax, Ay, Px, area times the lag of the level (added)
 void force::force_sum(lexer* p, fdm *a, double *F)
 {
     double du,dv,dw,dn,un;
@@ -430,7 +430,7 @@ void force::force_sum(lexer* p, fdm *a, double *F)
             F[5] += A*ny;
             F[6] += nx>0.0 ? pval : (nx<0.0 ? -pval : 0.0);
             F[3] += A;
-            F[7] += A*cfd_press_step(p,amr_lev);
+            F[7] += A*cfd_press_part(p,amr_lev);
     }
     
     if(p->B10!=0)

@@ -12,6 +12,7 @@
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_static.h"
 #include"coral/core/coral_timeint.h"
+#include"coral/hydro/coral_hydro_db.h"
 #include"coral/io/coral_input.h"
 #include"coral/io/coral_input_dp.h"
 #include<cmath>
@@ -413,6 +414,25 @@ static void test_input()
         try {c.read_string(base + l);}
         catch(const std::exception&) {threw = true;}
         check(threw, std::string("refused: ") + std::string(l).substr(0, std::string(l).find('\n')));
+    }
+    {
+        // a ship with a database that does not turn with her: a warning
+        hydro_db db;
+        db.resize(1, 2, 1); db.rho = 1025.0; db.g = 9.81; db.w = {0.5, 1.0};
+        db.body[0].volume = 5e6/1025.0;
+        for(int i=0; i<6; ++i) db.A[0](i,i) = db.A[1](i,i) = 1e6;
+        db.write("/tmp/dp_test.chd");
+        std::string got[2];
+        for(int i=0; i<2; ++i)
+        {
+            std::ostringstream msg;
+            coral_case c;
+            c.msg_out = &msg;
+            c.read_string(base + "hydro hs file dp_test.chd bodies ship no_radiation" + (i ? " ship_axes" : "") + "\ndp dp body ship periods 90 100 80\n", "/tmp");
+            got[i] = msg.str();
+        }
+        check(got[0].find("without ship_axes") != std::string::npos && got[1].find("without ship_axes") == std::string::npos,
+              "hydro without ship_axes: a warning, with it none");
     }
     {
         // the capability in wind alone: from ahead 1/2 rho A CX V^2 against all thrust ahead

@@ -627,6 +627,7 @@ public:
     int Q90;
     int Q93;
     int Q94;
+    int Q95;
     double Q91;
     double Q92;
     double Q85_xs,Q85_xe,Q85_ys,Q85_ye,Q85_zs,Q85_ze;

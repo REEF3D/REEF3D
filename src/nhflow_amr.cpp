@@ -185,9 +185,9 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
     adaptive = true;
     }
 
-    // breaking flag (G 23 1, with A 550 1): a cell with breaking viscosity flags the next level,
+    // breaking flag (G 23 1, with A 550 1, 3, 4, 5): a cell with breaking viscosity flags the next level,
     // so the breaking zone stays on the finest grid as it moves
-    if(p->G23==1 && p->A550==1)
+    if(p->G23==1 && (p->A550==1 || p->A550>=3))
     {
     flagbreak = true;
     adaptive = true;
@@ -221,8 +221,8 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
     brk0 = (p->geo_mb>0 && (p->A550==1 || p->A550==3));
 
     // subcycling (G 7 1, nhflow_amr_sub.cpp): floating bodies with the zone around the hull (G 12, for
-    // X 15 8 also without it: the finest level advances the body); every grid solves its own implicit diffusion (G 31 1
-    // needs all grids at the same time)
+    // X 15 8 also without it: the finest level advances the body); the implicit diffusion level by level (G 31 1
+    // over all levels needs them at the same time)
     sub = (p->G7==1 && (b6==nullptr || q.zones)) ? 1 : 0;
 
     // the hull as a sharp thin body (X 15 8, nhflow_hullbody): every grid holds the hull (blocked links, wall
@@ -238,6 +238,10 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
     hb = (b6!=nullptr && (p->X15==8 || p->X15==10));
     if(hb)
     q.place_whole_zones = true;
+
+    // G 7 1: the patches of a level in one solve, the cells of the coarser grid around them held (diff_level)
+    cdiff_sub = (sub==1 && cdiff && p->geo_mb==0);
+    brk_sub = (cdiff_sub && p->A550==1);
 
     if(sub==1)
     cdiff = brk_split = false;
@@ -362,10 +366,14 @@ int nhflow_amr::keys_ok(lexer *p)
     if(p->A519==2) ok=0;
     // breaking (A 550 1, RK2 and RK3): it acts through the implicit diffusion (A 512 2), composite (G 31 1)
     // or per grid (G 31 0); on a multi-block grid the blocks break as one grid (breaking_level0). The eddy viscosity
-    // (A 550 3) on a multi-block grid without refinement (kennedy_level0), not on the patches; not A 550 4 (the crest
-    // tracking of the whole grid)
+    // (A 550 3) on a multi-block grid without refinement (kennedy_level0) or on the patches of a single grid
+    // (kennedy_patches), A 550 4, 5 (one crest tracking over all grids, Cartesian) there as well; not with the options
+    // that filter or spread over many cells of one grid (A 542, A 577) and the impact turbulence S 137
     if(p->A550!=0 && (p->A510!=2 && p->A510!=3)) ok=0;
-    if(p->A550!=0 && p->A550!=1 && !(p->A550==3 && p->geo_mb>0 && maxlev==0)) ok=0;
+    if(p->A550==2 || p->A550>5) ok=0;
+    if(p->A550==3 && p->geo_mb>0 && maxlev>0) ok=0;
+    if(p->A550>=4 && (p->geo_mb>0 || p->geo_curv==1)) ok=0;
+    if(p->A550>=3 && p->geo_mb==0 && (p->A542>0.0 || p->A577>0.0 || p->S137>0.0)) ok=0;
     if(p->B200!=0 || p->X330!=0 || p->A599!=0) ok=0;
     // sediment transport (S 10 1): bed load, Exner (S 31 1/2, S 32 1/2), sand slide; no sediment fractions
     // (nhflow_amr_sed.cpp). Suspended load (S 12 1, S 62 1) on multi-block grids without refinement (nhflow_amr_susp.cpp)
@@ -421,11 +429,22 @@ void nhflow_amr::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(ok==0)
     {
         if(p->mpirank==0)
-        cout<<"NHFLOW AMR (G 1): only for A 510 2/3 or 11/12/13, A 511 1/2, A 520 0/1/2, A 512 0/1/2, A 560 0/1/2/21/22 (not with A 561, A 563), A 519 0/1, A 550 0/1, B 200 0, S 10 0/1 (S 12 0, S 51 0, S 31 1/2, S 32 1/2), "
+        cout<<"NHFLOW AMR (G 1): only for A 510 2/3 or 11/12/13, A 511 1/2, A 520 0/1/2, A 512 0/1/2, A 560 0/1/2/21/22 (not with A 561, A 563), A 519 0/1, A 550 0/1/3/4/5 (3-5 not with A 542, A 577, S 137; 4, 5 on Cartesian grids), B 200 0, S 10 0/1 (S 12 0, S 51 0, S 31 1/2, S 32 1/2), "
             <<"X 10 0/1/2 (X 60 1, X 16 0, A 516 0/1/3), fixed solids A 581-590 (not with G 7 1, A 516 2/4), no solids of the grid file (A 580 1), membranes, nets, DEM, particles, rods or FEM structures, and on a 2D grid Cartesian "
             <<"-- refinement switched off"<<endl;
         maxlev=0;
         return;
+    }
+
+    // breaking with the eddy viscosity of Kennedy et al. on the patches: level 0 keeps its passes for the cells around them;
+    // A 550 4, 5: its crest tracking runs over the patches as well
+    brk_ken = (p->A550>=3 && p->geo_mb==0 && maxlev>0);
+    if(brk_ken)
+    if(nhflow_breaking *b = brk_obj(-1))
+    {
+        b->kn_keep = true;
+        if(p->A550>=4)
+        b->bt_amr = this;
     }
 
     turb = (p->A560!=0) ? 1 : 0;
@@ -650,7 +669,7 @@ void nhflow_amr::ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         <<" m for the added-mass flow around the hull"<<((p->j_dir==0) ? ", 2D: min(depth, 3 B)" : ", the narrower extent B")
         <<"; G 12 "<<zr_user<<")"<<endl;
     if(p->G7==1 && sub==1 && p->A512==2 && p->G31==1)
-    cout<<"NHFLOW AMR: G 7 1: every grid solves its own implicit diffusion (G 31 1 needs all grids at the same time)"<<endl;
+    cout<<"NHFLOW AMR: G 7 1: the implicit diffusion level by level, "<<(cdiff_sub ? "the patches of a level in one solve" : "every grid its own")<<" (G 31 1 over all levels needs them at the same time)"<<endl;
     }
     }
 }
@@ -1042,7 +1061,13 @@ void nhflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
     if(pp->A510==3 && pp->A534!=1)
     c->pmom = new nhflow_momentum_RK3(pp,d,pgc,c->p6dof,c->pvrans,c->pdf);
     if(pp->A534==1)
-    c->pmom = new nhflow_momentum_SI(pp,d,pgc,c->p6dof,c->pvrans,c->pdf,true);
+    {
+    nhflow_momentum_SI *psi = new nhflow_momentum_SI(pp,d,pgc,c->p6dof,c->pvrans,c->pdf,true);
+        // the thin-water depth of the native grid (A 546)
+        if(nhflow_momentum_SI *m0 = dynamic_cast<nhflow_momentum_SI*>(mom0))
+        psi->thin_cell = m0->thin_cell;
+    c->pmom = psi;
+    }
     
     // the filter of the sigma metrics (nhflow_sigma::sigma_update) takes the filled cells around the patch up to the
     // margin: without them the cells beyond the computed range were 0 in its slices and the depth filter gave wrong
@@ -1068,9 +1093,17 @@ void nhflow_amr::patch_objects(reefamr_patch *q, ghostcell *pgc)
 
     // breaking with G 31 1: the stage runner runs the parts of the breaking (breaking_patches); on a
     // multi-block grid the blocks 1.. with block 0 (breaking_level0)
-    if(brk_split || (brk0 && c->blk>0 && c->lev==0))
+    if(brk_split || brk_sub || (brk0 && c->blk>0 && c->lev==0))
     if(nhflow_breaking *b = dynamic_cast<nhflow_breaking*>(c->pmom))
     b->brk_defer = true;
+
+    // A 550 3, 4, 5: kennedy_patches runs the parts, with its passes kept for the patches of the next level
+    if(brk_ken)
+    if(nhflow_breaking *b = dynamic_cast<nhflow_breaking*>(c->pmom))
+    {
+        b->brk_defer = true;
+        b->kn_keep = (c->lev<maxlev);
+    }
 
     // material and porosity as driver_ini_nhflow and nhflow_f::ini on level 0
     const int n7 = pp->imax*pp->jmax*(pp->kmax+2);
@@ -2766,6 +2799,10 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
 
         // A 560: k, epsilon/omega and the eddy viscosity of the fresh patches
         turb_regrid(pgc,l,oldP);
+
+        // A 550 3, 4, 5: their breaking events
+        if(brk_ken)
+        kennedy_regrid(l,oldP);
     }
 }
 
@@ -3156,8 +3193,16 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         fill_stage(pgc,l,s);
         tm[0] += MPI_Wtime()-t0;
 
+        // A 550 4, 5: the crests of all grids at t^n
+        if(s==0 && brk_ken)
+        {
+            t0 = MPI_Wtime();
+            crest_track(p,d,pgc,S0);
+            tm[1] += MPI_Wtime()-t0;
+        }
+
         // continuity and momentum fluxes, finest first: the coarser grids take the recorded fine fluxes
-        if(!cdiff)
+        if(!cdiff && !brk_ken)
         {
         for(int l=maxlev; l>=1; --l)
         {
@@ -3211,6 +3256,7 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         {
         // G 31 1: continuity of all grids, the implicit diffusion of all grids in one solve,
         // then their momentum (the momentum fluxes of the finer grids still before the coarser)
+        // (A 550 3, 4, 5 with G 31 0: the same order, every grid with its own diffusion)
         for(int l=maxlev; l>=1; --l)
         {
             t0 = MPI_Wtime();
@@ -3238,9 +3284,13 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         breaking_patches(pgc);
         else if(brk0)
         breaking_level0(pgc,-1);
+        else if(brk_ken)
+        for(int l=1; l<=maxlev; ++l)
+        kennedy_patches(pgc,l,0.0);
         tm[1] += MPI_Wtime()-t0;
 
         t0 = MPI_Wtime();
+        if(cdiff)
         diff_solve(p,pgc,s);
         tdiff += MPI_Wtime()-t0;
 
@@ -3254,6 +3304,7 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
                 nhflow_amr_patch *c = NP(n);
                 pscope ps(pgc,c->d,d0);
                 nhflow_stage_obj S = c->S;
+                if(cdiff)
                 S.pdiff = dkeep;
                 c->pmom->phase_M(c->pp,c->d,pgc,S,s);
             }
@@ -3278,6 +3329,7 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         }
 
         nhflow_stage_obj S = S0;
+        if(cdiff)
         S.pdiff = dkeep;
         mom->phase_M(p,d,pgc,S,s);
         }
@@ -3338,6 +3390,11 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
         mom->phase_E(p,d,pgc,S0,s);
     }
     cur_stage = -1;
+
+    // the breaking events of the covered cells from the patches
+    if(brk_ken)
+    for(int l=maxlev; l>=1; --l)
+    kennedy_restrict(l);
 
     regrid_step(p,pgc);
 
@@ -3440,7 +3497,7 @@ void nhflow_amr::hull_cover(lexer *p, ghostcell *pgc)
     if(p->mpirank==0)
     cout<<"!!! NHFLOW AMR with the sharp hull (X 15 8): the hull left the finest level (near x = "<<xm<<", y = "<<ym
         <<"): let the zone follow the body (G 2 > 0) or widen G 12 / the G 10 box !!!"<<endl;
-    pgc->final();
+    pgc->final(true);
     exit(1);
 }
 

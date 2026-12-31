@@ -1,0 +1,20 @@
+{
+ "description": "NHFLOW (A 510 2) on a curvilinear grid turned by 30 deg (G 50 2): water at rest (level 0.05 m over F 60) on a bed sloping in both directions, around three piers of solid cells (S 10) one and two cells thick. It stays at rest to round-off.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 150,
+ "files": [
+  "curvgrid.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "curvilinear",
+  "quick"
+ ],
+ "covers": [
+  "nhflow_HLL solid_face_flux on G 50 (pressure on the wall faces of solids inside the grid)",
+  "ghostcell::start4V, nhflow_curv::pair_bc behind thin solids"
+ ],
+ "architect": "Hans Bihs"
+}

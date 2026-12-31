@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"sediment_exner.h"
 #include"sediment_curv.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
@@ -35,6 +36,16 @@ void sediment_exner::rate_check(lexer* p, ghostcell *pgc, sediment_fdm *s)
     int count=0;
     double v[7] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0};
 
+    const double bad = sed_rows_max(p,0.0,[&](int i0, int i1)
+    {
+        double m=0.0;
+        SEDROWS
+        if(!std::isfinite(s->vz(i,j)))
+        m=1.0;
+        return m;
+    });
+
+    if(bad>0.0)
     SEDSLICELOOP
     if(!std::isfinite(s->vz(i,j)))
     {
@@ -85,8 +96,13 @@ void sediment_exner::timestep(lexer* p, ghostcell *pgc, sediment_fdm *s)
         dx = MIN(dx,p->DXN[IP]);
     }
     
-	SEDSLICELOOP
-	maxvz = MAX(fabs(s->vz(i,j)),maxvz);
+	maxvz = sed_rows_max(p,maxvz,[&](int i0, int i1)
+	{
+	double m=0.0;
+	SEDROWS
+	m = MAX(fabs(s->vz(i,j)),m);
+	return m;
+	});
 
 	maxvz=pgc->globalmax(maxvz);
     
@@ -124,9 +140,12 @@ void sediment_exner::timestep(lexer* p, ghostcell *pgc, sediment_fdm *s)
     p->dtsed = MIN(p->dtsed,ramp_dt(p));
     }
 
-    // flow time since the previous bed update (S 44 steps, S 46 seconds, ...)
-    double dtflow = (simtime_last>=0.0 && p->simtime>simtime_last) ? p->simtime-simtime_last : p->dt;
-    simtime_last = p->simtime;
+    // flow time since the previous bed update (S 44 steps, S 46 seconds, ...), up to the end of this flow step: the
+    // sediment step comes before simtime += dt. With simtime itself it was the length of the previous flow step, and
+    // the bed did not take the exchange with the suspended load of this step where the time step varied
+    const double tflow = p->simtime + p->dt;
+    double dtflow = (simtime_last>=0.0 && tflow>simtime_last) ? tflow-simtime_last : p->dt;
+    simtime_last = tflow;
 
     // suspended load of NHFLOW (S 12, S 62 1): the time of its solves since then, the current step included
     if(s->edtime>0.0)
@@ -243,7 +262,10 @@ void sediment_exner::timestep_curv(lexer* p, ghostcell *pgc, sediment_fdm *s)
 	maxvz=maxdh=0.0;
     
     
-    SEDSLICELOOP
+    dx = -sed_rows_max(p,-dx,[&](int i0, int i1)
+    {
+    double dx=1.0e8;
+    SEDROWS
     {
         if(p->geo_curv==1)
         {
@@ -260,9 +282,16 @@ void sediment_exner::timestep_curv(lexer* p, ghostcell *pgc, sediment_fdm *s)
         if(p->j_dir==0 || p->knoy==1)
         dx = MIN(dx,p->DXN[IP]);
     }
+    return -dx;
+    });
     
-	SEDSLICELOOP
-	maxvz = MAX(fabs(s->vz(i,j)),maxvz);
+	maxvz = sed_rows_max(p,maxvz,[&](int i0, int i1)
+	{
+	double m=0.0;
+	SEDROWS
+	m = MAX(fabs(s->vz(i,j)),m);
+	return m;
+	});
 
 	maxvz=pgc->globalmax(maxvz);
     
@@ -300,9 +329,12 @@ void sediment_exner::timestep_curv(lexer* p, ghostcell *pgc, sediment_fdm *s)
     p->dtsed = MIN(p->dtsed,ramp_dt(p));
     }
 
-    // flow time since the previous bed update (S 44 steps, S 46 seconds, ...)
-    double dtflow = (simtime_last>=0.0 && p->simtime>simtime_last) ? p->simtime-simtime_last : p->dt;
-    simtime_last = p->simtime;
+    // flow time since the previous bed update (S 44 steps, S 46 seconds, ...), up to the end of this flow step: the
+    // sediment step comes before simtime += dt. With simtime itself it was the length of the previous flow step, and
+    // the bed did not take the exchange with the suspended load of this step where the time step varied
+    const double tflow = p->simtime + p->dt;
+    double dtflow = (simtime_last>=0.0 && tflow>simtime_last) ? tflow-simtime_last : p->dt;
+    simtime_last = tflow;
 
     // suspended load of NHFLOW (S 12, S 62 1): the time of its solves since then, the current step included
     if(s->edtime>0.0)
@@ -383,7 +415,13 @@ void sediment_exner::celerity(lexer *p, sediment_fdm *s, slice *mask, double &cm
     const double cfac = p->S35/(1.0-p->S24);
     const bool ydir = (p->j_dir==1 && p->gknoy>1);
 
-    auto face = [&](int a, int b, double dl)
+    std::mutex mt;
+
+    sed_rows(p,[&](int i0, int i1)
+    {
+    double c=0.0, cd=0.0, um=0.0;
+
+    auto face = [&](int i, int j, int a, int b, double dl)
     {
         if(!bend_open(p,a,b) || (mask!=nullptr && (*mask)(a,b)<0.5))
         return;
@@ -391,25 +429,31 @@ void sediment_exner::celerity(lexer *p, sediment_fdm *s, slice *mask, double &cm
         const double dq = fabs(s->qb(a,b)-s->qb(i,j));
         if(dz>dzmin)
         {
-        cmax = MAX(cmax, cfac*dq/dz);
-        cdx = MAX(cdx, cfac*dq/(dz*dl));
+        c = MAX(c, cfac*dq/dz);
+        cd = MAX(cd, cfac*dq/(dz*dl));
         }
     };
 
-    SEDSLICELOOP
+    SEDROWS
     if(mask==nullptr || (*mask)(i,j)>0.5)
     {
-        face(i+1,j,p->geo_curv==1 ? sediment_curv::dist(p,i,j,1,0) : p->DXP[IP]);
-        face(i-1,j,p->geo_curv==1 ? sediment_curv::dist(p,i-1,j,1,0) : p->DXP[IM1]);
+        face(i,j,i+1,j,p->geo_curv==1 ? sediment_curv::dist(p,i,j,1,0) : p->DXP[IP]);
+        face(i,j,i-1,j,p->geo_curv==1 ? sediment_curv::dist(p,i-1,j,1,0) : p->DXP[IM1]);
 
         if(ydir)
         {
-        face(i,j+1,p->geo_curv==1 ? sediment_curv::dist(p,i,j,0,1) : p->DYP[JP]);
-        face(i,j-1,p->geo_curv==1 ? sediment_curv::dist(p,i,j-1,0,1) : p->DYP[JM1]);
+        face(i,j,i,j+1,p->geo_curv==1 ? sediment_curv::dist(p,i,j,0,1) : p->DYP[JP]);
+        face(i,j,i,j-1,p->geo_curv==1 ? sediment_curv::dist(p,i,j-1,0,1) : p->DYP[JM1]);
         }
 
-        umax = MAX(umax, sqrt(s->P(i,j)*s->P(i,j) + s->Q(i,j)*s->Q(i,j)));
+        um = MAX(um, sqrt(s->P(i,j)*s->P(i,j) + s->Q(i,j)*s->Q(i,j)));
     }
+
+    std::lock_guard<std::mutex> l(mt);
+    cmax = MAX(cmax,c);
+    cdx = MAX(cdx,cd);
+    umax = MAX(umax,um);
+    });
 }
 
 // the morphological acceleration beyond its range: the bed moves faster than the flow (c/U > 2, c the bed celerity times

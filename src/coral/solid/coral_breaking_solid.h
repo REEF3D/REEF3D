@@ -1,0 +1,149 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+// REEF3D::CORAL: a solid that cracks, yields and breaks as a part of a CORAL model (a concrete column hit by a ship, a tower foot, a
+// bracket under a dropped object), and the bodies that strike it.
+//
+// The solid is that of coral_fem_solid.h: explicit finite elements with concrete, reinforcement and steel, failure, fragments and
+// contact, in steps of its own far below those of the model. Its interfaces are nodes in boxes, rigidly tied to bodies or to the
+// ground (fem_solid::add_holder). A body that strikes the solid has a piece of the mesh on it, the bow of a ship or the corner of a
+// container: held entirely it is a rigid block of that shape, held at its back only it deforms and crushes too. The contact between
+// the pieces is that of the solid solver.
+//
+// Coupling. In a step of the model from t to t + h the solid runs from its state at t while its interfaces go with constant velocities
+// to the trial positions of the bodies at t + h. The bodies get its impulse: the mean force Fm over the step, as the force at t + h with which
+// the generalized-alpha method gives them just that change of momentum. The work of the solid on the interfaces is then the work done on
+// the bodies, so the coupling neither drives nor damps an oscillation (a force taken at the end of the step does: the fast vibrations of
+// the solid then grow). Newton's method asks for the forces at many trial states. Between two runs they are linear,
+//   Fm = F_run + G (x - x_run),
+// G first from the elastic stiffness of the mesh (solid_part, no modes), then corrected with the difference that every further
+// run shows (Broyden), so it follows the damage. A step is run again when the state has moved so far from the last run that the error of
+// the straight line exceeds the tolerance (relative to the largest force so far or the weight), at most max_runs times. What is
+// left of it is carried to the next step, so that no impulse is lost.
+// The inertia of the tied nodes is a rigid one on the bodies.
+//
+// The static equilibrium of the model takes the elastic stiffness (solid_part). At the start the solid is put into its elastic
+// equilibrium under its weight between the interfaces; a solid that is overloaded by it cracks in the first steps.
+// Not in it: water on the solid and on fragments (no buoyancy), checkpoints.
+
+#ifndef CORAL_BREAKING_SOLID_H_
+#define CORAL_BREAKING_SOLID_H_
+
+#include"coral/core/coral_load.h"
+#include"coral/core/coral_types.h"
+#include"coral/solid/coral_solid_part.h"
+#include<array>
+#include<functional>
+#include<memory>
+#include<ostream>
+#include<string>
+#include<vector>
+
+namespace coral
+{
+    class fem_solid;
+
+    struct breaking_solid_settings
+    {
+        double tol = 1.0e-3;        // of the forces within a step
+        int max_runs = 4;           // of the solid per step
+        double rho_inf = 0.8;       // of the time integration of the model
+        Vec3 g = Vec3::Zero();
+        std::ostream *msg = nullptr;
+    };
+
+    class breaking_solid : public load
+    {
+    public:
+        // read: puts the description (fem.dat, with a lattice) into a new solid, called for the elastic twin and the solid itself
+        breaking_solid(model&, const std::string &name, const std::function<void(fem_solid&)> &read,
+                       const std::vector<solid_interface>&, const breaking_solid_settings&);
+        ~breaking_solid() override;
+
+        std::string name() const override {return name_;}
+        coupling_kind coupling() const override {return coupling_kind::local;}
+        void coupled_bodies(std::vector<int> &b) const override {for(int i : ib_) if(i >= 0) b.push_back(i);}
+        void initialize(const model&, double t0) override;
+        void static_mode(const model&, double t, bool on) override;
+        void eval(const model&, double t, VecX &f) const override;
+        bool has_tangent() const override {return true;}
+        void tangent(const model&, double t, double cK, double cC, double cM, std::vector<triplet>&) const override;
+        void commit(const model&, double t, double dt) override;
+        void channel_names(std::vector<std::string>&) const override;
+        void channel_values(const model&, double t, std::vector<double>&) const override;
+        bool load_state(const std::vector<double>&, size_t&) override {return false;}
+
+        void integrator(double rho_inf);                        // when it is known later than the constructor
+        const fem_solid &solid() const {return *base_;}         // at the last step
+        const solid_part &elastic() const {return *twin_;}
+        long runs() const {return total_runs_;}
+        // the surface as it is: nodes, displacement since the start, faces, von Mises stress and damage of the elements behind them
+        void surface(std::vector<Vec3> &x, std::vector<Vec3> &u, std::vector<std::array<int,4>> &faces, std::vector<double> &von_mises,
+                     std::vector<double> &damage) const;
+
+    private:
+        struct pose {Vec3 x, v, w; Mat3 R;};                    // w global
+        void gather(const model&, std::vector<pose>&) const;
+        VecX difference(const std::vector<pose>&, const std::vector<pose>&) const;      // displacements, rotations (global)
+        VecX turned(const VecX&, const Mat3&) const;            // blocks of three times R
+        double size(const VecX &F) const;                       // norm of forces and moments
+        void targets(fem_solid&, const std::vector<pose>&) const;
+        // force (global) and moment (axes that turn with the body since the reference) on every interface, mean over the step
+        VecX mean_forces(const fem_solid&, double h) const;
+        VecX forces_turned(const VecX&, const Mat3&) const;     // the forces times R
+        void run(const std::vector<pose>&, double t) const;
+        VecX mean_now(const model&, double t) const;
+        void at_end(const VecX &Fm, VecX &a1, VecX &f1) const;
+        Mat3 frame(const std::vector<pose>&) const;             // rotation of G since the reference
+
+        std::string name_;
+        breaking_solid_settings set_;
+        std::vector<int> ib_;
+        std::vector<std::string> ibname_;
+        std::vector<Vec3> xr_;                                  // reference
+        std::vector<Mat3> Rr_;
+        int frame_ = 0;
+        double L_ = 1.0, weight_ = 0.0, mass_ = 0.0;
+        struct tied {double m = 0.0; Vec3 s = Vec3::Zero(); Mat3 J = Mat3::Zero();};    // body axes, about its centre
+        std::vector<tied> tied_;
+        std::unique_ptr<solid_part> twin_;
+        std::unique_ptr<fem_solid> base_;                       // at the last converged step
+        mutable std::unique_ptr<fem_solid> trial_;              // at the end of the last run
+        bool started_ = false, static_ = false;
+        double tb_ = 0.0;
+        double am_, af_, gam_;
+        VecX fn_, an_, carry_, mean_;                           // force and its accelerations at tb_, impulse still to give, mean force of the last step
+
+        // the runs of the present step
+        mutable double trun_ = 0.0;
+        mutable int runs_ = 0;
+        mutable bool failed_ = false;
+        mutable std::vector<pose> prun_;
+        mutable VecX Frun_;
+        mutable MatX G_;
+        mutable double miss_ = 1.0, Fmax_ = 0.0;
+        mutable long total_runs_ = 0;
+        long nstep_ = 0;
+        int step_runs_ = 0, neroded_ = 0, nfrag_ = 0;
+    };
+}
+
+#endif

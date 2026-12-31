@@ -103,7 +103,8 @@ iteration with the measured response of the two levels to it (secant).
 Momentum: over a line the water keeps the velocity of the cell it comes from; through culverts and pumps it has none
 
 Output: REEF3D_SFLOW_Log/REEF3D-SFLOW-Structure-<NAME>.dat, every step: time, discharge, the two levels, state
-Not with multi-block grids, mesh refinement, curvilinear grids, the non-hydrostatic pressure, sediment, the device (N 60)
+Not with multi-block grids, mesh refinement, curvilinear grids, the non-hydrostatic pressure, sediment
+On a device (N 60) the code here runs on the host for the cells next to the structures (sflow_device_struc.cpp)
 --------------------------------------------------------------------*/
 
 class sflow_structures : public increment
@@ -124,6 +125,7 @@ public:
     bool converged(lexer*, ghostcell*, slice &eta);
     static const int ITMAX = 15;
     int iterations = 0;
+    double noise = 0.0;     // of the levels [m] (a device in single precision): a smaller change shows no response
 
     // culverts and pumps of the step: rank, cell and cell area of the two ends, discharge from 1 to 2 (sflow_transport)
     template<class F> void conduits(F f) const
@@ -131,6 +133,28 @@ public:
         for(const structure &s : st)
         if(s.type==CULVERT || s.type==PUMP)
         f(s.r1,s.i1,s.j1,s.A1,s.r2,s.i2,s.j2,s.A2,s.Q);
+    }
+
+    // the faces (x 1 or y 2, between (i,j) and the next cell; an open bridge) and the other cells whose levels are read here
+    template<class F> void each_face(F f) const
+    {
+        for(const face &o : fc)
+        f(o.dir,o.i,o.j,o.open);
+    }
+
+    template<class F> void each_cell(F f) const
+    {
+        for(size_t n=0; n<st.size(); ++n)
+        {
+            if(st[n].control && gauge_r[n]==1)
+            f(gauge_i[n],gauge_j[n]);
+
+            if((st[n].type==CULVERT || st[n].type==PUMP) && st[n].r1==1)
+            f(st[n].i1,st[n].j1);
+
+            if((st[n].type==CULVERT || st[n].type==PUMP) && st[n].r2==1)
+            f(st[n].i2,st[n].j2);
+        }
     }
 
     // the step: source of the cells [m/s], discharges of the faces for the advection of the next step
@@ -206,6 +230,7 @@ private:
     double law(const face&, double z1, double z2) const;
     double point_law(const structure&, double z1, double z2) const;
     void derivatives(const face&, double z1, double z2, double &q, double &G1, double &G2) const;
+    void clear(lexer*, slice&) const;
 
     std::vector<structure> st;
     std::vector<face> fc;

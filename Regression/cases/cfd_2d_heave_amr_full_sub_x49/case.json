@@ -1,0 +1,28 @@
+{
+ "base": "cfd_2d_drop_box_singlephase",
+ "np": 1,
+ "steps": 130,
+ "ctrl_set": {
+  "G 1": "1",
+  "G 7": "1",
+  "F 41": null,
+  "X 110": "0.9 1.1 0.0 0.02 0.45 0.6"
+ },
+ "ctrl_add": [
+  "G 15 0.0 2.0 0.0 0.02 0.0 1.0",
+  "X 49 1"
+ ],
+ "description": "a floating box in a closed tank in two phases with the closed projection (X 49 1), one patch over the whole tank and subcycling (G 7 1): the right-hand side of the level projection, the synchronisation and the pressure of the closed cells the hull leaves. Before patch CFD AMR speed/0219: 1e23 m/s after 0.09 s.",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "amr",
+  "subcycling"
+ ],
+ "covers": [
+  "cfd_amr::pr_compatible, pr_mean, body_press_extend (pjm_corr) with X 49 1"
+ ]
+}

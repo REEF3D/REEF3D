@@ -67,6 +67,14 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     us = sqrt(Tb/rhowat);
     }
 
+    // waves resolved by the flow, with the breaking energy in k (A 543): 0.3 of the wave part of the skin friction and
+    // the turbulence of the breaking waves at the bed (nhflow_suspended_IM1::breaking_stir)
+    if(p->A10==5 && (s->wvs(i,j)>0.0 || s->kbr(i,j)>0.0))
+    {
+    Tb = (1.0 - 0.7*s->wvs(i,j))*Tb + s->kbr(i,j);
+    us = sqrt(Tb/rhowat);
+    }
+
     Ti = MAX((Tb-Ts)/Ts, 0.0);
 
     Ds = d50*pow((Rstar*g)/(visc*visc),1.0/3.0);
@@ -110,12 +118,15 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     s->cbe(i,j) = ca*s->rbe(i,j);
     
     // the node of the bottom cell for the flux to the cell above: the cell centre, not below z = a
-    // bedforms (S 28 2) with z = a above the bottom cell: the water below a carries c_a, the profile starts at z = a
-    // (nhflow_suspended_IM1::settling_fit)
-    z1 = (part && adist>zt) ? adist : MIN(MAX(p->ZP[KP]*h, adist), zt);
+    // z = a above the bottom cell (bedforms S 28 2, or the roughness of the sheet flow with thin layers): the water
+    // below a carries c_a, the profile starts at z = a (nhflow_suspended_IM1::settling_fit)
+    z1 = adist>zt ? adist : MIN(MAX(p->ZP[KP]*h, adist), zt);
     
     s->rbz(i,j) = z1;
     s->rbf(i,j) = ((z1>adist && h>adist) ? pow((adist/(h-adist))*((h-z1)/z1), P) : 1.0)/s->rbe(i,j);
+
+    // the horizontal flux of the bottom cell (nhflow_suspended_IM1::bed_flux)
+    s->rbu(i,j) = rouse_flux(adist, zt, h, P, (part ? s->ks_bed(i,j) : s->ks_eff(i,j))/30.0)/s->rbe(i,j);
     continue;
     }
 
@@ -165,3 +176,30 @@ double bedconc_VR::rouse_mean(double a, double zt, double h, double P)
     return MAX(MIN(R,1.0),1.0e-8);
 }
 
+// velocity times concentration, mean over the bottom cell: the Rouse profile r(z) of rouse_mean with the logarithmic
+// velocity ln(z/z0) over the mean of that velocity, Simpson rule in ln z above a
+double bedconc_VR::rouse_flux(double a, double zt, double h, double P, double z0)
+{
+    if(zt<=a || h<=a)
+    return 1.0;
+
+    z0 = MIN(MAX(z0, 1.0e-3*a), 0.1*a);
+
+    const int N = 32;
+    const double x0 = log(a);
+    const double dx = (log(zt) - x0)/double(N);
+    double sum = 0.0;
+
+    for(int q=0; q<=N; ++q)
+    {
+    const double z = MIN(exp(x0 + double(q)*dx), h);
+    const double r = pow((a/(h-a))*((h-z)/z), P)*z*log(z/z0);
+
+    sum += ((q==0 || q==N) ? 1.0 : ((q%2==1) ? 4.0 : 2.0))*r;
+    }
+
+    // integral of ln(z/z0) from z0 to z
+    auto lz = [&](double z) { return z*(log(z/z0) - 1.0) + z0; };
+
+    return MAX(MIN((lz(a) + sum*dx/3.0)/lz(zt), 1.0), 1.0e-8);
+}

@@ -83,6 +83,8 @@ struct fnpf_6DOF_grid
     double *zero = nullptr;
     vector<int> hullcol;            // the columns (i, j) within 2 of one with a body node or a closed face
     vector<char> hullmark;
+    vector<int> bodybox;            // the columns i0, i1, j0, j1 with a node of body nb [4*nb+..] (geometry)
+    const int* box(int nb) const {return bodybox.empty() ? nullptr : &bodybox[4*size_t(nb)];}
     int *mark = nullptr;
     vector<int> todo;               // scratch: the open body nodes (extrapolate, body_velocities), the footprint columns
     slice4 *foot = nullptr, *psiD = nullptr, *zeroslice = nullptr, *eta_ext = nullptr, *fi_ext = nullptr;
@@ -233,6 +235,17 @@ private:
     static const int band_geo = band_r/2;
     bool geo_full = false;
     void exchange_face(fnpf_6DOF_grid&, ghostcell*);
+    void waterline_speed(fnpf_6DOF_grid&, ghostcell*);
+    // the velocity of the surface ahead of the waterline of a body, by stations along it (water_ahead, from level 0)
+    struct wl_water
+    {
+        double x0=0.0, y0=0.0, c=1.0, s=0.0, a=0.0, b=0.0;  // hull_frame
+        int n = 0;                      // stations, 0: no surface ahead known
+        std::vector<double> st;         // [8*m+..] across the body: the point on the one side, on the other, there u, v, w each
+        void at(double x, double y, bool d3, double *u) const;
+    };
+    std::vector<wl_water> ahead;
+    void water_ahead(fnpf_6DOF_grid&, ghostcell*);
     void free_grid(fnpf_6DOF_grid&);
     void amr_fresh(ghostcell*);
     void grid_fields(fnpf_6DOF_grid*, const ckpt_fd&, const ckpt_fi&);

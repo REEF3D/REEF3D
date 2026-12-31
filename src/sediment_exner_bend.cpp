@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"sediment_exner.h"
 #include"sediment_curv.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
@@ -50,15 +51,21 @@ void sediment_exner::bend_prep(lexer *p, ghostcell *pgc, sediment_fdm *s)
     // the cells whose bed is held and the Froude number of the flow (fast_flux)
     if(p->S86>0 || p->S32==1)
     {
-        SLICEBASELOOP
+        sed_rows(p,[&](int i0, int i1)
+        {
+        BASEROWS
         bg(i,j) = fr1(i,j) = fr2(i,j) = 0.0;
+        });
 
-        SLICELOOP4
+        sed_rows(p,[&](int i0, int i1)
+        {
+        SLICEROWS4
         {
         bg(i,j) = (s->guard(i,j)>0.0) ? 1.0 : 0.0;
         fr1(i,j) = s->frx(i,j);
         fr2(i,j) = s->fry(i,j);
         }
+        });
 
         pgc->gcsl_start4(p,bg,1);
         pgc->gcsl_start4(p,fr1,1);
@@ -70,11 +77,17 @@ void sediment_exner::bend_prep(lexer *p, ghostcell *pgc, sediment_fdm *s)
         // the bed of the slope flux and the cells whose bed is held (the inflow guard S 78): the cells around
         // a grid of the mesh refinement take them from their source (their flow bed can lag behind after a
         // regrid, their own guard does not apply)
-        SLICEBASELOOP
+        sed_rows(p,[&](int i0, int i1)
+        {
+        BASEROWS
         bK(i,j) = bz(i,j) = 0.0;
+        });
 
-        SLICELOOP4
+        sed_rows(p,[&](int i0, int i1)
+        {
+        SLICEROWS4
         bz(i,j) = s->bedzh(i,j);
+        });
 
         bend_K(p,pgc,s);
 
@@ -87,7 +100,9 @@ void sediment_exner::bend_prep(lexer *p, ghostcell *pgc, sediment_fdm *s)
         const double g = fabs(p->W22);
         double u,v;
 
-        SLICEBASELOOP
+        sed_rows(p,[&](int i0, int i1)
+        {
+        BASEROWS
         {
             if(p->geo_curv==1)
             sediment_curv::cellvel(p,s,i,j,u,v);
@@ -100,6 +115,7 @@ void sediment_exner::bend_prep(lexer *p, ghostcell *pgc, sediment_fdm *s)
         bv(i,j) = v;
         btd(i,j) = 0.0;
         }
+        });
 
         pgc->gcsl_start4(p,bu,1);
         pgc->gcsl_start4(p,bv,1);
@@ -192,7 +208,9 @@ void sediment_exner::bend_K(lexer *p, ghostcell *pgc, sediment_fdm *s)
 {
     const double d = (s->pmix!=nullptr) ? s->dk : p->S20;
 
-    SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SEDROWS
     {
         // theta of the total bed shear stress (Talmon et al.; S 28 2 NHFLOW: shields_eff is its skin friction share)
         const double theta = MAX(s->shields_eff(i,j)/s->skin(i,j),1.0e-6);
@@ -200,6 +218,7 @@ void sediment_exner::bend_K(lexer *p, ghostcell *pgc, sediment_fdm *s)
         const double f = p->S87*pow(theta,p->S88)*pow(d/h,p->S89);
         bK(i,j) = (f>1.0e-10) ? s->qb(i,j)/f : 0.0;
     }
+    });
 
     pgc->gcsl_start4(p,bK,1);
 }
@@ -218,8 +237,12 @@ void sediment_exner::slope_rate(lexer *p, sediment_fdm *s)
     if(p->S86==0 && p->S85!=1)
     return;
 
-    SEDSLICELOOP
-    if(p->pos_x()>=p->S71 && p->pos_x()<=p->S72 && s->guard(i,j)>0.0)
+    bend_rate = sed_rows_max(p,0.0,[&](int i0, int i1)
+    {
+    double m=0.0;
+
+    SEDROWS
+    if(sed_x(p,i,j)>=p->S71 && sed_x(p,i,j)<=p->S72 && s->guard(i,j)>0.0)
     {
         const bool ydir = (p->j_dir==1 && p->gknoy>1);
         const double w1 = (p->geo_curv==1) ? sediment_curv::width(p,1,i,j) : p->DXN[IP];
@@ -253,8 +276,11 @@ void sediment_exner::slope_rate(lexer *p, sediment_fdm *s)
             r += 1.6*1.3*fabs(s->qb(i,j))*(u*u/(w1*w1) + (ydir ? v*v/(w2*w2) : 0.0))/uu;
         }
 
-        bend_rate = MAX(bend_rate,r);
+        m = MAX(m,r);
     }
+
+    return m;
+    });
 }
 
 // the transport direction un/|u| of a face turned to the left by delta (tan(delta) = td), ut the component

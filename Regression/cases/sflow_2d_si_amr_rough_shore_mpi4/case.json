@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_si_amr_rough_shore",
+ "np": 4,
+ "same_as": "sflow_2d_si_amr_rough_shore",
+ "same_as_rtol": 1e-05,
+ "same_as_skip": [
+  "*AMR_log.dat"
+ ],
+ "description": "sflow_2d_si_amr_rough_shore on 4 ranks: another set of patches at every regrid (they end at the rank boundaries), the gauges and the refined cells of one rank within the tolerance of the eta system.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_amr::si_qrestrict: the coarse faces between two patches",
+  "sflow_amr::ini_patch_old: the faces at the low edges of a patch",
+  "sflow_momentum_SI::jump_cell, ::face_depth: no decision on the round-off of a velocity or a discharge"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -127,6 +127,10 @@ fnpf_amr::fnpf_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc) : reefamr(p,pgc)
     bc_zone_set::from_legacy(p,pgc).norefine_boxes(p,q.fbox);
     q.ioband = 4;
 
+    // nor at a periodic side (DIVEMesh C 21, C 22): the tiles next to it stay on level 0
+    q.perband[0] = p->periodic1>0 ? 2 : 0;
+    q.perband[1] = (p->periodic2>0 && p->j_dir==1) ? 2 : 0;
+
     // refinement around the resolved body (X 10 1): margin G 12 around the wetted hull,
     // rebuilt every G 2 steps so that the zone follows the body (G 2 0: static)
     q.zones = (p->X10==1 && p->G12>0);
@@ -177,10 +181,10 @@ fnpf_amr::fnpf_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc) : reefamr(p,pgc)
     // wave breaking (A 350 1 Baquet, 2 Kennedy, 3 Romero): on every grid (detection and the implicit
     // damping with the breaking viscosity), the cells around a patch take the viscosity of their source
     // grid.  The detection runs on every grid with its own state (Kennedy: onset time and flag,
-    // Romero: local wavenumber and onset time), a new patch starts without breaking.  A 350 4 (Barthelemy,
-    // crest tracking): the crests are tracked on level 0 only, whose covered columns hold the state of the
-    // patches (restriction), and the patches take its viscosity (patch_breaking)
-    brk = (p->A350>=1 && p->A350<=4);
+    // Romero: local wavenumber and onset time), a new patch starts without breaking.  A 350 4, 5 (Barthelemy,
+    // crest tracking): one tracking over all grids, a crest on the finest grid at its position (crest_patches),
+    // every patch painted from its rays (patch_breaking)
+    brk = (p->A350>=1 && p->A350<=5);
 
     // solution-adaptive refinement (as nhflow_amr, tag): a wet cell of level l flags level l+1
     // where the surface jumps by more than G 20 to a neighbour or its second difference along x or
@@ -225,6 +229,7 @@ fnpf_amr::fnpf_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc) : reefamr(p,pgc)
     cout<<"FNPF AMR: the patches around the body are kept whole and placed on the ranks (as G 40 1)"<<endl;
     q.rebalance = 0.1;
     q.place_whole_zones = true;
+    q.body_whole = true;
 
     configure(q);
 
@@ -268,8 +273,7 @@ bool fnpf_amr::keys_ok(lexer *p)
 {
     int ok=1;
     if(p->A310!=3 && p->A310!=5) ok=0;     // A 310 5: theta-Robin (fnpf_amr_theta.cpp; its limits in fnpf_theta)
-    if(p->A350<0 || p->A350>4) ok=0;
-    if(p->A350==4 && p->A352>0) ok=0;     // A 350 4: no breaking filter on the patches (the tracker's zones are level 0's)
+    if(p->A350<0 || p->A350>5) ok=0;
     if(p->X10!=0 && p->X10!=1) ok=0;
     if(p->A380!=0) ok=0;
     if(p->A311==3) ok=0;
@@ -409,7 +413,7 @@ void fnpf_amr::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     if(!keys_ok(p))
     {
         if(p->mpirank==0)
-        cout<<"FNPF AMR (G 1): only for A 310 3 or 5, A 350 4 with A 352 0, A 311 other than 3, A 350 0-3, X 10 0/1, A 380 0 and on a 2D grid Cartesian -- refinement switched off"<<endl;
+        cout<<"FNPF AMR (G 1): only for A 310 3 or 5, A 311 other than 3, A 350 0-5, X 10 0/1, A 380 0 and on a 2D grid Cartesian -- refinement switched off"<<endl;
         maxlev=0;
         return;
     }
@@ -456,6 +460,8 @@ void fnpf_amr::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         cout<<endl;
         if(p->G7==1 && sub==0)
         cout<<"FNPF AMR: G 7 1 (subcycling) with a body needs the zone around the hull (G 12) -- one time step for all levels"<<endl;
+        if(par.perband[0]>0 || par.perband[1]>0)
+        cout<<"FNPF AMR: periodic sides: the tiles next to them are not refined"<<endl;
         if(wd)
         cout<<"FNPF AMR: the patches may cover the "<<(dyn ? "moving" : "static")<<" coastline (A 343 "<<p->A343<<", G 30 1)"<<endl;
         else if(p->A343>=1)
@@ -480,7 +486,7 @@ void fnpf_amr::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         if(p->G22>0 && !wd)
         cout<<"FNPF AMR: G 22 needs G 30 1 (patches over the coastline) -- ignored"<<endl;
         if(p->G23==1 && !brk)
-        cout<<"FNPF AMR: G 23 needs A 350 1-3 -- ignored"<<endl;
+        cout<<"FNPF AMR: G 23 needs breaking (A 350 > 0) -- ignored"<<endl;
         if(sub==1 && par.zones && par.zr>zr_user)
         cout<<"FNPF AMR: G 7 1 with a body: zone margin "<<par.zr<<" m (12 cells of level 0) instead of G 12 "<<zr_user<<endl;
         cout<<"FNPF AMR: refined columns per rank max "<<(long)cmax<<", mean "<<setprecision(4)<<double(cells_total)/p->mpi_size
@@ -1230,6 +1236,19 @@ void fnpf_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
                     [&](reefamr_patch *q, int id, int ii, int jj, const double *v) { FP(q)->c->vb(ii,jj) = v[0]; });
         }
 
+        // A 350 5: the absorbing pressure of the last tracking on the new patches (the first stage takes it)
+        fnpf_breaking *b0 = brk_obj(-1);
+        if(p0->A350==5 && b0!=nullptr && b0->crest_ready())
+        {
+            comms_off guard(pgc);
+            for(int id : lev[l])
+            if(P[id]->fresh)
+            {
+                bc3_grid G = crest_grid(id);
+                brk_obj(id)->crest_paint(P[id]->pp,FP(id)->c,pgc,b0,G,l<(int)cshift.size() ? cshift[l] : 0.0,true);
+            }
+        }
+
         for(int id : lev[l])
         if(P[id]->fresh)
         {
@@ -1436,6 +1455,10 @@ void fnpf_amr::stage_tendency(lexer *p, fdm_fnpf *c, ghostcell *pgc, int s)
         pc->pf->dfsfbc(p,c,pgc,Ein);
         SLICELOOP4
         fk(i,j) = c->K(i,j);
+
+        // A 350 5: absorbing surface pressure of the deep-water breakers, as fnpf_rk on level 0
+        if(p->A350==5)
+        pc->pf->absorb(p,c,ek,fk);
     }
 
     tm[0] += MPI_Wtime()-t0;
@@ -2116,29 +2139,40 @@ void fnpf_amr::patch_breaking(int l, ghostcell *pgc, int s, double alpha)
 {
     const int la = (l<0) ? 1 : l, lb = (l<0) ? maxlev : l;
 
-    // A 350 4 (Barthelemy): the crests are tracked on level 0 (breaking_crest3d: crest points followed from step to
-    // step over the whole domain, rays along the front faces through the subdomains, the viscosity from the
-    // dissipation of the bore), on its covered columns from the restricted state of the patches; a tracker per patch
-    // would lose the crests at every patch edge and regrid.  The patches take the viscosity of their parent,
-    // prolonged level by level (non-negative), and flag their breaking cells from it (G 23); the cells around them
-    // then that of their source grid, as below
-    if(p0->A350==4)
+    // A 350 4, 5 (Barthelemy): one crest tracking over all grids, run by level 0 once per step (crest_patches).  The
+    // patches are painted from its rays at the first stage of the step (A 310 5: at its end, where the tracking runs),
+    // with G 7 1 at the first stage of every step of their level, the fronts moved on by C times the time since the
+    // tracking; the filter of A 352 at every stage, as on level 0.  The cells around the patches then take the viscosity
+    // of their source grid, as below
+    if(crest())
     {
-        auto svb = [&](int g, int m) -> slice& { return gfd(g)->vb; };
+        fnpf_breaking *b0 = brk_obj(-1);
+        if(b0==nullptr || !b0->crest_ready())
+        return;
+
+        comms_off guard(pgc);
+        fnpf_amr_local loc(pgc);
+        cshift.resize(maxlev+1,0.0);
 
         for(int L=la; L<=lb; ++L)
         {
-            prolong_interior_sl(L,[](reefamr_patch*) { return true; },1,svb);
+            if(s==0 || theta_mode)
+            cshift[L] = (l>=0) ? MAX(tsub-b0->crest_time(),0.0) : 0.0;
 
             for(int id : lev[L])
             {
                 fnpf_amr_patch *pc = FP(id);
-                for(int ii=EXT; ii<EXT+pc->nx; ++ii)
-                for(int jj=EY; jj<EY+pc->ny; ++jj)
+                lexer *pp = pc->pp;
+                fnpf_breaking *b = brk_obj(id);
+
+                if(s==0 || theta_mode)
                 {
-                    pc->c->vb(ii,jj) = MAX(pc->c->vb(ii,jj),0.0);
-                    pc->c->breaking(ii,jj) = (pc->c->vb(ii,jj)>0.0) ? 1 : 0;
+                    bc3_grid G = crest_grid(id);
+                    b->crest_paint(pp,pc->c,pgc,b0,G,cshift[L],false);
                 }
+
+                if(pp->A352>0)
+                b->bt_filter(pp,pc->c,pgc,sval(id,s,0),*pc->en,sval(id,s,1),alpha);
             }
         }
     }
@@ -2182,6 +2216,154 @@ void fnpf_amr::patch_breaking(int l, ghostcell *pgc, int s, double alpha)
              {
                  FP(id)->c->vb(f.di,f.dj) = w[0];
              });
+}
+
+// ---- A 350 4, 5: the grids of the crest tracking
+fnpf_breaking* fnpf_amr::brk_obj(int g)
+{
+    return dynamic_cast<fnpf_breaking*>(g<0 ? pf0 : FP(g)->pf);
+}
+
+// per grid the cells a finer patch covers (1, a patch on any rank) and the cells around a patch that no patch of its
+// level holds (2), once per layout
+void fnpf_amr::crest_mask()
+{
+    if(cmask_layout==layout_id && cmask.size()==P.size()+1)
+    return;
+
+    cmask_layout = layout_id;
+    cmask.resize(P.size()+1);
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        lexer *q = glex(g);
+        const int l = (g<0) ? 0 : P[g]->lev;
+        vector<char> &M = cmask[g+1];
+        M.assign((size_t)q->imax*q->jmax,0);
+
+        int oi, oj;
+        goff(g,oi,oj);
+
+        for(int ii=0; ii<q->knox; ++ii)
+        for(int jj=0; jj<q->knoy; ++jj)
+        {
+            const int I = ii+oi, J = jj+oj;
+
+            if(l<maxlev && covered(l+1,2*I,ychild(J)))
+            M[lij(q,ii,jj)] = 1;
+            else
+            if(g>=0 && (ii<EXT || ii>=EXT+P[g]->nx || jj<EY || jj>=EY+P[g]->ny) && !covered(l,I,J))
+            M[lij(q,ii,jj)] = 2;
+        }
+    }
+}
+
+bc3_grid fnpf_amr::crest_grid(int id)
+{
+    crest_mask();
+
+    bc3_grid G;
+    G.p = P[id]->pp;
+    G.i0 = EXT;
+    G.i1 = EXT+P[id]->nx;
+    G.j0 = EY;
+    G.j1 = EY+P[id]->ny;
+    G.cov = cmask[id+1].data();
+    G.paint = false;
+
+    // A 350 5: the explicit limit of the absorbing pressure, 0.25 dx/dt, with the cells and the step of the level
+    if(p0->A350==5)
+    {
+        double dx = 1.0e20;
+        for(int ii=G.i0; ii<G.i1; ++ii)
+        dx = MIN(dx,G.p->DXN[ii+marge]);
+        if(G.p->j_dir==1)
+        for(int jj=G.j0; jj<G.j1; ++jj)
+        dx = MIN(dx,G.p->DYN[jj+marge]);
+
+        const double dt = sub_on() ? p0->dt/double(1<<P[id]->lev) : p0->dt;
+        G.pacap = 0.25*dx/MAX(dt,1.0e-20);
+    }
+
+    return G;
+}
+
+// the grids of this rank for the crest tracking of level 0 (fnpf_breaking::breaking_barthelemy): their state at the
+// start of the step (A 310 5: at its end) with the cells around the patches, the surface velocity and eta_t of the step
+bool fnpf_amr::crest_patches(lexer *p, ghostcell *pgc, double alpha, std::vector<bc3_grid> &GL, std::vector<fdm_fnpf*> &fd,
+                             std::vector<fnpf_breaking*> &fb, bool &gall)
+{
+    gall = (par.place>0);
+
+    if(maxlev<1)
+    return false;
+
+    if(!active())
+    return true;
+
+    crest_mask();
+    GL[0].cov = cmask[0].data();
+
+    auto sel = [&](int g, int m) -> slice& { return (m==0) ? static_cast<slice&>(gfd(g)->eta) : static_cast<slice&>(gfd(g)->Fifsf); };
+
+    for(int l=1; l<=maxlev; ++l)
+    {
+        fill_sl(l,2,7690+l,sel);
+
+        for(int id : lev[l])
+        {
+            walls_sl(*FP(id),sel(id,0),gcval_eta);
+            walls_sl(*FP(id),sel(id,1),gcval_fifsf);
+        }
+    }
+
+    comms_off guard(pgc);
+
+    for(int id=0; id<(int)P.size(); ++id)
+    {
+        fnpf_amr_patch *pc = FP(id);
+        lexer *pp = pc->pp;
+        fdm_fnpf *cc = pc->c;
+        fnpf_breaking *b = brk_obj(id);
+
+        b->crest_velocity(pp,cc,pgc);
+
+        // eta_t of the step, as on level 0; with G 7 1 the patches have not stepped yet: that of the kinematic FSBC
+        if(p->A350==5)
+        {
+            slice &et = b->crest_eta_t();
+            lexer *p = pp;
+            fdm_fnpf *c = cc;
+
+            if(sub_on())
+            {
+                pc->pf->kfsfbc(p,c,pgc);
+                SLICELOOP4
+                et(i,j) = c->K(i,j);
+            }
+            else
+            {
+                const double rdt = 1.0/MAX(alpha*p0->dt,1.0e-20);
+                slice &Se = sval(id,stg,0);
+                slice4 &en = *pc->en;
+                SLICELOOP4
+                et(i,j) = (Se(i,j)-en(i,j))*rdt;
+            }
+        }
+
+        bc3_grid G = crest_grid(id);
+        G.eta = &cc->eta;
+        G.us = &b->crest_us();
+        G.vs = &b->crest_vs();
+        G.WL = &cc->WL;
+        G.phi = &cc->Fifsf;
+        G.box = brk_obj(-1)->crest_boxes();
+        GL.push_back(G);
+        fd.push_back(cc);
+        fb.push_back(b);
+    }
+
+    return true;
 }
 
 // A 343 1 with G 30 1: the wet mask, the clamp state and the coastline distance of a new patch from

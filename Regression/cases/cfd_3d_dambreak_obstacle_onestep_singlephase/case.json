@@ -1,0 +1,18 @@
+{
+ "base": "cfd_3d_dambreak_obstacle_onestep_n59_2_np1",
+ "np": 1,
+ "ctrl_add": [
+  "F 41 1"
+ ],
+ "description": "the dam break against a box with the single-phase level set (F 41 1) on one rank; the base of `cfd_3d_dambreak_obstacle_onestep_singlephase_proj_n60_2`",
+ "tags": [
+  "3d",
+  "dambreak",
+  "levelset",
+  "onestep",
+  "solid"
+ ],
+ "covers": [
+  "F 41 1 with N 40 5 and N 63 3 around a solid in 3D on one rank"
+ ]
+}

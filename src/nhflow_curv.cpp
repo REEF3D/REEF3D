@@ -54,8 +54,14 @@ void nhflow_curv::check(lexer *p)
     refuse(p->X320>0, "nets (X 320)");
     refuse(p->X330>0, "membranes (X 330)");
     refuse(p->Z30>0, "FEM structures (Z 30)");
-    refuse(p->A580>0 || p->A599>0 || p->A581>0 || p->A583>0 || p->A584>0 || p->A585>0 || p->A586>0
-           || p->A587>0 || p->A588>0 || p->A589>0 || p->A590>0, "immersed solids (A 580-599)");
+    // immersed solids (direct forcing): the primitives A 581-589 and the STL A 590 in physical coordinates, on one
+    // block without refinement; not yet: the solids of the grid file (A 580 1: their triangles are in the index space of
+    // the box), the DLM forcing, blocks and patches (nhflow_amr: the ray cast box of a patch is that of its index space)
+    const bool sol = p->A581>0 || p->A583>0 || p->A584>0 || p->A585>0 || p->A586>0 || p->A587>0 || p->A588>0
+                     || p->A589>0 || p->A590>0;
+    refuse(p->A580>0, "the solids of the grid file as immersed solids (A 580 1; A 590: STL, A 581-589: primitives)");
+    refuse(p->A599>0, "the DLM forcing (A 599)");
+    refuse(sol && (p->G1>0 || p->geo_mb>0), "immersed solids (A 581-590) with mesh refinement (G 1) or several blocks (G 50 1)");
     refuse(p->A570>0, "wind forcing (A 570)");
     // REEF3D::SEASTATE: the remote waves (A 750 2) map at the physical cell centres (seastate_coupling_grids.cpp); the
     // in-process waves would run on the logical box
@@ -261,6 +267,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii,jj+q,kk), g = C(ii,jj-1-q,kk);
+                if(p->flag4[g]>0) break;        // behind a thin solid: water of the other side
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -274,6 +281,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii,jj-q,kk), g = C(ii,jj+1+q,kk);
+                if(p->flag4[g]>0) break;
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -294,6 +302,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii+q,jj,kk), g = C(ii-1-q,jj,kk);
+                if(p->flag4[g]>0) break;
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -306,6 +315,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii-q,jj,kk), g = C(ii+1+q,jj,kk);
+                if(p->flag4[g]>0) break;
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -333,11 +343,11 @@ void nhflow_curv::iwall_sym(lexer *p, double *f)
     if(p->flag4[C(ii,jj,kk)]>0)
     {
         if(p->flag4[C(ii-1,jj,kk)]<0 && iwall(p,0))
-        for(int q=0; q<3; ++q)
+        for(int q=0; q<3 && p->flag4[C(ii-1-q,jj,kk)]<=0; ++q)
         f[C(ii-1-q,jj,kk)] = f[C(ii+q,jj,kk)];
 
         if(p->flag4[C(ii+1,jj,kk)]<0 && iwall(p,1))
-        for(int q=0; q<3; ++q)
+        for(int q=0; q<3 && p->flag4[C(ii+1+q,jj,kk)]<=0; ++q)
         f[C(ii+1+q,jj,kk)] = f[C(ii-q,jj,kk)];
     }
 }

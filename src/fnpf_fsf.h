@@ -50,6 +50,9 @@ public:
     virtual void breaking_zones(lexer*,ioflow*) {}
     // A 350 5: absorbing surface pressure of the breaking crests in the dynamic FSBC tendency fk (ek: eta_t)
     virtual void absorb(lexer*,fdm_fnpf*,slice&,slice&) {}
+    // the state of the breaking model before a time step that may be repeated (A 310 5, A 406), and back to it
+    virtual void breaking_save(lexer*,fdm_fnpf*) {}
+    virtual void breaking_restore(lexer*,fdm_fnpf*,ghostcell*) {}
     // FNPF on a device (fnpf_device): the coefficients of the absorbing pressure of A 350 5 (absorb), per cell of the
     // slice; nullptr without
     virtual const double* absorb_pa() {return nullptr;}
@@ -77,6 +80,8 @@ public:
     virtual int wd_runup(lexer*,int,int) {return 0;}
     // ... the bed curvature of fsfdisc without the coast rule (Bxx, Byy = 0 next to a dry cell), every cell
     virtual void wd_bed(lexer*,fdm_fnpf*,slice&,slice&) {}
+    // ... the limit of the jet at a resolved hull (X 10) on c->Fz, part of fsfwvel on the CPU
+    virtual void hull_jet(lexer*,fdm_fnpf*,ghostcell*) {}
     
 };
 

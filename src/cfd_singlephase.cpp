@@ -26,9 +26,61 @@ Architect: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"pic_gfm.h"
+#include"host_threads.h"
 #include<vector>
+#include<mutex>
 #include<cmath>
 #include<algorithm>
+
+// N 60 on one rank: the loops of the extension in the threads of the host (host_threads.h), else f as one call. The result does
+// not depend on the threads: disjoint writes, the lists put together in the order of the loop, only maxima taken over the parts
+namespace
+{
+// f(i0,i1,list0,list1) for the parts of 0 .. n-1; what they put into the two lists comes in the order of the loop
+template<class F> void sp_collect(int n, long work, std::vector<int> &l0, std::vector<int> &l1, F &&f)
+{
+    struct part {int at; std::vector<int> a,b;};
+    std::vector<part> all;
+    std::mutex m;
+
+    host_par_if(n,work,[&](int i0, int i1)
+    {
+        part q;
+        q.at = i0;
+        f(i0,i1,q.a,q.b);
+        std::lock_guard<std::mutex> g(m);
+        all.push_back(std::move(q));
+    });
+
+    std::sort(all.begin(),all.end(),[](const part &x, const part &y){return x.at<y.at;});
+    l0.clear();
+    l1.clear();
+
+    for(const part &q : all)
+    {
+    l0.insert(l0.end(),q.a.begin(),q.a.end());
+    l1.insert(l1.end(),q.b.begin(),q.b.end());
+    }
+}
+
+// f(q0,q1) for the entries of a list in parts of 512, weight: the work of an entry; the largest of what f returns
+template<class F> double sp_list(size_t n, long weight, F &&f)
+{
+    const long grain = 512;
+    const int parts = int((long(n)+grain-1)/grain);
+    double most = 0.0;
+    std::mutex m;
+
+    host_par_if(parts,long(n)*weight,[&](int p0, int p1)
+    {
+        const double r = f(long(p0)*grain,std::min(long(n),long(p1)*grain));
+        std::lock_guard<std::mutex> g(m);
+        most = std::max(most,r);
+    });
+
+    return most;
+}
+}
 
 cfd_singlephase::cfd_singlephase(lexer *p) : km1(p), km2(p), km3(p), pid(p,p->F41==2), pa(p,p->F41==2), lab(p,p->F41==2), bq(p)
 {
@@ -99,14 +151,17 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     const int lo = patch ? 0 : -(fmarg-1);
     const int ilo = lo, ihi = p->knox-lo, jlo = y ? lo : 0, jhi = y ? p->knoy-lo : 1, klo = lo, khi = p->knoz-lo;
     std::vector<signed char> lay(size,-1);
-    for(int i=ilo; i<ihi; ++i)
-    for(int j=jlo; j<jhi; ++j)
-    for(int k=klo; k<khi; ++k)
+    host_par_if(ihi-ilo,size,[&](int i0, int i1)
     {
-        const int q = cell_index(p,i,j,k);
-        if(pic_gfm_fluid(p,i,j,k))
-        lay[q] = a->phi(i,j,k)>=wl ? 0 : nl+1;
-    }
+        for(int i=ilo+i0; i<ilo+i1; ++i)
+        for(int j=jlo; j<jhi; ++j)
+        for(int k=klo; k<khi; ++k)
+        {
+            const int q = cell_index(p,i,j,k);
+            if(pic_gfm_fluid(p,i,j,k))
+            lay[q] = a->phi.V[q]>=wl ? 0 : nl+1;
+        }
+    });
 
     const int nb[6][3] = {{-1,0,0},{1,0,0},{0,0,-1},{0,0,1},{0,-1,0},{0,1,0}};
     const int nn = y ? 6 : 4;
@@ -124,8 +179,10 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
 
     for(int L=1; L<=nl; ++L)
     {
-        std::vector<int> set;
-        for(int i=ilo; i<ihi; ++i)
+        std::vector<int> set,none;
+        sp_collect(ihi-ilo,size,set,none,[&](int i0, int i1, std::vector<int> &sl, std::vector<int>&)
+        {
+        for(int i=ilo+i0; i<ilo+i1; ++i)
         for(int j=jlo; j<jhi; ++j)
         for(int k=klo; k<khi; ++k)
         {
@@ -140,11 +197,12 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
                 continue;
                 if(lay[cell_index(p,ii,jj,kk)]==L-1)
                 {
-                    set.push_back(q);
+                    sl.push_back(q);
                     break;
                 }
             }
         }
+        });
         for(int q : set)
         lay[q] = L;
     }
@@ -154,9 +212,11 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     // water all around, would have no solution (-2: left out, its faces unchanged)
     {
         std::vector<char> con(size,0);
-        std::vector<int> front;
+        std::vector<int> front,none;
         auto band_cell = [&](int q) { return lay[q]>=1 && lay[q]<=nl; };
-        for(int i=0; i<p->knox; ++i)
+        sp_collect(p->knox,size,front,none,[&](int i0, int i1, std::vector<int> &fl, std::vector<int>&)
+        {
+        for(int i=i0; i<i1; ++i)
         for(int j=0; j<p->knoy; ++j)
         for(int k=0; k<p->knoz; ++k)
         {
@@ -171,11 +231,12 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
                 if(lay[qn]==nl+1 || (!patch && !inner && band_cell(qn)))
                 {
                     con[q] = 1;
-                    front.push_back(q);
+                    fl.push_back(q);
                     break;
                 }
             }
         }
+        });
         while(!front.empty())
         {
             std::vector<int> next;
@@ -198,28 +259,39 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
             }
             front.swap(next);
         }
-        for(int i=0; i<p->knox; ++i)
-        for(int j=0; j<p->knoy; ++j)
-        for(int k=0; k<p->knoz; ++k)
+        host_par_if(p->knox,size,[&](int i0, int i1)
         {
-            const int q = cell_index(p,i,j,k);
-            if(band_cell(q) && !con[q])
-            lay[q] = -2;
-        }
+            for(int i=i0; i<i1; ++i)
+            for(int j=0; j<p->knoy; ++j)
+            for(int k=0; k<p->knoz; ++k)
+            {
+                const int q = cell_index(p,i,j,k);
+                if(band_cell(q) && !con[q])
+                lay[q] = -2;
+            }
+        });
     }
 
     // the cells of the band of this grid (rank, patch), by colour
     std::vector<int> cells[2];
-    double umax = 0.0;
-    for(int i=0; i<p->knox; ++i)
-    for(int j=0; j<p->knoy; ++j)
-    for(int k=0; k<p->knoz; ++k)
+    sp_collect(p->knox,size,cells[0],cells[1],[&](int i0, int i1, std::vector<int> &c0, std::vector<int> &c1)
     {
-        const int q = cell_index(p,i,j,k);
-        if(lay[q]<1 || lay[q]>nl)
-        continue;
-        // the colour by the global index, the same on every decomposition
-        cells[(i+p->origin_i+j+p->origin_j+k+p->origin_k)&1].push_back(q);
+        for(int i=i0; i<i1; ++i)
+        for(int j=0; j<p->knoy; ++j)
+        for(int k=0; k<p->knoz; ++k)
+        {
+            const int q = cell_index(p,i,j,k);
+            if(lay[q]<1 || lay[q]>nl)
+            continue;
+            // the colour by the global index, the same on every decomposition
+            (((i+p->origin_i+j+p->origin_j+k+p->origin_k)&1)==0 ? c0 : c1).push_back(q);
+        }
+    });
+
+    double umax = 0.0;
+    for(int col=0; col<2; ++col)
+    for(int q : cells[col])
+    {
         umax = std::max(umax,std::max(fabs(u.V[q]),fabs(w.V[q])));
         if(y)
         umax = std::max(umax,fabs(v.V[q]));
@@ -253,8 +325,13 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
         double res = 0.0;
         for(int col=0; col<2; ++col)
         {
-            for(int q : cells[col])
+            // (the neighbours of a cell have the other colour)
+            const double most = sp_list(cells[col].size(),20,[&](long q0, long q1)
             {
+            double rs = 0.0;
+            for(long m=q0; m<q1; ++m)
+            {
+                const int q = cells[col][m];
                 int i,j,k;
                 ijk(q,i,j,k);
                 double diag = 0.0, off = 0.0;
@@ -284,9 +361,12 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
 
                 // off - diag q = div
                 const double r = off - diag*bq.V[q] - d;
-                res = std::max(res,fabs(r)*p->DXN[i+marge]);
+                rs = std::max(rs,fabs(r)*p->DXN[i+marge]);
                 bq.V[q] += om*r/diag;
             }
+            return rs;
+            });
+            res = std::max(res,most);
 
             if(!patch)
             pic_gfm_exchange(p,pgc,bq,4);
@@ -315,6 +395,10 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     for(int pass=0; pass<2; ++pass)
     {
         double dmax = 0.0;
+        std::mutex dm;
+        host_par_if(p->knox-ib,size,[&](int i0, int i1)
+        {
+        double dp = 0.0;
         auto corr = [&](field &f, int q, int qn, double dxp)
         {
             const int l0 = lay[q], l1 = lay[qn];
@@ -322,11 +406,11 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
             return;
             const double d = (qv(qn) - qv(q))/dxp;
             if(pass==0)
-            dmax = std::max(dmax,fabs(d));
+            dp = std::max(dp,fabs(d));
             else
             f.V[q] -= d;
         };
-        for(int i=ib; i<p->knox; ++i)
+        for(int i=ib+i0; i<ib+i1; ++i)
         for(int j=(y ? ib : 0); j<p->knoy; ++j)
         for(int k=ib; k<p->knoz; ++k)
         {
@@ -338,6 +422,9 @@ void cfd_singlephase::band(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
             if(y && i>=0 && k>=0 && j+1<p->knoy+(patch ? 0 : 1))
             corr(v,q,q+sj,p->DYP[j+marge]);
         }
+        std::lock_guard<std::mutex> g(dm);
+        dmax = std::max(dmax,dp);
+        });
         if(pass==0)
         {
             if(!patch)
@@ -375,34 +462,44 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
     // the known faces, with the margin (phi is known there): next to a cell in the water
     std::vector<char> known(size,0);
 
-    for(int i=-fm; i<p->knox+fm-di; ++i)
+    const double wl = pic_gfm_wet41_level(p);
+
+    host_par_if(p->knox+2*fm-di,size,[&](int i0, int i1)
+    {
+    for(int i=i0-fm; i<i1-fm; ++i)
     for(int j=jlo; j<=jhi-(p->j_dir==1 ? dj : 0); ++j)
     for(int k=-fm; k<p->knoz+fm-dk; ++k)
     {
-        const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k+dk);
-        const double wl = pic_gfm_wet41_level(p);
+        const double f0 = a->phi.V[cell_index(p,i,j,k)], f1 = a->phi.V[cell_index(p,i+di,j+dj,k+dk)];
 
         // next to a cell of the water (a fluid cell: the level set inside a solid is extended from the
         // water and says nothing about the face; F 66: the cells of the ghost fluid method, pic_gfm_water)
         if((f0>=wl && pic_gfm_fluid(p,i,j,k)) || (f1>=wl && pic_gfm_fluid(p,i+di,j+dj,k+dk)))
         known[cell_index(p,i,j,k)] = 1;
     }
+    });
 
     field &km = marks(c);
-    for(int n=0; n<size; ++n)
-    km.V[n] = known[n] ? 1.0 : 0.0;
+    host_range(size,[&](long n0, long n1)
+    {
+        for(long n=n0; n<n1; ++n)
+        km.V[n] = known[n] ? 1.0 : 0.0;
+    });
 
     // the faces of the grid still unknown, in the order of the loops
     const long sj = p->kmax, si = (long)p->jmax*p->kmax;
-    std::vector<int> air;
-    for(int i=0; i<p->knox; ++i)
-    for(int j=0; j<p->knoy; ++j)
+    std::vector<int> air,none;
+    sp_collect(p->knox,size,air,none,[&](int i0, int i1, std::vector<int> &al, std::vector<int>&)
     {
-        const int q0 = cell_index(p,i,j,0);
-        for(int q=q0; q<q0+p->knoz; ++q)
-        if(!known[q])
-        air.push_back(q);
-    }
+        for(int i=i0; i<i1; ++i)
+        for(int j=0; j<p->knoy; ++j)
+        {
+            const int q0 = cell_index(p,i,j,0);
+            for(int q=q0; q<q0+p->knoz; ++q)
+            if(!known[q])
+            al.push_back(q);
+        }
+    });
 
     const long nb[6] = {-si,si,-1,1,-sj,sj};
     const int nn = p->j_dir==1 ? 6 : 4;
@@ -410,11 +507,13 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
 
     for(int L=0; L<layers; ++L)
     {
-        set.clear();
-        rest.clear();
-
-        for(int q : air)
+        // (the values of known faces are read, those of unknown ones written)
+        const long grain = 4096;
+        sp_collect(int((long(air.size())+grain-1)/grain),long(air.size())*nn,set,rest,[&](int m0, int m1, std::vector<int> &sl, std::vector<int> &rl)
         {
+        for(long m=long(m0)*grain; m<std::min(long(air.size()),long(m1)*grain); ++m)
+        {
+            const int q = air[m];
             double sum=0.0;
             int cnt=0;
             for(int n=0; n<nn; ++n)
@@ -427,11 +526,12 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
             if(cnt>0)
             {
             dst.V[q] = sum/double(cnt);
-            set.push_back(q);
+            sl.push_back(q);
             }
             else
-            rest.push_back(q);
+            rl.push_back(q);
         }
+        });
 
         for(int q : set)
         {
@@ -445,8 +545,11 @@ void cfd_singlephase::extend(lexer *p, fdm *a, ghostcell *pgc, field &dst, int c
         pic_gfm_exchange(p,pgc,km,c+1);
         pic_gfm_exchange(p,pgc,dst,c+1);
 
-        for(int n=0; n<size; ++n)
-        known[n] = km.V[n]>0.5 ? 1 : 0;
+        host_range(size,[&](long n0, long n1)
+        {
+            for(long n=n0; n<n1; ++n)
+            known[n] = km.V[n]>0.5 ? 1 : 0;
+        });
     }
 
     // the air beyond the layers at rest

@@ -29,9 +29,12 @@ Author: Hans Bihs
 
 using namespace std;
 
-class sediment_weno_hj final : public sediment_exnerdisc, public increment, public ddweno_f_nug
+class sediment_weno_hj final : public sediment_exnerdisc, public ddweno_f_nug
 {
 public:
+    using sediment_exnerdisc::sx;
+    using sediment_exnerdisc::sy;
+
 	sediment_weno_hj(lexer*);
 	virtual ~sediment_weno_hj();
 

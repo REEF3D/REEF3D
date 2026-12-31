@@ -90,6 +90,8 @@ public:
     void zones_ini2D(lexer*,fdm2D*,ghostcell*);
     void eta_relax(lexer*,ghostcell*,slice&) override;
     void um_relax(lexer*,ghostcell*,slice&,slice&,slice&) override;
+    void beach_step(lexer*, double f) override {beach_fac = f;}
+    double beach_fac = 1.0;
     void vm_relax(lexer*,ghostcell*,slice&,slice&,slice&) override;
     void wm_relax(lexer*,ghostcell*,slice&,slice&,slice&) override;
     void pm_relax(lexer*,ghostcell*,slice&) override;

@@ -471,6 +471,10 @@ void sixdof_obj_cfd::ckpt_coupling(std::vector<double> &s) const
     for(const Eigen::Vector3d &w : x34_vdef_)
     for(int q=0; q<3; ++q)
     s.push_back(w(q));
+
+    // G 7 1: the loads of the pressure of the last synchronisation
+    for(int q=0; q<6; ++q)
+    s.push_back(amr_sync_(q));
 }
 
 void sixdof_obj_cfd::ckpt_coupling_restore(const std::vector<double> &s)
@@ -525,4 +529,8 @@ void sixdof_obj_cfd::ckpt_coupling_restore(const std::vector<double> &s)
     if(s.size()>=j+3*nv)
     for(size_t n=0; n<nv; ++n, j+=3)
     x34_vdef_.push_back(Eigen::Vector3d(s[j],s[j+1],s[j+2]));
+
+    if(s.size()>=j+6)
+    for(int q=0; q<6; ++q)
+    amr_sync_(q) = s[j++];
 }

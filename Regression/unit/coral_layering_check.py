@@ -16,7 +16,7 @@ PHYSICS = ['core', 'structure', 'linear', 'wind', 'aero', 'control', 'hydro', 'p
 ALLOWED = {
     'core':      ['core'],
     'structure': ['core'],
-    'solid':     ['core'],
+    'solid':     ['core', 'hydro'],
     'wind':      ['core'],
     'control':   ['core'],
     'hydro':     ['core'],

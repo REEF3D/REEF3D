@@ -1,0 +1,15 @@
+{
+ "np": 1,
+ "steps": 900,
+ "description": "Dam break over a block (S 10) with two refined levels, subcycling (G 7 1) and compressible air (W 32 2). A pocket of air that the falling front closes on the edge of the finest patch (0.86 m): the pressure of the provisional step of the coarser level fed back through the edge and grew step by step, 540 m/s at 0.94 s (step 820). cfd_amr::sub_check sees the two fluxes at the edge disagree and takes the next steps with one time step for all levels (step_small): 19 m/s at most. No reference: the splash is chaotic, the case passes if it runs through. About 7 minutes.",
+ "tags": [
+  "2d",
+  "levelset",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr::sub_check, step_small (G 7 1: one time step for all levels while the fluxes at a patch edge disagree)"
+ ],
+ "architect": "Hans Bihs"
+}

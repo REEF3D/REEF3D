@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_two_boxes_amr_sub",
+ "ctrl_set": {
+  "P 48": "40",
+  "P 49": "0"
+ },
+ "description": "cfd_2d_two_boxes_amr_sub with a checkpoint every 40 steps: the uninterrupted run of cfd_2d_two_boxes_amr_sub_restart.",
+ "tags": [
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "amr",
+  "subcycling",
+  "checkpoint"
+ ],
+ "covers": [
+  "sixdof_cfd::fbown, fbf1-3 in the checkpoints"
+ ]
+}

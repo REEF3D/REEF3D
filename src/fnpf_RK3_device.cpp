@@ -197,17 +197,18 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
         };
         }
 
-        // the state for whoever reads it on the host, the maxima of the step for the time step
+        // the state for whoever reads it on the host, the maxima of the step for the time step (X 10: of the host, which has
+        // the velocities of the end of the step: the device has those of the footprints without the bodies)
         c->state_fill = [this,c](lexer *pp, ghostcell *pg, int level){ device_state(pp,c,pg,level); };
         c->step_max = [this](lexer *pp, double *m)
         {
-            if(pdev==nullptr || dev_off)
+            if(pdev==nullptr || dev_off || pbody->present())
             return false;
 
             pdev->step_max(pp,m);
             return true;
         };
-        c->step_cells = [this](lexer *pp, std::vector<double> &cl){ return pdev!=nullptr && !dev_off && pdev->step_cells(pp,cl); };
+        c->step_cells = [this](lexer *pp, std::vector<double> &cl){ return pdev!=nullptr && !dev_off && !pbody->present() && pdev->step_cells(pp,cl); };
 
         // the potential for whoever asks for the 3D velocities
         const std::function<void(lexer*,ghostcell*)> fill = c->vel3D_fill;
@@ -301,6 +302,14 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
             pdev->push_fi(p,c);
             pdev->fz(s);
             pdev->sync();
+            
+            // both with the limit at the hull
+            if(pbody->present())
+            {
+            const std::vector<double> Fz(c->Fz.V,c->Fz.V+size_t(p->imax)*p->jmax);
+            device_jet(p,c,pgc);
+            std::copy(Fz.begin(),Fz.end(),c->Fz.V);
+            }
             pdev->check_fz(p,c);
         }
 
@@ -374,6 +383,9 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
 
             pdev->break_info();
             pdev->fz(s);
+            
+            if(bodies)
+            device_jet(p,c,pgc);
         }
     }
 
@@ -416,6 +428,20 @@ bool fnpf_RK3::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     c->colmask = bod_mask.data();
     step_velocity(p,c,pgc);
     c->colmask = nullptr;
+    
+    // ... at the surface of the columns outside the band those of the device, for the time step
+    if(!pdev->host_solve() && c->U!=nullptr)
+    {
+        k=p->knoz;
+        SLICELOOP4
+        if(bod_mask[IJ]>fnpf_body::band_v)
+        {
+        c->U[FIJK] = c->Us(i,j);
+        c->V[FIJK] = c->Vs(i,j);
+        c->W[FIJK] = c->Ws(i,j);
+        }
+    }
+    
     bod_t[BT_END] += pgc->timer()-t1;
     }
 
@@ -821,6 +847,16 @@ void fnpf_RK3::device_summary(lexer *p)
     const std::string prof = pdev->profile_report(n);
     if(!prof.empty())
     cout<<"FNPF device: the GPU time per kernel (REEF3D_FNPF_DEVICE_PROFILE)"<<endl<<prof;
+}
+
+// X 10: the part of fsfwvel that a device does not have, the limit of the jet at the hull, on the host. c->Fz keeps the
+// limited velocity for the water ahead of the hull (fnpf_6DOF::water_ahead)
+void fnpf_RK3::device_jet(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    pdev->sync();
+    pdev->slice_to_host(FA_FZ,false,c->Fz);
+    pf->hull_jet(p,c,pgc);
+    pdev->slice_to_device(FA_FZ,false,c->Fz);
 }
 
 // X 10: the Chebyshev distance in columns from the columns with a body node (the free-surface node too), at most 127

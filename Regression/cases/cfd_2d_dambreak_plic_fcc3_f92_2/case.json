@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_dambreak_plic_fcc3",
+ "ctrl_set": {
+  "F 91": "0.1",
+  "F 92": "2"
+ },
+ "description": "cfd_2d_dambreak_plic_fcc3 with F 91 0.1 and F 92 2, the settings before 0.01 and 3 became the default of N 40 33 with VOF PLIC.",
+ "tags": [
+  "2d",
+  "dambreak",
+  "vof"
+ ],
+ "covers": [
+  "control::parse: F 91, F 92 given"
+ ],
+ "architect": "Hans Bihs"
+}

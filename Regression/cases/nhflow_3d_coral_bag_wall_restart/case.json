@@ -1,0 +1,33 @@
+{
+ "base": "nhflow_3d_coral_bag_wall_ckpt",
+ "np": 2,
+ "steps": 60,
+ "same_as": "nhflow_3d_coral_bag_wall_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_3d_coral_bag_wall_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CORAL"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "description": "the restart of nhflow_3d_coral_bag_wall_ckpt from step 20 (I 45 20): a bag of coral.txt as a wall of the water: CORAL's state, the history of the coupling, the sizes from the grid of the start, the samples of the water and the fields of the thin body; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "coral",
+  "net",
+  "membrane",
+  "mpi",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "coral_cage_walls::ckpt_restore"
+ ],
+ "architect": "Hans Bihs"
+}

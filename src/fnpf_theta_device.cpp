@@ -54,12 +54,25 @@ Architect: Hans Bihs
 // the host and come back where the other side needs them; the state of the host is complete after every step.
 //
 // Not with resolved bodies, wetting and drying, mesh refinement, A 306 2, A 308, A 379, B 98 3/4, B 99 3 to 7
-// (fnpf_device::unsupported). A step that fails is not repeated (A 406): the run stops.
+// (fnpf_device::unsupported). A step that fails is repeated with half the step (A 406) with N 60 1, 2, as on the CPU; with
+// N 60 3 the run stops.
 
 void fnpf_theta::device_free()
 {
     delete pdev;
     pdev = nullptr;
+}
+
+// the time level before, for a checkpoint
+void fnpf_theta::ckpt_pull()
+{
+    if(pdev==nullptr)
+    return;
+
+    pdev->slice_to_host(FA_TNEO,false,Neo);
+    pdev->slice_to_host(FA_TNFO,false,Nfo);
+    pdev->slice_to_host(FA_TEKO,false,eko);
+    pdev->slice_to_host(FA_TFKO,false,fko);
 }
 
 // false: the CPU step takes this time step
@@ -142,8 +155,46 @@ bool fnpf_theta::device_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     // N 60 1, 2: the whole step on the device
     if(!pdev->host_solve())
     {
-    step_device(p,c,pgc,pflow);
+    // after a rejected step: grow by at most 2 per step (fnpf_theta::start)
+    if(retry_steps>0 && dt_prev>0.0)
+    {
+    p->dt = MIN(p->dt, 2.0*dt_prev);
+    --retry_steps;
+    }
+
+    if(p->A406>0)
+    pdev->th_save();
+
+    sv_dtprev = dt_prev;
+    sv_nstep = nstep;
+
+    for(int q=0; ; ++q)
+    {
+    dev_last = (q>=p->A406);
+
+    if(step_device(p,c,pgc,pflow))
     return true;
+
+    const char *why = fail_why==1 ? "a Laplace solve failed" : (fail_why==2 ? "surface velocity jump" : "state not finite");
+
+    if(dev_last)
+    {
+    cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"), A 310 5: "<<why<<" (step "<<p->count<<", "<<pdev->failure()<<"), "
+        <<q<<" repeats of the step (A 406) !!!"<<endl;
+    pgc->final(true);
+    exit(1);
+    }
+
+    cout<<"A 310 5: step at t = "<<setprecision(8)<<p->simtime<<setprecision(4)<<" s with dt = "<<p->dt<<" s rejected ("<<why
+        <<"), repeated with dt = "<<0.5*p->dt<<" s (A 406)"<<endl;
+
+    pdev->th_restore();
+    dt_prev = sv_dtprev;
+    nstep = sv_nstep;
+    p->dt *= 0.5;
+    ++retrysum;
+    retry_steps = 4;
+    }
     }
 
     const double dt = p->dt;
@@ -440,20 +491,25 @@ void fnpf_theta::device_report(lexer *p, ghostcell *pgc)
     {
     cout<<"theta-Robin solve: "<<setprecision(3)<<solvetime<<" s total, corrector passes per step "<<double(passsum)/double(MAX(stepsum,1L))
         <<", consistency solves "<<editsum<<", advection-preconditioned passes "<<padvsum<<" (max surface Courant "<<csmaxsum<<")"
-        <<", REEFMG cycles per step: pass 0 "<<double(cycsum0)/double(MAX(stepsum,1L))<<", corrector "<<double(cycsumc)/double(MAX(stepsum,1L))<<endl;
+        <<", REEFMG cycles per step: pass 0 "<<double(cycsum0)/double(MAX(stepsum,1L))<<", corrector "<<double(cycsumc)/double(MAX(stepsum,1L));
+
+    if(retrysum>0)
+    cout<<", rejected steps (A 406) "<<retrysum;
+
+    cout<<endl;
     }
 
     if(step_fail)
     {
     cout<<"!!! FNPF on a device (N 60 "<<p->N60<<"), A 310 5: a Laplace solve of the step failed (step "<<p->count
-        <<"); a step is not repeated on a device (A 406) !!!"<<endl;
+        <<"); with N 60 3 a step is not repeated (A 406) !!!"<<endl;
     pgc->final(true);
     exit(1);
     }
 }
 
-// N 60 1, 2: fnpf_theta::step on the device
-void fnpf_theta::step_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow)
+// N 60 1, 2: fnpf_theta::step on the device. false: the step failed (fail_why), the state is that of a step half done
+bool fnpf_theta::step_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow)
 {
     const double t0 = pgc->timer();
     const double dt = p->dt;
@@ -552,7 +608,12 @@ void fnpf_theta::step_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflo
     }
 
     solvetime += pgc->timer()-t1;
-    ++stepsum;
+
+    if(step_fail)
+    {
+    fail_why = 1;
+    return false;
+    }
 
     // eta^n+1 through the zones, Fifsf^n+1 = fnew
     pdev->th_eta(p,FA_E0,theta);
@@ -599,7 +660,11 @@ void fnpf_theta::step_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflo
     if(edit)
     {
     if(!pdev->th_dirichlet(p))
+    {
     step_fail = true;
+    fail_why = 1;
+    return false;
+    }
 
     ++editsum;
     }
@@ -613,6 +678,31 @@ void fnpf_theta::step_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflo
     pgc->final(true);
     exit(1);
     }
+
+    // the state finite and no jump of the surface velocity, as at the end of fnpf_theta::step
+    {
+    double m[4];
+    pdev->step_max(p,m);
+    const double us = m[0]+m[1];
+
+    if(!pdev->finite())
+    {
+    step_fail = true;
+    fail_why = 3;
+    return false;
+    }
+
+    if(!dev_last && dev_us>=0.0 && us>3.0*dev_us+1.0)
+    {
+    step_fail = true;
+    fail_why = 2;
+    return false;
+    }
+
+    dev_us = us;
+    }
+
+    ++stepsum;
 
     if(pdev->has_breaking())
     {
@@ -655,6 +745,8 @@ void fnpf_theta::step_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflo
     if(!pr.empty())
     cout<<pr<<endl;
     }
+
+    return true;
 }
 
 // N 60 1, 2: the state of the device on the host: level 1 eta (the gauges), 2 the slices of the

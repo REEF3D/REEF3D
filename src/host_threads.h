@@ -23,6 +23,8 @@ Author: Hans Bihs
 #ifndef HOST_THREADS_H_
 #define HOST_THREADS_H_
 
+#include<algorithm>
+#include<cstddef>
 #include<functional>
 
 // Work of the host next to a device (N 60, one rank) in the threads of the machine: host_par(n,f) calls f(i0,i1) for
@@ -32,5 +34,36 @@ Author: Hans Bihs
 
 int host_threads();
 void host_par(int n, const std::function<void(int,int)> &f);
+
+// The same for loops that also run without a device (REEF3D::CFD): in threads only after host_par_use(true), which the
+// one-step schemes call with N 60 on one rank; else f(0,n) at once, the loop as it is. host_range: n entries of an array
+// in parts of about grain entries; host_same: memcmp()==0.
+void host_par_use(bool);
+bool host_par_on();
+
+// n slices with work entries in all: a small field stays on one core
+template<class F> inline void host_par_if(int n, long work, F &&f)
+{
+    if(host_par_on() && work>=131072)
+    host_par(n,f);
+    else
+    f(0,n);
+}
+
+template<class F> inline void host_range(long n, F &&f)
+{
+    const long grain = 4096;
+
+    if(!host_par_on() || n<32*grain)
+    {
+    f(0L,n);
+    return;
+    }
+
+    const int parts = int((n+grain-1)/grain);
+    host_par(parts,[&](int q0, int q1){f(long(q0)*grain,std::min(n,long(q1)*grain));});
+}
+
+bool host_same(const void *a, const void *b, size_t nbyte);
 
 #endif

@@ -29,6 +29,8 @@ Author: Hans Bihs
 //  lexer of the patch) with its box (rank blob cfd_amr_patches).  A patch of the same box takes them
 //  as they are (bitwise); another one (a changed decomposition, G 40 units cut anew) takes its cells
 //  from the patches of its level in the checkpoint that hold them, the solver arrays start again.
+//  The start of the composite pressure solve (its solution in the last step, per stage, ws_save) per rank: without it
+//  the first solves after a restart end at another point within their tolerance.
 //  CPM on the refinement: the grid of CPM the same way with its pieces, its sediment objects and parcels
 //  (cfd_amr_cpm.cpp).
 
@@ -156,6 +158,10 @@ void cfd_amr::ckpt_write(reefckpt &ck)
         L.push_back(bz_x0[nb]);
         L.push_back(bz_y0[nb]);
     }
+    // G 7 1: the steps left with one time step for all levels (step_small)
+    L.push_back(double(sub_hold));
+    // F 69 with floating bodies: the water of the start (lvc_body_end)
+    L.push_back(lvc_vt);
     ck.blob("cfd_amr_layout",L);
 
     // ---- the arrays of the patches of this rank
@@ -208,6 +214,21 @@ void cfd_amr::ckpt_write(reefckpt &ck)
         S.insert(S.end(),x.begin(),x.end());
     }
     ck.rank_blob("cfd_amr_sync",S);
+
+    // the start of the composite solve of every stage (its solution in the last step, ws_save)
+    vector<double> W;
+    for(const vector<ws_box> &w : ws_old)
+    {
+        W.push_back(double(w.size()));
+        for(const ws_box &b : w)
+        {
+            W.push_back(b.lev);
+            for(int d=0; d<3; ++d) W.push_back(b.lo[d]);
+            for(int d=0; d<3; ++d) W.push_back(b.n[d]);
+            W.insert(W.end(),b.v.begin(),b.v.end());
+        }
+    }
+    ck.rank_blob("cfd_amr_start",W);
 
     // CPM on the refinement: its grid, its sediment objects and parcels (cfd_amr_cpm.cpp)
     cpm_ckpt_write(ck);
@@ -276,6 +297,9 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
         for(int q=0; q<2*nz; ++q)
         ckz.push_back(nx());
     }
+    // (not in older checkpoints)
+    const int ck_hold = (k<L.size()) ? int(nx()) : 0;
+    const double ck_vt = (k<L.size()) ? nx() : -1.0;
     if(k>L.size())
     {
         msg = "the mesh refinement in the checkpoint is incomplete";
@@ -303,6 +327,8 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
     wpatch = ck_wpatch;
     if(ck_pstep>=0.0)
     press_step = ck_pstep>0.5;
+    sub_hold = ck_hold;
+    lvc_vt = ck_vt;
     if(!ckz.empty())
     {
         bz_x0.resize(ckz.size()/2);
@@ -525,6 +551,36 @@ bool cfd_amr::ckpt_read(reefckpt &ck, string &msg)
                 sync_bref = bref;
             }
         }
+    }
+
+    // the start of the composite solve of every stage; on another decomposition, or from a checkpoint without it, from zero
+    for(vector<ws_box> &w : ws_old)
+    w.clear();
+    if(same)
+    {
+        const vector<double> W = ck.get_rank_blob("cfd_amr_start",p0->mpirank);
+        size_t q=0;
+        bool fit = !W.empty();
+        for(vector<ws_box> &w : ws_old)
+        {
+            const size_t n = (fit && q<W.size()) ? size_t(W[q++]) : 0;
+            for(size_t m=0; m<n && fit; ++m)
+            {
+                ws_box b;
+                if(q+7>W.size()) { fit = false; break; }
+                b.lev = int(W[q++]);
+                for(int d=0; d<3; ++d) b.lo[d] = int(W[q++]);
+                for(int d=0; d<3; ++d) b.n[d] = int(W[q++]);
+                const size_t nv = size_t(b.n[0])*b.n[1]*b.n[2];
+                if(q+nv>W.size()) { fit = false; break; }
+                b.v.assign(W.begin()+q,W.begin()+q+nv);
+                q += nv;
+                w.push_back(std::move(b));
+            }
+        }
+        if(!fit)
+        for(vector<ws_box> &w : ws_old)
+        w.clear();
     }
 
     if(p0->mpirank==0 && verbose)

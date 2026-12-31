@@ -42,7 +42,7 @@ Architect: Hans Bihs
 //  grid (Euler in the first step of a patch), the Robin rows of the free surface eliminated into the top Laplace
 //  rows, and the corrector passes with N at t^n+1/2 trapezoidal.  The patches have no relaxation zones (B 96),
 //  coastline (fnpf_amr: the patches stay off it) or bodies (refused by fnpf_theta with G 1), so their Robin rows are
-//  those of level 0 with r = 1, T = 0.  Breaking (A 350 1-3) as on level 0: the damping with the
+//  those of level 0 with r = 1, T = 0.  Breaking (A 350 1-5) as on level 0: the damping with the
 //  breaking viscosity at the start of the step, level by level (theta_damping), the detection and the filters at its
 //  end (theta_breaking; an edit there: the consistency solve of fnpf_theta).  The rows of all grids are solved together (lap_core): the
 //  in-column couplings of the sz stencils of 5 and 7 points (xcol) are in the operator (lap_apply) and lumped into
@@ -58,7 +58,7 @@ typedef reefamr_comms_off comms_off;
 struct fnpf_amr_theta
 {
     explicit fnpf_amr_theta(lexer *pp) : wn(pp),Ne(pp),Nf(pp),Neo(pp),Nfo(pp),eko(pp),fko(pp),nEm(pp),nFm(pp),R0(pp),Rs(pp),
-                                         fnew(pp),wnew(pp),colA(pp),colB(pp),colD(pp),fsold(pp),szw(pp)
+                                         fnew(pp),wnew(pp),colA(pp),colB(pp),colD(pp),fsold(pp),hist(pp),szw(pp)
     {
         int np = 3;
         if(pp->A311==2 || pp->A311==4 || pp->A311==5) np = 5;
@@ -69,6 +69,7 @@ struct fnpf_amr_theta
     }
 
     slice4 wn, Ne, Nf, Neo, Nfo, eko, fko, nEm, nFm, R0, Rs, fnew, wnew, colA, colB, colD, fsold;
+    slice4 hist;                    // checkpoints: dt_prev, 0 without a step before
     vector<double> mts, fiold;
     fnpf_sz_weights szw;            // the sz stencil of the patch's sigma grid (G 6 1: more layers)
     const double *wsz = nullptr;
@@ -81,6 +82,45 @@ void fnpf_amr::theta_delete(fnpf_amr_patch &c)
 {
     delete c.th;
     c.th = nullptr;
+}
+
+void fnpf_amr::theta_ckpt_fields(fnpf_amr_patch &c, const std::function<void(const char*, char, double*)> &fd)
+{
+    if(c.th==nullptr)
+    c.th = new fnpf_amr_theta(c.pp);
+
+    fnpf_amr_theta &T = *c.th;
+    fd("th_Neo",'S',T.Neo.V); fd("th_Nfo",'S',T.Nfo.V); fd("th_eko",'S',T.eko.V); fd("th_fko",'S',T.fko.V);
+    fd("th_hist",'S',T.hist.V);
+}
+
+void fnpf_amr::theta_ckpt_hist(bool write)
+{
+    for(auto q : P)
+    {
+        if(FP(q)->th==nullptr)
+        continue;
+
+        lexer *p = q->pp;
+        fnpf_amr_theta &T = *FP(q)->th;
+
+        if(write)
+        {
+            const double h = T.nstep>0 ? T.dt_prev : 0.0;
+            SLICELOOP4
+            T.hist(i,j) = h;
+            continue;
+        }
+
+        // (another decomposition can join a patch that has made a step with a new one: no step before)
+        double h = 1.0e20;
+        for(int ii=EXT; ii<EXT+q->nx; ++ii)
+        for(int jj=EY; jj<EY+q->ny; ++jj)
+        h = MIN(h,T.hist(ii,jj));
+
+        T.nstep = (h>0.0) ? 1 : 0;
+        T.dt_prev = MAX(h,0.0);
+    }
 }
 
 // tendencies at t^n, N, the predictor (erk1, frk1) and R of pass 0 of every patch
@@ -141,6 +181,9 @@ void fnpf_amr::theta_predict(lexer *p0p, ghostcell *pgc, double theta, double be
         pc->pf->dfsfbc(p,c,pgc,c->eta);
         SLICELOOP4
         fk(i,j) = c->K(i,j);
+
+        if(p->A350==5)
+        pc->pf->absorb(p,c,ek,fk);
 
         double ab0=1.0, ab1=0.0;
         if(T.nstep>0 && T.dt_prev>0.0)
@@ -431,14 +474,26 @@ void fnpf_amr::theta_corrector(lexer *p0p, ghostcell *pgc, slice &Se, slice &Sf,
 
         pc->pf->fsfdisc(p,c,pgc,erk2,frk2);
 
+        slice4 &ek = *pc->ek, &fk = *pc->fk;
+
         pc->pf->kfsfbc(p,c,pgc);
         SLICELOOP4
-        T.nEm(i,j) = 0.5*(T.Ne(i,j) + c->K(i,j) - T.wnew(i,j));
+        {
+            ek(i,j) = c->K(i,j);
+            T.nEm(i,j) = 0.5*(T.Ne(i,j) + c->K(i,j) - T.wnew(i,j));
+        }
 
         pc->pf->dfsfbc(p,c,pgc,erk2);
         SLICELOOP4
+        fk(i,j) = c->K(i,j);
+
+        // A 350 5: the absorbing surface pressure at t^n+1, as on level 0
+        if(p->A350==5)
+        pc->pf->absorb(p,c,ek,fk);
+
+        SLICELOOP4
         {
-            T.nFm(i,j) = 0.5*(T.Nf(i,j) + c->K(i,j) + g*erk2(i,j));
+            T.nFm(i,j) = 0.5*(T.Nf(i,j) + fk(i,j) + g*erk2(i,j));
             T.Rs(i,j) = T.R0(i,j) - g*theta*dt*dt*T.nEm(i,j) + dt*T.nFm(i,j);
         }
     }
@@ -506,7 +561,7 @@ void fnpf_amr::theta_end(lexer *p0p, ghostcell *pgc)
     tm[0] += MPI_Wtime()-t0;
 }
 
-// A 350 1-3: the damping of eta and Fifsf with the breaking viscosity at the start of the step, as fnpf_theta on level 0
+// A 350 1-5: the damping of eta and Fifsf with the breaking viscosity at the start of the step, as fnpf_theta on level 0
 // (a source of the step, no solve after it), level by level: the cells around the patches of a level hold
 // the damped values of the coarser grid (level_damping), then all grids consistent and the derivatives of the patches
 bool fnpf_amr::theta_damping(lexer *p, ghostcell *pgc)
@@ -562,7 +617,7 @@ bool fnpf_amr::theta_damping(lexer *p, ghostcell *pgc)
     return true;
 }
 
-// A 350 1-3: the breaking detection and the filters (A 352) on the patches at the end of the step, as fnpf_theta on
+// A 350 1-5: the breaking detection and the filters (A 352) on the patches at the end of the step, as fnpf_theta on
 // level 0 (the cells around the patches then take the viscosity of their source grid); true if eta or Fifsf of a patch
 // changed: all grids consistent again, and fnpf_theta makes its consistency solve
 bool fnpf_amr::theta_breaking(lexer *p, ghostcell *pgc)

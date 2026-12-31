@@ -52,6 +52,38 @@ void sixdof_obj_cfd::face_normal(lexer *p, fdm *a, int d, double &nx, double &ny
     nz = -0.5*((a->fb(i,j,k+1) - a->fb(i,j,k-1))/(2.0*p->DZN[KP]) + (a->fb(ii,jj,kk+1) - a->fb(ii,jj,kk-1))/(2.0*p->DZN[kk+marge]));
 }
 
+// mesh refinement with subcycling: the share of face d (0 u, 1 v, 2 w) of level 0 that the hull of the patches takes, the
+// mean of its two cells (cfd_amr::hull_share); several bodies: the cells next to this one.  A body with a
+// prescribed motion alone needs no reaction of the water, and its loads are smoother without (a box towed at 1 m/s).
+// hs: the share of the solids
+double sixdof_obj_cfd::cover_share(lexer *p, fdm *a, int d, double hs)
+{
+    if(a->fbf1.V==nullptr)
+    return 0.0;
+    
+    bool moves = false;
+    for(int n=0; n<6; ++n)
+    moves = moves || !p_fixed_dof(p,n);
+    
+    if(!moves)
+    return 0.0;
+    
+    const int ii = i + (d==0), jj = j + (d==1), kk = k + (d==2);
+    field &fbf = (d==0) ? (field&)a->fbf1 : (d==1 ? (field&)a->fbf2 : (field&)a->fbf3);
+    field &fbw = (d==0) ? (field&)a->fbw1 : (d==1 ? (field&)a->fbw2 : (field&)a->fbw3);
+    // several bodies: a cell belongs to the nearest one
+    auto mine = [&](int i0, int j0, int k0)
+    {
+        return amr_own==nullptr || int(amr_own[(i0-p->imin)*p->jmax*p->kmax + (j0-p->jmin)*p->kmax + k0-p->kmin])==n6DOF;
+    };
+    const double w = 0.5*((mine(i,j,k) ? fbf(i,j,k) : 0.0) + (mine(ii,jj,kk) ? fbf(ii,jj,kk) : 0.0));
+    
+    if(w<=0.0)
+    return 0.0;
+    
+    return Hlimit(w,fbw(i,j,k),hs);
+}
+
 void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel, field& vvel, field& wvel, field &fx, field &fy, field &fz,int iter)
 {
     sixdof_prof::scope ps_(sixdof_prof::forcing);
@@ -73,7 +105,21 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
     ULOOP
     {
         if(amr_cover!=nullptr && amr_cover[IJK])
+        {
+            H = cover_share(p,a,0,sfh[0]!=nullptr ? (*sfh[0])(i,j,k) : 0.0);
+            
+            if(H>0.0)
+            {
+            uf = u_fb(0) + u_fb(4)*(p->pos1_z() - c_(2)) - u_fb(5)*(p->pos1_y() - c_(1));
+            
+            if(fish_!=nullptr)
+            uf += deform_vel(p->pos1_x(),p->pos1_y(),p->pos1_z())(0);
+            
+            fx(i,j,k) += H*(uf - uvel(i,j,k))/(alpha[iter]*p->dt);
+            a->fbw1(i,j,k) = min(a->fbw1(i,j,k) + H, 1.0);
+            }
         continue;
+        }
 
         uf = u_fb(0) + u_fb(4)*(p->pos1_z() - c_(2)) - u_fb(5)*(p->pos1_y() - c_(1));
         
@@ -99,7 +145,21 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
     VLOOP
     {
         if(amr_cover!=nullptr && amr_cover[IJK])
+        {
+            H = cover_share(p,a,1,sfh[1]!=nullptr ? (*sfh[1])(i,j,k) : 0.0);
+            
+            if(H>0.0)
+            {
+            vf = u_fb(1) + u_fb(5)*(p->pos2_x() - c_(0)) - u_fb(3)*(p->pos2_z() - c_(2));
+            
+            if(fish_!=nullptr)
+            vf += deform_vel(p->pos2_x(),p->pos2_y(),p->pos2_z())(1);
+            
+            fy(i,j,k) += H*(vf - vvel(i,j,k))/(alpha[iter]*p->dt);
+            a->fbw2(i,j,k) = min(a->fbw2(i,j,k) + H, 1.0);
+            }
         continue;
+        }
 
         vf = u_fb(1) + u_fb(5)*(p->pos2_x() - c_(0)) - u_fb(3)*(p->pos2_z() - c_(2));
         
@@ -123,7 +183,21 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
     WLOOP
     {
         if(amr_cover!=nullptr && amr_cover[IJK])
+        {
+            H = cover_share(p,a,2,sfh[2]!=nullptr ? (*sfh[2])(i,j,k) : 0.0);
+            
+            if(H>0.0)
+            {
+            wf = u_fb(2) + u_fb(3)*(p->pos3_y() - c_(1)) - u_fb(4)*(p->pos3_x() - c_(0));
+            
+            if(fish_!=nullptr)
+            wf += deform_vel(p->pos3_x(),p->pos3_y(),p->pos3_z())(2);
+            
+            fz(i,j,k) += H*(wf - wvel(i,j,k))/(alpha[iter]*p->dt);
+            a->fbw3(i,j,k) = min(a->fbw3(i,j,k) + H, 1.0);
+            }
         continue;
+        }
 
         wf = u_fb(2) + u_fb(3)*(p->pos3_y() - c_(1)) - u_fb(4)*(p->pos3_x() - c_(0));
         
@@ -183,7 +257,21 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
     ULOOP
     {
         if(amr_cover!=nullptr && amr_cover[IJK])
+        {
+            H = cover_share(p,a,0,sfh[0]!=nullptr ? (*sfh[0])(i,j,k) : 0.0);
+            
+            if(H>0.0)
+            {
+            uf = u_fb(0) + u_fb(4)*(p->pos1_z() - c_(2)) - u_fb(5)*(p->pos1_y() - c_(1));
+            
+            if(fish_!=nullptr)
+            uf += deform_vel(p->pos1_x(),p->pos1_y(),p->pos1_z())(0);
+            
+            fx(i,j,k) += H*(uf - uvel(i,j,k))/(alpha[iter]*p->dt);
+            a->fbw1(i,j,k) = min(a->fbw1(i,j,k) + H, 1.0);
+            }
         continue;
+        }
 
         uf = u_fb(0) + u_fb(4)*(p->pos1_z() - c_(2)) - u_fb(5)*(p->pos1_y() - c_(1));
         
@@ -240,7 +328,21 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
     VLOOP
     {
         if(amr_cover!=nullptr && amr_cover[IJK])
+        {
+            H = cover_share(p,a,1,sfh[1]!=nullptr ? (*sfh[1])(i,j,k) : 0.0);
+            
+            if(H>0.0)
+            {
+            vf = u_fb(1) + u_fb(5)*(p->pos2_x() - c_(0)) - u_fb(3)*(p->pos2_z() - c_(2));
+            
+            if(fish_!=nullptr)
+            vf += deform_vel(p->pos2_x(),p->pos2_y(),p->pos2_z())(1);
+            
+            fy(i,j,k) += H*(vf - vvel(i,j,k))/(alpha[iter]*p->dt);
+            a->fbw2(i,j,k) = min(a->fbw2(i,j,k) + H, 1.0);
+            }
         continue;
+        }
 
         vf = u_fb(1) + u_fb(5)*(p->pos2_x() - c_(0)) - u_fb(3)*(p->pos2_z() - c_(2));
         
@@ -296,7 +398,21 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
     WLOOP
     {
         if(amr_cover!=nullptr && amr_cover[IJK])
+        {
+            H = cover_share(p,a,2,sfh[2]!=nullptr ? (*sfh[2])(i,j,k) : 0.0);
+            
+            if(H>0.0)
+            {
+            wf = u_fb(2) + u_fb(3)*(p->pos3_y() - c_(1)) - u_fb(4)*(p->pos3_x() - c_(0));
+            
+            if(fish_!=nullptr)
+            wf += deform_vel(p->pos3_x(),p->pos3_y(),p->pos3_z())(2);
+            
+            fz(i,j,k) += H*(wf - wvel(i,j,k))/(alpha[iter]*p->dt);
+            a->fbw3(i,j,k) = min(a->fbw3(i,j,k) + H, 1.0);
+            }
         continue;
+        }
 
         wf = u_fb(2) + u_fb(3)*(p->pos3_y() - c_(1)) - u_fb(4)*(p->pos3_x() - c_(0));
         

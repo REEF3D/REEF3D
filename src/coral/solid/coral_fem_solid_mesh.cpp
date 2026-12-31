@@ -438,6 +438,13 @@ void fem_solid::count_bodies()
     for(int i=0; i<nnode(); ++i)
     if(comp[i]>=0 && fixed[i])
     body_fixed[comp[i]] = 1;
+    if(!nhold.empty())
+    {
+        bhold.assign(nc,0);
+        for(int i=0; i<nnode(); ++i)
+        if(comp[i]>=0 && nhold[i]>=0)
+        bhold[comp[i]] |= 1<<nhold[i];
+    }
 }
 
 // ----------------------------------------------------------------------

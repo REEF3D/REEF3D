@@ -52,6 +52,11 @@ Architect: Hans Bihs
 // call of the step); the RK stages reuse vb. No breaking in the relaxation zones (ioflow::relax_boxes), with A 405 < 1
 // only in their outer fraction A 405.
 //
+// Mesh refinement (G 1): one tracking over level 0 and the patches (breaking_crest3d, bc3_grid), run here once per step:
+// a crest is found and followed on the finest grid at its position, its ray samples the finest grid, and level 0
+// and every patch (fnpf_amr::patch_breaking) are painted in their own cells. The onset, the strength and the dissipation
+// per unit viscosity are those of the refined crest.
+//
 // Surf zone settings: A352 0 and a coastline band A341 ~10 (A343 1). The A352 filter (A354 0.6) flattens
 // the fronts before B reaches the threshold, and the breaking point is that of A350 1 again; without the
 // filter and with the default band A341 2 the swash zone can go unstable.
@@ -128,8 +133,19 @@ void fnpf_breaking::breaking_zones(lexer *p, ioflow *pflow)
         const double fr = MAX(p->A405,0.0);
         const double tol = 1.0e-6*(p->global_xmax-p->global_xmin);
         
+        // (the box of a zone reaches as far beyond the boundary as into the domain: its part in the domain counts, before
+        // A 405 0.5 left no part of the zone free of crest points)
         for(size_t q=0; q+3<b.size(); q+=4)
         {
+            b[q] = MAX(b[q],p->global_xmin);
+            b[q+1] = MIN(b[q+1],p->global_xmax);
+
+            if(p->j_dir==1)
+            {
+            b[q+2] = MAX(b[q+2],p->global_ymin);
+            b[q+3] = MIN(b[q+3],p->global_ymax);
+            }
+
             const bool atxs = b[q]<=p->global_xmin+tol, atxe = b[q+1]>=p->global_xmax-tol;
             const double lx = b[q+1]-b[q];
             
@@ -162,6 +178,8 @@ void fnpf_breaking::breaking_zones(lexer *p, ioflow *pflow)
         cout<<"A 350 4: crest points also in the inner "<<100.0*(1.0-fr)<<" % of the relaxation zones (A 405)"<<endl;
     }
     
+    bt_box = b;
+
     SLICELOOP4
     {
     bt_zone(i,j) = 0;
@@ -172,6 +190,77 @@ void fnpf_breaking::breaking_zones(lexer *p, ioflow *pflow)
     }
 
     bt_zone_built = true;
+}
+
+// the horizontal surface velocity grad Fi_s at t^n
+void fnpf_breaking::crest_velocity(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    SLICELOOP4
+    {
+        bt_us(i,j) = (c->Fifsf(i+1,j)-c->Fifsf(i-1,j))/(p->XP[IP1]-p->XP[IM1]);
+        bt_vs(i,j) = (p->j_dir==1) ? (c->Fifsf(i,j+1)-c->Fifsf(i,j-1))/(p->YP[JP1]-p->YP[JM1]) : 0.0;
+    }
+
+    pgc->gcsl_start4(p,bt_us,1);
+    pgc->gcsl_start4(p,bt_vs,1);
+}
+
+void fnpf_breaking::crest_paint(lexer *p, fdm_fnpf *c, ghostcell *pgc, fnpf_breaking *b0, bc3_grid &G, double shift, bool only_pa)
+{
+    if(!only_pa)
+    SLICELOOP4
+    {
+        c->vb(i,j) = 0.0;
+        c->breaking(i,j) = 0;
+    }
+
+    SLICELOOP4
+    bt_pa(i,j) = 0.0;
+
+    G.vb = only_pa ? nullptr : static_cast<slice*>(&c->vb);
+    G.brk = only_pa ? nullptr : c->breaking.V;
+    G.pa = &bt_pa;
+    b0->bt->paint(p,G,shift,true);
+
+    if(only_pa)
+    return;
+
+    // the surf zone of the filter (A 352), the coastline viscosity as on level 0
+    bt_db = b0->bt_db;
+    coast_viscosity(p,c,pgc);
+
+    SLICELOOP4
+    c->breaklog(i,j) = c->breaking(i,j);
+}
+
+void fnpf_breaking::bt_ini(lexer *p)
+{
+    bt = new breaking_crest3d(p);
+    bt->Bon = p->A359;
+    bt->slope_end = tan(p->A360*PI/180.0);
+    bt->deep = p->A367;
+    bt->Tdom = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
+    bt->BonN = MAX(p->A369,0.0);
+
+    // candidates (rays, log) below the lowest onset threshold, that of N = 30 cells per wavelength
+    if(bt->BonN>0.0)
+    bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0)));
+
+    // A 350 5: Derakhti et al. (2018) strength and duration, absorbing pressure (breaking_crest3d.h)
+    if(p->A350==5)
+    {
+        bt->model = 5;
+        // A 367: 1 the slope law of Romero et al. (2012) (default), 2 the Gamma law of D18, 0 off
+        bt->deep = (p->A367==1) ? 2 : ((p->A367==2) ? 1 : 0);
+        bt->bmax = MAX(p->A407,0.0);
+        bt->tau = MAX(p->A408,0.0);
+        bt->win = MAX(p->A411,1.0e-6);
+        bt->Slim = (p->A404>0.0) ? p->A404 : 1.0e20;
+        // A 412: dissipation of the deep-water breakers, 1 viscosity, 2 absorbing pressure, 3 half each (default)
+        bt->fvisc = (p->A412==1) ? 1.0 : ((p->A412==2) ? 0.0 : 0.5);
+        // the window below the lowest onset threshold is sampled as well
+        bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0) - bt->win));
+    }
 }
 
 void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &eta_n, slice &Fifsf, double alpha)
@@ -189,34 +278,7 @@ void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, s
     const double t = p->simtime;
 
     if(bt==nullptr)
-    {
-        bt = new breaking_crest3d(p);
-        bt->Bon = p->A359;
-        bt->slope_end = tan(p->A360*PI/180.0);
-        bt->deep = p->A367;
-        bt->Tdom = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
-        bt->BonN = MAX(p->A369,0.0);
-
-        // candidates (rays, log) below the lowest onset threshold, that of N = 30 cells per wavelength
-        if(bt->BonN>0.0)
-        bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0)));
-
-        // A 350 5: Derakhti et al. (2018) strength and duration, absorbing pressure (breaking_crest3d.h)
-        if(p->A350==5)
-        {
-            bt->model = 5;
-            // A 367: 1 the slope law of Romero et al. (2012) (default), 2 the Gamma law of D18, 0 off
-            bt->deep = (p->A367==1) ? 2 : ((p->A367==2) ? 1 : 0);
-            bt->bmax = MAX(p->A407,0.0);
-            bt->tau = MAX(p->A408,0.0);
-            bt->win = MAX(p->A411,1.0e-6);
-            bt->Slim = (p->A404>0.0) ? p->A404 : 1.0e20;
-            // A 412: dissipation of the deep-water breakers, 1 viscosity, 2 absorbing pressure, 3 half each (default)
-            bt->fvisc = (p->A412==1) ? 1.0 : ((p->A412==2) ? 0.0 : 0.5);
-            // the window below the lowest onset threshold is sampled as well
-            bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0) - bt->win));
-        }
-    }
+    bt_ini(p);
 
     // A 350 5: eta_t of the step (the absorbing pressure is matched to eps with it), the explicit limit of the pressure
     if(p->A350==5)
@@ -233,30 +295,48 @@ void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, s
 
     bt->Hmin = 2.0*c->wd_criterion;
 
-    // surface velocity grad Fi_s at t^n
-    SLICELOOP4
+    crest_velocity(p,c,pgc);
+
+    // the grids of the tracking: level 0, with mesh refinement also the patches of this rank
+    bool multi = false;
+    bool gall = false;
+    std::vector<bc3_grid> GL(1,breaking_crest3d::grid0(p));
+    std::vector<fdm_fnpf*> fd(1,c);
+    std::vector<fnpf_breaking*> fb(1,this);
+
     {
-        bt_us(i,j) = (c->Fifsf(i+1,j)-c->Fifsf(i-1,j))/(p->XP[IP1]-p->XP[IM1]);
-        bt_vs(i,j) = (p->j_dir==1) ? (c->Fifsf(i,j+1)-c->Fifsf(i,j-1))/(p->YP[JP1]-p->YP[JM1]) : 0.0;
+        bc3_grid &G = GL[0];
+        G.eta = &c->eta;
+        G.us = &bt_us;
+        G.vs = &bt_vs;
+        G.WL = &c->WL;
+        G.phi = &c->Fifsf;
+        G.zone = bt_zone_built ? bt_zone.V : nullptr;
+        G.vb = &c->vb;
+        G.brk = c->breaking.V;
+        G.pa = (p->A350==5) ? &bt_pa : nullptr;
     }
 
-    pgc->gcsl_start4(p,bt_us,1);
-    pgc->gcsl_start4(p,bt_vs,1);
+    if(bt_amr!=nullptr)
+    multi = bt_amr->crest_patches(p,pgc,alpha,GL,fd,fb,gall);
 
-    bt->detect(p,pgc,c->eta,bt_us,bt_vs,c->WL,bt_zone_built ? bt_zone.V : nullptr,t,&c->Fifsf);
+    bt->detect(p,pgc,GL,t,multi,gall);
 
     // dissipation of the damping per unit viscosity, crest length and ray length
     const double fe = (p->A357==1 || p->A357==3) ? p->A366 : 0.0;
     const double ff = (p->A357==1 || p->A357==2) ? 1.0 : 0.0;
 
-    auto integrand = [&](const bc3_point &R, double x, double y)
+    const bc3_fn integrand = [&](const bc3_point &R, int ig, double x, double y)
     {
+        lexer *q = GL[ig].p;
+        slice &e = fd[ig]->eta;
+        slice &f = fd[ig]->Fifsf;
         const double dd = R.d;
-        const double em = bt->ip(p,c->eta,x-dd*R.nx,y-dd*R.ny);
-        const double ep = bt->ip(p,c->eta,x+dd*R.nx,y+dd*R.ny);
-        const double fm = bt->ip(p,c->Fifsf,x-dd*R.nx,y-dd*R.ny);
-        const double f0 = bt->ip(p,c->Fifsf,x,y);
-        const double fp = bt->ip(p,c->Fifsf,x+dd*R.nx,y+dd*R.ny);
+        const double em = bt->ip(q,e,x-dd*R.nx,y-dd*R.ny);
+        const double ep = bt->ip(q,e,x+dd*R.nx,y+dd*R.ny);
+        const double fm = bt->ip(q,f,x-dd*R.nx,y-dd*R.ny);
+        const double f0 = bt->ip(q,f,x,y);
+        const double fp = bt->ip(q,f,x+dd*R.nx,y+dd*R.ny);
 
         if(std::isnan(em) || std::isnan(ep) || std::isnan(fm) || std::isnan(f0) || std::isnan(fp))
         return 0.0;
@@ -265,9 +345,9 @@ void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, s
     };
 
     // A 350 5: dissipation of the absorbing pressure per unit coefficient, int S eta_t^2 ds
-    const std::function<double(const bc3_point&, double, double)> integrand_pa = [&](const bc3_point &R, double x, double y)
+    const bc3_fn integrand_pa = [&](const bc3_point &R, int ig, double x, double y)
     {
-        const double e = bt->ip(p,bt_et,x,y);
+        const double e = bt->ip(GL[ig].p,fb[ig]->bt_et,x,y);
 
         return std::isnan(e) ? 0.0 : e*e;
     };
@@ -301,10 +381,7 @@ void fnpf_breaking::breaking_barthelemy(lexer *p, fdm_fnpf *c, ghostcell *pgc, s
         bt_pa(i,j) = 0.0;
     }
 
-    if(p->A350==5)
-    bt->rays(p,pgc,c->eta,c->WL,t,sback,integrand,epsf,c->vb,c->breaking.V,nullptr,&integrand_pa,&bt_pa);
-    else
-    bt->rays(p,pgc,c->eta,c->WL,t,sback,integrand,epsf,c->vb,c->breaking.V,nullptr);
+    bt->rays(p,pgc,GL,t,sback,integrand,epsf,(p->A350==5) ? &integrand_pa : nullptr,multi);
 
     // still-water depth of the deepest onset so far: the surf zone for the filter (A352)
     bt_db = MAX(bt_db, bt->deepest_onset);
@@ -400,4 +477,120 @@ void fnpf_breaking::absorb(lexer *p, fdm_fnpf *c, slice &ek, slice &fk)
 
     SLICELOOP4
     fk(i,j) -= bt_pa(i,j)*ek(i,j);
+}
+
+// a time step that may be repeated with a smaller dt (A 310 5, A 406): the breaking comes at the end of a step, so the
+// rejected step has moved the crests, their speeds and onsets and the pressure of the breakers on
+void fnpf_breaking::breaking_save(lexer *p, fdm_fnpf *c)
+{
+    if(p->A350<=0)
+    return;
+
+    if(bt_sv==nullptr)
+    {
+        bt_sv = new bc3_state;
+        sv_pa = new slice4(p);
+        sv_tb = new slice4(p);
+        sv_br = new sliceint4(p);
+    }
+
+    if(bt!=nullptr)
+    bt->save(*bt_sv);
+
+    SLICELOOP4
+    {
+        (*sv_pa)(i,j) = bt_pa(i,j);
+        (*sv_tb)(i,j) = t_break(i,j);
+        (*sv_br)(i,j) = c->breaking(i,j);
+    }
+
+    sv_count = bt_count;
+    sv_time = bt_time;
+    sv_db = bt_db;
+}
+
+void fnpf_breaking::breaking_restore(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    if(p->A350<=0 || bt_sv==nullptr)
+    return;
+
+    // (a tracking made in the rejected step itself: bt_sv is empty, as a new one)
+    if(bt!=nullptr)
+    bt->restore(*bt_sv);
+
+    SLICELOOP4
+    {
+        bt_pa(i,j) = (*sv_pa)(i,j);
+        t_break(i,j) = (*sv_tb)(i,j);
+        c->breaking(i,j) = (*sv_br)(i,j);
+    }
+
+    pgc->gcsl_start4int(p,c->breaking,50);
+
+    // A 350 1: the repeat starts its flags from 0 as every step does (breaking_baquet_wd); without this it kept those of
+    // the step before
+    count_n = p->count-1;
+
+    bt_count = sv_count;
+    bt_time = sv_time;
+    bt_db = sv_db;
+}
+
+// checkpoints (P 48, I 45): the pressure of the breakers, which the first stage of the next step takes, and the onset times
+// of A 350 2, 3
+void fnpf_breaking::ckpt_fields(lexer *p, const std::function<void(const char*, char, double*)> &fd)
+{
+    if(p->A350==2 || p->A350==3)
+    fd("brk_t",'S',t_break.V);
+
+    if(p->A350==5)
+    fd("brk_pa",'S',bt_pa.V);
+}
+
+// the crest tracking (A 350 4, 5), empty: there is none yet
+void fnpf_breaking::ckpt_state(std::vector<double> &v) const
+{
+    v.clear();
+
+    if(bt==nullptr)
+    return;
+
+    bt->ckpt_state(v);
+    v.insert(v.end(),{bt_time,bt_db});
+}
+
+void fnpf_breaking::ckpt_restore(lexer *p, const std::vector<std::vector<double>> &blobs, bool same)
+{
+    if(p->A350!=4 && p->A350!=5)
+    return;
+
+    std::vector<std::vector<double>> b = blobs;
+    double t = -1.0e20, db = -1.0e20;
+
+    for(std::vector<double> &v : b)
+    {
+        // a checkpoint without the tracking (another breaking model, an earlier version): it starts anew
+        if(v.size()<11)
+        return;
+
+        db = v.back();
+        v.pop_back();
+        t = v.back();
+        v.pop_back();
+    }
+
+    if(b.empty())
+    return;
+
+    bt_ini(p);
+
+    if(bt->ckpt_restore(p,b,same))
+    {
+        bt_time = t;
+        bt_db = db;
+        return;
+    }
+
+    delete bt;
+    bt = nullptr;
 }

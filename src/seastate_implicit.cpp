@@ -979,6 +979,8 @@ void seastate_implicit::copy_config(const seastate_implicit &o)
     wU = o.wU;
     wD = o.wD;
     vN = o.vN;
+    wls = o.wls;
+    wlny = o.wlny;
     icC = o.icC;
     icH = o.icH;
     icD = o.icD;
@@ -2800,6 +2802,7 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
     const int o = l*ndir;
 
     const double *__restrict Dl = Dsrc + b0, *__restrict Pl = Psrc + b0;
+    const double wloss = (wls!=nullptr) ? double((*wls)[(size_t(ic)*size_t(wlny)+size_t(jc))*size_t(nsig)+size_t(l)]) : 0.0;
     const float *__restrict Nol = Nold + b0, *__restrict NWl = NW + b0, *__restrict NEl = NE + b0;
     const float *__restrict NSl = NS + b0, *__restrict NNl = NN + b0, *__restrict Nlp_ = Nlp;
     const double *__restrict qc_ = qc.data(), *__restrict qs_ = qs.data(), *__restrict rth_ = rth.data();
@@ -2833,7 +2836,7 @@ void seastate_implicit::cell(lexer *p, fdm_seastate *e, int q, int ci, int cj, c
 
         // diagonal: 1/dt + outflow (+ D)
         di_[n] = rdt + (pos(cxe) - neg(cxw))*rdx + (pos(cyn) - neg(cys))*rdy
-                     + (pos(csu) - neg(csl))*rdsig + Dl[n] + (pos(ctp) - neg(ctm))*rth_[n];
+                     + (pos(csu) - neg(csl))*rdsig + Dl[n] + (pos(ctp) - neg(ctm))*rth_[n] + wloss;
 
         // right-hand side: old time level + inflow from the neighbours and from l+1 (+ P)
         rh_[n] = rdt*double(Nol[n]) + Pl[n]

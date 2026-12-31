@@ -63,6 +63,51 @@ namespace
         Eigen::VectorXd b, x;
     };
     std::unique_ptr<theta_lu> tlu;
+    
+    // A 343 1 (the default) in a case without a coastline: A 343 0, i.e. no bound of the time step by a coastline
+    // (fnpf_timestep::theta_step) and the step on the Metal GPU (N 60 1). Only where the waves stay clear of the bed:
+    // the still water in every column at least 1 x the wave height of the input deep with the breaking A 350 1, 5 x
+    // without a breaking model. Below that the larger step fails or is repeated where the small one gets through
+    // (flume with a shelf and a reflecting wall, Metal GPU/FNPF_device validation 39). The breaking models that track
+    // the crests (A 350 2, 4, 5) keep their step; bodies and mesh refinement have bounds of their own
+    void no_coastline(lexer *p, ghostcell *pgc)
+    {
+    if(p->A343!=1 || p->A350>1 || p->X10>0 || p->G1>0 || p->amr_patch>0 || p->wetfix!=nullptr || p->A450>0 || p->A379_1>0.0)
+    return;
+    
+    int i,j;
+    double h = 1.0e20;
+    
+    SLICELOOP4
+    h = MIN(h, p->wd - p->bed[IJ]);
+    
+    h = pgc->globalmin(h);
+    
+    if(h<=p->A344)
+    return;
+    
+    const double H = p->B90>0 ? MAX(p->B91==1 ? p->B91_1 : 0.0, p->B93==1 ? p->B93_1 : 0.0) : 2.0*p->A301_1;
+    const double lim = p->A350==1 ? 1.0 : 5.0;
+    const bool off = (H>0.0 && h>=lim*H);
+    
+    if(off)
+    p->A343 = 0;
+    
+    if(p->mpirank!=0)
+    return;
+    
+    cout<<"A 310 5: no dry column, smallest still-water depth "<<h<<" m, ";
+    
+    if(H>0.0)
+    cout<<"wave height of the input "<<H<<" m: ";
+    else
+    cout<<"wave height not known from the input: ";
+    
+    if(off)
+    cout<<"A 343 0, the time step without the bound of a coastline"<<endl;
+    else
+    cout<<"A 343 1 stays, the time step at most that of RK3 (A 343 0 in ctrl.txt: without this bound)"<<endl;
+    }
 }
 
 // theta and beta of the column (i,j): theta and beta, or with A 379 the off-centred theta near the coastline and its
@@ -117,7 +162,6 @@ fnpf_theta::fnpf_theta(lexer *p, fdm_fnpf *c, ghostcell *pgc) : fnpf_ini(p,c,pgc
     // mesh refinement (fnpf_amr_theta.cpp): the patches without coastline or bodies
     if(p->G1>0 && lsolv==2)         {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) with REEFMG only (A 306 1)"<<endl;}
     if(p->G1>0 && p->X10>0)         {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) without resolved bodies (X 10 0)"<<endl;}
-    if(p->G1>0 && p->A350>4)        {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) with breaking A 350 0-4 (as RK3)"<<endl;}
     if(p->G1>0 && p->G30==1)        {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) with the patches off the coastline (G 30 0)"<<endl;}
     if(p->G1>0 && p->G7==1)         {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) without subcycling (G 7 0)"<<endl;}
     if(p->G1>0 && p->A328==1)       {bad=1; if(p->mpirank==0) cout<<"A 310 5: mesh refinement (G 1) with explicit sigma cross terms (A 328 0)"<<endl;}
@@ -143,6 +187,8 @@ fnpf_theta::fnpf_theta(lexer *p, fdm_fnpf *c, ghostcell *pgc) : fnpf_ini(p,c,pgc
     
     plap0 = new fnpf_laplace_cds2(p);
     plap = plap0;
+    
+    no_coastline(p,pgc);
     
     // A 343 1: the free-surface conditions with wetting-drying, as RK3
     if(p->A343==0)
@@ -222,6 +268,32 @@ void fnpf_theta::solve_check(lexer *p)
     }
 }
 
+// checkpoints (P 48, I 45): the time level before (predictor and Adams-Bashforth 2), without it the first step of a
+// restart was an Euler step; theta of the columns next to the coastline of the start (A 379)
+void fnpf_theta::ckpt_fields(const std::function<void(const char*, char, double*)> &fd)
+{
+    fd("th_Neo",'S',Neo.V); fd("th_Nfo",'S',Nfo.V); fd("th_eko",'S',eko.V); fd("th_fko",'S',fko.V);
+
+    if(thloc)
+    fd("th_thl",'S',thl.V);
+}
+
+void fnpf_theta::ckpt_state(std::vector<double> &v) const
+{
+    v = {double(nstep),dt_prev,double(retry_steps),double(thset)};
+}
+
+void fnpf_theta::ckpt_restore(const std::vector<double> &v)
+{
+    if(v.size()<4)
+    return;
+
+    nstep = int(v[0]);
+    dt_prev = v[1];
+    retry_steps = int(v[2]);
+    thset = thloc && v[3]>0.5;
+}
+
 void fnpf_theta::state_save(lexer *p, fdm_fnpf *c)
 {
     const int nf = p->imax*p->jmax*(p->kmax+2);
@@ -246,6 +318,8 @@ void fnpf_theta::state_save(lexer *p, fdm_fnpf *c)
     
     sv_dtprev = dt_prev;
     sv_nstep = nstep;
+
+    pf->breaking_save(p,c);
 }
 
 // the state at t^n and the fields derived from it as at the end of the last step
@@ -270,6 +344,8 @@ void fnpf_theta::state_restore(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pf
     dt_prev = sv_dtprev;
     nstep = sv_nstep;
     
+    pf->breaking_restore(p,c,pgc);
+
     pgc->gcsl_start4(p,c->eta,gcval_eta);
     pgc->gcsl_start4(p,c->Fifsf,gcval_fifsf);
     pgc->gcsl_start4(p,c->vb,1);
@@ -691,10 +767,15 @@ void fnpf_theta::corrector_state(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *
     
     {fnpf_prof::scope ps_(fnpf_prof::fsfbc); pf->dfsfbc(p,c,pgc,erk2);}
     SLICELOOP4
-    {
-    nFm(i,j) = 0.5*(Nf(i,j) + c->K(i,j) + g*erk2(i,j));
     kF1(i,j) = c->K(i,j);
-    }
+
+    // A 350 5: the absorbing surface pressure at t^n+1 as at t^n (Nf); without it here the corrector passes took it with
+    // half its weight only
+    if(p->A350==5)
+    pf->absorb(p,c,kE1,kF1);
+
+    SLICELOOP4
+    nFm(i,j) = 0.5*(Nf(i,j) + kF1(i,j) + g*erk2(i,j));
     
     // the change of N of this pass through (I + dt/2 (Fx Dx + Fy Dy))^-1, Dx, Dy upwind: Newton for the advection
     // of the free-surface conditions (eta_t + Fx Ex, Fifsf_t + Fx^2/2: both advect with Fx), so that the passes

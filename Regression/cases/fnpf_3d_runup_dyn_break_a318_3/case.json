@@ -1,0 +1,20 @@
+{
+ "base": "fnpf_3d_runup_dyn_break",
+ "ctrl_add": [
+  "A 318 3"
+ ],
+ "description": "fnpf_3d_runup_dyn_break (run-up on the coast of geo.dat, A 343 2, breaking A 350 1) with A 318 3: the mean of both sides where the seven cells of the stencil are wet, the upwinded gradient next to dry cells and at a jump of the water level of more than the water depth between two cells.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "wetdry",
+  "runup",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF A 318 3 with wetting and drying (fnpf_fsfbc_wd::fsfdisc, x and y)"
+ ],
+ "architect": "Hans Bihs"
+}

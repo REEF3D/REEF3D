@@ -1,0 +1,19 @@
+{
+ "description": "REEF3D::SEASTATE with its own diffraction (A 718 4): the narrow swell past a semi-infinite breakwater of seastate_2d_phase46_transfer without a file: the bands, directions and cells from the first solution, the mild-slope equation for every band, then everything as with A 718 3: parameters, handover (A 760) and nesting output (A 785). Validation in Dropbox SEASTATE/validation/105_seastate_own_diffraction.",
+ "solver": "seastate",
+ "np": 1,
+ "steps": 1,
+ "files": [
+  "seastate-bathy.dat",
+  "seastate-spcout.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_mildslope",
+  "seastate_f_mildslope"
+ ]
+}

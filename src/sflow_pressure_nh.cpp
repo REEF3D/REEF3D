@@ -36,10 +36,25 @@ int sflow_pressure_nh::is_active(lexer *p, fdm2D *b, int ii, int jj)
     return active(p,b);
 }
 
+int sflow_pressure_nh::is_nhcell(lexer *p, fdm2D *b, int ii, int jj)
+{
+    i=ii;
+    j=jj;
+    return nhcell(p,b);
+}
+
 int sflow_pressure_nh::active(lexer *p, fdm2D *b)
 {
     // non-hydrostatic pressure is solved in wet, deep, non-breaking cells
-    if(p->wet[IJ]==0 || p->deep[IJ]==0 || b->breaking(i,j)>0)
+    if(b->breaking(i,j)>0)
+    return 0;
+
+    return nhcell(p,b);
+}
+
+int sflow_pressure_nh::nhcell(lexer *p, fdm2D *b)
+{
+    if(p->wet[IJ]==0 || p->deep[IJ]==0)
     return 0;
     
     // next to a dry cell: hydrostatic; A 221 2: dry land above the water of a deep cell is a wall (sflow_drywall.h)

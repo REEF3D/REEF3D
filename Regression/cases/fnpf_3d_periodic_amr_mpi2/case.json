@@ -1,0 +1,28 @@
+{
+ "base": "fnpf_3d_periodic_amr",
+ "np": 2,
+ "control_set": {
+  "M 20": "3"
+ },
+ "control_add": [
+  "M 30 1 2 1"
+ ],
+ "same_as": "fnpf_3d_periodic_amr",
+ "same_as_rtol": 1e-06,
+ "description": "fnpf_3d_periodic_amr on two ranks (1 2 1); same_as the run on one rank. ",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "periodic",
+  "mpi"
+ ],
+ "covers": [
+  "periodic sides across ranks (read_grid: periodic_slice)"
+ ],
+ "architect": "Hans Bihs",
+ "same_as_skip": [
+  "REEF3D_FNPF_AMR/REEF3D_FNPF_AMR_log.dat"
+ ]
+}

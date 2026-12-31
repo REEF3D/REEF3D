@@ -21,9 +21,12 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pjm_corr_device.h"
+#include"host_threads.h"
+#include"cfd_share.h"
 #include"outflow_pressure.h"
 #include"cfd_device_kernels.h"
 #include"reefmg_device.h"
+#include<sstream>
 #include"idiff2_FS_device.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -40,8 +43,12 @@ Architect: Hans Bihs
 #include<cmath>
 #include<unistd.h>
 
+pjm_corr_device *pjm_corr_device::self = nullptr;
+
 pjm_corr_device::pjm_corr_device(lexer *p)
 {
+    self = this;
+
     if(const char *e=getenv("REEF3D_CFD_DEVICE_PCHECK"))
     chk = (e[0]=='1');
 
@@ -52,10 +59,16 @@ pjm_corr_device::pjm_corr_device(lexer *p)
     ptol = atof(e);
 
     sweeps = p->N19>0 ? p->N19 : 2;
+
+    if(const char *e=getenv("REEF3D_CFD_DEVICE_PSOLVE"))
+    minres = (e[0]!='0');
 }
 
 pjm_corr_device::~pjm_corr_device()
 {
+    if(self==this)
+    self = nullptr;
+
     delete rmg;
     delete dev;
 }
@@ -88,8 +101,10 @@ bool pjm_corr_device::use(lexer *p, density *pd)
     why = "another density than the two-phase density of the level set";
     else if(p->W30>0 || p->W32>0)
     why = "compressible air (W 30, W 32)";
-    else if(gfm_single(p))
-    why = "the single phase of PIC (F 81)";
+    else if(p->F41==2)
+    why = "the pressure of closed air pockets (F 41 2)";
+    else if(gfm_single(p) && p->X10>0)
+    why = "the single phase (F 41 1, F 81 1) with floating bodies";
     else if(p->X49>0)
     why = "the share of the direct forcing in the faces (X 49)";
     else if(solid_walls(p))
@@ -119,8 +134,9 @@ void pjm_corr_device::off(lexer *p, const char *why)
     cout<<"N 60: "<<why<<" - the projection runs on the CPU"<<endl;
 }
 
-// the levels of the hierarchy of the whole grid, as reefmg_core::device_setup makes them for one rank
-static void pjm_rmg_levels(lexer *p, std::vector<rmg_level_desc> &rdesc, std::vector<std::vector<double> > &rhx,
+// the levels of the hierarchy of the whole grid, as reefmg_core::device_setup makes them for one rank; deep: on to one
+// column, which a sweep solves (7 cells take more than 16)
+static void pjm_rmg_levels(lexer *p, bool deep, std::vector<rmg_level_desc> &rdesc, std::vector<std::vector<double> > &rhx,
                            std::vector<std::vector<double> > &rhy)
 {
     const int gx0 = p->knox, gy0 = p->knoy, nz = p->knoz;
@@ -148,8 +164,15 @@ static void pjm_rmg_levels(lexer *p, std::vector<rmg_level_desc> &rdesc, std::ve
 
     while(true)
     {
-        const bool cx = ax>=8 || (ax>=2 && ay>=8);
-        const bool cy = ay>=8 || (ay>=2 && ax>=8);
+        bool cx = ax>=8 || (ax>=2 && ay>=8);
+        bool cy = ay>=8 || (ay>=2 && ax>=8);
+
+        if(deep && !cx && !cy)
+        {
+        cx = ax>1;
+        cy = ay>1;
+        }
+
         int rx = cx ? 2 : 1, ry = cy ? 2 : 1;
 
         if(cx && cy)
@@ -226,7 +249,7 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
     const bool h16 = (p->N21!=32);
     std::vector<rmg_level_desc> rdesc;
     std::vector<std::vector<double> > rhx, rhy;
-    pjm_rmg_levels(p,rdesc,rhx,rhy);
+    pjm_rmg_levels(p,minres,rdesc,rhx,rhy);
 
     const rmg_layout lay(p->knox,p->knoy,p->knoz,h16,true);
     const long page = sysconf(_SC_PAGESIZE)>0 ? sysconf(_SC_PAGESIZE) : 16384;
@@ -318,7 +341,7 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
 
     if(p->mpirank==0)
     cout<<"N 60 "<<p->N60<<": the projection on the device: "<<dev->name()<<" - the rows from the level set by a kernel, "
-        <<nlev<<" levels of REEFMG on "<<rmg->name()<<", BiCGStab in single precision to "<<ptol
+        <<nlev<<" levels of REEFMG on "<<rmg->name()<<(minres ? ", one V-cycle per iteration" : ", BiCGStab")<<" in single precision to "<<ptol
         <<", the correction of the pressure and the velocities by a kernel"<<endl;
 
     return true;
@@ -355,6 +378,9 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
     unsigned char *M = fx + bM;
     std::memset(M,0,size_t(3*nbox));
     outc.clear();
+    outg.clear();
+    sides = 0;
+    sidesnew = true;
 
     const char *why = nullptr;
     long ndirichlet = 0;
@@ -414,6 +440,16 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
             md |= 1<<q;
             ++ndirichlet;
 
+            // on a side of the grid (x+, x-, y+, y-)
+            if(q==0 && i==p->knox-1) sides |= 2;
+            if(q==1 && i==0)         sides |= 1;
+            if(q==2 && j==p->knoy-1) sides |= 8;
+            if(q==3 && j==0)         sides |= 4;
+
+            if(q==0 && p->IO[Ip1JK]==2)
+            for(int l=1; l<4; ++l)
+            outg.push_back(int(IJK + long(l)*p->jmax*p->kmax));
+
             // an outflow face whose pressure is not that of the cell: the value of the correction there
             // is outflow_pressure() - p, not 0
             if(q==0 && p->IO[Ip1JK]==2 && pfix)
@@ -442,8 +478,11 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
         in[0][IJK] = 1;
     }
 
-    // a closed domain: one face keeps the fixed value as the level of the pressure
-    if(ndirichlet==0)
+    noopen = (ndirichlet==0);
+
+    // a closed domain: one face keeps the fixed value as the level of the pressure (the single phase has it at
+    // the free surface)
+    if(ndirichlet==0 && !gfm_single(p))
     {
         if(pin_g<0)
         why = "a domain without a boundary face";
@@ -457,6 +496,9 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
 
         M[3*pin_g] = (unsigned char)(M[3*pin_g] & ~(1<<pin_bit));
         M[3*pin_g+1] = (unsigned char)(M[3*pin_g+1] | (1<<pin_bit));
+
+        const int sbit[6] = {2,1,8,4,0,0};
+        sides |= sbit[pin_bit];
         }
     }
 
@@ -511,7 +553,7 @@ void pjm_corr_device::par(lexer *p, cfd_host_par &H, double alpha) const
     // array is counted from its start
     const long b = abs ? dev->view_base() : 0;
 
-    H.aU=int(b+oU); H.aV=int(b+oV); H.aW=int(b+oW); H.aPHI=int(b+oPHI); H.aPG=int(b+oPR);
+    H.aU=int(b+oU); H.aV=int(b+oV); H.aW=int(b+oW); H.aPHI=int(b+lPHI); H.aPG=int(b+lPR);
     H.aN0=int(b+oN[0]); H.aN1=int(b+oN[1]); H.aN2=int(b+oN[2]);
     H.aP0=int(b+oP[0]); H.aP1=int(b+oP[1]); H.aP2=int(b+oP[2]);
     H.aNX=int(b+oN[0]); H.aNY=int(b+oN[1]); H.aNZ=int(b+oN[2]);
@@ -530,6 +572,13 @@ void pjm_corr_device::par(lexer *p, cfd_host_par &H, double alpha) const
 
     H.dtu=alpha*p->dt;
     H.rdt=1.0/(alpha*p->dt);
+
+    if(gfm_single(p))
+    {
+    H.pgr = 3;
+    H.q0 = pic_gfm_wet_level(p);
+    H.q1 = pic_gfm_theta(p,0.0,-1.0);      // its lower limit
+    }
 
     H.bM=int(bM);
     H.rP=int(rP); H.rD=int(rD); H.rF=int(rF); H.rU=int(rU); H.rA=int(rA);
@@ -552,7 +601,7 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     bool same = (long(sf[0].size())==ncell);
 
     for(int m=0; m<4 && same; ++m)
-    same = memcmp(sf[m].data(),fl[m],size_t(ncell)*sizeof(int))==0;
+    same = cfd_flags_same(sf[m],fl[m],size_t(ncell),sfgen,m==3);
 
     std::string err;
 
@@ -563,6 +612,28 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
 
         if(!masks(p,a))
         return false;
+    }
+
+    // the single phase in a closed domain full of water: nothing holds the level of the pressure
+    // (the host sets it in a cell, poisson_regions.h)
+    if(gfm_single(p) && noopen)
+    {
+        const double wet = pic_gfm_wet_level(p);
+        bool air = false;
+
+        for(int ci=0; ci<p->knox && !air; ++ci)
+        for(int cj=0; cj<p->knoy && !air; ++cj)
+        for(int ck=p->knoz-1; ck>=0 && !air; --ck)
+        {
+        const long q = (long(ci-p->imin)*p->jmax + cj-p->jmin)*p->kmax + ck-p->kmin;
+        air = (p->flag4[q]>0 && a->phi.V[q]<wet);
+        }
+
+        if(!air)
+        {
+        off(p,"a closed domain full of water is not in the projection of the device");
+        return false;
+        }
     }
 
     const double t1 = tm ? cfd_device_clock::now() : 0.0;
@@ -600,8 +671,22 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     dev->put(oW,w.V,ncell);
     }
 
+    if(!cfd_share::take(cfd_share::PHI,a->phi.V,dev,ncell,p->count,lPHI))
+    {
     dev->put(oPHI,a->phi.V,ncell);
+    lPHI = oPHI;
+    }
+
+    // the pressure beyond the outflow is new (ioflow::pressure_io); the kernel of the correction writes the new
+    // pressure of the cells there
+    cfd_share::patch(cfd_share::PRESS,outg);
+    if(!cfd_share::take(cfd_share::PRESS,a->press.V,dev,ncell,p->count,lPR))
+    {
     dev->put(oPR,a->press.V,ncell);
+    lPR = oPR;
+    }
+
+    cfd_share::drop(cfd_share::PRESS);
 
     // the correction beyond the outflow faces: to the pressure of B 77 there
     const int nout = int(outc.size()/3);
@@ -694,6 +779,109 @@ void pjm_corr_device::compare(lexer *p, fdm *a)
     }
 }
 
+// the coarse levels and the solve of what lies on level 0
+int pjm_corr_device::krylov(lexer *p, double tol, int &bt, double &rel)
+{
+    rmg->coarsen(nlev);
+    rmg->set_batch(bt);
+    rel = 1.0;
+    rmg->set_method(minres ? 1 : 0);
+    int it = rmg->krylov_gpu(nlev,sweeps,sweeps,0,minres ? 2 : 16,1,tol,MIN(MAX(p->N46,1),PMAXIT),rel);
+    bt = rmg->batch();
+
+    // it did not get on: BiCGStab from the start, on the same levels
+    if(minres && !(rel<=1.0001*tol))
+    {
+    ++nbicg;
+    rmg->set_method(0);
+    it += rmg->krylov_gpu(nlev,sweeps,sweeps,0,2,1,tol,MIN(MAX(p->N46,1),PMAXIT),rel);
+    }
+
+    return it;
+}
+
+// The volume correction of PIC (pic_f::volume_correct, F 81 1): the matrix of the projection with the current level set
+// and the right-hand side a->rhsvec, solved to tol; the solution in the cells of the water into q, 0 in the air
+bool pjm_corr_device::volume(lexer *p, fdm *a, field &q, double tol)
+{
+    return takes_volume(p) && self->volume_solve(p,a,q,tol);
+}
+
+bool pjm_corr_device::takes_volume(lexer *p)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_PICVOL"); return !(e!=nullptr && e[0]=='0');}();
+
+    // the projection of this run has made the levels and the bytes of the cells
+    return on && self!=nullptr && !self->failed && !self->chk && self->rmg!=nullptr && gfm_single(p);
+}
+
+bool pjm_corr_device::volume_solve(lexer *p, fdm *a, field &q, double tol)
+{
+    const int *fl[4] = {p->flag4, p->flag1, p->flag2, p->flag3};
+
+    for(int m=0; m<4; ++m)
+    if(!host_same(sf[m].data(),fl[m],size_t(ncell)*sizeof(int)))
+    return false;
+
+    volrhs.assign(size_t(ncell),0.0);
+    n=0;
+    LOOP
+    {
+    volrhs[IJK] = a->rhsvec.V[n];
+    ++n;
+    }
+
+    // the right-hand side where the projection has the velocity u, sent again by every projection
+    // (the level set of now, not the one the projection took from another scheme)
+    abs = false;
+    dev->put(oPHI,a->phi.V,ncell);
+    lPHI = oPHI;
+    lPR = oPR;
+    dev->put(oU,volrhs.data(),ncell);
+
+    cfd_host_par H;
+    par(p,H,1.0);
+    H.first = 1;
+    H.aX0 = H.aU;
+    dev->launch_fixed(CFK_prow,H);
+
+    std::string err;
+    double rel = 1.0;
+
+    if(sidesnew)
+    {
+    rmg->set_sides(minres ? sides : -1);
+    sidesnew = false;
+    }
+
+    // (a device that failed: the projection says so)
+    if(!dev->sync(err))
+    return false;
+
+    krylov(p,tol,vbatch,rel);
+
+    if(!rmg->sync(err))
+    return false;
+
+    const double bn = rmg->krylov_start();
+
+    if(!(rel<=0.1) || !(bn==bn))
+    return false;
+
+    const float *G = (const float*)fx;
+    const double wet = pic_gfm_wet_level(p);
+
+    LOOP
+    q(i,j,k) = a->phi(i,j,k)<wet ? 0.0 : double(G[rU + long(k)*rsk + long(i+1)*rsi + ((i+j)&1)*rhh + ((j+1)>>1)]);
+
+    static bool said = false;
+    if(p->mpirank==0 && !said)
+    cout<<"N 60 "<<p->N60<<": the volume correction of PIC with the solve of the projection on the device"<<endl;
+    said = true;
+
+    return true;
+}
+
 bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w, double alpha, int &iter, double &relres)
 {
     const bool tm = cfd_device_clock::on();
@@ -702,11 +890,14 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
     if(tm)
     t0 = cfd_device_clock::now();
 
-    rmg->coarsen(nlev);
-    rmg->set_batch(batch);
+    if(sidesnew)
+    {
+    rmg->set_sides(minres ? sides : -1);
+    sidesnew = false;
+    }
+
     double rel = 1.0;
-    const int it = rmg->krylov_gpu(nlev,sweeps,sweeps,0,16,1,ptol,MIN(MAX(p->N46,1),PMAXIT),rel);
-    batch = rmg->batch();
+    int it = krylov(p,ptol,batch,rel);
 
     if(!rmg->sync(err))
     {
@@ -715,8 +906,20 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
         return false;
     }
 
-    if(!(rel==rel))
-    p->solver_error = 1;
+    // a solve that broke down or diverged (single precision, BiCGStab): nothing of it is used, the
+    // projection of this stage and of the rest of the run is that of the CPU, with REEFMG's guarded
+    // solve in double and the pressure level of every closed region (poisson_regions.h).  Before, a NaN
+    // stopped the run and a diverged correction went into the velocities
+    // (krylov_start: the norm of the right-hand side; a NaN there leaves rel at 0)
+    const double bn = rmg->krylov_start();
+    if(!(rel<=0.1) || !(bn==bn))
+    {
+        std::ostringstream m;
+        m<<"the pressure solve on the device did not converge (res "<<rel<<" after "<<it<<" iterations)";
+        err = m.str();
+        off(p,err.c_str());
+        return false;
+    }
 
     iter = it;
     relres = rel;
@@ -750,7 +953,7 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
     dev->get_where(oV,in[2].data(),ncell,v.V);
     dev->get_where(oW,in[3].data(),ncell,w.V);
     }
-    dev->get_where(oPR,in[0].data(),ncell,a->press.V);
+    dev->get_where(lPR,in[0].data(),ncell,a->press.V);
 
     ++nstep;
     niter += it;
@@ -770,7 +973,15 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
             cout<<"N 60 time projection on the device: per step "<<(tmask+tput+trow+tsol+tvel+tget)/s<<" s = flags "<<tmask/s
                 <<" + send "<<tput/s<<" + rows "<<trow/s<<" + solve "<<tsol/s<<" + correction "<<tvel/s<<" + read "<<tget/s
                 <<"  (GPU "<<(g-gpu0+rg-rgpu0)/s<<" s: kernels "<<(g-gpu0)/s<<", solve "<<(rg-rgpu0)/s<<"; "<<double(niter)/s<<" iterations, "
-                <<double(rmg->vcycles())/s<<" V-cycles per step, the worst residual reduction "<<worst<<")"<<endl;
+                <<double(rmg->vcycles())/s<<" V-cycles per step, the worst residual reduction "<<worst;
+            if(nbicg>0)
+            cout<<", "<<nbicg<<" solves by BiCGStab since the start";
+            cout<<")"<<endl;
+
+            // REEFMG_DEVICE_PROFILE=1 (Metal): the GPU time of the solves by kernel and level, since the start
+            const std::string prof = rmg->profile_report();
+            if(!prof.empty())
+            cout<<"N 60 the pressure solve by kernel, all steps:"<<endl<<prof<<endl;
             tmask = tput = trow = tsol = tvel = tget = 0.0;
             gpu0 = g;
             rgpu0 = rg;

@@ -1,0 +1,23 @@
+{
+ "base": "cfd_2d_dambreak_block_amr2_sub",
+ "np": 1,
+ "steps": 900,
+ "ctrl_add": [
+  "X 10 1",
+  "X 11 0 0 0 0 0 0",
+  "X 21 2000.0",
+  "X 110 1.05 1.10 0.0 0.01 0.45 0.50"
+ ],
+ "description": "cfd_2d_dambreak_block_amr2_sub with a 6DOF body (held, in the air): F 69 keeps the water outside of the hull (10 % were lost). Since CFD AMR speed 0220 the fluxes at the patch edges agree over these 900 steps; the steps with one time step for all levels come from step 1326 on (--steps 1700), and with bodies in cfd_2d_falling_block_body_amr2_sub_ckpt. No reference: the splash is chaotic, the case passes if it runs through. About 6 minutes.",
+ "tags": [
+  "2d",
+  "6dof",
+  "levelset",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr::lvc_body_end"
+ ],
+ "architect": "Hans Bihs"
+}

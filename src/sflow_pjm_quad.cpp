@@ -261,13 +261,15 @@ void sflow_pjm_quad::ucorr(lexer* p, fdm2D* b, slice &UH, slice &WL, double alph
 {	
     double dx,qb;
     
+    // breaking cells too (nhcell): their own pressure is 0, but without the gradient of h q of their neighbours the forces at
+    // the edge of a breaking zone did not cancel; the set-up and the long waves behind the breaker grew with finer cells
     // curvilinear grid: central gradients by the chain rule
     if(p->geo_curv==1)
     {
     double gx,gy,dx_,dy_;
 
 	SLICELOOP4
-    if(active(p,b)==1)
+    if(nhcell(p,b)==1)
     {
     grad_q(p,b,WL,gx,gy);
     sflow_curv::grad(p,b->depth,i,j,dx_,dy_);
@@ -280,7 +282,7 @@ void sflow_pjm_quad::ucorr(lexer* p, fdm2D* b, slice &UH, slice &WL, double alph
     }
 
 	SLICELOOP4
-    if(active(p,b)==1)
+    if(nhcell(p,b)==1)
     {
     dx = p->DXP[IP] + p->DXP[IM1];
     
@@ -301,7 +303,7 @@ void sflow_pjm_quad::vcorr(lexer* p, fdm2D* b, slice &VH, slice &WL, double alph
     double gx,gy,dx_,dy_;
 
 	SLICELOOP4
-    if(active(p,b)==1)
+    if(nhcell(p,b)==1)
     {
     grad_q(p,b,WL,gx,gy);
     sflow_curv::grad(p,b->depth,i,j,dx_,dy_);
@@ -315,7 +317,7 @@ void sflow_pjm_quad::vcorr(lexer* p, fdm2D* b, slice &VH, slice &WL, double alph
 
     if(p->j_dir==1)
 	SLICELOOP4
-    if(active(p,b)==1)
+    if(nhcell(p,b)==1)
     {
     dy = p->DYP[JP] + p->DYP[JM1];
     
@@ -463,7 +465,7 @@ void sflow_pjm_quad::upgrad(lexer*p, fdm2D* b, slice &eta)
         pgc->gcsl_start4(p,Ld,1);
         
         SLICELOOP4
-        if(active(p,b)==1)
+        if(nhcell(p,b)==1)
         b->F(i,j) += Bdisp*fabs(p->W22)*sflow_curv::ddx(p,Ld,i,j);
         
     return;
@@ -512,7 +514,7 @@ void sflow_pjm_quad::upgrad(lexer*p, fdm2D* b, slice &eta)
         pgc->gcsl_start4(p,Ld,1);
         
         SLICELOOP4
-        if(active(p,b)==1)
+        if(nhcell(p,b)==1)
         b->F(i,j) += Bdisp*fabs(p->W22)*(nbx(p,Ld,1) - nbx(p,Ld,-1))/(p->DXP[IP] + p->DXP[IM1]);
     }
 }
@@ -525,14 +527,14 @@ void sflow_pjm_quad::vpgrad(lexer*p, fdm2D* b, slice &eta)
     if(Bdisp>0.0 && p->geo_curv==1)
     {
     SLICELOOP4
-    if(active(p,b)==1)
+    if(nhcell(p,b)==1)
     b->G(i,j) += Bdisp*fabs(p->W22)*sflow_curv::ddy(p,Ld,i,j);
     return;
     }
     
     if(Bdisp>0.0 && p->j_dir==1)
     SLICELOOP4
-    if(active(p,b)==1)
+    if(nhcell(p,b)==1)
     b->G(i,j) += Bdisp*fabs(p->W22)*(nby(p,Ld,1) - nby(p,Ld,-1))/(p->DYP[JP] + p->DYP[JM1]);
 }
 

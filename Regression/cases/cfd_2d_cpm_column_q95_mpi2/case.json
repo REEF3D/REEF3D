@@ -1,0 +1,6 @@
+{
+ "description": "The dry 2-D granular column of cfd_2d_cpm_column_q95 (Q 88, Q 89, Q 95 1, patch 0097) on 2 ranks",
+ "covers": ["CPM Q 95 with a domain decomposition: the ghost cells of the start velocity and of the cell classes across the subdomains"],
+ "np": 2, "steps": 100,
+ "tags": ["quick", "2d", "cpm"]
+}

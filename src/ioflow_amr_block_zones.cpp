@@ -334,7 +334,8 @@ void ioflow_amr_block::zone_columns(lexer *p, F &&fn)
     {
         i = zcol[q]/p->jmax + p->imin;
         j = zcol[q]%p->jmax + p->jmin;
-        fn(q,zgen[q],zbch[q],zgz[q],zbz[q]);
+        const double rb = zbch[q];
+        fn(q,zgen[q],(beach_fac!=1.0 && rb>0.0 && rb<1.0) ? pow(rb,beach_fac) : rb,zgz[q],zbz[q]);
     }
 }
 

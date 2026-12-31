@@ -48,6 +48,7 @@ Architect: Hans Bihs
 #include"met_forcing.h"
 #include"nhflow_breaking_profile.h"
 #include"nhflow_curv.h"
+#include"nhflow_momentum_SI.h"
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
@@ -166,10 +167,10 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     if(!sw.empty())
     w.push_back(sw);
     }
-    no(p->A520!=0 && p->A520!=2,"the projection A 520 1 (the device has the incremental projection A 520 2)");
+    no(p->A534!=1 && p->A520!=0 && p->A520!=2,"the projection A 520 1 (the device has the incremental projection A 520 2)");
 
     // the projection (A 520 2) as the device has it: nhflow_pjm_corr with nhflow_poisson_pcorr on the Cartesian grid
-    if(p->A520==2)
+    if(p->A520==2 && p->A534!=1)
     {
     no(p->A524!=2,"sigma gradients other than A 524 2");
     no(p->A529!=0,"implicit sigma cross terms (A 529 1)");
@@ -230,12 +231,12 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
     no(p->Z50>0,"people in the flood (Z 50)");
     no((p->G1>0 || p->geo_mb>0) && !mb,"mesh refinement and blocks (G 1, G 50 1)");
-    // the curvilinear grid (G 50): the explicit hydrostatic step on one block
-    no(p->geo_curv==1 && p->A520!=0,"the non-hydrostatic pressure on the curvilinear grid (A 520 2; A 520 0 is)");
+    // the curvilinear grid (G 50): the explicit hydrostatic step on one block, the semi-implicit step (nhflow_device_si.cpp)
+    no(p->geo_curv==1 && p->A520!=0 && p->A534!=1,"the non-hydrostatic pressure on the curvilinear grid in the explicit step (A 520 2; A 520 0 is)");
     no(p->geo_curv==1 && p->A560>0,"the turbulence models on the curvilinear grid");
     // (the semi-implicit step has the diffusion on the curvilinear grid: the compact Laplacian, nhflow_device_si.cpp)
     no(p->geo_curv==1 && p->A512!=0 && p->A534!=1,"the momentum diffusion on the curvilinear grid (A 512) in the explicit step");
-    no(p->geo_curv==1 && (p->B98==2 || p->B99==1 || p->B99==2),"relaxation zones on the curvilinear grid (B 98 2, B 99 1, 2)");
+    no(p->geo_curv==1 && p->A534!=1 && (p->B98==2 || p->B99==1 || p->B99==2),"relaxation zones on the curvilinear grid in the explicit step (B 98 2, B 99 1, 2)");
     no(p->geo_curv==1 && p->j_dir!=1,"the curvilinear grid with one cell in y");
     no(p->S10>0,"sediment (S 10)");
     no(p->L10>0,"Lagrangian particles (L 10)");
@@ -373,7 +374,7 @@ nhflow_device_backend* nhflow_device::make_backend(lexer *p, std::string &err)
     if(p->N60==1)
     {
 #if REEF3D_NHFLOW_METAL
-    b = nhflow_device_metal_create(err);
+    b = nhflow_device_metal_create(err,p->knoz);
 #else
     err = "the Metal GPU (N 60 1) exists only on macOS; N 60 2 or 3 for the reference device";
 #endif
@@ -429,7 +430,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     if(ar==nullptr && p->N60==1)
     {
 #if REEF3D_NHFLOW_METAL
-    be = nhflow_device_metal_create(err);
+    be = nhflow_device_metal_create(err,p->knoz);
 #else
     err = "the Metal GPU (N 60 1) exists only on macOS; N 60 2 or 3 for the reference device";
 #endif
@@ -484,7 +485,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
     long ntot=0;
 
-    nh = (p->A520==2);
+    nh = (p->A520==2 && p->A534!=1);          // (the semi-implicit step: cnh, nhflow_device_nh.cpp)
     // the implicit momentum diffusion: A 512 2, or A 512 0 with a turbulence model (nhflow_idiff, driver_logic_nhflow)
     dif = (p->A512==2 || (p->A512==0 && tm>0));
     brk = p->A550>0;
@@ -640,6 +641,34 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a=NA_SE0; a<=NA_SETB; ++a)
     len[a] = sion ? NS : 0;
     len[NA_SGE] = sion ? NHF_SG*NS : 0;
+    // the second-order time levels of one grid, Cartesian or curvilinear (nhflow_momentum_SI: tl2)
+    stl = sion && ar==nullptr && p->geo_mb==0 && p->G1==0 && !nhflow_momentum_SI::blockform();
+    for(int a : {NA_TLAU,NA_TLAV,NA_TLAW,NA_TLFX,NA_TLFY})
+    len[a] = stl ? N : 0;
+    len[NA_TLOM] = stl ? NF : 0;
+    for(int a : {NA_TLMX,NA_TLMY,NA_TLHX,NA_TLHY,NA_TLHC,NA_TLHE,NA_TLDT})
+    len[a] = stl ? NS : 0;
+    len[NA_TLWD] = stl ? 4*NS : 0;
+    // the relaxation zones of the step
+    // (A 505 1 on a Cartesian grid only)
+    szon = (stl && nz>0) ? (p->A505==1 && p->geo_curv!=1 ? 2 : 1) : 0;
+    szf = -1.0;
+    szg = zw.rg;
+    szb = zw.rb;
+    len[NA_RZS] = szon>0 ? 4*NS : 0;
+    len[NA_RZU] = len[NA_RZV] = szon>0 ? N : 0;
+    len[NA_RZD] = szon>0 ? NS : 0;
+    len[NA_RZG] = len[NA_RZB] = szon>0 ? nz : 0;
+    // the coupled system of eta and the non-hydrostatic pressure (A 520 > 0)
+    cnh = stl && p->A520>0;
+    for(int a : {NA_CWH,NA_CWO,NA_CAC,NA_CPW,NA_CDE,NA_CEP})
+    len[a] = cnh ? NS : 0;
+    for(int a : {NA_CWS,NA_CPH,NA_CPO,NA_CPG,NA_CNX,NA_CNY})
+    len[a] = cnh ? N : 0;
+    for(int a : {NA_CCX,NA_CCY})                       // the explicit part of a grid that is not orthogonal
+    len[a] = (cnh && p->geo_curv==1) ? N : 0;
+    len[NA_CZN] = cnh ? p->knoz+1 : 0;
+    len[NA_CMG] = cnh ? nh_levels(p) : 0;
     len[NA_SRED] = sion ? 8L*p->knox*NHF_RED : 0;
     if(sion)
     len[NA_VISC] = len[NA_EV] = N;
@@ -807,6 +836,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     li[NI_PAIR] = long(pairs.size() + rivs.size());
     li[NI_SBW] = 10*sbw;
     li[NI_SBC] = 6*sbw;
+    li[NI_CNB] = cnh ? 4*NS : 0;
     li[NI_TRF] = (p->A534==1 && p->A600>0) ? 2*NS : 0;
     li[NI_TRG] = (p->A534==1 && p->A600>0) ? std::max(p->P51,0) : 0;
     li[NI_SGE] = sgalloc ? 9*NS + 8 : 0;                     // the cells, the table, the neighbours, the reach
@@ -2181,6 +2211,24 @@ template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
 
     if(nh)
     get<R>(NA_P,d->P,NF);
+
+    // the pressure of the semi-implicit step, with its ghost cells (nhflow_momentum_SI::nh_solve)
+    if(cnh)
+    {
+    std::vector<double> ph(N);
+    get<R>(NA_CPH,ph.data(),N);
+    int i,j,k;
+
+    FLOOP
+    d->P[FIJK] = 0.0;
+
+    SLICELOOP4
+    for(k=0; k<p->knoz; ++k)
+    d->P[FIJK] = p->W1*ph[IJK];
+
+    if(spgc!=nullptr)
+    spgc->start7P(p,d->P,540);
+    }
 
     // wave breaking: the viscosity, the flags
     if(brk)
@@ -3847,24 +3895,24 @@ void nhflow_device::balance(lexer *p, fdm_nhf *d)
     }
 }
 
-void nhflow_device::wave_targets(lexer *p)
+void nhflow_device::wave_targets(lexer *p, double t)
 {
     double ph=0.0, rp=0.0;
     int on=0;
-    pflow->nhflow_device_zones_time(p,ph,rp,on);
+    pflow->nhflow_device_zones_time(p,t,ph,rp,on);
 
     H0->wph = ph;
     H0->wrp = rp;
     H0->wsw = wsw | (on ? 16 : 0);
 
-    // an irregular wave: cos and sin of - w t - e of the components at simtime (wave_lib_irregular_1st::cache_time)
+    // an irregular wave: cos and sin of - w t - e of the components at t (wave_lib_irregular_1st::cache_time)
     if(!irrwe.empty())
     {
     const long M = long(irrwe.size()/2);
     std::vector<double> tm(2*M);
     for(long m=0; m<M; ++m)
     {
-    const double b = -irrwe[2*m]*p->simtime - irrwe[2*m+1];
+    const double b = -irrwe[2*m]*t - irrwe[2*m+1];
     tm[2*m] = cos(b);
     tm[2*m+1] = sin(b);
     }
@@ -4076,7 +4124,7 @@ void nhflow_device::step(lexer *p)
     background(p);
 
     if(nz>0)
-    wave_targets(p);
+    wave_targets(p,p->simtime);
 
     // the open edges at the start of the step (inflow_nhflow, rkinflow_nhflow)
     if(ne>0)

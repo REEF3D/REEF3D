@@ -64,6 +64,29 @@ SFL_INL sfr stu_nu(const sfl_par P, const device sfr *nut, const device sfl_u8 *
     return P.nu + nut[k] + ((P.nub>0.0f && int(brk[k])>0) ? P.nub : 0.0f);
 }
 
+//  1/dx^2 + 1/dy^2 of cell k at i, j (sflow_dflux::inv2)
+SFL_INL sfr stu_inv2(int i, int j, const device sfr *rdx, const device sfr *rdy)
+{
+    return rdx[i+3]*rdx[i+3] + rdy[j+3]*rdy[j+3];
+}
+
+SFL_INL sfr stu_cinv2(const sfl_par P, int k, const device sfr *met)
+{
+    const sfr a1 = 0.5f*(met[7*k+2] + met[7*(k-P.nj)+2]), a2 = 0.5f*(met[7*k+5] + met[7*(k-1)+5]);
+    return (a1*a1 + a2*a2)/(met[7*k+6]*met[7*k+6]);
+}
+
+//  ... in the fluxes. Explicit (A 212 1, P.nux 1): the breaking part up to the limit of the step (sflow_dflux::nu)
+SFL_INL sfr stu_nuf(const sfl_par P, const device sfr *nut, const device sfl_u8 *brk, int k, sfr lam)
+{
+    if(P.nux==0 || !(P.nub>0.0f) || int(brk[k])==0)
+    return stu_nu(P,nut,brk,k);
+
+    const sfr v = P.nu + nut[k];
+    const sfr l = 0.2001f/(P.dt*lam) - v;
+    return v + (P.nub<l ? P.nub : sfl_max(l,0.0f));
+}
+
 //  gradient of f from the differences over two cells along i and j
 SFL_INL sis_v2 stu_g(const sfl_par P, int q, int i, int j, sfr fe, sfr fn, const device sfr *dpx, const device sfr *dpy,
                      const device sfr *cg)
@@ -221,9 +244,9 @@ SFL_INL void stu_alg(const sfl_par P, int jj, int ii, const device sfr *eta, con
 //  (h nu) of the face between cell q and its neighbour k (sflow_dflux::hnu)
 SFL_INL sfr stu_hnu(const sfl_par P, int q, int k, sfr hp, const device sfr *eta, const device sfr *el,
                     const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *fl, const device sfr *nut,
-                    const device sfl_u8 *brk)
+                    const device sfl_u8 *brk, sfr lq, sfr lk)
 {
-    const sfr nq = stu_nu(P,nut,brk,q);
+    const sfr nq = stu_nuf(P,nut,brk,q,lq);
 
     if(int(fl[k])==0)
     return nq*hp;
@@ -232,7 +255,7 @@ SFL_INL sfr stu_hnu(const sfl_par P, int q, int k, sfr hp, const device sfr *eta
     return 0.0f;
 
     const sfr hn = sfl_wl(eta[k],el[k],dep[k]);
-    return 0.5f*(nq + stu_nu(P,nut,brk,k))*(hp<hn ? hp : hn);
+    return 0.5f*(nq + stu_nuf(P,nut,brk,k,lk))*(hp<hn ? hp : hn);
 }
 
 //  A 212 1, Cartesian grid: the force of the diffusion on the momentum of the cell, component P.dc (3: W H).  P.tud 0: the
@@ -251,8 +274,11 @@ SFL_INL void stu_dexp(const sfl_par P, int j, int i, const device sfr *eta, cons
     {
         const sfr hp = sfl_wl(eta[q],el[q],dep[q]);
         const sfr fx = P.dc==1 ? 2.0f : 1.0f, fy = P.dc==2 ? 2.0f : 1.0f;
-        const sfr he = stu_hnu(P,q,q+nj,hp,eta,el,dep,wet,fl,nut,brk), hw = stu_hnu(P,q,q-nj,hp,eta,el,dep,wet,fl,nut,brk);
-        const sfr hn = stu_hnu(P,q,q+1,hp,eta,el,dep,wet,fl,nut,brk), hs = stu_hnu(P,q,q-1,hp,eta,el,dep,wet,fl,nut,brk);
+        const sfr lq = stu_inv2(i,j,rdx,rdy);
+        const sfr he = stu_hnu(P,q,q+nj,hp,eta,el,dep,wet,fl,nut,brk,lq,stu_inv2(i+1,j,rdx,rdy));
+        const sfr hw = stu_hnu(P,q,q-nj,hp,eta,el,dep,wet,fl,nut,brk,lq,stu_inv2(i-1,j,rdx,rdy));
+        const sfr hn = stu_hnu(P,q,q+1,hp,eta,el,dep,wet,fl,nut,brk,lq,stu_inv2(i,j+1,rdx,rdy));
+        const sfr hs = stu_hnu(P,q,q-1,hp,eta,el,dep,wet,fl,nut,brk,lq,stu_inv2(i,j-1,rdx,rdy));
 
         f = fx*(he*(u[q+nj] - u[q])/dpx[i+3] - hw*(u[q] - u[q-nj])/dpx[i+2])*rdx[i+3]
           + fy*(hn*(u[q+1] - u[q])/dpy[j+3] - hs*(u[q] - u[q-1])/dpy[j+2])*rdy[j+3];
@@ -305,7 +331,7 @@ SFL_INL stu_fx stu_cface(const sfl_par P, int q, int d, const device sfr *eta, c
     const sfr ux = 0.5f*(gr[4*q] + gr[4*k]), uy = 0.5f*(gr[4*q+1] + gr[4*k+1]);
     const sfr vx = 0.5f*(gr[4*q+2] + gr[4*k+2]), vy = 0.5f*(gr[4*q+3] + gr[4*k+3]);
     const sfr hq = sfl_wl(eta[q],el[q],dep[q]), hk = sfl_wl(eta[k],el[k],dep[k]);
-    const sfr nh = 0.5f*(stu_nu(P,nut,brk,q) + stu_nu(P,nut,brk,k))*(hq<hk ? hq : hk);
+    const sfr nh = 0.5f*(stu_nuf(P,nut,brk,q,stu_cinv2(P,q,met)) + stu_nuf(P,nut,brk,k,stu_cinv2(P,k,met)))*(hq<hk ? hq : hk);
     stu_fx r;
 
     r.c = nh*len/dn;
@@ -669,14 +695,7 @@ SFL_INL void stu_red(const sfl_par P, int bj, int i, const device sfr *nut, cons
         const int q = sfl_q(i,j,P.nj);
         const int w = stu_fluid(fl,wet,q);
         const sfr v = stu_nu(P,nut,brk,q);
-        sfr lam = rdx[i+3]*rdx[i+3] + rdy[j+3]*rdy[j+3];
-
-        if(P.curv!=0)
-        {
-            const sfr a1 = 0.5f*(met[7*q+2] + met[7*(q-P.nj)+2]), a2 = 0.5f*(met[7*q+5] + met[7*(q-1)+5]);
-            lam = (a1*a1 + a2*a2)/(met[7*q+6]*met[7*q+6]);
-        }
-
+        const sfr lam = P.curv!=0 ? stu_cinv2(P,q,met) : stu_inv2(i,j,rdx,rdy);
 
         //  the row of eps or omega; the one of k has a sigma of its own (P.tu 1: 1.0 and 1.3) and the smaller sink
         const sfr sk = P.tu==1 ? rk[q] : (P.tu==2 ? cn[0]*sfl_max(E[q],0.0f) : 0.0f);

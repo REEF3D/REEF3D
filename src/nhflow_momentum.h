@@ -42,6 +42,7 @@ class vrans_nhflow;
 class sixdof;
 class nhflow_forcing;
 class nhflow_stage_runner;
+class nhflow_breaking;
 
 #include<functional>
 
@@ -68,6 +69,8 @@ public:
                              const std::function<void(const char*, char, int*)>&) {}
     // after a restart from a checkpoint (the state of a step: the start-up of the first step is done)
     virtual void ckpt_restored() {}
+    // the breaking model (A 550) of the object: its events and crest tracking in the checkpoints
+    virtual nhflow_breaking* breaker() {return nullptr;}
 
 };
 

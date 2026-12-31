@@ -442,6 +442,120 @@ void sixdof_obj_fnpf::face_cuts_fnpf(lexer *p, fdm_fnpf *c, double *FBF, const v
     FBF[q] = id;
 }
 
+int sixdof_obj_fnpf::hull_i(lexer *p, double x)
+{
+    // position::posf_i: the interval of the cell centres that holds x
+    const double *const X = &p->XP[marge];
+    const int hi = p->knox-p->ulast;
+    
+    if(x>=X[0] && x<X[hi])
+    return int(std::upper_bound(X,X+hi,x)-X) - 1;
+    
+    if(!hull_par)
+    return p->posf_i(x);
+    
+    hull_odd = true;
+    return 0;
+}
+
+int sixdof_obj_fnpf::hull_j(lexer *p, double y)
+{
+    if(p->j_dir==0)
+    return 0;
+    
+    const double *const Y = &p->YP[marge];
+    const int hi = p->knoy-p->vlast;
+    
+    if(y>=Y[0] && y<Y[hi])
+    return int(std::upper_bound(Y,Y+hi,y)-Y) - 1;
+    
+    if(!hull_par)
+    return p->posf_j(y);
+    
+    hull_odd = true;
+    return 0;
+}
+
+int sixdof_obj_fnpf::hull_k(lexer *p, int i, int j, double x, double y, double z)
+{
+    // the layer 0 .. knoz-1 of the sigma grid at x, y (between the columns i, i+1 and j, j+1) that holds z, the first or
+    // last one below the bed or above the free surface. position::posc_sig finds none for a point on the free surface
+    // within round-off and gives that of its last call then, the layer at another point of the hull
+    if(p->geo_curv==1)
+    return MAX(0,MIN(p->posc_sig(i,j,x,y,z),p->knoz-1));
+    
+    if(p->j_dir==0)
+    j = 0;
+    
+    const int k = 0, q0 = FIJK;
+    const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
+    const double *const Zs = p->ZSN;
+    
+    auto Z = [&](int kk) -> double
+    {
+        const int q = q0+kk;
+        
+        if(p->j_dir==0)
+        return ((Zs[q+sI] - Zs[q])/p->DXP[IP])*(x - p->XP[IP]) + Zs[q];
+        
+        return ((Zs[q+sI] - Zs[q])/p->DXP[IP])*(x - p->XP[IP]) + ((Zs[q+sJ] - Zs[q])/p->DYP[JP])*(y - p->YP[JP]) + Zs[q];
+    };
+    
+    int lo = 0, hi = p->knoz;
+    
+    // (above the top node of the column i, j: the last layer, as posc_sig)
+    if(z>Zs[q0+hi])
+    return hi-1;
+    
+    if(z<Zs[q0])
+    return 0;
+    
+    while(hi-lo>1)
+    {
+        const int m = (lo+hi)/2;
+        
+        if(z<Z(m))
+        hi = m;
+        else
+        lo = m;
+    }
+    
+    return lo;
+}
+
+double sixdof_obj_fnpf::hull_slice(lexer *p, slice &f, double x, double y)
+{
+    // interpolation::ccslipol4: linear between the cell centres, over the columns of the grid only
+    if(p->geo_curv==1)
+    return p->ccslipol4(f,x,y);
+    
+    const int i = hull_i(p,x), j = hull_j(p,y);
+    const double wa = (p->XP[IP1]-x)/p->DXP[IP];
+    double wb = (p->YP[JP1]-y)/p->DYP[JP];
+    
+    const bool c1 = p->flagslice4[IJ]>0, c3 = p->flagslice4[Ip1J]>0;
+    
+    if(p->j_dir==0)
+    return c1 && c3 ? wa*f(i,j) + (1.0-wa)*f(i+1,j) : (c1 ? f(i,j) : (c3 ? f(i+1,j) : 0.0));
+    
+    const bool c2 = p->flagslice4[IJp1]>0, c4 = p->flagslice4[Ip1Jp1]>0;
+    
+    // no column of the grid at the point (land): 0, ccslipol4 takes the values of its last call
+    if(!c1 && !c2 && !c3 && !c4)
+    return 0.0;
+    
+    const double x1 = c1 && c3 ? wa*f(i,j) + (1.0-wa)*f(i+1,j) : (c1 ? f(i,j) : (c3 ? f(i+1,j) : 0.0));
+    const double x2 = c2 && c4 ? wa*f(i,j+1) + (1.0-wa)*f(i+1,j+1) : (c2 ? f(i,j+1) : (c4 ? f(i+1,j+1) : 0.0));
+    
+    if(!c1 && !c3)
+    wb = 0.0;
+    
+    if(!c2 && !c4)
+    wb = 1.0;
+    
+    return wb*x1 + (1.0-wb)*x2;
+}
+
 void sixdof_obj_fnpf::hull_point_set(lexer *p, fdm_fnpf *c, const Eigen::Vector3d &x, const Eigen::Vector3d &nrm, hull_point &H)
 {
     // Linear in the cell of the nodes around the point. A node that is no unknown (body node), or that lies more than
@@ -457,10 +571,10 @@ void sixdof_obj_fnpf::hull_point_set(lexer *p, fdm_fnpf *c, const Eigen::Vector3
     const bool d3 = (p->j_dir==1);
     auto Q = [&](int ii, int jj, int kk) {return (ii-p->imin)*sI + (jj-p->jmin)*sJ + kk-p->kmin;};
     
-    const int i0 = p->posf_i(x(0));
-    const int j0 = d3 ? p->posf_j(x(1)) : 0;
-    const bool top = x(2)>=p->ccslipol4(c->WL,x(0),x(1)) + p->ccslipol4(c->bed,x(0),x(1));
-    const int k0 = top ? p->knoz-1 : MAX(0,MIN(p->posc_sig(i0,j0,x(0),x(1),x(2)),p->knoz-1));
+    const int i0 = hull_i(p,x(0));
+    const int j0 = d3 ? hull_j(p,x(1)) : 0;
+    const bool top = x(2)>=hull_slice(p,c->WL,x(0),x(1)) + hull_slice(p,c->bed,x(0),x(1));
+    const int k0 = top ? p->knoz-1 : hull_k(p,i0,j0,x(0),x(1),x(2));
     
     const double *XP = &p->XP[marge], *YP = &p->YP[marge];
     const double wx = MAX(0.0,MIN(1.0,(x(0)-XP[i0])/(XP[i0+1]-XP[i0])));

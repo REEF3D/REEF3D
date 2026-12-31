@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sediment_f.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"fdm_nhf.h"
@@ -179,14 +180,20 @@ void sediment_f::no_pickup(lexer *p)
 
 void sediment_f::active_sflow(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     s->active(i,j)=1;
+    });
     
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     if(b->solidbed(i,j) >= s->bedzh(i,j)-sediment_fdm::rigid_tol)
     {
     s->active(i,j)=0;
     }
+    });
     
     active_zone(p,pgc);
     
@@ -194,7 +201,9 @@ void sediment_f::active_sflow(lexer *p, fdm2D *b, ghostcell *pgc)
     
     
     // sediment cells: SFLOW has no 3D grid flags (DF), use the 2D cell flag
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     {
     if(p->flagslice4[IJ]>0)
     p->DFBED[IJ]=1;
@@ -202,6 +211,7 @@ void sediment_f::active_sflow(lexer *p, fdm2D *b, ghostcell *pgc)
     if(p->flagslice4[IJ]<0)
     p->DFBED[IJ]=-1;
     }
+    });
     
     for(int q : dfbed_open)
     p->DFBED[q]=1;
@@ -330,9 +340,13 @@ void sediment_f::rigid_bed(lexer *p, ghostcell *pgc, slice &old)
         return old(ii,jj)<z-1.0e-6 ? old(ii,jj) : z;
     };
 
-    double dmax=0.0;
-    SEDSLICELOOP
-    dmax = MAX(dmax, lowest(i,j)-s->bedzh(i,j));
+    double dmax = sed_rows_max(p,0.0,[&](int i0, int i1)
+    {
+    double m=0.0;
+    SEDROWS
+    m = MAX(m, lowest(i,j)-s->bedzh(i,j));
+    return m;
+    });
 
     dmax = pgc->globalmax(dmax);
 

@@ -487,9 +487,15 @@ bool sflow_device::si_cg(double &rr0,int mode)
             P.c=rr0>=0.0 ? rr0 : (sguse ? -2.0 : -1.0);
             {const int a[1]={SIA_SC}; launch(XK_CGINI,a,1,1,1);}
             P.c=0.0;
+
+            //  hydraulic structures (A 238 1): a solve for changed discharges starts within the tolerance, its first
+            //  iterations count whatever the residual is (struc_solve)
+            for(int k=0;k<smin;++k)
+            iter();
+
             P.ctol=stol*stol;
 
-            for(int k=0;k<spred;++k)
+            for(int k=smin;k<spred;++k)
             iter();
 
             if(mode==1)
@@ -526,7 +532,8 @@ bool sflow_device::si_cg(double &rr0,int mode)
         rr0=r0;
 
         rel=r0>0.0 ? sqrt(rr/r0) : 0.0;
-        const int used=int(get(SIA_SC,8)+0.5);
+        const int used=int(get(SIA_SC,8)+0.5) + smin;
+        smin=0;
         siter+=used;
         spred=std::max(used,1) + nhpad;
 
@@ -546,7 +553,9 @@ bool sflow_device::si_cg(double &rr0,int mode)
     if(good && rr0>0.0)
     rel=sqrt(rr/rr0);
 
-    if(good && rr0>0.0 && !(rel<=stol))
+    check=std::max(check,smin);
+
+    if(good && rr0>0.0 && (smin>0 || !(rel<=stol)))
     while(it<maxit)
     {
         si_level(0);
@@ -574,6 +583,7 @@ bool sflow_device::si_cg(double &rr0,int mode)
         }
     }
 
+    smin=0;
     siter+=it;
 
     return good && std::isfinite(rel) && !(it==maxit && rel>1.0e3*stol);
@@ -807,6 +817,10 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
     }
 
     else
+    if(sth!=nullptr)
+    struc_solve();
+
+    else
     si_solve();
 
     //  X 402 2/3: the position of the hulls on the new level, the system once more from its solution
@@ -820,6 +834,9 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
             const bool gs=sguse;
             spred=hpred>0 ? hpred : sp;
             sguse=true;
+            if(sth!=nullptr)
+            struc_solve();
+            else
             si_solve();
             hpred=spred;
             spred=sp;
@@ -868,6 +885,10 @@ void sflow_device::si_begin(lexer *p)
     //  a cell the sweep after the last step dried has no momentum (sflow_eta::wetdry)
     {const int a[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,W}; launch(SFK_DRY,a,5);}
 
+    //  hydraulic structures (A 238 1): gates, breaches and bridges of the step from the levels of t^n
+    if(sth!=nullptr)
+    struc_begin();
+
     //  A 221 2: the cells that keep the dry land next to them as a wall (drywall_cells)
     if(P.dw!=0)
     {const int a[8]={E,L,SFA_DEP,W,SFA_RDX,SFA_RDY,SIA_DWC,SFA_FL}; launch(SIK_CLIFF,a,8,ny,nx);}
@@ -882,6 +903,10 @@ void sflow_device::si_begin(lexer *p)
     {const int a[21]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
                       SIA_WLQ,SIA_FWC,SIA_DWC,SFA_FL,SFA_MET};
      launch(SIK_CELL_A,a,21,ny,nx);}
+
+    //  hydraulic structures (A 238 1): the faces they close, the pier loss of the open bridges
+    if(sth!=nullptr)
+    struc_faces();
 
     //  wave breaking (sflow_momentum_SI::nh_levels): the rise of the level over the last step; the pressure stays on in the
     //  breaking cells, the flags are for the viscosity of A 246 2 (else marked at the end of the step, brk_flag there)
@@ -913,9 +938,9 @@ void sflow_device::si_stage_a(int s)
 
     if(s==1)
     {
-        const int a[20]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
-                         NHA_DNX,NHA_DNY,SIA_DWC,SFA_FL,shn(),SIA_CG};
-        launch(SIK_ACCEL,a,20,ny,nx);
+        const int a[21]={E,L,SFA_DEP,W,SIA_BCA,SFA_UH0,SFA_VH0,SFA_KL,SIA_ACU,SIA_ACV,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,
+                         NHA_DNX,NHA_DNY,SIA_DWC,SFA_FL,shn(),SIA_CG,sts()};
+        launch(SIK_ACCEL,a,21,ny,nx);
     }
 
     if(s>=1)
@@ -935,10 +960,12 @@ void sflow_device::si_stage_b(int s)
     {
         //  one step: BCG advection with its source term
         P.a=0.0;
-        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,shn(),SFA_MET,SIA_CG};
-         launch(SIK_XFLUX,a,22,ny,nx+1);}
-        {const int a[22]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,shn(),SFA_MET,SIA_CG};
-         launch(SIK_YFLUX,a,22,ny+1,nx);}
+        {const int a[23]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QXN,SFA_FUX,SFA_FVX,SFA_RDX,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,shn(),SFA_MET,SIA_CG,sts()};
+         launch(SIK_XFLUX,a,23,ny,nx+1);}
+        {const int a[23]={E,L,SFA_DEP,SIA_BCA,SFA_U,SFA_V,SIA_HX,SIA_HY,SIA_QXA,SIA_QYA,SIA_QYN,SFA_FUY,SFA_FVY,SFA_RDY,SIA_DPX,SIA_DPY,SIA_SEX,SIA_SEY,SFA_FL,shn(),SFA_MET,SIA_CG,sts()};
+         launch(SIK_YFLUX,a,23,ny+1,nx);}
+        if(sth!=nullptr)
+        {const int a[9]={SIA_STF,SIA_QXA,SIA_QYA,SFA_U,SFA_V,SFA_FUX,SFA_FVX,SFA_FUY,SFA_FVY}; launch(SIK_STRUC_U,a,9,P.nst,1);}
         jump_exchange();
         //  A 212 2: the ghost cells of the velocities first (walls mirrored, open edges as the host set them, solids), as
         //  the stages of the SSP-RK predictors
@@ -1208,8 +1235,11 @@ void sflow_device::si_end()
     //  7.-9. q^{n+1}, the level, the wet cells, the momentum of the cells
     {const int a[9]={E,L,SIA_D,SIA_HX,SIA_QXE,SIA_AX,SIA_QX,SIA_SEX,NHA_QNX}; launch(SIK_XQNEW,a,9,ny,nx+1);}
     {const int a[9]={E,L,SIA_D,SIA_HY,SIA_QYE,SIA_AY,SIA_QY,SIA_SEY,NHA_QNY}; launch(SIK_YQNEW,a,9,ny+1,nx);}
-    {const int a[14]={E,L,SFA_DEP,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY,SFA_MET,(P.wvf&2)!=0 ? SIA_WVS : SFA_FC};
-     launch(SIK_ETA,a,14,ny,nx);}
+    {const int a[15]={E,L,SFA_DEP,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY,SFA_MET,(P.wvf&2)!=0 ? SIA_WVS : SFA_FC,
+                      sth!=nullptr ? SIA_STQ : SFA_FC};
+     launch(SIK_ETA,a,15,ny,nx);}
+    if(sth!=nullptr)
+    {const int a[4]={SIA_STF,SIA_STV,SIA_QX,SIA_QY}; launch(SIK_STRUC_Q,a,4,P.nst,1);}
 
     P.nofilm=1;
     {const int a[6]={En,Ln,SFA_DEP,W,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
@@ -1248,6 +1278,8 @@ void sflow_device::si_end()
     //  the numerical beach (B 99 1/2: relax, once per step); the face discharges follow the change of the momenta
     if(beach)
     {
+        P.nbf=sflow_momentum_SI::beach_factor(P.dt,beach_dte);
+
         //  the relaxation wave generation (B 98 2): the level of its zone before (in the CPU's relax eta_relax both),
         //  the momenta after the clamp of the level; set_gen sets the weights of the beach to 1 without one
         if(gen && (P.gsw&1)!=0)

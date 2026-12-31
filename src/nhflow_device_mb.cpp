@@ -1662,6 +1662,13 @@ void nhflow_device_mb::pull(lexer *p, bool all)
     }
 }
 
+// the state of the semi-implicit step of all grids to their CPU objects (the checkpoints)
+void nhflow_device_mb::si_pull(lexer *p)
+{
+    for(size_t n=0; n<dev.size(); ++n)
+    dev[n]->si_pull(lx[n]);
+}
+
 bool nhflow_device_mb::reduce(double *mx, bool &dry, double &wlmin)
 {
     bool fin = true;

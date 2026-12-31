@@ -1,0 +1,19 @@
+{
+ "description": "NHFLOW semi-implicit step (A 510 11), hydrostatic: a sheet of 3 cm down a lee slope with a step of 0.1 m in the bed along the channel, cells of 4.6 cm, A 546 at its default. The thin-water depth of the velocities follows the cell size (5 A 544 = 0.01 m here). With the 0.05 m of the field the sheet ran at twice its speed, the energy level of the flow 1.1 m above that of the inflow (5.0 m against 3.9 m).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 400,
+ "files": [
+  "geo.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::thin_ini, thin_depth (A 546)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -143,7 +143,7 @@ void coral_strips::initialize(lexer *p, fdm *a, ghostcell *pgc, turbulence *ptur
         catch(const std::exception &e)
         {
             if(p->mpirank==0) cout<<endl<<"!!! "<<e.what()<<endl<<endl;
-            pgc->final();
+            pgc->final(true);
             exit(1);
         }
         points += strip_.back()->points().size();
@@ -185,7 +185,7 @@ void coral_strips::forcing(lexer *p, fdm*, ghostcell *pgc, double alpha, field &
         catch(const std::exception &e)
         {
             if(p->mpirank==0) cout<<endl<<"!!! "<<e.what()<<endl<<endl;
-            pgc->final();
+            pgc->final(true);
             exit(1);
         }
     }

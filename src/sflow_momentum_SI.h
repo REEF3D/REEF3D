@@ -111,6 +111,7 @@ public:
     // the face discharges of the checkpoint; the time levels (nh_levels), the W tendency, U^{n-1} and the initial guess
     // of the coupled solve hold the step before (a checkpoint written after the first step)
     void ckpt_restored() override { qini = true;  nh_first = false;  nh_x0 = nh;  ho_eo = true; }
+    void ckpt_new(lexer*);      // a patch new at the regrid before the checkpoint
     // SFLOW on a device (N 60, sflow_device_si.cpp): the open boundaries of a step, set here from the cells along
     // the edges with bc_setup and handed to the device (sflow_momentum_SI_device.cpp)
     void device_edges(lexer*, fdm2D*, ghostcell*, sflow_device*) override;
@@ -163,6 +164,10 @@ public:
     // the face discharges of t^n and the time levels a new patch of the mesh refinement takes from the patches it replaces
     static constexpr int NTL = 9;
     std::array<slice*,NTL> levels() { return {&qx,&qy,&Hxo,&Hyo,&qxo,&qyo,&qxd,&qyd,&WLo}; }
+    // the cell values the non-hydrostatic step takes from the step before (A 220 2/3), handed on in the same way
+    static constexpr int NTN = 8;
+    std::array<slice*,NTN> nh_state() { return {&AWo,&Unm1,&Vnm1,&nEb,&nEo,&nPo,&dNx,&dNy}; }
+    bool nh_on() const { return nh; }
     void si_begin(lexer*, fdm2D*, ghostcell*);              // t^n, faces, friction, open boundaries
     void si_stage_vel(lexer*, fdm2D*, ghostcell*, int);     // velocities of predictor stage s
     void si_stage_rhs(lexer*, fdm2D*, ghostcell*, int);     // explicit terms of stage s
@@ -242,6 +247,13 @@ private:
     void eta_update(lexer*, fdm2D*, ghostcell*);
     void cell_update(lexer*, fdm2D*, ghostcell*);
     void relax(lexer*, fdm2D*, ghostcell*);
+public:
+    // the numerical beach once per step: how many times its weights count, so that it damps as much per time as in the
+    // explicit step; dte: the step of the explicit scheme (beach_dt)
+    static double beach_factor(double dt, double dte);
+    static double beach_dt(lexer*, fdm2D*, ghostcell*);
+private:
+    static double beach_dte;    // ... of level 0, for the patches and blocks too
     void log(lexer*, fdm2D*, ghostcell*);
 
     void exchange1(lexer*, ghostcell*, slice&);

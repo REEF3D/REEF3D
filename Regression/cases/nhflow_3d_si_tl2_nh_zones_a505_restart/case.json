@@ -1,0 +1,32 @@
+{
+ "base": "nhflow_3d_si_tl2_nh_zones_a505_ckpt",
+ "same_as": "nhflow_3d_si_tl2_nh_zones_a505_ckpt",
+ "same_as_rtol": 0.0,
+ "chain": [
+  {
+   "case": "nhflow_3d_si_tl2_nh_zones_a505_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_WSF",
+    "REEF3D_NHFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "30"
+ },
+ "description": "the restart of nhflow_3d_si_tl2_nh_zones_a505_ckpt from step 30: the final state is that of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "waves",
+  "relaxation_zones",
+  "checkpoint"
+ ],
+ "covers": [
+  "the restart of the semi-implicit step with relaxation zones"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -71,6 +71,10 @@ public:
     // the loads of the projection to CORAL: a = alpha, c = c_s
     void loads(lexer*, fdm_nhf*, ghostcell*, double a, double c);
     void stage_end() {G_ = G1_; L_ = L1_;}
+    void ckpt_fields(lexer *p, const ckpt_field &f, bool restore) {ckpt_sides(p,"wall_"+name_,f,restore);}
+    // checkpoints: the lengths and the Robin matrix from the grid of the start (its cells follow the water level)
+    static const int nsize=4;
+    void ckpt_sizes(double *v, bool restore);
     
     int n() const {return (int)x_.size();}
     // velocities of the nodes the water sees, P v (3 n): of the iterate, of CORAL
@@ -101,13 +105,18 @@ class coral_cage_walls final : public nhflow_moving_wall, public increment
 public:
     // step_end: called with the end of the step after CORAL's step (the samples of the fluid for its other loads)
     coral_cage_walls(coral::coral_case&, coral::coupling&, std::function<void(double)> step_end);
-    // after the set-up of CORAL; true: the free surface was changed (level inside)
-    bool ini(lexer*, fdm_nhf*, ghostcell*);
+    // after the set-up of CORAL; true: the free surface was changed (level inside). restart: the water comes from a checkpoint
+    bool ini(lexer*, fdm_nhf*, ghostcell*, bool restart=false);
     
     void forcing(lexer*, fdm_nhf*, ghostcell*, int iter, double alpha, double*, double*, double*, slice&) override;
     void reforce(lexer*, fdm_nhf*, ghostcell*, double alpha, double*, double*, double*, slice&) override;
     bool couple(lexer*, fdm_nhf*, ghostcell*, int iter, double alpha, slice&, int it) override;
     void reaction(lexer*, fdm_nhf*, ghostcell*, double alpha, slice&, bool finalize) override;
+    
+    // checkpoints: the history of the iterations and the counters, the same on all ranks; the fields on the grid
+    void ckpt_state(vector<double>&) const;
+    bool ckpt_restore(const vector<double>&);
+    void ckpt_fields(lexer*, const std::function<void(const char*,char,double*)>&, bool restore) override;
 
 private:
     void links(lexer*, fdm_nhf*, ghostcell*, double a);
@@ -126,6 +135,8 @@ private:
     double cs_=0.0, cs1_=0.0;               // c of the last and of the present stage
     Eigen::VectorXd x0_;                    // the velocities at the start of the stage
     double rbest_=0.0, res_=0.0;
+    Eigen::VectorXd xbest_;                 // iterate with the smallest residual of the stage
+    bool last_=false;                       // the projection with xbest_ after the last iteration
     int its_=0, open_=0;
     long steps_=0, passes_=0;
 };

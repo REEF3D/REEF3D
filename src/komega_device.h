@@ -67,6 +67,9 @@ public:
     // for a checkpoint: what the host does not have after each step (the unlimited eddy viscosity, k and omega of
     // the last step) to its fields; the next step is that of a restart
     static void host();
+    // the inflow has limited the eddy viscosity in the columns next to it: these cells to the device, where the
+    // diffusion reads it (cfd_share)
+    static void eddy_inflow(lexer*, fdm*);
 
 private:
     enum {PLAN=60};
@@ -86,7 +89,7 @@ private:
 
     // k and omega, the field the sweeps go through, nu_t0, nu_t with the zone factor
     long oA[2]={}, oX=0, oE0=0, oE=0;
-    long oU=0, oV=0, oW=0, oVI=0, oPH=0, oWD=0, oRW=0, oOUT=0, oRS=0, oFC=0, oDP=0;
+    long oU=0, oV=0, oW=0, oVI=0, oPH=0, oWD=0, oRO=0, oRW=0, oOUT=0, oRS=0, oFC=0, oDP=0;
     long oDN[3]={}, oDX[3]={}, oQ[3]={}, oC[3]={}, oI[3]={};
 
     // the bytes of the cells, the ghost cells (k, omega, nu_t, the inflow), the copies into the solids, the walls (those of
@@ -95,6 +98,9 @@ private:
     long bG[4]={}, oG[4]={}, nG[4]={}, bC=0, nC=0, bW=0, oWL=0, nW=0;
 
     std::vector<int> kflag, ksolid;
+    std::vector<int> edge, slab;        // the entries beyond two sides or more; the columns next to an inflow
+    long kgen = -1;                     // cfd_flags_same
+    long lU = 0, lV = 0, lW = 0, lVI = 0;   // where the kernels read the velocities and the viscosity
     int kcount[3] = {-1,-1,-1};
     std::vector<unsigned char> take[3];     // the cells of k, omega and nu_t that come back
 

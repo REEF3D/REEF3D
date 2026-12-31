@@ -676,9 +676,13 @@ void sflow_amr::si_qrestrict()
                  const int i0 = EXT+2*(k/nby), j0 = EY+ychild(k%nby);
 
                  // east face of the block: the fine x-faces (i0+1, j0..j0+sy); north face: the fine y-faces (i0..i0+1, j0+1);
-                 // the faces on the box edge are matched (si_match)
-                 v[0] = (i0+1>=EXT+c->nx-1) ? NAN : ((sy==0) ? m->qx(i0+1,j0) : 0.5*(m->qx(i0+1,j0) + m->qx(i0+1,j0+1)));
-                 v[1] = (sy==0 || j0+1>=EY+c->ny-1) ? NAN : 0.5*(m->qy(i0,j0+1) + m->qy(i0+1,j0+1));
+                 // those on the box edge are matched next to a coarser cell (si_match), but not between two patches: there the
+                 // coarse face kept a discharge of its own, on other faces with another number of ranks (the patches end at
+                 // the rank boundaries)
+                 auto matched = [&](int a, int d) { return !covered(c->lev,a-EXT+c->I0,d-EY+c->J0); };
+                 v[0] = (i0+1>=EXT+c->nx-1 && matched(i0+2,j0)) ? NAN
+                      : ((sy==0) ? m->qx(i0+1,j0) : 0.5*(m->qx(i0+1,j0) + m->qx(i0+1,j0+1)));
+                 v[1] = (sy==0 || (j0+1>=EY+c->ny-1 && matched(i0,j0+2))) ? NAN : 0.5*(m->qy(i0,j0+1) + m->qy(i0+1,j0+1));
              },
              [&](const reefamr_block &B, int key, const double *v)
              {

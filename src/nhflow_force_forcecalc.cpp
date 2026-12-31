@@ -133,26 +133,63 @@ void nhflow_force::add_triangle(lexer* p, fdm_nhf *d, int q1, int q2, int q3)
             
             //----
             
+            // curvilinear grid (G 50): the cell of the physical point, its mean width
+            if(p->geo_curv==1)
+            {
+            if(!p->geo_cell(xc,yc,i,j))
+            return;
+            }
+
+            else
+            {
             i = p->posc_i(xc);
             j = p->posc_j(yc);
+            }
+
             k = p->posc_sig(i,j,zc);
+
+            const double hx = p->geo_curv==1 ? p->geo_width(i,j) : p->DXP[IP];
+            const double hy = p->geo_curv==1 ? hx : p->DYP[JP];
             
+            if(p->geo_curv==1)
+            p->geo_grad(i,j,d->SOLID[Ip1JK],d->SOLID[Im1JK],d->SOLID[IJp1K],d->SOLID[IJm1K],sgnx,sgny);
+
+            else
+            {
             sgnx = (d->SOLID[Ip1JK] - d->SOLID[Im1JK])/(p->DXP[IM1] + p->DXP[IP]);
             sgny = (d->SOLID[IJp1K] - d->SOLID[IJm1K])/(p->DYP[JM1] + p->DYP[JP]);
+            }
+
             sgnz = (d->SOLID[IJKp1] - d->SOLID[IJKm1])/(p->DZP[KM1] + p->DZP[KP])*p->sigz[IJ];
             
 
             nx = nx*sgnx/fabs(fabs(sgnx)>1.0e-20?sgnx:1.0e20);
             ny = ny*sgny/fabs(fabs(sgny)>1.0e-20?sgny:1.0e20);
             nz = nz*sgnz/fabs(fabs(sgnz)>1.0e-20?sgnz:1.0e20);
+
+            // curvilinear grid (G 50): the normal of the piece itself, turned out of the solid as a whole (the sign for each
+            // component from the gradient of the cell closes the surface only on a grid along x and y: cylinder on a grid
+            // turned by 30 deg in still water)
+            if(p->geo_curv==1)
+            {
+            nx = yp1*zp2 - zp1*yp2;
+            ny = zp1*xp2 - xp1*zp2;
+            nz = xp1*yp2 - yp1*xp2;
+
+            const double sg = (nx*sgnx + ny*sgny + nz*sgnz)<0.0 ? -1.0 : 1.0;
+
+            nx *= sg/(norm>1.0e-20?norm:1.0e20);
+            ny *= sg/(norm>1.0e-20?norm:1.0e20);
+            nz *= sg/(norm>1.0e-20?norm:1.0e20);
+            }
             
             
-            xloc = xc + nx*p->DXP[IP]*p->P91;
-            yloc = yc + ny*p->DYP[JP]*p->P91;
+            xloc = xc + nx*hx*p->P91;
+            yloc = yc + ny*hy*p->P91;
             zloc = zc + nz*p->DZP[KP]*d->WL(i,j)*p->P91;
             
-            xlocvel = xc + nx*p->DXP[IP];
-            ylocvel = yc + ny*p->DYP[JP];
+            xlocvel = xc + nx*hx;
+            ylocvel = yc + ny*hy;
             zlocvel = zc + nz*p->DZP[KP]*d->WL(i,j);
             
             density =   p->ccipol4V(d->RO, d->WL, d->bed,xloc,yloc,zloc);
@@ -172,7 +209,7 @@ void nhflow_force::add_triangle(lexer* p, fdm_nhf *d, int q1, int q2, int q3)
             vval = p->ccipol4V(d->V, d->WL, d->bed, xlocvel, ylocvel, zlocvel)*double(p->j_dir);
             wval = p->ccipol4V(d->W, d->WL, d->bed, xlocvel, ylocvel, zlocvel);
             
-            dn = sqrt(pow(nx*p->DXP[IP],2.0) + pow(ny*p->DYP[JP],2.0) + pow(nz*p->DZP[KP]*d->WL(i,j),2.0));
+            dn = sqrt(pow(nx*hx,2.0) + pow(ny*hy,2.0) + pow(nz*p->DZP[KP]*d->WL(i,j),2.0));
             dn = dn>1.0e-20?dn:1.0e20;
             un = uval*nx + vval*ny + wval*nz;
             
