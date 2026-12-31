@@ -55,11 +55,28 @@ void pic_f::move_all(lexer *p, fdm *a)
 
     gone.resize(P.size());
 
+    std::vector<pic_data> Q;
+    if(dev_check())
+    Q = P;
+
+    if(!dev_move(p,a))
+    {
+    dev_stale();
+
     each([&](size_t s, size_t e)
     {
         for(size_t n=s; n<e; ++n)
         gone[n] = move_one(p,a,P[n]) ? 0 : 1;
     });
+    }
+    else
+    if(dev_check())
+    {
+        for(auto &q : Q)
+        move_one(p,a,q);
+
+        dev_say("move",P,Q);
+    }
 
     // the last one to the place of one that left the domain
     size_t n=0;
@@ -187,6 +204,8 @@ void pic_f::stage(lexer *p, fdm *a, ghostcell *pgc, int s, field &U, field &V, f
 
 void pic_f::stage_move(lexer *p, fdm *a, int s)
 {
+    dev_stale();
+
     const double dt = p->dt;
     const double c0 = s==1 ? 0.0 : (s==2 ? 0.75 : 1.0/3.0);   // weight of xn
 

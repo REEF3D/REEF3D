@@ -200,6 +200,42 @@ void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
         }
     };
 
+    // on the device (N 60)
+    if(H.empty() && dev_faces(p))
+    {
+        if(!dev_check())
+        return;
+
+        std::vector<double> d[12];
+        for(int c=0; c<3; ++c)
+        {
+        d[4*c].swap(gsw[c]);
+        d[4*c+1].swap(gsv[c]);
+        d[4*c+2].swap(glo[c]);
+        d[4*c+3].swap(ghi[c]);
+        clear(p,gsw[c],0.0);
+        clear(p,gsv[c],0.0);
+        clear(p,glo[c],1.0e20);
+        clear(p,ghi[c],-1.0e20);
+        }
+
+        for(const pic_data &q : P)
+        scatter(-fmarg,p->knox+fmarg,q.x,q.y,q.z,q.vol,&q.u,q.b);
+
+        const char *what[4] = {"volume at the faces","momentum at the faces","lowest velocity","highest velocity"};
+        for(int c=0; c<3; ++c)
+        {
+        const std::vector<double> *h[4] = {&gsw[c],&gsv[c],&glo[c],&ghi[c]};
+        for(int n=0; n<4; ++n)
+        dev_say(what[n],d[4*c+n],*h[n]);
+        gsw[c].swap(d[4*c]);
+        gsv[c].swap(d[4*c+1]);
+        glo[c].swap(d[4*c+2]);
+        ghi[c].swap(d[4*c+3]);
+        }
+        return;
+    }
+
     slabs(p,-fmarg,p->knox+fmarg,2,0.0,[&](int lo, int hi, auto part)
     {
         part([&](const pic_data *q, const pic_data *e)
@@ -592,99 +628,118 @@ void pic_f::g2p(lexer *p, fdm *a)
 
     const double far = -2.0*p->DXM;
 
+    // on the device (N 60), with the displacements for pic_f::move
+    std::vector<pic_data> Q;
+    if(dev_check())
+    Q = P;
+
+    if(dev_g2p(p,a,dtv))
+    {
+        if(dev_check())
+        {
+        P.swap(Q);
+        each([&](size_t s, size_t e) { for(size_t n=s; n<e; ++n) g2p_one(p,a,P[n],dtv,far); });
+        P.swap(Q);
+        dev_say("faces to particles",P,Q);
+        }
+        return;
+    }
+
     each([&](size_t s, size_t e)
     {
     for(size_t n=s; n<e; ++n)
+    g2p_one(p,a,P[n],dtv,far);
+    });
+}
+
+void pic_f::g2p_one(lexer *p, fdm *a, pic_data &q, double dtv, double far)
+{
+    const places at = locate(p,q.x,q.y,q.z);
+
+    // single phase (F 81 1): a particle more than 2 cells away from the water (spray, a drop) is
+    // beyond the velocities extended into the air (3 layers, 0 beyond, pic_f::air_velocity): it
+    // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
+    if(single ? value(p,a->phi,4,at)<far : ballistic(p,a,q))
     {
-        pic_data &q = P[n];
-        const places at = locate(p,q.x,q.y,q.z);
+    q.u += dtv*p->W20;
+    q.v = p->j_dir==1 ? q.v + dtv*p->W21 : 0.0;
+    q.w += dtv*p->W22;
+    drop_stop(p,a,q);
 
-        // single phase (F 81 1): a particle more than 2 cells away from the water (spray, a drop) is
-        // beyond the velocities extended into the air (3 layers, 0 beyond, pic_f::air_velocity): it
-        // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
-        if(single ? value(p,a->phi,4,at)<far : ballistic(p,a,q))
+        for(int m=0; m<9; ++m)
+        q.b[m] = 0.0;
+
+    return;
+    }
+
+    double un,vn,wn;
+    if(single)
+    value3(p,*uw,*vw,*ww,at,un,vn,wn);
+    else
+    velocity(p,a,q.x,q.y,q.z,un,vn,wn);
+
+    // F 77 1: APIC, the velocity of the water at the particle and its gradients
+    const double c = p->F77==1 ? 0.0 : p->F82;
+
+    const double du = c>0.0 ? un - value(p,*uo,1,at) : 0.0;
+    const double dv = (c>0.0 && p->j_dir==1) ? vn - value(p,*vo,2,at) : 0.0;
+    const double dw = c>0.0 ? wn - value(p,*wo,3,at) : 0.0;
+
+    q.u = c*(q.u + du) + (1.0-c)*un;
+    q.v = p->j_dir==1 ? c*(q.v + dv) + (1.0-c)*vn : 0.0;
+    q.w = c*(q.w + dw) + (1.0-c)*wn;
+
+    if(apic)
+    affine(p,q,at);
+
+    // a drop at a solid: no gradient (from its own velocity on the open faces and that extended to the closed ones),
+    // and no velocity into the wall
+    double fd, nd[3];
+
+    if(drop_at_solid(p,a,q,at,fd,nd))
+    {
+        for(int m=0; m<9; ++m)
+        q.b[m] = 0.0;
+
+        if(fd<0.5*p->DXM)
         {
-        q.u += dtv*p->W20;
-        q.v = p->j_dir==1 ? q.v + dtv*p->W21 : 0.0;
-        q.w += dtv*p->W22;
-        drop_stop(p,a,q);
+        const double vn = std::min(0.0, q.u*nd[0] + q.v*nd[1] + q.w*nd[2]);
 
-            for(int m=0; m<9; ++m)
-            q.b[m] = 0.0;
-
-        continue;
+        q.u -= vn*nd[0];
+        q.v -= vn*nd[1];
+        q.w -= vn*nd[2];
         }
+    }
 
-        double un,vn,wn;
-        if(single)
-        value3(p,*uw,*vw,*ww,at,un,vn,wn);
-        else
-        velocity(p,a,q.x,q.y,q.z,un,vn,wn);
+    // a thin film on a wall, without a cell in the water over it: no pressure holds it there, and
+    // its velocity into the wall grew with gravity from step to step (2.5 m/s at the dry beach
+    // after 3 s, the time step with it). It is stopped at the wall
+    if(single && solid_walls(p))
+    {
+        const int ci = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
+        const int cj = p->j_dir==1 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0;
+        const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
+        double f, nn[3];
 
-        // F 77 1: APIC, the velocity of the water at the particle and its gradients
-        const double c = p->F77==1 ? 0.0 : p->F82;
-
-        const double du = c>0.0 ? un - value(p,*uo,1,at) : 0.0;
-        const double dv = (c>0.0 && p->j_dir==1) ? vn - value(p,*vo,2,at) : 0.0;
-        const double dw = c>0.0 ? wn - value(p,*wo,3,at) : 0.0;
-
-        q.u = c*(q.u + du) + (1.0-c)*un;
-        q.v = p->j_dir==1 ? c*(q.v + dv) + (1.0-c)*vn : 0.0;
-        q.w = c*(q.w + dw) + (1.0-c)*wn;
-
-        if(apic)
-        affine(p,q,at);
-
-        // a drop at a solid: no gradient (from its own velocity on the open faces and that extended to the closed ones),
-        // and no velocity into the wall
-        double fd, nd[3];
-
-        if(drop_at_solid(p,a,q,at,fd,nd))
+        if(!pic_gfm_water(p,a,ci,cj,ck) && !pic_gfm_water(p,a,ci,cj,ck+1)
+           && solid_distance(p,a,q.x,q.y,q.z,f,nn) && f<0.5*p->DXM)
         {
-            for(int m=0; m<9; ++m)
-            q.b[m] = 0.0;
+        const double vn = std::min(0.0, q.u*nn[0] + q.v*nn[1] + q.w*nn[2]);
 
-            if(fd<0.5*p->DXM)
+        q.u -= vn*nn[0];
+        q.v -= vn*nn[1];
+        q.w -= vn*nn[2];
+
+            for(int m=0; m<3; ++m)
             {
-            const double vn = std::min(0.0, q.u*nd[0] + q.v*nd[1] + q.w*nd[2]);
+            const double bn = nn[0]*q.b[m] + nn[1]*q.b[3+m] + nn[2]*q.b[6+m];
 
-            q.u -= vn*nd[0];
-            q.v -= vn*nd[1];
-            q.w -= vn*nd[2];
-            }
-        }
-
-        // a thin film on a wall, without a cell in the water over it: no pressure holds it there, and
-        // its velocity into the wall grew with gravity from step to step (2.5 m/s at the dry beach
-        // after 3 s, the time step with it). It is stopped at the wall
-        if(single && solid_walls(p))
-        {
-            const int ci = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
-            const int cj = p->j_dir==1 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0;
-            const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
-            double f, nn[3];
-
-            if(!pic_gfm_water(p,a,ci,cj,ck) && !pic_gfm_water(p,a,ci,cj,ck+1)
-               && solid_distance(p,a,q.x,q.y,q.z,f,nn) && f<0.5*p->DXM)
-            {
-            const double vn = std::min(0.0, q.u*nn[0] + q.v*nn[1] + q.w*nn[2]);
-
-            q.u -= vn*nn[0];
-            q.v -= vn*nn[1];
-            q.w -= vn*nn[2];
-
-                for(int m=0; m<3; ++m)
-                {
-                const double bn = nn[0]*q.b[m] + nn[1]*q.b[3+m] + nn[2]*q.b[6+m];
-
-                q.b[m] -= bn*nn[0];
-                q.b[3+m] -= bn*nn[1];
-                q.b[6+m] -= bn*nn[2];
-                }
+            q.b[m] -= bn*nn[0];
+            q.b[3+m] -= bn*nn[1];
+            q.b[6+m] -= bn*nn[2];
             }
         }
     }
-    });
 }
 
 // F 81 1: a particle within a cell of a solid and more than a cell away from the water, a drop on the brace of a jacket.

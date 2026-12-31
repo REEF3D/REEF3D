@@ -146,6 +146,8 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
         r[lid(p,i0+ia,j0+ib,k0+ic)] += vol*(wx[ia]*wy[ib]*wz[ic]);
     };
 
+    auto sums = [&]()
+    {
     slabs(p,0,p->knox,2,0.0,[&](int lo, int hi, auto part)
     {
         part([&](const pic_data *q, const pic_data *e)
@@ -154,6 +156,22 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
             deposit(lo,hi,q->x,q->y,q->z,q->vol);
         });
     });
+    };
+
+    // on the device (N 60)
+    if(dev_density(p,r))
+    {
+        if(dev_check())
+        {
+        std::vector<double> d(r.size(),0.0);
+        d.swap(r);
+        sums();
+        dev_say("density",d,r);
+        d.swap(r);
+        }
+    }
+    else
+    sums();
 
     std::vector<double> H;
     halo(p,pgc,H);
@@ -355,59 +373,77 @@ void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r, bool m
 // the particles by the displacement in uo, vo, wo
 void pic_f::volume_move(lexer *p, fdm *a)
 {
+    std::vector<pic_data> Q;
+    if(dev_check())
+    Q = P;
+
+    if(dev_shift(p,a))
+    {
+        if(dev_check())
+        {
+        for(auto &t : Q)
+        volume_move_one(p,a,t);
+        dev_say("volume shift",P,Q);
+        }
+        return;
+    }
+
+    dev_stale();
+
     each([&](size_t s, size_t e)
     {
     for(size_t n=s; n<e; ++n)
-    {
-        pic_data &t = P[n];
-
-        if(t.x<xglo_s)
-        continue;
-
-        const double x0=t.x, y0=t.y, z0=t.z;
-        const double por = pore(p,a,x0,y0,z0);
-        const places at = locate(p,x0,y0,z0);
-        double dx,dy,dz;
-        value3(p,*uo,*vo,*wo,at,dx,dy,dz);
-        dx /= por;
-        dy /= por;
-        dz /= por;
-        const double d = std::sqrt(dx*dx + dy*dy + dz*dz);
-
-        if(d<=0.0)
-        continue;
-
-        // at most half a cell
-        const double f = std::min(1.0, 0.5*p->DXM/d);
-        double x = x0+f*dx, y = y0+f*dy, z = z0+f*dz;
-
-        if(x>=xglo_e || x<xglo_s || !domain(p,x,y,z))
-        continue;
-
-        const places to = locate(p,x,y,z);
-
-        if(blocked(p,a,x,y,z,to))
-        continue;
-
-        // not a drop at a solid: with the few sub-cells of the fluid around it, it counts as water that is too dense, and was
-        // lifted in every step by as much as it fell, while its velocity grew
-        double fd, nd[3];
-
-        if(drop_at_solid(p,a,t,at,fd,nd))
-        continue;
-
-        t.x = x;
-        t.y = y;
-        t.z = z;
-
-        double u0,v0,w0,u1,v1,w1;
-        value3(p,*uw,*vw,*ww,at,u0,v0,w0);
-        value3(p,*uw,*vw,*ww,to,u1,v1,w1);
-
-        t.u += u1-u0;
-        if(p->j_dir==1)
-        t.v += v1-v0;
-        t.w += w1-w0;
-    }
+    volume_move_one(p,a,P[n]);
     });
+}
+
+void pic_f::volume_move_one(lexer *p, fdm *a, pic_data &t)
+{
+    if(t.x<xglo_s)
+    return;
+
+    const double x0=t.x, y0=t.y, z0=t.z;
+    const double por = pore(p,a,x0,y0,z0);
+    const places at = locate(p,x0,y0,z0);
+    double dx,dy,dz;
+    value3(p,*uo,*vo,*wo,at,dx,dy,dz);
+    dx /= por;
+    dy /= por;
+    dz /= por;
+    const double d = std::sqrt(dx*dx + dy*dy + dz*dz);
+
+    if(d<=0.0)
+    return;
+
+    // at most half a cell
+    const double f = std::min(1.0, 0.5*p->DXM/d);
+    double x = x0+f*dx, y = y0+f*dy, z = z0+f*dz;
+
+    if(x>=xglo_e || x<xglo_s || !domain(p,x,y,z))
+    return;
+
+    const places to = locate(p,x,y,z);
+
+    if(blocked(p,a,x,y,z,to))
+    return;
+
+    // not a drop at a solid: with the few sub-cells of the fluid around it, it counts as water that is too dense, and was
+    // lifted in every step by as much as it fell, while its velocity grew
+    double fd, nd[3];
+
+    if(drop_at_solid(p,a,t,at,fd,nd))
+    return;
+
+    t.x = x;
+    t.y = y;
+    t.z = z;
+
+    double u0,v0,w0,u1,v1,w1;
+    value3(p,*uw,*vw,*ww,at,u0,v0,w0);
+    value3(p,*uw,*vw,*ww,to,u1,v1,w1);
+
+    t.u += u1-u0;
+    if(p->j_dir==1)
+    t.v += v1-v0;
+    t.w += w1-w0;
 }

@@ -35,6 +35,9 @@ Architect: Hans Bihs
 #include<vector>
 
 // one particle; plain doubles, sent between the ranks as they are
+struct pic_dev;
+struct cfd_host_par;
+
 struct pic_data
 {
     double x,y,z;   // position
@@ -114,6 +117,35 @@ private:
     void move(lexer*, fdm*, ghostcell*);
     void move_all(lexer*, fdm*);
     bool move_one(lexer*, fdm*, pic_data&);             // false: it left the domain
+    void g2p_one(lexer*, fdm*, pic_data&, double dtv, double far);
+    void volume_move_one(lexer*, fdm*, pic_data&);
+
+    // N 60 on one rank: the loops over the particles on the device (pic_f_device.cpp). false: nothing done, the host does it
+    bool dev_use(lexer*);
+    bool dev_open(lexer*);
+    bool dev_build(lexer*);
+    template<class REAL> void dev_place(lexer*, int c0, int c1);
+    template<class T> void dev_with(long off, T &&f);
+    void dev_near(lexer*, fdm*);
+    void dev_par(lexer*, cfd_host_par&);
+    bool dev_run(lexer*, int kernel, const cfd_host_par&);
+    void dev_stale();                                   // the particles have changed (positions, number or order)
+    void dev_free();
+    bool dev_check() const;
+    bool dev_faces(lexer*);
+    bool dev_g2p(lexer*, fdm*, double dtv);
+    bool dev_move(lexer*, fdm*);
+    bool dev_fraction(lexer*, std::vector<double> &sw, int reach);
+    bool dev_density(lexer*, std::vector<double> &r);
+    bool dev_shift(lexer*, fdm*);
+    bool dev_pairs(lexer*, std::vector<double> &f, int reach);
+    const std::vector<double>* dev_water(lexer*);
+    void dev_say(const char*, const std::vector<double>&, const std::vector<double>&);
+    void dev_say(const char*, const std::vector<pic_data>&, const std::vector<pic_data>&);
+    void dev_time(lexer*, long steps);
+    int kernel_reach(lexer*) const;
+    pic_dev *pd = nullptr;
+    long dev_steps = 0;
     std::vector<char> gone;
     void velocity(lexer*, fdm*, double, double, double, double&, double&, double&);
     bool blocked(lexer*, fdm*, double, double, double);

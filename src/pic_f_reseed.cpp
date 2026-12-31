@@ -271,6 +271,7 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
 
     const long long mine_added = (long long)fresh.size();
     P.insert(P.end(), fresh.begin(), fresh.end());
+    dev_stale();
 
     long long loc[2] = {mine_added, mine_removed}, glob[2] = {0,0};
     MPI_Allreduce(loc,glob,2,MPI_LONG_LONG,MPI_SUM,pgc->mpi_comm);

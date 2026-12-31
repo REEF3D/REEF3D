@@ -485,6 +485,8 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         return (x>=xglo_e && (!outflowsrc || x>p->XN[p->knox+marge+3])) || (x<xglo_s && (!inflowsrc || x<p->XN[marge-3]));
     };
 
+    auto sums = [&]()
+    {
     slabs(p,0,p->knox,4,band[0],[&](int lo, int hi, auto part)
     {
         part([&](const pic_data *q, const pic_data *e)
@@ -494,6 +496,25 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
             images(lo,hi,q->x,q->y,q->z,q->vol);
         });
     });
+    };
+
+    // on the device (N 60)
+    if(H.empty() && dev_fraction(p,sw,kernel_reach(p)))
+    {
+        if(dev_check())
+        {
+        std::vector<double> d(n,0.0);
+        d.swap(sw);
+        sums();
+        for(int l=0; l<n; ++l)
+        if(!deep.empty() && deep[l])
+        sw[l] = d[l] = 0.0;
+        dev_say("water fraction",d,sw);
+        d.swap(sw);
+        }
+    }
+    else
+    sums();
 
     for(size_t m=0; m+NH<=H.size(); m+=NH)
     if(!beyond(H[m]))
@@ -545,6 +566,23 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         }
     }
     });
+}
+
+// the cells around a particle its kernel can reach: it ends 2 mean spacings from the particle, which is up to half a cell off
+// the centre of its cell
+int pic_f::kernel_reach(lexer *p) const
+{
+    double rm=0.0, dm=1.0e30;
+    for(double r : crad)
+    rm = std::max(rm,r);
+    for(int ci=0; ci<p->knox; ++ci)
+    dm = std::min(dm,p->DXN[ci+marge]);
+    for(int cj=0; cj<p->knoy && p->j_dir==1; ++cj)
+    dm = std::min(dm,p->DYN[cj+marge]);
+    for(int ck=0; ck<p->knoz; ++ck)
+    dm = std::min(dm,p->DZN[ck+marge]);
+
+    return rm<=2.4*dm ? 2 : 3;
 }
 
 // The cells deep in the water: phi of the step before at least 3 cells there (a particle moves less than one in a step),
@@ -603,6 +641,15 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
         vc[gid(ci,cj,ck)] += vol;
     };
 
+    // on the device (N 60) it is known already
+    if(const std::vector<double> *w = H.empty() ? dev_water(p) : nullptr)
+    planes(p,[&](int i0, int i1)
+    {
+        for(int ci=i0; ci<i1; ++ci)
+        for(int cj=0; cj<p->knoy; ++cj)
+        std::copy(w->begin()+lid(p,ci,cj,0),w->begin()+lid(p,ci,cj,0)+p->knoz,vc.begin()+gid(ci,cj,0));
+    });
+    else
     slabs(p,-fm,p->knox+fm,1,0.0,[&](int lo, int hi, auto part)
     {
         part([&](const pic_data *q, const pic_data *e)
@@ -676,18 +723,7 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
     }
     });
 
-    // the kernel ends 2 mean spacings from the particle, which is up to half a cell off its centre
-    double rm=0.0, dm=1.0e30;
-    for(double r : crad)
-    rm = std::max(rm,r);
-    for(int ci=0; ci<p->knox; ++ci)
-    dm = std::min(dm,p->DXN[ci+marge]);
-    for(int cj=0; cj<p->knoy && d3; ++cj)
-    dm = std::min(dm,p->DYN[cj+marge]);
-    for(int ck=0; ck<p->knoz; ++ck)
-    dm = std::min(dm,p->DZN[ck+marge]);
-
-    spread(inner,rm<=2.4*dm ? 2 : 3);
+    spread(inner,kernel_reach(p));
 
     host_range(long(ng),[&](long s, long e)
     {

@@ -3215,6 +3215,7 @@
         <File Name="pic_f_redistribute.cpp"/>
         <File Name="pic_f_relax.cpp"/>
         <File Name="pic_f_inflow.cpp"/>
+        <File Name="pic_f_device.cpp"/>
         <File Name="pic_f_volume.cpp"/>
         <File Name="pic_f_waves.cpp"/>
         <File Name="pic_f_amr.cpp"/>
