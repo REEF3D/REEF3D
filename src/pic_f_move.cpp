@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"levelset_solid_extend.h"
 #include<algorithm>
+#include<atomic>
 #include<cmath>
 
 // Phase 0: the particles move with the CFD velocity of the new time level, frozen over the
@@ -50,84 +51,101 @@ void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
 // the same without the count over the ranks (the grids of the mesh refinement, pic_f_amr::start)
 void pic_f::move_all(lexer *p, fdm *a)
 {
-    const double dt = p->dt;
-    const double far = -2.0*p->DXM;
     lost = 0;
 
+    gone.resize(P.size());
+
+    each([&](size_t s, size_t e)
+    {
+        for(size_t n=s; n<e; ++n)
+        gone[n] = move_one(p,a,P[n]) ? 0 : 1;
+    });
+
+    // the last one to the place of one that left the domain
     size_t n=0;
     while(n<P.size())
     {
-        pic_data &q = P[n];
-
-        const double x0=q.x, y0=q.y, z0=q.z;
-        double u1,v1,w1, u2,v2,w2, u3,v3,w3;
-        const places at = single ? locate(p,x0,y0,z0) : places();
-
-        // spray away from the water with its own velocity (pic_f::ballistic, g2p)
-        if(single ? value(p,a->phi,4,at)<far : (flipmode && ballistic(p,a,q)))
-        {
-        q.x = x0 + dt*q.u;
-        q.y = y0 + dt*q.v;
-        q.z = z0 + dt*q.w;
-        }
-        else
-        {
-        auto speed = [&](double x, double y, double z, double &up, double &vp, double &wp)
-        {
-            velocity(p,a,x,y,z,up,vp,wp);
-
-            if(porous)
-            {
-            const double por = pore(p,a,x,y,z);
-            up /= por;
-            vp /= por;
-            wp /= por;
-            }
-        };
-
-        // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
-        const bool xonly = beyond_waves(x0);
-
-        if(single && !porous)
-        value3(p,*uw,*vw,*ww,at,u1,v1,w1);
-        else
-        speed(x0,y0,z0,u1,v1,w1);
-
-        speed(x0+0.5*dt*u1, y0+0.5*dt*v1, z0+0.5*dt*w1, u2,v2,w2);
-        speed(x0+0.75*dt*u2, y0+0.75*dt*v2, z0+0.75*dt*w2, u3,v3,w3);
-
-        q.x = x0 + dt/9.0*(2.0*u1 + 3.0*u2 + 4.0*u3);
-        q.y = y0 + dt/9.0*(2.0*v1 + 3.0*v2 + 4.0*v3);
-        q.z = z0 + dt/9.0*(2.0*w1 + 3.0*w2 + 4.0*w3);
-
-            if(xonly)
-            {
-            q.x = x0 + dt*u1;
-            q.y = y0;
-            q.z = z0;
-            }
-        }
-
-        if(!domain(p,q.x,q.y,q.z))
+        if(gone[n])
         {
             ++lost;
             P[n] = P.back();
+            gone[n] = gone[P.size()-1];
             P.pop_back();
             continue;
         }
 
-        slide(p,a,q,x0,y0,z0);
-
-        // floating bodies (X 10): a body that moved onto the particle pushes it out
-        if(p->X10>0 || pic_dem_bodies(p))
-        push_out(p,a,q);
-
-        // the velocity at the new position (F 81 1, 2: the particles carry their own, pic_f::g2p)
-        if(!flipmode)
-        velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
-
         ++n;
     }
+}
+
+bool pic_f::move_one(lexer *p, fdm *a, pic_data &q)
+{
+    const double dt = p->dt;
+    const double far = -2.0*p->DXM;
+
+    const double x0=q.x, y0=q.y, z0=q.z;
+    double u1,v1,w1, u2,v2,w2, u3,v3,w3;
+    const places at = single ? locate(p,x0,y0,z0) : places();
+
+    // spray away from the water with its own velocity (pic_f::ballistic, g2p)
+    if(single ? value(p,a->phi,4,at)<far : (flipmode && ballistic(p,a,q)))
+    {
+    q.x = x0 + dt*q.u;
+    q.y = y0 + dt*q.v;
+    q.z = z0 + dt*q.w;
+    }
+    else
+    {
+    auto speed = [&](double x, double y, double z, double &up, double &vp, double &wp)
+    {
+        velocity(p,a,x,y,z,up,vp,wp);
+
+        if(porous)
+        {
+        const double por = pore(p,a,x,y,z);
+        up /= por;
+        vp /= por;
+        wp /= por;
+        }
+    };
+
+    // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
+    const bool xonly = beyond_waves(x0);
+
+    if(single && !porous)
+    value3(p,*uw,*vw,*ww,at,u1,v1,w1);
+    else
+    speed(x0,y0,z0,u1,v1,w1);
+
+    speed(x0+0.5*dt*u1, y0+0.5*dt*v1, z0+0.5*dt*w1, u2,v2,w2);
+    speed(x0+0.75*dt*u2, y0+0.75*dt*v2, z0+0.75*dt*w2, u3,v3,w3);
+
+    q.x = x0 + dt/9.0*(2.0*u1 + 3.0*u2 + 4.0*u3);
+    q.y = y0 + dt/9.0*(2.0*v1 + 3.0*v2 + 4.0*v3);
+    q.z = z0 + dt/9.0*(2.0*w1 + 3.0*w2 + 4.0*w3);
+
+        if(xonly)
+        {
+        q.x = x0 + dt*u1;
+        q.y = y0;
+        q.z = z0;
+        }
+    }
+
+    if(!domain(p,q.x,q.y,q.z))
+    return false;
+
+    slide(p,a,q,x0,y0,z0);
+
+    // floating bodies (X 10): a body that moved onto the particle pushes it out
+    if(p->X10>0 || pic_dem_bodies(p))
+    push_out(p,a,q);
+
+    // the velocity at the new position (F 81 1, 2: the particles carry their own, pic_f::g2p)
+    if(!flipmode)
+    velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
+
+    return true;
 }
 
 // F 81 1, 2 with F 76 1: the particles move with the stages of the SSP-RK3 step of the momentum
@@ -371,9 +389,9 @@ void pic_f::solids(lexer *p, fdm *a)
 {
     auto any = [&](const double *V, double lim)
     {
-        bool found = false;
-        rows(p,[&](int s, int e) { found = found || std::any_of(V+s,V+e,[lim](double v) { return v<lim; }); });
-        return found;
+        std::atomic<bool> found{false};
+        rows(p,[&](int s, int e) { if(!found && std::any_of(V+s,V+e,[lim](double v) { return v<lim; })) found = true; });
+        return found.load();
     };
     auto below = [&](const double *V) { return any(V,0.0); };
 

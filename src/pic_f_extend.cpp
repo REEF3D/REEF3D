@@ -114,8 +114,11 @@ void pic_f::wall_values(lexer *p, fdm *a, std::vector<std::pair<int,double>> *va
         continue;
 
         const int di = c==0, dj = c==1, dk = c==2;
+        std::vector<std::vector<std::pair<int,double>>> row(p->knox);
 
-        for(int i=0; i<p->knox; ++i)
+        planes(p,[&](int i0, int i1)
+        {
+        for(int i=i0; i<i1; ++i)
         for(int j=0; j<p->knoy; ++j)
         for(int k=0; k<p->knoz; ++k)
         {
@@ -139,8 +142,12 @@ void pic_f::wall_values(lexer *p, fdm *a, std::vector<std::pair<int,double>> *va
             if(a->phi.V[n[c]>0.0 ? cell_index(p,i+di,j+dj,k+dk) : g]<PIC_GFM_WET*p->DXM)
             vn = std::min(vn,0.0);
 
-            val[c].push_back(std::make_pair(g,v[c]-vn*n[c]));
+            row[i].push_back(std::make_pair(g,v[c]-vn*n[c]));
         }
+        });
+
+        for(const auto &r : row)
+        val[c].insert(val[c].end(),r.begin(),r.end());
     }
 }
 
@@ -372,7 +379,11 @@ void pic_f::ext_known(lexer *p, fdm *a, field &src, field &dst, int c, bool zero
     std::vector<char> &known = kn1;
     clear(p,known,char(0));
 
-    for(int i=-fm; i<p->knox+fm-di; ++i)
+    const int ni = p->knox+2*fm-di;
+
+    host_par_if(ni,long(ni)*p->jmax*p->kmax,[&](int i0, int i1)
+    {
+    for(int i=i0-fm; i<i1-fm; ++i)
     for(int j=jlo; j<=jhi-(p->j_dir==1 ? dj : 0); ++j)
     {
         const int row = cell_index(p,i,j,0);
@@ -395,6 +406,7 @@ void pic_f::ext_known(lexer *p, fdm *a, field &src, field &dst, int c, bool zero
             known[row+k] = 1;
         }
     }
+    });
 
     // single phase: what the particles gave to the faces around the water (see below)
     if(zero && !carried[c].empty())
@@ -423,7 +435,10 @@ void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
     const double dmax = 0.2*std::sqrt(std::sqrt(p->W20*p->W20 + p->W21*p->W21 + p->W22*p->W22)*p->DXM);
 
     // the faces of this subdomain; those of the ghost cells, value and mark, from the neighbours
-    for(int i=0; i<p->knox; ++i)
+    // (it writes the faces that are not known, and takes values of known ones only)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     {
         const int row = cell_index(p,i,j,0);
@@ -471,6 +486,7 @@ void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
             layer[c][f] = L+1;
         }
     }
+    });
 
     known.swap(next);
 }
@@ -483,7 +499,9 @@ void pic_f::ext_carried(lexer *p, fdm *a, field &dst, int c, bool sol)
     const bool walls = sol && solid_walls(p);
     const int di = c==0, dj = c==1, dk = c==2;
 
-    for(int i=0; i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0, row=cell_index(p,i,j,0); k<p->knoz; ++k)
     {
@@ -498,11 +516,14 @@ void pic_f::ext_carried(lexer *p, fdm *a, field &dst, int c, bool sol)
         if(!walls || !solid_face_closed(p,a,i,j,k,di,dj,dk))
         dst.V[f] = ext0[f];
     }
+    });
 }
 
 void pic_f::ext_rest(lexer *p, field &dst, int c)
 {
-    for(int i=0; i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     {
         const int row = cell_index(p,i,j,0);
@@ -511,4 +532,5 @@ void pic_f::ext_rest(lexer *p, field &dst, int c)
         if(!kn1[f] && (carried[c].empty() || !carried[c][f]))
         dst.V[f] = 0.0;
     }
+    });
 }

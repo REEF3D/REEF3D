@@ -119,7 +119,8 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
     r.assign(vnorm.size(),0.0);
     const bool d3 = p->j_dir==1;
 
-    auto deposit = [&](double x, double y, double z, double vol)
+    // (to the cells lo ... hi-1 along x)
+    auto deposit = [&](int lo, int hi, double x, double y, double z, double vol) __attribute__((noinline))
     {
         // beyond an open boundary (F 76 1, B 60)
         if(x<xglo_s || x>=xglo_e)
@@ -128,6 +129,8 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
         int i0, j0=0, k0, in;
         double tx, ty=0.0, tz, tn;
         place(p,0,x,i0,tx,in,tn);
+        if(i0+1<lo || i0>=hi)
+        return;
         if(d3)
         place(p,1,y,j0,ty,in,tn);
         place(p,2,z,k0,tz,in,tn);
@@ -135,7 +138,7 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
         const double wx[2] = {1.0-tx, tx}, wy[2] = {1.0-ty, ty}, wz[2] = {1.0-tz, tz};
 
         for(int ia=0; ia<2; ++ia)
-        if(i0+ia>=0 && i0+ia<p->knox)
+        if(i0+ia>=lo && i0+ia<hi)
         for(int ib=0; ib<(d3 ? 2 : 1); ++ib)
         if(j0+ib>=0 && j0+ib<p->knoy)
         for(int ic=0; ic<2; ++ic)
@@ -143,22 +146,31 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
         r[lid(p,i0+ia,j0+ib,k0+ic)] += vol*(wx[ia]*wy[ib]*wz[ic]);
     };
 
-    for(const auto &q : P)
-    deposit(q.x,q.y,q.z,q.vol);
+    slabs(p,0,p->knox,2,0.0,[&](int lo, int hi, auto part)
+    {
+        part([&](const pic_data *q, const pic_data *e)
+        {
+            for(; q<e; ++q)
+            deposit(lo,hi,q->x,q->y,q->z,q->vol);
+        });
+    });
 
     std::vector<double> H;
     halo(p,pgc,H);
 
     for(size_t m=0; m+NH<=H.size(); m+=NH)
-    deposit(H[m],H[m+1],H[m+2],H[m+3]);
+    deposit(0,p->knox,H[m],H[m+1],H[m+2],H[m+3]);
 
-    for(int ci=0; ci<p->knox; ++ci)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int ci=i0; ci<i1; ++ci)
     for(int cj=0; cj<p->knoy; ++cj)
     for(int ck=0; ck<p->knoz; ++ck)
     {
         const int l = lid(p,ci,cj,ck);
         r[l] = vnorm[l]>0.25*cellvolume(p,ci,cj,ck)*(porous ? std::min(1.0,a->porosity(ci,cj,ck)) : 1.0) ? r[l]/vnorm[l] : 1.0;
     }
+    });
 }
 
 void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
@@ -230,15 +242,22 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
         std::fill(wo->V+s,wo->V+e,0.0);
     });
 
-    ULOOP
-    (*uo)(i,j,k) = solid_face_closed(p,a,i,j,k,1,0,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,1,0,0,p->DXP[IP])/p->W1*facedarcy(p,a,0,i,j,k);
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        if(i<p->knox-p->ulast && p->flag1[IJK]>0)
+        (*uo)(i,j,k) = solid_face_closed(p,a,i,j,k,1,0,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,1,0,0,p->DXP[IP])/p->W1*facedarcy(p,a,0,i,j,k);
 
-    if(p->j_dir==1)
-    VLOOP
-    (*vo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,1,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,1,0,p->DYP[JP])/p->W1*facedarcy(p,a,1,i,j,k);
+        if(p->j_dir==1 && j<p->knoy-p->vlast && p->flag2[IJK]>0)
+        (*vo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,1,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,1,0,p->DYP[JP])/p->W1*facedarcy(p,a,1,i,j,k);
 
-    WLOOP
-    (*wo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,0,1) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,0,1,p->DZP[KP])/p->W1*facedarcy(p,a,2,i,j,k);
+        if(k<p->knoz-p->wlast && p->flag3[IJK]>0)
+        (*wo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,0,1) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,0,1,p->DZP[KP])/p->W1*facedarcy(p,a,2,i,j,k);
+    }
+    });
 
     for(int c=0; c<3; ++c)
     if(!carried[c].empty())
@@ -279,8 +298,31 @@ void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r, bool m
         return false;
     };
 
-    int n=0;
-    LOOP
+    // the rows of the planes
+    std::vector<int> row(p->knox+1,0);
+
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    if(p->flag4[IJK]>0)
+    ++row[i+1];
+    });
+
+    for(int i=0; i<p->knox; ++i)
+    row[i+1] += row[i];
+
+    inzone(p,p->XP[marge],p->YP[marge]);
+
+    planes(p,[&](int i0, int i1)
+    {
+    int n = row[i0];
+
+    for(int i=i0; i<i1; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    if(p->flag4[IJK]>0)
     {
         double s = 0.0;
 
@@ -307,13 +349,18 @@ void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r, bool m
         a->rhsvec.V[n] = s;
         ++n;
     }
+    });
 }
 
 // the particles by the displacement in uo, vo, wo
 void pic_f::volume_move(lexer *p, fdm *a)
 {
-    for(auto &t : P)
+    each([&](size_t s, size_t e)
     {
+    for(size_t n=s; n<e; ++n)
+    {
+        pic_data &t = P[n];
+
         if(t.x<xglo_s)
         continue;
 
@@ -362,4 +409,5 @@ void pic_f::volume_move(lexer *p, fdm *a)
         t.v += v1-v0;
         t.w += w1-w0;
     }
+    });
 }
