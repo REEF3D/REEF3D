@@ -992,6 +992,18 @@ void driver::logic_cfd()
         exit(1);
     }
 
+    // the momentum at the free surface of two phases: which one it is, and a hint for waves
+    if(p->mpirank==0 && p->N40==5 && p->F30>0 && p->F80==0 && p->F81==0 && p->F41<=0)
+    cout<<"N 40 5: momentum "<<(p->N59>0 ? "with the mass flux" : "not with the mass flux")<<" (N 59 "<<p->N59<<"), level set N 63 "<<p->N63<<endl;
+
+    if(p->mpirank==0 && p->N40==33 && p->F80==4)
+    cout<<"N 40 33: VOF PLIC with F 91 "<<p->F91<<", F 92 "<<p->F92<<endl;
+
+    if(p->mpirank==0 && p->B90>0 && p->F81==0 && ((p->F30>0 && p->F80==0 && p->F41<=0) || p->F80==4)
+       && (p->N40==3 || p->N40==23 || p->N40==13 || (p->N40==5 && p->N59==0)))
+    cout<<"!!! waves with N 40 "<<p->N40<<(p->N40==5 ? ", N 59 0" : "")<<": the momentum does not go with the mass at the free surface, breaking waves break too late. "
+        <<(p->F80==4 ? "N 40 33 does" : "N 40 5 does (N 59 2), also F 41 1 with N 40 5 (without air)")<<endl;
+
     if(p->N40==5 || p->N40==6 || p->N40==2 || p->N40==22 || p->N40==12 || p->N40==44
     || ((p->N40==3 || p->N40==23 || p->N40==4 || p->N40==24 || p->N40==13 || p->N40==33) && p->F80!=4))
     {
