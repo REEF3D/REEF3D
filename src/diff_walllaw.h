@@ -24,7 +24,7 @@ Architect: Hans Bihs
 #define DIFF_WALLLAW_H_
 
 #include"increment.h"
-#include<unordered_set>
+#include<vector>
 
 class lexer;
 class matrix_diag;
@@ -57,8 +57,9 @@ public:
     bool active;
 
 private:
-    long long key(lexer*, int, int, int, int) const;
-    std::unordered_set<long long> S;
+    void insert(lexer*, int, int, int, int);
+    std::vector<unsigned char> mask;     // per cell of the grid: bit cs-1 for the face cs
+    std::vector<int> cells;              // the cells with a face in it
 };
 
 #endif

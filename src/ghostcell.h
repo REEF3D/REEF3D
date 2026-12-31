@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #ifndef GHOSTCELL_H_
@@ -122,6 +122,7 @@ public:
     bool solid_forcing_idle(lexer*,fdm*);   // solid_forcing would add no force, write no field, read no velocity
     void solid_forcing_ini(lexer*,fdm*);
     void solid_forcing_flag_update(lexer*,fdm*);
+    const fdm *flags_made = nullptr;     // the grid whose flags of the direct forcing start_cfd of the bodies has just made (momentum_forcing)
     bool geometry_changed(lexer*,fdm*);   // signs of solid/topo/fb changed since the last call (on any rank)
     void solid_forcing_lsm(lexer*,fdm*,field&);
     void solid_forcing_eta(lexer*,slice&);

@@ -674,6 +674,9 @@ private:
     void pr_components();
     const vector<int>& UQ(int g) { return prl<0 ? lq[g+1] : aq[g+1]; }
     const vector<int>& UR(int g) { return prl<0 ? lr[g+1] : ar[g+1]; }
+    // the same cells as runs along k: the first cell and its row, the number of cells
+    struct cellrun { int q, r, n; };
+    const vector<cellrun>& URUN(int g) { return prl<0 ? lrun[g+1] : arun[g+1]; }
     double* pvec(int g, int k);
     field& pfield(int g, int k);
 
@@ -740,6 +743,7 @@ private:
     vector<char> cover0;                // G 7 1 with bodies: the level-0 cells under the patches (sixdof_obj_cfd::amr_cover)
     vector<vector<int>> lq, lr, cq;     // [g+1] leaf cells: index, row; covered cells
     vector<vector<int>> aq, ar;         // [g+1] all cells with a row: index, row (level projection)
+    vector<vector<cellrun>> lrun, arun; // [g+1] the runs of lq, lr and of aq, ar
     int prl = -1;                       // the projection: -1 composite, l level l alone (G 7 1)
     vector<int> prg;                    // its grids
     int ncomp = 0;                      // connected components of the patches of a level

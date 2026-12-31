@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"cfd_device.h"
@@ -122,6 +122,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         pgc->solid_forcing(p,a,alpha,u,v,w,fx,fy,fz);         
         lap(1);
         
+        pgc->flags_made = nullptr;
         p6dof->start_cfd(p,a,pgc,iter,u,v,w,fx,fy,fz,final);
         
         // nets and fish: their forces on the water, for the momentum of the next stage (the patches of the mesh
@@ -205,8 +206,12 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
     
     if(newflags)
     {
+    // (a patch of the mesh refinement whose bodies have just made them: nothing has moved since)
+    if(pgc->flags_made!=a || p->Z10>0 || p->Z30>0 || pdem!=nullptr)
+    {
     pgc->solid_forcing_flag_update(p,a);
     pgc->gcdf_update(p,a);
+    }
     pgc->gcb_velflagio(p,a);
     }
     lap(5);

@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #ifndef REINIDISC_F_H_
@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"reinidisc.h"
 #include"ddweno_nug.h"
 #include"field.h"
+#include<vector>
 
 using namespace std;
 
@@ -52,15 +53,13 @@ public:
 	void hold(const double *f) {held=f;}
 	
 private:
-	void disc(lexer*, fdm*, ghostcell*, field&, field&);
+	// L of a cell, and of the row of cells i,j,k0..k1-1 into rL (the same values; after row_begin)
 	double lval(lexer*, fdm*, field&);
-	
-	double xmin,xplus,ymin,yplus,zmin,zplus;
-	double lsv,lsSig;
-	
-	double dx, dy, dz, dnorm, sign;
-	
-	double deltax;
+	void row_begin(lexer*);
+	void lrow(lexer*, field&, int k0, int k1);
+	bool flat_row(lexer*, const double*, int n);
+	template<class W, class O> void column(lexer*, field&, int k0, int k1, const W &want, const O &out);
+	std::vector<double> rL, rwork, rcz;
     
     const bool fixed_interface;
     const double *held=nullptr;

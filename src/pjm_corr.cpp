@@ -53,12 +53,6 @@ Architect: Hans Bihs
 #include<array>
 #include<vector>
 
-namespace
-{
-    // the face densities of the projection that is running (one projection at a time)
-    face_density facedens;
-}
-
 // REEF3D_CFD_DEVICE_TIME=1: where the time of the projection goes (rank 0, at the steps of P 12)
 namespace
 {
@@ -78,7 +72,7 @@ namespace
     }
 }
  
-pjm_corr::pjm_corr(lexer* p, fdm *a, ghostcell *pgc, heat *&pheat, concentration *&pconc) : pcorr(p), pn(p), pressure_reference(p)
+pjm_corr::pjm_corr(lexer* p, fdm *a, ghostcell *pgc, heat *&pheat, concentration *&pconc) : pcorr(p), pn(p), pressure_reference(p), facedens(*new face_density)
 {
     comp_ini(p);
 
@@ -125,6 +119,10 @@ pjm_corr::pjm_corr(lexer* p, fdm *a, ghostcell *pgc, heat *&pheat, concentration
 
 pjm_corr::~pjm_corr()
 {
+    if(face_density::current==&facedens)
+    face_density::current = nullptr;
+
+    delete &facedens;
 }
 
 void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pgc, ioflow *pflow, field& uvel, field& vvel, field& wvel, double alpha)
@@ -397,6 +395,10 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
     body_press_extend(p,a,pgc,gcval_press);
 
     prj_lap(PT_PRESS);
+
+    // mesh refinement: the cells around the grids may have been filled since amr_prepare
+    if(p->G1>0 && !facedens.made(p,a))
+    facedens.drop();
     
 	ucorr(p,a,uvel,alpha);
 	vcorr(p,a,vvel,alpha);
