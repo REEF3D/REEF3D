@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"cfd_press_time.h"
 #include"cfd_amr.h"
 #include"reef3d_mpmd.h"
 #include"lexer.h"
@@ -845,6 +846,7 @@ void cfd_amr::step_small(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof
     p->dt_old = dt_old;
     p->simtime = t;
     press_step = true;
+    cfd_press_small(n);
 
     for(auto q : P)
     {
