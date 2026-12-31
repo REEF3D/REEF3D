@@ -227,3 +227,19 @@ void sixdof_obj_cfd::amr_stage_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter)
     deform_stage(p,iter);
     pose_update(p,pgc);
 }
+
+// G 7 1 (cfd_amr::sync_loads): the loads before the synchronisation without those of the last one; the loads after it
+// less these are what forces_stl adds until the next one
+void sixdof_obj_cfd::amr_sync_begin()
+{
+    Eigen::Matrix<double,6,1> F;
+    F << Xe, Ye, Ze, Ke, Me, Ne;
+    amr_sync_before_ = F - amr_sync_;
+    amr_sync_.setZero();
+}
+
+void sixdof_obj_cfd::amr_sync_end()
+{
+    amr_sync_ << Xe, Ye, Ze, Ke, Me, Ne;
+    amr_sync_ -= amr_sync_before_;
+}

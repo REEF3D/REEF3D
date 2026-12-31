@@ -822,9 +822,14 @@ void cfd_amr::step_small(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof
     in_group = true;
     p->dt = dt/double(n);
 
-    // the bodies: a step as long as that of the finest level (the force file as there), the output at the end
+    // the bodies: a step as long as that of the finest level (the force file as there), the output at the end; one
+    // projection of all levels, no synchronisation
     if(bodies)
-    b6->amr_quiet = true;
+    {
+        b6->amr_quiet = true;
+        for(int nb=0; nb<b6->objects(); ++nb)
+        b6->object(nb)->amr_sync_zero();
+    }
 
     for(int m=0; m<n; ++m)
     {
@@ -988,6 +993,10 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
 
     // the coarser levels take the fluxes of the patches at their edges: one composite projection
     pr_sync_project(p,pgc);
+
+    // its share of the loads (the time of those of the last step of the finest level)
+    if(bodies)
+    sync_loads(p->simtime + p->dt*(1.0-1.0/double(1<<maxlev)));
 
     press_step = true;
 
@@ -1177,6 +1186,30 @@ void cfd_amr::body_loads(int s, double t, bool fin)
     for(int nb=0; nb<b6->objects(); ++nb)
     b6->object(nb)->hydrodynamic_forces_cfd(p0,a0,pgc0,a0->u,a0->v,a0->w,s,fin);
     p0->simtime = ts;
+}
+
+// The loads of the synchronisation on the bodies.
+//
+// The correction of the synchronisation is a pressure: it accelerates the water around a body, and the body takes the
+// reaction.  The loads of the finest level come before it, from the projection of the level alone with the pressure of the
+// coarser level at the edges, and the next step starts with such a projection again: they never had it.  It is in phase
+// with the velocity of a floating body, so its heave was damped too much: a sphere of 0.3 m, the edges of the patches
+// 0.25 m from its hull, had its second trough 9 % smaller than with G 7 0 and the same step of the finest level, and half
+// the time step did not help.  The loads are taken once more after the synchronisation; what they differ by is added to
+// the loads until the next one (the mismatch at the edges changes slowly from step to step).
+// t: the time of the last loads
+void cfd_amr::sync_loads(double t)
+{
+    if(p0->X60!=1)
+    return;
+
+    for(int nb=0; nb<b6->objects(); ++nb)
+    b6->object(nb)->amr_sync_begin();
+
+    body_loads(mom0->amr_stages()-1,t,false);
+
+    for(int nb=0; nb<b6->objects(); ++nb)
+    b6->object(nb)->amr_sync_end();
 }
 
 // end of the level-0 step: the hull on level 0 at the final pose, the output of the bodies once per

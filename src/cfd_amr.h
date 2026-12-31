@@ -704,6 +704,7 @@ private:
     // amr_restore)
     void body_stage(int l, int s, double t, double dt);
     void body_loads(int s, double t, bool fin);
+    void sync_loads(double t);
     void body_end();
     bool hull_share_on() const;
     void hull_share(int l);                     // the shares of the bodies on the patches of level l, for level 0
