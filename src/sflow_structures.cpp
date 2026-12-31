@@ -536,6 +536,7 @@ void sflow_structures::begin(lexer *p, fdm2D *b, ghostcell *pgc, double t)
         }
 
         s.have0 = false;
+        s.ha = s.hb = s.side = 0;
         s.Qs = s.Q;
     }
 
@@ -763,8 +764,9 @@ bool sflow_structures::converged(lexer *p, ghostcell *pgc, slice &eta)
         s.Q = s.Qs;
 
         const double q = point_law(s,s.z1,s.z2);
-        const double r = q-s.Qs;
-        err = max(err,fabs(r)/(1.0e-3 + 1.0e-3*fabs(q)));
+        const double r = q-s.Qs, tol = 1.0e-3 + 1.0e-3*fabs(q);
+        const bool in = bracket(s,r);
+        err = max(err,min(fabs(r),in && iterations>=4 ? s.qb-s.qa : 1.0e20)/tol);
 
         // the response of z1 - z2 to the discharge, at most that of two cells without neighbours
         const double full = dt*(1.0/s.A1 + 1.0/s.A2);
@@ -781,9 +783,50 @@ bool sflow_structures::converged(lexer *p, ghostcell *pgc, slice &eta)
         const double h1 = s.A2/(s.A1+s.A2), h2 = s.A1/(s.A1+s.A2);   // how the change is shared by the two levels
         const double G = max((point_law(s,s.z1+e*h1,s.z2-e*h2) - q)/e,0.0);
         s.Qs += r/(1.0 + G*full*s.resp);
+
+        // the secant inside the bracket, at least a hundredth of it away from its ends
+        if(in && iterations>=4)
+        {
+        const double w = s.qb-s.qa;
+        s.Qs = min(max(s.qa + w*s.ra/(s.ra-s.rb),s.qa+0.01*w),s.qb-0.01*w);
+        }
     }
 
     return err<=1.0;
+}
+
+bool sflow_structures::bracket(structure &s, double r)
+{
+    // the iterate Qs with the residual r, > 0: more goes through. An end the other structures have moved past the new
+    // iterate is given up; the end that stays a second time counts half (Illinois)
+    if(r>0.0)
+    {
+        if(s.hb==1 && s.qb<=s.Qs)
+        s.hb = 0;
+
+        if(s.side==1)
+        s.rb *= 0.5;
+
+        s.qa = s.Qs;
+        s.ra = r;
+        s.ha = s.side = 1;
+    }
+
+    else
+    {
+        if(s.ha==1 && s.qa>=s.Qs)
+        s.ha = 0;
+
+        if(s.side==2)
+        s.ra *= 0.5;
+
+        s.qb = s.Qs;
+        s.rb = r;
+        s.hb = 1;
+        s.side = 2;
+    }
+
+    return s.ha==1 && s.hb==1;
 }
 
 void sflow_structures::faces(lexer*, slice &qx, slice &qy) const
