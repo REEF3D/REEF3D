@@ -977,6 +977,11 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
             if(nbicg>0)
             cout<<", "<<nbicg<<" solves by BiCGStab since the start";
             cout<<")"<<endl;
+
+            // REEFMG_DEVICE_PROFILE=1 (Metal): the GPU time of the solves by kernel and level, since the start
+            const std::string prof = rmg->profile_report();
+            if(!prof.empty())
+            cout<<"N 60 the pressure solve by kernel, all steps:"<<endl<<prof<<endl;
             tmask = tput = trow = tsol = tvel = tget = 0.0;
             gpu0 = g;
             rgpu0 = rg;

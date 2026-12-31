@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"iowave.h"
 #include"lexer.h"
+#include"cfd_ghost_device.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"patchBC_interface.h"
@@ -65,6 +66,12 @@ void iowave::fsfrkin(lexer *p, fdm *a, ghostcell *pgc, field& f)
 void iowave::waterlevel_update(lexer *p,fdm *a,ghostcell *pgc)
 {
     double zval;
+
+    if(p->G502==0)
+    {
+    cfd_waterlevel(p,a);
+    return;
+    }
     
 	ILOOP
     JLOOP

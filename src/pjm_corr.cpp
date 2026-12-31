@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"forcing_share.h"
 #include"solid_aperture.h"
 #include"lexer.h"
+#include"cfd_ghost_device.h"
 #include"fdm.h" 
 #include"ghostcell.h"
 #include"poisson.h"
@@ -255,7 +256,7 @@ bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, fi
     // (the single phase: the pressure is 0 at the free surface, as in amr_finish)
     if(!gfm_single(p))
     reference_start(p,a,pgc);
-	pgc->start4(p,a->press,gcval_press);
+    cfd_host_start4(p,pgc,a->press,gcval_press);
     prj_lap(PT_PRESS);
 
     return true;
