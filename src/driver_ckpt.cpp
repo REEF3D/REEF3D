@@ -60,6 +60,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"nhflow_amr.h"
 #include"nhflow_thinbody.h"
+#include"nhflow_hullbody.h"
 #include"nhflow_moving_wall.h"
 #include"nhflow_turbulence.h"
 #include"nhflow_momentum.h"
@@ -107,14 +108,10 @@ string driver::ckpt_unsupported()
 
 void driver::ckpt_walls(const std::function<void(const char*,char,double*)> &field, bool restore)
 {
-    if(p->A10!=5 || (p->X330==0 && d->wall==nullptr))
+    if(p->A10!=5 || (p->X330==0 && d->wall==nullptr && d->hullbody==nullptr))
     return;
 
-    // the mobilities of the last stage and the correction of the face velocities of its projection (nhflow_membrane_beta.h)
-    struct {const char *n; double *f;} cells[] = {{"MBETA",d->MBETA},{"MCHI",d->MCHI},{"MRCX",d->MRCX},{"MRCY",d->MRCY},{"MBX",d->MBX},{"MBY",d->MBY},{"MBZ",d->MBZ}};
-    for(auto &c : cells)
-    if(c.f!=nullptr)
-    field(c.n,'C',c.f);
+    nhflow_thinbody::ckpt_mobilities(d,field);
 
     if(d->thinbody!=nullptr)
     {
@@ -127,6 +124,13 @@ void driver::ckpt_walls(const std::function<void(const char*,char,double*)> &fie
     p6dof->membrane_ckpt_fields(p,field,restore);
     if(d->wall!=nullptr)
     d->wall->ckpt_fields(p,field,restore);
+    // the hull as a sharp thin body or with cut faces (X 15 8, X 15 10)
+    if(d->hullbody!=nullptr)
+    {
+        d->hullbody->ckpt_fields(field);
+        if(restore)
+        d->hullbody->ckpt_restored();
+    }
 }
 
 reefrun_ckpt& driver::ckpt()
@@ -231,6 +235,13 @@ reefrun_ckpt& driver::ckpt()
             vector<double> sm;
             p6dof->membrane_ckpt_state(sm);
             ck.blob("membranes",sm);
+        }
+        // the hull of X 15 8, X 15 10: the loads of its last stages
+        if(p->A10==5 && d->hullbody!=nullptr)
+        {
+            vector<double> sh;
+            d->hullbody->ckpt_state(sh);
+            ck.blob("hullbody",sh);
         }
 
         // without a floating body: the fixed nets (X 320) and mooring lines (X 310) of sixdof_void
@@ -462,6 +473,16 @@ reefrun_ckpt& driver::ckpt()
                 return false;
             }
             ckpt_walls([&](const char *n, char k, double *V){ rd(n,k,V); },true);
+        }
+        // the hull of X 15 8, X 15 10 (a checkpoint without it: its sides and walls start again)
+        else
+        if(p->A10==5 && d->hullbody!=nullptr)
+        {
+            if(ck.has("hullbody") && d->hullbody->ckpt_restore(ck.get_blob("hullbody")))
+            ckpt_walls([&](const char *n, char k, double *V){ rd(n,k,V); },true);
+            else
+            if(p->mpirank==0)
+            cout<<"I 45: the checkpoint has no walls of the hull (X 15 "<<p->X15<<"): they start again, the first steps differ from those of the run before"<<endl;
         }
 
         // without a floating body: the fixed nets and mooring lines

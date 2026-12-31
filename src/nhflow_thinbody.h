@@ -342,6 +342,8 @@ public:
     // checkpoints (P 48, I 45): what the fluxes and the diffusion of the first stage of a step take from the last stage, the
     // potential the lid correction starts from. field(name, kind, pointer): kind S slice, F nodes, C cells
     void ckpt_fields(lexer*, const std::function<void(const char*,char,double*)>&);
+    // the mobilities of the last stage and the correction of the face velocities of its projection (nhflow_membrane_beta.h)
+    static void ckpt_mobilities(fdm_nhf*, const std::function<void(const char*,char,double*)>&);
     void ckpt_restored(lexer*);
     
     // water volume on the inner side of the body (region of the free surface of the column and lower cells), all ranks

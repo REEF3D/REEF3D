@@ -112,6 +112,10 @@ public:
     coral_membranes* membranes() {return pmembranes;}
     // checkpoints: the velocity and acceleration of the last step in the stabilised coupling (13 numbers), given or, from in, taken
     bool membrane_ckpt_memory(std::vector<double> &out, const double *in, size_t n=0);
+    // in the state of the body (sixdof_obj::ckpt_state): the same for a sharp hull (X 15 8, 10), the added mass on the grid and
+    // the accelerations of X 15 11
+    void ckpt_coupling(std::vector<double>&) const override;
+    void ckpt_coupling_restore(const std::vector<double>&) override;
     void membrane_reforce_nhflow(lexer*,fdm_nhf*,ghostcell*,double,double*,double*,double*,slice&);
     bool membrane_couple_nhflow(lexer*,fdm_nhf*,ghostcell*,int,double,slice&,int);
     void membrane_stabilisation(lexer*,int);
