@@ -1087,6 +1087,12 @@ void sflow_momentum_func::ghostcells(lexer *p, fdm2D *b, ghostcell *pgc, slice &
     // velocities
     vel_bc(p,b,pgc,b->U,b->V,b->W);
     
+    // explicit scheme: a cell at the film (its velocity is zero there, velcalc) beside a patch whose water level lies above
+    // its bed: the ghost velocity from the discharge of the cell. Without it the water beyond the edge comes in only
+    // where the depth of the film is above A 244 by round-off
+    if(p->A226!=1 && !b->edgewet.empty())
+    film_edge(p,b,UH,VH,WL);
+    
     // REEF3D::SEASTATE surfbeat: long-wave boundary (A 770 1)
     if(b->wave!=nullptr)
     b->wave->ghostcells(p,b);
@@ -1137,6 +1143,26 @@ void sflow_momentum_func::ghostcells(lexer *p, fdm2D *b, ghostcell *pgc, slice &
             mx[c] = U[c]*wlg;
             my[c] = V[c]*wlg;
             }
+        }
+    }
+}
+
+void sflow_momentum_func::film_edge(lexer *p, fdm2D *b, slice &UH, slice &VH, slice &WL)
+{
+    GCSL4LOOP
+    if(p->gcbsl4[n][4]==PATCH_OUTLET_FSF)
+    {
+    i = p->gcbsl4[n][0];
+    j = p->gcbsl4[n][1];
+    const int cs = p->gcbsl4[n][3];
+    const int di = (cs==1) ? -1 : (cs==4) ? 1 : 0;
+    const int dj = (cs==3) ? -1 : (cs==2) ? 1 : 0;
+    
+        if(WL(i,j)<=p->A244)
+        for(q=1;q<=3;++q)
+        {
+        b->U(i+q*di,j+q*dj) = UH(i,j)/p->A244;
+        b->V(i+q*di,j+q*dj) = VH(i,j)/p->A244*p->y_dir;
         }
     }
 }
