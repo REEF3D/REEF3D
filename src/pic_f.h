@@ -141,6 +141,8 @@ private:
     void corner(lexer*, int, double, double, double, int&, int&, int&, double&, double&, double&) const;
     void solids(lexer*, fdm*);
     void pocket_ini(lexer*);
+    void pocket_marks(lexer*);
+    void pocket_layer(lexer*);
     int stencil_grad(lexer*, int, double, double, double, int*, int*, int*, double*, double*) const;
     void node(lexer*, int, int, int, int, double*) const;
     void ipol_grad(lexer*, field&, int, double, double, double, double&, double*) const;

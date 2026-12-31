@@ -34,18 +34,40 @@ Architect: Hans Bihs
 // with siblings_only: not across the patch edges)
 void cfd_amr::pocket_update(lexer *p, ghostcell *pgc)
 {
+    for(int g=-1; g<npat; ++g)
+    if(gmom(g)->single()==nullptr)
+    return;
+
+    pocket_grids(p,pgc,[this](int g, int k) -> field&
+    {
+        cfd_singlephase *sp = gmom(g)->single();
+        return k==0 ? sp->lab : (k==1 ? sp->pid : sp->pa);
+    });
+}
+
+void cfd_amr::pocket_fill(ghostcell *pgc, const std::function<field&(int)> &f)
+{
+    pgc->gcparax(p0,f(-1),4);
+
+    vector<fspec> fs(1);
+    fs[0].type = CELL;
+    fs[0].mode = 2;
+    fs[0].f = f;
+    for(int l=1; l<=maxlev; ++l)
+    fill(l,fs,true);
+}
+
+void cfd_amr::pocket_grids(lexer *p, ghostcell *pgc, const std::function<field&(int,int)> &pf)
+{
     std::vector<cfd_pocket_grid> G;
     for(int g=-1; g<npat; ++g)
     {
         cfd_pocket_grid x;
         x.p = glex(g);
         x.a = gfd(g);
-        cfd_singlephase *sp = gmom(g)->single();
-        if(sp==nullptr)
-        return;
-        x.lab = &sp->lab;
-        x.pid = &sp->pid;
-        x.pa = &sp->pa;
+        x.lab = &pf(g,0);
+        x.pid = &pf(g,1);
+        x.pa = &pf(g,2);
         const int jk = x.p->jmax*x.p->kmax;
         x.cells.reserve(lq[g+1].size());
         for(int qq : lq[g+1])
@@ -87,29 +109,8 @@ void cfd_amr::pocket_update(lexer *p, ghostcell *pgc)
 
     const std::function<void(int)> ex = [&](int kind)
     {
-        std::vector<std::function<field&(int)>> fl;
-        if(kind==0)
-        fl.push_back([this](int g) -> field& { return gmom(g)->single()->lab; });
-        else
-        {
-            fl.push_back([this](int g) -> field& { return gmom(g)->single()->pid; });
-            fl.push_back([this](int g) -> field& { return gmom(g)->single()->pa; });
-        }
-
-        for(auto &f : fl)
-        pgc->gcparax(p0,f(-1),4);
-
-        vector<fspec> fs;
-        for(auto &f : fl)
-        {
-            fspec s;
-            s.type = CELL;
-            s.mode = 2;
-            s.f = f;
-            fs.push_back(s);
-        }
-        for(int l=1; l<=maxlev; ++l)
-        fill(l,fs,true);
+        for(int k=(kind==0 ? 0 : 1); k<=(kind==0 ? 0 : 2); ++k)
+        pocket_fill(pgc,[&pf,k](int g) -> field& { return pf(g,k); });
     };
 
     cfd_pocket_core(p0,G,E,ex);

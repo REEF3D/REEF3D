@@ -139,8 +139,8 @@ void cfd_amr::register_fields()
     }
 
     // F 41 2: the air pocket of the cells at the last labelling (cfd_pocket.h), injected into new
-    // patches: the pockets of the next labelling find their mass there
-    if(p0->F41==2)
+    // patches: the pockets of the next labelling find their mass there (PIC: static patches only, pic_f_amr::why)
+    if(p0->F41==2 && p0->F81==0)
     {
         cfd_amr_field e;
         e.name = "pocket";

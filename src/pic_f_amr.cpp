@@ -110,6 +110,9 @@ pic_f::pic_f(lexer *p, pic_f *b, reini *ppreini, ioflow *ppflow)
     uo = new field1(p);
     vo = new field2(p);
     wo = new field3(p);
+
+    if(b->ppa!=nullptr)
+    pocket_ini(p);
 }
 
 const char* pic_f_amr::why(lexer *p)
@@ -126,8 +129,8 @@ const char* pic_f_amr::why(lexer *p)
     return "one time step for all levels (G 7 0)";
     if(p->G40!=0)
     return "the patches on the ranks of their level-0 cells (G 40 0)";
-    if(p->F41==2)
-    return "no closed air pockets (F 41 2)";
+    if(p->F41==2 && (p->G24>0.0 || p->G25>0 || p->G26>0.0 || p->G27>0.0))
+    return "static patches (G 15, G 16) for the closed air pockets (F 41 2)";
     if(pic_dem_bodies(p))
     return "no resolved DEM bodies (E 11 2, 3)";
     if(p->B60>0)
@@ -304,6 +307,28 @@ void pic_f_amr::sync_grids()
 // ---------------------------------------------------------------------------------------------
 // the step
 // ---------------------------------------------------------------------------------------------
+
+// F 41 2: as pic_f::pockets, the closed air pockets over the leaf cells of all grids (cfd_amr::pocket_grids)
+void pic_f_amr::pockets(lexer*, fdm*, ghostcell*)
+{
+    if(pamr==nullptr || g0->ppa==nullptr)
+    return;
+
+    pamr->pocket_grids(p0,pgc0,[this](int g, int k) -> field&
+    {
+        pic_f &f = F(g);
+        return k==0 ? *f.plab : (k==1 ? *f.ppid : *f.ppa);
+    });
+
+    each([](pic_f &f, lexer *p, fdm*, int) { f.pocket_marks(p); });
+
+    for(int L=0; L<2; ++L)
+    {
+        each([](pic_f &f, lexer *p, fdm*, int) { f.pocket_layer(p); });
+        pamr->pocket_fill(pgc0,[this](int g) -> field& { return *F(g).ppa; });
+        pamr->pocket_fill(pgc0,[this](int g) -> field& { return *F(g).plab; });
+    }
+}
 
 // as pic_f::step_begin on all grids
 void pic_f_amr::step_begin(lexer*, fdm*, ghostcell*)

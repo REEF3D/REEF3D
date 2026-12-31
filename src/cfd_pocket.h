@@ -87,7 +87,8 @@ class field;
 //
 // PIC single phase (F 81 1 with F 41 2): the same, the air are the cells below the level set from which a
 // cell counts as water (pic_gfm_wet_level), the volume that of the surface of the particles
-// (pic_f_pocket.cpp).
+// (pic_f_pocket.cpp). With the mesh refinement the fields of PIC on all grids (pic_f_amr::pockets,
+// cfd_amr::pocket_grids), with static patches.
 //
 // The log: REEF3D_Log/REEF3D_CFD_Pockets.dat, the number of pockets and the volume of the level set,
 // the volume and the pressure of the five largest per step.

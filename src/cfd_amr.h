@@ -377,6 +377,9 @@ public:
     // F 41 2 (cfd_pocket.h, cfd_amr_pocket.cpp): the air pockets labelled over the leaf cells of all
     // grids, once per step before the step
     void pocket_update(lexer*, ghostcell*);
+    // the same with the fields f(g,k) of grid g, k 0 the labels, 1 the pocket, 2 its pressure (PIC: pic_f_amr::pockets)
+    void pocket_grids(lexer*, ghostcell*, const std::function<field&(int,int)>&);
+    void pocket_fill(ghostcell*, const std::function<field&(int)>&);     // ghost cells of the ranks and the siblings
 
     // F 41 1, 2 (cfd_amr_press.cpp): the extension of the water velocity into the air on the patches
     // after the composite projection of stage s, over all patches of a level with the fills of the
