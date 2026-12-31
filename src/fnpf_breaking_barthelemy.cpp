@@ -527,6 +527,10 @@ void fnpf_breaking::breaking_restore(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
     pgc->gcsl_start4int(p,c->breaking,50);
 
+    // A 350 1: the repeat starts its flags from 0 as every step does (breaking_baquet_wd); without this it kept those of
+    // the step before
+    count_n = p->count-1;
+
     bt_count = sv_count;
     bt_time = sv_time;
     bt_db = sv_db;
