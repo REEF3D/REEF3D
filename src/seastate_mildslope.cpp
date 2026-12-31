@@ -90,8 +90,8 @@ namespace
 }
 
 seastate_mildslope::seastate_mildslope(int nx_, int ny_, double dx_, const std::vector<double> &depth, double h0_,
-                                       const std::vector<double> &shape)
-    : nx(nx_), ny(ny_), ramp(8), pml(12), dx(dx_), h0(h0_)
+                                       const std::vector<double> &shape, bool low_, bool high_)
+    : nx(nx_), ny(ny_), ramp(8), pml(12), low(low_), high(high_), dx(dx_), h0(h0_)
 {
     m = ramp+pml;
     Nx = nx+2*m;
@@ -104,8 +104,8 @@ seastate_mildslope::seastate_mildslope(int nx_, int ny_, double dx_, const std::
     {
     const int a = std::min(std::max(i-m,0),nx-1), b = std::min(std::max(j-m,0),ny-1);
     const double h = depth[size_t(a)*ny+b];
-    const int d = std::max(std::max(m-i,i-(Nx-1-m)),std::max(m-j,j-(Ny-1-m)));
-    double w = std::min(std::max(double(d)/ramp,0.0),1.0);
+    const double d = outside(i,j);
+    double w = std::min(std::max(d/ramp,0.0),1.0);
     w = w*w*(3.0-2.0*w);
     H[size_t(i)*Ny+j] = h>0.0 ? (1.0-w)*h + w*h0 : h;
     }
@@ -124,6 +124,11 @@ seastate_mildslope::seastate_mildslope(int nx_, int ny_, double dx_, const std::
 
     wx.assign(size_t(Nx+1)*Ny,-1.0f);
     wy.assign(size_t(Nx)*(Ny+1),-1.0f);
+}
+
+double seastate_mildslope::outside(int i, int j) const
+{
+    return double(std::max(std::max(m-i,i-(Nx-1-m)),std::max(low ? 0 : m-j,high ? 0 : j-(Ny-1-m))));
 }
 
 // the shoreline through the cells: where the shape, linear between the centres of the cells, is zero. The open part of the faces
@@ -234,10 +239,10 @@ void seastate_mildslope::shore(const std::vector<float> &Hs)
     for(int i=0; i<Nx; ++i)
     for(int j=0; j<Ny; ++j)
     {
-    const int d = std::max(std::max(m-i,i-(Nx-1-m)),std::max(m-j,j-(Ny-1-m)));
+    const double d = outside(i,j);
     const size_t c = size_t(i)*Ny+j;
     Hsea[c] = Hs[size_t(std::min(std::max(i-m,0),nx-1))*ny + std::min(std::max(j-m,0),ny-1)];
-    Asea[c] = 0.5f*Hsea[c]*float(1.0-std::min(std::max(double(d)/ramp,0.0),1.0));
+    Asea[c] = 0.5f*Hsea[c]*float(1.0-std::min(std::max(d/ramp,0.0),1.0));
     }
 }
 
@@ -253,8 +258,8 @@ void seastate_mildslope::loss(const std::vector<float> &w, double Cb)
     for(int j=0; j<Ny; ++j)
     {
     const int a = std::min(std::max(i-m,0),nx-1), b = std::min(std::max(j-m,0),ny-1);
-    const int d = std::max(std::max(m-i,i-(Nx-1-m)),std::max(m-j,j-(Ny-1-m)));
-    W[size_t(i)*Ny+j] = w[size_t(a)*ny+b]*float(1.0-std::min(std::max(double(d)/ramp,0.0),1.0));
+    const double d = outside(i,j);
+    W[size_t(i)*Ny+j] = w[size_t(a)*ny+b]*float(1.0-std::min(std::max(d/ramp,0.0),1.0));
     }
 }
 
@@ -506,6 +511,50 @@ void seastate_mildslope::apply(const std::vector<cplx> &x, std::vector<cplx> &y,
     }
 }
 
+// the scattered waves of a coast without an end, the same in every row j but for the phase e of the incident waves from row to
+// row: a line of cells, tridiagonal, with pivoting
+std::vector<seastate_mildslope::cplx> seastate_mildslope::profile(int j, int nr, const std::vector<cplx> &b, const std::vector<cplx> &e) const
+{
+    const cplx zero(0.0,0.0);
+    std::vector<cplx> u(size_t(Nx)*nr,zero), l(Nx), d(Nx), r(Nx), q(Nx), v(Nx);
+    for(int n=0; n<nr; ++n)
+    {
+        for(int i=0; i<Nx; ++i)
+        {
+        const size_t c = size_t(i)*Ny+j;
+        l[i] = i>0 && wet[c] ? Ax[c-Ny] : zero;
+        r[i] = wet[c] ? Ax[c] : zero;
+        d[i] = wet[c] ? D[c]+Ay[c]*e[n]+Ay[c-1]/e[n] : cplx(1.0,0.0);
+        q[i] = zero;
+        v[i] = wet[c] ? b[c*nr+n] : zero;
+        }
+        for(int i=0; i+1<Nx; ++i)
+        {
+            if(std::norm(l[i+1])>std::norm(d[i]))
+            {
+            std::swap(d[i],l[i+1]);
+            std::swap(r[i],d[i+1]);
+            std::swap(q[i],r[i+1]);
+            std::swap(v[i],v[i+1]);
+            }
+        const cplx f = l[i+1]/d[i];
+        d[i+1] -= f*r[i];
+        r[i+1] -= f*q[i];
+        v[i+1] -= f*v[i];
+        }
+        for(int i=Nx-1; i>=0; --i)
+        {
+        cplx a = v[i];
+        if(i+1<Nx)
+        a -= r[i]*u[size_t(i+1)*nr+n];
+        if(i+2<Nx)
+        a -= q[i]*u[size_t(i+2)*nr+n];
+        u[size_t(i)*nr+n] = a/d[i];
+        }
+    }
+    return u;
+}
+
 void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vector<std::vector<float>> &K2,
                                std::vector<std::vector<float>> &jx, std::vector<std::vector<float>> &jy)
 {
@@ -735,6 +784,41 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
         }
     }
 
+    // a coast that goes on beyond a side: the waves of its profile there, over the box from one side to the other. The rest is
+    // solved; beyond the side the profile satisfies the equation, without the stretching of the layer, and leaves nothing
+    std::vector<cplx> back;
+    if(low || high)
+    {
+    std::vector<cplx> e(nr), ul, uh, y;
+        for(int r=0; r<nr; ++r)
+        e[r] = std::exp(I*(k0*dx*st[r]));
+        if(low)
+        ul = profile(pml+ramp/2,nr,b,e);
+        if(high)
+        uh = profile(Ny-1-pml-ramp/2,nr,b,e);
+    back.assign(nc*nr,zero);
+        for(int j=0; j<Ny; ++j)
+        {
+        const double x = std::min(std::max(double(j-m)/std::max(ny-1,1),0.0),1.0), w = x*x*(3.0-2.0*x);
+            for(int r=0; r<nr; ++r)
+            {
+            const cplx p = low && w<1.0 ? (1.0-w)*std::exp(I*(k0*(j-pml-ramp/2)*dx*st[r])) : zero;
+            const cplx q = high && w>0.0 ? w*std::exp(I*(k0*(j-(Ny-1-pml-ramp/2))*dx*st[r])) : zero;
+                for(int i=0; i<Nx; ++i)
+                if(wet[size_t(i)*Ny+j])
+                back[(size_t(i)*Ny+j)*nr+r] = (low ? p*ul[size_t(i)*nr+r] : zero)+(high ? q*uh[size_t(i)*nr+r] : zero);
+            }
+        }
+    apply(back,y,nr);
+        for(int i=0; i<Nx; ++i)
+        for(int j=0; j<Ny; ++j)
+        for(int r=0; r<nr; ++r)
+        {
+        const size_t n = (size_t(i)*Ny+j)*nr+r;
+        b[n] = (low && j<m) || (high && j>=Ny-m) ? zero : b[n]-y[n];
+        }
+    }
+
     // the tree depends on land and water only
     if(tree.empty())
     root = dissect(0,Nx-1,0,Ny-1);
@@ -771,6 +855,9 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     }
     for(front &q : tree)
     q.L = std::vector<cplx>();
+
+    for(size_t n=0; n<back.size(); ++n)
+    x[n] += back[n];
 
     // the whole wave: |phi|^2 and its energy flux
     K2.assign(nr,std::vector<float>(size_t(nx)*ny,0.0f));

@@ -213,8 +213,11 @@ public:
     // the spectrum given out for a cell: that of the solver, with a transfer function (A 718 3) the corrected one, in its
     // box and around it; the pointer holds until the next call
     const float *spectrum(lexer*, int ii, int jj);
-    bool transferred() const {return ptrans!=nullptr;}
+    bool transferred() const {return ptrans!=nullptr || town;}
     bool transferred(lexer*, int ii, int jj) const;     // the cell lies in the box
+    // the breaking dissipation D/E [1/s] of the waves given out for a cell: r, that of its spectrum in the depth of now, with
+    // A 718 4 the one of the solutions, which the flux of these waves has lost
+    double breaking(lexer*, int ii, int jj, double r) const;
 
     const seastate_source *source() const {return psrc;}
     seastate_vtp *printer() {return pprint;}
@@ -355,7 +358,20 @@ private:
     void transfer_ini(lexer*, ghostcell*);
     void transfer_losses(lexer*, ghostcell*);   // the losses that this K holds, for the companion solution
     std::vector<float> tloss;
-    void transfer_solve(lexer*, ghostcell*);    // A 718 4: the transfer function by SEASTATE itself (seastate_f_mildslope.cpp)
+    // A 718 4: the transfer function by SEASTATE itself (seastate_f_mildslope.cpp), again when the water level or the sea has
+    // changed; its state: how often, the time and the reason of the last one, the depths and the sea (energy, mean frequency,
+    // direction) it was solved for, the energy at its points, where the next one starts, and the first axis of these
+    void transfer_solve(lexer*, ghostcell*);
+    void transfer_renew(lexer*, ghostcell*);
+    void transfer_clear();
+    void transfer_sea(ghostcell*, double q[3]) const;
+    bool town = false;
+    int msn = 0, msturns = 0;
+    std::string mswhy;
+    std::vector<double> msd, mse, msw;      // msw: the breaking dissipation D/E at the points, on every rank
+    double msf[5] = {0.0,0.0,1.0,0.0,1.0};  // the frame of the points: origin, cos and sin of the first axis, spacing
+    int msp[2] = {0,0};                     // and their number
+    double mssea[3] = {0.0,0.0,0.0};
     std::string tname = "seastate-transfer.r3k";
     void transfer(lexer*, ghostcell*);
     void companion(lexer*, ghostcell*);     // the waves of the transfer function as SEASTATE carries them through the box

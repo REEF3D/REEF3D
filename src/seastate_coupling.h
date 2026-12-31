@@ -66,7 +66,7 @@ host's time scale.
              S_ij = g sum E [ n k_i k_j/k^2 + (n - 1/2) delta_ij ]
                   + g sum R k_i k_j/k^2                     (roller)
 
-           With a transfer function (A 718 3) the spectra hold waves
+           With a transfer function (A 718 3, 4) the spectra hold waves
            that cross and interfere (diffracted, reflected). The
            stress of such a field is not the sum of the stresses of
            its waves, and that sum drives circulations that are not
@@ -77,6 +77,9 @@ host's time scale.
            (the terms of A 751 2, the wind input always in S_N): without
            dissipation on a flat bed it is a gradient, balanced by the
            water level
+           The breaking in S_N: with A 718 3 at the rate of the run, with
+           A 718 4 at the rate that the diffraction itself has lost (for
+           A 751 2, the layered host and the roller as well)
 
   A 751 2  vortex force (McWilliams et al. 2004, Smith 2006, depth-
            averaged), host velocity = Eulerian velocity u, the Stokes
@@ -305,6 +308,7 @@ protected:
     bool vstage = false;        // vortex force: the host adds J - u div(M) at every stage (SFLOW), not here
     seastate_f *pwave;
     void transfer_net(const float *N, const float *N0, double d, const float *kc, const float *cc, std::vector<double> &P, std::vector<double> &D);
+    void own_breaking(lexer*, const seastate_source*, std::vector<double>&);
     std::vector<double> P0,D0,Sl,El;
     seastate_source *pnet;      // net source terms of the dissipation force (A 751 2)
 

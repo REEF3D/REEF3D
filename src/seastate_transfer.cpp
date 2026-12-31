@@ -437,6 +437,7 @@ void seastate_transfer::incident(const seastate_grid &g, const std::vector<doubl
     pl.assign(g.nsig,std::vector<part>());
     covered.assign(g.nbin,0.0);
     ecov.assign(g.nsig,0.0);
+    share.assign(g.nsig,0.0);
     mk = mt = 0.0;
 
     // the share of direction m on the directions of K: linear between them, the sector ends half a step outside
@@ -510,6 +511,7 @@ void seastate_transfer::incident(const seastate_grid &g, const std::vector<doubl
     for(int m=0; m<g.ndir; ++m)
     covered[size_t(l)*g.ndir+m] = al*bm[m]*Ein[size_t(l)*g.ndir+m];
     ecov[l] = es;
+    share[l] = es/et;
     mk += es*g.dsig[l];
     }
 }

@@ -161,9 +161,11 @@ public:
 
     void incident(const seastate_grid &g, const std::vector<double> &Ein);
     // Phase 50: the incident spectrum of another object of the same file (the patches of the mesh refinement)
-    void incident(const seastate_transfer &o) {pl = o.pl; covered = o.covered; ecov = o.ecov; mk = o.mk; mt = o.mt;}
+    void incident(const seastate_transfer &o) {pl = o.pl; covered = o.covered; ecov = o.ecov; share = o.share; mk = o.mk; mt = o.mt;}
 
     bool covers(int i, int j) const {const long s = slot(i,j); return s>=0 && wc[size_t(s)]>0.0f;}
+    // its share in the spectrum given out
+    double weight(int i, int j) const {const long s = slot(i,j); return s>=0 ? double(wc[size_t(s)]) : 0.0;}
     // the correction alone, no share of the spectrum around the box (the weight of the file is 1)
     bool whole(int i, int j) const {const long s = slot(i,j); return s>=0 && wc[size_t(s)]>0.999f;}
 
@@ -197,6 +199,7 @@ public:
     double x0 = 0.0, y0 = 0.0, dx = 0.0, dy = 0.0, alpha = 0.0, f0 = 0.0, df = 0.0, th0 = 0.0, dth = 0.0, h0 = 0.0;
     std::vector<double> xref, yref;
     std::vector<double> ecov;           // ... its sum over the directions per frequency [m^2 s/rad]
+    std::vector<double> share;          // ... over the energy of the frequency
     std::vector<double> covered;        // of the last incident(): the part of E_in that K covers, E(l,m) [m^2 s/rad^2]
 
     // of the last incident(): the energy K covers and the whole energy [m^2]

@@ -72,6 +72,13 @@ loss        the loss rate w of the energy [1/s] per cell, e.g. the breaking
 h0          the depth outside of the box, in which the incident plane waves
             of unit amplitude run. Eight cells around the box lead over to
             it, then an absorbing layer (PML) takes the scattered waves
+low, high   the coast goes on beyond this side (low: y < 0): the profile of
+            its last cells, a beach, a reef or a breakwater, without an end.
+            Its waves are those of the one-dimensional equation with the
+            phase of the incident waves along the side; the two-dimensional
+            solution is the difference to them (background), that alone goes
+            into the absorbing layer. Else what ends at the side ends in
+            water of the depth h0 eight cells further on
 solve       frequency f [Hz], directions th [rad] (propagation, ccw from
             the first axis): per direction and cell |phi|^2 and the energy
             flux over that of a wave with this energy (jx,jy); 0 on land
@@ -90,7 +97,7 @@ public:
     typedef std::complex<double> cplx;
 
     seastate_mildslope(int nx, int ny, double dx, const std::vector<double> &depth, double h0,
-                       const std::vector<double> &shape = std::vector<double>());
+                       const std::vector<double> &shape = std::vector<double>(), bool low = false, bool high = false);
 
     void walls(const std::vector<float> &bx, const std::vector<float> &by);
     void shore(double Hs) {hshore = Hs; Hsea.clear(); Asea.clear();}
@@ -118,8 +125,11 @@ private:
     void factor(int n, std::vector<cplx> &U);
     void substitute(std::vector<cplx> &b, int nrhs) const;
     void apply(const std::vector<cplx> &x, std::vector<cplx> &y, int nrhs) const;
+    double outside(int i, int j) const;     // cells outside of the box, but not beyond a side where the coast goes on
+    std::vector<cplx> profile(int j, int nrhs, const std::vector<cplx> &b, const std::vector<cplx> &e) const;
 
     int nx, ny, m, ramp, pml, Nx, Ny;
+    bool low = false, high = false;
     double dx, h0, hshore = 0.0;
     std::vector<double> H;          // with the layer around the box
     std::vector<float> Hsea, Asea;  // Hs of the sea and the amplitude for the speed of the waves, with the layer
