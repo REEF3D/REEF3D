@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_ship_kvlcc2_mmg",
+ "files": [
+  "ship.dat"
+ ],
+ "steps": 80,
+ "description": "nhflow_3d_ship_kvlcc2_mmg with hull_in_flow 0 and a constant current in ship.dat: no direct forcing, the water stays at rest while the ship passes, the manoeuvre from the MMG model alone.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "ship",
+  "mmg",
+  "current",
+  "mpi"
+ ],
+ "covers": [
+  "sixdof_obj::hull_in_flow (update_forcing_nhflow, ray_cast_nhflow_grid)",
+  "ship current with the MMG model"
+ ]
+}

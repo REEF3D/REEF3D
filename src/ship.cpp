@@ -117,6 +117,40 @@ ship::ship(lexer *p, int number) : id(number), initialized(false),
         if(p->mpirank==0)
         cout<<"ship: propeller_source 1 needs NHFLOW or CFD, the thrust acts on the hull only"<<endl;
     }
+    
+    // the current of the solver and the hull that does not act on the water: NHFLOW with the direct forcing
+    if((cur_field==1 || hull_flow==0) && (p->A10!=5 || p->X10!=1 || p->X13>1 || p->X15>7 || p->X16==1))
+    {
+        cur_field = 0;
+        hull_flow = 1;
+        
+        if(p->mpirank==0)
+        cout<<"ship: current_field 1 and hull_in_flow 0 need NHFLOW with X 10 1, X 13 0 or 1, X 15 0-7 and X 16 0, both are switched off"<<endl;
+    }
+    
+    if(cur_field==1 && hull_flow!=0)
+    {
+        hull_flow = 0;
+        
+        if(p->mpirank==0)
+        cout<<"ship: current_field 1: hull_in_flow 0 is set (the water inside a hull in the flow moves with the hull)"<<endl;
+    }
+    
+    if(cur_field==1 && (Ucur[0]!=0.0 || Ucur[1]!=0.0))
+    {
+        Ucur[0] = Ucur[1] = 0.0;
+        
+        if(p->mpirank==0)
+        cout<<"ship: current_field 1: the constant of current is not used"<<endl;
+    }
+    
+    if(hull_flow==0 && prop && psource==1)
+    {
+        psource = 0;
+        
+        if(p->mpirank==0)
+        cout<<"ship: hull_in_flow 0: propeller_source 0 is set, the thrust acts on the hull only"<<endl;
+    }
 }
 
 ship::~ship()
@@ -183,6 +217,12 @@ void ship::read(lexer *p)
         
         else if(key=="current")
         ls>>Ucur[0]>>Ucur[1];
+        
+        else if(key=="current_field")
+        ls>>cur_field;
+        
+        else if(key=="hull_in_flow")
+        ls>>hull_flow;
         
         else if(key=="approach")
         {
@@ -505,6 +545,83 @@ void ship::depth_set(lexer *p, const sixdof_rigidbody &b, sixdof_fluid *fluid)
     }
 }
 
+// current_field 1: the water velocity of the solver along the hull as a straight line. Mean over the draft at 21
+// points along the hull (three Gauss points each); the mean of both components and the slope of the cross
+// component over the length. The water then moves relative to the ship as a rigid body does: Uf at the CoG and
+// the rate of turn kf. Dc: rate of change of the line at midship as the ship meets it, from the last two time
+// steps (the added mass acts on the acceleration relative to the water, the coupling solves it with the
+// absolute acceleration)
+void ship::current_set(lexer *p, const sixdof_rigidbody &b, sixdof_fluid *fluid)
+{
+    if(fluid==nullptr)
+    return;
+    
+    const int n = 21, m = 3;
+    const double zg[m] = {0.5*(1.0 - sqrt(0.6)), 0.5, 0.5*(1.0 + sqrt(0.6))}, wg[m] = {5.0/18.0, 8.0/18.0, 5.0/18.0};
+    double xl[n], xy[2*n], h[n], xyz[3*n*m], uvw[3*n*m];
+    int in[n];
+    
+    for(int q=0; q<n; ++q)
+    {
+        xl[q] = xa + (xf - xa)*(double(q) + 0.5)/double(n);
+        
+        for(int c=0; c<m; ++c)
+        {
+            const Eigen::Vector3d x = b.c + b.R*Eigen::Vector3d(xl[q],0.0,zw - mmg_d*zg[c]);
+            
+            for(int e=0; e<3; ++e)
+            xyz[3*(m*q + c) + e] = x(e);
+        }
+        
+        xy[2*q] = xyz[3*m*q];
+        xy[2*q+1] = xyz[3*m*q+1];
+    }
+    
+    if(!fluid->depth(n,xy,h,in))
+    for(int q=0; q<n; ++q)
+    in[q] = 1;
+    
+    fluid->velocity(n*m,xyz,uvw);
+    
+    // horizontal axes of the ship
+    const double ax = sqrt(b.R(0,0)*b.R(0,0) + b.R(1,0)*b.R(1,0));
+    const double cp = b.R(0,0)/ax, sp = b.R(1,0)/ax;
+    
+    double U[n], V[n], x0, U0, V0;
+    
+    for(int q=0; q<n; ++q)
+    {
+        U[q] = V[q] = 0.0;
+        
+        for(int c=0; c<m; ++c)
+        {
+            U[q] += wg[c]*uvw[3*(m*q + c)];
+            V[q] += wg[c]*uvw[3*(m*q + c) + 1];
+        }
+    }
+    
+    // the whole hull outside the domain: the last current stays
+    if(!ship_models::current_line(n,xl,U,V,in,cp,sp,x0,U0,V0,kf))
+    return;
+    
+    // the line at the CoG (x = 0) and at midship (x = xm)
+    Uf[0] = U0 + kf*x0*sp;
+    Uf[1] = V0 - kf*x0*cp;
+    
+    if(p->simtime!=tCl)
+    {
+        const double C[3] = {Uf[0] - kf*xm*sp, Uf[1] + kf*xm*cp, kf};
+        
+        for(int c=0; c<3; ++c)
+        {
+            Dc[c] = tCl>=0.0 ? (C[c] - Cl[c])/(p->simtime - tCl) : 0.0;
+            Cl[c] = C[c];
+        }
+        
+        tCl = p->simtime;
+    }
+}
+
 void ship::ini(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &g, sixdof_fluid *fluid)
 {
     // still water level in the body frame of the initial position (level hull; a restart from a
@@ -587,6 +704,10 @@ void ship::ini(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &g, si
         cout<<"ship "<<id<<": MMG coefficients over the water depth: "<<hull_rows.size()<<" rows of the hull, "<<am_rows.size()
             <<" of the added mass; h/T = "<<hTm<<" at the start"
             <<(depth_uniform ? ", one depth for the whole run (still water level above the bottom of the grid)" : "")<<endl;
+        
+        if(hull_flow==0)
+        cout<<"ship "<<id<<": the hull does not act on the water (hull_in_flow 0), current of the ship models "
+            <<(cur_field==1 ? "from the solver, along the hull (current_field 1)" : "constant")<<endl;
         
         if(over_depth && mmg_fluid==2 && hyb_dm>=0.0)
         cout<<"ship "<<id<<": hybrid_munk is one value for the whole run, it does not follow the water depth"<<endl;
@@ -762,7 +883,14 @@ void ship::add_load(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &
     Eigen::Matrix<double,6,1> u6;
     b.velocity(u6);
     
-    // velocity relative to the water: a uniform current (inertial frame) is subtracted
+    // velocity relative to the water: a uniform current (inertial frame) is subtracted, or that of the solver
+    if(cur_field==1)
+    {
+        current_set(p,b,fluid);
+        Ucur[0] = Uf[0];
+        Ucur[1] = Uf[1];
+    }
+    
     const Eigen::Vector3d uI(u6(0) - Ucur[0], u6(1) - Ucur[1], u6(2));
     const Eigen::Vector3d wI(u6(3),u6(4),u6(5));
     const Eigen::Vector3d u = b.R.transpose()*uI;
@@ -770,6 +898,9 @@ void ship::add_load(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &
     
     ub = u(0); vb = u(1); wb = u(2);
     pb = w(0); qb = w(1); rb_ = w(2);
+    
+    // yaw rate relative to the water: for the forces of the hull, the propeller wake and the rudder
+    const double rw = cur_field==1 ? rb_ - kf : rb_;
     
     // continuous heading
     psi_c += wrap_angle(b.psi - psi_last);
@@ -785,7 +916,7 @@ void ship::add_load(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &
     
     Ycf = Ncf = 0.0;
     if(Cd>0.0)
-    ship_models::crossflow(p->W1,Cd,xs,dx,T,vb,rb_,Ycf,Ncf);
+    ship_models::crossflow(p->W1,Cd,xs,dx,T,vb,rw,Ycf,Ncf);
     
     Kroll = ship_models::roll_damping(B44,B44q,pb);
     
@@ -831,13 +962,13 @@ void ship::add_load(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &
     
     // MMG hull forces about midship (xG = -xm: CoG ahead of midship), moved to the CoG
     const double xG = -xm;
-    const double vm = vb - xG*rb_;
+    const double vm = vb - xG*rw;
     
     XH = YH = NH = NM = 0.0;
     
     if(mmg)
     {
-        ship_models::mmg_hull(p->W1,lpp,mmg_d,mmgc,ub,vm,rb_,Umin,XH,YH,NH);
+        ship_models::mmg_hull(p->W1,lpp,mmg_d,mmgc,ub,vm,rw,Umin,XH,YH,NH);
         
         Fs(0) += XH;
         Fs(1) += YH;
@@ -854,6 +985,16 @@ void ship::add_load(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &
         Fs(0) += my*vm*rb_ - mx*vb*rb_;
         Fs(1) += (my - mx)*ub*rb_;
         Ms(2) += xG*(mx - my)*ub*rb_;
+        
+        // a current that changes along the way of the ship: the acceleration relative to the water
+        if(cur_field==1)
+        {
+            const Eigen::Vector3d D = b.R.transpose()*Eigen::Vector3d(Dc[0],Dc[1],0.0);
+            
+            Fs(0) += mx*D(0);
+            Fs(1) += my*D(1);
+            Ms(2) += mmg_Jz*fm*lpp*lpp*Dc[2] - xG*my*D(1);
+        }
     }
     
     // hybrid with a potential-flow solver (mmg_fluid 2): the solver has the ideal-fluid loads
@@ -889,7 +1030,7 @@ void ship::add_load(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &
         else if(pwake_mmg)
         {
             const double U = sqrt(ub*ub + vm*vm);
-            const double betaP = U>1.0e-10 ? atan2(vm,ub) + wxP*rb_*lpp/U : 0.0;
+            const double betaP = U>1.0e-10 ? atan2(vm,ub) + wxP*rw*lpp/U : 0.0;
             
             Va = (1.0 - ship_models::mmg_wake(wake,wC1,wC2p,wC2n,betaP))*ub;
         }
@@ -926,7 +1067,7 @@ void ship::add_load(lexer *p, const sixdof_rigidbody &b, const sixdof_geometry &
         
         const double uP = prop ? Va : (1.0-wake)*ub;
         
-        ship_models::rudder_mmg(p->W1,rp,ub,vm,rb_,delta,prop ? Dp : 0.0,nrps,KT,uP,XR,YR,NR,KR,alphaR,UR,FN);
+        ship_models::rudder_mmg(p->W1,rp,ub,vm,rw,delta,prop ? Dp : 0.0,nrps,KT,uP,XR,YR,NR,KR,alphaR,UR,FN);
         
         Fs(0) += XR;
         Fs(1) += YR;
@@ -971,6 +1112,11 @@ void ship::fluid_mask(double *w) const
     w[0] = w[1] = w[5] = 0.0;
 }
 
+bool ship::in_flow() const
+{
+    return hull_flow!=0;
+}
+
 void ship::actuator_disks(vector<sixdof_actuator_disk> &d) const
 {
     if(prop && psource==1 && (initialized || ck_restored))     // (a restart: the disk of the checkpoint)
@@ -1002,6 +1148,9 @@ void ship::print(lexer *p)
         if(!hull_rows.empty() || !am_rows.empty())
         out<<" \t h/T (mean) \t h/T (min) \t Y'v \t N'v \t N'r \t m'x \t m'y \t J'z";
         
+        if(cur_field==1)
+        out<<" \t U_c [m/s] \t V_c [m/s] (current at the CoG, inertial frame) \t dv_c/dx [1/s] (cross component along the hull)";
+        
         out<<endl;
         }
     }
@@ -1019,6 +1168,9 @@ void ship::print(lexer *p)
     if(!hull_rows.empty() || !am_rows.empty())
     out<<" \t "<<hTm<<" \t "<<hTmin<<" \t "<<mmgc[5]<<" \t "<<mmgc[11]<<" \t "<<mmgc[12]<<" \t "<<mmg_mx<<" \t "<<mmg_my<<" \t "<<mmg_Jz;
     
+    if(cur_field==1)
+    out<<" \t "<<Uf[0]<<" \t "<<Uf[1]<<" \t "<<kf;
+    
     out<<endl;
 }
 
@@ -1032,6 +1184,11 @@ void ship::ckpt_state(std::vector<double> &v) const
                     Va,J,KT,KQ,Tp,Qp,alphaR,UR,FN,XR,YR,NR,KR,XH,YH,NH,NM,ub,vb,wb,pb,qb,rb_,Re,CF,XF,Ycf,Ncf,Kroll,
                     disk.centre(0),disk.centre(1),disk.centre(2),disk.axis(0),disk.axis(1),disk.axis(2),
                     disk.R,disk.Rh,disk.thickness,disk.T,disk.Q,double(disk.sense)})
+    v.push_back(x);
+    
+    // current_field 1: the current of the last time step, for its rate of change
+    if(cur_field==1)
+    for(double x : {Uf[0],Uf[1],kf,Cl[0],Cl[1],Cl[2],tCl,Dc[0],Dc[1],Dc[2]})
     v.push_back(x);
 }
 
@@ -1050,5 +1207,10 @@ void ship::ckpt_restore(const std::vector<double> &v, size_t &k)
                      &disk.axis(0),&disk.axis(1),&disk.axis(2),&disk.R,&disk.Rh,&disk.thickness,&disk.T,&disk.Q})
     *x = v[k++];
     disk.sense = int(v[k++]);
+    
+    if(cur_field==1 && k+10<=v.size())
+    for(double *x : {&Uf[0],&Uf[1],&kf,&Cl[0],&Cl[1],&Cl[2],&tCl,&Dc[0],&Dc[1],&Dc[2]})
+    *x = v[k++];
+    
     ck_restored = true;
 }

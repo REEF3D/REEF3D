@@ -267,4 +267,13 @@ sixdof_obj::~sixdof_obj()
     for(size_t ql=0; ql<pload.size(); ++ql)
     delete pload[ql];
 }
+
+bool sixdof_obj::hull_in_flow() const
+{
+    for(size_t ql=0; ql<pload.size(); ++ql)
+    if(!pload[ql]->in_flow())
+    return false;
+    
+    return true;
+}
     

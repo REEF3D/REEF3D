@@ -46,6 +46,10 @@ void sixdof_obj_nhflow::update_forcing_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
 {
     sixdof_prof::scope ps_(sixdof_prof::forcing);
     
+    // ship module, hull_in_flow 0: the hull does not act on the water
+    if(!hull_in_flow())
+    return;
+    
     // porous floating body: Darcy-Forchheimer resistance instead of rigid direct forcing
     if(p->X16==1)
     {

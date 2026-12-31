@@ -40,6 +40,8 @@ Architect: Hans Bihs
 //  mmg_hull:   MMG hull forces from hydrodynamic derivatives (Yasukawa & Yoshimura 2015), about
 //              midship, with the lateral velocity vm at midship
 //  depth_row:  place of a water depth in a table of coefficients over h/T (mmg_hull_depth)
+//  current_line: water velocity along the hull (current_field 1) as a straight line: mean of both components at
+//              the mean place xm of the points that count, slope of the component across the ship
 //  mmg_wake:   MMG propeller wake fraction in manoeuvring, 1 - wP = (1 - wP0)(1 + (1 - exp(-C1 |bP|))(C2 - 1))
 
 class ship_models
@@ -106,6 +108,12 @@ public:
     // to deep) and her measured drift derivatives (INSEAN, h/T 1.2 to 8.3) left out one by one come back
     // within 10 % in this variable, within 35 % in T/h. Outside the rows: the nearest row (s = 0).
     static void depth_row(const std::vector<double> &hT, double hTs, std::size_t &q, double &s);
+    
+    // n points at x along the ship (heading: cosine cp, sine sp) with the velocities U, V in the inertial frame, in: 1
+    // the point counts; mean Um, Vm at the mean place xm and slope kc of the cross component -U sp + V cp over x
+    // (least squares; 0 for fewer than 3 points). false: no point
+    static bool current_line(int n, const double *x, const double *U, const double *V, const int *in, double cp, double sp,
+                             double &xm, double &Um, double &Vm, double &kc);
     static const double deep_row;
     
     // MMG wake fraction in manoeuvring; betaP = beta - x'P r' in the MMG frame, which is

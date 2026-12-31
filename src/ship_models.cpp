@@ -163,6 +163,40 @@ void ship_models::depth_row(const std::vector<double> &hT, double hTs, std::size
     s = (1.0/(hTs - 1.0) - x0)/(x1 - x0);
 }
 
+bool ship_models::current_line(int n, const double *x, const double *U, const double *V, const int *in, double cp, double sp,
+                               double &xm, double &Um, double &Vm, double &kc)
+{
+    double sx=0.0, sU=0.0, sV=0.0, sxx=0.0, sxw=0.0;
+    int m=0;
+    
+    for(int q=0; q<n; ++q)
+    if(in[q]!=0)
+    {
+        sx += x[q];
+        sU += U[q];
+        sV += V[q];
+        ++m;
+    }
+    
+    if(m==0)
+    return false;
+    
+    xm = sx/double(m);
+    Um = sU/double(m);
+    Vm = sV/double(m);
+    
+    for(int q=0; q<n; ++q)
+    if(in[q]!=0)
+    {
+        sxx += (x[q] - xm)*(x[q] - xm);
+        sxw += (x[q] - xm)*((V[q] - Vm)*cp - (U[q] - Um)*sp);
+    }
+    
+    kc = m>2 ? sxw/sxx : 0.0;
+    
+    return true;
+}
+
 double ship_models::mmg_wake(double wP0, double C1, double C2p, double C2n, double betaP)
 {
     const double C2 = betaP>0.0 ? C2p : C2n;

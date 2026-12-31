@@ -1,0 +1,31 @@
+{
+ "base": "nhflow_3d_ship_kvlcc2_mmg_current",
+ "steps": 120,
+ "same_as": "nhflow_3d_ship_kvlcc2_mmg_current",
+ "chain": [
+  {
+   "case": "nhflow_3d_ship_kvlcc2_mmg_current",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "60"
+ },
+ "description": "the restart of nhflow_3d_ship_kvlcc2_mmg_current from its checkpoint at step 60 (I 45 60): the current of the last time step is in the checkpoint (its rate of change acts on the added mass); the final state bitwise that of the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "ship",
+  "mmg",
+  "current",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "ship::ckpt_state, ckpt_restore with current_field 1"
+ ]
+}

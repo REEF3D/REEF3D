@@ -1,0 +1,36 @@
+{
+ "base": "nhflow_3d_ship_kvlcc2_mmg_depth",
+ "files": [
+  "ship.dat"
+ ],
+ "steps": 120,
+ "control_set": {
+  "C 11": "6",
+  "C 14": "7"
+ },
+ "ctrl_set": {
+  "B 60": "1",
+  "B 61": "1",
+  "I 11": "1",
+  "W 10": "2.0",
+  "X 101": "0.0 0.0 30.0",
+  "X 102": "1.1213 0.5897 0.0"
+ },
+ "description": "nhflow_3d_ship_kvlcc2_mmg_depth across a river current (0.1 m/s from the inflow, B 60 1, faster over the slope): the ship module takes the water velocity of NHFLOW at 21 points along the hull (current_field 1; mean and slope of the cross component, mean over the draft) in the hull, propeller and rudder models, its rate of change in the added mass; the hull does not act on the water (hull_in_flow 0). Checkpoint at step 60 for the restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "ship",
+  "mmg",
+  "current",
+  "mpi",
+  "checkpoint"
+ ],
+ "covers": [
+  "ship::current_set",
+  "ship_models::current_line",
+  "sixdof_fluid_nhflow::velocity",
+  "sixdof_load::in_flow, sixdof_obj::hull_in_flow"
+ ]
+}

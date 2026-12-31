@@ -55,6 +55,20 @@ using namespace std;
 //   current        Ux Uy        uniform current, inertial frame [m/s]: the hull, propeller and
 //                               rudder models use the velocity relative to it (ship held in a
 //                               current instead of towed)              (default 0 0)
+//   current_field  0|1          1 (NHFLOW): the current is the water velocity the solver computes at the
+//                               ship, instead of the constant of current: the mean over the draft at 21
+//                               points along the hull, their mean and the slope of its cross component
+//                               over the length (a straight line, least squares). The hull, propeller and
+//                               rudder models use the velocity and the yaw rate relative to that line, the
+//                               MMG added masses its rate of change as well. Points outside the domain are
+//                               left out. The orbital velocity of waves is in it: for currents without
+//                               waves. Needs hull_in_flow 0, set by itself: in the cells of a hull that is
+//                               in the flow the velocity is that of the hull                (default 0)
+//   hull_in_flow   0|1          0 (NHFLOW, direct forcing X 15 0-7): the hull does not act on the water, the
+//                               water moves as without the ship; with propeller_source 0 (set by itself).
+//                               For manoeuvring with the MMG model (mmg_fluid 0) in surge, sway and yaw on
+//                               a coarse grid; the loads of the solver on the hull are the pressure of the
+//                               undisturbed water                                          (default 1)
 //   approach       U tr tf      approach phase: the speed relative to the water follows a smooth
 //                               ramp 0 -> U over tr [s] and is held until tf [s] by a controller
 //                               (surge with feed-forward, sway and yaw held at 0); the rudder
@@ -138,6 +152,7 @@ public:
     void actuator_disks(vector<sixdof_actuator_disk>&) const override;
     bool added_mass(const sixdof_rigidbody&, Eigen::Matrix<double,6,6>&) const override;
     void fluid_mask(double*) const override;
+    bool in_flow() const override;
     void print(lexer*) override;
     void ckpt_state(std::vector<double>&) const override;
     void ckpt_restore(const std::vector<double>&, size_t&) override;
@@ -151,6 +166,7 @@ private:
     double propeller_inflow(const sixdof_rigidbody&, sixdof_fluid*, const Eigen::Vector3d&, const Eigen::Vector3d&);
     void depth_table(lexer*);
     void depth_set(lexer*, const sixdof_rigidbody&, sixdof_fluid*);
+    void current_set(lexer*, const sixdof_rigidbody&, sixdof_fluid*);
     
     const int id;
     bool initialized;
@@ -159,6 +175,12 @@ private:
     // hull
     double lpp, S, k, nu, B44, B44q, Cd, thrust, xthrust, zthrust, Ucur[2];
     int friction, nstrip;
+    
+    // current of the solver at the ship (current_field 1), inertial frame
+    int cur_field = 0, hull_flow = 1;
+    double Uf[2] = {0.0,0.0}, kf = 0.0;                    // at the CoG, slope of the cross component along the hull [1/s]
+    double Cl[3] = {0.0,0.0,0.0}, tCl = -1.0;              // at midship and slope, start of the last time step
+    double Dc[3] = {0.0,0.0,0.0};                          // their rate of change seen by the ship
     bool lpp_in, S_in;
     double xa, xf, zw;
     vector<double> xs, dx, T;

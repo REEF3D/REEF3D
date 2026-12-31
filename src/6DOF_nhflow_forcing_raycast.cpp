@@ -48,6 +48,16 @@ void sixdof_obj_nhflow::ray_cast_nhflow_grid(lexer *p, fdm_nhf *d, ghostcell *pg
     sixdof_prof::scope ps_(sixdof_prof::ray_rest);
     sixdof_prof::cast();
     
+    // ship module, hull_in_flow 0: no cell belongs to the hull
+    if(!hull_in_flow())
+    {
+        LOOP
+        d->FB[IJK]=1.0e8;
+        
+        pgc->start5V(p,d->FB,1);
+        return;
+    }
+    
     LOOP
 	{
     IO[IJK]=1;

@@ -105,6 +105,9 @@ public:
     // of the solver coupling during update_forces (nullptr: none)
     vector<sixdof_load*> pload;
     sixdof_fluid *pfluid = nullptr;
+    
+    // false: the body does not act on the water (ship module, hull_in_flow 0)
+    bool hull_in_flow() const;
 	
     
     

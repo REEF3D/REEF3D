@@ -90,7 +90,7 @@ void sixdof_obj_nhflow::initialize_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // the added mass of the equivalent ellipsoid of the hull (sixdof_obj::cfd_added_mass). The coupled eta-phi system
     // holds the body velocity in the cells of the body, its pressure contains the reaction of the water to the
     // acceleration of the body of the step before; for A > M the explicit coupling grows from step to step
-    if(p->A534==1 && p->X197>0.0)
+    if(p->A534==1 && p->X197>0.0 && hull_in_flow())
     {
     set_cfd_added_mass(p->X197);
     added_mass_ellipsoid(p);

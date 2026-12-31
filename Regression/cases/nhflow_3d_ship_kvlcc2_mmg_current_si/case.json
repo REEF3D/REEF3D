@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_ship_kvlcc2_mmg_current",
+ "steps": 120,
+ "ctrl_set": {
+  "A 510": "11",
+  "A 520": "0",
+  "P 48": null,
+  "P 49": null
+ },
+ "description": "nhflow_3d_ship_kvlcc2_mmg_current with the hydrostatic semi-implicit step of long river reaches (A 510 11, X 13 1 by default with it): no cell and no column belongs to the hull (hull_in_flow 0).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "ship",
+  "mmg",
+  "current",
+  "mpi",
+  "semi_implicit"
+ ],
+ "covers": [
+  "sixdof_obj::hull_in_flow with nhflow_momentum_SI, nhflow_fsf_body"
+ ]
+}

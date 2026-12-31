@@ -321,6 +321,39 @@ int main()
         check(fabs(Yv/0.0237-1.0)<0.10 && fabs(Nv/0.0108-1.0)<0.10, s);
     }
     
+    std::cout<<"current along the hull"<<std::endl;
+    {
+        const int n = 21;
+        double x[n], U[n], V[n], xm, Um, Vm, kc;
+        int in[n];
+        const double psi = 0.7, cp = cos(psi), sp = sin(psi);
+        for(int q=0; q<n; ++q) { x[q] = -3.75 + 7.0*(q+0.5)/n; in[q] = 1; }
+        // uniform: the same velocity, no slope at any heading
+        for(int q=0; q<n; ++q) { U[q] = 0.3; V[q] = -0.2; }
+        check(ship_models::current_line(n,x,U,V,in,cp,sp,xm,Um,Vm,kc) && fabs(Um-0.3)<1e-15 && fabs(Vm+0.2)<1e-15 && fabs(kc)<1e-15
+              && fabs(xm+0.25)<1e-14, "uniform current: mean at midship, no slope");
+        // water that turns as a rigid body with the rate w about a point: slope = w, the line gives the velocity at every point
+        const double w = 0.013;
+        for(int q=0; q<n; ++q) { U[q] = 0.3 - w*(x[q]*sp - 2.0); V[q] = -0.2 + w*(x[q]*cp + 5.0); }
+        ship_models::current_line(n,x,U,V,in,cp,sp,xm,Um,Vm,kc);
+        double e=0.0;
+        for(int q=0; q<n; ++q) e = std::max(e,std::max(fabs(Um - kc*(x[q]-xm)*sp - U[q]),fabs(Vm + kc*(x[q]-xm)*cp - V[q])));
+        snprintf(s,300,"water in rigid rotation: slope = its rate, largest error on the line %.1e",e);
+        check(fabs(kc-w)<1e-15 && e<1e-15, s);
+        // the same with points left out: the same line
+        for(int q=0; q<8; ++q) { in[q] = 0; U[q] = V[q] = 0.0; }
+        ship_models::current_line(n,x,U,V,in,cp,sp,xm,Um,Vm,kc);
+        check(fabs(kc-w)<1e-14 && fabs(Um - kc*(x[20]-xm)*sp - U[20])<1e-14 && fabs(Vm + kc*(x[20]-xm)*cp - V[20])<1e-14, "points outside the domain left out: the same line");
+        // a shear of the component along the ship does not turn it, a symmetric jet neither
+        for(int q=0; q<n; ++q) { in[q] = 1; const double a = 0.1 + 0.05*x[q], b = 0.2*exp(-(x[q]+0.25)*(x[q]+0.25)); U[q] = a*cp - b*sp; V[q] = a*sp + b*cp; }
+        ship_models::current_line(n,x,U,V,in,cp,sp,xm,Um,Vm,kc);
+        check(fabs(kc)<1e-15 && fabs(Um*cp + Vm*sp - (0.1 - 0.05*0.25))<1e-15, "along-ship shear, symmetric cross jet: no slope");
+        for(int q=0; q<n; ++q) in[q] = q<2 ? 1 : 0;
+        check(ship_models::current_line(n,x,U,V,in,cp,sp,xm,Um,Vm,kc) && kc==0.0, "two points: no slope");
+        in[0] = in[1] = 0; Um = 7.0;
+        check(!ship_models::current_line(n,x,U,V,in,cp,sp,xm,Um,Vm,kc) && Um==7.0, "no point: false, nothing changed");
+    }
+    
     std::cout<<"MMG wake"<<std::endl;
     {
         check(fabs(ship_models::mmg_wake(0.40,2.0,1.6,1.1,0.0)-0.40)<1e-15, "beta_P = 0: wP = wP0");
