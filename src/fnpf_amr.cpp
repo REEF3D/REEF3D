@@ -38,6 +38,7 @@ Architect: Hans Bihs
 #include"fnpf_amr_fill.h"
 #include"fnpf_body.h"
 #include"fnpf_6DOF.h"
+#include"fnpf_prof.h"
 #include"6DOF_obj.h"
 #include<cmath>
 #include<algorithm>
@@ -245,12 +246,14 @@ fnpf_amr::fnpf_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc) : reefamr(p,pgc)
     lap_it_total = lap_solves = 0;
     lap_it_last = 0;
     lap_res_last = 0.0;
-    for(int k=0; k<9; ++k)
+    for(int k=0; k<11; ++k)
     tm[k] = 0.0;
+    fnpf_prof::amr = tm;
 }
 
 fnpf_amr::~fnpf_amr()
 {
+    fnpf_prof::amr = nullptr;
     free_patches();
 
     for(auto v : kv0)

@@ -701,10 +701,12 @@ void fnpf_amr::lap_local(int id, int kr, int kz)
         L.f[lq] = r[qq] - az;
     }
 
+    const double tv = MPI_Wtime();
     if(sy==0)
     c->xz.solve(L,L.f,L.u);
     else
     c->mg->vcycle(0,PSWEEP,PSWEEP);
+    tm[10] += MPI_Wtime()-tv;
 
     for(int ii=EXT; ii<EXT+c->nx; ++ii)
     for(int jj=EY; jj<EY+c->ny; ++jj)
@@ -721,10 +723,12 @@ void fnpf_amr::lap_local(int id, int kr, int kz)
 void fnpf_amr::lap_l0solve()
 {
     sc_level &L = mg0->fine();
+    const double tv = MPI_Wtime();
     if(xz0on)
     xz0.solve(L,L.f,L.u);
     else
     mg0->vcycle(0,1,1);
+    tm[9] += MPI_Wtime()-tv;
 }
 
 // z = M^-1 r: one multiplicative FAC sweep
