@@ -1,0 +1,23 @@
+{
+ "base": "cfd_2d_heave_amr_onestep_small_drop",
+ "np": 1,
+ "steps": 32,
+ "ctrl_set": {
+  "G 7": "1"
+ },
+ "description": "cfd_2d_heave_amr_onestep_small_drop with the subcycling G 7 1: the added mass from the matrix of the synchronisation, the predicted copy of the body on level 0.",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "onestep",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr::body_added_mass, G 7 1",
+  "sixdof_obj::amr_save: loads_in_time"
+ ]
+}

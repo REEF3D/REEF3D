@@ -1,0 +1,22 @@
+{
+ "np": 1,
+ "steps": 20,
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock"
+ ],
+ "description": "SFLOW semi-implicit on four blocks of a curvilinear multi-block grid (G 50 1, cells of 0.2 to 0.7 km) where the edge of block 1 meets blocks 2 and 3 with cells of very different shape: the cells around block 1 at their seam are folded (negative area, centres in the wrong order), face coefficients of 1e15 in the overlap of its V-cycle. A water level 0.5 m above the still water at the end of block 3 (G 54) fills the basin. Before, the eta solve ended at the limit N 46 (250 iterations) with wrong levels; now 4 to 7 iterations.",
+ "covers": [
+  "reefamr::rsi_setup: rows of folded cells around a block (fold)",
+  "si_eta2D::decouple",
+  "reefamr::rsi_solve"
+ ],
+ "solver": "sflow",
+ "files": [
+  "blocks.dat"
+ ],
+ "architect": "Hans Bihs"
+}

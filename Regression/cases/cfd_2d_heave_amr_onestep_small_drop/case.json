@@ -1,0 +1,28 @@
+{
+ "base": "cfd_2d_heave_onestep_small_drop",
+ "np": 1,
+ "steps": 65,
+ "ctrl_set": {
+  "N 47": "0.25"
+ },
+ "ctrl_add": [
+  "G 1 1",
+  "G 7 0",
+  "G 15 0.6 1.4 0.0 0.02 0.3 0.7"
+ ],
+ "description": "cfd_2d_heave_onestep_small_drop with one level of refinement around the box, one time step for all levels: the added mass of the hull from the composite projection (X 14 11 with G 1, cfd_amr::body_added_mass), the closed projection and the loads taken on to the time of the step. The first turning point is at 0.41 s, 0.41 s in linear potential flow; before, with the open projection, 0.38 s (validation CFD Direct Forcing/17).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "onestep",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr::body_added_mass, G 7 0",
+  "sixdof_obj_cfd::added_mass_run"
+ ]
+}

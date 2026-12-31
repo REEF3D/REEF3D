@@ -1,0 +1,10 @@
+gravity 0 0 -9.81
+rho 1000
+fluid_coupling origin 0 0 1.5
+fluid_kinematics
+body cage mass 60 inertia 20 20 30 cog 3.0 1.5 -0.3
+joint rail prismatic ground cage point 3.0 1.5 -0.3 axis 1 0 0
+linear6 lines body cage point 3.0 1.5 -0.3 k 170 0 0 0 0 0
+cloth_type fabric Et 5.0e5 mass 0.01 rho 1140
+bag cage type fabric circular 3.0 1.5 R 0.75 top 0.3 depth 0.9 cone 0.001 4 n 32 6 attach body cage rigid head 0 wall
+output dt 0.02

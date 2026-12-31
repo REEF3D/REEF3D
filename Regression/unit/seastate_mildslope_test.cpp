@@ -147,6 +147,43 @@ int main()
         check(std::fabs(q/e-1.0)<0.03,"K squared over cg0/cg on the shallow part",q/e);
     }
 
+    std::cout<<"a reef that goes on beyond both sides: one-dimensional, without waves from its ends"<<std::endl;
+    {
+        const int nx = 150, ny = 40;
+        const double dx = L/16.0, th[2] = {0.0,0.6};
+        std::vector<double> d(size_t(nx)*ny,h);
+        for(int i=0; i<nx; ++i)
+        for(int j=0; j<ny; ++j)
+        {
+        const double x = std::fabs(i-75.0);
+        d[size_t(i)*ny+j] = h-0.7*h*std::min(std::max((30.0-x)/20.0,0.0),1.0);
+        }
+        seastate_mildslope s(nx,ny,dx,d,h,std::vector<double>(),true,true), o(nx,ny,dx,d,h);
+        std::vector<std::vector<float>> Ko, Xo, Yo;
+        s.solve(f,{th[0],th[1]},K,X,Y);
+        o.solve(f,{th[0],th[1]},Ko,Xo,Yo);
+        for(int r=0; r<2; ++r)
+        {
+        double v = 0.0, w = 0.0, fl = 0.0, fm = 0.0;
+            for(int i=0; i<nx; ++i)
+            {
+                for(int j=0; j<ny; ++j)
+                {
+                v = std::max(v,std::fabs(double(K[r][i*ny+j])-K[r][i*ny+20]));
+                w = std::max(w,std::fabs(double(Ko[r][i*ny+j])-Ko[r][i*ny+20]));
+                }
+            }
+            // the energy flux in front of the reef and behind it
+            for(int i=5; i<25; ++i)
+            {
+            fl += X[r][i*ny+20]*K[r][i*ny+20]/20.0;
+            fm += X[r][(nx-1-i)*ny+20]*K[r][(nx-1-i)*ny+20]/20.0;
+            }
+        check(v<1.0e-4,"the same along the reef, "+std::to_string(th[r])+" rad (with ends in open water "+std::to_string(w)+")",v);
+        check(std::fabs(fl/fm-1.0)<0.02,"the energy flux in front of it and behind it",fl/fm);
+        }
+    }
+
     std::cout<<"high waves run faster: the refraction where Hs grows over a flat bed"<<std::endl;
     {
         const int nx = 96, ny = 240;

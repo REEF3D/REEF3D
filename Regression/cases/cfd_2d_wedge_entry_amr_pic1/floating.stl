@@ -1,0 +1,142 @@
+solid wedge
+facet normal 0.5 0 -0.866025
+outer loop
+vertex 4.000000 -0.040000 3.050000
+vertex 5.000000 0.080000 3.627350
+vertex 5.000000 -0.040000 3.627350
+endloop
+endfacet
+facet normal 0.5 0 -0.866025
+outer loop
+vertex 4.000000 -0.040000 3.050000
+vertex 4.000000 0.080000 3.050000
+vertex 5.000000 0.080000 3.627350
+endloop
+endfacet
+facet normal 1 0 0
+outer loop
+vertex 5.000000 -0.040000 3.627350
+vertex 5.000000 0.080000 4.027350
+vertex 5.000000 -0.040000 4.027350
+endloop
+endfacet
+facet normal 1 0 0
+outer loop
+vertex 5.000000 -0.040000 3.627350
+vertex 5.000000 0.080000 3.627350
+vertex 5.000000 0.080000 4.027350
+endloop
+endfacet
+facet normal 0 0 1
+outer loop
+vertex 5.000000 -0.040000 4.027350
+vertex 3.000000 0.080000 4.027350
+vertex 3.000000 -0.040000 4.027350
+endloop
+endfacet
+facet normal 0 -0 1
+outer loop
+vertex 5.000000 -0.040000 4.027350
+vertex 5.000000 0.080000 4.027350
+vertex 3.000000 0.080000 4.027350
+endloop
+endfacet
+facet normal -1 0 0
+outer loop
+vertex 3.000000 -0.040000 4.027350
+vertex 3.000000 0.080000 3.627350
+vertex 3.000000 -0.040000 3.627350
+endloop
+endfacet
+facet normal -1 0 0
+outer loop
+vertex 3.000000 -0.040000 4.027350
+vertex 3.000000 0.080000 4.027350
+vertex 3.000000 0.080000 3.627350
+endloop
+endfacet
+facet normal -0.5 0 -0.866025
+outer loop
+vertex 3.000000 -0.040000 3.627350
+vertex 4.000000 0.080000 3.050000
+vertex 4.000000 -0.040000 3.050000
+endloop
+endfacet
+facet normal -0.5 0 -0.866025
+outer loop
+vertex 3.000000 -0.040000 3.627350
+vertex 3.000000 0.080000 3.627350
+vertex 4.000000 0.080000 3.050000
+endloop
+endfacet
+facet normal 0 -1 0
+outer loop
+vertex 4.000000 -0.040000 3.627350
+vertex 4.000000 -0.040000 3.050000
+vertex 5.000000 -0.040000 3.627350
+endloop
+endfacet
+facet normal -0 1 0
+outer loop
+vertex 4.000000 0.080000 3.627350
+vertex 5.000000 0.080000 3.627350
+vertex 4.000000 0.080000 3.050000
+endloop
+endfacet
+facet normal 0 -1 0
+outer loop
+vertex 4.000000 -0.040000 3.627350
+vertex 5.000000 -0.040000 3.627350
+vertex 5.000000 -0.040000 4.027350
+endloop
+endfacet
+facet normal 0 1 0
+outer loop
+vertex 4.000000 0.080000 3.627350
+vertex 5.000000 0.080000 4.027350
+vertex 5.000000 0.080000 3.627350
+endloop
+endfacet
+facet normal 0 -1 0
+outer loop
+vertex 4.000000 -0.040000 3.627350
+vertex 5.000000 -0.040000 4.027350
+vertex 3.000000 -0.040000 4.027350
+endloop
+endfacet
+facet normal 0 1 -0
+outer loop
+vertex 4.000000 0.080000 3.627350
+vertex 3.000000 0.080000 4.027350
+vertex 5.000000 0.080000 4.027350
+endloop
+endfacet
+facet normal 0 -1 0
+outer loop
+vertex 4.000000 -0.040000 3.627350
+vertex 3.000000 -0.040000 4.027350
+vertex 3.000000 -0.040000 3.627350
+endloop
+endfacet
+facet normal 0 1 0
+outer loop
+vertex 4.000000 0.080000 3.627350
+vertex 3.000000 0.080000 3.627350
+vertex 3.000000 0.080000 4.027350
+endloop
+endfacet
+facet normal -0 -1 -0
+outer loop
+vertex 4.000000 -0.040000 3.627350
+vertex 3.000000 -0.040000 3.627350
+vertex 4.000000 -0.040000 3.050000
+endloop
+endfacet
+facet normal 0 1 0
+outer loop
+vertex 4.000000 0.080000 3.627350
+vertex 4.000000 0.080000 3.050000
+vertex 3.000000 0.080000 3.627350
+endloop
+endfacet
+endsolid wedge

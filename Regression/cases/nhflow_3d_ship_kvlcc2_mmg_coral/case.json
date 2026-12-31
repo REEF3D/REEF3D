@@ -1,0 +1,22 @@
+{
+ "description": "the manoeuvring model of nhflow_3d_ship_kvlcc2_mmg (ship module, mmg_fluid 0: the MMG model in place of the loads of the fluid in surge, sway and yaw, its added mass implicit) with the ship moved by REEF3D::CORAL (Z 40 1, fluid_body, planar joint about z). 2 ranks.",
+ "base": "nhflow_3d_ship_kvlcc2_mmg",
+ "ctrl_add": [
+  "Z 40 1"
+ ],
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "ship",
+  "mmg",
+  "coral"
+ ],
+ "covers": [
+  "sixdof_obj::external_load_models: fluid_mask, added mass of the MMG model to the external solver"
+ ],
+ "architect": "Hans Bihs"
+}

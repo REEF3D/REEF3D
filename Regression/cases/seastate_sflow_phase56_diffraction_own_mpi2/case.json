@@ -1,0 +1,14 @@
+{
+ "base": "seastate_sflow_phase56_diffraction_own",
+ "np": 2,
+ "description": "seastate_sflow_phase56_diffraction_own on 2 ranks. Not bitwise as one: the waves of the run itself differ by 1e-4 on two ranks at the sides with zero gradient, also with A 718 0.",
+ "tags": [
+  "2d",
+  "sflow",
+  "seastate",
+  "mpi"
+ ],
+ "covers": [
+  "the breaking of the solutions of A 718 4 across the ranks"
+ ]
+}

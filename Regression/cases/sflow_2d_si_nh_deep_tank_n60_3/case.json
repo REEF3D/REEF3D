@@ -1,0 +1,17 @@
+{
+ "base": "sflow_2d_si_nh_deep_tank",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_si_nh_deep_tank",
+ "same_as_rtol": 0.0001,
+ "description": "sflow_2d_si_nh_deep_tank on the reference device in double precision (N 60 3).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "closed"
+ ],
+ "architect": "Hans Bihs"
+}

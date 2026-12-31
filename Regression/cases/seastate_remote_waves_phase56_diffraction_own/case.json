@@ -1,0 +1,11 @@
+{
+ "part_of": "seastate_sflow_phase56_diffraction_own_remote",
+ "solver": "seastate",
+ "np": 1,
+ "description": "the wave model of seastate_sflow_phase56_diffraction_own_remote: SEASTATE (A 10 7, A 750 2) with its own diffraction (A 718 4).",
+ "tags": [
+  "2d",
+  "seastate",
+  "mpmd"
+ ]
+}

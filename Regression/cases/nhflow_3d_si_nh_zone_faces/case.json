@@ -1,0 +1,15 @@
+{
+ "steps": 100,
+ "description": "Generation zone (B 98 2, zones after the solve) at a gravity-wave Courant number of 4.4 with four rows of cells, waves at 10 degrees and a disturbance across the flume in front of the wave maker (F 72): the face discharges are relaxed as the cells, the disturbance decays; before, it grew by 12 % per step until the run stopped (Ship Hydrodynamics patch 0107).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "iowave"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::relax with ioflow::relax_weight"
+ ],
+ "architect": "Hans Bihs"
+}

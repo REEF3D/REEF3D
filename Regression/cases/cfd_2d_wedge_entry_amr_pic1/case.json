@@ -1,0 +1,21 @@
+{
+ "np": 1,
+ "steps": 100,
+ "files": [
+  "floating.stl"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "amr",
+  "pic",
+  "singlephase"
+ ],
+ "description": "A wedge (deadrise 30 deg) driven into still water at 1 m/s (X 11 2, X 210) from 2.5 fine cells above it, no gravity, F 81 1 on a refined patch (G 1 1), N 54 1, X 49 1: the time step in the air from the speed of the body, after the contact from that of the water, without the forcing of the first 10 steps (needs PICFSF patch 0091).",
+ "covers": [
+  "cfd_amr::timestep: a patch that has not stepped (stepped), the speed of the bodies",
+  "sixdof_obj::maxvel with a prescribed speed"
+ ],
+ "architect": "Hans Bihs"
+}
