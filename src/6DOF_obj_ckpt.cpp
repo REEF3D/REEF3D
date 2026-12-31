@@ -96,7 +96,7 @@ void sixdof_obj::ckpt_state(lexer *p, std::vector<double> &v)
     part([&](std::vector<double> &s){ if(pnetinter!=nullptr) pnetinter->ckpt_state(s); });
 
     // the acceleration of the last stage of the stabilised CFD coupling (am_cfd_)
-    part([&](std::vector<double> &s){ if(am_cfd_>0.0) s.assign(am_prev_.data(),am_prev_.data()+6); });
+    part([&](std::vector<double> &s){ if(am_cfd_>0.0 || acfd_on_) s.assign(am_prev_.data(),am_prev_.data()+6); });
     
     // the deforming body (X 195): the time of the deformation (the checkpoint is read before the
     // time of the run), the power of the deformation, the discrete recoil correction (X 196 2) and

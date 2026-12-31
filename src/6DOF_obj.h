@@ -465,6 +465,15 @@ protected:
     Eigen::Matrix<double,6,6> Acfd_ = Eigen::Matrix<double,6,6>::Zero();
     bool acfd_on_ = false;
     
+    // the last step of sixdof_obj_cfd::loads_in_time: its loads without the reaction to the acceleration, their change per
+    // time, the pose of the hull, the times of the last two steps and how many there are (0 to 2)
+    Eigen::Matrix<double,6,1> lt_F_ = Eigen::Matrix<double,6,1>::Zero();
+    Eigen::Matrix<double,6,1> lt_D_ = Eigen::Matrix<double,6,1>::Zero();
+    Eigen::Vector3d lt_c_ = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d lt_R_ = Eigen::Matrix3d::Identity();
+    double lt_t_[2] = {0.0,0.0};
+    int lt_n_ = 0;
+    
     // X 197: A from the added mass of the equivalent ellipsoid of the hull (2D: elliptic cylinder),
     // body frame, about the CoG (am_ell_: the ellipsoid in the box of the hull, its centre off the
     // CoG couples translations and rotations), plus the fluid inside the hull, instead of the displaced
