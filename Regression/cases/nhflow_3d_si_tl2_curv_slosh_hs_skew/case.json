@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_si_curv_slosh_skew_a539",
+ "ctrl_set": {
+  "A 510": "13"
+ },
+ "steps": 100,
+ "description": "hydrostatic sloshing on a grid sheared by 22 deg: a further solve of the eta system with the non-orthogonal part of the gradient (curv_corr_update): the CPU run of the device cases `_n60_2`, `_n60_3`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear"
+ ],
+ "covers": [
+  "nhflow_momentum_SI: the second-order time levels on one curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

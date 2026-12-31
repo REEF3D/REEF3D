@@ -1,0 +1,27 @@
+{
+ "base": "nhflow_3d_curv_tide_rot30",
+ "ctrl_set": {
+  "A 520": "0",
+  "A 510": "13",
+  "A 535": "0.55",
+  "A 536": "30.0",
+  "A 519": "1",
+  "B 50": "0.02",
+  "W 211": "1",
+  "W 212": "1.0e-4",
+  "N 47": "0.8"
+ },
+ "steps": 100,
+ "description": "the tide through Riemann and Flather edges on one curvilinear grid turned by 30 deg (nhflow_3d_curv_tide_rot30), hydrostatic semi-implicit step (A 510 13) with friction and Coriolis: the CPU run of the device cases `_n60_2`, `_n60_3`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "tide"
+ ],
+ "covers": [
+  "nhflow_momentum_SI: the second-order time levels on one curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

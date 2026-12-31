@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_si_tl2_curv_tide",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_si_tl2_curv_tide",
+ "same_as_rtol": 1e-06,
+ "description": "nhflow_3d_si_tl2_curv_tide on the reference device in double precision (N 60 3): the semi-implicit step of one curvilinear grid on the device.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "tide",
+  "device"
+ ],
+ "architect": "Hans Bihs"
+}
