@@ -1,0 +1,32 @@
+{
+ "base": "sflow_2d_si_patch_sides_n60_3_ckpt",
+ "np": 1,
+ "steps": 300,
+ "same_as": "sflow_2d_si_patch_sides_n60_3_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_si_patch_sides_n60_3_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_Log",
+    "REEF3D_SFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "160"
+ },
+ "description": "the restart of sflow_2d_si_patch_sides_n60_3_ckpt at step 160 (I 45 160); regression.py ranks: the final state bitwise that of the uninterrupted run (needs patch Metal GPU/SFLOW/0093).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "patch",
+  "checkpoint",
+  "device"
+ ],
+ "covers": [
+  "sflow_device: sfl_kind, the kind of the boundary per cell of a side (edge_kind, edges)"
+ ],
+ "architect": "Hans Bihs"
+}

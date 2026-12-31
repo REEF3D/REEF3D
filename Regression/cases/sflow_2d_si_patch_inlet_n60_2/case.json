@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_patch_inlet",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_si_patch_inlet",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 1e-05,
+ "description": "sflow_2d_si_patch_inlet on the reference device in single precision (N 60 2): a tributary (B 440 1 2, B 411) into a river with B 60; within 1e-03 of the CPU run (needs patch Metal GPU/SFLOW/0093).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "patch",
+  "device"
+ ],
+ "covers": [
+  "sflow_device: sfl_kind, the kind of the boundary per cell of a side (edge_kind, edges)"
+ ],
+ "architect": "Hans Bihs"
+}

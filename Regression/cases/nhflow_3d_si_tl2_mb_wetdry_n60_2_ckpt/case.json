@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_si_tl2_mb_wetdry_n60_2",
+ "ctrl_set": {
+  "P 48": "30",
+  "P 49": "0"
+ },
+ "steps": 60,
+ "description": "nhflow_3d_si_tl2_mb_wetdry_n60_2, 60 steps, a checkpoint every 30 steps: the uninterrupted run of nhflow_3d_si_tl2_mb_wetdry_n60_2_restart.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "multiblock",
+  "wetdry",
+  "device",
+  "checkpoint"
+ ],
+ "architect": "Hans Bihs"
+}

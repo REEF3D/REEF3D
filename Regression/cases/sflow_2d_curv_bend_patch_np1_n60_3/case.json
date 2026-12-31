@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_curv_bend_patch_np1",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_curv_bend_patch_np1",
+ "same_as_rtol": 1e-06,
+ "same_as_atol": 1e-08,
+ "description": "sflow_2d_curv_bend_patch_np1 on the reference device in double precision (N 60 3): a bend on a curvilinear grid with a patch inlet and outlet; within 1e-06 of the CPU run (needs patch Metal GPU/SFLOW/0093).",
+ "tags": [
+  "2d",
+  "sflow",
+  "explicit",
+  "curvilinear",
+  "patch",
+  "device"
+ ],
+ "covers": [
+  "sflow_device: sfl_kind, the kind of the boundary per cell of a side (edge_kind, edges)"
+ ],
+ "architect": "Hans Bihs"
+}

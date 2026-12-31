@@ -1,0 +1,18 @@
+{
+ "description": "a basin of 40 x 20 m with in- and outflow over parts of the four sides (B 440): 6 m3/s in at x-, a water level at x+, a free outlet at y+, 1.5 m3/s in at y-; explicit RK3.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "explicit",
+  "patch"
+ ],
+ "covers": [
+  "patchBC_2D on all four sides",
+  "sflow_HLL::flux_bc"
+ ],
+ "architect": "Hans Bihs"
+}

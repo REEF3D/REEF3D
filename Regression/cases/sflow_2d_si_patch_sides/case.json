@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_patch_sides",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "A 210": "13"
+ },
+ "ctrl_add": [
+  "A 260 1",
+  "A 212 2"
+ ],
+ "description": "sflow_2d_patch_sides with the semi-implicit step (A 210 13), k-epsilon (A 260 1) and implicit diffusion (A 212 2).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "patch",
+  "turbulence"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_setup with patches on all four sides"
+ ],
+ "architect": "Hans Bihs"
+}
