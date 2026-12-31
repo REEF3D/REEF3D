@@ -1009,6 +1009,7 @@
           <File Name="coral/aero/coral_rotor.h"/>
           <File Name="coral/aero/coral_rotor_aero.h"/>
           <File Name="coral/aero/coral_rotor_tune.h"/>
+          <File Name="coral/aero/coral_stream_edge.h"/>
           <File Name="coral/aero/coral_wake.h"/>
           <File Name="coral/aero/coral_wind_drag.h"/>
           <File Name="coral/aero/coral_sheet_wind.h"/>
@@ -1074,6 +1075,7 @@
           <File Name="coral/panel/README.md"/>
           <File Name="coral/panel/coral_panel_control.h"/>
           <File Name="coral/panel/coral_panel_green.h"/>
+          <File Name="coral/panel/coral_panel_hull_potential.h"/>
           <File Name="coral/panel/coral_panel_images.h"/>
           <File Name="coral/panel/coral_panel_images.cpp"/>
           <File Name="coral/panel/coral_panel_hmatrix.h"/>
@@ -1091,6 +1093,7 @@
           <File Name="coral/prop/coral_prop_bem.h"/>
           <File Name="coral/prop/coral_prop_boundary.h"/>
           <File Name="coral/prop/coral_prop_cavity.h"/>
+          <File Name="coral/prop/coral_prop_effective.h"/>
           <File Name="coral/prop/coral_prop_flow.h"/>
           <File Name="coral/prop/coral_prop_geometry.h"/>
           <File Name="coral/prop/coral_prop_inflow.h"/>
@@ -1145,6 +1148,9 @@
           <File Name="coral/io/coral_coupling.h"/>
           <File Name="coral/io/coral_cable_fatigue.h"/>
           <File Name="coral/io/coral_fmu_export.h"/>
+          <File Name="coral/io/coral_hull_place.h"/>
+          <File Name="coral/io/coral_hull_pressure.h"/>
+          <File Name="coral/io/coral_hull_propeller.h"/>
           <File Name="coral/io/coral_input.h"/>
           <File Name="coral/io/coral_input_farm.h"/>
           <File Name="coral/io/coral_input_dp.h"/>
@@ -1156,7 +1162,9 @@
           <File Name="coral/io/coral_modes_out.h"/>
           <File Name="coral/io/coral_output.h"/>
           <File Name="coral/io/coral_runner.h"/>
+          <File Name="coral/io/coral_self_propulsion.h"/>
           <File Name="coral/io/coral_shape.h"/>
+          <File Name="coral/io/coral_slipstream.h"/>
           <File Name="coral/io/coral_sound.h"/>
           <File Name="coral/io/coral_vtp.h"/>
         </VirtualDirectory>
@@ -2964,6 +2972,7 @@
           <File Name="coral/aero/coral_rotor.cpp"/>
           <File Name="coral/aero/coral_rotor_aero.cpp"/>
           <File Name="coral/aero/coral_rotor_tune.cpp"/>
+          <File Name="coral/aero/coral_stream_edge.cpp"/>
           <File Name="coral/aero/coral_wake.cpp"/>
           <File Name="coral/aero/coral_wind_drag.cpp"/>
           <File Name="coral/aero/coral_sheet_wind.cpp"/>
@@ -3030,6 +3039,7 @@
         <VirtualDirectory Name="Panel">
           <File Name="coral/panel/coral_panel_green.cpp"/>
           <File Name="coral/panel/coral_panel_hmatrix.cpp"/>
+          <File Name="coral/panel/coral_panel_hull_potential.cpp"/>
           <File Name="coral/panel/coral_panel_mesh.cpp"/>
           <File Name="coral/panel/coral_panel_modes.cpp"/>
           <File Name="coral/panel/coral_panel_nonlinear.cpp"/>
@@ -3048,6 +3058,7 @@
           <File Name="coral/prop/coral_prop_bem.cpp"/>
           <File Name="coral/prop/coral_prop_boundary.cpp"/>
           <File Name="coral/prop/coral_prop_cavity.cpp"/>
+          <File Name="coral/prop/coral_prop_effective.cpp"/>
           <File Name="coral/prop/coral_prop_flow.cpp"/>
           <File Name="coral/prop/coral_prop_geometry.cpp"/>
           <File Name="coral/prop/coral_prop_inflow.cpp"/>
@@ -3109,6 +3120,9 @@
           <File Name="coral/io/coral_coupling.cpp"/>
           <File Name="coral/io/coral_cable_fatigue.cpp"/>
           <File Name="coral/io/coral_fmu_export.cpp"/>
+          <File Name="coral/io/coral_hull_place.cpp"/>
+          <File Name="coral/io/coral_hull_pressure.cpp"/>
+          <File Name="coral/io/coral_hull_propeller.cpp"/>
           <File Name="coral/io/coral_input.cpp"/>
           <File Name="coral/io/coral_input_expand.cpp"/>
           <File Name="coral/io/coral_input_farm.cpp"/>
@@ -3120,7 +3134,9 @@
           <File Name="coral/io/coral_modes_out.cpp"/>
           <File Name="coral/io/coral_output.cpp"/>
           <File Name="coral/io/coral_runner.cpp"/>
+          <File Name="coral/io/coral_self_propulsion.cpp"/>
           <File Name="coral/io/coral_shape.cpp"/>
+          <File Name="coral/io/coral_slipstream.cpp"/>
           <File Name="coral/io/coral_sound.cpp"/>
           <File Name="coral/io/coral_vtp.cpp"/>
         </VirtualDirectory>

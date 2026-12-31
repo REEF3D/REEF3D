@@ -70,7 +70,7 @@ namespace coral
     {
     public:
         // hull: below z = 0, where it is at the start, on the same body as the propeller, which must be in the model before it
-        hull_propeller(const panel_mesh &hull, prop_load &prop, double rho, const hull_propeller_settings&);
+        hull_propeller(const hull_potential &hull, prop_load &prop, double rho, const hull_propeller_settings&);
 
         std::string name() const override {return "hull_propeller " + prop_.name();}
         coupling_kind coupling() const override {return coupling_kind::local;}
@@ -82,6 +82,8 @@ namespace coral
         bool load_state(const std::vector<double>&, size_t &k) override;
 
         const hull_potential &hull() const {return hull_;}
+        const hull_propeller_settings &settings() const {return s_;}
+        const prop_load &prop() const {return prop_;}
         double deduction() const {return thrust_ > 0.0 ? drag_/thrust_ : 0.0;}
         double added(bool contraction) const {return contraction ? wc_ : wi_;}  // mean over the disc / U
         double change() const {return change_;}

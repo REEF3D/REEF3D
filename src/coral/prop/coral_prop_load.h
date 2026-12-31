@@ -97,6 +97,7 @@ namespace coral
         void keep_wetted() {p_->keep_wetted();}                         // before the start (coral_prop_flow.h)
         int unsolved() const {return unsolved_;}                        // steps
         const prop_load_settings &settings() const {return s_;}
+        void set_rate(double n) {s_.n = n;}                             // revolutions per second, before the start and before anything that asks for them
         double dt() const {return 1.0/(s_.n*s_.flow.steps);}            // of the propeller
         double blade_rate() const {return s_.n*p_->geometry().blades;}  // [Hz]
         double time() const {return t0_ + (double)k_*dt();}             // of its last step

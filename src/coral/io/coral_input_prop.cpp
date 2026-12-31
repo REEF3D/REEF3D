@@ -23,7 +23,10 @@ Author: Ahmet Soydan
 
 #include"coral/io/coral_input_prop.h"
 #include"coral/core/coral_model.h"
+#include"coral/core/coral_parallel.h"
+#include"coral/io/coral_hull_pressure.h"
 #include"coral/io/coral_hull_propeller.h"
+#include"coral/io/coral_self_propulsion.h"
 #include"coral/io/coral_slipstream.h"
 #include"coral/prop/coral_prop_cavity.h"
 #include"coral/prop/coral_prop_flow.h"
@@ -37,7 +40,7 @@ namespace coral
 
 const std::set<std::string> &prop_keywords()
 {
-    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_arc", "acoustic_permeable", "acoustic_broadband", "slipstream", "hull_propeller"};
+    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_arc", "acoustic_permeable", "acoustic_broadband", "slipstream", "hull_propeller", "self_propulsion", "hull_pressure"};
     return k;
 }
 
@@ -180,7 +183,65 @@ namespace
         for(const auto &l : m.load_list) if(l->name() == "hull_propeller " + prop) it.fail("the propeller '" + prop + "' has a hull already");
         panel_mesh hull;
         hull.append(panel_mesh::read(file), 0, scale, 0.0, at);
-        m.add_load(std::make_unique<hull_propeller>(hull, p, rho, s));
+        m.add_load(std::make_unique<hull_propeller>(hull_potential(hull), p, rho, s));
+    }
+
+    void find_revolutions(model &m, const input_item &it, const std::string &dir, bool check_only, bool sound, std::ostream &out)
+    {
+        const std::string prop = it.word(1), save = it.has("save") ? it.word("save") : prop + "_self_propulsion.dat";
+        self_propulsion_settings s;
+        s.resistance = it.get("resistance", 0.0);
+        s.tow = it.get("tow", 0.0);
+        s.thrust = it.get("thrust", 0.0);
+        s.deduction = it.get("thrust_deduction", -1.0);
+        s.turns = (int)it.get("turns", s.turns);
+        s.tolerance = it.get("tolerance", s.tolerance);
+        s.most = (int)it.get("runs", s.most);
+        const int at_once = (int)it.get("threads", 1.0);
+        if(it.has("resistance") == it.has("thrust")) it.fail("'resistance <N>' or 'thrust <N>'");
+        if(it.has("thrust") && (it.has("tow") || it.has("thrust_deduction"))) it.fail("tow and thrust_deduction belong to resistance");
+        if(it.has("thrust_deduction") && !(s.deduction >= 0.0)) it.fail("thrust_deduction between 0 and 1");
+        it.finish();
+        if(sound) it.fail("the revolutions change: before the line 'acoustics'");
+        if(check_only) return;                          // no propellers then
+        prop_load &p = propeller_named(m, it, prop);
+        const hull_propeller *h = nullptr;
+        for(const auto &l : m.load_list)
+        {
+            if(const auto *q = dynamic_cast<const hull_propeller*>(l.get()); q && &q->prop() == &p) h = q;
+            if(dynamic_cast<const slipstream*>(l.get())) it.fail("a rudder is not in the search: before the line 'slipstream'");
+        }
+        // the threads of the line 'time' come after the input has been read
+        struct for_a_while {int n = threads(); ~for_a_while() {set_threads(n);}} before;
+        if(at_once > 1) set_threads(at_once);
+        const self_propulsion_result r = self_propulsion(m, p, h, s);
+        write_self_propulsion(in_folder(save, dir), prop, r, s);
+        const double n = r.runs.back().n;
+        p.set_rate(n);
+        char l[300];
+        std::snprintf(l, sizeof(l), "CORAL: self_propulsion %s: %.4f 1/s after %d runs, KT %.4f KQ %.5f, t %.3f, w %.3f, efficiency %.3f, power %.4g W, %s", prop.c_str(), n, (int)r.runs.size(), r.KT, r.KQ,
+                      r.runs.back().t, r.w, r.open*r.rotative*r.hull, r.power, save.c_str());
+        out << l << std::endl;
+    }
+
+    void add_pressure(model &m, const input_item &it, double rho, const std::string &dir, bool check_only)
+    {
+        const std::string prop = it.word(1), file = in_folder(it.word("hull"), dir);
+        hull_pressure_settings s;
+        s.turns = (int)it.get("turns", s.turns);
+        s.harmonics = (int)it.get("harmonics", s.harmonics);
+        s.reach = it.get("reach", s.reach);
+        s.deep = it.has("deep");
+        s.file = in_folder(it.has("save") ? it.word("save") : prop + "_hull_pressure", dir);
+        const double scale = it.get("scale", 1.0);
+        const Vec3 at = it.vec("at", Vec3::Zero());
+        if(!(scale > 0.0)) it.fail("scale > 0");
+        it.finish();
+        if(check_only) return;                          // no propellers then
+        prop_load &p = propeller_named(m, it, prop);
+        panel_mesh hull;
+        hull.append(panel_mesh::read(file), 0, scale, 0.0, at);
+        m.add_load(std::make_unique<hull_pressure>(hull, p, rho, s));
     }
 
     void open_water(const input_item &it, double rho, const std::string &dir, bool check_only, std::ostream &out)
@@ -256,6 +317,8 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
         }
         else if(k=="slipstream") add_slipstream(m, it, rho, check_only);
         else if(k=="hull_propeller") add_hull(m, it, rho, dir, check_only);
+        else if(k=="self_propulsion") find_revolutions(m, it, dir, check_only, (bool)sound, out);
+        else if(k=="hull_pressure") add_pressure(m, it, rho, dir, check_only);
         else if(k=="acoustic_broadband")
         {
             if(!sound) it.fail("a line 'acoustics' is needed before it");

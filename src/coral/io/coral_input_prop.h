@@ -64,6 +64,18 @@ Author: Ahmet Soydan
 //        no_interaction, no_contraction: the propeller does not get the one or the other. save_wake: the hull's potential wake, save_effective: the effective wake, both
 //        as a file for wake_field. looks: positions of the blades in a blade passage. Channels <p>_hull_force [N] _hull_force_p (from the pressures) _t (thrust deduction)
 //        _wake_interaction _wake_contraction _wake_change; method: coral/io/coral_hull_propeller.h, accuracy: coral/io/README.md. 8 n^2 bytes for n panels)
+//   self_propulsion <propeller> resistance <N> | thrust <N>  [tow <N>] [thrust_deduction <t>] [turns <7>] [tolerance <0.001>] [runs <10>] [threads <1>] [save <file>]
+//        (after the lines of the propeller and its hull_propeller, ahead of acoustics and slipstream: the revolutions at which thrust times (1 - thrust deduction) is resistance
+//        minus tow, or at which the thrust is the given one. Found while the input is read, by runs of so many turns at the constant speed of the propeller's hub in calm water; the
+//        propeller then starts with them, and its 'rps' is only the first guess. The time step of the run stays as given. resistance: of the hull without propeller, measured or
+//        computed; not known to CORAL here. tow: a force that helps, as the friction deduction in a model test at the ship's point. thrust_deduction: a given one in the
+//        balance in place of the computed one. threads: of these runs, 'threads' of the line time comes later. File (<propeller>_self_propulsion.dat): the runs, then n T Q KT KQ,
+//        thrust deduction, effective wake fraction (thrust identity with the open water of this propeller), efficiencies, power; method: coral/io/coral_self_propulsion.h)
+//   hull_pressure <propeller> hull <mesh> [at <x y z>] [scale <1>] [turns <4>] [harmonics <4>] [reach <r/R>] [deep] [save <name>]
+//        (after the line of the propeller: the pressures that it makes on a hull, at the blade rate and its harmonics, from one blade passage at the end of so many turns after the
+//        start. The hull is as for hull_propeller, which may be there too; it reflects the pressures, the water plane z = 0 takes them away; deep: no water plane. reach: farther
+//        panels do not get the propeller's own flow, to save time; default all. Nothing else in the run changes. Files <name>.dat and .vtk, name: <propeller>_hull_pressure;
+//        method and columns: coral/io/coral_hull_pressure.h, accuracy: coral/io/README.md)
 //   acoustics [c0 <1500>] [surface] [from <t>] [every <s>] [pref <1e-6>] [sampling <Hz>]
 //        (the sound of all propellers at the observers, Ffowcs Williams and Hawkings' thickness, loading and cavity noise in unbounded water;
 //        surface: with the mirror image in a free surface at z = 0; from: of the tones, default two revolutions after the start; every: the

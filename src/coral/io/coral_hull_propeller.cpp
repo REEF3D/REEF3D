@@ -24,6 +24,7 @@ Author: Ahmet Soydan
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_parallel.h"
 #include"coral/core/coral_state.h"
+#include"coral/io/coral_hull_place.h"
 #include"coral/prop/coral_prop_effective.h"
 #include<algorithm>
 #include<cmath>
@@ -43,8 +44,6 @@ namespace
     // of a rise from 0 to 1 without a jump in its first two derivatives
     double rise(double q) {q = std::clamp(q, 0.0, 1.0); return q*q*q*(10.0 + q*(6.0*q - 15.0));}
 
-    Vec3 below(const Vec3 &x) {return Vec3(x.x(), x.y(), -x.z());}
-
     double between(const double *x, const double *y, int n, double a)
     {
         if(a <= x[0]) return y[0];
@@ -53,7 +52,7 @@ namespace
     }
 }
 
-hull_propeller::hull_propeller(const panel_mesh &hull, prop_load &prop, double rho, const hull_propeller_settings &s)
+hull_propeller::hull_propeller(const hull_potential &hull, prop_load &prop, double rho, const hull_propeller_settings &s)
     : prop_(prop), rho_(rho), R_(prop.flow().geometry().tip_radius()), s_(s), hull_(hull)
 {
     if(prop_.settings().thrust_deduction != 0.0) throw std::runtime_error("the propeller has a thrust_deduction already: this computes it");
@@ -147,31 +146,13 @@ void hull_propeller::initialize(const model&, double)
     seen_ = nT_ = 0;
     any_ = false;
     sumT_ = change_ = wi_ = wc_ = 0.0;
-    o_ = prop_.there(Vec3::Zero());
-    for(int k = 0; k < 3; ++k) A_.col(k) = prop_.turned(Vec3::Unit(k));
-    if(!(o_.z() + R_ < 0.0)) throw std::runtime_error(name() + ": the propeller is not below the water, z = 0");
     const int n = hull_.size();
-    in_.assign(n, 0.0);
-    const double ahead = prop_.flow().geometry().blade_grid(8, 4).at(8, 0).x();    // leading edge of the root
-    int in = 0;
-    for(int i = 0; i < n; ++i)
-    {
-        X_[i] = A_.transpose()*(hull_.at(i).c - o_);
-        Y_[i] = A_.transpose()*(below(hull_.at(i).c) - o_);
-        // in the water that the blades sweep, or through their plane; the end of the boss may lie inside the hub
-        const panel &q = hull_.at(i);
-        double lo = 1e30, hi = -1e30, ra = 1e30, rb = 0.0;
-        for(int k = 0; k < q.nv; ++k)
-        {
-            const Vec3 Q = A_.transpose()*(q.v[k] - o_);
-            const double r = std::hypot(Q.y(), Q.z());
-            lo = std::min(lo, Q.x()); hi = std::max(hi, Q.x()); ra = std::min(ra, r); rb = std::max(rb, r);
-        }
-        const double hub = 1.5*prop_.flow().geometry().root_radius();
-        in += lo < 0.05*R_ && hi > -0.05*R_ && ra < R_ && rb > hub;
-        if(hi > ahead && std::hypot(X_[i].y(), X_[i].z()) < hub) in_[i] = lo >= ahead ? 1.0 : (hi - ahead)/(hi - lo);
-    }
-    if(in) throw std::runtime_error(name() + ": the hull reaches into the disc of the propeller (" + std::to_string(in) + " panels)");
+    const hull_place p = place(hull_, prop_, name());
+    A_ = p.A;
+    o_ = p.o;
+    X_ = p.X;
+    Y_ = p.Y;
+    in_ = p.in;
     su_ = hull_.sources(std::vector<Vec3>(n, A_.col(0)));
     vu_ = hull_.on_hull(su_);
     if(!s_.save_wake.empty())

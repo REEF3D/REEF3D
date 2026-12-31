@@ -8,9 +8,11 @@ Input and output.
   and the structure: shells and plates (`shell`) and shells on the water (`fluid_sheet`), cross-sections (`section`, tube or properties), beam members (`member`), superelements (`superelement`), elastic solids (`solid`) and the water on them (`solid_water`), solids that crack and break and the bodies that strike them (`breaking_solid`), point masses (on the body or at a point), soil profiles and pile springs (`soil`, `soil_layer`, `pile`), Morison loads on frame and superelement members (`morison ... member`), strip theory with nonlinear hydrostatics for floaters (`strip_member`), point forces (`force`, ending at `until`), full 6x6 foundation matrices (`linear6 ... K`), static equilibrium (`static`), linear analysis (`modes`), structural modes as generalized coordinates (`modal`) and the generalized modes of the panel solver (`hydro ... mode`, `seakeeping ... mode`), of `fk` and of the slamming of the hull's sections (`hull_slam`), VTP output (`output vtp`)
 * `coral_input_dp.h/.cpp`: the keywords of dynamic positioning (`dp`, `thruster`, `dp_capability`; documented in the header)
 * `coral_input_heli.h/.cpp`: the keywords of a helicopter that lands on a deck (`heli_rotor`, `oleo`, `deck_pilot`; documented in the header)
-* `coral_input_prop.h/.cpp`: the keywords of propellers and their sound (`propeller`, `propeller_open_water`, `acoustics`, `acoustic_permeable`, `acoustic_broadband`, `acoustic_observer`, `acoustic_arc`, `slipstream`, `hull_propeller`; documented in the header); `coral_sound.h/.cpp`: the panels of the propellers (`prop/`) and the permeable surfaces around them into the sound kernel (`acoustic/`), with a cavity, given (`propeller ... cavity`) or computed (`cavitation`), as sources and, beside it, as volumes; in turbulence (`propeller ... turbulence`) what the signal has between the tones, as a column of `sound_broadband.dat`; its files `sound_<observer>.dat`, `sound_tones.dat`, `sound_directivity.dat` for observers on arcs and, for each permeable surface on its own, `sound_permeable.dat`; the strips of the blades into the models of broadband sound (turbulence; trailing edges, with the boundary layers of `prop/`; sheet cavitation, empirical), `sound_broadband.dat` and `sound_broadband_density.dat`, with the sum of tones and broadband
+* `coral_input_prop.h/.cpp`: the keywords of propellers and their sound (`propeller`, `propeller_open_water`, `acoustics`, `acoustic_permeable`, `acoustic_broadband`, `acoustic_observer`, `acoustic_arc`, `slipstream`, `hull_propeller`, `self_propulsion`, `hull_pressure`; documented in the header); `coral_sound.h/.cpp`: the panels of the propellers (`prop/`) and the permeable surfaces around them into the sound kernel (`acoustic/`), with a cavity, given (`propeller ... cavity`) or computed (`cavitation`), as sources and, beside it, as volumes; in turbulence (`propeller ... turbulence`) what the signal has between the tones, as a column of `sound_broadband.dat`; its files `sound_<observer>.dat`, `sound_tones.dat`, `sound_directivity.dat` for observers on arcs and, for each permeable surface on its own, `sound_permeable.dat`; the strips of the blades into the models of broadband sound (turbulence; trailing edges, with the boundary layers of `prop/`; sheet cavitation, empirical), `sound_broadband.dat` and `sound_broadband_density.dat`, with the sum of tones and broadband
 * `coral_slipstream.h/.cpp`: a rudder in the slipstream of a propeller, both ways (keyword `slipstream`; method in the header, numbers below)
-* `coral_hull_propeller.h/.cpp`: a propeller behind its ship, both ways: effective wake and thrust deduction in potential flow (keyword `hull_propeller`; method in the header, numbers below)
+* `coral_hull_propeller.h/.cpp`: a propeller behind its ship, both ways: effective wake and thrust deduction in potential flow (keyword `hull_propeller`; method in the header, numbers below); `coral_hull_place.h/.cpp`: where the panels of a hull are from a propeller, which are in its hub, none in its disc
+* `coral_self_propulsion.h/.cpp`: the revolutions at which the thrust carries the ship (keyword `self_propulsion`; method in the header, numbers below)
+* `coral_hull_pressure.h/.cpp`: the pressures of a turning propeller on a hull, blade rate and harmonics (keyword `hull_pressure`; method in the header, numbers below)
 * `coral_input_plan.h/.cpp`: the keywords of linear waves at breakwaters and in harbours (`section_waves`, `plan_waves`; documented in the header)
 * `coral_input_farm.h/.cpp`: the keywords of fish farms and other aquaculture structures (nets, ropes, fabric, collars, frame moorings, longlines, ...; documented in the header); `coral_input_expand.cpp`: those that stand for many lines written out in the others (`CORAL <file> expand` prints them); `coral_input_item.h`: one input line
 * `coral_coupling.h/.cpp`: the coupling of a CORAL case with a resolved fluid without REEF3D headers or MPI (`coral_reef3d` is a thin wrapper around it): the mapping of the 6DOF bodies to `fluid_body` and `fluid_member` loads, the fluid frame (`origin`), the kinematics points and samples, the one-way step (CORAL trails the fluid to the time of its last loads), the two-way advance with the predictor and the stage poses; every input from the fluid can go into a binary journal (`record`), and `coupling::replay` runs the same CORAL case, or a changed one with the same fluid points, from the journal alone (`CORAL coral.txt replay <journal>`)
@@ -126,7 +128,93 @@ All three miss the limit of 0.03 set before.
 Numerics (KCS): hull panels 0.003 in t, 0.001 in w; propeller panels 0.001. The uneven loading of the blades changes t by -0.007 here where linear theory has about +0.01: the potential part may be up to 0.02 higher. Harmonics of the thrust need 120 steps a turn.
 Cost: 116 s for 7 turns with 2112 half panels on the hull, 28 x 14 on a blade and 3 threads, up to 1.9 GB with 3696. Without the word nothing changes, to the last digit.
 
-Unit test: `coral_hull_propeller_test` (45 of 45 planted errors found). Validation: `acoustics/validation/08_kcs_wake` in the working folder of the acoustics (not in this repository).
+Unit test: `coral_hull_propeller_test` (45 of 45 planted errors found), with the two words below. Validation: `acoustics/validation/08_kcs_wake` in the working folder of the acoustics (not in this repository).
+
+## Revolutions of a ship under way: `self_propulsion` (2026-12-31)
+
+    propeller P body ship file kp505.txt ... rps 9.5 wake_field nominal.txt
+    hull_propeller P hull kcs.gdf
+    self_propulsion P resistance 80.7 tow 30.25
+
+Before the run starts, the propeller, and its hull if there is one, are run at constant revolutions until thrust times (1 - thrust deduction) is resistance minus tow. The run then goes on with these revolutions. `thrust <N>` in place of `resistance`: the revolutions for that thrust. The resistance is the user's: that of `resistance` in CORAL has no friction and too small waves. Method: `coral_self_propulsion.h`.
+
+KCS, resistance and towing force as measured, nominal wake of a 3.2 m model:
+
+| | computed | measured | limit set before | |
+|---|---|---|---|---|
+| 7.28 m model: revolutions | 9.00 1/s (-5.3 %) | 9.5 | 3 % | missed |
+| KQ | 0.0307 (+6.4 %) | 0.0288 | 5 % | missed |
+| 1 - t | 0.890 | 0.853 | 0.03 | missed |
+| power | 137 W (-9.5 %) | 151 | none | |
+| 3.2 m model at its measured thrust: revolutions | 16.87 1/s (+3.5 %) | 16.3 | 3 % | missed |
+| torque | 0.170 N m (+12 %) | 0.151 | 5 % | missed |
+
+**It is not a prediction of a ship's power.** On the large model both the wake (that of the small model, too strong for the large one) and the thrust deduction (too small) lower the revolutions. With the measured t (`thrust_deduction 0.147`) they are still 4.1 % too low; a wake 0.096 U faster would close the whole gap. The thrust of this propeller, 7 to 12 % too low in open water (`prop/README.md`), hides a part: it raises the revolutions by an estimated 2 to 3 %.
+
+**Use it for:** the working point of a propeller for its sound and its pressures on the hull, when the revolutions are not known; differences between two propellers or two sterns in the same wake.
+
+**The search itself:** an ordinary run at the revolutions found gives the force within 0.1 %; a start 10 % lower or higher changes them by 0.02 %; finer panels on propeller or hull by 0.1 % at most. Three runs were enough in all cases.
+Cost: 166 s for the three runs of 7 turns with 2112 panels on the half hull, 28 x 14 on a blade and 5 threads, 1.1 GB. Give `threads` on this line: that of `time` is read later. Inside REEF3D leave it at 1.
+
+The water 0.25 D behind the propeller, 0.3 to 0.9 R, against case 2.7 of the Tokyo workshop: rms 0.057 U in the circumferential velocity (limit 0.05) and 0.11 U in the axial one (limit 0.10), which is 0.10 U too slow on average, as the wake put in is.
+
+## Pressures of the propeller on the hull: `hull_pressure` (2026-12-31)
+
+    hull_pressure P hull kcs.gdf turns 4
+
+Amplitude and phase of the blade rate and its harmonics on each panel, wetted or with a cavity, the ratio to the propeller alone, and the force on the hull. Potential flow, the hull rigid and reflecting, potential 0 on the water plane. Nothing else in the run changes. Method, files: `coral_hull_pressure.h`.
+
+PPTC under the wall of the tunnel, wetted, shaft at 12 degrees, blade rate in kPa (smp'15):
+
+| J | sensor | measured | `hull_pressure` | sound of the blades, twice | sound through a surface around the propeller, twice |
+|---|---|---|---|---|---|
+| 1.019 | p2 | 0.390 | 0.594 (+3.7 dB) | 0.603 | 0.597 |
+| | p5 | 0.602 | 0.650 (+0.7) | 0.595 | 0.644 |
+| | p10 | 0.137 | 0.155 (+1.1) | 0.176 | 0.159 |
+| 1.269 | p2 | 0.328 | 0.481 (+3.3) | 0.473 | 0.483 |
+| | p5 | 0.427 | 0.455 (+0.5) | 0.418 | 0.449 |
+| | p10 | 0.071 | 0.077 (+0.7) | 0.114 | 0.081 |
+| 1.408 | p2 | 0.329 | 0.453 (+2.8) | 0.440 | 0.455 |
+| | p5 | 0.367 | 0.369 (+0.1) | 0.337 | 0.366 |
+| | p10 | 0.040 | 0.041 (+0.2) | 0.073 | 0.044 |
+
+* 7 of 9 within 3 dB of the measurement (9 were wanted). At p2 every method here is about 3 dB too high; why is not known.
+* **Near the propeller use this word, not `acoustic_observer`.** The sound of the blades alone leaves out the quadrupoles, at this distance the vortices of the slipstream that pass by: up to 43 % off at p10 (limit 2 %, missed). A surface around the propeller (`acoustic_permeable`) has them and agrees with this word within 1.2 % at p2 and p5 and 7 % at p10.
+* In the middle of a large plate the pressure is 2.0004 times that without it (exact: 2), with panels of 0.04 D.
+
+KCS, ship of 230 m, 24 knots, blade rate 8 Hz. **Not validated: no measured pressures of this hull were found.**
+
+| blade rate | wetted | with the computed cavity (upper bound) |
+|---|---|---|
+| largest pressure outside the radius of the propeller, on the counter above it | 1.83 kPa | 7.1 kPa |
+| vertical force | 63 kN, 3.4 % of the thrust | 416 kN |
+
+**What can be trusted there** (change of the wetted blade rate):
+
+| | pressure on the counter | vertical force | largest pressure of all |
+|---|---|---|---|
+| 2112 for 1091 panels on the half hull | +14 % | -7 % | 3.4 times as large |
+| finer panels on the propeller | 0.1 % | +4 % | 0.5 % |
+| 240 steps for 120 | 0.1 % | +1 % | 0.0 % |
+| `reach 8` / `reach 16` / all | 0.0 % | 45 / 56 / 63 kN | 0.0 % |
+
+* **The largest pressure of all is on the end of the boss next to the roots of the blades and is that of the size of the panels there: do not use it.** The head of the file also gives the largest one outside the radius of the propeller: use that.
+* **The pressure on the counter is probably 10 % or so too low.** It still rises with finer hull panels: +14 % here (limit 5 %, missed), another +7 % with 3696 panels (a coarser propeller there). At the same places, 1 and 2 m from the centre line, these two finer hulls agree within -12 and +8 %.
+* The phase of the blade rate turns by 5 degrees for each degree around the shaft. One panel next to the centre line spans 130 degrees of it on the coarsest hull, 90 and 65 on the others: over the propeller, panels should not be wider than a fifth of its diameter.
+* `reach` is good for pressures, not for the force.
+
+**The hub.** The propeller's model has a hub that goes on upstream, inside the boss of the ship, and both can be one surface. Seen from the hull's own panels the flow there is that of one flat panel of the hub, 30 times too large, and it spread over the whole hull. These panels now look from 1.5 hub panels farther out, and no water goes through them. Check: what flows through hull and water plane together must be 0. At the blade rate it was 0.17 to 0.35 m3/s, now 0.02, at twice the blade rate 0.0005 (fine hull). `hull_propeller` does not have this error: it sees the blades and their wakes without the hub's panels. With them, and this rule, its t from the pressures would be 0.110 for 0.107.
+
+**Do not use it for:**
+
+* levels with a cavity: the computed sheet is too large (`prop/README.md`), so they are upper bounds;
+* the vortex at the tips and its bursting, broadband, on many ships a large part;
+* a hull that shakes with the pressures;
+* places far from the propeller: the water does not give way here. At 8 Hz the wave length is 187 m, and at 20 m from the propeller the distance is no longer small against it (k r = 0.7). The far part of the force is in doubt for this reason too.
+
+Cost: 198 s for 3 turns of 120 steps with 2112 panels on the half hull, 28 x 14 on a blade and 5 threads, 1.3 GB; 50 s with `reach 8`
+
+Unit test: `coral_hull_propeller_test`, parts `plane pressure plate balance input` (46 of 47 planted errors found; the one left, 12 for 24 looks in a blade passage, changes nothing at these harmonics). Validation: `acoustics/validation/09_kcs_self_propulsion` in the working folder of the acoustics (not in this repository).
 
 ## Planned
 

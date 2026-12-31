@@ -28,6 +28,8 @@ Author: Ahmet Soydan
 //   from the sources (Lagally): F = - rho sum m v, m = sigma A the strength [m^3/s], v the flow of everything outside of the hull
 //   from the pressures: p = - rho/2 V^2, V the whole velocity on the surface
 // The first is the better one: the pressures need the velocities where the hull is most curved.
+// The water plane: a rigid mirror (1), none (0), or the potential 0 on it (-1: motions far faster than waves of the size of the hull, w^2 L/g >> 1, as the blades of a
+// propeller make them; the sources of the image have the other sign). There the forces above are not for use: the pressure is that of io/coral_hull_pressure.h.
 // Not here: waves (coral_panel_resistance.h), the boundary layer.
 
 #ifndef CORAL_PANEL_HULL_POTENTIAL_H_
@@ -43,18 +45,21 @@ namespace coral
     class hull_potential
     {
     public:
-        // panels below z = 0, lids left out; mirror false: no water plane, m is a closed body
-        explicit hull_potential(const panel_mesh &m, bool mirror=true);
+        // panels below z = 0, lids left out; water: 1, 0 or -1, see above; with 0 m is a closed body
+        explicit hull_potential(const panel_mesh &m, int water=1);
 
         int size() const {return (int)p_.size();}
         const panel &at(int i) const {return p_[i];}
-        bool mirror() const {return mirror_;}
+        int water() const {return water_;}
+        bool mirror() const {return water_ > 0;}
 
-        // source strengths [m/s] that keep the outer flow v (at the centroids) out of the hull; their sum over the area is 0, as for any closed body
+        // source strengths [m/s] that keep the outer flow v (at the centroids) out of the hull; their sum over the area is 0, as for any closed body (not with the
+        // potential 0 on the water plane: water goes through that)
         VecX sources(const std::vector<Vec3> &v) const;
         // velocity of the sources at x; at the panel 'self' from outside
         Vec3 velocity(const VecX &s, const Vec3 &x, int self=-1) const;
         std::vector<Vec3> on_hull(const VecX &s) const;         // the same at all centroids
+        double potential(const VecX &s, const Vec3 &x, int self=-1) const;     // velocity: its gradient
 
         struct load {Vec3 F = Vec3::Zero(), M = Vec3::Zero();}; // M about the origin
         // on the sources s in the flow v of everything outside
@@ -63,10 +68,10 @@ namespace coral
         load pressures(const std::vector<Vec3> &V, double rho, const std::vector<double> *part=nullptr) const;
 
     private:
-        Vec3 unit(int j, const Vec3 &x, bool self) const;       // velocity of the panel j with the strength 1, and of its image
+        Vec3 unit(int j, const Vec3 &x, bool self, double *phi=nullptr) const;      // velocity of the panel j with the strength 1, and of its image; its potential
 
         std::vector<panel> p_;
-        bool mirror_;
+        int water_;
         std::shared_ptr<const Eigen::PartialPivLU<MatX>> lu_;
     };
 }

@@ -27,7 +27,7 @@ two-dimensional solutions and with themselves. **No tone is compared with a meas
 * `coral_prop_turbulence.h/.cpp`, `prop_turbulence`: synthetic turbulence, frozen waves without divergence (method in the header).
 * `coral_prop_boundary.h/.cpp`, `boundary_layer`: the layer on one side of a section up to its trailing edge, laminar (Thwaites) and turbulent (Head), for the sound of the edges and for `smooth` (method in the header).
 * `coral_prop_load.h/.cpp`, `prop_load`: on a body or at rest; steps of a fixed angle whatever the time step of the run. `outside`: more water that comes to it, from a rudder
-  (`io/coral_slipstream`, keyword `slipstream`; numbers in `io/README.md`) or from the ship (`io/coral_hull_propeller`, keyword `hull_propeller`; likewise).
+  (`io/coral_slipstream`, keyword `slipstream`; numbers in `io/README.md`) or from the ship (`io/coral_hull_propeller`, keyword `hull_propeller`; likewise). Its revolutions are fixed in a run; `self_propulsion` finds them before it starts (`io/coral_self_propulsion`).
 
 ## Use
 
