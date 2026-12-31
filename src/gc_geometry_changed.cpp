@@ -24,6 +24,8 @@ Author: Hans Bihs
 #include<cstdlib>
 #include<vector>
 #include"ghostcell.h"
+#include"host_threads.h"
+#include"cfd_share.h"
 #include"lexer.h"
 #include"fdm.h"
 
@@ -51,8 +53,17 @@ bool ghostcell::geometry_changed(lexer *p, fdm *a)
     static const fdm *kowner = nullptr;
     const size_t nb = size_t(size)*sizeof(double);
 
+    // nothing in the run moves them (N 60 on one rank)
+    if(keepon && kowner==a && (int)geo_sig.size()==size && cfd_geometry_fixed(p))
+    {
+        if(cfd_share_mode()==2 && !(host_same(ks.data(),a->solid.V,nb) && host_same(kt.data(),a->topo.V,nb) && host_same(kf.data(),a->fb.V,nb)))
+        cfd_share_complain("the level sets of the solids, the bed or the bodies have changed in a run taken for fixed");
+
+    return globalimax(changed)>0;
+    }
+
     if(keepon && kowner==a && (int)geo_sig.size()==size && (int)ks.size()==size
-       && memcmp(ks.data(),a->solid.V,nb)==0 && memcmp(kt.data(),a->topo.V,nb)==0 && memcmp(kf.data(),a->fb.V,nb)==0)
+       && host_same(ks.data(),a->solid.V,nb) && host_same(kt.data(),a->topo.V,nb) && host_same(kf.data(),a->fb.V,nb))
     return globalimax(changed)>0;
 
     if((int)geo_sig.size()!=size)

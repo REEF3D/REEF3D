@@ -1,0 +1,27 @@
+{
+ "base": "cfd_2d_two_boxes",
+ "np": 1,
+ "steps": 150,
+ "ctrl_set": {
+  "G 1": "1",
+  "G 7": "1"
+ },
+ "ctrl_add": [
+  "G 15 0.6 1.8 0.0 0.02 0.2 0.76"
+ ],
+ "description": "cfd_2d_two_boxes on a refined patch with subcycling: every face of level 0 takes the velocity of the nearest hull, every body its own output of position and velocity (validation CFD AMR speed/53).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "onestep",
+  "amr",
+  "subcycling"
+ ],
+ "covers": [
+  "sixdof_obj_cfd::cover_share with several bodies, sixdof_cfd::fbown",
+  "cfd_amr::body_end: the output of several bodies"
+ ]
+}

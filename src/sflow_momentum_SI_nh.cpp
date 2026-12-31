@@ -355,7 +355,7 @@ void sflow_momentum_SI::nh_predictor(lexer *p, fdm2D *b, ghostcell *pgc)
         }
 
         if(p->wet[IJ]==1)
-        WHp(i,j) = b->WH(i,j) - dt*(ab2 ? (1.0+0.5*r)*A - 0.5*r*AWo(i,j) : A);
+        WHp(i,j) = b->WH(i,j) - dt*((ab2 && !std::isnan(AWo(i,j))) ? (1.0+0.5*r)*A - 0.5*r*AWo(i,j) : A);
 
         else
         WHp(i,j) = 0.0;

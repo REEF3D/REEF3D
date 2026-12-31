@@ -1,0 +1,25 @@
+{
+ "base": "fnpf_3d_longshore_periodic_static",
+ "np": 2,
+ "control_set": {
+  "M 20": "3"
+ },
+ "control_add": [
+  "M 30 1 2 1"
+ ],
+ "same_as": "fnpf_3d_longshore_periodic_static",
+ "same_as_rtol": 1e-08,
+ "description": "fnpf_3d_longshore_periodic_static on two ranks (1 2 1); same_as the run on one rank. Before: the ghost cell in the corner of a wall and the periodic side was not filled, the search took it for a point of the coast at (0,0), and a damping zone lay in the corner of the wave generation.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "periodic",
+  "mpi"
+ ],
+ "covers": [
+  "periodic sides across ranks (read_grid: periodic_slice)"
+ ],
+ "architect": "Hans Bihs"
+}

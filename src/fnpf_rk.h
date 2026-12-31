@@ -53,6 +53,7 @@ public:
     void inidisc_step1(lexer*, fdm_fnpf*, ghostcell*, ioflow*, solver*) override;
     void inidisc_step2(lexer*, fdm_fnpf*, ghostcell*, ioflow*, solver*) override;
     fnpf_body* body() override final {return pbody;}
+    fnpf_fsf* fsf() override final {return pf;}
 
 protected:
     // kinematic FSBC -> ek, dynamic FSBC with eta -> fk; then the patches' tendencies and the body stage s

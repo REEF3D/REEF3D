@@ -191,6 +191,8 @@ struct rmg_tp
     int perx, pery;
     int pc;           // rmg_prolong: only the cells of this colour (-1: every cell), see reefmg_device::cycle
     int rc;           // rmg_resid_at_mf: no residual in the regular columns of this colour (-1: every cell)
+    int sd;           // rmg_coarsen: the sides with a fixed value beyond the domain (1 x-, 2 x+, 4 y-, 8 y+)
+    float wx, wy;     // rmg_restrict_residual: the share of the first child in the last coarse cell of x and y (0.5: equal)
 };
 
 inline int rmg_q(int i, int j, int k, int hh, int si, int sk)
@@ -413,17 +415,23 @@ inline void rmg_restrict_residual(const rmg_tp T, const rmg_lp F, int M, int R, 
         const float r10 = rmg_resid_at(F,y,f,u,cp,cn,cs,cw,ce,ct,cb);
         y.i = i1; y.j = j1; y.c = (i1+j1)&1; y.b = (j1+1)&1;
         const float r11 = rmg_resid_at(F,y,f,u,cp,cn,cs,cw,ce,ct,cb);
+        const float wx = (I==T.cnx-1) ? T.wx : 0.5f, wy = (J==T.cny-1) ? T.wy : 0.5f;
+        if(wx==0.5f && wy==0.5f)
         s = (((r00 + r01) + r10) + r11)*0.25f;
+        else
+        s = wx*(wy*r00 + (1.0f-wy)*r01) + (1.0f-wx)*(wy*r10 + (1.0f-wy)*r11);
     }
     else if(i1>=0)
     {
         y.i = i1; y.j = j0; y.c = (i1+j0)&1; y.b = (j0+1)&1;
-        s = (r00 + rmg_resid_at(F,y,f,u,cp,cn,cs,cw,ce,ct,cb))*0.5f;
+        const float wx = (I==T.cnx-1) ? T.wx : 0.5f, r1 = rmg_resid_at(F,y,f,u,cp,cn,cs,cw,ce,ct,cb);
+        s = wx==0.5f ? (r00 + r1)*0.5f : wx*r00 + (1.0f-wx)*r1;
     }
     else if(j1>=0)
     {
         y.i = i0; y.j = j1; y.c = (i0+j1)&1; y.b = (j1+1)&1;
-        s = (r00 + rmg_resid_at(F,y,f,u,cp,cn,cs,cw,ce,ct,cb))*0.5f;
+        const float wy = (J==T.cny-1) ? T.wy : 0.5f, r1 = rmg_resid_at(F,y,f,u,cp,cn,cs,cw,ce,ct,cb);
+        s = wy==0.5f ? (r00 + r1)*0.5f : wy*r00 + (1.0f-wy)*r1;
     }
 
     const int qc = rmg_q(I,J,k,T.chh,T.csi,T.csk);
@@ -597,7 +605,31 @@ inline void rmg_coarsen(const rmg_tp T, int M, int R, int K,
         volsum += vol;
         tsum += vt*vol;
         bsum += vb*vol;
+
+        //  what the diagonal holds beyond the couplings: a fixed value beyond a face. On a side of T.sd it lies at a
+        //  distance that does not grow with the cells: the half width more of the coarse cell is a resistance in
+        //  series, with the coupling to the inner neighbour as conductance. The mean alone makes the side stiffer
+        //  by 2 on every level, and the V-cycle leaves the level of the whole domain
+        if(T.sd==0)
         xsum += (vp+vn+vs+vw+ve+vt+vb)*vol;
+        else
+        {
+            float ex = (vp+vn+vs+vw+ve+vt+vb)*vol;
+            const bool hasv = ex>1.0e-5f*(vp<0.0f ? -vp : vp)*vol;
+            const float gx = 0.5f*(chx[I+1]-hxf), gy = 0.5f*(chy[J+1]-hyf);
+            float rs = 0.0f;
+            if(hasv && (T.sd&2)!=0 && i==T.fnx-1 && vs<0.0f)
+            rs = gx/(-vs*0.5f*(hxf+fhx[i])*vol);
+            else if(hasv && (T.sd&1)!=0 && i==0 && vn<0.0f)
+            rs = gx/(-vn*0.5f*(hxf+fhx[i+2])*vol);
+            else if(hasv && (T.sd&8)!=0 && j==T.fny-1 && ve<0.0f)
+            rs = gy/(-ve*0.5f*(hyf+fhy[j])*vol);
+            else if(hasv && (T.sd&4)!=0 && j==0 && vw<0.0f)
+            rs = gy/(-vw*0.5f*(hyf+fhy[j+2])*vol);
+            if(rs>0.0f)
+            ex = ex/(1.0f + ex*rs);
+            xsum += ex;
+        }
         psum += (vp<0.0f ? -vp : vp)*vol;
 
         if(i==ihi)
@@ -1137,9 +1169,14 @@ inline void rmg_dot2(const rmg_vp V, unsigned t,
 //  on, RMG_KS_RUN2 while its second half does (not after s has converged); the kernels of the iteration read
 //  them (kgate) and do nothing at 0.
 enum {RMG_KS_BN=0, RMG_KS_RHO, RMG_KS_RHO1, RMG_KS_ALPHA, RMG_KS_OMEGA, RMG_KS_RN, RMG_KS_IT, RMG_KS_DONE,
-      RMG_KS_TOL, RMG_KS_MAXIT, RMG_KS_HALF, RMG_KS_RUN, RMG_KS_RUN2, RMG_KS_SN,
+      RMG_KS_TOL, RMG_KS_MAXIT, RMG_KS_HALF, RMG_KS_RUN, RMG_KS_RUN2, RMG_KS_SN, RMG_KS_QQ,
+      RMG_KS_QO=20,
       RMG_KS_CP=16, RMG_KS_CS=20, RMG_KS_CX=24, RMG_KS_CR=28, RMG_KS_SUM=64};
-enum {RMG_KOP_INIT=0, RMG_KOP_BEGIN, RMG_KOP_ALPHA, RMG_KOP_S, RMG_KOP_OMEGA, RMG_KOP_R};
+enum {RMG_KOP_INIT=0, RMG_KOP_BEGIN, RMG_KOP_ALPHA, RMG_KOP_S, RMG_KOP_OMEGA, RMG_KOP_R,
+      RMG_KOP_MB, RMG_KOP_MA, RMG_KOP_MR};
+//  The last three: the residual-minimising iteration of krylov_gpu (set_method(1)), one V-cycle each: y = V r, v = A y,
+//  both made orthogonal to the last two v (MB), alpha = (v,r)/(v,v) (MA), x += alpha y, r -= alpha v and the stop (MR);
+//  RMG_KS_QQ, RMG_KS_QO (v,v) of the last two iterations
 
 struct rmg_kp
 {
@@ -1306,6 +1343,55 @@ inline void rmg_kstep(const rmg_kp K, device float *ks)
         ks[RMG_KS_RHO1] = d2;
         if(rmg_kabs(ks[RMG_KS_OMEGA])<tiny)
         ks[RMG_KS_DONE] = 2.0f;
+        return;
+    }
+
+    if(K.op==RMG_KOP_MB)
+    {
+        const float qq = ks[RMG_KS_QQ], qo = ks[RMG_KS_QO];
+        ks[RMG_KS_CP] = 1.0f;
+        ks[RMG_KS_CP+1] = qq>0.0f ? -d1/qq : 0.0f;
+        ks[RMG_KS_CP+2] = (K.first==0 && qo>0.0f) ? -d2/qo : 0.0f;
+        return;
+    }
+
+    if(K.op==RMG_KOP_MA)
+    {
+        if(!(d1>0.0f))
+        {
+            ks[RMG_KS_DONE] = 2.0f;
+            ks[RMG_KS_RUN] = 0.0f;
+            return;
+        }
+        const float alpha = d2/d1;
+        ks[RMG_KS_QO] = ks[RMG_KS_QQ];
+        ks[RMG_KS_QQ] = d1;
+        ks[RMG_KS_CX] = 1.0f; ks[RMG_KS_CX+1] = alpha; ks[RMG_KS_CX+2] = 0.0f;
+        //  r = r - alpha v (r = f in the first iteration)
+        if(K.first!=0)
+        {
+            ks[RMG_KS_CR] = 0.0f; ks[RMG_KS_CR+1] = 1.0f; ks[RMG_KS_CR+2] = -alpha;
+        }
+        else
+        {
+            ks[RMG_KS_CR] = 1.0f; ks[RMG_KS_CR+1] = -alpha; ks[RMG_KS_CR+2] = 0.0f;
+        }
+        return;
+    }
+
+    if(K.op==RMG_KOP_MR)
+    {
+        const float rn = rmg_sqrt(d1>0.0f ? d1 : 0.0f);
+        const float ro = ks[RMG_KS_RN];
+        ks[RMG_KS_IT] = ks[RMG_KS_IT] + 1.0f;
+        ks[RMG_KS_RN] = rn;
+        if(!(rn/ks[RMG_KS_BN]>ks[RMG_KS_TOL] && ks[RMG_KS_IT]<ks[RMG_KS_MAXIT]))
+        ks[RMG_KS_DONE] = 1.0f;
+        //  no way on: the caller has the other method
+        else if(!(rn<0.98f*ro))
+        ks[RMG_KS_DONE] = 2.0f;
+        if(ks[RMG_KS_DONE]!=0.0f)
+        ks[RMG_KS_RUN] = 0.0f;
         return;
     }
 }

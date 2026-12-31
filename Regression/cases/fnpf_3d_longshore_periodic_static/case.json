@@ -1,0 +1,23 @@
+{
+ "base": "fnpf_3d_longshore_periodic",
+ "ctrl_set": {
+  "A 343": "1"
+ },
+ "ctrl_add": [
+  "A 341 3.0"
+ ],
+ "description": "fnpf_3d_longshore_periodic with the static coastline A 343 1 and its damping band A 341 3: the distance to the coast across the periodic sides.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "periodic",
+  "coastline",
+  "breaking"
+ ],
+ "covers": [
+  "fnpf_coastline::fsm, fsm_periodic, isolated with periodic sides"
+ ],
+ "architect": "Hans Bihs"
+}

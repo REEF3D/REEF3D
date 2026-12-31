@@ -77,6 +77,8 @@ public:
     // ... G 7 1: level 0 steps with a predicted copy of the bodies (the loads of the last stage of
     // the finest level, no output); the finest level advances them (sixdof_obj_cfd::amr_stage_cfd)
     bool amr_predict = false;
+    // several steps of all levels in one step (cfd_amr::step_small): the output of the bodies after the last one
+    bool amr_quiet = false;
 
 private:
    void setup(lexer*,fdm*,ghostcell*);
@@ -99,6 +101,10 @@ private:
     void fb_combine(lexer*, fdm*, int);
     void fb_finish(lexer*, fdm*, ghostcell*);
     field4a *fball = nullptr;
+    // mesh refinement with subcycling: the body whose hull is the nearest to a cell of level 0 (sixdof_obj_cfd::cover_share),
+    // of the last stage; own_new: of the running one
+    field4a *fbown = nullptr;
+    std::vector<double> own_new;
     
     // the forcing weights of the solids and the topography of the stage (a->fbh1-3 before setup resets
     // them), for the limit of the body weights (sixdof_obj_cfd::sfh)

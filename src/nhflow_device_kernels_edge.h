@@ -60,6 +60,11 @@ NHF_INL void nhk_edge(const nhf_par P, int e, device sfr *F, device nhf_u8 *B, d
     const int side = I[P.a[0]+3*e+2];
     const int method = I[P.a[1]+side];
     const int hasq = I[P.a[1]+5+side];
+
+    // the open side of a coast: the ghost cells from the host (nhflow_device::lateral_start)
+    if(method==7)
+    return;
+
     const int di = side==1 ? -1 : (side==2 ? 1 : 0);
     const int dj = side==3 ? -1 : (side==4 ? 1 : 0);
     const bool xedge = side<=2;
@@ -296,9 +301,9 @@ NHF_INL void nhk_edgewl(const nhf_par P, int e, device sfr *F, device nhf_u8 *B,
     device sfr *WL = F + P.a[18];
     device sfr *E  = F + P.a[19];
 
-    // Riemann, clamped level: the ghost level of the step; Flather, clamped discharge: zero gradient
+    // Riemann, clamped level, open side of a coast: the ghost level of the step; Flather, clamped discharge: zero gradient
     const sfr hs = F[P.a[5]+2*e];
-    const bool own = (method==3 || method==5) && hs>0.0f;
+    const bool own = (method==3 || method==5 || method==7) && hs>0.0f;
     const sfr hg = own ? hs : WL[q];
     const sfr eg = own ? F[P.a[5]+2*e+1] : (sizeof(sfr)==4 ? E[q] : WL[q] - F[P.a[20]+q]);
 

@@ -60,6 +60,9 @@ public:
     void membrane_forcing_nhflow(lexer*,fdm_nhf*,ghostcell*,double,double*,double*,double*,slice&) override final;
     void membrane_reaction_nhflow(lexer*,fdm_nhf*,ghostcell*,double,slice&,bool) override final;
     bool membrane_iterated() override final;
+    void membrane_ckpt_state(std::vector<double>&) override final;
+    bool membrane_ckpt_restore(lexer*, const std::vector<double>&) override final;
+    void membrane_ckpt_fields(lexer*, const std::function<void(const char*,char,double*)>&, bool) override final;
     void membrane_reforce_nhflow(lexer*,fdm_nhf*,ghostcell*,double,double*,double*,double*,slice&) override final;
     bool membrane_couple_nhflow(lexer*,fdm_nhf*,ghostcell*,int,double,slice&,int) override final;
     
@@ -67,6 +70,7 @@ public:
     void start_oneway(lexer*,fdm_nhf*,ghostcell*,int,double*,double*,double*,slice&,slice&,bool);
     void start_wavemaker(lexer*,fdm_nhf*,ghostcell*,int,double*,double*,double*,slice&,slice&,bool);
     void start_shipwave(lexer*,fdm_nhf*,ghostcell*,int,bool);
+    void nhflow_step_end(lexer*,fdm_nhf*,ghostcell*) override final;
        
     void ckpt_state(lexer*, std::vector<double>&) override final;
     bool ckpt_restore(lexer*, ghostcell*, const std::vector<double>&) override final;
@@ -129,6 +133,20 @@ private:
     bool adv_told = false;
 
     slice4 press;
+    slice4 press_n;     // ship waves: the pressure of the start of the step
+    slice4 press_l;     // ... the pressure for the loads (nhflow_step_end)
+
+    // several ships (X 20, X 10 3)
+    void hull_sum(lexer*,fdm_nhf*,ghostcell*);      // the pressure of all hulls, the level set, the largest speed
+    void hull_boxes(lexer*);
+    std::vector<sflow_hull_part> hull_parts(lexer*,fdm_nhf*,slice&);
+
+    // ... and REEF3D::CORAL (6DOF_nhflow_external.cpp): the ship to the end of the step, its loads
+    void ext_ship_connect(lexer*,fdm_nhf*,ghostcell*);
+    void ext_ship_stage(lexer*,int);
+    void ext_ship_loads(lexer*);
+    double ext_time = 0.0;                          // the time CORAL has reached
+    std::vector<double> ext_mass;
     
     // external solver of the bodies (6DOF_external.h, REEF3D::CORAL fluid_body; 6DOF_nhflow_external.cpp)
     void ext_connect(lexer*, ghostcell*);

@@ -281,10 +281,21 @@ void coral_thin_wall::sharp_robin(lexer *p, double h)
     Cr_.resize(x_.size());
     Ms_.resize(x_.size());
     
+    // the water of the motions at the scale of the mesh, panel by panel: at a node in a fold the panels face different ways
+    // and push water in all of them, where their vector area and with it the mass along n_q goes to zero
     for(size_t q=0; q<x_.size(); ++q)
     {
         const double w = Aw_[q]>0.0 ? av_[q].norm() : 0.0;
         Cr_[q] = wp_.robin/h*w*P_[q];
-        Ms_[q] = 2.0*p->W1*wp_.h/PI*w*P_[q];
+        Ms_[q].setZero();
+    }
+    
+    for(size_t t=0; t<tri_.size(); ++t)
+    {
+        const Eigen::Matrix3d M = 2.0*p->W1*wp_.h/PI*ta_[t]/3.0*tn_[t]*tn_[t].transpose();
+        
+        for(int q=0; q<3; ++q)
+        if(Aw_[tri_[t][q]]>0.0)
+        Ms_[tri_[t][q]] += M;
     }
 }

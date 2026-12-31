@@ -17,12 +17,13 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"driver.h"
 #include"cfd_amr.h"
 #include"lexer.h"
+#include"turb_single.h"
 #include"ghostcell.h"
 #include"freesurface_header.h"
 #include"turbulence_header.h"
@@ -96,6 +97,35 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->T10>0 && p->T12!=0 && p->T12!=1 && p->T12!=5 && p->T12!=55,"T 12: unknown convection scheme for k, epsilon/omega; use 0, 1 (first-order upwind), 5 or 55 (WENO).");
     removed_option(p,pgc,(p->T10==31 || p->T10==33) && p->T21!=0 && p->T21!=1 && p->T21!=2,"T 21: unknown LES filter; use 0, 1 or 2.");
     removed_option(p,pgc,p->T46_I>0.0 && p->T46_L<=0.0,"T 46 I L: give the turbulence length scale L > 0.");
+
+    // T 41: stabilization of k-epsilon and k-omega for waves (strain::stab_ratio), the default with waves
+    {
+        const bool rans = (p->T10==1 || p->T10==21 || p->T10==2 || p->T10==22);
+
+        removed_option(p,pgc,rans && (p->T41<-1 || p->T41>1),"T 41: 1 the stabilization of k-epsilon and k-omega for waves, 0 off.");
+        removed_option(p,pgc,rans && p->T41!=0 && p->T42<=0.0,"T 42: lambda2 of the stabilization T 41 1 has to be above 0 (0.05); T 41 0 switches it off.");
+
+        const bool given = (p->T41!=-1);
+
+        if(!given || !rans)
+        p->T41 = (rans && p->B90>0) ? 1 : 0;
+
+        if(p->mpirank==0 && p->T41==1)
+        cout<<"turbulence: stabilization for waves (Larsen & Fuhrman 2018), T 41 1"<<(given ? "" : ", the default with waves; T 41 0 switches it off")<<endl;
+
+        // T 45: buoyancy. With waves of two phases the shear between water and air at the free surface makes turbulence that takes the
+        // height from the waves, also with T 41 1; the stable stratification there takes it away. The air of the single phase
+        // (F 41 1, 2, F 81 1) has no part in the models
+        removed_option(p,pgc,rans && (p->T45<-1 || p->T45>2),"T 45: 1 the buoyancy term of k-epsilon and k-omega, 2 its sink only, 0 off.");
+
+        const bool given45 = (p->T45!=-1);
+
+        if(!given45 || !rans)
+        p->T45 = (rans && p->B90>0 && !turb_single(p)) ? 2 : 0;
+
+        if(p->mpirank==0 && p->T45>0)
+        cout<<"turbulence: buoyancy term"<<(p->T45==2 ? ", sink only (free surface)" : "")<<", T 45 "<<p->T45<<(given45 ? "" : ", the default with waves; T 45 0 switches it off")<<endl;
+    }
 
 
 // time stepping
@@ -702,8 +732,12 @@ void driver::logic_cfd()
     // Not with the mesh refinement (G 1): with G 7 1 the heave of a box differed from the run with one
     // time step for all levels (9 mm after 0.6 s); with G 7 0, G 12 and G 40 1 on 12 ranks a lock with
     // a ship, four gate leaves and two valves stopped at 7.1 s, in the step of a regrid, with 14 m/s
-    // near the downstream gates, where the open projection had run to 62 s.  Neither is understood
-    // yet.  Not with several bodies (X 20 > 1) until then: X 49 1 in the control file switches it on
+    // near the downstream gates, where the open projection had run to 62 s.  The first was the
+    // subcycling itself (level 0 without the hull, cfd_amr::hull_share; the open projection had a smaller error of the same
+    // kind).  For the second three causes are out
+    // (cfd_amr: pr_shares, a hull across two patches; pr_compatible, a closed tank; pjm_corr: body_press_extend, the cells a
+    // hull leaves), the lock has not been run again.  The drift of a box in waves is no reason for either: at 5 mm it lies
+    // between the open and the closed projection at 10 mm (validation CFD AMR speed/50).  Not with several bodies (X 20 > 1) until then: X 49 1 in the control file switches it on
     // X 14 11: the forcing of X 14 1 with the added mass of the hull on the grid in the coupling (one Poisson solve
     // per free degree of freedom with the matrix of the closed projection, 6DOF_obj_cfd_addedmass.cpp) instead of
     // the artificial one of X 197. One body, the one-step scheme, the loads on the triangles, the closed
@@ -711,8 +745,14 @@ void driver::logic_cfd()
     // X 14 not set: 11 with the single phase (F 41 1) where it is possible, else 1. Without air the water meets a falling
     // hull at once, there is no cushion of air in between: the loads of the step before are then too small, the body
     // went 7 % too deep (a box dropped 5 cm onto the water; validation CFD AMR speed/43)
+    // In two phases as well: the added mass of X 197 1 is that of an ellipse or ellipsoid in deep, open water. A small gap
+    // under the keel or walls beside the hull make it larger (a barge of 0.8 m with 0.07 m of water below: 9.9 kg on the
+    // grid, 5.8 kg with the estimate): the load of the barge at rest jumped by half its weight from step to step, in
+    // a slice of two cells between walls (19.8 and 1.8 kg) it grew 2.3 times per step to 1e7 N. And a box of density 100
+    // dropped onto the water bounced off at -41 mm (now -74 mm, single phase -77) (validation CFD AMR speed/52)
     if(p->X14<0)
-    p->X14 = (p->F41==1 && p->F30>0 && p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0) ? 11 : 1;
+    p->X14 = (p->F30>0 && p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0
+              && (p->F41==1 || (p->X197<=0.0 && p->X195==0 && p->F81==0))) ? 11 : 1;
 
     if(p->X14==11 && !(p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->G1==0 && p->X49!=0))
     {
@@ -748,6 +788,14 @@ void driver::logic_cfd()
     // so with the free surface from the particles (F 81 1, 2) and SSP-RK3 (N 40 3, control_parse): a box of density
     // 500 in heave ran away at a small time step (N 47 0.025) without it
     if((p->F81==1 || p->F81==2) && p->N40==3 && p->X10>0 && p->X197<=0.0 && p->X198==0)
+    p->X197 = 1.0;
+
+    // so with the mesh refinement (G 1) and the schemes with several stages (N 40 3, N 40 6). Half the displaced water, the
+    // default there before, was too little for a body that is light or meets the water: the load changed its sign from step to
+    // step and grew until the body was thrown out (a box of density 500 dropped from 5 cm, one of density 100 in heave, a wide
+    // box of density 550 in shallow water; one and two phases). N 40 5 stays without: its loads carry the reaction to the last
+    // two steps (cfd_amr), and it is the more accurate one at an impact of a light body (validation CFD AMR speed/48)
+    if(p->G1>0 && p->X10>0 && p->N40!=5 && p->X197<=0.0 && (p->X198==0 || p->G7==0))
     p->X197 = 1.0;
 
     // X 10 2 (prescribed body), 3 (ship pressure) and 4 (wavemaker) are options of NHFLOW, SFLOW and FNPF; the CFD
@@ -805,16 +853,19 @@ void driver::logic_cfd()
 // weir on cells of 0.2 m and less: no change; on 0.4 m the hydraulic jump was swept out more often with it, validation CFD
 // AMR speed/41). Not with porous structures (B 200 1, S 10 2): the volume of the correction counts the whole cells, so the
 // water that goes into the pores looks like a gain and is taken away elsewhere (Benchmark/cases/cfd_porous_dambreak_lin1998)
-    if(p->F69<0)
+    // With floating bodies and the mesh refinement in a closed domain only (cfd_amr::lvc_body_end)
+    if(p->F69<0 || (p->F69>0 && p->G1>0 && p->X10>0))
     {
     const bool porous = p->B200==1 || p->S10==2;
     const bool closed = pgc->globalisum(p->gcin_count+p->gcout_count)==0 && p->B60==0 && p->B90==0 && p->B180==0
                      && p->B440==0 && p->B441==0 && p->B442==0;
-    p->F69 = (closed && !porous && p->F30>0 && p->F80==0 && p->F81==0 && p->F300==0 && p->F46==0 && !(p->G1>0 && p->G7==0 && p->G40>0) && !(p->G1>0 && p->X10>0)) ? 1 : 0;
+    const bool on = closed && !porous && p->F30>0 && p->F80==0 && p->F81==0 && p->F300==0 && p->F46==0 && !(p->G1>0 && p->X10>1);
+    if(p->F69>0 && !on && p->mpirank==0)
+    cout<<"!!! F 69 1 with floating bodies and the mesh refinement (G 1) needs a closed domain and water only: F 69 0 instead"<<endl;
+    p->F69 = on ? 1 : 0;
     }
     removed_option(p,pgc,p->F69<0 || p->F69>1,"F 69: the local volume correction of the level set is 0 or 1.");
     removed_option(p,pgc,p->F69>0 && (p->F30<=0 || p->F80>0 || p->F81>0 || p->F300>0),"F 69 1: the local volume correction needs the level set (F 30), without VOF (F 80), PIC (F 81) or multiphase (F 300).");
-    removed_option(p,pgc,p->F69>0 && p->G1>0 && p->G40>0 && p->G7==0,"F 69 1: the local volume correction with the mesh refinement and one time step for all levels (G 7 0) works with the patches on the rank of the level-0 cells below (G 40 0), not with the placed patches (G 40 1, 2, 3) yet.");
     removed_option(p,pgc,p->F69>0 && p->F46>0,"F 69 1: one volume correction at a time (F 46 or F 69).");
 
 // F 41 1: the keys the single phase needs are on by themselves; a value in ctrl.txt counts (0: off). Without them
@@ -940,6 +991,18 @@ void driver::logic_cfd()
 
         exit(1);
     }
+
+    // the momentum at the free surface of two phases: which one it is, and a hint for waves
+    if(p->mpirank==0 && p->N40==5 && p->F30>0 && p->F80==0 && p->F81==0 && p->F41<=0)
+    cout<<"N 40 5: momentum "<<(p->N59>0 ? "with the mass flux" : "not with the mass flux")<<" (N 59 "<<p->N59<<"), level set N 63 "<<p->N63<<endl;
+
+    if(p->mpirank==0 && p->N40==33 && p->F80==4)
+    cout<<"N 40 33: VOF PLIC with F 91 "<<p->F91<<", F 92 "<<p->F92<<endl;
+
+    if(p->mpirank==0 && p->B90>0 && p->F81==0 && ((p->F30>0 && p->F80==0 && p->F41<=0) || p->F80==4)
+       && (p->N40==3 || p->N40==23 || p->N40==13 || (p->N40==5 && p->N59==0)))
+    cout<<"!!! waves with N 40 "<<p->N40<<(p->N40==5 ? ", N 59 0" : "")<<": the momentum does not go with the mass at the free surface, breaking waves break too late. "
+        <<(p->F80==4 ? "N 40 33 does" : "N 40 5 does (N 59 2), also F 41 1 with N 40 5 (without air)")<<endl;
 
     if(p->N40==5 || p->N40==6 || p->N40==2 || p->N40==22 || p->N40==12 || p->N40==44
     || ((p->N40==3 || p->N40==23 || p->N40==4 || p->N40==24 || p->N40==13 || p->N40==33) && p->F80!=4))

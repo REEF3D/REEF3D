@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"sediment_exner.h"
 #include"ckpt_pack.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"ghostcell.h"
 #include"sediment_fdm.h"
@@ -106,8 +107,11 @@ void sediment_exner::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
     
     // eq.
     if(p->S33==0)
-    SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SEDROWS
     s->qb(i,j)=s->qbe(i,j);
+    });
     
     // non-eq.
     if(p->S33>0)
@@ -145,15 +149,21 @@ void sediment_exner::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
     timestep(p,pgc,s);
     
 
-    SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SEDROWS
     s->dh(i,j) = p->dtsed*s->vz(i,j);
+    });
     
     // NHFLOW: deposit the suspended sediment of columns that fell dry
     dry_deposit(p,s);
 
 	
-	SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+	SEDROWS
     s->bedzh(i,j) += s->dh(i,j);
+    });
 
 	pgc->gcsl_start4(p,s->bedzh,1);
 }
@@ -360,9 +370,12 @@ void sediment_exner::qb_clear(lexer *p, sediment_fdm *s)
     // no bedload outside the sediment cells: s->qb is only written on SEDSLICELOOP, stale values
     // in cells that stopped being sediment cells were read as upwind neighbours (and, with a
     // multi-fraction bed, summed nf times per step)
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     if(p->flagslice4[IJ]<0 || p->DFBED[IJ]<0)
     s->qb(i,j) = 0.0;
+    });
 }
 
 void sediment_exner::qb_inflow(lexer *p, sediment_fdm *s, int frac)

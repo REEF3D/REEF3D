@@ -1,0 +1,22 @@
+{
+ "base": "fnpf_2d_break_a350_5_deep",
+ "ctrl_add": [
+  "G 1 1",
+  "G 10 1000.0 1900.0 -1.0 10.0"
+ ],
+ "description": "fnpf_2d_break_a350_5_deep with a box at dx/2 in the free part of the domain: the deep-water breakers of A 350 5 with mesh refinement, theta-Robin (A 310 5): one crest tracking over both grids, the viscosity and the absorbing surface pressure painted on the patch.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "amr",
+  "waves",
+  "breaking",
+  "irregular"
+ ],
+ "covers": [
+  "breaking_crest3d over a list of grids (detect, rays, paint)",
+  "fnpf_amr::crest_patches, patch_breaking with A 350 5",
+  "fnpf_breaking::absorb on the patches in theta_predict and theta_corrector"
+ ],
+ "architect": "Hans Bihs"
+}

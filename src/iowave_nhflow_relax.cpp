@@ -75,7 +75,7 @@ void iowave::WL_relax(lexer *p, ghostcell *pgc, slice &WL, slice &depth)
             
             // open side of a coast (iowave_nhflow_lateral.cpp)
             if(b==-2)
-            WL(i,j) = nhflow_lateral_relax(p,lat_wl,p->imax*p->jmax,IJ,hd + ramp(p)*eta(i,j),WL(i,j),0,hd);
+            WL(i,j) = nhflow_lateral_relax(p,lat_wl,p->imax*p->jmax,IJ,hd + ramp(p)*eta(i,j),WL(i,j),0,hd,i,j,0);
 
             if(b==-1 && !gen_lp)
             // the ramp (B 101) acts on the wave elevation only, not on the still water depth
@@ -192,8 +192,8 @@ void iowave::U_relax(lexer *p, ghostcell *pgc, double *U, double *UH)
             if(b==-2)
             {
             const int nn = p->imax*p->jmax*(p->kmax+2);
-            U[IJK]  = nhflow_lateral_relax(p,lat_u,nn,IJK,ramp(p)*uval[count],U[IJK],1,0.0);
-            UH[IJK] = nhflow_lateral_relax(p,lat_uh,nn,IJK,ramp(p)*UHval[count],UH[IJK],2,0.0);
+            U[IJK]  = nhflow_lateral_relax(p,lat_u,nn,IJK,ramp(p)*uval[count],U[IJK],1,0.0,i,j,k);
+            UH[IJK] = nhflow_lateral_relax(p,lat_uh,nn,IJK,ramp(p)*UHval[count],UH[IJK],2,0.0,i,j,k);
             }
             
             if(b==-1 && !gen_lp)
@@ -327,8 +327,8 @@ void iowave::V_relax(lexer *p, ghostcell *pgc, double *V, double *VH)
             if(b==-2)
             {
             const int nn = p->imax*p->jmax*(p->kmax+2);
-            V[IJK]  = nhflow_lateral_relax(p,lat_v,nn,IJK,ramp(p)*vval[count],V[IJK],3,0.0);
-            VH[IJK] = nhflow_lateral_relax(p,lat_vh,nn,IJK,ramp(p)*VHval[count],VH[IJK],4,0.0);
+            V[IJK]  = nhflow_lateral_relax(p,lat_v,nn,IJK,ramp(p)*vval[count],V[IJK],3,0.0,i,j,k);
+            VH[IJK] = nhflow_lateral_relax(p,lat_vh,nn,IJK,ramp(p)*VHval[count],VH[IJK],4,0.0,i,j,k);
             }
             
             if(b==-1 && !gen_lp)
@@ -438,8 +438,8 @@ void iowave::W_relax(lexer *p, ghostcell *pgc, double *W, double *WH)
             if(b==-2)
             {
             const int nn = p->imax*p->jmax*(p->kmax+2);
-            W[IJK]  = nhflow_lateral_relax(p,lat_wv,nn,IJK,ramp(p)*wval[count],W[IJK],-1,0.0);
-            WH[IJK] = nhflow_lateral_relax(p,lat_wh,nn,IJK,ramp(p)*WHval[count],WH[IJK],-1,0.0);
+            W[IJK]  = nhflow_lateral_relax(p,lat_wv,nn,IJK,ramp(p)*wval[count],W[IJK],-1,0.0,i,j,k);
+            WH[IJK] = nhflow_lateral_relax(p,lat_wh,nn,IJK,ramp(p)*WHval[count],WH[IJK],-1,0.0,i,j,k);
             }
             
             if(b==-1 && !gen_lp)

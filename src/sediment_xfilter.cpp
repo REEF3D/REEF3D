@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"sediment_xfilter.h"
 #include"sediment_curv.h"
 #include"sediment_fdm.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"ghostcell.h"
 
@@ -59,20 +60,32 @@ bool sediment_xfilter::free_bed(lexer *p, sediment_fdm *s, int ii, int jj)
 
 void sediment_xfilter::mask(lexer *p, sediment_fdm *s, slice *amr)
 {
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     own(i,j) = 0.0;
+    });
 
-    SEDSLICELOOP
-    if(p->pos_x()>p->S77_xs && p->pos_x()<p->S77_xe && free_bed(p,s,i,j))
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SEDROWS
+    if(sed_x(p,i,j)>p->S77_xs && sed_x(p,i,j)<p->S77_xe && free_bed(p,s,i,j))
     own(i,j) = 1.0;
+    });
 
     if(amr!=nullptr)
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     if((*amr)(i,j)<0.5)
     own(i,j) = 0.0;
+    });
 
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     m(i,j) = own(i,j);
+    });
 }
 
 void sediment_xfilter::weights(lexer *p)
@@ -84,7 +97,9 @@ void sediment_xfilter::weights(lexer *p)
         return p->DXN[ii+marge]*p->DYN[jj+marge];
     };
 
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     {
     wxm(i,j)=wxp(i,j)=wym(i,j)=wyp(i,j)=0.0;
 
@@ -108,35 +123,47 @@ void sediment_xfilter::weights(lexer *p)
             }
         }
     }
+    });
 }
 
 void sediment_xfilter::copy(lexer *p, slice &f, int what)
 {
     if(what==0)
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     h(i,j) = f(i,j);
+    });
 
     if(what==1)
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     dh(i,j) = h(i,j) - f(i,j);
+    });
 }
 
 void sediment_xfilter::sweep1(lexer *p, int src)
 {
     slice4 &in = (src==1) ? h : dh;
 
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     {
     a(i,j) = in(i,j) + wxm(i,j)*(in(i-1,j)-in(i,j)) + wxp(i,j)*(in(i+1,j)-in(i,j));
     b(i,j) = in(i,j) + wym(i,j)*(in(i,j-1)-in(i,j)) + wyp(i,j)*(in(i,j+1)-in(i,j));
     }
+    });
 }
 
 void sediment_xfilter::sweep2(lexer *p, slice &f, int set)
 {
-    double out;
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double out;
 
-    SLICEBASELOOP
+    BASEROWS
     if(own(i,j)>0.5)
     {
         if(ydir==1)
@@ -150,6 +177,7 @@ void sediment_xfilter::sweep2(lexer *p, slice &f, int set)
         else
         f(i,j) += out;
     }
+    });
 }
 
 void sediment_xfilter::run(lexer *p, ghostcell *pgc, sediment_fdm *s, slice &f, int outer_iter, int inner_iter)

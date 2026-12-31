@@ -27,10 +27,13 @@ Architect: Hans Bihs
 #include"reini.h"
 #include"fluid_update.h"
 #include"levelset_solid_extend.h"
+#include"pic_gfm.h"
+#include"cell_index.h"
 #include"ioflow.h"
 #include<algorithm>
 #include<cmath>
 #include<iostream>
+#include<vector>
 
 // The free surface from the particles (F 81 1, 2): at every cell centre X the particles within
 // the kernel radius R = 2 h (h the cell size), kernel k = (1 - d^2/R^2)^3, give the water fraction
@@ -250,6 +253,8 @@ void pic_f::support(lexer *p, fdm *a)
     if(!fluidnew)
     return;
 
+    halfnew = true;
+
     const int n = p->knox*p->knoy*p->knoz;
 
     if(all)
@@ -322,18 +327,23 @@ void pic_f::support(lexer *p, fdm *a)
     }
 }
 
-void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage)
+// first: the first of the two builds of the step with N 40 5, before the volume correction: that needs phi in the band
+// around the surface only: the reinitialisation within 3 cells of it (without it a sloshing tank lost 1.5 % of its energy
+// per period, with it nothing)
+void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
 {
     const double starttime = pgc->timer();
 
     phi_band(p,a,pgc);
-    phi_rest(p,a,pgc,stage);
+    phi_rest(p,a,pgc,stage,first);
 
     phitime += pgc->timer() - starttime;
 }
 
 void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
 {
+    pic_lap lap(pic_lap::FRACTION);
+
     // floating bodies (X 10): the fluid around them changes
     if((p->X10>0 || pic_dem_bodies(p)) && p->count>0)
     support(p,a);
@@ -351,12 +361,24 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     for(int l=0; l<n; ++l)
     crad2[l] = crad[l]>0.0 ? crad[l]*crad[l] : 1.0e-300;
 
+    std::vector<double> H;
+    halo(p,pgc,H);
+
+    // the cells deep in the water, and the cells whose particles only reach such cells
+    phi_deep(p,a,H);
+    const int fm = fmarg, nyg = p->j_dir==1 ? p->knoy+2*fm : 1, nzg = p->knoz+2*fm, fj = p->j_dir==1 ? fm : 0;
+
+    auto clampc = [&](int c, int nc) { return std::max(-fm,std::min(c,nc+fm-1)); };
+
     // the particles of this rank and the halo: their kernel weights at the cell centres around
     auto deposit = [&](double x, double y, double z, double vol)
     {
-        const int ci = cell(p->XN,p->knox,x);
-        const int cj = p->j_dir==1 ? cell(p->YN,p->knoy,y) : 0;
-        const int ck = cell(p->ZN,p->knoz,z);
+        const int ci = clampc(cellat(p,0,x),p->knox);
+        const int cj = p->j_dir==1 ? clampc(cellat(p,1,y),p->knoy) : 0;
+        const int ck = clampc(cellat(p,2,z),p->knoz);
+
+        if(!inner.empty() && inner[(size_t(ci+fm)*nyg + cj+fj)*nzg + ck+fm])
+        return;
 
         // the cells within the largest radius
         int k0 = std::max(ck-3,0), k1 = std::min(ck+3,p->knoz-1);
@@ -459,9 +481,6 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     if(!beyond(q.x))
     images(q.x,q.y,q.z,q.vol);
 
-    std::vector<double> H;
-    halo(p,pgc,H);
-
     for(size_t m=0; m+NH<=H.size(); m+=NH)
     if(!beyond(H[m]))
     images(H[m],H[m+1],H[m+2],H[m+3]);
@@ -481,6 +500,12 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         const double R = crad[l];
         const double h = R/KR;
         double &phi = a->phi(ci,cj,ck);
+
+        if(!deep.empty() && deep[l])
+        {
+        phi = std::max(phi,h*dfull);
+        continue;
+        }
 
         if(sw[l]<=0.0 || cnorm[l]<=0.0)
         {
@@ -505,8 +530,134 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     }
 }
 
-void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage)
+// The cells deep in the water: phi of the step before at least 3 cells there (a particle moves less than one in a step),
+// and the cell and its neighbours hold at least half of the water of the seeding. Their water fraction is not needed:
+// phi keeps its value, as for c >= FULL. inner (with the margin): the cells whose particles, 2 cells away from the centres
+// they reach (3 where the spacings differ), only reach such cells. (Not with the mesh refinement, whose particles have several sizes)
+void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
 {
+    if(deepkeep && !deep.empty())
+    return;
+
+    deep.clear();
+    inner.clear();
+
+    if(amr || p->count==0)
+    return;
+
+    const int fm = fmarg;
+    const bool d3 = p->j_dir==1;
+    const int nx = p->knox+2*fm, ny = d3 ? p->knoy+2*fm : 1, nz = p->knoz+2*fm, fj = d3 ? fm : 0;
+    const size_t ng = size_t(nx)*ny*nz;
+    auto gid = [&](int ci, int cj, int ck) { return (size_t(ci+fm)*ny + cj+fj)*nz + ck+fm; };
+
+    // half of the water of the seeding (beyond the walls of the domain the mirror images, not in P: 0)
+    if(halfcell.size()!=ng || halfnew || porous)
+    {
+        halfcell.assign(ng,0.0);
+        halfnew = false;
+
+        for(int ci=-fm; ci<p->knox+fm; ++ci)
+        for(int cj=-fj; cj<(d3 ? p->knoy+fm : 1); ++cj)
+        for(int ck=-fm; ck<p->knoz+fm; ++ck)
+        {
+            const double x = p->XP[ci+marge], y = p->YP[cj+marge], z = p->ZP[ck+marge];
+
+            if(x<xglo_s || x>xglo_e || z<zglo_s || z>zglo_e || (d3 && (y<yglo_s || y>yglo_e)))
+            continue;
+
+            const size_t g = gid(ci,cj,ck);
+            const int nf = int(std::count(fluid.begin()+g*npc,fluid.begin()+(g+1)*npc,1));
+            halfcell[g] = 0.5*cellvolume(p,ci,cj,ck)*double(nf)/double(npc)*pore(p,a,x,y,z);
+        }
+    }
+
+    // the water of the particles per cell
+    std::vector<double> vc(ng,0.0);
+    auto add = [&](double x, double y, double z, double vol)
+    {
+        const int ci = std::max(-fm,std::min(cellat(p,0,x),p->knox+fm-1));
+        const int cj = d3 ? std::max(-fm,std::min(cellat(p,1,y),p->knoy+fm-1)) : 0;
+        const int ck = std::max(-fm,std::min(cellat(p,2,z),p->knoz+fm-1));
+        vc[gid(ci,cj,ck)] += vol;
+    };
+
+    for(const auto &q : P)
+    add(q.x,q.y,q.z,q.vol);
+
+    for(size_t m=0; m+NH<=H.size(); m+=NH)
+    add(H[m],H[m+1],H[m+2],H[m+3]);
+
+    std::vector<char> low(ng), old;
+    for(size_t g=0; g<ng; ++g)
+    low[g] = vc[g]<halfcell[g];
+
+    // f: 1 where a cell within r cells of it has 1, along one axis after the other
+    auto spread = [&](std::vector<char> &f, int r)
+    {
+        const size_t st[3] = {size_t(ny)*nz, size_t(nz), 1};
+        const int len[3] = {nx,ny,nz};
+
+        for(int ax=0; ax<3; ++ax)
+        if(len[ax]>1)
+        {
+            old = f;
+            const size_t block = size_t(len[ax])*st[ax];
+
+            for(size_t b=0; b<ng; b+=block)
+            for(int m=1; m<=std::min(r,len[ax]-1); ++m)
+            {
+                const size_t s = size_t(m)*st[ax];
+                char *to = f.data()+b;
+                const char *from = old.data()+b;
+
+                for(size_t g=0; g+s<block; ++g)
+                to[g] |= from[g+s];
+                for(size_t g=s; g<block; ++g)
+                to[g] |= from[g-s];
+            }
+        }
+    };
+
+    spread(low,1);
+
+    deep.assign(size_t(p->knox)*p->knoy*p->knoz,0);
+    inner.assign(ng,0);
+
+    for(int ci=0; ci<p->knox; ++ci)
+    for(int cj=0; cj<p->knoy; ++cj)
+    for(int ck=0; ck<p->knoz; ++ck)
+    {
+        const int l = lid(p,ci,cj,ck);
+        const size_t g = gid(ci,cj,ck);
+
+        if(!low[g] && a->phi(ci,cj,ck)>=3.0*crad[l]/KR && cnorm[l]>0.0)
+        deep[l] = 1;
+        else
+        inner[g] = 1;
+    }
+
+    // the kernel ends 2 mean spacings from the particle, which is up to half a cell off its centre
+    double rm=0.0, dm=1.0e30;
+    for(double r : crad)
+    rm = std::max(rm,r);
+    for(int ci=0; ci<p->knox; ++ci)
+    dm = std::min(dm,p->DXN[ci+marge]);
+    for(int cj=0; cj<p->knoy && d3; ++cj)
+    dm = std::min(dm,p->DYN[cj+marge]);
+    for(int ck=0; ck<p->knoz; ++ck)
+    dm = std::min(dm,p->DZN[ck+marge]);
+
+    spread(inner,rm<=2.4*dm ? 2 : 3);
+
+    for(size_t g=0; g<ng; ++g)
+    inner[g] = !inner[g];
+}
+
+void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
+{
+    pic_lap lap(pic_lap::SURFACE);
+
     pgc->start4(p,a->phi,gcval_phi);
 
     // the signed distance in the band from the zero of h d(c) (pic_f_redist.cpp)
@@ -540,9 +691,18 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     levelset_solid_extend(p,a,pgc,a->phi,gcval_phi);
 
     // the signed distance (at the start, count 0: the iterations of the level set's initialisation)
+    const double F48 = p->F48;
+
+    if(first && F48>0.0)
+    p->F48 = std::min(F48,3.0);
+
     p->reini_iter = p->F44;
+    {
+    pic_lap lapr(pic_lap::REINI);
     preini->start(a,p,a->phi,pgc,pflow);
     pgc->start4(p,a->phi,gcval_phi);
+    }
+    p->F48 = F48;
 
     // B 60: phi in the ghost cells of the inflow, as for the level set
     if(inflowsrc)
@@ -550,6 +710,14 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage)
     pflow->fsfinflow(p,a,pgc);
     inflow_level(p,a,pgc);
     }
+
+    // D 1 2: the water lets go of the edges of the solids
+    if(single && !first)
+    wall_release(p,a,pgc);
+
+    // (single phase: they stay those of the water)
+    if(first)
+    return;
 
     // density and viscosity
     pupdate->start(p,a,pgc,a->u,a->v,a->w);
@@ -562,11 +730,93 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage)
 
 void pic_f::phi_water(lexer *p, fdm *a)
 {
-    const int size = p->imax*p->jmax*p->kmax;
-
-    for(int n=0; n<size; ++n)
+    auto water = [&](int s, int e)
     {
-    a->ro.V[n] = p->W1;
-    a->visc.V[n] = p->W2;
+        std::fill(a->ro.V+s,a->ro.V+e,p->W1);
+        std::fill(a->visc.V+s,a->visc.V+e,p->W2);
+    };
+
+    if(p->count==0)
+    water(0,p->imax*p->jmax*p->kmax);
+    else
+    rows(p,water);
+}
+
+// F 81 1 with D 1 2: the water lets go of a wall that ends.
+//
+// Behind the edge of a solid (the lip of a flip bucket, a step, the crest of a sharp weir) the water leaves the wall and
+// the air comes in under it. The cell at the edge is cut by the solid and more than half full of the last particles, so
+// it counted as water: the projection had to fill it through its open faces, and as the wall gives nothing it took the
+// water out of the jet above, with a suction of 0.5 m of water. That kept the particles in the cell, and the cell water.
+// The jet of a flip bucket (30 degrees, Heller et al. 2005) turned from 22 to 16 degrees within two cells.
+// Where the air can reach the wall the pressure of the water at it is not below that of the air: p >= 0 with the velocities
+// free of divergence, or p = 0 and the water goes away from the wall. So a cell in the water with a face closed by the
+// solid (in part) and an open face to the air counts as air if its pressure was below 0, and stays so while more water
+// leaves it than comes in. A wall under a layer of water keeps its suction (the crest of an ogee weir above its design
+// head): no air there
+void pic_f::wall_release(lexer *p, fdm *a, ghostcell *pgc)
+{
+    if(p->D1!=2 || p->solidread==0)
+    return;
+
+    const double wet = pic_gfm_wet_level(p);
+    std::vector<int> go;
+
+    const int di[6] = {-1,1,0,0,0,0}, dj[6] = {0,0,-1,1,0,0}, dk[6] = {0,0,0,0,-1,1};
+
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        const int g = cell_index(p,i,j,k);
+
+        if(p->flag4[g]<=0 || a->phi.V[g]<wet || a->press.V[g]>0.0)
+        continue;
+
+        // the open fractions of the faces; at the edges of the domain they are whole
+        double ap[6];
+        bool cut = false, air = false;
+
+        for(int s=0; s<6; ++s)
+        {
+            ap[s] = 0.0;
+
+            if((s==2 || s==3) && p->j_dir==0)
+            continue;
+
+            const int gn = cell_index(p,i+di[s],j+dj[s],k+dk[s]);
+            ap[s] = 1.0;
+
+            if(!pic_gfm_fluid(p,i+di[s],j+dj[s],k+dk[s]))
+            continue;
+
+            const int gf = s%2==0 ? gn : g;
+            ap[s] = s<2 ? a->apx.V[gf] : (s<4 ? a->apy.V[gf] : a->apz.V[gf]);
+
+            cut = cut || ap[s]<1.0-1.0e-6;      // (the edge of a solid on a grid node: 1 - 1e-8)
+            air = air || (ap[s]>0.0 && a->phi.V[gn]<0.0);
+        }
+
+        if(!cut || !air)
+        continue;
+
+        // released before (or new water at the wall): the pressure comes back when more water comes in than leaves
+        if(a->press.V[g]==0.0)
+        {
+            const double out = (ap[1]*a->u.V[g] - ap[0]*a->u.V[cell_index(p,i-1,j,k)])/p->DXN[i+marge]
+                             + (p->j_dir==1 ? (ap[3]*a->v.V[g] - ap[2]*a->v.V[cell_index(p,i,j-1,k)])/p->DYN[j+marge] : 0.0)
+                             + (ap[5]*a->w.V[g] - ap[4]*a->w.V[cell_index(p,i,j,k-1)])/p->DZN[k+marge];
+
+            if(out<=0.0)
+            continue;
+        }
+
+        go.push_back(g);
     }
+
+    for(int g : go)
+    a->phi.V[g] = -0.1*p->DXM;
+
+    if(pgc->globalisum(int(go.size()))>0)
+    pic_gfm_exchange(p,pgc,a->phi,gcval_phi);
 }

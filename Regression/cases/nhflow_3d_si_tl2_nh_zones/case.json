@@ -1,0 +1,20 @@
+{
+ "steps": 60,
+ "files": [
+  "geo.dat"
+ ],
+ "description": "Waves (B 92 5) in a tank with a beach that comes out of the water and a hump of water in front of it: generation zone (B 98 2) and beach zone (B 99 1) blended after the semi-implicit step (A 505 0), A 510 12, A 520 2, A 537 1, one Cartesian grid: the CPU run of the device cases `_n60_*`.",
+ "covers": [
+  "nhflow_momentum_SI: relax",
+  "nhflow_device: nhk_srz, nhk_srzf"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "waves",
+  "relaxation_zones"
+ ],
+ "architect": "Hans Bihs"
+}

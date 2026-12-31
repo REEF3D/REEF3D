@@ -37,7 +37,7 @@ Author: Hans Bihs
 #include"nhflow_curv.h"
 #include<utility>
 
-nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p),WUM(p),WUV(p),WVM(p),WVV(p),EWB(p),EWX(p),EWD(p),DIVMS(p)
+nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p),WUM(p),WUV(p),WVM(p),WVV(p),EWB(p),EWX(p),EWD(p),BSM(p),BUM(p),BUV(p),BVM(p),BVV(p),DIVMS(p)
 {
 	gcval_susp=60;
 
@@ -53,6 +53,10 @@ nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p)
     WEM(i,j)=WEV(i,j)=WUM(i,j)=WUV(i,j)=WVM(i,j)=WVV(i,j)=EWB(i,j)=EWX(i,j)=EWD(i,j)=0.0;
     wm_ini=0;
     wmf=p->S147;
+
+    SLICEBASELOOP
+    BSM(i,j)=BUM(i,j)=BUV(i,j)=BVM(i,j)=BVV(i,j)=0.0;
+    bs_ini=0;
     
     acc[0]=acc[1]=0.0;
     ckid = ckpt_registry::add_raw(p,acc,2,false);
@@ -89,25 +93,21 @@ void nhflow_suspended_IM1::start_part(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     drysave(p,d,s);
     clearrhs(p,d);
     wavemix(p,d,pgc,s);
+    breaking_stir(p,d,s);
     fill_wvel(p,d,pgc,s);
     inflow_conc(p,d,s);
 
-    // phase-averaged waves (S 110): the fluxes of the sediment differ from those of the water
-    const bool wf = wave_flux(p,d,s);
+    // the horizontal fluxes of the sediment differ from those of the water: phase-averaged waves (S 110) and the
+    // profiles in the bottom cell
+    bed_flux(p,d,pgc,s,wave_flux(p,d,s));
 
-    if(wf)
-    {
     std::swap(d->FEx,FXS);
     std::swap(d->FEy,FYS);
-    }
 
     pconvec->start(p,d,d->CONC,4,d->U,d->V,WVEL);
 
-    if(wf)
-    {
     std::swap(d->FEx,FXS);
     std::swap(d->FEy,FYS);
-    }
     
     // diffusion: conservative for D*C, on curvilinear grids (G 50) with the face vectors of the grid
     // the mixed terms read the cells across the corners of the partitions
@@ -592,7 +592,7 @@ void nhflow_suspended_IM1::settling_fit(lexer *p, fdm_nhf *d, sediment_fdm *s)
         return eps*(x*(1.0+e)/(1.0-e) - 1.0 - x);
     };
     
-    // bedforms (S 28 2) with the reference level z = a above the bottom cell: the water below a carries c_a (van Rijn; in
+    // the reference level z = a above the bottom cell (bedforms S 28 2, thin layers): the water below a carries c_a (van Rijn; in
     // Delft3D the layers under the reference layer), the settling-diffusion balance acts from a to the centre above
     // only. Without it the profile started in the bottom cell, and thin layers lost suspended load: flume of van Rijn,
     // a = 0.025 m, 20 layers of 0.02 m: 20 % less. The exchange between the layers below a is limited to 50 ws (the
@@ -841,6 +841,93 @@ void nhflow_suspended_IM1::wavemix_mean(lexer *p, fdm_nhf *d, ghostcell *pgc, se
     pgc->gcsl_start4(p,EWD,1);
 }
 
+/*--------------------------------------------------------------------
+Pick-up of sand under waves that the flow resolves, with the energy of the breaking waves in k (A 543 > 0). Read by
+bedconc_VR, running means over S 148 wave periods (B 93), no exchange with the momentum.
+
+kbr: the turbulence of the breaking waves at the bed. Measured in the 0.85 m waves of a large flume (van der Zanden et al.
+2017, Coast. Eng. 125): the sand at the bed follows k, not the velocity, and there is most of it behind the bar. The stress
+is 0.1 of 0.3 rho k at 0.3 h, as its mean over the waves, less the part of k that the bed makes itself (the log law of the
+first cell, linear to zero at the surface): 0 where the waves do not break. Not k of the first cells: the wall function
+takes most of the k that comes from above, and what is left depends on the thickness of the cell.
+wvs: the share of the waves in the near-bed velocity squared. Of the wave part of the skin friction 0.3 is used for the
+pick-up (van Rijn's efficiency of the waves, there about 0.1 to 0.35), of the current all.
+The factors 0.1 and 0.3 are set with that flume (offshore of the bar 0.1 to 1 kg/m3, over it more than 1, behind it 1 to
+10 kg/m3 in the lower half of the depth).
+After a restart the means start again, as those of S 147.
+--------------------------------------------------------------------*/
+void nhflow_suspended_IM1::breaking_stir(lexer *p, fdm_nhf *d, sediment_fdm *s)
+{
+    const double T = p->B93_2;
+
+    // S 16 2, 10, 11: the bed shear stress takes 0.3 rho k of the bed cell with A 543 already (bedshear_nhflow)
+    if(p->S16==2 || p->S16==10 || p->S16==11)
+    return;
+
+    if(s->pwave!=nullptr || p->A543<=0.0 || p->A550<=0 || (p->A560!=1 && p->A560!=2 && p->A560!=21 && p->A560!=22) || d->KIN==nullptr || T<=0.0 || p->knoz<2)
+    return;
+
+    const double w = MIN(p->dt/(MAX(p->S148,0.1)*T), 1.0);
+    const double hmin = MAX(p->A544, 1.0e-3);
+    const double sk = 0.3;
+    const double al = 0.1;
+
+    auto ema = [&](double &m, double &v, double x)
+    {
+        const double dx = x - m;
+        m += w*dx;
+        v = (1.0-w)*(v + w*dx*dx);
+    };
+
+    SLICELOOP4
+    {
+        const double h = d->WL(i,j);
+
+        if(p->wet[IJ]!=1 || h<=hmin)
+        {
+        BSM(i,j) = BUV(i,j) = BVV(i,j) = 0.0;
+        s->kbr(i,j) = s->wvs(i,j) = 0.0;
+        continue;
+        }
+
+        k=0;
+        const double ub = d->U[IJK];
+        const double vb = d->V[IJK];
+
+        if(bs_ini==0)
+        {
+        BUM(i,j) = ub;
+        BVM(i,j) = vb;
+        }
+
+        ema(BUM(i,j),BUV(i,j),ub);
+        ema(BVM(i,j),BVV(i,j),vb);
+
+        // log law of the first cell with the roughness of the flow
+        const double ks = MAX(d->ks(i,j),1.0e-6);
+        const double dist = MAX(0.5*p->DZN[KP]*h, ks/30.0);
+        const double up = MAX(log(30.0*dist/ks),1.0)/0.4;
+        const double tb = p->W1*(ub*ub + vb*vb)/(up*up);
+
+        // k at 0.3 h, linear between the cell centres
+        while(k+2<p->knoz && p->ZP[KP1]<sk)
+        ++k;
+
+        const double f = MAX(MIN((sk-p->ZP[KP])/(p->ZP[KP1]-p->ZP[KP]),1.0),0.0);
+        const double kb = MAX((1.0-f)*d->KIN[IJK] + f*d->KIN[IJKp1],0.0);
+
+        BSM(i,j) += w*(0.3*p->W1*kb - (1.0-sk)*tb - BSM(i,j));
+
+        const double uw = BUV(i,j) + BVV(i,j);
+        const double u2 = uw + BUM(i,j)*BUM(i,j) + BVM(i,j)*BVM(i,j);
+
+        s->kbr(i,j) = al*MAX(BSM(i,j),0.0);
+        s->wvs(i,j) = u2>1.0e-12 ? uw/u2 : 0.0;
+    }
+
+    bs_ini=1;
+}
+
 double nhflow_suspended_IM1::esed(lexer *p, fdm_nhf *d, int a, int b, int c, double e0)
 {
     // the sediment diffusivity of a cell with the wave-related mixing of S 147: sqrt(e0^2 + (S 147 eps_w)^2)
@@ -891,14 +978,15 @@ void nhflow_suspended_IM1::suspsource(lexer* p, fdm_nhf *d, double *CONC, sedime
     count=0;
     LOOP
     {   
-        // exchange with the bed only where the Exner equation applies it (erodible region S71-S72, DFBED>0),
+        // exchange with the bed only where the Exner equation applies it (erodible region S71-S72, active region S77,
+        // DFBED>0),
         // otherwise erosion from or deposition onto a fixed bed creates or deletes sediment
         // E - D = ws (c_a - c_0/rbe) = wsx (cbe - c_0), wsx = ws/rbe: pick-up ws c_a at the reference level z = a
         // and deposition with the near-bed concentration c_0/rbe of the Rouse profile in the bottom cell
         // (bedconc_VR: cbe = rbe c_a is the cell mean). The equilibrium c_0 = cbe is that of ws (cbe - c_0); away
         // from it the exchange does not slow down with the thickness of the bottom cell (rbe << 1 in a thick
         // cell). S 127 1: the fall velocity hindered with the concentration of the cell, as at the faces above.
-        if(k==0 && p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72)
+        if(k==0 && p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72 && p->XP[IP]>p->S77_xs && p->XP[IP]<p->S77_xe)
         {
         zdist = p->DZN[KP]*d->WL(i,j);
         
@@ -1198,7 +1286,7 @@ void nhflow_suspended_IM1::exchange_sum(lexer *p, fdm_nhf *d, sediment_fdm *s)
     
     k=0;
     SLICELOOP4
-    if(p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72)
+    if(p->DF[IJK]>0 && WETS[IJ]==1 && p->DFBED[IJ]>0 && p->XP[IP]>=p->S71 && p->XP[IP]<=p->S72 && p->XP[IP]>p->S77_xs && p->XP[IP]<p->S77_xe)
     ED(i,j) += s->wsx(i,j)*(s->cbe(i,j) - d->CONC[IJK])*p->dt;
     
     acc[0] += p->dt;
@@ -1232,6 +1320,46 @@ void nhflow_suspended_IM1::bed_done(lexer *p, sediment_fdm *s)
     acc[0] = acc[1] = 0.0;
     s->edrate = nullptr;
     s->edtime = 0.0;
+}
+
+/*--------------------------------------------------------------------
+The horizontal flux of the suspended load in the bottom cell. The sand of the bottom cell lies near the bed, where the
+velocity is well below the cell mean: the product of the two cell means moves too much sand, the more the thicker the
+bottom cell. The flux of the water of the bottom layer times rbu of the upstream column (bedconc_VR: logarithmic velocity
+and Rouse profile over the cell): 1 for a uniform concentration and for a bottom cell below the reference level z = a.
+FXS, FYS: the fluxes of the sediment, set by wave_flux with phase-averaged waves (wf), otherwise those of the water
+--------------------------------------------------------------------*/
+void nhflow_suspended_IM1::bed_flux(lexer *p, fdm_nhf *d, ghostcell *pgc, sediment_fdm *s, bool wf)
+{
+    if(!wf)
+    {
+    const int n = p->imax*p->jmax*(p->kmax+2);
+
+        if(FXS==nullptr)
+        {
+        p->Darray(FXS,n);
+        p->Darray(FYS,n);
+        }
+
+        for(int q=0; q<n; ++q)
+        {
+        FXS[q] = d->FEx[q];
+        FYS[q] = d->FEy[q];
+        }
+    }
+
+    pgc->gcsl_start4(p,s->rbu,1);
+
+    k=0;
+
+    for(i=-1; i<p->knox; ++i)
+    for(j=0; j<p->knoy; ++j)
+    FXS[IJK] *= FXS[IJK]>0.0 ? s->rbu(i,j) : s->rbu(i+1,j);
+
+    if(p->j_dir==1)
+    for(i=0; i<p->knox; ++i)
+    for(j=-1; j<p->knoy; ++j)
+    FYS[IJK] *= FYS[IJK]>0.0 ? s->rbu(i,j) : s->rbu(i,j+1);
 }
 
 /*--------------------------------------------------------------------

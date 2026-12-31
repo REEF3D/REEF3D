@@ -1,0 +1,30 @@
+{
+ "base": "fnpf_3d_break_crest",
+ "ctrl_add": [
+  "G 1 1",
+  "G 4 4",
+  "G 10 11.0 13.0 -1.0 1.0",
+  "G 23 1",
+  "G 2 4"
+ ],
+ "ctrl_set": {
+  "A 350": "5"
+ },
+ "description": "fnpf_3d_break_crest with A 350 5 and mesh refinement, a box from 11 to 13 m and the breaking cells (G 23): the patches follow the breakers, the crests cross the edges of the patches.",
+ "tags": [
+  "3d",
+  "fnpf",
+  "amr",
+  "adaptive",
+  "waves",
+  "breaking",
+  "coastline"
+ ],
+ "covers": [
+  "breaking_crest3d::detect at the edge of a patch, matching between the grids",
+  "G 23 with A 350 5",
+  "the absorbing pressure of new patches (regrid_state)"
+ ],
+ "architect": "Hans Bihs",
+ "steps": 1900
+}

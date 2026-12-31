@@ -1,0 +1,29 @@
+{
+ "base": "cfd_2d_falling_block_body_amr2_sub_ckpt",
+ "same_as": "cfd_2d_falling_block_body_amr2_sub_ckpt",
+ "chain": [
+  {
+   "case": "cfd_2d_falling_block_body_amr2_sub_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_6DOF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "50"
+ },
+ "description": "The restart of cfd_2d_falling_block_body_amr2_sub_ckpt at step 50 (I 45 50), inside the steps with one time step for all levels: regression.py ranks: the final state bitwise that of the uninterrupted run.",
+ "tags": [
+  "2d",
+  "6dof",
+  "levelset",
+  "closed",
+  "amr",
+  "checkpoint"
+ ],
+ "covers": [
+  "cfd_amr::ckpt_read: lvc_vt and the steps left of sub_hold with bodies"
+ ],
+ "architect": "Hans Bihs"
+}

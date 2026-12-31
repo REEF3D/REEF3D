@@ -1,0 +1,33 @@
+{
+ "base": "nhflow_3d_cylinder_force_mpi2_ckpt",
+ "np": 2,
+ "steps": 30,
+ "same_as": "nhflow_3d_cylinder_force_mpi2_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_3d_cylinder_force_mpi2_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "20"
+ },
+ "description": "the restart of nhflow_3d_cylinder_force_mpi2_ckpt from step 20 (I 45 20): the open cell faces of a fixed solid with the history of their velocities; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "solid",
+  "mpi",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "nhflow_bodyflux::ckpt_fields (openfix) (read)"
+ ],
+ "architect": "Hans Bihs",
+ "same_as_skip": [
+  "REEF3D_NHFLOW_Force/REEF3D_NHFLOW_Force-1.dat"
+ ]
+}

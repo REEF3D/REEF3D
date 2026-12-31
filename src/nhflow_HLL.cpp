@@ -655,23 +655,46 @@ inline double n2y(lexer *p, int i, int j) { double nx,ny,l; nhflow_curv::normal(
 // flux sweeps; their fluxes came from the ghost cell update of the flux arrays, extrapolated values (the pressure
 // of the wall up to a factor two off or of the wrong sign, tangential momentum through the wall). A wall: the
 // hydrostatic pressure of the fluid cell in the momentum normal to it, as on the low-index sides (wetdry_fluxes),
-// and no flux of the other components. eq 1, 2, 3: the U, V, W equation. Cartesian grids.
+// and no flux of the other components. eq 1, 2, 3: the U, V, W equation.
+// The faces on the low-index sides take the level of the fluid cell as well, not that of the solid column (start1V,
+// start2V, nhflow_curv::bc_fluxes): a solid one cell thick has a single ghost value for the water on its two sides, and
+// the pressure on one side of a pier was that of the level on the other side.
+// Curvilinear grid (G 50): the pressure along the face normal.
 static void solid_face_flux(lexer *p, fdm_nhf *d, int eq)
 {
-    if(p->geo_curv==1)
-    return;
-    
     int i,j,k;
     const double g = fabs(p->W22);
+    
+    // component eq of the pressure of the cell i,j on the face (dir, a, b), df the depth of the face
+    auto wall = [&](int dir, int a, int b, double df)
+    {
+        if(eq==3 || (p->geo_curv!=1 && eq!=dir))
+        return 0.0;
+        
+        const double P = 0.5*g*d->eta(i,j)*d->eta(i,j) + g*d->eta(i,j)*df;
+        
+        if(p->geo_curv!=1)
+        return P;
+        
+        double nx,ny,len;
+        nhflow_curv::normal(p,dir,a,b,nx,ny,len);
+        return P*(eq==1 ? nx : ny);
+    };
     
     LOOP
     WETDRY
     {
         if(p->flag4[Im1JK]<0 && p->wet[Im1J]==0 && i+p->origin_i>0)
-        d->Fx[Im1JK] = (eq==1) ? 0.5*g*d->eta(i,j)*d->eta(i,j) + g*d->eta(i,j)*d->dfx(i-1,j) : 0.0;
+        d->Fx[Im1JK] = wall(1,i-1,j,d->dfx(i-1,j));
+        
+        if(p->flag4[Ip1JK]<0 && p->wet[Ip1J]==0 && i+p->origin_i<p->gknox-1)
+        d->Fx[IJK] = wall(1,i,j,d->dfx(i,j));
         
         if(p->j_dir==1 && p->flag4[IJm1K]<0 && p->wet[IJm1]==0 && j+p->origin_j>0)
-        d->Fy[IJm1K] = (eq==2) ? 0.5*g*d->eta(i,j)*d->eta(i,j) + g*d->eta(i,j)*d->dfy(i,j-1) : 0.0;
+        d->Fy[IJm1K] = wall(2,i,j-1,d->dfy(i,j-1));
+        
+        if(p->j_dir==1 && p->flag4[IJp1K]<0 && p->wet[IJp1]==0 && j+p->origin_j<p->gknoy-1)
+        d->Fy[IJK] = wall(2,i,j,d->dfy(i,j));
     }
 }
 
@@ -679,8 +702,8 @@ void nhflow_HLL::aij_U(lexer *&p,fdm_nhf *&d, int ipol, slice &WL)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
-    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0) ? d->FB : nullptr;
-    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0 && p->geo_curv==0;
+    const double *fbm = (((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::srcwall(d,4)) && p->X10>0) || nhflow_bodyflux::active(p,d)) ? nhflow_bodyflux::level_set(d) : nullptr;
+    const bool mir = (((p->X15==6 || p->X15==7 || nhflow_bodyflux::srcwall(d,4)) && p->X10>0) || nhflow_bodyflux::active(p,d)) && p->geo_curv==0;
     const int kn = mir ? 1 : -1;
     const int kt = mir ? 2 : -1;
 
@@ -771,8 +794,8 @@ void nhflow_HLL::aij_V(lexer *&p, fdm_nhf *&d, int ipol, slice &WL)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
-    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0) ? d->FB : nullptr;
-    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0 && p->geo_curv==0;
+    const double *fbm = (((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::srcwall(d,4)) && p->X10>0) || nhflow_bodyflux::active(p,d)) ? nhflow_bodyflux::level_set(d) : nullptr;
+    const bool mir = (((p->X15==6 || p->X15==7 || nhflow_bodyflux::srcwall(d,4)) && p->X10>0) || nhflow_bodyflux::active(p,d)) && p->geo_curv==0;
     const int kn = mir ? 1 : -1;
     const int kt = mir ? 2 : -1;
 
@@ -863,8 +886,8 @@ void nhflow_HLL::aij_W(lexer *&p,fdm_nhf *&d, int ipol, slice &WL)
 {
     // X 15 3: momentum fluxes at body faces from the fluid side only (hll_sweep_x/y, body_zflux)
     // X 15 6, 7: body faces as reflective walls (mirror state; kn normal, kt tangential momentum; Cartesian grid)
-    const double *fbm = ((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0) ? d->FB : nullptr;
-    const bool mir = (p->X15==6 || p->X15==7 || nhflow_bodyflux::mom(p,d)) && p->X10>0 && p->geo_curv==0;
+    const double *fbm = (((p->X15==3 || p->X15==6 || p->X15==7 || nhflow_bodyflux::srcwall(d,4)) && p->X10>0) || nhflow_bodyflux::active(p,d)) ? nhflow_bodyflux::level_set(d) : nullptr;
+    const bool mir = (((p->X15==6 || p->X15==7 || nhflow_bodyflux::srcwall(d,4)) && p->X10>0) || nhflow_bodyflux::active(p,d)) && p->geo_curv==0;
     const int kt = mir ? 2 : -1;
 
     // HLL flux 
@@ -981,7 +1004,7 @@ void nhflow_HLL::aij_E(lexer *&p, fdm_nhf *&d, int ipol)
     else
     {
     // X 15 6, 7: no continuity flux through the faces between body and fluid cells (reflective wall)
-    const double *fbe = ((p->X15==6 || p->X15==7 || nhflow_bodyflux::cont(p,d)) && p->X10>0) ? d->FB : nullptr;
+    const double *fbe = (((p->X15==6 || p->X15==7 || nhflow_bodyflux::srcwall(d,2)) && p->X10>0) || nhflow_bodyflux::active(p,d)) ? nhflow_bodyflux::level_set(d) : nullptr;
     
     hll_sweep_x(p, d, d->FEx,
                 [p,d](int i, int j, int k){return d->UHs[IJK];},
@@ -1033,7 +1056,16 @@ void nhflow_HLL::aij_E(lexer *&p, fdm_nhf *&d, int ipol)
     nhflow_solid_flux(p,d);
     
     pgc->start1V(p,d->FEx,14);
-    pgc->start2V(p,d->FEy,14); 
+    pgc->start2V(p,d->FEy,14);
+    
+    // open cell faces of the fixed solids
+    if(d->openfix)
+    {
+    nhflow_bodyflux::dry_limit(p,d,pgc);
+    
+    pgc->start1V(p,d->FEx,14);
+    pgc->start2V(p,d->FEy,14);
+    }
     
     if(p->geo_curv==1)
     nhflow_curv::bc_fluxes(p,d,4,d->FEx,d->FEy);

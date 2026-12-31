@@ -63,6 +63,9 @@ namespace
 #define NHF_INL inline
 #define NHF_RED 8
 #define NHF_TP constant nhf_par &
+#ifndef NHF_KB
+#define NHF_KB (P.knoz+1)
+#endif
 typedef float sfr;
 typedef uchar nhf_u8;
 inline float nhf_sqrt(float x){return sqrt(x);}
@@ -200,7 +203,7 @@ NHF_KERNELS(NHF_NAME)
     public:
 
         //  ok() false with error() if there is no GPU or the kernels do not compile
-        nhflow_device_metal()
+        explicit nhflow_device_metal(int knoz)
         {
             objc_rt &r=rt();
             if(!r.ok)
@@ -219,6 +222,8 @@ NHF_KERNELS(NHF_NAME)
             queue=msg<obj>(dev,NHF_SEL("newCommandQueue"));
 
             std::string src="#include <metal_stdlib>\nusing namespace metal;\n";
+            if(knoz>0)
+            src+="#define NHF_KB "+std::to_string(knoz+1)+"\n";
             src+=nhf_metal_prelude;
             src+="\n";
             src+=nhf_kernel_source;
@@ -234,6 +239,8 @@ NHF_KERNELS(NHF_NAME)
             src+=nhf_kernel_source_mb;
             src+="\n";
             src+=nhf_kernel_source_brk;
+            src+="\n";
+            src+=nhf_kernel_source_nh;
             src+="\n";
 
             for(int k=0;k<NHK_N;++k)
@@ -616,9 +623,9 @@ NHF_KERNELS(NHF_NAME)
     #undef NHF_SEL
 }
 
-nhflow_device_backend* nhflow_device_metal_create(std::string &err)
+nhflow_device_backend* nhflow_device_metal_create(std::string &err,int knoz)
 {
-    nhflow_device_metal *d=new nhflow_device_metal();
+    nhflow_device_metal *d=new nhflow_device_metal(knoz);
     if(!d->ok())
     {
         err=d->error();

@@ -1,0 +1,36 @@
+{
+ "base": "sflow_2d_si_amr_rough_shore_nh_ckpt",
+ "same_as": "sflow_2d_si_amr_rough_shore_nh_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_si_amr_rough_shore_nh_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_AMR",
+    "REEF3D_SFLOW_WSF",
+    "REEF3D_SFLOW_ProbePoint",
+    "REEF3D_SFLOW_WSFLINE"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "100"
+ },
+ "description": "the restart of sflow_2d_si_amr_rough_shore_nh_ckpt from step 100 (I 45 100): regression.py ranks: the final state and the text outputs bitwise those of the uninterrupted run (stopped with NaN in the first step).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "wetdry",
+  "mpi",
+  "place",
+  "checkpoint",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "sflow_momentum_SI::ckpt_new, sflow_amr::ckpt_read: the patches new at the regrid before the checkpoint"
+ ],
+ "architect": "Hans Bihs"
+}

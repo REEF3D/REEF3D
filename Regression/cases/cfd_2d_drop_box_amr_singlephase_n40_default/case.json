@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_drop_box_amr_singlephase",
+ "np": 1,
+ "steps": 130,
+ "ctrl_set": {
+  "N 40": null
+ },
+ "description": "cfd_2d_drop_box_amr_singlephase without N 40 in ctrl.txt: a floating body with mesh refinement takes the one-step scheme N 40 5 by itself (control_parse), without the added mass X 197 (validation CFD AMR speed/49).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "amr"
+ ],
+ "covers": [
+  "control_parse: the default of N 40 with a floating body and G 1"
+ ]
+}

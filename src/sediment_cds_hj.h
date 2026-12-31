@@ -29,9 +29,12 @@ Author: Hans Bihs
 
 using namespace std;
 
-class sediment_cds_hj final : public sediment_exnerdisc, public increment
+class sediment_cds_hj final : public sediment_exnerdisc
 {
 public:
+    using sediment_exnerdisc::sx;
+    using sediment_exnerdisc::sy;
+
 	sediment_cds_hj(lexer*);
 	virtual ~sediment_cds_hj();
 

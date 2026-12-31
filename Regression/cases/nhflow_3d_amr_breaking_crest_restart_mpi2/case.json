@@ -1,0 +1,33 @@
+{
+ "base": "nhflow_3d_amr_breaking_crest_ckpt_mpi2",
+ "np": 2,
+ "same_as": "nhflow_3d_amr_breaking_crest_ckpt_mpi2",
+ "chain": [
+  {
+   "case": "nhflow_3d_amr_breaking_crest_ckpt_mpi2",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_AMR",
+    "REEF3D_NHFLOW_WSF",
+    "REEF3D_NHFLOW_Breaking_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "40"
+ },
+ "description": "the restart of nhflow_3d_amr_breaking_crest_ckpt_mpi2 from step 40: the events of A 550 5 (age, wavenumber, threshold) and the crest tracking from the checkpoint; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "amr",
+  "adaptive",
+  "mpi",
+  "breaking",
+  "checkpoint"
+ ],
+ "covers": [
+  "the bitwise restart of A 550 5 with mesh refinement"
+ ],
+ "architect": "Hans Bihs"
+}

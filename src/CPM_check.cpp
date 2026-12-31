@@ -56,6 +56,7 @@ void CPM::input_check(lexer *p, ghostcell *pgc)
     need(p->Q28>=1, "Q 28", p->Q28, "at least one sub-step is needed");
     need(p->Q26>0.0 && p->Q26<=1.0, "Q 26", p->Q26, "the threshold of the bed must be in (0,1]");
     need(p->Q94>=0, "Q 94", p->Q94, "the number of the realisation must not be negative");
+    need(p->Q95==0 || p->Q95==1, "Q 95", p->Q95, "0 or 1");
     
     if(p->Q12==2)
     {

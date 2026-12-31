@@ -22,6 +22,8 @@ Architect: Hans Bihs
 
 
 #include"idiff2_FS_device.h"
+#include"host_threads.h"
+#include"cfd_share.h"
 #include"cfd_ghost_device.h"
 #include"weno_hj_df_device.h"
 #include"weno_hj_df_nug.h"
@@ -368,7 +370,7 @@ bool weno_hj_df_device::ls_stages(lexer *p, fdm *a, ghostcell *pgc, field &ls, f
 
     // the flags of the loop, the mask of F 48; the lists of the shells follow the flags
     // (with the flags of the last call: they are there already)
-    if(long(kflag.size())!=ncell || memcmp(kflag.data(),p->flag4,size_t(ncell)*sizeof(int))!=0)
+    if(!cfd_flags_same(kflag,p->flag4,size_t(ncell),flaggen))
     {
     kflag.assign(p->flag4,p->flag4+ncell);
     ++kgen;

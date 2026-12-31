@@ -70,8 +70,9 @@ void fnpf_coastline::isolated(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &f, i
     // water at the edge of the domain belongs to the sea outside it: the waves are generated there
     // (the deepest cell alone picks one side of a bar or spit that crosses the domain, and that can
     // be the side without the wave generation)
-    if(f(i,j)>0.0 && (i+p->origin_i==0 || i+p->origin_i==p->gknox-1
-                  || (p->j_dir==1 && (j+p->origin_j==0 || j+p->origin_j==p->gknoy-1))))
+    // (a periodic side is no edge)
+    if(f(i,j)>0.0 && ((p->periodic1==0 && (i+p->origin_i==0 || i+p->origin_i==p->gknox-1))
+                  || (p->j_dir==1 && p->periodic2==0 && (j+p->origin_j==0 || j+p->origin_j==p->gknoy-1))))
     L(i,j) = 1.0;
     }
     

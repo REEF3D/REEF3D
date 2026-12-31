@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_nwt_kepsilon",
+ "ctrl_set": {
+  "T 41": "0",
+  "T 45": "0"
+ },
+ "description": "cfd_2d_nwt_kepsilon without the stabilization of Larsen & Fuhrman and the buoyancy sink at the free surface, which are the default with waves (T 41 1, T 45 2): the model as it is.",
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "turbulence"
+ ],
+ "covers": [
+  "kepsilon_func::eddyvisc, epssource with T 41 0"
+ ],
+ "architect": "Hans Bihs"
+}

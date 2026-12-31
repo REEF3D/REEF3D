@@ -968,7 +968,7 @@ void nhflow_amr::longrun_grids(nhflow_longrun *lr)
 // 1e-10 m at A 506 1e-9.
 //
 // FGMRES(30) over the own rows of all grids (the stopping test of nh_solve_mg: A 506 of the max-norm of the starting
-// residual of the step, rows in metres), right-preconditioned by restricted additive Schwarz with overlap: one K-cycle
+// residual of the step, rows in metres), right-preconditioned by restricted additive Schwarz with overlap: one V-cycle
 // of every grid on its own columns and the columns within NOV of them (the rows the grid assembles there from the
 // filled cells, the residual there from the grid that holds them), the result kept on the own columns. A block (and
 // the native grid on one rank) cycles on the rectangle of its own and overlap columns. Internal seiche on two blocks of
@@ -1355,10 +1355,21 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
     const int itwd = p->A537==1 ? 20 : 1;
     const double rs = 0.5*p->dt*p->dt;
     int wdit = 0;
+    bool guess = true, allhyd = false;      // from the guess of the step; the whole step hydrostatic (as nh_solve)
+
+    std::vector<std::vector<char>> swg;     // the columns that still switch after three passes, per grid
 
     for(int itw=0; itw<itwd; ++itw)
     {
         ++wdit;
+
+        // hydrostatic next to the columns that are dry in the pattern of this pass (as nh_solve; the first pass: all wet)
+        if(itw>0)
+        {
+            const std::vector<char> none;
+            size_t ng = 0;
+            each([&](nhmb_grid &c){ c.m->nh_wdhyd(c.q,pgc,ng<swg.size() ? swg[ng] : none); ++ng; });
+        }
 
         // F(0): the affine part (the cells around the grids zero as well)
         each([&](nhmb_grid &c){ std::fill(c.xr.begin(),c.xr.end(),0.0); });
@@ -1430,7 +1441,7 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
                 b[qb+t] = -c.F0[(size_t)B*n+t]*(t>0 && m->nAct[qc] ? rs : 1.0);
             }
 
-            if(itw==0)
+            if(guess)
             {
                 std::vector<double> xb((size_t)c.nx*c.ny*B,0.0);
                 m->nh_mb_guess(q,xb,c.own);
@@ -1441,16 +1452,20 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
         });
 
         itall += fgmres();
+        guess = false;
 
         if(itwd==1)
         break;
 
         // the new wet pattern from eta of x (as nh_solve)
         int change = 0;
+        swg.clear();
         each([&](nhmb_grid &c)
         {
             lexer *q = c.q;
             nhflow_momentum_SI *m = c.m;
+            swg.push_back(std::vector<char>(itw>=3 ? (size_t)q->imax*q->jmax : 0,0));
+            std::vector<char> &sw = swg.back();
             for(int n=0; n<c.N; ++n)
             {
                 const int ii = c.cix[n], jj = c.ciy[n];
@@ -1463,6 +1478,8 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
                 {
                     m->nPw[qc] = pn;
                     ++change;
+                        if(itw>=3)
+                        sw[qc] = 1;
                 }
             }
         });
@@ -1471,6 +1488,28 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
 
         if(change==0)
         break;
+
+        // not settled: once from all wet and the guess of the step (as nh_solve); not settled after all passes: the step hydrostatic
+        const bool last = itw==itwd-1 && !allhyd;
+
+        if(itw==3 || last)
+        {
+            each([&](nhmb_grid &c)
+            {
+                std::fill(c.m->nPw.begin(),c.m->nPw.end(),1.0);
+                if(last)
+                std::fill(c.m->nAct.begin(),c.m->nAct.end(),0);
+            });
+            guess = true;
+        }
+
+        if(last)
+        {
+            allhyd = true;
+            itw = -1;
+            if(p->mpirank==0)
+            cout<<"NHFLOW semi-implicit non-hydrostatic (multi-block): wetting and drying not settled in "<<wdit<<" passes, hydrostatic step"<<endl;
+        }
     }
 
     if(rmax>tolmax && p->mpirank==0)

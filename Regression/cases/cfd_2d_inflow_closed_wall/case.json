@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 40,
+ "description": "A flume 4 x 1 m (dx 0.02 m) with inflow on the left, outflow on the right and a closed wall (S 10, D 32 1) from the bed to the lid between them; two phases, water 0.5 m deep on both sides. The region in front of the wall has a net inflow and no open boundary: a singular block of the pressure matrix without a solution, while the outflow behind the wall kept poisson_pcorr from setting a pressure level. Before patch REEFMG/0021 BiCGStab grew to a residual of 1e3 and the first step ended with 7e7 m/s (N 61). Now one cell of the region, in the air at the lid, holds its level and lets the surplus out: 7-8 iterations per solve, the water in front of the wall rises with the inflow (0.1 m2/s), the water behind it stays at rest.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "solid",
+  "closed",
+  "inflow"
+ ],
+ "covers": [
+  "poisson_regions.cpp: a closed region without a pressure level, one rank",
+  "reefmg.cpp, reefmg_core.cpp: rows 1 x = 0 of a closed solid outside the multigrid"
+ ]
+}

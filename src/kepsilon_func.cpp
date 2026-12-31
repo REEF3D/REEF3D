@@ -100,6 +100,15 @@ void  kepsilon_func::eddyvisc(fdm* a, lexer* p, ghostcell* pgc, vrans* pvrans)
 	a->eddyv(i,j,k) = MIN(a->eddyv(i,j,k), p->T23*dxm*p->cmu*pow((kin(i,j,k)>(1.0e-20)?(kin(i,j,k)):(1.0e20)),0.5));
     }
     
+    // stabilization of Larsen & Fuhrman for waves (strain::stab_ratio, as komega_func)
+    if(p->T41>0)
+    LOOP
+    if(!AIRSKIP)
+    a->eddyv(i,j,k) = MAX(MIN(a->eddyv(i,j,k), p->cmu*MAX(kin(i,j,k)*kin(i,j,k)
+                                               /((eps(i,j,k))>(1.0e-20)?(eps(i,j,k)):(1.0e20)),0.0)
+                                               *stab_ratio(p,a,ke_c_1e/ke_c_2e)),
+                          0.0001*a->visc(i,j,k));
+
     // active wave generation / absorption: no eddy viscosity in the air next to the boundary (as komega_func)
     if(p->B98==3||p->B98==4||p->B99==3||p->B99==4||p->B99==5)
     {
@@ -166,10 +175,12 @@ void  kepsilon_func::kinsource(lexer *p, fdm* a, vrans* pvrans)
 	++count;
     }
 
-    // buoyancy (T 45 1), G_b = -pk_b: a sink (stable stratification) is taken implicitly as (-G_b/k) k, so it
+    // buoyancy (T 45 1, 2), G_b = -pk_b: a sink (stable stratification) is taken implicitly as (-G_b/k) k, so it
     // cannot drive k negative (Patankar); a source goes to the right-hand side (as komega_func)
     count=0;
-    if(p->T45==1)
+    // T 45 2: the sink only. In a breaking wave, water above air, N^2 = g/ro d(ro)/dz of the thin interface reaches 1e5 1/s^2, and the
+    // source made k up to 11 m2/s2 (spilling breaker, 12.5 mm). There the flow resolves the overturning itself
+    if(p->T45>0)
     LOOP
     {
         const double gb = -pk_b(p,a,a->eddyv);
@@ -177,7 +188,7 @@ void  kepsilon_func::kinsource(lexer *p, fdm* a, vrans* pvrans)
         if(gb<0.0)
         a->M.p[count] += -gb/MAX(kin(i,j,k),1.0e-10);
         
-        if(gb>0.0)
+        if(gb>0.0 && p->T45==1)
         a->rhsvec.V[count] += gb;
         
 	++count;
@@ -207,6 +218,11 @@ void  kepsilon_func::epssource(lexer *p, fdm* a, vrans* pvrans)
     const double kpos  = MAX(kin(i,j,k),0.0);
     const double pk_ev = pk(p,a,a->eddyv);
 
+    // T 41 1: S^2 itself, the eddy viscosity can be close to 0
+    if(p->T41>0)
+	a->rhsvec.V[count] += ke_c_1e * p->cmu*kpos * Sij2(p,a);
+
+    else
     if(a->eddyv(i,j,k)>1.0e-20)
 	a->rhsvec.V[count] += ke_c_1e * p->cmu*kpos * pk_ev/a->eddyv(i,j,k);
 

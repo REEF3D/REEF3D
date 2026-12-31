@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"cfd_press_time.h"
 #include"cfd_amr.h"
 #include"reef3d_mpmd.h"
 #include"lexer.h"
@@ -61,7 +62,8 @@ Architect: Hans Bihs
 //  (velocities, level set, density, viscosity) and the synchronisation.  Floating bodies (X 10 1):
 //  the finest level advances them, the coarser levels step with a predicted copy (the loads of the
 //  last finest stage).  The one-step scheme (N 40 5) takes the same steps with the order of
-//  momentum_rk::step_ssp (patch_step_onestep).
+//  momentum_rk::step_ssp (patch_step_onestep).  While the fluxes of the two sides of a patch edge
+//  disagree (sub_check), the step is taken as 2^G1 steps of all levels together (step_small).
 
 namespace
 {
@@ -301,6 +303,18 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
 
     const int stages = mom0->amr_stages();
 
+    // the edges of the patches: the coarse faces are the mean of the fine ones at the start of the step
+    // of the coarser level (restriction, synchronisation), its second half goes on from the first.  The
+    // one-step scheme keeps the coarse faces until the synchronisation (restrict_sub), and with them the
+    // share of the patches until the next level-0 step (step_sub)
+    for(cfd_amr_cf &F : cf)
+    if(CP(F.pid)->lev==l)
+    {
+        if(th0==0.0 && stages>1)
+        F.us = 0.0;
+        F.un = F.us;
+    }
+
     // the one-step scheme (N 40 5): floating bodies as in the stages below, a level coarser than the
     // finest with a predicted copy, the finest advances them (one stage)
     if(stages==1)
@@ -453,8 +467,11 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
             }
         }
 
+        if(hull_share_on() && s==stages-1)
+        hull_share(l);
+
         // the projection of the level with the coarse flux at the patch edges
-        pr_level(p0,pgc,l,s);
+        pr_level(p0,pgc,l,s,tho,thi,thi);
         
         // X 198 2: the bodies refitted to the projected velocity of the patches, the patches forced
         // again, a second projection of the level
@@ -471,7 +488,7 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
             }
             }
             
-            pr_level(p0,pgc,l,s);
+            pr_level(p0,pgc,l,s,tho,thi,thi);
         }
 
         {
@@ -582,9 +599,12 @@ void cfd_amr::patch_step_onestep(int l, double th0, double t, double dt)
     }
     }
 
+    if(hull_share_on())
+    hull_share(l);
+
     // the projection of the level with the coarse flux at the patch edges (at the end of the step);
     // it leaves the coarse u(n+1) in the cells around the patches
-    pr_level(p0,pgc,l,s);
+    pr_level(p0,pgc,l,s,tho,th0+0.25,thi);
 
     // the level set with the projected u(n+1); N 63 2, 3: its SSP-RK stages, the cells around the
     // patches of every stage from the coarser level at the time of the stage (SSP-RK2: 0, 1, SSP-RK3:
@@ -709,8 +729,159 @@ void cfd_amr::advance(int l, double dtc, double tc)
         advance(l+1,0.5*dtc,tc+th0*dtc);
     }
 
+    // the faces at the low sides of the patches (filled with the coarse velocity): their own value,
+    // for the mean on the coarse faces
+    for(cfd_amr_cf &F : cf)
+    if(F.dir<0 && CP(F.pid)->lev==l && !edge_zone(F))
+    {
+        fdm *f = gfd(F.pid);
+        field *vel[3] = {&f->u,&f->v,&f->w};
+        (*vel[F.d])(F.ff[0],F.ff[1],F.ff[2]) = F.ufin;
+    }
+
+    // (level 0 has made its step; the cells no patch covers any more: no share)
+    if(l==1 && hull_share_on())
+    for(field *f : {&a0->fbf1,&a0->fbf2,&a0->fbf3})
+    std::fill(f->V,f->V+asize(p0),0.0);
+
     restrict_sub(l);
     lvc_edge(l);
+}
+
+// The two sides of a patch edge disagree.  A level projection takes the pressure of the coarser level at the
+// patch edges as given (pr_level).  Next to a pocket of air that a falling front closes, the coarser level has
+// the gap the air leaves through as a mixture, the patch as air, 800 times lighter: the pressure of its step is
+// several times that of all levels together, and the patch answers with its air at 60 m/s.  The
+// synchronisation takes that back, but the level set and the momentum of the patch went with it, and the pressure
+// grew 1.3 to 2.5 times per step, with the sign changing or not: a dam break over a block, two levels, 540 m/s and
+// stopped at 0.94 s with N 47 0.20, 61 m/s with 0.25.  Other values of that pressure only moved the blow-up (the
+// last synchronised one, a synchronisation after every step of level 1, the density of the edge face along the
+// path between the two centres).
+//
+// One time step for all levels has no such pressure.  The disagreement, the flux of a fine face less that of its
+// coarse face in cells per step of the patch, shows it some ten steps ahead: 0.02 in a sloshing tank, 0.03 to
+// 0.1 in violent flow, 0.3 to 1 in the steps before the blow-up.  Above sub_limit the next sub_steps steps are
+// taken as 2^maxlev steps of all levels together.
+namespace
+{
+const double sub_limit = 0.25;
+const int sub_steps = 20;
+}
+
+void cfd_amr::sub_check(lexer *p)
+{
+    double q = sub_dis;
+    sub_dis = 0.0;
+    MPI_Allreduce(MPI_IN_PLACE,&q,1,MPI_DOUBLE,MPI_MAX,reef3d_comm());
+
+    // (X 198: the bodies need the predicted velocity of the patches, step_comp advances them before)
+    if(q<=sub_limit || (bodies && p->X198>0))
+    return;
+
+    sub_hold = sub_steps;
+
+    if(p->mpirank==0)
+    cout<<"CFD AMR: the fluxes at a patch edge disagree ("<<q<<" cells): one time step for all levels in the steps "
+        <<p->count+1<<" to "<<p->count+sub_steps<<endl;
+}
+
+// the output of the bodies once per step, after its small steps (body_end: with the hull on level 0 at the final pose)
+void cfd_amr::body_out()
+{
+    for(int nb=0; nb<b6->objects(); ++nb)
+    {
+        sixdof_obj_cfd *o = b6->object(nb);
+
+        // the position and the velocity of this body
+        o->update_fbvel(p0,pgc0);
+
+        if(p0->X50==1)
+        o->print_vtp(p0,pgc0);
+
+        if(p0->X50==2)
+        o->print_stl(p0,pgc0);
+
+        o->print_parameter(p0,pgc0,p0->simtime+p0->dt);   // the time of the end of the step
+        o->lateral_line(p0,a0,pgc0);
+    }
+}
+
+void cfd_amr::step_small(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
+{
+    const int n = 1<<maxlev;
+    const double dt = p->dt, dt_old = p->dt_old, t = p->simtime;
+
+    --sub_hold;
+
+    // F 69: the water of all levels over the whole step
+    lvc_step_begin();
+
+    sub = 0;
+    p->G7 = 0;
+    for(auto q : P)
+    q->pp->G7 = 0;
+    in_group = true;
+    p->dt = dt/double(n);
+
+    // the bodies: a step as long as that of the finest level (the force file as there), the output at the end; one
+    // projection of all levels, no synchronisation
+    if(bodies)
+    {
+        b6->amr_quiet = true;
+        for(int nb=0; nb<b6->objects(); ++nb)
+        b6->object(nb)->amr_sync_zero();
+    }
+
+    for(int m=0; m<n; ++m)
+    {
+        p->simtime = t + double(m)*p->dt;
+        step_comp(p,a,pgc,pvrans,p6dof);
+        p->dt_old = p->dt;
+    }
+
+    sub = 1;
+    p->G7 = 1;
+    in_group = false;
+    p->dt = dt;
+    p->dt_old = dt_old;
+    p->simtime = t;
+    press_step = true;
+    cfd_press_small(n);
+
+    for(auto q : P)
+    {
+        q->pp->G7 = 1;
+        q->pp->simtime = t;
+    }
+
+    lvc_step_end();
+
+    // the loads for the next step of the finest level, as after its own
+    if(bodies)
+    {
+        b6->amr_quiet = false;
+        body_loads(mom0->amr_stages()-1,t+dt,false);
+
+        // ... and the shares of the hull for the next step of level 0 (hull_share), or it would take those before these steps
+        if(hull_share_on())
+        {
+            for(int l=1; l<=maxlev; ++l)
+            hull_share(l);
+            for(field *f : {&a->fbf1,&a->fbf2,&a->fbf3})
+            std::fill(f->V,f->V+asize(p),0.0);
+
+            const vector<std::function<field&(int)>> shares = {[this](int g) -> field& { return gfd(g)->fbf1; },
+                [this](int g) -> field& { return gfd(g)->fbf2; }, [this](int g) -> field& { return gfd(g)->fbf3; }};
+            for(int l=maxlev; l>=1; --l)
+            restrict_level(l,shares,{});
+        }
+
+        body_out();
+    }
+
+    if(adapt && p->G2>0 && p->count%p->G2==0)
+    regrid(p,pgc);
+    replace_static(p,pgc);
 }
 
 void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6dof)
@@ -735,6 +906,11 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
 
     // level 0: its step as step_ssp (the volume correction over all levels at the end)
     save_old(0);
+
+    // the coarse faces at the patch edges are the mean of the fine ones (the synchronisation): no share of
+    // the patches of their own yet (patch_step, pr_level)
+    for(cfd_amr_cf &F : cf)
+    F.us = F.un = 0.0;
 
     // W 32: the volume registers of the patch edges (the synchronisation)
     vr_reset();
@@ -767,8 +943,14 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
         }
         for(int nb=0; nb<b6->objects(); ++nb)
         b6->object(nb)->amr_cover = cover0.data();
+
+        // there the shares of the hull of the patches (hull_share)
+        if(hull_share_on())
+        for(field *f : {&a->fbf1,&a->fbf2,&a->fbf3})
+        pr_halo0(*f);
     }
 
+    lvc_step_begin();
     if(p->F69>0)
     lvc_cover(0);
 
@@ -814,7 +996,13 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
     // the coarser levels take the fluxes of the patches at their edges: one composite projection
     pr_sync_project(p,pgc);
 
+    // its share of the loads (the time of those of the last step of the finest level)
+    if(bodies)
+    sync_loads(p->simtime + p->dt*(1.0-1.0/double(1<<maxlev)));
+
     press_step = true;
+
+    lvc_step_end();
 
     if(bodies)
     body_end();
@@ -904,6 +1092,82 @@ void cfd_amr::body_refit(int l, int s)
     }
 }
 
+// The hull of the patches for level 0.
+//
+// Under the patches level 0 does not cast the hull itself (step_sub: on the coarse grid it jumps from cell to cell).
+// Without any hull there, the water of level 0 did not take part in the motion of the body: the pressure of level 0 at the
+// patch edges, which the projection of a patch takes as given, was that of a body at rest.  At the start of the step it
+// held the reaction to the body (the synchronisation of the last step), at its end it did not: the loads alternated
+// between the two steps of the patch, and too little water moved with the body (a box in heave: its period 4 to 8 %
+// short).  Level 0 takes the shares of the faces that the forcing took on the patches in their last step, as means over the
+// cells (restricted with the other fields, fbf1-3), and sets them to the velocity of the body at the time of its own step
+// (sixdof_obj_cfd::update_forcing): they move as smoothly as the hull of the patches.
+// (The force of the hull on the patches instead, applied in the next step of level 0: the swings of the pressure of the
+// patches come back one step later and grow; a dropped box was thrown out.)
+namespace
+{
+inline long bf_index(const lexer *q, int i, int j, int k) { return ((long)(i-q->imin)*q->jmax + (j-q->jmin))*q->kmax + (k-q->kmin); }
+}
+
+bool cfd_amr::hull_share_on() const
+{
+    return bodies && p0->G7==1 && a0->fbf1.V!=nullptr;
+}
+
+// the shares of the last stage on the patches of level l, from the faces (fbw1-3) to the cells
+void cfd_amr::hull_share(int l)
+{
+    const std::function<double*(int,int)> f = [this](int m, int g) -> double*
+    {
+        fdm *a = gfd(g);
+        return m==0 ? a->fbf1.V : (m==1 ? a->fbf2.V : a->fbf3.V);
+    };
+
+    for(int id : lev[l])
+    {
+        fdm *a = CP(id)->a;
+        const size_t n = asize(CP(id)->pp);
+        std::copy(a->fbw1.V,a->fbw1.V+n,a->fbf1.V);
+        std::copy(a->fbw2.V,a->fbw2.V+n,a->fbf2.V);
+        std::copy(a->fbw3.V,a->fbw3.V+n,a->fbf3.V);
+    }
+
+    // (the face at the low side of the first cell: of the patch next to it)
+    for(int id : lev[l])
+    {
+        const lexer *q = CP(id)->pp;
+        for(int m=0; m<3; ++m)
+        {
+            double *v = f(m,id);
+            for(int i=-1; i<=q->knox; ++i)
+            for(int j=(q->j_dir==1 ? -1 : 0); j<=(q->j_dir==1 ? q->knoy : q->knoy-1); ++j)
+            for(int k=-1; k<=q->knoz; ++k)
+            if(i<0 || i>=q->knox || j<0 || j>=q->knoy || k<0 || k>=q->knoz)
+            v[bf_index(q,i,j,k)] = 0.0;
+        }
+    }
+    fill_cells(l,3,f,true,1);
+
+    for(int id : lev[l])
+    {
+        const lexer *q = CP(id)->pp;
+        const long st[3] = {(long)q->jmax*q->kmax,(long)q->kmax,1};
+        for(int m=0; m<3; ++m)
+        {
+            if(m==1 && q->j_dir==0)
+            continue;
+            double *v = f(m,id);
+            for(int i=q->knox-1; i>=0; --i)
+            for(int j=q->knoy-1; j>=0; --j)
+            for(int k=q->knoz-1; k>=0; --k)
+            {
+                const long c = bf_index(q,i,j,k);
+                v[c] = 0.5*(v[c]+v[c-st[m]]);
+            }
+        }
+    }
+}
+
 // the loads after stage s of the finest level (hull triangles on the finest grid there, else on
 // level 0, sixdof_obj_cfd::forces_stl); the force file labels them with the start of the finest step
 void cfd_amr::body_loads(int s, double t, bool fin)
@@ -926,6 +1190,30 @@ void cfd_amr::body_loads(int s, double t, bool fin)
     p0->simtime = ts;
 }
 
+// The loads of the synchronisation on the bodies.
+//
+// The correction of the synchronisation is a pressure: it accelerates the water around a body, and the body takes the
+// reaction.  The loads of the finest level come before it, from the projection of the level alone with the pressure of the
+// coarser level at the edges, and the next step starts with such a projection again: they never had it.  It is in phase
+// with the velocity of a floating body, so its heave was damped too much: a sphere of 0.3 m, the edges of the patches
+// 0.25 m from its hull, had its second trough 9 % smaller than with G 7 0 and the same step of the finest level, and half
+// the time step did not help.  The loads are taken once more after the synchronisation; what they differ by is added to
+// the loads until the next one (the mismatch at the edges changes slowly from step to step).
+// t: the time of the last loads
+void cfd_amr::sync_loads(double t)
+{
+    if(p0->X60!=1)
+    return;
+
+    for(int nb=0; nb<b6->objects(); ++nb)
+    b6->object(nb)->amr_sync_begin();
+
+    body_loads(mom0->amr_stages()-1,t,false);
+
+    for(int nb=0; nb<b6->objects(); ++nb)
+    b6->object(nb)->amr_sync_end();
+}
+
 // end of the level-0 step: the hull on level 0 at the final pose, the output of the bodies once per
 // level-0 step
 void cfd_amr::body_end()
@@ -934,6 +1222,9 @@ void cfd_amr::body_end()
     {
         sixdof_obj_cfd *o = b6->object(nb);
         o->update_position_3D(p0,a0,pgc0,true);
+        
+        // the position and the velocity for the output (of the last body for all of them otherwise)
+        o->update_fbvel(p0,pgc0);
 
         if(p0->X50==1)
         o->print_vtp(p0,pgc0);
@@ -941,7 +1232,7 @@ void cfd_amr::body_end()
         if(p0->X50==2)
         o->print_stl(p0,pgc0);
 
-        o->print_parameter(p0,pgc0);
+        o->print_parameter(p0,pgc0,p0->simtime+p0->dt);   // the time of the end of the step
         
         // lateral line (X 194) on level 0
         o->lateral_line(p0,a0,pgc0);

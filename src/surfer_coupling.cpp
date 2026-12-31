@@ -78,7 +78,7 @@ void surfer_coupling::read(lexer *p, ghostcell *pgc)
     {
         if(p->mpirank==0)
         std::cout<<"\n!!! Z 60: "<<s<<" !!!\n"<<std::endl;
-        pgc->final();
+        pgc->final(true);
         exit(1);
     };
     if(p->A10!=5) stop("surfers ride the waves of NHFLOW (A 10 5)");

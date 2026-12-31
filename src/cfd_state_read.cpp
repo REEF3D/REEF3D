@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"turbulence.h"
+#include"rans_io.h"
 #include"sediment.h"
 #include<iostream>
 #include<fstream>
@@ -184,6 +185,8 @@ void cfd_state::read(lexer *p, fdm *a, ghostcell *pgc, turbulence *pturb, sedime
     pgc->start4(p,a->press,gcval_press);
 	pgc->start4(p,a->phi,gcval_phi);
 	pturb->gcupdate(p,a,pgc);
+    if(rans_io *r=dynamic_cast<rans_io*>(pturb))
+    r->eddyv0_restore(p,a,pgc);
 	pgc->start4(p,a->eddyv,24);
 	pgc->start4a(p,a->topo,gcval_topo);
 	pgc->start4(p,a->conc,40);

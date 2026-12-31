@@ -42,6 +42,8 @@ Author: Hans Bihs
 #include"sediment_f.h"
 #include"ks_map.h"
 #include"nhflow_amr_fill.h"
+#include"nhflow_thinbody.h"
+#include"nhflow_hullbody.h"
 #include"fdm_nhf.h"
 
 using namespace std;
@@ -64,6 +66,19 @@ void patch_fields(nhflow_amr_patch *c, const reefamr::ckpt_visit &v)
     if(c->sed!=nullptr && c->sed->ckpt_wln()!=nullptr)
     v("sed_WLN",'S',c->sed->ckpt_wln(),nullptr);
 
+    // X 15 8, X 15 10: the hull on the patch; without sediment at the end, below
+    auto hull = [&]()
+    {
+        if(c->d->hullbody==nullptr)
+        return;
+        auto fd = [&](const char *n, char k, double *V){ v(n,k,V,nullptr); };
+        nhflow_thinbody::ckpt_mobilities(c->d,fd);
+        c->d->thinbody->ckpt_fields(c->pp,fd);
+        c->d->hullbody->ckpt_fields(fd);
+    };
+    if(c->sed!=nullptr)
+    hull();
+
     // S 10: the slices and fields of the registry of the patch (the sediment objects; the arrays of the
     // flow among them once more), in the order of their construction; raw arrays are not grid arrays
     if(c->sed!=nullptr)
@@ -76,6 +91,14 @@ void patch_fields(nhflow_amr_patch *c, const reefamr::ckpt_visit &v)
         else
         v("reg",e.kind,(double*)e.V,nullptr);
     });
+    // the events of the breaking model, at the end: the arrays go by their order (checkpoints without them); with the
+    // sediment they are in the registry above
+    else
+    if(c->pmom!=nullptr && c->pmom->breaker()!=nullptr)
+    c->pmom->breaker()->ckpt_fields(c->pp,c->d,[&](const char *n, char k, double *V){ v(n,k,V,nullptr); });
+
+    if(c->sed==nullptr)
+    hull();
 }
 
 // S 10: the scalars of the sediment of every patch of this rank (lev, I0, I1, J0, J1, n, state)
@@ -171,6 +194,15 @@ bool nhflow_amr::ckpt_read(reefckpt &ck, string &msg)
     for(auto q : P)
     if((q->lev>=1 || q->blk>0) && NP(q)->pmom!=nullptr)
     NP(q)->pmom->ckpt_restored();
+
+    // the hull on the patches (a checkpoint without it: level 0 says so)
+    if(p0->X10>0 && ck.has("hullbody"))
+    for(auto q : P)
+    if((q->lev>=1 || q->blk>0) && NP(q)->d!=nullptr && NP(q)->d->hullbody!=nullptr)
+    {
+        NP(q)->d->thinbody->ckpt_restored(NP(q)->pp);
+        NP(q)->d->hullbody->ckpt_restored();
+    }
 
     // B 58 1: the bed roughness of the blocks and patches from the map of the case, not from the checkpoint (as at
     // the start, nhflow_amr.cpp): the map can be changed at a restart

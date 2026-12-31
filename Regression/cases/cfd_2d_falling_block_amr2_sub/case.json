@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_falling_block_amr2",
+ "np": 1,
+ "steps": 100,
+ "ctrl_add": [
+  "G 7 1"
+ ],
+ "description": "As cfd_2d_falling_block_amr2 with subcycling (G 7 1): the block passes the edges of both levels. A level by itself could not put its water back there (no curved surface or |lambda| > 0.5 on one side of an edge): -4.7 % at the end; with the balance over all levels at the end of the step 0.000 %, at most 0.05 % in between. The fluxes at the patch edge disagree once: one time step for all levels in the steps 81 to 100 (cfd_amr::sub_check).",
+ "tags": [
+  "2d",
+  "levelset",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr::lvc_step_begin, lvc_step_end, lvc_put (F 69 with subcycling in a closed domain)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -293,9 +293,31 @@ public:
         fd("si_Bx",'C',Bx); fd("si_By",'C',By); fd("si_BFx",'C',BFx); fd("si_BFy",'C',BFy);
         fd("si_nOmP",'F',nOmP.data()); fd("si_nHxo",'S',nHxo.data()); fd("si_nHyo",'S',nHyo.data());
         if(!nWLo.empty()) fd("si_nWLo",'S',nWLo.data());
+        // the wet pattern from which the next eta solve starts (si_eta2D::wd_start)
+        if(double *wd = wd_ckpt()) fd("si_wd",'S',wd);
+        // the non-hydrostatic pressure of the step before (A 520 > 0): phi, its face discharges (the estimate of the next
+        // step), the levels of the initial guess (1e30: none, ckpt_restored). The preconditioner is built new in the next
+        // step, after a restart and in the run that goes on
+        px("si_PHI",PHI); px("si_PHIo",PHIo); px("si_NQx",NQx); px("si_NQy",NQy);
+        if(nh)
+        {
+            if(nEtaP.size()!=nWLo.size() || nPhiP.size()!=nh_NC)
+            {
+            nEtaP.assign(nWLo.size(),1.0e30);
+            nPhiP.assign(nh_NC,0.0);
+            }
+        fd("si_nEtaP",'S',nEtaP.data()); fd("si_nPhiP",'C',nPhiP.data());
+        nh_lagc = 1000;
+        }
+        // A 505 1 with B 95 0: the reference step of the zones (rz_auto) is that of the start of the run
+        if(!rzB95.empty())
+        fd("si_B95",'S',rzB95.data());
+
         tracer_ckpt_fields(fd);
     }
-    void ckpt_restored() override { qini = true; }   // the face discharges of the checkpoint
+    nhflow_breaking* breaker() override final { return pbrk; }
+    double* wd_ckpt();
+    void ckpt_restored() override;                   // the face discharges of the checkpoint, the levels of the pressure
     double* stage_UH(fdm_nhf*,int,int) override final;
     void tracer_ckpt_fields(const std::function<void(const char*, char, double*)> &fd);
 
@@ -382,6 +404,7 @@ private:
     void rz_targets(lexer*, fdm_nhf*, ghostcell*);
     void rz_auto(lexer*, ghostcell*, fdm_nhf*);   // B 95 0 with A 505 1: the reference step of the zones from the grid
     bool rz_auto_done = false;
+    std::vector<double> rzB95;                    // B 95 of rz_auto for the checkpoints (A 505 1 with B 95 0; one value in a slice, 0: not set)
     void finish(lexer*, fdm_nhf*, ghostcell*);
     void level_ghosts(lexer*, fdm_nhf*, ghostcell*);
     void log(lexer*, fdm_nhf*, ghostcell*);
@@ -449,7 +472,8 @@ private:
     int hoT = -1;
     double hon1x = 1.0, hon1y = 0.0, hon2x = 0.0, hon2y = 1.0, hod1 = 0.0, hod2 = 0.0;
     void ho_turned(lexer*,ghostcell*);
-    void ho_estimate(lexer*,ghostcell*);
+    void ho_estimate(lexer*,fdm_nhf*,ghostcell*);
+    void dry_level(lexer*,fdm_nhf*,ghostcell*);     // hoE not below the bed
     bool ho_face(lexer*,int,int,int);
     bool ho_cell(lexer*,fdm_nhf*,int,int,int);
     void ho_gradient(lexer*,fdm_nhf*,int,double&,double&);
@@ -461,6 +485,7 @@ private:
     std::vector<char> nAct;
     std::shared_ptr<sflow_si_nh_lu> nhlu;
     std::shared_ptr<nhflow_si_nhmg> nhmg;
+    void nh_spacing(lexer *p, MPI_Comm comm, double &hx, double &hy);   // the mean distances of the columns
     static std::vector<char> nh_mask(int B, bool yd);    // the stored entries of the blocks (nh_assemble)
     std::shared_ptr<nhflow_si_nhmg> nhme, nhmp;     // A 507 1: the eta system (one unknown per column) and the phi system (K)
     int nh_lagc = 0, nh_lagit = 0, nh_lagnact = -1; // the preconditioner kept for some steps: steps since its refresh, the
@@ -499,6 +524,8 @@ private:
     std::vector<std::vector<double>> fgV, fgZ;   // FGMRES of the coupled system: the Krylov vectors (kept, allocated as needed)
     std::vector<std::vector<double>> fgVe, fgZe, fgVp, fgZp;   // the same for the eta and phi systems (A 507 1)
     std::vector<double> nEtaP, nPhiP;            // eta and phi of the step before (the initial guess)
+    size_t nh_NC = 0;                            // ... the size of nPhiP
+    std::vector<double> nPhiG;                   // phi at the start of the solve (nh_load overwrites PHI with the state of x)
     std::vector<double> nsx, nsF0, nsy, nmb, nmx, nmw, nmv;     // work vectors of nh_solve and nh_solve_mg (kept)
     // zero: x = 0 (F(0); no phi faces)
     void nh_residual(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero=false, bool rows=true);
@@ -529,6 +556,7 @@ private:
     void nh_mb_end(lexer*, fdm_nhf*, ghostcell*);
     void nh_solve(lexer*, fdm_nhf*, ghostcell*);
     int nh_islands(lexer*);     // groups of dry columns without an exit: a small wet area in their mass rows
+    int nh_wdhyd(lexer*, ghostcell*, const std::vector<char>&);    // the pattern does not settle: hydrostatic columns
     void nh_solve_mg(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&);
     void nh_cell(lexer*, fdm_nhf*, ghostcell*);
     void nh_cell_faces(lexer*, fdm_nhf*, double*, double*);
@@ -607,6 +635,23 @@ private:
     void df_cast(lexer*, fdm_nhf*, ghostcell*);
     std::vector<double> dfU, dfV, dfW, dfSU, dfSV, dfSW;
     slice4 dfWL, dfEta, dfC;
+
+    // cut columns of fixed solids over the whole water depth (nhflow_momentum_SI_cut.cpp): the open part of the columns
+    // (dfB) and of their faces (dfAx, dfAy), the distance of the columns to the solid (dfS)
+    bool dfcut = false, cutsaid = false;
+    slice4 dfB, dfS, dfCs;
+    slice1 dfAx;
+    slice2 dfAy;
+    void cut_geometry(lexer*, fdm_nhf*, ghostcell*);
+    void cut_flags(lexer*, ghostcell*);
+    void cut_faces(lexer*, ghostcell*);
+    void cut_forcing(lexer*, ghostcell*, double*, double*, double*, slice&);
+    void cut_omega(lexer*, fdm_nhf*, ghostcell*);
+    void cut_advection(lexer*, fdm_nhf*, double*, const double*);
+    // the open part of a face with water in it, 1 without cut columns; of the volume of a column
+    double cutx(int ii, int jj) { return dfcut && dfAx(ii,jj)>0.0 ? dfAx(ii,jj) : 1.0; }
+    double cuty(int ii, int jj) { return dfcut && dfAy(ii,jj)>0.0 ? dfAy(ii,jj) : 1.0; }
+    double cutb(int ii, int jj) { return dfcut && dfB(ii,jj)>0.0 ? dfB(ii,jj) : 1.0; }
 
     // 6DOF bodies (X 10 1 floating, 2 prescribed motion, 4 wavemaker; nhflow_momentum_SI_6dof.cpp) with the direct
     // forcing of the cells (X 15 0-5) as the fixed solids: the body moves once per step at its start with the loads of
@@ -761,6 +806,9 @@ private:
     // wave breaking (A 550 1/3/4): the breaking viscosity vb of the columns from the water level of the step, used in the
     // next step (horizontal diffusion of the predictor, column operator); nbrk_lim: its cap for the explicit diffusion
     nhflow_breaking *pbrk = nullptr;
+    double thin_depth(lexer*);          // A 546
+    void thin_ini(lexer*, ghostcell*);  // its default on a fine grid
+    double thin_cell=0.05;
     double vb_layer(lexer*, fdm_nhf*, int, int, int);
     bool faces_set=false;
 

@@ -1,0 +1,18 @@
+{
+ "base": "cfd_3d_shallow_barge_onestep",
+ "ctrl_set": {
+  "P 48": "18",
+  "P 49": "0"
+ },
+ "description": "cfd_3d_shallow_barge_onestep with a checkpoint every 18 steps: the uninterrupted run of cfd_3d_shallow_barge_onestep_restart.",
+ "tags": [
+  "3d",
+  "6dof",
+  "floating",
+  "levelset",
+  "checkpoint"
+ ],
+ "covers": [
+  "Acfd_ in the checkpoints"
+ ]
+}

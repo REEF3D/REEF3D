@@ -1,0 +1,17 @@
+{
+ "description": "discharge inflow (B 60) into a dry chute with a raised floor and a wedge at its end, the jet springs free into the air, F 81 1 with the cut cells of the solids (D 1 2): the velocity and the time step of the inflow at the start (PICFSF patch 0059), the water lets go of the edge (PICFSF patch 0060)",
+ "np": 1,
+ "steps": 500,
+ "tags": [
+  "quick",
+  "2d",
+  "inflow",
+  "pic"
+ ],
+ "covers": [
+  "ioflow_f::Qin: the area of the inflow from its ghost cells with F 81 1, 2",
+  "driver_ini_cfd: the first time step with an inflow",
+  "pic_f_phi: wall_release"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -51,8 +51,8 @@ sflow_structures::sflow_structures(lexer *p, fdm2D *b, ghostcell *pgc) : src(p),
     if(p->G1>0 || p->geo_mb>0 || p->geo_curv==1)
     stop(p,pgc,"not with mesh refinement, multi-block and curvilinear grids");
 
-    if(p->S10>0 || p->N60>0 || p->j_dir==0)
-    stop(p,pgc,"not with sediment (S 10), the device (N 60) and one cell in y");
+    if(p->S10>0 || p->j_dir==0)
+    stop(p,pgc,"not with sediment (S 10) and one cell in y");
 
     wd = p->wd;
     read(p,b,pgc);
@@ -540,8 +540,7 @@ void sflow_structures::begin(lexer *p, fdm2D *b, ghostcell *pgc, double t)
     }
 
     // bridges: open below the low chord
-    SLICELOOP4
-    sides(i,j) = 0.0;
+    clear(p,sides);
 
     for(face &f : fc)
     {
@@ -563,6 +562,23 @@ void sflow_structures::begin(lexer *p, fdm2D *b, ghostcell *pgc, double t)
     pgc->gcslparax(p,sides,4);
     pgc->gcslparacox(p,sides,14);
     }
+}
+
+void sflow_structures::clear(lexer *p, slice &f) const
+{
+    // the cells next to the structures, no others are set
+    for(const face &o : fc)
+    {
+        const int a2 = o.dir==1 ? o.i+1 : o.i, c2 = o.dir==2 ? o.j+1 : o.j;
+
+        if(o.i>=0 && o.j>=0)
+        f(o.i,o.j) = 0.0;
+
+        if(a2<p->knox && c2<p->knoy)
+        f(a2,c2) = 0.0;
+    }
+
+    each_cell([&](int a, int c) {f(a,c) = 0.0;});
 }
 
 void sflow_structures::close_faces(lexer*, slice &Hx, slice &Hy)
@@ -754,7 +770,7 @@ bool sflow_structures::converged(lexer *p, ghostcell *pgc, slice &eta)
         const double full = dt*(1.0/s.A1 + 1.0/s.A2);
         const double dz = s.z1-s.z2;
 
-        if(s.have0 && fabs(s.Qs-s.Q0)>1.0e-9*(1.0+fabs(s.Qs)))
+        if(s.have0 && fabs(s.Qs-s.Q0)>1.0e-9*(1.0+fabs(s.Qs)) && fabs(s.Qs-s.Q0)*full>=noise)
         s.resp = min(max(-(dz-s.dz0)/((s.Qs-s.Q0)*full),1.0e-4),1.0);
 
         s.have0 = true;
@@ -779,8 +795,7 @@ void sflow_structures::faces(lexer*, slice &qx, slice &qy) const
 
 void sflow_structures::sources(lexer *p)
 {
-    SLICELOOP4
-    src(i,j) = 0.0;
+    clear(p,src);
 
     for(const face &f : fc)
     if(!f.open)

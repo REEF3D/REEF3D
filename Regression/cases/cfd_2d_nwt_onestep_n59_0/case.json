@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_nwt_onestep",
+ "ctrl_set": {
+  "N 59": "0",
+  "N 63": "0"
+ },
+ "description": "cfd_2d_nwt_onestep with N 59 0 and N 63 0, the settings before N 59 2 and N 63 3 became the default of N 40 5.",
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "levelset"
+ ],
+ "covers": [
+  "control::parse: N 59, N 63 given"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,6 @@
+{
+ "description": "The dry 2-D granular column of cfd_2d_cpm_column_q89 (Q 67 1, Q 88 1e-4, Q 89 0.85) with the velocity gradient in the transfer of the grains to the grid (Q 95 1, patch 0097)",
+ "covers": ["CPM Q 95 (CPM_shear_implicit.cpp): the horizontal velocity of the grains taken to the centre of their cell with the gradient of the cell means, where all cells of the stencil are active"],
+ "np": 1, "steps": 100,
+ "tags": ["quick", "2d", "cpm"]
+}

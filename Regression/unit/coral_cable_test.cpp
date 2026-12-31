@@ -32,6 +32,7 @@
 #include<functional>
 #include<iostream>
 #include<memory>
+#include<sstream>
 #include<stdexcept>
 #include<string>
 #include<vector>
@@ -196,6 +197,33 @@ static void test_lazy_wave()
     const size_t im = std::find(ch.begin(), ch.end(), "umb.2_MBR") - ch.begin(), ic = std::find(ch.begin(), ch.end(), "umb.2_cmax") - ch.begin();
     check(ch.size()==v.size() && ic < v.size() && im < v.size() && v[im]==3.0*v[ic] && v[ic]==*std::max_element(c1.begin(), c1.end()),
           fmt("channels: largest curvature %.4f 1/m, times MBR %.3f", v[ic], v[im]));
+}
+
+// the same cable with its buoyancy as 35 modules of 1 m every 2 m (72 sections): the static start finds the shape of the smooth
+// buoyancy section (each module on its own limited the steps of the solver: part of the cable stayed on the seabed)
+static void test_modules()
+{
+    std::cout<<"lazy-wave power cable with separate buoyancy modules"<<std::endl;
+    std::string t = lazy_wave, sec;
+    const std::string smooth = "section buoys 70 28 ", type = "line_type buoys d 0.36 mass 85";
+    // per module of 1 m and 1 m of bare cable the volume and the mass of 2 m of the smooth section
+    t.replace(t.find(type), type.size(), fmt("line_type buoys d %.6f mass 110", std::sqrt(2.0*0.36*0.36 - 0.2*0.2)));
+    for(int i=0; i<35; ++i) sec += "section buoys 1 2 section cable 1 2 ";
+    t.replace(t.find(smooth), smooth.size(), sec);
+    coral_case c, d;
+    c.read_string(t, ".");
+    d.read_string(lazy_wave, ".");
+    std::ostringstream msg;
+    const mooring_system *s = nullptr, *q = nullptr;
+    for(const auto &l : c.m.load_list) if(auto *p = dynamic_cast<mooring_system*>(l.get())) {s = p; p->set_messages(&msg);}
+    for(const auto &l : d.m.load_list) if(const auto *p = dynamic_cast<const mooring_system*>(l.get())) q = p;
+    timeint tc(c.run.ti), td(d.run.ti);
+    tc.initialize(c.m, 0.0);
+    td.initialize(d.m, 0.0);
+    const Vec3 a = s->line_nodes(0).back() - q->line_nodes(0).back(), b = s->line_nodes(s->nlines()-2).front() - q->line_nodes(2).front();
+    const double hs = s->line_nodes(1 + 34).front()(2), hq = q->line_nodes(1).at(14)(2);
+    check(s->nlines()==73 && msg.str().empty() && a.norm() < 2.5 && b.norm() < 2.5 && std::fabs(hs - hq) < 1.5,
+          fmt("73 sections: the ends of the buoyancy %.2f and %.2f m, its middle %.2f m from those of the smooth section, no warning", a.norm(), b.norm(), std::fabs(hs - hq)));
 }
 
 static void test_input()
@@ -932,6 +960,7 @@ int main()
     test_joint();
     test_stiffener();
     test_lazy_wave();
+    test_modules();
     test_input();
     test_phases();
     test_coupled();

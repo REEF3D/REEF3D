@@ -119,12 +119,22 @@ public:
     // ... G 7 1: the level-0 cells under the patches (1, per cell of the level-0 arrays): the
     // predicted copy of level 0 does not force the body there (set by cfd_amr for its step)
     const char *amr_cover = nullptr;
+    const double *amr_own = nullptr;    // several bodies: the number of the nearest body of the level-0 cells (sixdof_cfd::fbown)
     // ... G 7 1: stage iter of the body with the step of a level (p->dt): the loads of its last
     // stage, the pose and the body velocities (the hull is cast on the patches, not on level 0)
     void amr_stage_cfd(lexer*, fdm*, ghostcell*, int);
+    // ... G 7 1: the loads of the pressure of the last synchronisation, which forces_stl adds to those of the
+    // pressure of the finest level (cfd_amr::sync_loads: begin, the loads again, end)
+    void amr_sync_begin();
+    void amr_sync_end();
+    void amr_sync_zero() { amr_sync_.setZero(); }
 
 private:
     
+    // G 7 1: the loads of the pressure of the last synchronisation; the loads before the one that is made
+    Eigen::Matrix<double,6,1> amr_sync_ = Eigen::Matrix<double,6,1>::Zero();
+    Eigen::Matrix<double,6,1> amr_sync_before_ = Eigen::Matrix<double,6,1>::Zero();
+
     // X 14 11: the loads of the pressure of a unit acceleration, the face velocities of the unit motion, the
     // pressures of the last solves and the log
     void added_mass_loads(lexer*, fdm*, ghostcell*, field&, int, double*);
@@ -138,6 +148,7 @@ private:
     void netForces_cfd(lexer*, fdm*, ghostcell*, double, bool);
     double Hsolidface(lexer*, fdm*, int,int,int);
     void face_normal(lexer*, fdm*, int, double&, double&, double&);
+    double cover_share(lexer*, fdm*, int, double);
     double Hsolidface_t(lexer*, fdm*, int,int,int);
     void geometry_parameters(lexer*, fdm*, ghostcell*);
     void geometry_ls(lexer*, fdm*, ghostcell*);

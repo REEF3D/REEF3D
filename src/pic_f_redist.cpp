@@ -59,7 +59,7 @@ void pic_f::redistance(lexer *p, fdm *a, const std::vector<char> &inband)
 
     // surface cells: closest point and distance, over the cells of the subdomain and S around
     std::vector<char> &iface = kn1;
-    iface.assign(size,0);
+    clear(p,iface,char(0));
     // (read at the surface cells only)
     std::vector<double> &cp = redc, &dist = redd;
     cp.resize(3*size);

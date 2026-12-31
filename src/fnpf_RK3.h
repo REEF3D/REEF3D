@@ -76,6 +76,8 @@ private:
     std::vector<unsigned char> bod_col;
     std::vector<unsigned char> bod_load;
     void body_band(lexer*,fdm_fnpf*,ghostcell*);
+    // the limit of the jet at the hull (fnpf_breaking::hull_jet) on Fz of the device
+    void device_jet(lexer*,fdm_fnpf*,ghostcell*);
     int dev_mask_state = 0;
     bool dev_loc = false;        // the columns of the point outputs are filled in this step
     long dev_locals = 0;

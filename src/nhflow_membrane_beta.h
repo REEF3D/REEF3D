@@ -63,6 +63,9 @@ Author: Hans Bihs
 #include"slice.h"
 #include"nhflow_bodyflux.h"
 
+// the two headers include each other: the condition of the open faces (nhflow_bodyflux.h), for nhflow_membrane_row
+namespace nhflow_bodyflux { inline bool on(lexer*, const fdm_nhf*); }
+
 // mobility of the vertical velocity correction in cell (i,j,k): compact difference of the nodes k, k+1,
 // exactly the vertical face of the Poisson matrix
 #define MBETAVAL (d->MBZ!=nullptr ? d->MBZ[IJK] : (d->MBETA!=nullptr ? d->MBETA[IJK] : 1.0))
@@ -352,7 +355,7 @@ inline void nhflow_membrane_row(lexer *p, fdm_nhf *d, int i, int j, int k, int n
     // holds: the 2D runs of X 15 11 and those of the wall up to REEF3D_mv14 had such open rows, 3D runs not.)
     const bool sw = (nhflow_srchull::wallp()&1)!=0;
     
-    if((p->X15==11 || sw) && p->X10>0 && d->FBUX!=nullptr && d->thinbody==nullptr && d->MBX!=nullptr 
+    if((nhflow_bodyflux::on(p,d) || (sw && p->X10>0)) && d->FBUX!=nullptr && d->thinbody==nullptr && d->MBX!=nullptr 
        && (sw ? nhflow_membrane_node_open(p,d,i,j,k) : MAX(MAX(MAX(bn,bs),MAX(bw,be)),MAX(bt,bb)))<=2.0e-4)
     {
         d->M.p[n] = 1.0;

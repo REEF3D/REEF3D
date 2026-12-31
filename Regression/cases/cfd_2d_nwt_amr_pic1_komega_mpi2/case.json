@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_nwt_amr_pic1",
+ "np": 2,
+ "ctrl_set": {
+  "T 10": "2"
+ },
+ "description": "cfd_2d_nwt_amr_pic1_komega_ckpt on two ranks.",
+ "tags": [
+  "2d",
+  "waves",
+  "pic",
+  "amr",
+  "turbulence",
+  "mpi"
+ ],
+ "covers": [
+  "cfd_amr: eddyv0 over the ranks"
+ ],
+ "architect": "Hans Bihs"
+}

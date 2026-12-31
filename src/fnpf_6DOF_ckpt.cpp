@@ -61,6 +61,10 @@ void fnpf_6DOF::grid_fields(fnpf_6DOF_grid *G, const ckpt_fd &fd, const ckpt_fi 
     fd("fb_psiD",'S',G!=nullptr ? G->psiD->V : nullptr);
     fd("fb_eta_ext",'S',G!=nullptr ? G->eta_ext->V : nullptr);
     fd("fb_fi_ext",'S',G!=nullptr ? G->fi_ext->V : nullptr);
+    
+    // the body nodes may come from the checkpoint: the columns of the bodies are not known until the next geometry
+    if(G!=nullptr)
+    G->bodybox.clear();
 }
 
 void fnpf_6DOF::ckpt_fields(const ckpt_fd &fd, const ckpt_fi &fi)
@@ -289,6 +293,10 @@ bool fnpf_6DOF::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double>
     }
 
     initialized = true;
+    
+    g0.bodybox.clear();
+    for(auto &G : gp)
+    G.bodybox.clear();
     
     // the body grids of the patches: those with the arrays of the checkpoint as they were, the
     // others set up at the restored pose

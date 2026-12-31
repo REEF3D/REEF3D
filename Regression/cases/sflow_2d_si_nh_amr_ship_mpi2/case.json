@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_si_nh_amr_ship",
+ "np": 2,
+ "same_as": "sflow_2d_si_nh_amr_ship",
+ "same_as_rtol": 0.001,
+ "same_as_skip": [
+  "*AMR_log.dat",
+  "*squat*"
+ ],
+ "description": "sflow_2d_si_nh_amr_ship on 2 ranks: the patches that follow the ship take the state of the non-hydrostatic pressure of the patches they replace, another set of patches than on one rank.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "adaptive",
+  "ship",
+  "6dof",
+  "mpi"
+ ],
+ "covers": [
+  "sflow_amr::ini_patch_old, sflow_momentum_SI::nh_state, ::q_fresh: the state of A 220 2/3 at a regrid"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -77,6 +77,7 @@ public:
     void refinement(lexer*, fdm*, ghostcell*, cfd_amr*) override;
     void start(lexer*, fdm*, ghostcell*) override;
     void step_begin(lexer*, fdm*, ghostcell*) override;
+    void pockets(lexer*, fdm*, ghostcell*) override;
     bool flip() const override { return true; }
     bool singlephase() const override { return true; }
     void stage_convection(lexer*, int, double, field&) override;

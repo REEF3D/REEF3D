@@ -120,7 +120,27 @@ void nhflow_forcing::forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof
     ray_cast(p, d, pgc, d->SOLID);
     // ************************
     
+    // open cell faces: again at the first stage, forcing_ini comes before the water levels of the start (F 72)
+    if(!d->openfix && !openlate)
+    {
+    openlate = true;
+    open_faces_ini(p,d,pgc);
+    
+        if(d->openfix)
+        {
+        LOOP
+        p->DF[IJK] = open_faces_solid(p,i,j) ? -1 : 1;
+        
+        pgc->startintV(p,p->DF,1);
+        pgc->gcsldf_update(p);
+        }
+    }
+    
     // solid forcing
+    if(d->openfix)
+    open_faces_forcing(p,d,pgc,alpha,d->U,d->V,d->W);
+    
+    else
     solid_forcing(p,d,pgc,alpha,d->U,d->V,d->W,WL);
     }
     
@@ -169,7 +189,7 @@ void nhflow_forcing::forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof
     
     if(solid_flag==1)
     LOOP
-    if(d->SOLID[IJK]<0.0)
+    if(d->openfix ? open_faces_solid(p,i,j) : d->SOLID[IJK]<0.0)
     p->DF[IJK]=-1;
 
     // a porous floating body (X 16) is fluid for the solver, not a solid

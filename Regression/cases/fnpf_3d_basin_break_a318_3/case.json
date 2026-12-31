@@ -1,0 +1,18 @@
+{
+ "base": "fnpf_3d_basin_break",
+ "ctrl_add": [
+  "A 318 3"
+ ],
+ "description": "fnpf_3d_basin_break (irregular waves in a basin with a slope, breaking A 350 1) with A 318 3: Fx, Fy at the free surface as the mean of the WENO5 gradients from both sides, Ex, Ey upwinded.",
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking"
+ ],
+ "covers": [
+  "FNPF A 318 3 without wetting and drying (fnpf_fsfbc::fsfdisc, x and y)"
+ ],
+ "architect": "Hans Bihs"
+}

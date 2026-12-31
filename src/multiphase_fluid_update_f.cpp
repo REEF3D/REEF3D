@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"multiphase_fluid_update_f.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"fdm.h"
 #include"ghostcell.h"
 
@@ -42,6 +43,8 @@ multiphase_fluid_update_f::~multiphase_fluid_update_f()
 
 void multiphase_fluid_update_f::start(lexer *p, fdm* a, ghostcell* pgc, field &ls1, field &ls2, field &u, field &v, field &w)
 {
+    cfd_share::drop(cfd_share::VISC);
+
 	double H1=0.0;
 	double H2=0.0;
 	double H3=0.0;

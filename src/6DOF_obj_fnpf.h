@@ -77,7 +77,9 @@ public:
     int ray_cast_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, slice&, int lim=-1, bool ghosts=true);
     // the part of the cell faces that the hull closes (6DOF_obj_fnpf_faces.cpp)
     void face_cuts_fnpf(lexer*, fdm_fnpf*, double*, const std::vector<int>&, bool);
-    void face_data_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, double*, double*, double*, double*, int lim=-1);
+    void face_data_fnpf(lexer*, fdm_fnpf*, ghostcell*, int, double*, double*, double*, double*, int lim=-1, const int *box=nullptr);
+    // box = {i0,i1,j0,j1}: the columns of the rank whose centres lie in x0 .. x1, y0 .. y1, and one more on every side
+    void columns_box(lexer*, double x0, double x1, double y0, double y1, int *box) const;
     void forces_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, double**, bool);
     // body-following time derivative chi = phi_t + V.grad(phi) (V = u_c + w x r): free-surface
     // Dirichlet data of the psi_0 solve, chi = phi_t + V.grad(phi) outside the footprint
@@ -110,8 +112,24 @@ public:
         }
     };
     void hull_point_set(lexer*, fdm_fnpf*, const Eigen::Vector3d &x, const Eigen::Vector3d &n, hull_point&);
+    
+    // the loads of several bodies at the same time (fnpf_6DOF::forces, host_par): the integrals of a body write its own
+    // data only. They look up the grid with these, posf_i, posf_j, posc_sig and ccslipol4 of the grid without their shared
+    // indices; where those would leave the regular search (a point outside of the grid), hull_odd is set and the
+    // body is integrated again on its own, with the functions of the grid
+    int hull_i(lexer*, double);
+    int hull_j(lexer*, double);
+    int hull_k(lexer*, int, int, double, double, double);
+    double hull_slice(lexer*, slice&, double, double);
+    void hull_threads(bool on) {hull_par = on; hull_odd = false;}
+    bool hull_again() const {return hull_odd;}
+    // forces_fnpf in two parts: the integrals of this rank, the reductions and the loads
+    void forces_fnpf_part(lexer*, fdm_fnpf*, double *psi0, double **psi, bool computeA, fnpf_force_sum&);
     // the water around the body whose momentum gives the mean loads: h the cell size at the body
     void momentum_zone(lexer*, double h);
+    // the horizontal rectangle of the hull along its heading: centre in that frame, cos, sin, half length, half width
+    bool hull_frame(lexer*, double *z) const;
+    bool momentum_box(lexer*, int cells, int *box) const;    // the columns it can reach and cells more, false: none
     double momentum_weight(double x, double y, bool plane) const {const double z[6]={mz_x0,mz_y0,mz_c,mz_s,mz_a,mz_b}; return momentum_weight(z,x,y,plane);}
     double momentum_weight(const double *z, double x, double y, bool plane) const;    // plane: 2D
     void momentum_sum(lexer*, fdm_fnpf*, const std::function<bool(double,double)>*, fnpf_force_sum&);
@@ -201,6 +219,8 @@ private:
     bool freeboard(lexer*, double, double, double) const;
     double c0z=0.0;   // z of the centre of gravity at the start
     
+    bool hull_par=false, hull_odd=false;   // hull_threads
+    
     void externalForces_fnpf(lexer*, ghostcell*, int, bool);
     
     // X 18: running mean of chi on a body-frame grid of cell size chim_h around the body
@@ -219,7 +239,7 @@ private:
     std::vector<double> cut_z;
     std::vector<char> cut_in;
     std::vector<float> cut_t[3];
-    std::vector<std::vector<double>> cut_hits;
+    std::vector<std::vector<double>> cut_hits, col_hits;
     
     std::vector<chim_level> chim_lev_;   // X 18 on the patches, by refinement level
 };

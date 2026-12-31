@@ -47,6 +47,8 @@ Architect: Hans Bihs
 
 void pic_f::redistribute(lexer *p, fdm *a, ghostcell *pgc)
 {
+    pic_lap lap(pic_lap::REDISTRIBUTE);
+
     const int iters = 4;
     std::vector<double> H;
 

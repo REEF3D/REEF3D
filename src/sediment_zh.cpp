@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"interface_width.h"
 #include"sediment_f.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -85,8 +86,11 @@ void sediment_f::topo_zh_update(lexer *p, fdm *a,ghostcell *pgc, sediment_fdm *s
 
 void sediment_f::bedchange_update(lexer *p, ghostcell *pgc)
 {
-    SLICELOOP4
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SLICEROWS4
     s->bedch(i,j) = s->bedzh(i,j) - s->bedzh0(i,j);
+    });
     
     pgc->gcsl_start4(p,s->bedch,50);
 }

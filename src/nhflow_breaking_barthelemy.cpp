@@ -60,6 +60,16 @@ Architect: Hans Bihs
 // Kirby 2016 in brackets): RN 0.2 % (0), RS1 15.7 % (8.0 %, 14.0 %), RP1 27.3 % (26.2 %, 28.9 %), RP2 31.3 % (30.1 %,
 // 31.7 %). The semi-implicit step loses about as much without a breaking model (RS1 10.3 %, RP1 26.5 %, RP2 29.5 %):
 // its crests do not reach the onset on RS1 (B <= 0.48) and the viscosity changes RP1 and RP2 by 1-2 points.
+//
+// Fixed solids (A 550 5): the run-up on a pile rises faster than A 554 c, but it is no breaking wave. Columns without seed
+// within the still-water depth of the waterline of a solid (A 581 - A 590) start no Kennedy event, and next to a breaking
+// deep-water crest (L_b/2) they carry none on; the deep-water breaker keeps its own viscosity there. RUNWAVE B14_01, pile
+// D 0.125 m, h 0.627 m, wave of H 0.23 m: a few columns at the pile switched 0.3 - 1.7 m^2/s on and off around the whole
+// pile from stage to stage, the force jumped from 31 to 139 N for 0.03 s; without them its peak is 36 N.
+//
+// Mesh refinement (G 1): one tracking over level 0 and the patches (breaking_crest3d, bc3_grid), a crest on the finest grid
+// at its position; the seed and the deep-water breakers are painted on every grid in its own cells, and every grid makes
+// its viscosity from its own deta/dt (nhflow_amr::kennedy_patches).
 
 #include"nhflow_breaking.h"
 #include"breaking_crest3d.h"
@@ -68,57 +78,9 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include<sys/stat.h>
 
-void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &eta_n)
+// horizontal velocity at the surface: the top layer extrapolated linearly from the two top layers
+void nhflow_breaking::crest_velocity(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    // once per time step, at t^n; the RK stages keep vb
-    if(p->count<=bt_count)
-    return;
-
-    bt_count = p->count;
-
-    const double t = p->simtime;
-
-    if(bt==nullptr)
-    {
-        bt = new breaking_crest3d(p);
-        bt->Bon = p->A359;
-        bt->slope_end = tan(p->A360*PI/180.0);
-        bt->deep = p->A367;
-        bt->Tdom = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
-        
-        // regular waves (periodic wave theories): the crest wavelength is at least the linear one of the period
-        // (breaking_crest3d: a ripple on the back face is no trough)
-        const bool regular = p->B90>0 && ((p->B92>=1 && p->B92<=8) || p->B92==11 || p->B92==70);
-        bt->Treg = regular ? bt->Tdom : 0.0;
-        
-        // A 550 5: the deep-water breakers of FNPF A 350 5 (fnpf_breaking_barthelemy.cpp, breaking_crest3d.h) with the
-        // same keys: onset A 359 - A 369/sqrt(N), b(S) of Romero et al. (2012) (A 367 1) or b(Gamma) of D18 (A 367 2),
-        // b <= A 407, duration A 408 T_b, energy <= A 409 of the breaker, limiting slope A 404, window A 411. The
-        // strength eps is dissipated by the breaking viscosity alone (A 412 is not used): NHFLOW has the velocity
-        // gradients of the roller, so the viscosity is matched to eps directly
-        if(p->A550==5)
-        {
-            bt->model = 5;
-            bt->BonN = MAX(p->A369,0.0);
-            bt->deep = (p->A367==1) ? 2 : ((p->A367==2) ? 1 : 0);
-            bt->bmax = MAX(p->A407,0.0);
-            bt->tau = MAX(p->A408,0.0);
-            bt->win = MAX(p->A411,1.0e-6);
-            bt->Slim = (p->A404>0.0) ? p->A404 : 1.0e20;
-            bt->fvisc = 1.0;
-            
-            // candidates (rays, log) below the lowest onset threshold (N = 30) and its B window
-            bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0) - bt->win));
-            
-            if(p->mpirank==0)
-            cout<<"A 550 5: deep-water breakers of A 350 5 (b <= "<<bt->bmax<<", duration "<<bt->tau<<" T_b, energy <= "
-                <<p->A409<<"), dissipated by the breaking viscosity; bores as A 550 4"<<endl;
-        }
-    }
-
-    bt->Hmin = 2.0*p->A544;
-
-    // horizontal velocity at the surface: the top layer extrapolated linearly from the two top layers
     const int kt = p->knoz-1;
 
     auto idx = [&](int ii, int jj, int kk) { return (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin; };
@@ -143,33 +105,136 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
 
     pgc->gcsl_start4(p,bt_us,1);
     pgc->gcsl_start4(p,bt_vs,1);
-    
-    // eta_n is copied from eta in the own cells only: without its ghost cells the crests next to a partition boundary
-    // were not found (B and the seed depended on the number of ranks) and the curvature across a side wall was wrong
-    pgc->gcsl_start4(p,eta_n,1);
+}
 
-    bt->detect(p,pgc,eta_n,bt_us,bt_vs,d->WL,brkzone_built ? brkzone.V : nullptr,t);
-
-    // the seed: front faces and bands of the breaking crest points, with their wavenumber
-    // painted behind the crest: A 502 L_k, L_k = tanh(k h)/k (h in shallow water; A 502 h reached over the trough
-    // behind the crest in deep water)
-    auto sback = [&](const bc3_point &R) { return p->A502*((R.kw>0.0) ? tanh(R.kw*R.wl)/R.kw : R.wl); };
-    auto integrand = [&](const bc3_point &R, double x, double y) { return 1.0; };
-    auto epsf = [&](const bc3_point &R) { return 1.0; };
-
+// the fields the tracking paints, set to 0
+void nhflow_breaking::crest_fields(lexer *p, bc3_grid &G)
+{
     SLICELOOP4
     {
         bt_vbs(i,j) = 0.0;
         brkkseed(i,j) = 0.0;
         brkHseed(i,j) = 0.0;
         brkseed(i,j) = 0;
+        bt_vbd(i,j) = 0.0;
+        bt_kwd(i,j) = 0.0;
+        bt_pa(i,j) = 0.0;
     }
 
+    G.vb = &bt_vbs;
+    G.brk = brkseed.V;
+    G.kw = &brkkseed;
     // A 577: the crest-to-trough height of the breaking crests for the breaker type (nhflow_breaking::kennedy_part)
-    bt->Hout = &brkHseed;
+    G.Hout = &brkHseed;
+
+    if(p->A550==5)
+    {
+        G.pa = &bt_pa;
+        G.vbd = &bt_vbd;
+        G.kwd = &bt_kwd;
+    }
+}
+
+void nhflow_breaking::crest_paint(lexer *p, nhflow_breaking *b0, bc3_grid &G, double shift)
+{
+    crest_fields(p,G);
+    bt_src = b0;
+
+    if(b0->bt!=nullptr)
+    b0->bt->paint(p,G,shift,true);
+}
+
+void nhflow_breaking::bt_ini(lexer *p)
+{
+    bt = new breaking_crest3d(p);
+    bt->Bon = p->A359;
+    bt->slope_end = tan(p->A360*PI/180.0);
+    bt->deep = p->A367;
+    bt->Tdom = (p->B90>0) ? ((p->wTp>0.0) ? p->wTp : p->wT) : 0.0;
+
+    // regular waves (periodic wave theories): the crest wavelength is at least the linear one of the period
+    // (breaking_crest3d: a ripple on the back face is no trough)
+    const bool regular = p->B90>0 && ((p->B92>=1 && p->B92<=8) || p->B92==11 || p->B92==70);
+    bt->Treg = regular ? bt->Tdom : 0.0;
+
+    // A 550 5: the deep-water breakers of FNPF A 350 5 (fnpf_breaking_barthelemy.cpp, breaking_crest3d.h) with the
+    // same keys: onset A 359 - A 369/sqrt(N), b(S) of Romero et al. (2012) (A 367 1) or b(Gamma) of D18 (A 367 2),
+    // b <= A 407, duration A 408 T_b, energy <= A 409 of the breaker, limiting slope A 404, window A 411. The
+    // strength eps is dissipated by the breaking viscosity alone (A 412 is not used): NHFLOW has the velocity
+    // gradients of the roller, so the viscosity is matched to eps directly
+    if(p->A550==5)
+    {
+        bt->model = 5;
+        bt->BonN = MAX(p->A369,0.0);
+        bt->deep = (p->A367==1) ? 2 : ((p->A367==2) ? 1 : 0);
+        bt->bmax = MAX(p->A407,0.0);
+        bt->tau = MAX(p->A408,0.0);
+        bt->win = MAX(p->A411,1.0e-6);
+        bt->Slim = (p->A404>0.0) ? p->A404 : 1.0e20;
+        bt->fvisc = 1.0;
+
+        // candidates (rays, log) below the lowest onset threshold (N = 30) and its B window
+        bt->Bcand = MIN(bt->Bcand, 0.9*(bt->Bon - bt->BonN/sqrt(30.0) - bt->win));
+
+        if(p->mpirank==0)
+        cout<<"A 550 5: deep-water breakers of A 350 5 (b <= "<<bt->bmax<<", duration "<<bt->tau<<" T_b, energy <= "
+            <<p->A409<<"), dissipated by the breaking viscosity; bores as A 550 4"<<endl;
+    }
+}
+
+void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &eta_n)
+{
+    // mesh refinement: a patch is painted from the tracking of level 0 (crest_paint)
+    if(brk_defer)
+    return;
+
+    // once per time step, at t^n; the RK stages keep vb
+    if(p->count<=bt_count)
+    return;
+
+    bt_count = p->count;
+
+    const double t = p->simtime;
+
+    if(bt==nullptr)
+    bt_ini(p);
+
+    bt->Hmin = 2.0*p->A544;
+
+    crest_velocity(p,d,pgc);
     
+    // eta_n is copied from eta in the own cells only: without its ghost cells the crests next to a partition boundary
+    // were not found (B and the seed depended on the number of ranks) and the curvature across a side wall was wrong
+    pgc->gcsl_start4(p,eta_n,1);
+
+    // the grids of the tracking: level 0, with mesh refinement also the patches of this rank
+    bool multi = false, gall = false;
+    std::vector<bc3_grid> GL(1,breaking_crest3d::grid0(p));
+    std::vector<fdm_nhf*> fd(1,d);
+    std::vector<nhflow_breaking*> fb(1,this);
+
+    GL[0].eta = &eta_n;
+    GL[0].us = &bt_us;
+    GL[0].vs = &bt_vs;
+    GL[0].WL = &d->WL;
+    GL[0].zone = brkzone_built ? brkzone.V : nullptr;
+    crest_fields(p,GL[0]);
+
+    if(bt_amr!=nullptr)
+    multi = bt_amr->crest_patches(p,pgc,GL,fd,fb,gall);
+
+    bt_time = t;
+    bt->detect(p,pgc,GL,t,multi,gall);
+
+    // the seed: front faces and bands of the breaking crest points, with their wavenumber
+    // painted behind the crest: A 502 L_k, L_k = tanh(k h)/k (h in shallow water; A 502 h reached over the trough
+    // behind the crest in deep water)
+    auto sback = [&](const bc3_point &R) { return p->A502*((R.kw>0.0) ? tanh(R.kw*R.wl)/R.kw : R.wl); };
+    const bc3_fn integrand = [&](const bc3_point &R, int ig, double x, double y) { return 1.0; };
+    auto epsf = [&](const bc3_point &R) { return 1.0; };
+
     if(p->A550!=5)
-    bt->rays(p,pgc,eta_n,d->WL,t,sback,integrand,epsf,bt_vbs,brkseed.V,&brkkseed);
+    bt->rays(p,pgc,GL,t,sback,integrand,epsf,nullptr,multi);
     
     // A 550 5: the deep-water breakers (mech 1) get the viscosity nu = eps / (dissipation per unit viscosity) in bt_vbd,
     // with the depth profile of nhflow_vbz (wavenumber k of the crest); the bores (mech 0) seed the Kennedy viscosity as
@@ -187,8 +252,11 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
         const double fn = (si && p->geo_curv==1) ? 1.0 : 2.0;
         const double fz = si ? 1.0 : 2.0;
         
-        auto integrand5 = [&](const bc3_point &R, double x, double y) -> double
+        const bc3_fn integrand5 = [&](const bc3_point &R, int ig, double x, double y) -> double
         {
+            lexer *p = GL[ig].p;
+            fdm_nhf *d = fd[ig];
+            auto idx = [&](int ii, int jj, int kk) { return (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin; };
             int ii = bt->cell_i(p,x), jj = bt->cell_j(p,y);
             
             // the nearest cell centre
@@ -246,7 +314,7 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
         };
         
         // not used (fvisc 1): breaking_crest3d decides the mechanism with a pressure integrand
-        const std::function<double(const bc3_point&, double, double)> integrand_pa = [&](const bc3_point &R, double x, double y) { return 0.0; };
+        const bc3_fn integrand_pa = [&](const bc3_point &R, int ig, double x, double y) { return 0.0; };
         
         // strength per unit crest length and density: a deep-water breaker b c_b^5/g (D18) over A 408 T_b, at most
         // A 409 of its energy g H_b^2 L_b/8; a bore (only its painted interval, the seed, is used) as FNPF
@@ -263,14 +331,7 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
             return 1.0;
         };
         
-        SLICELOOP4
-        {
-            bt_vbd(i,j) = 0.0;
-            bt_kwd(i,j) = 0.0;
-            bt_pa(i,j) = 0.0;
-        }
-        
-        bt->rays(p,pgc,eta_n,d->WL,t,sback,integrand5,epsf5,bt_vbs,brkseed.V,&brkkseed,&integrand_pa,&bt_pa,&bt_vbd,&bt_kwd);
+        bt->rays(p,pgc,GL,t,sback,integrand5,epsf5,&integrand_pa,multi);
         
         pgc->gcsl_start4(p,bt_vbd,1);
         pgc->gcsl_start4(p,bt_kwd,1);
@@ -290,4 +351,66 @@ void nhflow_breaking::breaking_barthelemy(lexer *p, fdm_nhf *d, ghostcell *pgc, 
 
     if(p->mpirank==0 && (p->count%p->P12==0))
     cout<<"breaking crest points: "<<bt->nbreak<<endl;
+}
+
+// checkpoints (P 48, I 45): the events (age, wavenumber, threshold, breaker height, plunging flag, onset column) at the end
+// of the step, the crests of the last wave (S 143), the impact turbulence (S 137) and the wavenumber of vb
+void nhflow_breaking::ckpt_fields(lexer *p, fdm_nhf *d, const std::function<void(const char*, char, double*)> &fd)
+{
+    if(p->A550<3)
+    return;
+
+    fd("brk_age",'S',brkage.V); fd("brk_k",'S',brkk.V); fd("brk_r",'S',brkr.V); fd("brk_h",'S',brkh.V);
+    fd("brk_p",'S',brkp.V); fd("brk_x",'S',brkx.V); fd("brk_y",'S',brky.V);
+    fd("brk_vbk",'S',d->vbk.V);
+
+    if(p->S137>0.0)
+    {
+        fd("brk_plk",'S',d->plk.V); fd("brk_plh",'S',d->plh.V); fd("brk_crc",'S',crc.V); fd("brk_crp",'S',crp.V);
+    }
+}
+
+// the crest tracking (A 550 4, 5), empty: there is none yet
+void nhflow_breaking::ckpt_state(std::vector<double> &v) const
+{
+    v.clear();
+
+    if(bt==nullptr)
+    return;
+
+    bt->ckpt_state(v);
+    v.push_back(bt_time);
+}
+
+void nhflow_breaking::ckpt_restore(lexer *p, const std::vector<std::vector<double>> &blobs, bool same)
+{
+    if(p->A550!=4 && p->A550!=5)
+    return;
+
+    std::vector<std::vector<double>> b = blobs;
+    double t = 0.0;
+
+    for(std::vector<double> &v : b)
+    {
+        // a checkpoint without the tracking (another breaking model, an earlier version): it starts anew
+        if(v.size()<10)
+        return;
+
+        t = v.back();
+        v.pop_back();
+    }
+
+    if(b.empty())
+    return;
+
+    bt_ini(p);
+
+    if(bt->ckpt_restore(p,b,same))
+    {
+        bt_time = t;
+        return;
+    }
+
+    delete bt;
+    bt = nullptr;
 }

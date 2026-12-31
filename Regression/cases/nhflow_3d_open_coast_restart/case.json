@@ -25,7 +25,7 @@
   "checkpoint"
  ],
  "covers": [
-  "iowave::ckpt_restore version 5, nhflow_lateral_restore"
+  "iowave::ckpt_restore version 6, nhflow_lateral_restore"
  ],
  "architect": "Hans Bihs"
 }

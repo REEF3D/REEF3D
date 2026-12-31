@@ -23,6 +23,7 @@ Authors: Hans Bihs, Alexander Hanke
 #include"interface_width.h"
 #include"fluid_update_rheology.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"rheology_f.h"
@@ -52,6 +53,8 @@ fluid_update_rheology::~fluid_update_rheology()
 
 void fluid_update_rheology::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &v, field &w)
 {
+    cfd_share::drop(cfd_share::VISC);
+
     const int gcval_ro = 1;
     const int gcval_visc = 1;
 
@@ -130,6 +133,8 @@ void fluid_update_rheology::start(lexer *p, fdm* a, ghostcell* pgc, field &u, fi
 // the core) and the fluid of the level set (water W 1 W 2, air W 3 W 4), see rheology_cfd_3phase.h
 void fluid_update_rheology::start_3phase(lexer *p, fdm* a, ghostcell* pgc, field &u, field &v, field &w)
 {
+    cfd_share::drop(cfd_share::VISC);
+
     rheology_cfd_3phase *s3 = rheology_cfd_3phase::self;
     
     const int gcval_ro = 1;

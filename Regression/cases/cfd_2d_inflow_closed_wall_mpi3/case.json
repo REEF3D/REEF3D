@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_inflow_closed_wall",
+ "np": 3,
+ "same_as": "cfd_2d_inflow_closed_wall",
+ "same_as_rtol": 1e-05,
+ "description": "cfd_2d_inflow_closed_wall on 3 ranks in a row, the closed region over two of them: the regions of the ranks joined across their sides, the pressure level in the same cell as on one rank.",
+ "tags": [
+  "quick",
+  "2d",
+  "levelset",
+  "solid",
+  "closed",
+  "inflow",
+  "mpi"
+ ],
+ "covers": [
+  "poisson_regions.cpp: a region across several ranks"
+ ]
+}

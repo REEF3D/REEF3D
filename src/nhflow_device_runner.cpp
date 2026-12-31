@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_device_runner.h"
+#include"host_threads.h"
 #include"nhflow_device.h"
 #include"nhflow_device_mb.h"
 #include"nhflow_amr.h"
@@ -104,6 +105,10 @@ nhflow_device_runner* nhflow_device_runner::create(lexer *p, fdm_nhf *d, ghostce
     pstep->pdev = r;
 
     dev->push(p,d);
+
+    // a restart (I 45): the state of the semi-implicit step (the face discharges, the transport) from the checkpoint
+    dev->si_push(p);
+
     r->tstart = pgc->timer();
 
     if(p->mpirank==0)
@@ -551,6 +556,25 @@ void nhflow_device_runner::dt_device(lexer *p, fdm_nhf *d, ghostcell *pgc)
     summary(p);
 }
 
+// a checkpoint (P 48): all fields and the state of the semi-implicit step to the host, as the CPU step leaves them (the
+// fields on the host are those of the last output)
+void nhflow_device_runner::state_host(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(mb!=nullptr)
+    {
+    mb->pull(p,true);
+    mb->si_pull(p);
+    }
+
+    else
+    {
+    dev->pull(p,d,true);
+    dev->si_pull(p);
+    }
+
+    pmom->sigma_update(p,d,pgc,d->WL);
+}
+
 void nhflow_device_runner::summary(lexer *p)
 {
     if(done || p->mpirank!=0)
@@ -564,6 +588,9 @@ void nhflow_device_runner::summary(lexer *p)
         <<double(dev->syncs())/n<<" waits per step, the host "<<1000.0*tstep/n<<" ms queuing and "<<1000.0*twait/n
         <<" ms waiting per step, "<<1000.0*tpull/n<<" ms for the fields ("<<fulls<<" times all), device busy "
         <<dev->busy_time()<<" s"<<endl;
+
+    if(dev->lateral_time()>0.0)
+    cout<<"NHFLOW device: the open sides of the coast on the host "<<1000.0*dev->lateral_time()/n<<" ms per step ("<<host_threads()<<" threads)"<<endl;
 
     if(!dev->solve_info().empty())
     cout<<"NHFLOW device: "<<dev->solve_info()<<endl;

@@ -40,6 +40,9 @@ Architect: Hans Bihs
 // discharge.) They stand in for the mirror images at that boundary in the water fraction
 // (pic_f::phi_build), and leave (pic_f::domain) only beyond the third layer. Their ids are
 // negative, so they do not meet those of the seeding and of pic_f::reseed.
+// The row at the surface (B 60) is a sub-cell of which only the part f is water: its particles come at 1/f of the
+// spacing. As a whole row or none it rounded the depth to the rows (49 mm in cells of 5 mm: 50 mm, 2 % too much water).
+// A part below 1/6 is left out, its spacing is longer than the three layers.
 
 void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
 {
@@ -101,7 +104,9 @@ void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
             {
                 double &l = last[row(cj,ck,qj,qk)];
 
-                if(l>1.0e29)
+                const bool empty = l>1.0e29;
+
+                if(empty)
                 l = xglo_s + 0.5*sx;
 
                 const double y = p->j_dir==1 ? p->YN[cj+marge] + (double(qj)+0.5)/double(npd)*p->DYN[cj+marge] : p->YP[cj+marge];
@@ -109,9 +114,28 @@ void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
                 const double gidx = ((double(cj+p->origin_j)*double(p->gknoz) + double(ck+p->origin_k))*double(ny) + double(qj))*double(npd) + double(qk);
                 int m = 0;
 
-                for(double x=l-sx; x>=xend; x-=sx, ++m)
+                // the part of the sub-cell under water, from the level of the inflow cell (as the inflow area, ioflow_f::Qin)
+                double f = 1.0;
+
+                if(!wavein)
                 {
-                    if(ipol(p,a->phi,4,x,y,z)<=0.0 || ipol(p,a->topo,4,x,y,z)<0.0)
+                    f = 0.5 + (a->phi.V[cell_index(p,i0-1,cj,ck)] + p->ZP[ck+marge] - z)*double(npd)/p->DZN[ck+marge];
+
+                    if(f<1.0/6.0)
+                    continue;
+
+                    f = f>1.0-1.0e-6 ? 1.0 : f;
+                }
+
+                const double sf = sx/f;
+
+                // the rows across the flume do not come in step
+                if(f<1.0 && empty)
+                l -= sf*fmod(0.618034*double((cj+p->origin_j)*ny + qj),1.0);
+
+                for(double x=l-sf; x>=xend; x-=sf, ++m)
+                {
+                    if((wavein && ipol(p,a->phi,4,x,y,z)<=0.0) || ipol(p,a->topo,4,x,y,z)<0.0)
                     continue;
 
                     pic_data q;
@@ -122,7 +146,7 @@ void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
                     q.id = -1.0 - ((double(p->count)*gin + gidx)*double(4*nl*npd) + double(m));
                     velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
                     if(apic)
-                    affine(p,q);
+                    affine(p,q,locate(p,q.x,q.y,q.z));
                     P.push_back(q);
                     ++mine;
                 }
@@ -159,7 +183,19 @@ void pic_f::inflow_level(lexer *p, fdm *a, ghostcell *pgc)
     }
 
     zb = pgc->globalmin(zb);
-    const double h = p->phimean - zb;
+
+    // the water at the inflow up to the lid (the surge at the start of a run): fsfinflow finds no surface there and falls
+    // back to the level of the start (F 60). That can lie under a raised floor, so the inflow stayed full to the lid for
+    // the rest of the run. The depth is then that up to the lid
+    double lid = -1.0e30;
+
+    if(xloc_s==xglo_s && p->nb6<0)
+    for(int n=0; n<p->gcin_count; ++n)
+    if(p->gcin[n][3]==1 && p->gcin[n][2]==p->knoz-1 && a->phi.V[cell_index(p,p->gcin[n][0]-1,p->gcin[n][1],p->gcin[n][2])]>=0.0)
+    lid = p->ZN[p->knoz+marge];
+
+    lid = pgc->globalmax(lid);
+    const double h = (lid>-1.0e29 ? lid : p->phimean) - zb;
 
     if(zb>1.0e29 || h<=0.0)
     return;

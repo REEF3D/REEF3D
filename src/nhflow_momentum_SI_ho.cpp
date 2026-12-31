@@ -87,7 +87,7 @@ void nhflow_momentum_SI::ho_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     {
     const int q = (ii-p->imin)*p->jmax + (jj-p->jmin);
-    hoC(ii,jj) = (p->flagslice4[q]>0 && p->wet[q]==1 && p->deep[q]==1 && !df_col(p,ii,jj)) ? 1.0 : 0.0;
+    hoC(ii,jj) = (p->flagslice4[q]>0 && p->wet[q]==1 && p->deep[q]==1 && !df_col(p,ii,jj) && !(dfcut && dfB(ii,jj)<1.0)) ? 1.0 : 0.0;
 
     // VRANS: no fourth-order stencil over a column with a porous cell
     if(vr && vrPc[q])
@@ -115,13 +115,15 @@ void nhflow_momentum_SI::ho_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
 }
 
 // eta of the estimate pass, for the explicit part of the gradient of eta^{n+1} in the second pass
-void nhflow_momentum_SI::ho_estimate(lexer *p, ghostcell *pgc)
+void nhflow_momentum_SI::ho_estimate(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     exchange4(p,pgc,etaI);
 
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
     for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
     hoE(ii,jj) = etaI(ii,jj);
+
+    dry_level(p,d,pgc);
 }
 
 // face (ii,jj) of direction dir (1: x, 2: y): the four cells of its stencil are wet deep fluid cells

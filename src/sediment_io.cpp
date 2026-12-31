@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"sediment_f.h"
 #include"sediment_curv.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"fdm2D.h"
@@ -181,18 +182,25 @@ void sediment_f::fill_PQ_sflow(lexer *p, fdm2D *b,ghostcell *pgc,slice &P, slice
     // curvilinear grid (G 50): the cell velocities and the normal velocities of the faces (sediment_curv.h)
     if(p->geo_curv==1)
     {
-    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
-    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    host_range(long(p->imax*p->jmax),[&](long q0, long q1)
     {
-        s->ub(ii,jj) = b->U(ii,jj);
-        s->vb(ii,jj) = b->V(ii,jj);
-    }
+        std::copy(b->U.V+q0,b->U.V+q1,s->ub.V+q0);
+        std::copy(b->V.V+q0,b->V.V+q1,s->vb.V+q0);
+    });
     
     sediment_curv::face_normals(p,pgc,s,1);
     inflow_PQ(p);
     
-    SLICELOOP4
+    // the vectors of the faces and cells for this bed update; not where they change on the way (waves S 110 and their
+    // formulas S 11 6-9) or come from other grids
+    if(pwaves==nullptr && pbedw==nullptr && grids==nullptr)
+    sediment_curv::store(p,s);
+    
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SLICEROWS4
     s->waterlevel(i,j) = b->hp(i,j);
+    });
     
     froude(p,nullptr,b);
 
@@ -207,8 +215,11 @@ void sediment_f::fill_PQ_sflow(lexer *p, fdm2D *b,ghostcell *pgc,slice &P, slice
     s->Q(i,j) = Q(i,j);
     
     // water depth (non-equilibrium S33 4, van Rijn reference concentration, Engelund-Hansen)
-    SLICELOOP4
+    sed_rows(p,[&](int i0, int i1)
+    {
+    SLICEROWS4
     s->waterlevel(i,j) = b->hp(i,j);
+    });
     
     pgc->gcsl_start1(p,s->P,10);
 	pgc->gcsl_start2(p,s->Q,11);
@@ -245,9 +256,12 @@ void sediment_f::froude(lexer *p, fdm_nhf *d, fdm2D *b)
     return;
 
     const double g = fabs(p->W22);
-    const int k0 = k;
 
-    SLICELOOP4
+    sed_rows(p,[&](int i0, int i1)
+    {
+        int k;
+
+    SLICEROWS4
     {
     s->frx(i,j) = s->fry(i,j) = 0.0;
 
@@ -278,8 +292,7 @@ void sediment_f::froude(lexer *p, fdm_nhf *d, fdm2D *b)
     s->frx(i,j) = u*c;
     s->fry(i,j) = v*c;
     }
-
-    k = k0;
+    });
 }
 
 void sediment_f::inflow_PQ(lexer *p)

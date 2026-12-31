@@ -24,6 +24,7 @@ Authors: Hans Bihs, Fabian Knoblauch
 #include"density_vof.h"
 #include"fluid_update_vof.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"heaviside.h"
@@ -41,6 +42,8 @@ fluid_update_vof::~fluid_update_vof()
 
 void fluid_update_vof::start(lexer *p, fdm* a, ghostcell* pgc,field& uvel, field& vvel, field& wvel)
 {
+    cfd_share::drop(cfd_share::VISC);
+
 	double H=0.0, Hro=0.0;
     double psiro;
 	p->volume1=0.0;

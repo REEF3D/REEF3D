@@ -46,6 +46,20 @@ void sixdof_geometry::read_stl(lexer *p, ghostcell *pgc)
 	    stl.open(str, ios_base::in);
     }
     
+    // without the file (on any rank) the run ends here
+    if(pgc->globalimax(stl.is_open() ? 0 : 1)>0)
+    {
+        if(p->mpirank==0)
+        {
+        cout<<endl<<"!!! 6DOF: X 180 1 reads the hull from floating";
+        if(id>0)
+        cout<<"-"<<id;
+        cout<<".stl, the file cannot be opened in the case folder !!!"<<endl<<endl;
+        }
+        
+        pgc->final(true);
+    }
+    
     tstart[entity_count]=tricount;
 	
 	count=tricount;

@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_device.h"
+#include"host_threads.h"
 #include"nhflow_device_kernels.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
@@ -47,6 +48,7 @@ Architect: Hans Bihs
 #include"met_forcing.h"
 #include"nhflow_breaking_profile.h"
 #include"nhflow_curv.h"
+#include"nhflow_momentum_SI.h"
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
@@ -165,10 +167,10 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     if(!sw.empty())
     w.push_back(sw);
     }
-    no(p->A520!=0 && p->A520!=2,"the projection A 520 1 (the device has the incremental projection A 520 2)");
+    no(p->A534!=1 && p->A520!=0 && p->A520!=2,"the projection A 520 1 (the device has the incremental projection A 520 2)");
 
     // the projection (A 520 2) as the device has it: nhflow_pjm_corr with nhflow_poisson_pcorr on the Cartesian grid
-    if(p->A520==2)
+    if(p->A520==2 && p->A534!=1)
     {
     no(p->A524!=2,"sigma gradients other than A 524 2");
     no(p->A529!=0,"implicit sigma cross terms (A 529 1)");
@@ -229,12 +231,12 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
     no(p->Z50>0,"people in the flood (Z 50)");
     no((p->G1>0 || p->geo_mb>0) && !mb,"mesh refinement and blocks (G 1, G 50 1)");
-    // the curvilinear grid (G 50): the explicit hydrostatic step on one block
-    no(p->geo_curv==1 && p->A520!=0,"the non-hydrostatic pressure on the curvilinear grid (A 520 2; A 520 0 is)");
+    // the curvilinear grid (G 50): the explicit hydrostatic step on one block, the semi-implicit step (nhflow_device_si.cpp)
+    no(p->geo_curv==1 && p->A520!=0 && p->A534!=1,"the non-hydrostatic pressure on the curvilinear grid in the explicit step (A 520 2; A 520 0 is)");
     no(p->geo_curv==1 && p->A560>0,"the turbulence models on the curvilinear grid");
     // (the semi-implicit step has the diffusion on the curvilinear grid: the compact Laplacian, nhflow_device_si.cpp)
     no(p->geo_curv==1 && p->A512!=0 && p->A534!=1,"the momentum diffusion on the curvilinear grid (A 512) in the explicit step");
-    no(p->geo_curv==1 && (p->B98==2 || p->B99==1 || p->B99==2),"relaxation zones on the curvilinear grid (B 98 2, B 99 1, 2)");
+    no(p->geo_curv==1 && p->A534!=1 && (p->B98==2 || p->B99==1 || p->B99==2),"relaxation zones on the curvilinear grid in the explicit step (B 98 2, B 99 1, 2)");
     no(p->geo_curv==1 && p->j_dir!=1,"the curvilinear grid with one cell in y");
     no(p->S10>0,"sediment (S 10)");
     no(p->L10>0,"Lagrangian particles (L 10)");
@@ -372,7 +374,7 @@ nhflow_device_backend* nhflow_device::make_backend(lexer *p, std::string &err)
     if(p->N60==1)
     {
 #if REEF3D_NHFLOW_METAL
-    b = nhflow_device_metal_create(err);
+    b = nhflow_device_metal_create(err,p->knoz);
 #else
     err = "the Metal GPU (N 60 1) exists only on macOS; N 60 2 or 3 for the reference device";
 #endif
@@ -428,7 +430,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     if(ar==nullptr && p->N60==1)
     {
 #if REEF3D_NHFLOW_METAL
-    be = nhflow_device_metal_create(err);
+    be = nhflow_device_metal_create(err,p->knoz);
 #else
     err = "the Metal GPU (N 60 1) exists only on macOS; N 60 2 or 3 for the reference device";
 #endif
@@ -483,7 +485,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
 
     long ntot=0;
 
-    nh = (p->A520==2);
+    nh = (p->A520==2 && p->A534!=1);          // (the semi-implicit step: cnh, nhflow_device_nh.cpp)
     // the implicit momentum diffusion: A 512 2, or A 512 0 with a turbulence model (nhflow_idiff, driver_logic_nhflow)
     dif = (p->A512==2 || (p->A512==0 && tm>0));
     brk = p->A550>0;
@@ -546,6 +548,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     if(pflow!=nullptr)
     pflow->nhflow_device_edges(p,d,&wv);
     ne = long(wv.ei.size());
+
+    // the open sides of a coast
+    if(pflow!=nullptr)
+    pflow->nhflow_device_lateral(p,lci,lcj,lz);
 
     zbg = false;
     for(long z=0; z<nz; ++z)
@@ -635,6 +641,34 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a=NA_SE0; a<=NA_SETB; ++a)
     len[a] = sion ? NS : 0;
     len[NA_SGE] = sion ? NHF_SG*NS : 0;
+    // the second-order time levels of one grid, Cartesian or curvilinear (nhflow_momentum_SI: tl2)
+    stl = sion && ar==nullptr && p->geo_mb==0 && p->G1==0 && !nhflow_momentum_SI::blockform();
+    for(int a : {NA_TLAU,NA_TLAV,NA_TLAW,NA_TLFX,NA_TLFY})
+    len[a] = stl ? N : 0;
+    len[NA_TLOM] = stl ? NF : 0;
+    for(int a : {NA_TLMX,NA_TLMY,NA_TLHX,NA_TLHY,NA_TLHC,NA_TLHE,NA_TLDT})
+    len[a] = stl ? NS : 0;
+    len[NA_TLWD] = stl ? 4*NS : 0;
+    // the relaxation zones of the step
+    // (A 505 1 on a Cartesian grid only)
+    szon = (stl && nz>0) ? (p->A505==1 && p->geo_curv!=1 ? 2 : 1) : 0;
+    szf = -1.0;
+    szg = zw.rg;
+    szb = zw.rb;
+    len[NA_RZS] = szon>0 ? 4*NS : 0;
+    len[NA_RZU] = len[NA_RZV] = szon>0 ? N : 0;
+    len[NA_RZD] = szon>0 ? NS : 0;
+    len[NA_RZG] = len[NA_RZB] = szon>0 ? nz : 0;
+    // the coupled system of eta and the non-hydrostatic pressure (A 520 > 0)
+    cnh = stl && p->A520>0;
+    for(int a : {NA_CWH,NA_CWO,NA_CAC,NA_CPW,NA_CDE,NA_CEP})
+    len[a] = cnh ? NS : 0;
+    for(int a : {NA_CWS,NA_CPH,NA_CPO,NA_CPG,NA_CNX,NA_CNY})
+    len[a] = cnh ? N : 0;
+    for(int a : {NA_CCX,NA_CCY})                       // the explicit part of a grid that is not orthogonal
+    len[a] = (cnh && p->geo_curv==1) ? N : 0;
+    len[NA_CZN] = cnh ? p->knoz+1 : 0;
+    len[NA_CMG] = cnh ? nh_levels(p) : 0;
     len[NA_SRED] = sion ? 8L*p->knox*NHF_RED : 0;
     if(sion)
     len[NA_VISC] = len[NA_EV] = N;
@@ -802,6 +836,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     li[NI_PAIR] = long(pairs.size() + rivs.size());
     li[NI_SBW] = 10*sbw;
     li[NI_SBC] = 6*sbw;
+    li[NI_CNB] = cnh ? 4*NS : 0;
     li[NI_TRF] = (p->A534==1 && p->A600>0) ? 2*NS : 0;
     li[NI_TRG] = (p->A534==1 && p->A600>0) ? std::max(p->P51,0) : 0;
     li[NI_SGE] = sgalloc ? 9*NS + 8 : 0;                     // the cells, the table, the neighbours, the reach
@@ -2177,6 +2212,24 @@ template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
     if(nh)
     get<R>(NA_P,d->P,NF);
 
+    // the pressure of the semi-implicit step, with its ghost cells (nhflow_momentum_SI::nh_solve)
+    if(cnh)
+    {
+    std::vector<double> ph(N);
+    get<R>(NA_CPH,ph.data(),N);
+    int i,j,k;
+
+    FLOOP
+    d->P[FIJK] = 0.0;
+
+    SLICELOOP4
+    for(k=0; k<p->knoz; ++k)
+    d->P[FIJK] = p->W1*ph[IJK];
+
+    if(spgc!=nullptr)
+    spgc->start7P(p,d->P,540);
+    }
+
     // wave breaking: the viscosity, the flags
     if(brk)
     {
@@ -2853,6 +2906,9 @@ void nhflow_device::stage(lexer *p, int s)
     run(NHK_level,K);
     }
 
+    if(!lci.empty())
+    lateral_level(p,Eo);
+
     // the ghost level of the open edges (fsfinflow_nhflow before gcsl_start4)
     if(ne>0)
     edgewl(Eo);
@@ -2996,6 +3052,13 @@ void nhflow_device::stage(lexer *p, int s)
     a[16]=offB[NB_F4]; a[17]=offB[NB_WET]; a[18]=offB[NB_DEEP];
     a[19] = nh ? int(offF[NA_P]) : -1; a[20]=offB[NB_F7]; a[21]=offF[NA_ZBE]; a[22]=offF[NA_ZBU];
     run(NHK_wrelax,K);
+    }
+
+    if(!lci.empty())
+    {
+    lateral_vel(p,UHo,VHo,WHo);
+    ghosts(gvel,avel,3);
+    pair(NA_U,NA_V);
     }
 
     {
@@ -3832,24 +3895,24 @@ void nhflow_device::balance(lexer *p, fdm_nhf *d)
     }
 }
 
-void nhflow_device::wave_targets(lexer *p)
+void nhflow_device::wave_targets(lexer *p, double t)
 {
     double ph=0.0, rp=0.0;
     int on=0;
-    pflow->nhflow_device_zones_time(p,ph,rp,on);
+    pflow->nhflow_device_zones_time(p,t,ph,rp,on);
 
     H0->wph = ph;
     H0->wrp = rp;
     H0->wsw = wsw | (on ? 16 : 0);
 
-    // an irregular wave: cos and sin of - w t - e of the components at simtime (wave_lib_irregular_1st::cache_time)
+    // an irregular wave: cos and sin of - w t - e of the components at t (wave_lib_irregular_1st::cache_time)
     if(!irrwe.empty())
     {
     const long M = long(irrwe.size()/2);
     std::vector<double> tm(2*M);
     for(long m=0; m<M; ++m)
     {
-    const double b = -irrwe[2*m]*p->simtime - irrwe[2*m+1];
+    const double b = -irrwe[2*m]*t - irrwe[2*m+1];
     tm[2*m] = cos(b);
     tm[2*m+1] = sin(b);
     }
@@ -3866,6 +3929,182 @@ void nhflow_device::wave_targets(lexer *p)
     a[6]=offF[NA_TU]; a[7]=offF[NA_TV]; a[8]=offF[NA_TW]; a[9]=offF[NA_WL]; a[10]=offF[NA_BED]; a[11]=offF[NA_ZP];
     a[12]=offF[NA_ICP]; a[13]=offF[NA_ICS]; a[14]=offF[NA_ISS]; a[15]=offF[NA_ITM];
     run(NHK_wtarget,K);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the open sides of a coast (iowave::nhflow_device_lateral): the columns of the zones and of the strips next to them go
+// to the fields of fdm_nhf, the host relaxes the zones and sets the ghost cells of the edges, and they go back
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+    // the time of the host in the sides
+    struct lat_clock
+    {
+        double &t;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        explicit lat_clock(double &q) : t(q) {}
+        ~lat_clock() {t += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();}
+    };
+}
+
+template<class R> void nhflow_device::lateral_columns(lexer *p, int a, double *v, bool in, bool zone)
+{
+    R *f = (R*)F + offF[a];
+    const bool sl = a==NA_WL || (a>=NA_E0 && a<=NA_E2);
+
+    host_par(int(lci.size()),[&](int q0, int q1)
+    {
+        for(int q=q0; q<q1; ++q)
+        if(!zone || lz[q]!=0)
+        {
+            const int i = lci[q], j = lcj[q];
+            const long c = sl ? long(IJ) : (long(i-p->imin)*p->jmax + (j-p->jmin))*p->kmax - p->kmin;
+
+            for(int k=0; k<(sl ? 1 : p->knoz); ++k)
+            if(in)
+            v[c+k] = double(f[c+k]);
+            else
+            f[c+k] = R(v[c+k]);
+        }
+    });
+}
+
+// the launches so far, the wet and deep flags
+void nhflow_device::lateral_sync(lexer *p)
+{
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string err;
+    be->sync(err);
+    ++nsync;
+    twait += std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
+
+    for(size_t q=0; q<lci.size(); ++q)
+    {
+        const int i = lci[q], j = lcj[q];
+        p->wet[IJ]  = B[offB[NB_WET]+IJ];
+        p->deep[IJ] = B[offB[NB_DEEP]+IJ];
+    }
+}
+
+void nhflow_device::lateral_start(lexer *p)
+{
+    lateral_sync(p);
+    const lat_clock clock(tlat);
+
+    auto col = [&](int a, double *v, bool in, bool zone)
+    {
+        if(bits==64) lateral_columns<double>(p,a,v,in,zone); else lateral_columns<float>(p,a,v,in,zone);
+    };
+
+    // the level is eta (single precision)
+    double *f[6] = {pd->U,pd->V,pd->W,pd->UH,pd->VH,pd->WH};
+    const int g[6] = {NA_U,NA_V,NA_W,NA_UH0,NA_VH0,NA_WH0};
+    for(int m=0; m<6; ++m)
+    col(g[m],f[m],true,false);
+    col(NA_E0,pd->eta.V,true,false);
+
+    for(size_t q=0; q<lci.size(); ++q)
+    {
+        const int i = lci[q], j = lcj[q];
+        pd->WL(i,j) = pd->eta(i,j) + pd->depth(i,j);
+    }
+
+    std::vector<double> eh;
+    pflow->nhflow_device_lateral_start(p,pd,hpgc,wv,eh);
+
+    // the ghost cells of the edges, for all stages (iowave::nhflow_open_edges_rk)
+    auto ghosts3 = [&](auto r)
+    {
+        using R = decltype(r);
+        R *X = (R*)F;
+
+        for(size_t e=0; e<eh.size(); ++e)
+        if(eh[e]>0.0)
+        {
+            const int i = wv.ei[e], j0 = wv.ej[e], dj = wv.es[e]==3 ? -1 : 1;
+
+            X[offF[NA_EDH]+2*e] = R(eh[e]);
+            X[offF[NA_EDH]+2*e+1] = R(eh[e]-pd->depth(i,j0));
+
+            for(int s=1; s<=3; ++s)
+            {
+                const int j = j0+s*dj;
+
+                for(int k=0; k<p->knoz; ++k)
+                for(int m=0; m<6; ++m)
+                {
+                X[offF[g[m]]+IJK] = R(f[m][IJK]);
+
+                if(m>=3)
+                for(int t=1; t<rk; ++t)
+                X[offF[g[m]+3*t]+IJK] = R(f[m][IJK]);
+                }
+            }
+        }
+    };
+
+    if(bits==64) ghosts3(double(0.0)); else ghosts3(float(0.0f));
+}
+
+void nhflow_device::lateral_level(lexer *p, int Eo)
+{
+    lateral_sync(p);
+    const lat_clock clock(tlat);
+
+    auto col = [&](int a, double *v, bool in)
+    {
+        if(bits==64) lateral_columns<double>(p,a,v,in,true); else lateral_columns<float>(p,a,v,in,true);
+    };
+
+    col(Eo,pd->eta.V,true);
+
+    for(size_t q=0; q<lci.size(); ++q)
+    {
+        const int i = lci[q], j = lcj[q];
+        pd->WL(i,j) = pd->eta(i,j) + pd->depth(i,j);
+    }
+
+    pflow->nhflow_device_lateral_level(p,pd);
+
+    // the wet columns: the dry ones keep the level of nhk_level
+    auto put = [&](auto r)
+    {
+        using R = decltype(r);
+        R *X = (R*)F;
+
+        for(size_t q=0; q<lci.size(); ++q)
+        if(lz[q]!=0)
+        {
+            const int i = lci[q], j = lcj[q];
+
+            if(p->wet[IJ]!=1 || p->deep[IJ]!=1)
+            continue;
+
+            X[offF[Eo]+IJ] = R(pd->WL(i,j) - pd->depth(i,j));
+            X[offF[NA_WL]+IJ] = R(pd->WL(i,j));
+        }
+    };
+
+    if(bits==64) put(double(0.0)); else put(float(0.0f));
+}
+
+void nhflow_device::lateral_vel(lexer *p, int UHo, int VHo, int WHo)
+{
+    lateral_sync(p);
+    const lat_clock clock(tlat);
+
+    double *f[6] = {pd->U,pd->V,pd->W,pd->UH,pd->VH,pd->WH};
+    const int g[6] = {NA_U,NA_V,NA_W,UHo,VHo,WHo};
+
+    for(int in=1; in>=0; --in)
+    {
+        for(int m=0; m<6; ++m)
+        if(bits==64) lateral_columns<double>(p,g[m],f[m],in==1,true); else lateral_columns<float>(p,g[m],f[m],in==1,true);
+
+        if(in==1)
+        pflow->nhflow_device_lateral_vel(p,pd);
+    }
 }
 
 void nhflow_device::step(lexer *p)
@@ -3885,11 +4124,14 @@ void nhflow_device::step(lexer *p)
     background(p);
 
     if(nz>0)
-    wave_targets(p);
+    wave_targets(p,p->simtime);
 
     // the open edges at the start of the step (inflow_nhflow, rkinflow_nhflow)
     if(ne>0)
     edges(p);
+
+    if(!lci.empty())
+    lateral_start(p);
 
     for(int s=0; s<rk; ++s)
     stage(p,s);

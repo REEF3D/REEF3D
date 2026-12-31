@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_open_coast",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "A 510": "11",
+  "N 47": "0.8"
+ },
+ "description": "nhflow_3d_open_coast with the semi-implicit free surface (A 510 11) at twice the time step: the open sides as Riemann faces with the ghost cells of iowave::nhflow_lateral_edge, the zones relaxed at the end of the step.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "zones",
+  "semi_implicit"
+ ],
+ "covers": [
+  "nhflow_momentum_SI: iowave::open_coast"
+ ],
+ "architect": "Hans Bihs"
+}

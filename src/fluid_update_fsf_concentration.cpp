@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"interface_width.h"
 #include"fluid_update_fsf_concentration.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"concentration.h"
@@ -47,6 +48,8 @@ fluid_update_fsf_concentration::~fluid_update_fsf_concentration()
 
 void fluid_update_fsf_concentration::start(lexer *p, fdm* a, ghostcell* pgc, field &u, field &v, field &w)
 {
+    cfd_share::drop(cfd_share::VISC);
+
 	double H=0.0;
 	double conc;
 	p->volume1=0.0;

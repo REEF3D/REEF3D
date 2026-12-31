@@ -494,15 +494,19 @@ void dem_f::feedback_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(B.ghost || !B.active || B.mode!=0)
         continue;
         dem_vec ap = (B.v - B.cpl.vprev)/p->dt;
+        // with the particle volume as porosity (E 28) the flow has n grad p: the pressure gradient of the resistance is
+        // on the solids already, and the reaction is the drag without it (n with the particle itself, aself)
+        const double ec = std::max(0.2,std::min(1.0,B.cpl.epsf));
+        const double K = porb(B) && PORFLOWNH ? std::max(0.2,ec-B.cpl.aself)*B.K : B.K;
         if(B.fixed)
-        B.cpl.Ffp = fixeddrag==1 ? dem_vec(-B.K*B.uf) : dem_vec(dem_vec::Zero());
+        B.cpl.Ffp = fixeddrag==1 ? dem_vec(-K*B.uf) : dem_vec(dem_vec::Zero());
         else
-        B.cpl.Ffp = -(B.K*(B.uf - B.v) + B.madd*(B.af - ap) + B.cpl.Flift);
+        B.cpl.Ffp = -(K*(B.uf - B.v) + B.madd*(B.af - ap) + B.cpl.Flift);
         for(int q=0; q<3; ++q)
         ffp[nf*n+q] = B.cpl.Ffp(q);
         ffp[nf*n+3] = B.cpl.vsub;
         // drag coefficient with respect to the (superficial) fluid velocity
-        ffp[nf*n+4] = B.K/std::max(0.2,std::min(1.0,B.cpl.epsf));
+        ffp[nf*n+4] = K/ec;
     }
     owner_to_ghosts(pgc,ffp,nf);
     vector<double> kd(nb,0.0);

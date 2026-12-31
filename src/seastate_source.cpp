@@ -183,6 +183,19 @@ double seastate_source::ustar_of(double U10) const
     return std::sqrt(met_drag(prm.drag,U10,prm.drag_cap,prm.drag_floor))*U10;
 }
 
+double seastate_source::breaker_height(double depth) const
+{
+    const double hm = prm.gamma*depth;
+
+    if(!prm.hmk || !(km_wam>0.0))
+    return hm;
+
+    // Battjes and Janssen (1978), the limit of Miche for the steepness
+    const double c = 0.88/km_wam;
+
+    return c*std::tanh(hm/c);
+}
+
 double seastate_source::Qb_bj(double Hrms, double Hm)
 {
     const double b = (Hm>0.0 && Hrms>=0.0) ? Hrms/Hm : 0.0;
@@ -607,7 +620,7 @@ void seastate_source::compute(const float *N, double depth, const float *k, cons
         // depth-induced breaking (Battjes-Janssen)
         if(prm.breaking && prm.breaking_model==1 && depth>0.0)
         {
-        const double Hm = prm.gamma*depth;
+        const double Hm = breaker_height(depth);
         const double bb = 8.0*Etot/(Hm*Hm);
 
         Qb = Qb_bj(std::sqrt(8.0*Etot),Hm);

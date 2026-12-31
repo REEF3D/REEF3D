@@ -1,0 +1,17 @@
+{
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 240,
+ "description": "FNPF A 350 5 in a steep short-crested sea (Hs 6 m, Tp 9 s, 8 directions, dx 5 m, theta-Robin): a breaking crest point has one heir per step, so a breaker does not run through its neighbours and the crests ahead (before, one breaker made most of the breaking crest points).",
+ "tags": [
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking",
+  "irregular"
+ ],
+ "covers": [
+  "breaking_crest3d::detect: the heir of a breaking crest point, the takeover on its front face"
+ ],
+ "architect": "Hans Bihs"
+}

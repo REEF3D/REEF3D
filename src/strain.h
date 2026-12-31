@@ -40,6 +40,7 @@ public:
     
     double Sij2(lexer*,fdm*);
 	double Qij2(lexer*,fdm*);
+    double stab_ratio(lexer*, fdm*, double);
     
 	double qij(lexer*,fdm*,int,int);
 	double pk(lexer*,fdm*,field&);

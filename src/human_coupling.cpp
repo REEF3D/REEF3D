@@ -97,7 +97,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
     {
         if(p->mpirank==0)
         std::cout<<"\n!!! Z 50: "<<s<<" !!!\n"<<std::endl;
-        pgc->final();
+        pgc->final(true);
         exit(1);
     };
 

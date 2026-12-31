@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include <cstdlib>
 #include <vector>
 #include <functional>
+#include <initializer_list>
 
 class lexer;
 class fdm_nhf;
@@ -145,6 +146,21 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_SRED,                        // ... the time step: per part of a row the maxima and limits (nhk_sred)
                 NA_SBF, NA_SBN, NA_SBQ,         // ... the boundary faces: their geometry, the numbers of the step, its layers
                 NA_SGF, NA_SGW,                 // ... the eta system on the GPU alone (si_gsolve): the face factors, the wet pattern
+                NA_TLAU, NA_TLAV, NA_TLAW,      // ... the second-order time levels of one grid (tl2): the acceleration of the step ...
+                NA_TLFX, NA_TLFY,               // ... the sources of the predictor ...
+                NA_TLOM,                        // ... omega of the step before (omegaF layout) ...
+                NA_TLMX, NA_TLMY, NA_TLHX, NA_TLHY,     // ... the face depths of the mass flux, of the step before (slices) ...
+                NA_TLHC, NA_TLHE, NA_TLDT,      // ... the cells of the fourth-order stencils, eta of the estimate, deta/dt ...
+                NA_TLWD,                        // ... the wall sides of the cells (4 per column) ...
+                // the relaxation zones in the semi-implicit step (nhk_srz): the rates and the target of eta (4 per column), the
+                // targets or the changes of UH, VH (cells), deta/dt without the damping (slice); per zone column -ln of the factors
+                NA_RZS, NA_RZU, NA_RZV, NA_RZD, NA_RZG, NA_RZB,
+                // the non-hydrostatic pressure in the semi-implicit step (A 520 > 0, nhflow_device_nh.cpp): slices ...
+                NA_CWH, NA_CWO, NA_CAC, NA_CPW, NA_CDE, NA_CEP, // ... the depth at t^{n+1/2}, of t^{n-1}, the non-hydrostatic
+                                                // columns, the wet area of the mass rows, eta^{n+1} - eta^n, eta^{n-1} ...
+                NA_CWS, NA_CPH, NA_CPO, NA_CPG, NA_CCX, NA_CCY, // ... cells: w*, phi, phi of the step before, the extrapolated phi ...
+                NA_CNX, NA_CNY,                 // ... the discharges of phi on the faces ...
+                NA_CZN, NA_CMG,                 // ... sigma of the interfaces, the matrix, the levels and the vectors of the solve
                 NA_HDX, NA_HDR, NA_HDP, NA_HDA, // ... the implicit horizontal diffusion of one grid (A 512 2, si_hdiff): the
                 NA_HDF, NA_HDD, NA_HDS, NA_HDPS,    // vectors of the CG, the face coefficients, the diagonal, the scalars, the sums
                 // the tracers and the density of the semi-implicit step (A 600, A 620; nhflow_device_tr.cpp): ...
@@ -208,6 +224,7 @@ enum nhf_int {NI_TOPK=0, NI_BEDK, NI_GL, NI_GW,
               NI_TRF,                           // the tracers: the boundary face of an x-, y-face of a slice ...
               NI_TRG,                           // ... the cells of the gauges P 51 ...
               NI_TRC,                           // ... the boundary cells and their faces (5 numbers each)
+              NI_CNB,                           // the coupled system (A 520 > 0): the boundary faces of the columns (4 each)
               NI_SGE,                           // the eta system on the GPU alone (si_gsolve): the cells (nhk_krows), the table
               NI_N};
 
@@ -296,7 +313,8 @@ struct nhf_rec
 
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
 #define REEF3D_NHFLOW_METAL 1
-nhflow_device_backend* nhflow_device_metal_create(std::string &err);
+//  knoz: the layers of the grid (the unknowns per column of the coupled system, a constant of the compilation)
+nhflow_device_backend* nhflow_device_metal_create(std::string &err,int knoz=0);
 #else
 #define REEF3D_NHFLOW_METAL 0
 #endif
@@ -356,6 +374,7 @@ public:
     //  REEF3D_NHFLOW_DEVICE_PROFILE=1 (Metal): the GPU time per kernel; with REEFMG_DEVICE_PROFILE=1 that of the solve
     std::string profile_report(double steps) const;
     double wait_time() const {return twait;}
+    double lateral_time() const {return tlat;}
     long launches() const {return nlaunch;}
     //  the multi-block grid: the launches of this grid held back by rec (on) as lane lane
     nhf_rec *rec=nullptr;
@@ -375,7 +394,7 @@ public:
 
 private:
     void stage(lexer*,int s);
-    void wave_targets(lexer*);
+    void wave_targets(lexer*, double t);  // at the time t
     void ghost(int g,int a,bool rest=false,long off=0);   // off: a sub-array of a (the extra stresses)
     void ghosts(const int *g,const int *a,int m);         // the lists g[] on the arrays a[], up to six in one launch
     //  a byte slice (NB_WET, NB_DEEP) with the list NG_WET
@@ -420,6 +439,7 @@ public:
     static std::string si_unsupported(lexer*,fdm_nhf*,bool mb=false);
     bool si_attach(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_SI*,std::string &err);
     void si_push(lexer*);
+    void si_pull(lexer*);        // ... and back to it (the checkpoints)
     void si_check(lexer*,fdm_nhf*,std::vector<std::pair<std::string,double>>&);
     bool si_on() const {return si!=nullptr;}
     //  after reduce(): the maxima of nhflow_timestep_SI (|U|, |V|, |W| of the wet cells, the water depth) and its smallest
@@ -471,6 +491,17 @@ private:
     double ttol=1.0e-6;           // the relative residual of the solves of the turbulence model (REEF3D_NHFLOW_DEVICE_TTOL)
     int sgh=1;                    // the half width of the filter of sigma_update (nhflow_filter)
     ghostcell *hpgc=nullptr;      // the projection: the solve on the host (set_solver)
+
+    // the open sides of a coast (iowave_nhflow_lateral.cpp): the host relaxes their columns (lci, lcj; lz: zone, else
+    // only read, the strips next to the zones) and sets the ghost cells of their edges
+    std::vector<int> lci, lcj;
+    std::vector<unsigned char> lz;
+    double tlat=0.0;              // time of the host in them
+    void lateral_start(lexer*);
+    void lateral_level(lexer*, int Eo);
+    void lateral_vel(lexer*, int UHo, int VHo, int WHo);
+    template<class R> void lateral_columns(lexer*, int a, double *v, bool in, bool zone);
+    void lateral_sync(lexer*);
     solver *hsolv=nullptr;
     std::vector<double> hpc;      // ... its correction
     std::vector<double> hrows;    // REEF3D_NHFLOW_DEVICE_CHECK: the rows of the last solve
@@ -564,6 +595,61 @@ private:
     bool si_allwet(long ub) const;
     //  A 512 2 on one grid: the implicit horizontal diffusion of the predictor (nhflow_momentum_SI::hdiffusion_implicit)
     bool hdon=false;
+    bool stl=false;              // the second-order time levels of one grid, Cartesian or curvilinear (tl2 of the CPU object) ...
+    bool tlini=false;            // ... omega of the step before exists ...
+    bool scvn=false;            // ... one curvilinear grid that is not orthogonal (cvE): the non-orthogonal part of the gradients
+    void si_dry_level(lexer *p);                 // eta of the solve as the level of the explicit gradient terms (dry_level)
+    void si_curv_corr(lexer *p, bool rhs);       // curv_corr_update
+    bool houx=false, houy=false; // ... uniform spacing in x, y: the fourth-order operators
+    void si_omega(const nhf_host_par &H, int det);
+    // the relaxation zones of the step (nhflow_momentum_SI::rz_targets, relax): szon 0 none, 1 after the solve (A 505 0), 2 in
+    // the step (A 505 1); szg, szb the factors of the zones of one reference step, szf the exponent they are on the device for
+    int szon=0;
+    double szf=-1.0;
+    std::vector<double> szg, szb;
+    void si_zones(lexer*);
+    void si_zone_run(const nhf_host_par &H, int form);
+    void si_relax(lexer*, const nhf_host_par &H);
+
+    // the non-hydrostatic pressure in the semi-implicit step (nhflow_device_nh.cpp)
+    struct nh_level {int nx=0, ny=0, rx=1, ry=1; long D=0, O=0, V=0, b=0, x=0;};
+    bool cnh=false;              // A 520 > 0 with the semi-implicit step of one grid ...
+    bool chist=false;            // ... a step before exists (the extrapolation of the start) ...
+    static const int cm=16;      // ... the vectors of FGMRES before a restart ...
+    std::vector<nh_level> cl;
+    std::vector<long> cV, cZ;
+    long czero=0, cpart=0, csc=0, cparts=0;
+    double cy[4]={0.0,0.0,0.0,0.0};
+    std::vector<char> clag;      // ... the kind of the columns when the hierarchy was built
+    bool cfresh=false, cwasfresh=false;
+    int clagc=0, clagit=0, cit1=0;
+    double clagdt=0.0, ctime=0.0, cworst=0.0;
+    long csolves=0, cpasses=0, siters_nh=0, creb=0, cnconv=0;
+    long nh_levels(lexer *p);
+    void nh_attach(lexer *p);
+    void nh_run(int kernel, int l, std::initializer_list<long> a, long n, int form=0, int col=0, int first=0, int slot=0);
+    void nh_build();
+    void nh_vcycle(long b0, long x0);
+    void nh_sum(int n, int form, int slot);
+    double nh_scalar(int m) const;
+    int nh_krylov(double r0, double beta, double stop, bool refresh, double &res);
+    void nh_faces(const nhf_host_par &H);
+    void nh_rows(const nhf_host_par &H, int kernel);
+    void nh_solve(lexer *p);
+    void nh_solve1(lexer *p, int nco);
+    void nh_curv_corr(const nhf_host_par&);
+    void nh_pattern0(lexer *p, int itwd);
+    void nh_allwet();
+    void nh_dryrows();
+    void nh_reset();
+    template<class R> int nh_islands(lexer *p);
+    template<class R> int nh_pattern(lexer *p);
+    template<class R> void nh_wdhyd(lexer *p, bool sw);     // the columns next to a dry one hydrostatic
+    std::vector<char> csw;                                  // the columns that changed in nh_pattern
+    template<class R> int nh_lagpat(lexer *p, bool set, long &nact);
+    std::string nh_info() const;
+    void si_tlbegin(lexer *p);
+    void si_tlwalls(lexer *p);
     int hdnc=0, hdns=0, hdnblk=0, hdbatch=2;
     bool hdzero=false;
     long hdcalls=0, hdits=0, hdsyncs=0;
@@ -600,8 +686,8 @@ public:
     void si_pend(lexer*,int pass);
     void si_assemble(lexer*);
     void si_asm_faces(lexer*);              // si_assemble in two: the faces ...
-    void si_asm_rhs(lexer*);                // ... the right-hand side (the refined patches between them)
-    void si_faces(lexer*);
+    void si_asm_rhs(lexer*,bool warm=false);                // ... the right-hand side (the refined patches between them)
+    void si_faces(lexer*,bool last=false);  // last: after the coupled solve (inflow or outflow of the open faces from q^{n+1})
     void si_end(lexer*);
     void si_reduce(lexer*);
     int si_stages() const {return srk;}

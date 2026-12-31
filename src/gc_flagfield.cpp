@@ -23,9 +23,12 @@ Author: Hans Bihs
 #include"ghostcell.h"
 void gcbl_reset_all(lexer*);
 #include"lexer.h"
+#include"cfd_share.h"
 
 void ghostcell::flagfield(lexer *p)
 {
+    cfd_flags_touched();
+
     gcbl_reset_all(p);
 
     for(i=0;i<p->imax*p->jmax*p->kmax; ++i)

@@ -1,0 +1,26 @@
+{
+ "base": "cfd_2d_falling_block_amr2_sub",
+ "ctrl_add": [
+  "X 10 1",
+  "X 11 0 0 1 0 0 0",
+  "X 21 500.0",
+  "X 110 0.31 0.37 0.0 0.01 0.62 0.68",
+  "P 48 25",
+  "P 49 0"
+ ],
+ "description": "cfd_2d_falling_block_amr2_sub with a box in free fall beside the water, with checkpoints: the one at step 50 lies in the steps with one time step for all levels (cfd_amr::step_small with bodies). F 69 against the water after the first step (lvc_vt). The uninterrupted run of the restart case.",
+ "tags": [
+  "2d",
+  "6dof",
+  "levelset",
+  "closed",
+  "amr",
+  "checkpoint"
+ ],
+ "covers": [
+  "cfd_amr::step_small with bodies (sixdof_cfd::amr_quiet, the loads and the hull shares at its end)",
+  "cfd_amr::lvc_body_end",
+  "cfd_amr::ckpt_write: lvc_vt"
+ ],
+ "architect": "Hans Bihs"
+}

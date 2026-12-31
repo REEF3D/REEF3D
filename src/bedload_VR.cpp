@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"bedload_VR.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -40,12 +41,14 @@ bedload_VR::~bedload_VR()
 
 void bedload_VR::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
 {
-    double Ti,r,f,Ts,Tb;
-	double qb;
     
     d50 = s->dk;
 	
-	SEDSLICELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double Ti,Ts,Tb,qb,rhowat,Rstar,Ds;
+
+	SEDROWS
     {
         qb=0.0;
         
@@ -67,6 +70,7 @@ void bedload_VR::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
 		
 		s->qbe(i,j) = qb;
 	}
+    });
     
     pgc->gcsl_start4(p,s->qbe,1);    
     

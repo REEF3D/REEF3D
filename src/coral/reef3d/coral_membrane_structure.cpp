@@ -22,6 +22,8 @@ Architect: Hans Bihs
 
 #include"coral/reef3d/coral_membrane.h"
 #include"lexer.h"
+#include"fdm_nhf.h"
+#include"slice.h"
 #include"ghostcell.h"
 #include<map>
 #include<Eigen/Sparse>
@@ -49,8 +51,10 @@ Architect: Hans Bihs
 //
 //   (m I + h C)(v^{n+1}) + h (h S + D)(v_a - v_b) = m v^n + h (F_spring + F^n + C v_f + weight + sinker)
 //
-// linearised backward Euler with the spring stiffness S and damper matrix D of the edges, sub-steps h of at
-// most 0.01 s, the fluid load held over the fluid time step. This is unconditionally stable. The equilibrium
+// backward Euler with the springs at the end of the step (coral_fabric_step: Newton from the linearised step with the
+// spring stiffness S and damper matrix D of the edges; the linearised step alone let slack nodes overshoot their edges
+// by up to a quarter, with single steps of ten times the tension), sub-steps h of at most 0.01 s, the fluid load held
+// over the fluid time step. This is unconditionally stable. The equilibrium
 // (F_structure + F_fluid = 0) is not affected; the dynamics carry an additional inertia of about rho R dt per
 // area (the membrane can move relative to the fluid of the last step only by the Darcy slip of the net force),
 // so fast deformations are damped: the flexible membrane is meant for the deformed shape under current, fill
@@ -527,26 +531,64 @@ void coral_membrane::advance_structure(lexer *p, double dt)
     Tmax_ = MAX(Tmax_, prm.EA*((x_[edge_[e][1]]-x_[edge_[e][0]]).norm() - L0_[e])/L0_[e]);
 }
 
-struct structure_factor
+void coral_membrane::stop(lexer *p, const string &why) const
 {
-    Eigen::SimplicialLDLT<Eigen::SparseMatrix<double> > solver;
-};
+    // the run has no meaning any more: say where it broke instead of carrying on with it
+    if(p->mpirank==0)
+    cout<<"\n!!! X 330 membrane "<<nMem<<" ("<<prm.name<<"), t = "<<p->simtime<<" s: "<<why<<" !!!\n"<<endl;
+    
+    MPI_Abort(pg_->mpi_comm,1);
+}
 
-void coral_membrane::free_factor()
+void coral_membrane::sample_bed(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    delete sfac_;
-    sfac_ = nullptr;
-    sfac_ok_ = false;
+    // height of the bed below the free nodes (contact); every rank samples the nodes in its subdomain
+    const size_t nn = x_.size();
+    vector<double> buf(2*nn,0.0);
+    
+    const double xs = p->XN[0+marge], xe = p->XN[p->knox+marge];
+    const double ys = p->YN[0+marge], ye = p->YN[p->knoy+marge];
+    
+    for(size_t q=0; q<nn; ++q)
+    {
+        const double x = x_[q](0), y = p->j_dir==1 ? x_[q](1) : p->YP[0+marge];
+        
+        if(att_[q] || x<xs || x>=xe || y<ys || y>=ye)
+        continue;
+        
+        buf[2*q] = p->ccslipol4(d->bed,x,y);
+        buf[2*q+1] = 1.0;
+    }
+    
+    MPI_Allreduce(MPI_IN_PLACE,buf.data(),(int)buf.size(),MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
+    
+    if(zbed_.size()!=nn)
+    zbed_.assign(nn,-1.0e20);
+    
+    int out=0;
+    
+    for(size_t q=0; q<nn; ++q)
+    if(buf[2*q+1]>0.0)
+    zbed_[q] = buf[2*q]/buf[2*q+1];
+    else if(!att_[q])
+    ++out;
+    
+    if(out>0 && !outside_ && p->mpirank==0)
+    cout<<"Membrane "<<nMem<<": WARNING "<<out<<" nodes have left the grid (t = "<<p->simtime<<"), the water does not see the fabric there"<<endl;
+    
+    outside_ = out>0;
 }
 
 void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector<Eigen::Matrix3d> &Cq, const vector<Eigen::Vector3d> &vseen,
-                                   const vector<Eigen::Vector3d> &xa0, const vector<Eigen::Vector3d> &xa1, bool reuse)
+                                   const vector<Eigen::Vector3d> &xa0, const vector<Eigen::Vector3d> &xa1, bool reuse, double rtol)
 {
-    // reuse (single step only): the matrix depends on the base geometry, dt and Cq, not on the loads or vseen; it is
-    // factorised at the first call after sfac_ok_ was reset and reused until the next reset (coupling iterations)
-    // linearised backward Euler of the mass-spring membrane from x_, vs_ over dt in nsub sub-steps, fluid load
-    // nf_ held, linearised in the node velocity with the matrices Cq about vseen; the attached nodes move from
-    // xa0 to xa1. Result in x_, vs_ (attached nodes: xa1 and their mean velocity).
+    // backward Euler of the mass-spring membrane from x_, vs_ over dt in nsub sub-steps, fluid load nf_ held, linearised
+    // in the node velocity with the matrices Cq about vseen; the attached nodes move from xa0 to xa1. Result in x_, vs_
+    // (attached nodes: xa1 and their mean velocity). The tension of the springs is taken at the end of the sub-step
+    // (coral_fabric_step: Newton with a line search); masses, dampers, hinges and collar are linear in the velocities.
+    // reuse (single step only, coupling iterations): the loads change little from one call to the next, it starts from the
+    // last solution and its matrix until fstep_ok_ is reset. rtol: of the
+    // velocities in the step of the springs
     const size_t nn = x_.size();
     const int ng = gm_.size();
     const double h = dt/double(nsub);
@@ -584,10 +626,22 @@ void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector
     
     typedef Eigen::Triplet<double> Trip;
     vector<Trip> trip;
-    Eigen::VectorXd rhs(3*ng), sol(3*ng);
+    Eigen::VectorXd rhs(3*ng), sol(3*ng), vn(3*ng);
+    
+    // the other iterations of a stage: only the right-hand side has changed
+    const bool guess = reuse && nsub==1 && fstep_ok_;
+    
+    if(!fstep_)
+    fstep_ = std::make_unique<coral_fabric_step>();
+    
+    coral_fabric_step &fs = *fstep_;
+    fs.compression = prm.compr;
+    fs.rtol = rtol;
+    fs.twod = p->j_dir==0;
     
     auto addblock = [&](int ga, int gb, const Eigen::Matrix3d &B)
     {
+        if(!guess)
         for(int r=0; r<3; ++r)
         for(int c=0; c<3; ++c)
         if(!(twod && (r==1 || c==1)))
@@ -607,6 +661,8 @@ void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector
         
         trip.clear();
         rhs.setZero();
+        fs.springs.clear();
+        fs.floors.clear();
         
         for(int g=0; g<ng; ++g)
         {
@@ -623,7 +679,7 @@ void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector
             
             rhs.segment<3>(3*g) += b;
             
-            if(twod)
+            if(twod && !guess)
             trip.push_back(Trip(3*g+1,3*g+1,1.0));
         }
         
@@ -648,24 +704,16 @@ void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector
             const Eigen::Vector3d ev = dx/L;
             const Eigen::Matrix3d P = ev*ev.transpose();
             
-            // spring force on a at x^n, tension only (fraction 'compression' of the stiffness in compression, default 1 %)
-            const double kef = L>L0_[e] ? ke_[e] : prm.compr*ke_[e];
-            const double geo = L>L0_[e] ? 1.0 - L0_[e]/L : 0.0;
-            const Eigen::Vector3d fa = kef*(L - L0_[e])*ev;
+            // springs: at the end of the sub-step (coral_fabric_step)
+            fs.springs.push_back({ga,gb,x_[a],x_[b],vs_[a],vs_[b],ke_[e],L0_[e]});
             
-            const Eigen::Matrix3d B = h*h*kef*(P + geo*(Eigen::Matrix3d::Identity() - P)) + h*ce_[e]*P;
+            const Eigen::Matrix3d B = h*ce_[e]*P;
             
             if(ga>=0)
-            {
-                addblock(ga,ga,B);
-                rhs.segment<3>(3*ga) += h*fa;
-            }
+            addblock(ga,ga,B);
             
             if(gb>=0)
-            {
-                addblock(gb,gb,B);
-                rhs.segment<3>(3*gb) -= h*fa;
-            }
+            addblock(gb,gb,B);
             
             if(ga>=0 && gb>=0)
             {
@@ -678,6 +726,13 @@ void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector
             else
             rhs.segment<3>(3*gb) += B*vs_[a];
         }
+        
+        // the bed: nodes near it can not go below it, 1 cm deep under a head of 1 m
+        if(!zbed_.empty())
+        for(int g=0; g<ng; ++g)
+        for(int q : gm_[g])
+        if(x_[q](2) < zbed_[q] + 2.0*prm.h)
+        fs.floors.push_back({g,x_[q](2),zbed_[q],100.0*p->W1*fabs(p->W22)*an_[q]});
         
         // bending hinges, linear in x: F_i = -hc K_i sum_j K_j x_j, implicit (matrix h^2 hc K_i K_j)
         for(size_t hh=0; hh<hinge_.size(); ++hh)
@@ -705,7 +760,11 @@ void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector
                     const int gc = gid[n[c]];
                     
                     if(gc>=0)
-                    addblock(gr,gc,kk*Eigen::Matrix3d::Identity());
+                    {
+                        if(!guess)
+                        for(int m=0; m<3; ++m)
+                        trip.push_back(Trip(3*gr+m,3*gc+m,kk));
+                    }
                     else
                     rhs.segment<3>(3*gr) -= kk*vs_[n[c]];
                 }
@@ -719,30 +778,36 @@ void coral_membrane::structure_solve(lexer *p, double dt, int nsub, const vector
         for(int g=0; g<ng; ++g)
         rhs(3*g+1) = 0.0;
         
-        if(reuse && nsub==1)
+        if(!guess)
         {
-            if(!sfac_ok_)
-            {
-                Eigen::SparseMatrix<double> A(3*ng,3*ng);
-                A.setFromTriplets(trip.begin(),trip.end());
-                
-                if(sfac_==nullptr)
-                sfac_ = new structure_factor;
-                
-                sfac_->solver.compute(A);
-                sfac_ok_ = true;
-            }
-            
-            sol = sfac_->solver.solve(rhs);
+            Afab_.resize(3*ng,3*ng);
+            Afab_.setFromTriplets(trip.begin(),trip.end());
         }
-        else
-        {
-        Eigen::SparseMatrix<double> A(3*ng,3*ng);
-        A.setFromTriplets(trip.begin(),trip.end());
         
-        Eigen::SimplicialLDLT<Eigen::SparseMatrix<double> > solver;
-        solver.compute(A);
-        sol = solver.solve(rhs);
+        for(int g=0; g<ng; ++g)
+        vn.segment<3>(3*g) = vs_[gm_[g][0]];
+        
+        if(guess)
+        sol = vfab_;
+        
+        if(!fs.solve(Afab_,rhs,vn,h,sol,guess))
+        stop(p,"the step of the fabric has no solution (loads or positions that are not finite numbers, vmax "+to_string(vmax_)+" m/s, largest tension "+to_string(Tmax_)+" N/m in the last step)");
+        
+        if(!fs.converged())
+        {
+            ++fabopen_;
+            
+            if(p->mpirank==0 && (fabopen_<=3 || fabopen_%1000==0))
+            cout<<"Membrane "<<nMem<<": step of the fabric not solved to the end in "<<fs.itmax<<" iterations (t = "<<p->simtime<<", "<<fabopen_<<" times)"<<endl;
+        }
+        
+        // all ranks solve the same step: the same result on all of them, whatever their processors make of the last digits
+        MPI_Bcast(sol.data(),(int)sol.size(),MPI_DOUBLE,0,pg_->mpi_comm);
+        
+        if(reuse)
+        {
+            vfab_ = sol;
+            fstep_ok_ = true;
         }
         
         for(int g=0; g<ng; ++g)

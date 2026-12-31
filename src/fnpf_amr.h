@@ -26,6 +26,8 @@ Architect: Hans Bihs
 #include"reefamr.h"
 #include"amr_grid_lookup.h"
 #include"fnpf_laplace.h"
+#include"fnpf_breaking.h"
+#include"breaking_crest3d.h"
 #include"reefamr_xzlu.h"
 #include<vector>
 #include<fstream>
@@ -84,9 +86,11 @@ using namespace std;
 //
 //  Regridding (G 2 steps, default 4) with the zone around the body (G 12) or the solution-adaptive
 //  flags (tag): surface jump G 20, second difference G 21, the shoreline G 22 (with G 30 1) and the
-//  breaking cells G 23 (with A 350 1).  The zone is aligned with x and y, and the layout is kept
+//  breaking cells G 23 (with A 350 > 0).  The zone is aligned with x and y, and the layout is kept
 //  while it covers the flagged tiles (lazy layout, reefamr_param::lazy), so that a moored body does
-//  not rebuild its patches every few steps.
+//  not rebuild its patches every few steps.  The hull of a body lies in one patch per level (body_whole,
+//  reefamr::body_boxes): where a relaxation zone, an in- or outflow or the dry band comes too close to the hull
+//  for that, the body is not refined on this level.
 //
 //  Coastline (A 343 1-3): the patches are fully wet; no patch within 4 level-0 cells (A 343 2, 3:
 //  8) of a dry or thin-film cell or of the coastline damping band (cell_unfit), checked at every
@@ -106,7 +110,7 @@ using namespace std;
 //  Scope of this version: refinement G 1 levels, G 10 boxes, G 11 boxes without
 //  refinement, G 4 tile width, G 12 zone around the body, G 20-23 adaptive flags; RK3 (A 310 3) or theta-Robin (A 310 5, fnpf_amr_theta.cpp: no bodies, G 30 1
 //  or G 7 1), wetting-drying
-//  A 343 0-3 (patches off the coast; A 343 1 with G 30 1 also over it), breaking A 350 0-4 (4: crests tracked on level 0, A 352 0), X 10 0 or 1, no ice (A 380 0),
+//  A 343 0-3 (patches off the coast; A 343 1 with G 30 1 also over it), breaking A 350 0-5 (4, 5: one crest tracking over all grids), X 10 0 or 1, no ice (A 380 0),
 //  A 324 (Picard on the cross-derivatives) and A 328 1 (in the rows), 3D and 2D grids (Cartesian).
 //  No refinement in the relaxation zones (B 96) and next to in- and outflow boundaries.
 
@@ -146,7 +150,7 @@ struct fnpf_amr_patch : public reefamr_patch
 
 class reefckpt;
 
-class fnpf_amr : public reefamr, public amr_column_lookup
+class fnpf_amr : public reefamr, public amr_column_lookup, public fnpf_crest_patches
 {
 public:
     // checkpoints (P 48, I 45; fnpf_amr_ckpt.cpp): the fields of the patches of this rank; the restart
@@ -185,7 +189,7 @@ public:
     void step_end(lexer*, fdm_fnpf*, ghostcell*);
 
     // theta-Robin (A 310 5, fnpf_theta; fnpf_amr_theta.cpp).  The patches take the step of level 0 with the
-    // same formulas (no relaxation zones, coastline or bodies on the patches; breaking A 350 1-3), the Robin rows of
+    // same formulas (no relaxation zones, coastline or bodies on the patches; breaking A 350 1-5), the Robin rows of
     // all grids are solved together (lap_core, with the in-column couplings xcol of the sz stencil):
     //   theta_predict    the tendencies at t^n, the nonlinear parts N, the predictor (s 0) and R of pass 0
     //   theta_surface    the state s (0 predictor, 1 corrector, 2 end of the step) of all grids consistent:
@@ -200,7 +204,7 @@ public:
     void theta_corrector(lexer*, ghostcell*, slice&, slice&, double theta, double beta);
     void theta_final(lexer*, ghostcell*, double theta);
     void theta_end(lexer*, ghostcell*);
-    // A 350 1-3: the damping of eta and Fifsf of the patches with their breaking viscosity at the start of the step,
+    // A 350 1-5: the damping of eta and Fifsf of the patches with their breaking viscosity at the start of the step,
     // level by level after level 0 (returns true if a patch damped); the detection and the filters on the patches
     // at the end of the step (true if they changed eta or Fifsf of a patch: consistency solve)
     bool theta_damping(lexer*, ghostcell*);
@@ -462,6 +466,18 @@ private:
     bool theta_mode = false;        // A 310 5: the detection is at the end of the step (theta_breaking), not in lap_solve
     void level_damping(int, ghostcell*, int, int, int, double);
     void patch_breaking(int, ghostcell*, int, double);
+    // A 350 4, 5: one crest tracking over level 0 and the patches (breaking_crest3d), run by level 0 once per step at
+    // t^n with the grids of crest_patches; the patches are painted from its rays (patch_breaking), with G 7 1 at every
+    // step of their level with the fronts moved on to its time
+    bool crest_patches(lexer*, ghostcell*, double, std::vector<bc3_grid>&, std::vector<fdm_fnpf*>&,
+                       std::vector<fnpf_breaking*>&, bool&) override;
+    void crest_mask();              // the covered cells and the cells around the patches (bc3_grid::cov)
+    bc3_grid crest_grid(int);       // the grid of a patch without its fields
+    vector<vector<char>> cmask;     // per grid id+1
+    int cmask_layout = -1;
+    vector<double> cshift;          // per level: the time shift of the last painting
+    fnpf_breaking* brk_obj(int g);
+    bool crest() const { return p0->A350==4 || p0->A350==5; }
 
     // solution-adaptive refinement (tag): surface jump G 20, second difference G 21, shoreline
     // G 22 (with G 30 1), breaking G 23 (with A 350 1)
@@ -500,6 +516,10 @@ private:
 
     // theta-Robin (A 310 5): the state of a patch
     void theta_delete(fnpf_amr_patch&);
+    // checkpoints: the time level before of a patch; its step size in the slice hist (0: none yet), set before writing and
+    // taken over after reading
+    void theta_ckpt_fields(fnpf_amr_patch&, const std::function<void(const char*, char, double*)>&);
+    void theta_ckpt_hist(bool write);
     void theta_rows(fnpf_amr_patch&, slice&, double);
 
     fdm_fnpf *c0;

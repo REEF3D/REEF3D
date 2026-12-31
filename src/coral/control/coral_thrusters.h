@@ -29,8 +29,9 @@ Architect: Hans Bihs
 //
 // Allocation: the forces with the smallest effort that give the demand tau = (X, Y, N about the reference point),
 //   min  sum_i w_i/2 |T_i|^2 + v_i/2 |T_i - T_i,last|^2 + s'Q s/2,    sum_i B_i T_i + s = tau,   T_i in C_i,
-//   w_i = (F_0/T_max,i)^2 (equal use), v_i = smooth w_i (thrusters that do not jump), s what cannot be given, Q large and larger in yaw:
-//   when the thrusters are not enough the heading is held first (a ship across the weather loses more than her place).
+//   w_i = (F_0/T_max,i)^2 (equal use), v_i = smooth w_i (thrusters that do not jump), s what cannot be given, Q large, in yaw
+//   5 times larger: when the thrusters are not enough both the place and the heading give way, the heading later. (The heading held
+//   at any price costs the place: a stern thruster may then not push sideways.)
 // Solved in the three multipliers of the demand: T_i = P_i((B_i' l + v_i T_i,last)/(w_i + v_i)) with the projection P_i on the
 // convex piece, and tau - sum B_i T_i(l) - Q^-1 l = 0 by Newton's method on the concave dual function. All combinations of
 // the pieces up to 4096 (the global minimum), beyond that one thruster after the other from the last choice.

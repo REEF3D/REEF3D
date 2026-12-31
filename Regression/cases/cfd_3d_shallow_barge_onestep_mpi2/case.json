@@ -1,0 +1,23 @@
+{
+ "base": "cfd_3d_shallow_barge_onestep",
+ "np": 2,
+ "control_set": {
+  "M 10": "2"
+ },
+ "ctrl_set": {
+  "M 10": "2"
+ },
+ "description": "cfd_3d_shallow_barge_onestep on two ranks, the barge across the edge of the subdomains.",
+ "tags": [
+  "quick",
+  "3d",
+  "6dof",
+  "floating",
+  "levelset",
+  "onestep",
+  "mpi"
+ ],
+ "covers": [
+  "sixdof_obj_cfd::added_mass_cfd across ranks"
+ ]
+}

@@ -331,6 +331,10 @@ public:
     // vegetation field (A 756 1): stems per m^2 per cell for the source terms
     void vegetation_field(slice *nv) {vN = nv;}
 
+    // a loss rate of the energy [1/s] per cell (i ny + j) and frequency, besides the source terms: the companion solution of
+    // the diffraction (A 718 4)
+    void loss_field(const vector<float> *w, int ny) {wls = w; wlny = ny;}
+
     // ice floes (A 380): concentration, thickness and floe diameter of the ice of every cell
     void ice_field(slice *c, slice *h, slice *D) {icC = c; icH = h; icD = D;}
 
@@ -581,6 +585,8 @@ private:
     const vector<float> *Nbs[4], *Nbs0[4];
     slice *wU, *wD;
     slice *vN = nullptr;
+    const vector<float> *wls = nullptr;
+    int wlny = 0;
     slice *icC = nullptr, *icH = nullptr, *icD = nullptr;
     bool second;
     bool ranged = false;

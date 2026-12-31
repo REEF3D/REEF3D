@@ -405,14 +405,14 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     solids = (p->solidread!=0 || p->toporead!=0) ? 1 : 0;
     geom_setup(p);
 
-    // F 69 with subcycling: what the corrections of the levels left (cfd_amr_lvc.cpp)
-    lvc_restl.assign(maxlev+1,0.0);
-    if(p->F69>0 && p->G7==1)
-    lvc_ckid = ckpt_registry::add_raw(p,lvc_restl.data(),(long long)lvc_restl.size(),false);
-
     // floating bodies: moved on level 0, the hull and its forcing on every grid
     b6 = (p->X10==1) ? dynamic_cast<sixdof_cfd*>(p6dof) : nullptr;
     bodies = (b6!=nullptr && b6->objects()>0) ? 1 : 0;
+
+    // F 69 with subcycling: what the corrections of the levels left (cfd_amr_lvc.cpp; with bodies: lvc_vt)
+    lvc_restl.assign(maxlev+1,0.0);
+    if(p->F69>0 && p->G7==1 && !bodies)
+    lvc_ckid = ckpt_registry::add_raw(p,lvc_restl.data(),(long long)lvc_restl.size(),false);
 
     // rod trees (Z 20): sampled and forced on the patches as well (rod_sample, rod_forces)
     rods = (p->Z20>0) ? 1 : 0;
@@ -456,8 +456,8 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     // the loads of the bodies on the finest grid at each hull triangle.  G 7 1: the finest level
     // advances the bodies with them.  G 7 0: level 0 advances them, with the loads of the patches
     // (those of its restricted pressure: the drag of a towed box 13 % below that of the uniform grid
-    // of the finest cells).  The coupling is stabilised with an artificial added mass of half the
-    // displaced fluid (sixdof_obj::cfd_added_mass): with the loads of the patches alone the
+    // of the finest cells).  The coupling is stabilised with an artificial added mass
+    // (sixdof_obj::cfd_added_mass; X 197 1 by itself, driver_logic_cfd): with the loads of the patches alone the
     // stage-to-stage oscillation of the loads of a light body grew, with G 7 0 in heave (decay,
     // density 500, validation 51), with G 7 1 in pitch (a box 0.25 x 0.12 of density 500 heeled
     // 10 degrees: stopped after 0.11 s; two boxes 4 cm apart in heave: the vertical force changed
@@ -469,7 +469,7 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     if(bodies && p0->X198>0 && sub==0)
     {
         if(p0->mpirank==0)
-        cout<<"!!! X 198 (fluid-momentum coupling) with the mesh refinement needs the subcycling (G 7 1): X 197 / the added mass of half the displaced fluid instead"<<endl;
+        cout<<"!!! X 198 (fluid-momentum coupling) with the mesh refinement needs the subcycling (G 7 1): the added mass X 197 instead"<<endl;
         
         p0->X198 = 0;
     }
@@ -479,10 +479,9 @@ cfd_amr::cfd_amr(lexer *p, fdm *a, ghostcell *pgc, momentum *pmom, pressure *ppr
     {
         b6->object(nb)->amr_loads = this;
         // the one-step scheme (N 40 5): the loads of p(n) carry the reaction to the last two steps of
-        // the body, the added mass of half the displaced fluid with the acceleration of the last step
-        // alone makes the coupling grow (a ship in shallow water); none as on a uniform grid, X 197 as given
-        const double am_default = (p0->N40==5) ? 0.0 : 0.5;
-        b6->object(nb)->set_cfd_added_mass(p0->X198>0 ? 0.0 : (p0->X197>0.0 ? p0->X197 : am_default));
+        // the body, an added mass with the acceleration of the last step alone makes the coupling grow (a
+        // ship in shallow water, half the displaced fluid); none as on a uniform grid, X 197 as given
+        b6->object(nb)->set_cfd_added_mass(p0->X198>0 ? 0.0 : MAX(p0->X197,0.0));
     }
     th_end.assign(maxlev+1,0.0);
     if(mom0->amr_stages()==3)
@@ -697,6 +696,7 @@ cfd_amr::~cfd_amr()
     for(cfd_amr_lmg &M : lmg)
     delete M.mg;
     delete zones0;
+    delete ppid0;
     sc_free();
     delete smat;
     if(lvc_ckid!=0)
@@ -844,6 +844,7 @@ void cfd_amr::free_patch(cfd_amr_patch *c)
     delete f;
     c->forces.clear();
     delete c->pmom;
+    delete c->ppid;
     delete c->p6dof;
     delete c->ppress;
     delete c->ppois;
@@ -1063,6 +1064,12 @@ void cfd_amr::patch_objects(r3patch *rp)
 
     if(bodies && !c->shadow)
     c->p6dof = new cfd_amr_6dof(pp,b6);
+
+    if(pp->F81==1 && pp->F41==2)
+    {
+        c->ppid = new field4(pp);
+        std::fill(c->ppid->V,c->ppid->V+(size_t)pp->imax*pp->jmax*pp->kmax,-2.0);
+    }
 
     // the forces on the solids (P 81): the force objects of the patch (cfd_amr_force.cpp)
     if(!c->shadow)
@@ -1607,7 +1614,7 @@ void cfd_amr::turb_step(int l)
 field& cfd_amr::kfield(int g, int m)
 {
     rans_io *r = dynamic_cast<rans_io*>(g<0 ? pturb0 : CP(g)->pturb);
-    return (m==0) ? r->kin : r->eps;
+    return (m==0) ? r->kin : (m==1 ? r->eps : r->eddyv0);
 }
 
 // the fields of patch id before its data: initialize, ioflow, the porous structures; no solids or
@@ -2482,8 +2489,13 @@ void cfd_amr::step(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *p6do
     if(ref)
     p->B30 = 0;
 
-    if(sub)
-    step_sub(p,a,pgc,pvrans,p6dof);
+    if(sub && sub_hold>0)
+    step_small(p,a,pgc,pvrans,p6dof);
+    else if(sub)
+    {
+        step_sub(p,a,pgc,pvrans,p6dof);
+        sub_check(p);
+    }
     else
     step_comp(p,a,pgc,pvrans,p6dof);
 
@@ -2905,7 +2917,8 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
     // REEF3D_AMR_VOLEDGE=1: the volume through the patch edges as the two levels see it (a diagnostic)
     volume_edge(p);
 
-    // the local volume correction over the leaf cells of all grids (F 69)
+    // the local volume correction over the leaf cells of all grids (F 69; step_small: at its end)
+    if(!in_group)
     lvc_correct(p,pgc);
 
     // the volume correction over the leaf cells of all grids (F 46 2, 3)
@@ -2920,8 +2933,8 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
         CP(id)->pturb->etimesave(CP(id)->pp,CP(id)->a,pgc);
     }
 
-    // adaptive refinement: regrid every G 2 steps
-    if(pic==nullptr)
+    // adaptive refinement: regrid every G 2 steps (step_small: after its last step)
+    if(pic==nullptr && !in_group)
     {
     if(adapt && p->G2>0 && p->count%p->G2==0)
     regrid(p,pgc);

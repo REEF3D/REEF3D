@@ -23,6 +23,7 @@ Author: Hans Bihs
 #ifndef DRIVER_H_
 #define DRIVER_H_
 
+#include<functional>
 #include"increment.h"
 
 class field;
@@ -137,6 +138,8 @@ public:
     // the hooks of the modules (driver_ckpt.cpp) for the run part (reefrun_ckpt.h)
     void ckpt_read();
     std::string ckpt_unsupported();
+    // thin walls in the water of NHFLOW (membranes X 330, walls of coral.txt): their fields on the grid, written or read
+    void ckpt_walls(const std::function<void(const char*,char,double*)>&, bool restore);
     reefrun_ckpt& ckpt();
     reefrun_ckpt *rck = nullptr;
     

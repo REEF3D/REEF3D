@@ -108,6 +108,9 @@ public:
     double *FBUY = nullptr;     //   velocity of the body at the x and y faces (i+1/2,j,k), (i,j+1/2,k),
     double *FBWZ = nullptr;     //   its vertical velocity at the cell centres,
     int *FBNEAR = nullptr;      //   columns near the body; else unallocated
+    bool openfix = false;       // the same fluxes with the fixed solids over the whole depth (nhflow_forcing_open.cpp): velocity 0,
+    double *LSFIX = nullptr;    //   and the distance of the columns to them (> 0 water)
+    slice4 *DRYLIM = nullptr;   //   and the part of the outflow that a cut column can give
     double *FBDU = nullptr;     //   change of the cell velocities by the forcing of the stage, x and y,
     double *FBDV = nullptr;
     double *RKX = nullptr;      //   velocity of a face less the mean of its two cells, as the stages before left it, x and y

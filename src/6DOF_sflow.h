@@ -81,6 +81,8 @@ public:
     int sflow_windows() const override final {return win ? number6DOF : 0;}
     bool sflow_press_window(lexer*, int, int&, int&, int&, int&, std::vector<double>&, std::vector<double>&) override final;
     void sflow_window_cells(int nb, int &i0, int &i1, int &j0, int &j1) const override final {fb_obj[nb]->window_hull(i0,i1,j0,j1);}
+    bool sflow_ahead(lexer*) const override final;
+    void sflow_hold(bool) override final;
     void sflow_step_end(lexer*, fdm2D*, ghostcell*) override final;
     double sflow_dt_cap() const override final {return dt_cap;}
     double dt_cap = 1.0e20;
@@ -129,6 +131,8 @@ private:
     slice4 press_l;     // the pressure for the loads (press_loads)
     bool mid = false;
     bool win = false;           // SFLOW on a device: the windows around the hulls (sflow_window)
+    bool started = false;       // ... the ships have made a step
+    bool held = false;          // ... sflow_hold: the pressure of before is in press_n
     bool fsall = false;         // ... just switched on: the level set of all cells once
     std::vector<sflow_cells> pw;        // ... the windows of the pressure of the step before
 

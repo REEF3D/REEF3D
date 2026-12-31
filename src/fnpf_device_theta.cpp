@@ -197,6 +197,93 @@ void fnpf_device::th_break(lexer *p)
     th_gamma = 0.0;
 }
 
+// A 406: the state at t^n before the damping of the step: eta and Fifsf with their ghost cells, N and the tendencies of the
+// step before, the breaking viscosity. w^n is FA_TWN and the potential of the pass before FA_TXO, which a failed solve
+// does not touch
+void fnpf_device::th_save()
+{
+    fnk_host_par G = *H0;
+    G.n = int(NS);
+    G.a[0] = int(offF[FA_E0]); G.a[1] = int(offF[FA_TSE]);
+    run(FNK_copya,G);
+    G.a[0] = int(offF[FA_F0]); G.a[1] = int(offF[FA_TSF]);
+    run(FNK_copya,G);
+
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    H.sv = 7;
+    a[0] = int(offF[FA_TNEO]); a[1] = int(offF[FA_TSN]); a[2] = int(offF[FA_TNFO]); a[3] = int(offF[FA_TSM]);
+    run(FNK_th,H);
+    a[0] = int(offF[FA_TEKO]); a[1] = int(offF[FA_TSJ]); a[2] = int(offF[FA_TFKO]); a[3] = int(offF[FA_TSK]);
+    run(FNK_th,H);
+
+    if(brk)
+    {
+    a[0] = a[2] = int(offF[FA_VB]); a[1] = a[3] = int(offF[FA_TSV]);
+    run(FNK_th,H);
+    }
+
+    sv_vbmax = vbmax;
+}
+
+void fnpf_device::th_restore()
+{
+    fnk_host_par G = *H0;
+    G.n = int(NS);
+    G.a[0] = int(offF[FA_TSE]); G.a[1] = int(offF[FA_E0]);
+    run(FNK_copya,G);
+    G.a[0] = int(offF[FA_TSF]); G.a[1] = int(offF[FA_F0]);
+    run(FNK_copya,G);
+
+    fnk_host_par H = *H0;
+    columns(H);
+    int *a = H.a;
+
+    H.sv = 7;
+    a[0] = int(offF[FA_TSN]); a[1] = int(offF[FA_TNEO]); a[2] = int(offF[FA_TSM]); a[3] = int(offF[FA_TNFO]);
+    run(FNK_th,H);
+    a[0] = int(offF[FA_TSJ]); a[1] = int(offF[FA_TEKO]); a[2] = int(offF[FA_TSK]); a[3] = int(offF[FA_TFKO]);
+    run(FNK_th,H);
+    a[0] = a[2] = int(offF[FA_TWN]); a[1] = a[3] = int(offF[FA_FZ]);
+    run(FNK_th,H);
+
+    if(brk)
+    {
+    a[0] = a[2] = int(offF[FA_TSV]); a[1] = a[3] = int(offF[FA_VB]);
+    run(FNK_th,H);
+
+    if(ng1>0)
+    {
+    G.n = int(ng1);
+    G.a[0] = int(offF[FA_VB]); G.a[1] = int(offI[FI_G1]);
+    run(FNK_ghosts,G);
+    }
+    }
+
+    // the potential: that of the pass before
+    H.sv = 2;
+    a[0] = l0(RMG_DX,FA_X); a[8] = int(offF[FA_TXO]);
+    run(FNK_unp,H);
+
+    th_disc(FA_E0,FA_F0);
+
+    vbmax = sv_vbmax;
+    th_adv_on = false;
+    th_tol = 0.0;
+    fail.clear();
+}
+
+bool fnpf_device::finite() const
+{
+    for(long n=0; n<3L*H0->knox; ++n)
+    if(!std::isfinite(val(FA_VM,n)))
+    return false;
+
+    return true;
+}
+
 // fsfdisc of E, F and the sigma metrics with the column data (for fnk_fz and the velocities)
 void fnpf_device::th_grid(lexer *p, int E, int F)
 {

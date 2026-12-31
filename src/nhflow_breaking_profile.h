@@ -32,6 +32,11 @@ Architect: Hans Bihs
 // A 550 4, 5: vb cosh(k sig h)/cosh(k h), the profile of the orbital velocity with the wavenumber k of the breaking
 // crest (d->vbk, 2 pi / trough-to-trough distance) and the water depth h: uniform in shallow water, exp(-k (h - z))
 // in deep water. Otherwise vb.
+// With A 556 below 1 (vb along the layers, the undertow keeps its shear) and kh < 5 the same amount, tanh(kh)/kh over the
+// depth, sits near the surface, exp((sig-1)/0.2): the roller of a broken wave works on the water below it at the surface.
+// Uniform over the depth the breaking takes the momentum of the waves out at every height and leaves an undertow without
+// shear. SINBAD bar (van der Zanden et al. 2017), 0.11 m above the bed at 57, 59, 63 m: measured -0.54, -0.36, -0.34 m/s,
+// uniform -0.16, -0.15, -0.10, here -0.25, -0.27, -0.15. At kh = 5 both profiles are the same.
 inline double nhflow_vbz(lexer *p, fdm_nhf *d, int ii, int jj, double sig)
 {
     const double v = d->vb(ii,jj);
@@ -40,6 +45,10 @@ inline double nhflow_vbz(lexer *p, fdm_nhf *d, int ii, int jj, double sig)
     return v;
 
     const double kh = d->vbk(ii,jj)*MAX(d->WL(ii,jj),0.0);
+
+    // the roller at the surface; no wavenumber (kh = 0): a bore that broke by its rising surface, shallow water
+    if(p->A556<1.0 && kh<5.0)
+    return v*(kh>1.0e-6 ? tanh(kh)/kh : 1.0)*exp((sig-1.0)/0.2)/(0.2*(1.0-exp(-5.0)));
 
     if(kh<=0.0)
     return v;

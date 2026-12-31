@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"6DOF_obj_2D.h"
+#include"6DOF_geometry.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -46,93 +47,108 @@ void sixdof_obj_2D::reini_2D(lexer *p, ghostcell *pgc, slice &f)
     for(int q=0;q<reiniter;++q)
     {
 	// Step 1
-    disc_2D(p,pgc,f);
-    
-	WSLICELOOP4
-	lrk1(i,j) = f(i,j) + dts(i,j)*K(i,j);
+    reini_stage(p,f,f,lrk1,1.0,0.0,1.0);
 
 	wgcsl(p,pgc,lrk1);
-    
 
     // Step 2
-    disc_2D(p,pgc,lrk1);
-    
-	WSLICELOOP4
-	lrk2(i,j)=  0.75*f(i,j) + 0.25*lrk1(i,j) + 0.25*dts(i,j)*K(i,j);
+    reini_stage(p,f,lrk1,lrk2,0.75,0.25,0.25);
 
 	wgcsl(p,pgc,lrk2);
 
-
     // Step 3
-    disc_2D(p,pgc,lrk2);
-    
-	WSLICELOOP4
-	f(i,j) = (1.0/3.0)*f(i,j) + (2.0/3.0)*lrk2(i,j) + (2.0/3.0)*dts(i,j)*K(i,j);
+    reini_stage(p,f,lrk2,f,1.0/3.0,2.0/3.0,2.0/3.0);
 
 	wgcsl(p,pgc,f);
 	}
-    
+
     wgcsl(p,pgc,f);
 }
 
-
-void sixdof_obj_2D::disc_2D(lexer *p, ghostcell *pgc, slice &f)
+// one stage, r = a f + b g + c dts K(g): the rows on the threads of the ship with the window of SFLOW on a device. A cell
+// takes the neighbours from g, so r may be f, but not g
+void sixdof_obj_2D::reini_stage(lexer *p, slice &f, slice &g, slice &r, double a, double b, double c)
 {
-    double dx,dy,xmin,xplus,ymin,yplus;
-    double lsv,lsSig;
-    double dnorm,deltax,sign;
-    
-    WSLICELOOP4
+    const int nj = p->jmax, mg = marge;
+    const long o = -long(p->imin)*nj - p->jmin;
+    const double *const F = f.V, *const G = g.V, *const DT = dts.V;
+    const double *const DXP = p->DXP, *const DYP = p->DYP, *const DXN = p->DXN, *const DYN = p->DYN;
+    double *const R = r.V, *const KV = K.V;
+    const int *const flag = p->flagslice4;
+    const bool two = p->j_dir==1;
+
+    // the upwind WENO derivative of ddweno_f_nug::dswenox/dswenoy, along one grid line: v the value of the cell, st from cell
+    // to cell, D the distances of the cell centres, m the cell in the tables
+    auto weno = [&](const double *v, long st, const double *D, int m, double ****qf, double ***cf, double ****isf, bool up)
     {
-    
-    dx=0.0;
-	dy=0.0;
-    
-	lsv=f(i,j);
-    lsSig=lsv/sqrt(lsv*lsv);
+        if(up)
+        return weno5_nug(qf[m][uf],cf[m][uf],isf[m][uf],0,(v[-2*st]-v[-3*st])/D[m-3],(v[-st]-v[-2*st])/D[m-2],
+                         (v[0]-v[-st])/D[m-1],(v[st]-v[0])/D[m],(v[2*st]-v[st])/D[m+1],weno_nug_func::psi,weno_nug_func::epsilon,wtype,teno_ct);
 
-    if(fabs(lsv)<1.0e-8)
-    lsSig=1.0;
+        return weno5_nug(qf[m][uf],cf[m][uf],isf[m][uf],3,(v[-st]-v[-2*st])/D[m-2],(v[0]-v[-st])/D[m-1],
+                         (v[st]-v[0])/D[m],(v[2*st]-v[st])/D[m+1],(v[3*st]-v[2*st])/D[m+2],weno_nug_func::psi,weno_nug_func::epsilon,wtype,teno_ct);
+    };
 
-// x	
-	xmin=(lsv-f(i-1,j))/p->DXP[IM1];
-	xplus=(f(i+1,j)-lsv)/p->DXP[IP];
-	
-	if(xmin*lsSig>0.0 && xplus*lsSig>-xmin*lsSig)
-	dx=dswenox(f,1.0);
-
-	if(xplus*lsSig<0.0 && xmin*lsSig<-xplus*lsSig)
-	dx=dswenox(f,-1.0);
-
-	if(xplus*lsSig>0.0 && xmin*lsSig<0.0)
-	dx=0.0;
-
-// y
-    if(p->j_dir==1)
+    auto diff = [&](const double *v, long st, const double *D, int m, double ****qf, double ***cf, double ****isf, double sg)
     {
-	ymin=(lsv-f(i,j-1))/p->DYP[JM1];
-	yplus=(f(i,j+1)-lsv)/p->DYP[JP];
-	
-	if(ymin*lsSig>0.0 && yplus*lsSig>-ymin*lsSig)
-	dy=dswenoy(f,1.0);
+        const double dm = (v[0]-v[-st])/D[m-1];
+        const double dp = (v[st]-v[0])/D[m];
+        double d = 0.0;
 
-	if(yplus*lsSig<0.0 && ymin*lsSig<-yplus*lsSig)
-	dy=dswenoy(f,-1.0);
+        if(dm*sg>0.0 && dp*sg>-dm*sg)
+        d = weno(v,st,D,m,qf,cf,isf,true);
 
-	if(yplus*lsSig>0.0 && ymin*lsSig<0.0)
-	dy=0.0;
+        if(dp*sg<0.0 && dm*sg<-dp*sg)
+        d = weno(v,st,D,m,qf,cf,isf,false);
+
+        if(dp*sg>0.0 && dm*sg<0.0)
+        d = 0.0;
+
+        return d;
+    };
+
+    auto row = [&](int ii)
+    {
+        for(int jj=wj0; jj<wj1; ++jj)
+        {
+        const long q = long(ii)*nj + jj + o;
+
+            if(flag[q]<=0)
+            continue;
+
+        const double v = G[q];
+        const double sg = fabs(v)<1.0e-8 ? 1.0 : v/sqrt(v*v);
+        const double dx = diff(G+q,nj,DXP,ii+mg,qfx,cfx,isfx,sg);
+        const double dy = two ? diff(G+q,1,DYP,jj+mg,qfy,cfy,isfy,sg) : 0.0;
+
+        const double dnorm = sqrt(dx*dx + dy*dy);
+        const double deltax = 0.5*(DXN[ii+mg] + DYN[jj+mg]);
+        const double sign = v/sqrt(v*v + dnorm*dnorm*deltax*deltax);
+
+        KV[q] = -(sign*dnorm - sign);
+        R[q] = a*F[q] + b*v + c*DT[q]*KV[q];
+        }
+    };
+
+    const int nw = wi1-wi0;
+    const int T = wwin ? MAX(1,MIN(ship_threads(),nw*(wj1-wj0)/4000+1)) : 1;
+
+    if(T==1)
+    {
+    for(int ii=wi0; ii<wi1; ++ii)
+    row(ii);
+
+    return;
     }
 
-	dnorm=sqrt(dx*dx + dy*dy);
-	
-    deltax = 0.5*(p->DXN[IP] + p->DYN[JP]);
-    
-	sign=lsv/sqrt(lsv*lsv+ dnorm*dnorm*deltax*deltax);
+    sixdof_geometry::parallel(T,[&](int t)
+    {
+    const int i0 = wi0 + int(long(nw)*t/T), i1 = wi0 + int(long(nw)*(t+1)/T);
 
-	K(i,j) = -(sign*dnorm - sign);
-    }
+    for(int ii=i0; ii<i1; ++ii)
+    row(ii);
+    });
 }
-
 
 void sixdof_obj_2D::time_preproc_2D(lexer* p)
 {	

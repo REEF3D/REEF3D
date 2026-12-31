@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_open_coast_irregular",
+ "np": 1,
+ "steps": 300,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_open_coast_irregular",
+ "same_as_rtol": 0.002,
+ "description": "nhflow_3d_open_coast_irregular on the reference device in single precision (N 60 2), the numbers of the GPU: the open sides from the host; the state and the water levels of the CPU run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "zones",
+  "device",
+  "irregular"
+ ],
+ "covers": [
+  "nhflow_device::lateral_start"
+ ],
+ "architect": "Hans Bihs"
+}

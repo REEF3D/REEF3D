@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_falling_block_amr2_sub",
+ "ctrl_set": {
+  "P 48": "30",
+  "P 49": "0"
+ },
+ "description": "cfd_2d_falling_block_amr2_sub with checkpoints: the one at step 90 lies in the steps 81 to 100 with one time step for all levels (cfd_amr::sub_check). The uninterrupted run of the restart case.",
+ "tags": [
+  "2d",
+  "levelset",
+  "closed",
+  "amr",
+  "checkpoint"
+ ],
+ "covers": [
+  "cfd_amr::ckpt_write: the steps left of sub_hold"
+ ],
+ "architect": "Hans Bihs"
+}

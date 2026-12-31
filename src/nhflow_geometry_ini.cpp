@@ -49,7 +49,8 @@ void nhflow_geometry::geometry_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(p->j_dir==1)
     SLICELOOP4
     {
-    DSM += 0.5*(p->DXN[IP] + p->DYN[JP]);
+    // (curvilinear grid G 50: the physical mean width of the cell)
+    DSM += p->geo_curv==1 ? p->geo_width(i,j) : 0.5*(p->DXN[IP] + p->DYN[JP]);
         
     ++num;
     }

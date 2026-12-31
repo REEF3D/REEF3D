@@ -31,6 +31,8 @@ Architect: Hans Bihs
 #include"nhflow_convection.h"
 #include"nhflow_timestep.h"
 #include"sediment_f.h"
+#include"nhflow_breaking.h"
+#include"breaking_crest3d.h"
 #include<vector>
 #include<fstream>
 #include<unordered_map>
@@ -139,7 +141,7 @@ using namespace std;
 //  static refinement boxes, the body zone and the adaptive flags (G 1 levels, G 10 boxes, G 11 boxes
 //  without refinement, G 4 tile width, G 3, G 20, G 21, G 12, G 13, G 2, G 5, G 6, G 7, G 22, G 23,
 //  G 30, G 31, G 40), A 510 2/3, A 511 1/2, A 514 all, A 519 0/1, A 520 0/1/2, A 512 0/1/2, A 550 0/1
-//  (with A 510 2/3; on a multi-block grid the blocks break as one grid), A 560 0/1/2/21/22 (turbulence on every grid, nhflow_amr_turb.cpp; not with
+//  (with A 510 2/3; on a multi-block grid the blocks break as one grid), A 550 3/4/5 (one crest tracking over all grids), A 560 0/1/2/21/22 (turbulence on every grid, nhflow_amr_turb.cpp; not with
 //  A 561, A 563; with G 7 1 every level steps its own with its time step), B 200 0, X 10 0/1/2 (X 60 1, X 16 0, A 516 0/1/3; X 15 8, the sharp
 //  hull: on every grid, G 7 0/1, the zone around it (G 12, or implicit with G 10 boxes or flags),
 //  A 520 1, one body), S 10 0/1 (bed load on every grid, nhflow_amr_sed.cpp; S 12 1 on multi-block grids without refinement, nhflow_amr_susp.cpp; S 51 0,
@@ -163,6 +165,8 @@ using namespace std;
 //  local to the patch inside pscope).  With G 31 1 the viscous flux across a coarse-fine interface is
 //  matched (the coarse face takes the sum of the fine faces, nhflow_amr_diff.cpp df_fix; single-block
 //  grids), with G 31 0 and with G 7 1 (every grid its own) not.  G 23 1 flags the cells with breaking viscosity for the adaptive mode.
+//  A 550 3, 4, 5: every grid makes its eddy viscosity from its own deta/dt, the breaking events go on across the edges of
+//  the patches and into new patches (kennedy_patches); A 550 4, 5 with one crest tracking over all grids (crest_patches).
 //
 //  Wetting and drying in the patches (G 30 1): the patches may cover dry and shallow cells, the
 //  NHFLOW wetting and drying (A 540) runs on every grid.  The coupling: the cells around a patch
@@ -240,7 +244,7 @@ struct nhflow_amr_patch : public reefamr_patch
 
 class reefckpt;
 
-class nhflow_amr : public reefamr, public amr_column_lookup, public nhflow_stage_runner, public nhflow_flux_hook, public nhflow_timestep_hook, public sediment_grids
+class nhflow_amr : public reefamr, public amr_column_lookup, public nhflow_stage_runner, public nhflow_flux_hook, public nhflow_timestep_hook, public sediment_grids, public nhflow_crest_patches
 {
     friend class nhflow_device_mb;     // the multi-block grid on a device (N 60): the grids, their fills
 public:
@@ -503,8 +507,27 @@ private:
     // a patch that come from a sibling patch take its detection and flags of this stage (a patch
     // split in pieces breaks as the whole patch)
     bool brk_split = false;
-    void breaking_patches(ghostcell*);
+    bool brk_sub = false;           // G 7 1: the same, level by level
+    void breaking_patches(ghostcell*, int lb=0);
     void brk_exchange(int, int);
+
+    // breaking with the eddy viscosity of Kennedy et al. (A 550 3, 4, 5) on the patches: the parts
+    // of nhflow_breaking level by level after the continuity of all grids (nhflow_amr_diff.cpp); the cells around the patches take the events and, pass by pass of the band, the viscosity of the cells they stand for.  A 550 4, 5: one
+    // crest tracking over all grids, run by level 0 (crest_patches), its seed and deep-water breakers painted on
+    // every patch; with G 7 1 at every step of the level with the fronts moved on to its time
+    bool brk_ken = false;
+    void crest_track(lexer*, fdm_nhf*, ghostcell*, nhflow_stage_obj&);
+    void kennedy_patches(ghostcell*, int l, double th);
+    void ken_exchange(int l, int what, int qn, double th);
+    void kennedy_restrict(int l);   // the events of the covered cells of level l-1 from the patches of level l
+    void kennedy_regrid(int l, vector<reefamr_patch*>&);    // the events of the fresh patches
+    bool crest_patches(lexer*, ghostcell*, std::vector<bc3_grid>&, std::vector<fdm_nhf*>&,
+                       std::vector<nhflow_breaking*>&, bool&) override;
+    void crest_mask();              // the covered cells and the cells around the patches (bc3_grid::cov)
+    bc3_grid crest_grid(int);       // the grid of a patch without its fields
+    vector<vector<char>> cmask;     // per grid id+1
+    int cmask_layout = -1;
+    nhflow_breaking* brk_obj(int g);
 
     // breaking on a multi-block grid (A 550 1): block 0 and the blocks 1.. run the three parts after
     // phase_F of level 0 as well; between them the ring of block 0 and the cells around the blocks take
@@ -519,6 +542,9 @@ private:
     void df_core(lexer*);
     void df_sync(int);
     solver* df_capsolver();
+    int df_lev = -1;                // G 7 1: the system of the patches of this level alone (diff_level), -1: all grids
+    bool cdiff_sub = false;         // ... on
+    bool diff_level(lexer*, ghostcell*, int l, int s);
     bool df_l0 = false;             // the system of level 0 alone (the turbulence of the blocks, turb_composite0)
     bool own0(int g, int ii, int jj);       // a column of the blocks that grid g (-1: the native grid) holds itself
     void df_grids0();               // the system of level 0 and the blocks: vectors, cell lists

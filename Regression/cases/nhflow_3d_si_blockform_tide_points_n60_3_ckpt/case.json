@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_si_blockform_tide_points_n60_3",
+ "ctrl_set": {
+  "P 48": "30",
+  "P 49": "0"
+ },
+ "steps": 60,
+ "description": "nhflow_3d_si_blockform_tide_points_n60_3, 60 steps, a checkpoint every 30 steps (P 48 30, P 49 0) on the device: the uninterrupted run of nhflow_3d_si_blockform_tide_points_n60_3_restart. The semi-implicit step in the form of the blocks.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "tide",
+  "device",
+  "checkpoint"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): checkpoints with the state of the device (nhflow_device_runner::state_host)"
+ ],
+ "env": {
+  "REEF3D_NHFLOW_SI_BLOCKFORM": "1"
+ },
+ "architect": "Hans Bihs"
+}

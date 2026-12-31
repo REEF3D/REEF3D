@@ -41,7 +41,8 @@ Architect: Hans Bihs
 
 //  NHFLOW on a device (N 60): the hydrostatic semi-implicit step (A 510 12/13, A 520 0) of nhflow_momentum_SI in the
 //  form of the blocks (tp2: step_single without the second-order time levels of one grid, which the multi-block grids run;
-//  on one grid with REEF3D_NHFLOW_SI_BLOCKFORM=1), with the kernels of nhflow_device_kernels_si.h.  The 2D eta system
+//  on one curvilinear grid with REEF3D_NHFLOW_SI_BLOCKFORM=1) and with the second-order time levels and the fourth-order
+//  operators on one grid, Cartesian or curvilinear (tl2: stl), with the kernels of nhflow_device_kernels_si.h.  The eta system
 //  (ax, ay, rhsW, bdiag; the wetting and drying iteration) is solved by the host with si_eta2D::solve_wetdry of the CPU
 //  object: the device waits once per pass for it.
 
@@ -67,18 +68,23 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     auto no = [&](bool c, const char *what){ if(c) w.push_back(what); };
 
     no(p->geo_mb>0 && !mb,"the semi-implicit step on blocks (G 50 1 with blocks: a later stage)");
-    no(p->geo_mb==0 && p->G1==0 && !nhflow_momentum_SI::blockform(),
-       "the semi-implicit step of one grid (the device has the step of the blocks: REEF3D_NHFLOW_SI_BLOCKFORM=1)");
     no(p->A510==1,"the one-step predictor (A 510 11; the device has A 510 12, 13)");
-    no(p->A520!=0,"the non-hydrostatic pressure in the semi-implicit step (A 520 > 0)");
+    if(p->A520>0)
+    {
+    no(mb || p->geo_mb>0 || p->G1>0 || nhflow_momentum_SI::blockform(),
+       "the non-hydrostatic pressure in the semi-implicit step (A 520 > 0) on blocks or patches");
+    no(p->A541>0.0,"dry walls (A 541) with the non-hydrostatic pressure in the semi-implicit step");
+    no(p->A507!=0,"A 507");
+    no(p->A630>0,"regions of the non-hydrostatic pressure (A 630)");
+    }
     no(p->A549!=0,"the semi-Lagrangian advection (A 549)");
     // the momentum diffusion: A 512 2 on one grid implicit along the layers (si_hdiff), on the blocks explicit (hdiffusion);
     // the turbulence models of the explicit step (nhflow_device::turbulence), on one grid
     no(p->A560>0 && mb,"a turbulence model (A 560) on blocks or patches");
     no(p->A560>0 && p->A627_c>0.0,"the floor of the eddy viscosity of a turbulence model (A 627)");
     no(p->A519!=0 && p->A519!=1,"the wall friction A 519 2");
-    no(p->A505==1,"the implicit relaxation zones (A 505 1)");
-    no(p->B98==2 || p->B99==1 || p->B99==2 || p->B95!=0.0,"relaxation zones in the semi-implicit step");
+    no((p->B98==2 || p->B99==1 || p->B99==2) && (mb || p->geo_mb>0 || p->G1>0 || nhflow_momentum_SI::blockform()),
+       "relaxation zones in the semi-implicit step on blocks or patches");
     no(p->A620>0 && p->A600==0,"the density (A 620) without tracers (A 600)");
     no(p->A623>0 && p->A600==0,"the stratified mixing (A 623) without tracers (A 600)");
     no(p->A550>0,"wave breaking (A 550)");
@@ -104,9 +110,10 @@ nhf_host_par nhflow_device::si_par(lexer *p)
     H.th = p->A535;
     H.a538 = p->A538;
     H.a545 = p->A545*p->A544;
-    H.a546 = p->A546;
+    H.a546 = si!=nullptr ? si->thin_depth(p) : p->A546;
     H.a548 = p->A548;
-    H.si = (sqini ? 1 : 0) | (svisc ? 2 : 0) | (p->A539>=1 ? 4 : 0) | ((p->A519==1 || p->A519==2) ? 8 : 0);
+    H.si = (sqini ? 1 : 0) | (svisc ? 2 : 0) | ((stl ? scvn : p->A539>=1) ? 4 : 0) | ((p->A519==1 || p->A519==2) ? 8 : 0)
+         | (stl ? 16 : 0) | ((stl && houx) ? 32 : 0) | ((stl && houy) ? 64 : 0) | (szon==2 ? 256 : 0);
     return H;
 }
 
@@ -182,9 +189,9 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
     return false;
     }
 
-    // relaxation zones (the zones of B 520 1, 2): not in the semi-implicit step of the device (relax() of the CPU has nothing to
-    // do with the open edges alone)
-    if(nz>0)
+    // relaxation zones (also those of B 520 1, 2): on one grid (relax() of the CPU has nothing to do with the open
+    // edges alone)
+    if(nz>0 && szon==0)
     {
     err = "relaxation zones in the semi-implicit step";
     return false;
@@ -345,6 +352,40 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
 
     si_geometry(p);
 
+    // the second-order time levels: the fourth-order operators with uniform spacing (ho_begin), the walls of the cells
+    if(stl)
+    {
+        if(!m->tl2)
+        {
+        err = "the time levels of the semi-implicit step";
+        return false;
+        }
+
+    double ux=0.0, uy=0.0;
+
+    for(int q=0; q<p->knox; ++q)
+    ux = std::max(ux,fabs(p->DXN[q+p->marge] - p->DXN[p->marge])/p->DXN[p->marge]);
+
+    for(int q=0; q<p->knoy; ++q)
+    uy = std::max(uy,fabs(p->DYN[q+p->marge] - p->DYN[p->marge])/p->DYN[p->marge]);
+
+    houx = ux<1.0e-8;
+    houy = uy<1.0e-8 && p->j_dir==1;
+
+        // one curvilinear grid: fourth order on a turned uniform grid of rectangles only (ho_turned)
+        if(p->geo_curv==1)
+        {
+        if(m->hoT<0)
+        m->ho_turned(p,pgc);
+
+        houx = houy = m->hoT==1;
+        scvn = m->cvE;
+        }
+
+    si_tlwalls(p);
+    nh_attach(p);
+    }
+
     // the roughness of the bed, the viscosities of the cells (static: VISC; EV 0 without A 547)
     {
     std::vector<double> v(N,0.0);
@@ -394,7 +435,107 @@ void nhflow_device::si_push(lexer *p)
     put2(NA_SQYS,si->qy.V);
     }
 
+    if(stl)
+    {
+    put3(NA_TLAU,si->accU);
+    put3(NA_TLAV,si->accV);
+    put3(NA_TLAW,si->accW);
+    put2(NA_TLHX,si->nHxo.data());
+    put2(NA_TLHY,si->nHyo.data());
+    tlini = !std::isnan(si->nOmP[0]);
+    if(tlini)
+    { if(bits==64) put<double>(NA_TLOM,si->nOmP.data(),NF); else put<float>(NA_TLOM,si->nOmP.data(),NF); }
+    }
+
+    // the coupled system (A 520 > 0): phi of the step before and before that, its discharges, the levels
+    if(cnh)
+    {
+    put3(NA_CPH,si->PHI);
+    put3(NA_CPO,si->PHIo);
+    put3(NA_CNX,si->NQx);
+    put3(NA_CNY,si->NQy);
+    put2(NA_CWO,si->nWLo.data());
+    chist = si->nEtaP.size()==size_t(NS);
+    cfresh = false;                  // (the hierarchy is built new, as after a checkpoint: si_pull)
+    if(chist)
+    put2(NA_CEP,si->nEtaP.data());
+    }
+
     tr_push(p,sd);
+}
+
+// the state of the semi-implicit step of the device to the CPU object, for a checkpoint: the arrays of si_push
+void nhflow_device::si_pull(lexer *p)
+{
+    if(si==nullptr || !sqini)
+    return;
+
+    std::string err;
+    be->sync(err);
+
+    std::vector<double> full(std::max<size_t>(size_t(si->fN),size_t(N)),0.0);
+    auto get3 = [&](int a, double *v)
+    {
+        if(bits==64) get<double>(a,full.data(),N); else get<float>(a,full.data(),N);
+        si->lset(p,v,full.data());
+    };
+    auto get2 = [&](int a, double *v){ if(bits==64) get<double>(a,v,NS); else get<float>(a,v,NS); };
+    auto getf = [&](int a, double *v){ if(bits==64) get<double>(a,v,N); else get<float>(a,v,N); };
+
+    get3(NA_SQX,si->Qx);
+    get3(NA_SQY,si->Qy);
+    get3(NA_STX,si->Tx);
+    get3(NA_STY,si->Ty);
+    get2(NA_SQXS,si->qx.V);
+    get2(NA_SQYS,si->qy.V);
+
+    // the second-order time levels of one grid
+    if(stl)
+    {
+    get3(NA_TLAU,si->accU);
+    get3(NA_TLAV,si->accV);
+    get3(NA_TLAW,si->accW);
+    get2(NA_TLHX,si->nHxo.data());
+    get2(NA_TLHY,si->nHyo.data());
+    if(tlini)
+    { if(bits==64) get<double>(NA_TLOM,si->nOmP.data(),NF); else get<float>(NA_TLOM,si->nOmP.data(),NF); }
+    }
+
+    if(cnh)
+    {
+    get3(NA_CPH,si->PHI);
+    get3(NA_CPO,si->PHIo);
+    get3(NA_CNX,si->NQx);
+    get3(NA_CNY,si->NQy);
+    get2(NA_CWO,si->nWLo.data());
+    cfresh = false;
+        if(chist)
+        {
+        si->nEtaP.resize(NS);
+        get2(NA_CEP,si->nEtaP.data());
+        // (phi of the guess and of the fourth-order part are one array of the device)
+        si->nPhiP.resize(si->nh_NC);
+        getf(NA_CPO,si->nPhiP.data());
+        }
+    }
+
+    // the wet pattern from which the next eta solve starts
+    if(sgsolves>0 && sgstate==1 && bits==32)
+    {
+    const float *e = (const float*)F + offF[NA_SGW];
+    const int *E = I + offI[NI_SGE];
+    for(long m=0; m<sgn; ++m)
+    si->psi->wd_state()[E[4*m+1]] = p->A537==1 ? e[m] : 1.0;
+    }
+
+    // the pressure gradient of the density (A 620): the estimate of the next step takes that of this one
+    if(tnt>0 && p->A620>0)
+    {
+    getf(NA_TRBFX,si->BFx);
+    getf(NA_TRBFY,si->BFy);
+    getf(NA_TRBX,si->Bx);
+    getf(NA_TRBY,si->By);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -601,7 +742,167 @@ void nhflow_device::si_begin(lexer *p)
         int *a = K.a;
         a[0]=offF[NA_SHX]; a[1]=offF[NA_SHY]; a[2]=offF[NA_WL]; a[3]=offB[NB_FS4]; a[4]=offB[NB_WET]; a[5]=offB[NB_FS1];
         a[6]=offB[NB_FS2]; a[7]=offF[NA_E0]; a[8]=offF[NA_DEP]; a[9]=offF[NA_SGE];
+        a[10]=offF[NA_TLMX]; a[11]=offF[NA_TLMY];
         run(NHK_smlf,K);
+    }
+
+    // the relaxation zones: the targets of the step, their rates (A 505 1: rz_targets)
+    if(szon>0)
+    si_zones(p);
+
+    if(stl)
+    si_tlbegin(p);
+}
+
+// the relaxation zones of the step: the factors (iowave::relax_stage_factor) and the targets, with B 95 those of t^{n+1}
+// (wavegen_stage_nhflow), else those of t^n (wavegen_precalc_nhflow); the levels of the targets are those of t^n
+void nhflow_device::si_zones(lexer *p)
+{
+    // B 95 0 with A 505 1: the reference step of the zones from the grid
+    if(szon==2)
+    si->rz_auto(p,spgc,sd);
+
+    // the exponent of the factors: dt/B 95 (B 95 -1: 1), with a generation zone only (wavegen_stage_nhflow)
+    const double f = (p->B95>0.0 && p->B98==2) ? p->dt/std::max(p->B95,1.0e-20) : 1.0;
+
+    if(f!=szf)
+    {
+        std::vector<double> g(nz), b(nz), lg(nz), lb(nz);
+
+        auto fac = [&](double r){ return (r>0.0 && r<1.0) ? pow(r,f) : r; };
+        auto rate = [&](double r){ return r>=1.0 ? 0.0 : -log(std::max(fac(r),1.0e-300)); };
+
+        for(long z=0; z<nz; ++z)
+        {
+        g[z] = fac(szg[z]);
+        b[z] = fac(szb[z]);
+        lg[z] = rate(szg[z]);
+        lb[z] = rate(szb[z]);
+        }
+
+        // (the queued launches of the step before read the factors)
+        std::string err;
+        be->sync(err);
+        ++nsync;
+
+        const std::pair<int,const std::vector<double>*> v[4] = {{NA_ZRG,&g},{NA_ZRB,&b},{NA_RZG,&lg},{NA_RZB,&lb}};
+        for(const auto &q : v)
+        { if(bits==64) put<double>(q.first,q.second->data(),nz); else put<float>(q.first,q.second->data(),nz); }
+
+        szf = f;
+    }
+
+    wave_targets(p,p->B95!=0.0 && p->B98==2 ? p->simtime + p->dt : p->simtime);
+
+    if(szon==2)
+    si_zone_run(si_par(p),0);
+}
+
+void nhflow_device::si_zone_run(const nhf_host_par &H, int form)
+{
+    nhf_host_par K = H;
+    K.wph = H0->wph;
+    K.wrp = H0->wrp;
+    K.wsw = H0->wsw;
+    K.n = int(nz);
+    K.form = form;
+    int *a = K.a;
+    a[0]=offI[NI_ZCI]; a[1]=offI[NI_ZCJ]; a[2]=offB[NB_ZFL]; a[3]=offF[NA_ZRG]; a[4]=offF[NA_ZRB]; a[5]=offF[NA_ZET];
+    a[6]=offF[NA_TU]; a[7]=offF[NA_TV]; a[8]=offF[NA_TW]; a[9]=offF[NA_DEP]; a[10]=offF[NA_UH0]; a[11]=offF[NA_VH0];
+    a[12]=offF[NA_WH0]; a[13]=offB[NB_WET]; a[14]=offB[NB_DEEP]; a[15]=offF[NA_RZS]; a[16]=offF[NA_RZU]; a[17]=offF[NA_RZV];
+    a[18]=offF[NA_ZBE]; a[19]=offF[NA_ZBU]; a[20]=offF[NA_RZG]; a[21]=offF[NA_RZB]; a[22]=offF[NA_E0]; a[23]=offF[NA_WL];
+    run(NHK_srz,K);
+}
+
+// A 505 0: the relaxation zones blended after the solve (nhflow_momentum_SI::relax): the level, the cells, the face discharges
+void nhflow_device::si_relax(lexer *p, const nhf_host_par &H)
+{
+    si_zone_run(H,1);
+
+    for(int dir=1; dir<=2; ++dir)
+    {
+    nhf_host_par K = H;
+    columns(K);
+    K.form = dir;
+    const bool x = dir==1;
+    int *a = K.a;
+    a[0]=offF[x ? NA_SHX : NA_SHY]; a[1]=offF[NA_RZS]; a[2]=offF[x ? NA_RZU : NA_RZV]; a[3]=offF[x ? NA_SQX : NA_SQY];
+    a[4]=offF[x ? NA_SQXS : NA_SQYS]; a[5]=offF[NA_DZN]; a[6]=offB[x ? NB_FS1 : NB_FS2];
+    a[7]=offF[NA_SGE]; a[8]=offF[NA_RZV];
+    if(p->geo_curv==1)
+    a[2]=offF[NA_RZU];
+    run(NHK_srzf,K);
+    }
+
+    ghost(NG_ETA,NA_E0);
+    ghost(NG_ETA,NA_WL);
+}
+
+// the walls of the cells (nhflow_momentum_SI::wall): 1 at a side towards a solid or the outside of the domain; the open
+// boundary faces of the step change theirs (nhk_tlw)
+void nhflow_device::si_tlwalls(lexer *p)
+{
+    std::vector<double> v(4*NS,0.0);
+
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    {
+        const long q = long(i-p->imin)*p->jmax + (j-p->jmin);
+        const long nb[4] = {q-p->jmax,q+p->jmax,q-1,q+1};
+
+        for(int s=0; s<4; ++s)
+        v[4*q+s] = p->flagslice4[nb[s]]>0 ? 0.0 : 1.0;
+    }
+
+    if(bits==64) put<double>(NA_TLWD,v.data(),4*NS); else put<float>(NA_TLWD,v.data(),4*NS);
+}
+
+// the second-order time levels of one grid: the time levels of the nonlinear terms (nh_begin), the cells of the
+// fourth-order stencils (ho_begin), the open boundary faces of the step (wall_sides)
+void nhflow_device::si_tlbegin(lexer *p)
+{
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
+
+    const double r = p->dt/std::max(p->dt_old,1.0e-20);
+
+    {
+        nhf_host_par K = H;
+        columns(K);
+        K.r[42] = r;
+        int *a = K.a;
+        a[0]=offF[NA_SHX]; a[1]=offF[NA_SHY]; a[2]=offF[NA_WL]; a[3]=offB[NB_FS4]; a[4]=offB[NB_WET]; a[5]=offB[NB_FS1];
+        a[6]=offB[NB_FS2]; a[7]=offF[NA_E0]; a[8]=offF[NA_DEP]; a[9]=offF[NA_SGE]; a[10]=offF[NA_TLMX]; a[11]=offF[NA_TLMY];
+        a[12]=offF[NA_SQXS]; a[13]=offF[NA_SQYS]; a[14]=offF[NA_TLHX]; a[15]=offF[NA_TLHY]; a[16]=offB[NB_DEEP];
+        run(NHK_tlf,K);
+    }
+
+    {
+        nhf_host_par K = H;
+        K.n = int(NF);
+        K.form = tlini ? 0 : 1;
+        K.r[43] = 0.5*(1.0+r) + (0.5-p->A535);
+        K.a[0]=offF[NA_OMF]; K.a[1]=offF[NA_TLOM];
+        run(NHK_tlo,K);
+        tlini = true;
+    }
+
+    if(p->geo_curv!=1 || houx)
+    {
+        nhf_host_par K = H;
+        columns(K);
+        int *a = K.a;
+        a[0]=offF[NA_TLHC]; a[1]=offF[NA_U]; a[2]=offF[NA_V]; a[3]=offF[NA_SWL0]; a[4]=offB[NB_FS4]; a[5]=offB[NB_WET];
+        a[6]=offB[NB_DEEP];
+        run(NHK_tlc,K);
+    }
+
+    if(sbw>0)
+    {
+        nhf_host_par K = H;
+        K.n = int(sbw);
+        K.a[0]=offI[NI_SBW]; K.a[1]=offF[NA_SBN]; K.a[2]=offF[NA_TLWD];
+        run(NHK_tlw,K);
     }
 }
 
@@ -610,6 +911,45 @@ void nhflow_device::si_corrector(lexer *p)
 {
     si_copy(p,N,{NA_SQX,NA_SQXN, NA_SQY,NA_SQYN});
     si_copy(p,NS,{NA_SQXS,NA_SQXNS, NA_SQYS,NA_SQYNS});
+
+    if(!stl)
+    return;
+
+    // omega_step: omega from the transport of the estimate; eta of the estimate for the fourth-order part of the gradient
+    // (ho_estimate; on a grid that is not orthogonal for its non-orthogonal part)
+    if(scvn)
+    si_dry_level(p);
+    else
+    si_copy(p,NS,{NA_TLHE,NA_SETI});
+
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
+
+    {
+        nhf_host_par K = H;
+        columns(K);
+        int *a = K.a;
+        a[0]=offF[NA_STX]; a[1]=offF[NA_STY]; a[2]=offF[NA_TLDT]; a[3]=offF[NA_DZN]; a[4]=offF[NA_DXN]; a[5]=offF[NA_DYN];
+        a[6]=offF[NA_SGE]; a[7]=offB[NB_FS4];
+        run(NHK_tld,K);
+    }
+
+    si_omega(H,NA_TLDT);
+}
+
+// omega from the layer transport of the step and the change of the water level det (omega_update of the CPU)
+void nhflow_device::si_omega(const nhf_host_par &H, int det)
+{
+    nhf_host_par K = H;
+    columns(K);
+    int *a = K.a;
+    a[0]=offF[NA_OMF]; a[1]=offF[NA_STX]; a[2]=offF[NA_STY]; a[3]=offF[det];
+    a[4]=offF[NA_DXN]; a[5]=offF[NA_DYN]; a[6]=offF[NA_DZN];
+    a[7]=offB[NB_F4]; a[8]=offB[NB_F7]; a[9]=offB[NB_WET];
+    a[10]=offI[NI_TOPK]; a[11]=offI[NI_BEDK];
+    run(NHK_omega,K);
+
+    ghost(NG_OMF,NA_OMF);
 }
 
 // si_end: the water level, the boundary state, the wetting and drying flags, the cells, the velocities, omega, the tracers
@@ -626,6 +966,9 @@ void nhflow_device::si_end(lexer *p)
         a[0]=offF[NA_STX]; a[1]=offF[NA_STY]; a[2]=offF[NA_SWL0]; a[3]=offF[NA_WL]; a[4]=offF[NA_E0]; a[5]=offF[NA_DET];
         a[6]=offF[NA_DEP]; a[7]=offF[NA_DZN]; a[8]=offF[NA_DXN]; a[9]=offF[NA_DYN]; a[10]=offF[NA_SGE]; a[11]=offB[NB_FS4];
         a[12]=offF[NA_SE0];
+        a[13]=offF[NA_RZS]; a[14]=offF[NA_SETI]; a[15]=offF[NA_CDE]; a[16]=offF[NA_RZD];
+        if(cnh)
+        K.si |= 128;
         K.ti[10] = bits==32 ? 1 : 0;
         K.r[54] = 1.0e-6;
         run(NHK_seta,K);
@@ -671,7 +1014,29 @@ void nhflow_device::si_end(lexer *p)
         a[18]=offF[NA_EV]; a[19]=offF[NA_DXP]; a[20]=offF[NA_DYP]; a[21]=offF[NA_DZN]; a[22]=offF[NA_DZP]; a[23]=offF[NA_SGE];
         a[24]=offF[NA_SWP]; a[25]=offB[NB_FS4]; a[26]=offB[NB_WET];
         a[27]=p->A620>0 ? int(offF[NA_TRBX]) : -1; a[28]=p->A620>0 ? int(offF[NA_TRBY]) : -1;
+        a[29]=offF[NA_WL]; a[33]=offF[NA_TLWD]; a[34]=offF[NA_TLFX]; a[35]=offF[NA_TLFY]; a[36]=offF[NA_TLHC];
+        a[37]=offF[NA_SE0]; a[38]=offF[NA_CDE]; a[39]=offF[NA_CWH]; a[40]=offF[NA_CNX]; a[41]=offF[NA_CNY]; a[42]=offF[NA_CPH];
+        a[43]=offF[NA_CAC]; a[44]=offF[NA_RZS]; a[45]=offF[NA_RZU]; a[46]=offF[NA_RZV];
+        K.r[49] = p->A558;
+        if(cnh)
+        K.si |= 128;
         run(NHK_scell,K);
+    }
+
+    // A 505 0: the relaxation zones after the solve
+    if(szon==1)
+    si_relax(p,H);
+
+    // finish: the acceleration of the implicit part of the step
+    if(stl)
+    {
+        nhf_host_par K = H;
+        cells(K,0,H.knox,0,H.knoy,0,H.knoz);
+        int *a = K.a;
+        a[0]=offF[NA_UH0]; a[1]=offF[NA_VH0]; a[2]=offF[NA_WH0]; a[3]=offF[NA_SUP]; a[4]=offF[NA_SVP]; a[5]=offF[NA_SWP];
+        a[6]=offF[NA_TLAU]; a[7]=offF[NA_TLAV]; a[8]=offF[NA_TLAW]; a[9]=offF[NA_WL]; a[10]=offF[NA_SWL0];
+        a[11]=offB[NB_F4]; a[12]=offB[NB_WET];
+        run(NHK_tla,K);
     }
 
     // finish: the velocities (velcalc, one limiter), the ghost cells, omega from the layer transport
@@ -697,18 +1062,11 @@ void nhflow_device::si_end(lexer *p)
     pair(NA_UH0,NA_VH0);
     ghost(NG_WH,NA_WH0);
 
-    {
-        nhf_host_par K = H;
-        columns(K);
-        int *a = K.a;
-        a[0]=offF[NA_OMF]; a[1]=offF[NA_STX]; a[2]=offF[NA_STY]; a[3]=offF[NA_DET];
-        a[4]=offF[NA_DXN]; a[5]=offF[NA_DYN]; a[6]=offF[NA_DZN];
-        a[7]=offB[NB_F4]; a[8]=offB[NB_F7]; a[9]=offB[NB_WET];
-        a[10]=offI[NI_TOPK]; a[11]=offI[NI_BEDK];
-        run(NHK_omega,K);
-    }
+    // (A 505 1: deta/dt without the damping of the zones, a source spread over the layers)
+    if(szon==2)
+    ghost(NG_DET,NA_RZD);
 
-    ghost(NG_OMF,NA_OMF);
+    si_omega(H,szon==2 ? NA_RZD : NA_DET);
 
     // the tracers (A 600) with the transport of the step (the multi-block grid: nhflow_device_mb::tr_run, after the fills)
     if(tnt>0 && !tr_mb)
@@ -798,9 +1156,60 @@ void nhflow_device::si_pass(lexer *p, int pass)
     phase(6);
     si_assemble(p);
     phase(7);
+
+    // the last pass with the non-hydrostatic pressure: eta^{n+1} and phi from the coupled system (nhflow_device_nh.cpp)
+    if(cnh && pass>0)
+    {
+    nh_solve(p);
+    return;
+    }
+
     si_solve(p);
+
+    // a curvilinear grid that is not orthogonal: the non-orthogonal part of the gradient of eta^{n+1} with eta of the solve
+    if(scvn && pass>0 && !(houx && houy))
+    for(int it=0; it<si->cvE_n; ++it)
+    {
+    si_curv_corr(p,true);
+    si_solve(p);
+    }
+
     phase(8);
     si_faces(p);
+}
+
+// dry_level: eta of the solve before as the level of the explicit gradient terms (hoE: NA_TLHE)
+void nhflow_device::si_dry_level(lexer *p)
+{
+    nhf_host_par K = si_par(p);
+    K.n = int(NS);
+    K.form = p->A537==1 ? 1 : 0;
+    K.a[0]=offF[NA_TLHE]; K.a[1]=offF[NA_DEP]; K.a[2]=offF[NA_SETI]; K.a[3]=offB[NB_FS4];
+    run(NHK_sdry,K);
+}
+
+void nhflow_device::si_curv_corr(lexer *p, bool rhs)
+{
+    si_dry_level(p);
+
+    nhf_host_par H = si_par(p);
+    H.si |= 1;
+
+    for(int dir=1; dir<=2; ++dir)
+    {
+    nhf_host_par K = H;
+    columns(K);
+    K.form = dir;
+    const bool x = dir==1;
+    int *k = K.a;
+    k[0]=offF[NA_TLHE]; k[1]=offF[x ? NA_SHX : NA_SHY]; k[2]=offF[x ? NA_SALX : NA_SALY]; k[3]=offF[x ? NA_SCX0 : NA_SCY0];
+    k[4]=offF[x ? NA_SQXE : NA_SQYE]; k[5]=offF[NA_SGE]; k[6]=offB[x ? NB_FS1 : NB_FS2]; k[7]=offB[NB_FS4]; k[8]=offB[NB_WET];
+    run(NHK_scup,K);
+    }
+
+    // the right-hand side of the eta system again; the solve starts from the level it had
+    if(rhs)
+    si_asm_rhs(p,true);
 }
 
 // si_stage_vel: the velocities of the stage input of predictor stage s
@@ -837,6 +1246,8 @@ void nhflow_device::si_stage_vel(lexer *p, int pass, int s)
     int *k = K.a;
     k[0]=offF[UHs]; k[1]=offF[VHs]; k[2]=offF[WHs]; k[3]=offF[NA_U]; k[4]=offF[NA_V]; k[5]=offF[NA_W];
     k[6]=offF[NA_SWL0]; k[7]=offB[NB_F4]; k[8]=offB[NB_WET];
+    k[9]=offF[NA_TLAU]; k[10]=offF[NA_TLAV]; k[11]=offF[NA_TLAW];
+    K.r[41] = (stl && s>0) ? ((srk==3 && s==2) ? 0.5 : 1.0)*p->dt : 0.0;
     run(NHK_svel,K);
     }
 
@@ -938,6 +1349,7 @@ void nhflow_device::si_stage_div(lexer *p, int s)
     k[32] = tm>0 ? int(offF[NA_TC]) : 0;
     k[33]=offF[NA_SGX]; k[34]=offF[NA_SGY]; k[35]=offF[NA_SGZ]; k[36]=offF[NA_DZP]; k[37]=offF[NA_DZN]; k[38]=offF[NA_WL];
     k[39]=offF[NA_KS];
+    k[40]=offF[NA_TLFX]; k[41]=offF[NA_TLFY];
     run(NHK_srhs,K);
     }
 }
@@ -1001,6 +1413,11 @@ void nhflow_device::si_asm_faces(lexer *p)
     k[18]=offF[x ? NA_SQXN : NA_SQYN]; k[19]=offF[NA_DZN]; k[20]=offF[NA_DZP]; k[21]=offF[NA_SGE];
     k[22]=offB[x ? NB_FS1 : NB_FS2]; k[23]=offB[NB_FS4]; k[24]=offB[NB_WET];
     k[25]=p->A620>0 ? int(offF[x ? NA_TRBFX : NA_TRBFY]) : -1;
+    k[26]=offF[x ? NA_TLMX : NA_TLMY]; k[27]=offF[NA_UH0]; k[28]=offF[NA_VH0]; k[29]=offF[NA_TLHC];
+    k[30]=offF[sipass>0 ? NA_TLHE : NA_E0];
+    if(scvn && sipass>0)
+    K.si |= 512;
+    k[31]=offF[NA_RZS]; k[32]=offF[NA_RZU]; k[33]=offF[NA_RZV];
     run(NHK_sasm,K);
     }
 
@@ -1014,9 +1431,13 @@ void nhflow_device::si_asm_faces(lexer *p)
     k[6]=offF[NA_SGMX]; k[7]=offF[NA_SGMY]; k[8]=offF[NA_SALX]; k[9]=offF[NA_SALY]; k[10]=offF[NA_SAX]; k[11]=offF[NA_SAY];
     k[12]=offF[NA_SQXE]; k[13]=offF[NA_SQYE]; k[14]=offF[NA_SGX0]; k[15]=offF[NA_SGY0]; k[16]=offF[NA_SQAX]; k[17]=offF[NA_SQAY];
     k[18]=offF[NA_SRX]; k[19]=offF[NA_SRY]; k[20]=offF[NA_SUD]; k[21]=offF[NA_SVD]; k[22]=offF[NA_OMF]; k[23]=offF[NA_VISC];
-    k[24]=offF[NA_EV]; k[25]=offF[NA_DZN]; k[26]=offF[NA_DZP];
+    k[24]=offF[NA_EV]; k[25]=offF[NA_DZN]; k[26]=offF[NA_DZP]; k[27]=offF[NA_UH0]; k[28]=offF[NA_VH0];
     run(NHK_sasmbc,K);
     }
+
+    // (the zones add to bdiag in nhk_srhsw)
+    if(szon==2)
+    si_copy(p,NS,{NA_SBD,-1});
 
     if(sbc>0)
     {
@@ -1030,7 +1451,7 @@ void nhflow_device::si_asm_faces(lexer *p)
 }
 
 // si_rhs: the right-hand side of the eta system
-void nhflow_device::si_asm_rhs(lexer *p)
+void nhflow_device::si_asm_rhs(lexer *p, bool warm)
 {
     nhf_host_par H = si_par(p);
     H.si |= 1;
@@ -1041,16 +1462,16 @@ void nhflow_device::si_asm_rhs(lexer *p)
     int *k = K.a;
     k[0]=offF[NA_SRW]; k[1]=offF[NA_SWL0]; k[2]=offF[NA_SQXE]; k[3]=offF[NA_SQYE]; k[4]=offF[NA_SQXNS]; k[5]=offF[NA_SQYNS];
     k[6]=offF[NA_SETI]; k[7]=offF[NA_SE0]; k[8]=offF[NA_DXN]; k[9]=offF[NA_DYN]; k[10]=offF[NA_SGE]; k[11]=offB[NB_FS4];
-    k[12]=offF[NA_DEP];
+    k[12]=offF[NA_DEP]; k[13]=offF[NA_RZS]; k[14]=offF[NA_SBD];
     K.ti[10] = bits==32 ? 1 : 0;
-    K.ti[11] = (sipass>0 && si->eta_warm) ? 1 : 0;
+    K.ti[11] = (warm || (sipass>0 && si->eta_warm)) ? 1 : 0;
     K.r[54] = 1.0e-6;
     run(NHK_srhsw,K);
     }
 }
 
 // the face discharges of t^{n+1}, the transport of the step (the estimate) or of the step (the second pass: si_end_faces)
-void nhflow_device::si_faces(lexer *p)
+void nhflow_device::si_faces(lexer *p, bool last)
 {
     nhf_host_par H = si_par(p);
     H.si |= 1;
@@ -1067,6 +1488,11 @@ void nhflow_device::si_faces(lexer *p)
     k[4]=offF[x ? NA_SQAX : NA_SQAY]; k[5]=offF[x ? NA_SRX : NA_SRY]; k[6]=offF[x ? NA_SKX : NA_SKY];
     k[7]=offF[x ? NA_SQX : NA_SQY]; k[8]=offF[x ? NA_SQXS : NA_SQYS]; k[9]=offF[NA_DZN]; k[10]=offF[NA_SGE];
     k[11]=offB[x ? NB_FS1 : NB_FS2];
+    // the discharges of phi (the estimate: those of the step before), the change of eta of the coupled system
+    k[12]=cnh ? int(offF[x ? NA_CNX : NA_CNY]) : -1; k[13]=offF[NA_SE0]; k[14]=offF[NA_CDE];
+    k[15]=offF[NA_RZS];
+    if(cnh && sipass>0)
+    K.si |= 128;
     run(NHK_sfup,K);
     }
 
@@ -1078,6 +1504,10 @@ void nhflow_device::si_faces(lexer *p)
     k[0]=offI[NI_SBW]; k[1]=offF[NA_SBN]; k[2]=offF[NA_SBQ]; k[3]=offF[NA_SBF]; k[4]=offF[NA_SHX]; k[5]=offF[NA_SHY];
     k[6]=offF[NA_SGX0]; k[7]=offF[NA_SGY0]; k[8]=offF[NA_SQAX]; k[9]=offF[NA_SQAY]; k[10]=offF[NA_SRX]; k[11]=offF[NA_SRY];
     k[12]=offF[NA_SQX]; k[13]=offF[NA_SQY]; k[14]=offF[NA_SQXS]; k[15]=offF[NA_SQYS]; k[16]=offF[NA_SETI]; k[17]=offF[NA_DZN];
+    k[18]=offF[NA_SE0];
+    K.form = last ? 1 : 0;
+    if(cnh && sipass>0)
+    K.si |= 128;
     run(NHK_sfupbc,K);
     }
 
@@ -1276,9 +1706,26 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
     static const bool wdhost = getenv("REEF3D_NHFLOW_DEVICE_WDHOST")!=nullptr;   // the pattern of every pass by the host (a check)
 
     // the first pass starts from an all wet pattern: the first solve and without the pattern of the solve before, or if that was
-    bool wetstart = !(ps->wd_warm && sgsolves>0) || sgallwet;
-
     const long pw = offF[NA_SGW], pw0 = pw + NS, pp = pw + 2*NS, pc = pp + 2*(NS/256+2);
+
+    // (the first solve after a restart: the pattern of the checkpoint)
+    bool back = false;
+
+    if(sgsolves==0 && ps->wd_back)
+    {
+        for(long e=0; e<sgn; ++e)
+        {
+        const double v = ps->wd_state()[E[4*e+1]];
+        Ff[pw+e] = float(v);
+        back = back || v>0.0;
+        }
+
+        ps->wd_back = false;
+    }
+
+    const bool warm = ps->wd_warm && (sgsolves>0 || back);
+    bool wetstart = !warm || sgallwet;
+
 
     // eta += the correction of the solve; go 1: queued behind the solve, it runs only if the solve has stopped (nhf_kgo)
     auto gate = [&](nhf_host_par &K, int go)
@@ -1335,7 +1782,7 @@ bool nhflow_device::si_gsolve(lexer *p, int itmax, int &dry, int &passes)
         a[4+c] = boff(RMG_P+c);
         a[9] = boff(RMG_F);
         a[10] = boff(RMG_KT);
-        K.ti[0] = (pass==0 && !(ps->wd_warm && sgsolves>0)) ? 1 : 0;
+        K.ti[0] = (pass==0 && !warm) ? 1 : 0;
         run(NHK_krows,K);
         }
 
@@ -1641,6 +2088,8 @@ std::string nhflow_device::si_info() const
      <<double(srmg->krylov_polls())/double(MAX(sdsolves,1L))<<" waits per Krylov solve)";
     if(sgstate<0 && !sgmsg.empty() && srmg!=nullptr)
     s<<"; the solve on the GPU alone off: "<<sgmsg;
+    if(csolves>0)
+    s<<"\nNHFLOW device: "<<nh_info();
     if(hdcalls>0)
     s<<"; the implicit horizontal diffusion (A 512 2) on the device: "<<hdcalls<<" solves, "<<double(hdits)/double(hdcalls)
      <<" CG iterations and "<<double(hdsyncs)/double(hdcalls)<<" waits each";
@@ -1751,11 +2200,20 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     std::vector<double> v(NF);
     if(bits==64) get<double>(NA_OMF,v.data(),NF); else get<float>(NA_OMF,v.data(),NF);
     double m=0.0;
+    int mi=0, mj=0, mk=0;
     for(i=0; i<p->knox; ++i)
     for(j=0; j<p->knoy; ++j)
     for(k=0; k<=p->knoz; ++k)
-    if(p->flag7[FIJK]>0)
-    m = MAX(m,nhf_cdiff(v[FIJK],d->omegaF[FIJK]));
+    if(p->flag7[FIJK]>0 && nhf_cdiff(v[FIJK],d->omegaF[FIJK])>m)
+    {
+    m = nhf_cdiff(v[FIJK],d->omegaF[FIJK]);
+    mi=i; mj=j; mk=k;
+    }
+    if(where && m>0.0)
+    {
+    i=mi; j=mj; k=mk;
+    cout<<"   omega at "<<i<<" "<<j<<" "<<k<<": device "<<v[FIJK]<<" CPU "<<d->omegaF[FIJK]<<endl;
+    }
     res.push_back(std::make_pair(std::string("omega"),m));
     }
 
@@ -1796,6 +2254,26 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     cmp3s("Qx",NA_SQX,si->Qx,iu,p->knoy);
     cmp3s("Tx",NA_STX,si->Tx,iu,p->knoy);
     cmp3s("Ty",NA_STY,si->Ty,p->knox,jv);
+
+    if(stl)
+    {
+    cmp3s("accU",NA_TLAU,si->accU,p->knox,p->knoy);
+    cmp3s("accV",NA_TLAV,si->accV,p->knox,p->knoy);
+    cmp3s("accW",NA_TLAW,si->accW,p->knox,p->knoy);
+    cmp2("hMx",NA_TLMX,si->hMx.data(),iu,p->knoy);
+    cmp2("hMy",NA_TLMY,si->hMy.data(),p->knox,jv);
+    if(p->geo_curv!=1 || houx)
+    cmp2("hoC",NA_TLHC,si->hoC.V,p->knox,p->knoy);
+    }
+
+    if(cnh)
+    {
+    cmp2("nWLh",NA_CWH,si->nWLh.data(),p->knox,p->knoy);
+    cmp3s("WHS",NA_CWS,si->WHS,p->knox,p->knoy);
+    cmp3s("PHI",NA_CPH,si->PHI,p->knox,p->knoy);
+    cmp3s("NQx",NA_CNX,si->NQx,iu,p->knoy);
+    cmp3s("NQy",NA_CNY,si->NQy,p->knox,jv);
+    }
 
     // the turbulence model
     if(tm>0)

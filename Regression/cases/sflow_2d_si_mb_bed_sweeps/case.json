@@ -1,0 +1,22 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 40,
+ "files": [
+  "blocks.dat"
+ ],
+ "description": "Water at rest in a valley between dry banks on two blocks of 12 x 12 cells, the second one a quarter turn round, semi-implicit SFLOW: the sweeps of the bed (A 209 2) run over all blocks. The water stays at rest and its volume constant. With the sweeps on block 0 alone the bed had a step at its face and the water started to move and gained volume at the dry bank.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "multiblock",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_amr::bed_sweeps (A 209 on a multi-block grid)"
+ ],
+ "architect": "Hans Bihs"
+}

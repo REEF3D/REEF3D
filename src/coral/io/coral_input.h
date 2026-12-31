@@ -704,6 +704,44 @@ Architect: Hans Bihs
 //        (the listed members form a Craig-Bampton superelement instead of frame members: ends on the
 //        ground clamped, ends on bodies are the interface; n fixed-interface modes (10), modal damping
 //        ratio, stiffness-proportional damping of the interface part)
+//   solid <name> file <mesh.dat> interface <body>|ground <x0> <x1> <y0> <y1> <z0> <z1> [interface ...] [modes <n>] [zeta <z>]
+//        [beta <b>] [stress <point> <x> <y> <z>] ... [material <type> <grade>|elastic <rho> <E> <nu>] [fy <fy>] [scale <s>]
+//        (an elastic solid between bodies: tower section, joint, padeye, concrete column; coral/solid/coral_solid_part.h.
+//        The mesh file has the keywords of fem.dat that describe a solid: material, lattice <hx> <hy> <hz> [<x0> <y0> <z0>] (two
+//        elements or more through a curved wall), box, remove, stl,
+//        remove_stl, snap; in the coordinates of this input, STL files from the folder of the case. A file <mesh.msh> is a
+//        Gmsh mesh (text, format 2.2, 4.1 or 4.2; tetrahedra of second order, gmsh -3 -order 2, or 8-node hexahedra), all of it of
+//        the 'material' of this line (steel S355, concrete C30, ..., or its numbers), coordinates times scale (0.001: mm):
+//        the one for peak stresses at holes, fillets and welds, where hexahedra from STL are rough. Every interface: the
+//        nodes in its box (* : open) are rigidly tied to the body, two different interfaces share no node. n modes (10) with
+//        the interfaces held, damping as for the superelement; follows its first interface through motions of any size,
+//        small deformation in it, no failure (steel and concrete with their elastic stiffness). Its mass and weight are its
+//        own: give the bodies only what is there besides it, mass 0 for a plain connection. Channels <name>_svm_max (largest
+//        von Mises stress at the surface, without the elements at the interfaces), <name>_util (over the smallest yield
+//        stress), <name>_<body>_Fx .. _Mz (on the interfaces, global axes), <name>_<point>_svm _sxx _syy _szz _sxy _syz _szx
+//        (surface node next to the point, axes that turn with the part); surface with displacement and stress in the VTP
+//        output)
+//   breaking_solid <name> file <fem.dat> interface <body>|ground <x0> <x1> <y0> <y1> <z0> <z1> [interface ...] [tolerance <e>] [max_runs <n>]
+//        (a solid that cracks, yields and breaks, and the bodies that strike it; coral/solid/coral_breaking_solid.h. The file is that of
+//        REEF3D's solid (Z 30), in the coordinates of this input: lattice, material (concrete C30, steel S355, ...), rebar, box, stl, remove,
+//        element, damping, contact, ground, ... without fix. Interfaces as for 'solid'. What strikes the solid gets a piece of the mesh too
+//        (a second box or STL surface beside it, 0.8 elements or more away) with an interface to its body: all nodes of it in the box
+//        make a rigid block of that shape, those at its back only one that crushes. Give the body what it weighs besides. The solid has small
+//        steps of its own (the time step of the model should follow the impact: 1/50 of it or less) and is run again within a step until the
+//        forces are right within tolerance (0.001), at most max_runs (4) times. No water on it, no buoyancy of fragments. Channels
+//        <name>_<body>_Fx .. _Mz (of the solid on the body, mean over the last step, global, about its centre, with the contact and the weight of what is tied to it),
+//        <name>_damage (largest, 0 - 1), _eroded and _fragments (parts of the mass that failed or broke off), _dissipated [J], _svm_max, _runs
+//        (of the solid in the last step); surface with displacement, stress and damage in the VTP output)
+//   solid_water <name> solid <solid> [Ca <Ca>] [Cd <Cd>] [D <D>] [axis x|y|z] [strips <n>] [flooded] [no_waves] [no_stretching]
+//        [dry <x0> <x1> <y0> <y1> <z0> <z1>] ...
+//        (the water's pressure on the surface of an elastic solid, coral/solid/coral_solid_water.h: hydrostatic and of the undisturbed
+//        waves up to their elevation (Wheeler's stretching; no_stretching: the values of z = 0 above it, as morison .. member); for a round column of diameter D along the axis (z) in waves that are long against it the
+//        added mass Ca and the drag Cd as a pressure around it, together Morison's force with an inertia coefficient 1 + Ca.
+//        With the loads of the whole floater from a database (hydro) these would count twice. The faces at the interfaces are dry,
+//        so are cavities (the inside of a tube between two interfaces) unless flooded, and faces in the 'dry' boxes (* : open).
+//        strips (12): along the axis, of the local deformation under the pressure, for the stresses; the pressure in between is
+//        fitted, so take more for a column with much detail or short waves. Channels <name>_Fx .. _Mz (global, moments about
+//        the centre of the body at the first interface), <name>_area (wet))
 //   soil <name> mudline <z>
 //   soil_layer <soil> sand top <d> bottom <d> phi <deg> k <N/m3> [gamma <N/m3>] [delta <deg>] [K <K>] [Nq <Nq>] [cyclic]
 //   soil_layer <soil> clay top <d> bottom <d> su <Pa> [su_bottom <Pa>] [gamma <N/m3>] [eps50 <e>] [J <J>]
@@ -718,7 +756,7 @@ Architect: Hans Bihs
 //        (REEF3D with Z 40 1: the body is driven by CORAL, the resolved fluid acts on it; k: number of the
 //        REEF3D 6DOF body (X 20 order, default: the order of the fluid_body lines); mass and inertia are
 //        taken from the REEF3D body unless own_mass; FNPF, NHFLOW and CFD, see coral/reef3d.
-//        SFLOW: the ship of the ship waves (X 10 3) in its horizontal motion (surge, sway, yaw), its weight carried by the
+//        SFLOW and NHFLOW: the ship of the ship waves (X 10 3) in its horizontal motion (surge, sway, yaw), its weight carried by the
 //        water; loads off the CoG in height need a planar or prismatic joint; no added_mass needed.
 //        added_mass: an artificial added mass (diagonal, surge sway heave roll pitch yaw, global axes about
 //        the CoG) for a fluid without its own (NHFLOW, CFD): implicit in CORAL and compensated by the same mass
@@ -791,6 +829,15 @@ Architect: Hans Bihs
 //        wind, filtered over filter (2) wake diameters, the deficit with the growth rate k_m (default k) about the
 //        moving centre; channels wake_<rotor>_U _dU _Ct _TI [_y _z]; a wind_probe sees all wakes;
 //        coral/aero/coral_wake.h)
+//   sheet_wind <name> shell <s> [z <z_ref>] [Cf <Cf>] [Cp <n> <d Cp> ...] [Cp_lee <n> <d Cp> ...]
+//        [edge <CdD_windward> <CdD_lee>]
+//        (the wind on a shell that floats flat on the water, a membrane with solar modules in a ring; all coefficients refer
+//        to the wind at the height z_ref (10 m) above the still water, less the velocity of the point; Cf: friction along the
+//        wind per area; Cp: the pressure coefficient over the distance d [m] from the edge the wind comes over, n rows
+//        (negative: suction, the shell is pulled up), times cos^2 of the angle between the wind and the normal of that
+//        edge; Cp_lee: the same over the distance to the edge the wind leaves by, added; edge: drag coefficient times
+//        height [m] of what stands above the water along the edge (a collar, a railing) on the side the wind comes from
+//        and on the lee side; channels <name>_Fx _Fy _Fz _friction _edge _U; coral/aero/coral_sheet_wind.h)
 //   wind_probe <name> <x y z> [body <b>]          (output channels <name>_u _v _w _U of the inflow at the point)
 //   lift_section <name> (polar <file> [flip] | polars <camber> <file> [<camber> <file> ...] [flip] | rotor <file>) [whole]
 //   lift_section <name> frictionless      (thin sections without friction, for sails with 'shape')

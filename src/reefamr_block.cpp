@@ -382,14 +382,13 @@ void reefamr::block_node_reflect(int b, int K, int L, double &x, double &y, doub
     y = yr;
 }
 
-// blocks from the geometry file, their place in the index space, their ranks and patches
-void reefamr::blocks_setup(lexer *p, ghostcell *pgc)
+// the blocks of the geometry file and the segments that connect them (enough for block_resolve and block_node)
+void reefamr::blocks_topology(lexer *p)
 {
     const geo_mesh *G = p->gridgeo;
-    nblk = int(G->blk.size());
-    blk.assign(nblk,rblock());
+    blk.assign(G->blk.size(),rblock());
 
-    for(int b=0; b<nblk; ++b)
+    for(size_t b=0; b<blk.size(); ++b)
     {
         const geo_mesh::blk_block &S = G->blk[b];
         rblock &B = blk[b];
@@ -407,6 +406,14 @@ void reefamr::blocks_setup(lexer *p, ghostcell *pgc)
             B.seg.push_back(r);
         }
     }
+}
+
+// blocks from the geometry file, their place in the index space, their ranks and patches
+void reefamr::blocks_setup(lexer *p, ghostcell *pgc)
+{
+    const geo_mesh *G = p->gridgeo;
+    blocks_topology(p);
+    nblk = int(blk.size());
 
     blocks_open(p);
 

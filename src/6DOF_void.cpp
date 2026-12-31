@@ -326,3 +326,19 @@ bool sixdof_void::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<doubl
     return false;
     return k==v.size();
 }
+
+// the membranes X 330
+void sixdof_void::membrane_ckpt_state(std::vector<double> &v)
+{
+    pmembranes->ckpt_state(v);
+}
+
+bool sixdof_void::membrane_ckpt_restore(lexer *p, const std::vector<double> &v)
+{
+    return pmembranes->ckpt_restore(p,v);
+}
+
+void sixdof_void::membrane_ckpt_fields(lexer *p, const std::function<void(const char*,char,double*)> &field, bool restore)
+{
+    pmembranes->ckpt_fields(p,field,restore);
+}

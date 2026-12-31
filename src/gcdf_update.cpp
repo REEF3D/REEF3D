@@ -24,11 +24,14 @@ Author: Hans Bihs
 void gcbl_reset_all(lexer*);
 void gc_flag_periodic(lexer*,int*);
 #include"lexer.h"
+#include"cfd_share.h"
 #include"fdm.h"
 #include"fieldint4.h"
 
 void ghostcell::gcdf_update(lexer *p, fdm *a)
 {
+    cfd_flags_touched();
+
     gcbl_reset_all(p);
 
     double psi;

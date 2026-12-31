@@ -59,7 +59,8 @@ void nhflow_forcing::reforcing(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6d
     
     if(solid_flag==1)
     {
-    // solid forcing
+    // solid forcing (open cell faces: the projection has the wall)
+    if(!d->openfix)
     solid_forcing(p,d,pgc,alpha,d->U,d->V,d->W,WL);
     }
     

@@ -247,7 +247,7 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
 
             velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
             if(apic)
-            affine(p,q);
+            affine(p,q,locate(p,q.x,q.y,q.z));
             fresh.push_back(q);
             ++have;
         }

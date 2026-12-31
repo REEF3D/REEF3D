@@ -687,6 +687,13 @@ void reefamr::setup(lexer *p, ghostcell *pgc)
     for(n=0; n<p->gcslout_count; ++n)
     forbid_around(p->gcslout[n][0],p->gcslout[n][1]);
 
+    // nor at the periodic sides: a patch has no partner across them, it would see a wall
+    if(par.perband[0]>0 || par.perband[1]>0)
+    for(int a=0; a<GNX; ++a)
+    for(int d=0; d<GNY; ++d)
+    if(a<par.perband[0] || a>=GNX-par.perband[0] || d<par.perband[1] || d>=GNY-par.perband[1])
+    forbid0[(size_t)a*GNY+d]=1;
+
     // nor next to the faces of the patch boundary conditions (B 440-442, the codes of patchBC_ini on the wall faces of
     // level 0): the patch in- and outlets act on level 0 only, as the in- and outflow (CFD: reefamr3d)
     int npatch = 0;

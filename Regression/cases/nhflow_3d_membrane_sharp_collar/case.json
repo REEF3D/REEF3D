@@ -1,0 +1,39 @@
+{
+ "base": "nhflow_3d_membrane_sharp_flex",
+ "description": "NHFLOW 3D flexible membrane bag with 'mobility sharp' and the iterated coupling hanging from its own floating collar with two mooring springs, regular waves: collar terms in the step of the fabric, bed below the nodes, drain of the columns inside.",
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "membrane.dat"
+ ],
+ "control_set": {
+  "C 11": null,
+  "C 14": null
+ },
+ "ctrl_set": {
+  "B 60": null,
+  "B 61": null
+ },
+ "ctrl_add": [
+  "B 90 1",
+  "B 92 1",
+  "B 93 0.05 1.2",
+  "B 96 0.6 0.6",
+  "B 98 2",
+  "B 99 1"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "membrane",
+  "flexible",
+  "waves",
+  "mpi"
+ ],
+ "covers": [
+  "coral_fabric_step",
+  "coral_membrane (collar, sample_bed, check, drain_nhflow)",
+  "coral_thin_wall_work"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_si_nh_wetdry_bumps",
+ "ctrl_set": {
+  "N 60": "3"
+ },
+ "same_as": "nhflow_3d_si_nh_wetdry_bumps",
+ "same_as_rtol": 1e-05,
+ "description": "nhflow_3d_si_nh_wetdry_bumps on the reference device in double: the columns next to a column that falls dry hydrostatic, as on the CPU.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "nhflow_device::nh_wdhyd, nh_solve"
+ ],
+ "architect": "Hans Bihs"
+}

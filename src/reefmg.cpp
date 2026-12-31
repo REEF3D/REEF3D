@@ -104,6 +104,10 @@ reefmg::reefmg(lexer *p, ghostcell *pgc, int solve_input, int precon_input)
     //  N 15 0 is given (lexer_read).  Must precede setup().
     mg.set_agglomeration(p->N15==1 ? 1 : 0);
 
+    //  CFD: coarse cells that are part fluid, part solid (or part air in the
+    //  single phase)
+    mg.set_part_cells(p->A10==6);
+
     //  N 16: the V-cycle on a device - 1 (the default) the Apple Silicon GPU
     //  (Metal, in every macOS build) where it pays, 5 whatever the size of
     //  the grid (reefmg_core::device_key), 3 the reference device (the GPU
@@ -430,6 +434,8 @@ void reefmg::start_solver44(lexer *p, fdm *a, ghostcell *pgc, field *ff, double 
 
     double relres=1.0;
     p->solveriter=pot.solve_auto(p->N44,p->N46,relres,1,1,1);
+    if(!(relres==relres))
+    p->solver_error=1;
     p->final_res=relres;
 
     fillbackvec44(p,pot,ff,f);
@@ -441,8 +447,8 @@ void reefmg::start_solver44(lexer *p, fdm *a, ghostcell *pgc, field *ff, double 
         <<"  res "<<setprecision(3)<<relres<<"  "<<setprecision(3)
         <<pgc->timer()-starttime<<" s"<<endl;
 
-    if(p->solveriter>=p->N46 && p->mpirank==0)
-    cout<<"REEFMG potential (var 44): WARNING - iteration limit N 46 reached.  "
+    if(relres>p->N44 && p->mpirank==0)
+    cout<<"REEFMG potential (var 44): WARNING - the solve stopped at res "<<relres<<", above N 44.  "
         <<"If the prescribed inflow and outflow do not balance, the pure-Neumann "
         <<"system is inconsistent and cannot converge with any solver."<<endl;
 }
@@ -520,6 +526,31 @@ void reefmg::fillbackvec44(lexer *p, reefmg_core &core, field *ff, double *f)
     PLAINLOOP
     PFLUIDCHECK
     f[IJK]=L.u[L.idx(i,j,k)];
+}
+
+//  After a solve: the rescue by GMRES (reefmg_core::solve_gmres), a residual
+//  above the tolerance whatever ended the iteration - before, only the limit
+//  N 46 was reported, a breakdown passed without a word - and a residual that
+//  is not a number, which stops the run at the end of the step.
+void reefmg::solve_report(lexer *p, reefmg_core &core, int nresc, double relres)
+{
+    if(!(relres==relres))
+    p->solver_error=1;
+
+    if(p->mpirank!=0)
+    return;
+
+    //  (the first ones, then at the steps of P 12)
+    if(core.rescues()>nresc && (core.rescues()<=5 || p->count%p->P12==0))
+    cout<<"REEFMG BiCGStab gave up ("<<core.rescue_reason()<<"), GMRES went on: "
+        <<p->solveriter<<" iterations, res "<<relres<<endl;
+
+    if(p->solveriter>=p->N46)
+    cout<<"REEFMG WARNING - iteration limit N 46 = "<<p->N46<<" reached, res "
+        <<relres<<endl;
+    else if((!(relres==relres) || (p->N44>0.0 && relres>1.5*p->N44))
+         && (++nreported<=5 || p->count%p->P12==0))
+    cout<<"REEFMG WARNING - the solve stopped at res "<<relres<<", above N 44 = "<<p->N44<<endl;
 }
 
 void reefmg::startM(lexer *p, ghostcell *pgc, double *x, double *rhs, double *M, int var)
@@ -619,6 +650,7 @@ void reefmg::start_solver8(lexer *p, ghostcell *pgc, double *f, vec &rhs,
 
     starttime=pgc->timer();
     double relres=1.0;
+    const int nresc=mg.rescues();
     p->solveriter = mg.solve_auto(p->N44,p->N46,relres,presweep,postsweep,solve_mode);
     const double solvetime=pgc->timer()-starttime;
 
@@ -675,9 +707,7 @@ void reefmg::start_solver8(lexer *p, ghostcell *pgc, double *f, vec &rhs,
         mg.reset_timers();
     }
 
-    if(p->solveriter>=p->N46 && p->mpirank==0)
-    cout<<"REEFMG WARNING - iteration limit N 46 = "<<p->N46<<" reached, res "
-        <<relres<<endl;
+    solve_report(p,mg,nresc,relres);
 }
 
 void reefmg::fill_matrix8(lexer *p, double *f, vec &rhs, matrix_diag &M)
@@ -1239,6 +1269,7 @@ void reefmg::start_solver5(lexer *p, ghostcell *pgc, field &f, vec &rhs, matrix_
 
     starttime=pgc->timer();
     double relres=1.0;
+    const int nresc=mg.rescues();
     p->solveriter = mg.solve_auto(p->N44,p->N46,relres,presweep,postsweep,solve_mode);
     const double solvetime=pgc->timer()-starttime;
 
@@ -1260,9 +1291,7 @@ void reefmg::start_solver5(lexer *p, ghostcell *pgc, field &f, vec &rhs, matrix_
         mg.reset_timers();
     }
 
-    if(p->solveriter>=p->N46 && p->mpirank==0)
-    cout<<"REEFMG WARNING - iteration limit N 46 = "<<p->N46<<" reached, res "
-        <<relres<<endl;
+    solve_report(p,mg,nresc,relres);
 }
 
 void reefmg::fill_matrix5(lexer *p, field &f, vec &rhs, matrix_diag &M)
@@ -1337,6 +1366,15 @@ void reefmg::fill_matrix5(lexer *p, field &f, vec &rhs, matrix_diag &M)
         {
             r=CVAL4[IJK];
             if(M.p[r]==0.0) r=-1;
+
+            //  1 x = 0 (a cell inside a closed solid, the air of the single
+            //  phase): solved here, not a cell of the multigrid
+            else if(rhs.V[r]==0.0 && M.n[r]==0.0 && M.s[r]==0.0 && M.w[r]==0.0
+                 && M.e[r]==0.0 && M.t[r]==0.0 && M.b[r]==0.0)
+            {
+                f(i,j,k)=0.0;
+                r=-1;
+            }
         }
 
         if(r>=0)

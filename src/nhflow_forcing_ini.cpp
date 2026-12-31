@@ -47,6 +47,9 @@ void nhflow_forcing::forcing_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
 	d->depth(i,j) = p->wd - d->bed(i,j);
     }
     
+    // open cell faces (explicit schemes)
+    open_faces_ini(p,d,pgc);
+    
     // --------------
     // DF
     LOOP
@@ -54,7 +57,7 @@ void nhflow_forcing::forcing_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     
     if(solid_flag==1)
     LOOP
-    if(d->SOLID[IJK]<0.0)
+    if(d->openfix ? open_faces_solid(p,i,j) : d->SOLID[IJK]<0.0)
     p->DF[IJK]=-1;
 
     // a porous floating body (X 16) is fluid for the solver, not a solid

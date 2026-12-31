@@ -1,0 +1,10 @@
+{
+ "description": "NHFLOW: a ship passes a moored one (ship waves X 10 3, X 20 2): ship 0 with a prescribed motion, ship 1 on springs in REEF3D::CORAL (fluid_body ship n 1, two-way).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 60,
+ "files": ["floating.stl", "floating-1.stl", "6DOF_motion.dat", "coral.txt"],
+ "tags": ["3d", "nhflow", "6dof", "ship", "ships", "coral"],
+ "covers": ["6DOF_nhflow_external: ship waves with REEF3D::CORAL"],
+ "architect": "Hans Bihs"
+}

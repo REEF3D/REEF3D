@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"nhflow_geometry.h"
 #include"slice4.h"
 #include"vtp3D.h"
+#include<memory>
 
 class lexer;
 class fdm_nhf;
@@ -85,6 +86,13 @@ public:
     double kernel(const double&);
     
 private:
+    // the open cell faces of the fixed solids in the explicit schemes (nhflow_forcing_open.cpp, d->openfix)
+    void open_faces_ini(lexer*, fdm_nhf*, ghostcell*);
+    void open_faces_forcing(lexer*, fdm_nhf*, ghostcell*, double, double*, double*, double*);
+    bool open_faces_solid(lexer*, int, int);
+    bool openlate = false;
+    std::shared_ptr<slice4> openS, openB;       // distance of the columns to the solid, open part of the columns
+    
     double *FX,*FY,*FZ;
     double *CUH=nullptr,*CVH,*CWH,*CU,*CV,*CW,*CP;     // projection: predicted state for the coupling iterations
     slice4 fe;

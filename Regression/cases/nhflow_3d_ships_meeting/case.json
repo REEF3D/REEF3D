@@ -1,0 +1,10 @@
+{
+ "description": "Two ships meet in a channel: NHFLOW ship waves (X 10 3) with two STL hulls (X 20 2), each its own motion file; the loads of each ship at the end of the step.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 60,
+ "files": ["floating.stl", "floating-1.stl", "6DOF_motion.dat", "6DOF_motion-1.dat"],
+ "tags": ["3d", "nhflow", "6dof", "ship", "ships"],
+ "covers": ["sixdof_nhflow::hull_sum", "sixdof_nhflow::nhflow_step_end", "sixdof_obj_2D::squat_sflow in NHFLOW"],
+ "architect": "Hans Bihs"
+}

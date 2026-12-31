@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_si_tl2_tide_points",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_tl2_tide_points",
+ "same_as_rtol": 0.002,
+ "description": "nhflow_3d_si_tl2_tide_points on the reference device in single precision (N 60 2): the second-order time levels of one Cartesian grid on the device (nhflow_device::si_tlbegin, nhflow_device_kernels_si.h: nhk_tl*).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): the semi-implicit step with tl2 and the fourth-order operators"
+ ],
+ "check_rtol": 0.0001,
+ "architect": "Hans Bihs"
+}

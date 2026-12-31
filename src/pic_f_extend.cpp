@@ -101,7 +101,11 @@ void pic_f::wall_velocity(lexer *p, fdm *a, ghostcell *pgc)
     inflow_ghost(p,a);
 }
 
-// the velocities along the wall at the closed faces: index and value per component
+// the velocities along the wall at the closed faces: index and value per component.
+// Next to a cell in the air the water may leave the wall, as no pressure holds it there (pic_f::wall_release): only
+// the velocity into the wall is taken out. The particles in the upper half cell of a jet take a part of their velocity
+// from the face of the wall above the edge it leaves (a gate): with 0 there they were slowed down, and
+// the momentum of the jet depended on the time step
 void pic_f::wall_values(lexer *p, fdm *a, std::vector<std::pair<int,double>> *val)
 {
     for(int c=0; c<3; ++c)
@@ -123,13 +127,17 @@ void pic_f::wall_values(lexer *p, fdm *a, std::vector<std::pair<int,double>> *va
             double X[3], f, n[3];
             node(p,c+1,i,j,k,X);
 
-            if(!solid_distance(p,a,X[0],X[1],X[2],f,n))
+            if(!solid_distance(p,a,X[0],X[1],X[2],f,n,true))
             continue;
 
             double v[3];
             velocity(p,a,X[0],X[1],X[2],v[0],v[1],v[2]);
 
-            const double vn = v[0]*n[0] + v[1]*n[1] + v[2]*n[2];
+            double vn = v[0]*n[0] + v[1]*n[1] + v[2]*n[2];
+
+            // the cell on the side of the fluid
+            if(a->phi.V[n[c]>0.0 ? cell_index(p,i+di,j+dj,k+dk) : g]<PIC_GFM_WET*p->DXM)
+            vn = std::min(vn,0.0);
 
             val[c].push_back(std::make_pair(g,v[c]-vn*n[c]));
         }
@@ -230,12 +238,13 @@ void pic_f::air_velocity(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, f
 // phi >= 0 at the face (the mean of its two cells), extended linearly.
 void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int c, int layers, bool zero)
 {
+    pic_lap lap(pic_lap::EXTEND);
+
     const int size = p->imax*p->jmax*p->kmax;
 
     if(c==1 && p->j_dir==0)
     {
-        for(int n=0; n<size; ++n)
-        dst.V[n] = 0.0;
+        rows(p,[&](int s, int e) { std::fill(dst.V+s,dst.V+e,0.0); });
         return;
     }
 
@@ -340,11 +349,10 @@ void pic_f::ext_known(lexer *p, fdm *a, field &src, field &dst, int c, bool zero
     const int fm = fmarg;
     const int jlo = p->j_dir==1 ? -fm : 0;
     const int jhi = p->j_dir==1 ? p->knoy+fm-1 : 0;
-    const int size = p->imax*p->jmax*p->kmax;
     const int di = c==0, dj = c==1, dk = c==2;
 
     if(&dst!=&src)
-    std::copy(src.V,src.V+size,dst.V);
+    rows(p,[&](int s, int e) { std::copy(src.V+s,src.V+e,dst.V+s); });
 
     // the faces closed by the solids and the bed (D 1 2, D 32) are 0 for the projection. The particles
     // take the velocity of the water there as in the air, extended from the open faces: interpolated
@@ -362,7 +370,7 @@ void pic_f::ext_known(lexer *p, fdm *a, field &src, field &dst, int c, bool zero
     // for the pressure (pic_gfm_water)
     const double wet = PIC_GFM_WET*p->DXM;
     std::vector<char> &known = kn1;
-    known.assign(size,0);
+    clear(p,known,char(0));
 
     for(int i=-fm; i<p->knox+fm-di; ++i)
     for(int j=jlo; j<=jhi-(p->j_dir==1 ? dj : 0); ++j)
@@ -390,9 +398,9 @@ void pic_f::ext_known(lexer *p, fdm *a, field &src, field &dst, int c, bool zero
 
     // single phase: what the particles gave to the faces around the water (see below)
     if(zero && !carried[c].empty())
-    ext0.assign(dst.V,dst.V+size);
+    copy(p,dst.V,ext0);
 
-    layer[c].assign(size,0);
+    clear(p,layer[c],char(0));
 }
 
 // layer L of the extension: the faces of this grid next to known ones
@@ -409,7 +417,7 @@ void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
     const int st[6] = {-sx, sx, -sz, sz, -sy, sy};      // x, z, y: the order of the sum
     const int nd = p->j_dir==1 ? 6 : 4;
 
-    next = known;
+    copy(p,known.data(),next);
 
     // F 81 2: the largest difference from face to face that goes on into the air
     const double dmax = 0.2*std::sqrt(std::sqrt(p->W20*p->W20 + p->W21*p->W21 + p->W22*p->W22)*p->DXM);

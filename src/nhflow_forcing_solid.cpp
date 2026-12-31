@@ -83,6 +83,18 @@ void nhflow_forcing::solid_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc,
         else
         {
         // level-set normal, stencils consistent with nhflow_gradient::dudx/dudy/dudz
+        if(p->geo_curv==1)
+        {
+        // curvilinear grid (G 50): the gradient along the sigma level by the chain rule on the cell centres
+        // (sigx, sigy are physical)
+        const double fs = (d->SOLID[IJKp1] - d->SOLID[IJKm1])/(p->DZP[KP] + p->DZP[KM1]);
+        p->geo_grad(i,j,d->SOLID[Ip1JK],d->SOLID[Im1JK],d->SOLID[IJp1K],d->SOLID[IJm1K],nx,ny);
+        nx += 0.5*(p->sigx[FIJK] + p->sigx[FIJKp1])*fs;
+        ny += 0.5*(p->sigy[FIJK] + p->sigy[FIJKp1])*fs;
+        }
+
+        else
+        {
         nx = (d->SOLID[Ip1JK] - d->SOLID[Im1JK])/(p->DXP[IP] + p->DXP[IM1])
            + 0.5*(p->sigx[FIJK] + p->sigx[FIJKp1])
              *(d->SOLID[IJKp1] - d->SOLID[IJKm1])/(p->DZP[KP] + p->DZP[KM1]);
@@ -90,6 +102,8 @@ void nhflow_forcing::solid_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc,
         ny = ((d->SOLID[IJp1K] - d->SOLID[IJm1K])/(p->DYP[JP] + p->DYP[JM1])
            + 0.5*(p->sigy[FIJK] + p->sigy[FIJKp1])
              *(d->SOLID[IJKp1] - d->SOLID[IJKm1])/(p->DZP[KP] + p->DZP[KM1]))*double(p->j_dir);
+        }
+
 
         nz = p->sigz[IJ]*(d->SOLID[IJKp1] - d->SOLID[IJKm1])/(p->DZP[KP] + p->DZP[KM1]);
 

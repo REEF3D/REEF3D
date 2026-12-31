@@ -30,7 +30,7 @@ Architect: Hans Bihs
 #include"output_folder.h"
 #include<iomanip>
 
-// Ship waves of SFLOW (X 10 3): the loads on the hull and its squat.
+// Ship waves of SFLOW and NHFLOW (X 10 3): the loads on the hull and its squat.
 //
 // The hull is a pressure on the water surface, p = rho g d, d the draft of the hull at the cell (X 400 10: of the STL).
 // At rest the surface lies at -d. Under way it lies at eta = -d + zeta, zeta the level the moving hull floats at,
@@ -148,6 +148,10 @@ sflow_hull_box sixdof_obj_2D::hull_axes() const
 // the rectangle around the triangles below the still water level, in the axes of the body
 sflow_hull_box sixdof_obj_2D::hull_box(lexer *p)
 {
+    // (once per position: the step asks for it several times)
+    if(box_n==pose_n && pose_n>0 && box_wd==p->wd && box_R==R_ && box_c==c_)
+    return box;
+
     sflow_hull_box b = hull_axes();
     b.x0 = b.y0 = 1.0e20;
     b.x1 = b.y1 = -1.0e20;
@@ -163,6 +167,12 @@ sflow_hull_box sixdof_obj_2D::hull_box(lexer *p)
         b.y0 = MIN(b.y0,e);
         b.y1 = MAX(b.y1,e);
     }
+
+    box = b;
+    box_n = pose_n;
+    box_wd = p->wd;
+    box_R = R_;
+    box_c = c_;
 
     return b;
 }
@@ -189,6 +199,9 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin,
     lexer *p = g.p;
     fdm2D *b = g.b;
     slice &press = *g.press;
+    slice &eta = g.eta!=nullptr ? *g.eta : b->eta;
+    slice &depth = g.depth!=nullptr ? *g.depth : b->depth;
+    slice &WL = g.WL!=nullptr ? *g.WL : b->WL;
 
     const double rg = p->W1*fabs(p->W22);
 
@@ -208,7 +221,7 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin,
         if(g.zeta!=nullptr)
         return g.zeta[q]<0.5*sflow_hull_part::znone ? g.zeta[q] : zc;
 
-        return (p->flagslice4[q]>0 && p->wet[q]==1) ? b->eta(ii,jj) + dr(ii,jj) : zc;
+        return (p->flagslice4[q]>0 && p->wet[q]==1) ? eta(ii,jj) + dr(ii,jj) : zc;
     };
 
     for(i=g.i0; i<g.i1; ++i)
@@ -229,7 +242,7 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin,
         const double dA = p->cellarea(i,j);
         const double rx = (p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP]) - c_(0);
         const double ry = (p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]) - c_(1);
-        const double z0 = b->eta(i,j) + d;
+        const double z0 = eta(i,j) + d;
         const double zE = zt(i+1,j,z0), zW = zt(i-1,j,z0), zN = zt(i,j+1,z0), zS = zt(i,j-1,z0);
 
         double gx,gy;
@@ -248,7 +261,7 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin,
 
         if(rig)
         {
-        e = sixdof_sflow::rigid_k(d,b->eta(i,j) + b->depth(i,j))*(z0 - rigc[0] - rigc[1]*rx - rigc[2]*ry);
+        e = sixdof_sflow::rigid_k(d,eta(i,j) + depth(i,j))*(z0 - rigc[0] - rigc[1]*rx - rigc[2]*ry);
 
             if(p->geo_curv==1)
             p->geo_grad(i,j,dr(i+1,j),dr(i-1,j),dr(i,j+1),dr(i,j-1),dx,dy);
@@ -263,7 +276,7 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin,
         const double fz = rg*(d+e)*dA;
         const double fx = -fz*gx + rg*e*dx*dA;
         const double fy = -fz*gy + rg*e*dy*dA;
-        const double rz = b->eta(i,j) + p->wd - c_(2);
+        const double rz = eta(i,j) + p->wd - c_(2);
 
         s[0] += fx;
         s[1] += fy;
@@ -296,7 +309,7 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin,
         s[14] += w*ys*z0;
 
         if(H>0.5)
-        hmin = MIN(hmin,b->WL(i,j));
+        hmin = MIN(hmin,WL(i,j));
     }
 }
 
@@ -365,7 +378,7 @@ void sixdof_obj_2D::squat_sflow(lexer *p, ghostcell *pgc, const std::vector<sflo
     if(!squat_ini)
     {
         char str[200];
-        snprintf(str,sizeof(str),"./REEF3D_SFLOW_6DOF/REEF3D_6DOF_squat_%i.dat",n6DOF);
+        snprintf(str,sizeof(str),"./REEF3D_%s_6DOF/REEF3D_6DOF_squat_%i.dat",p->A10==5 ? "NHFLOW" : "SFLOW",n6DOF);
         output_folder_of(str);
 
         if(reefckpt_open(printsquat,str,p->I45))

@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sediment_f.h"
+#include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"fdm_nhf.h"
@@ -87,11 +88,17 @@ void sediment_f::update_sflow(lexer *p, fdm2D *b, ghostcell *pgc, ioflow *pflow)
 {
     bedlevel(p,pgc); 
     
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     b->topobed(i,j) = s->bedzh(i,j);
+    });
     
-    SLICEBASELOOP
+    sed_rows(p,[&](int i0, int i1)
+    {
+    BASEROWS
     b->bed(i,j) = MAX(b->topobed(i,j),b->solidbed(i,j));
+    });
     
     pgc->gcsl_start4(p,b->bed,50);
     pgc->gcsl_start4(p,b->topobed,50);

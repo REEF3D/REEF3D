@@ -61,6 +61,25 @@ void panel_mesh::add(const std::vector<Vec3> &vin, int body, bool lid)
     Vec3 m = Vec3::Zero();
     for(const Vec3 &x : v) m += x;
     m /= (double)v.size();
+    // a warped quadrilateral with an edge at the waterline: the projection would lift the edge off z = 0, and the lid and the
+    // waterline integral of the drift forces would miss it; two triangles keep it (cut along the shorter diagonal, of two equal
+    // ones that at the waterline vertex farther from the origin: mirror images are cut as mirror images)
+    if(q.nv == 4 && !lid)
+    {
+        const double tol = 1.0e-6*(1.0 + ext);
+        for(int i=0; i<4; ++i)
+        {
+            const int j = (i + 1)%4;
+            if(std::fabs(v[i](2)) > tol || std::fabs(v[j](2)) > tol || (v[j] - v[i]).norm() <= tol) continue;
+            if(std::max(std::fabs((v[i] - m).dot(q.n)*q.n(2)), std::fabs((v[j] - m).dot(q.n)*q.n(2))) <= 0.1*tol) continue;
+            const double di = (v[(i + 2)%4] - v[i]).norm(), dj = (v[(j + 2)%4] - v[j]).norm();
+            const bool at_i = std::fabs(di - dj) > 1.0e-6*ext ? di < dj : std::hypot(v[i](0), v[i](1)) > std::hypot(v[j](0), v[j](1));
+            const int a = at_i ? i : j;
+            add({v[a], v[(a + 1)%4], v[(a + 2)%4]}, body, lid);
+            add({v[a], v[(a + 2)%4], v[(a + 3)%4]}, body, lid);
+            return;
+        }
+    }
     for(int i=0; i<q.nv; ++i)
         q.v[i] = v[i] - (v[i] - m).dot(q.n)*q.n;
     // area and centroid from the triangle fan

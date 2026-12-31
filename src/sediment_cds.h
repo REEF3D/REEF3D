@@ -29,18 +29,17 @@ Author: Hans Bihs
 
 using namespace std;
 
-class sediment_cds final : public sediment_exnerdisc, public increment
+class sediment_cds final : public sediment_exnerdisc
 {
 public:
 	sediment_cds(lexer*);
 	virtual ~sediment_cds();
 
-    double sx(lexer*, slice&, double, double) override final;
-	double sy(lexer*, slice&, double, double) override final;
-
-private:
-
-    double grad;
+    double sx(lexer *p, slice &f, double v1, double v2) override final {return sx(p,f,v1,v2,i,j);}
+	double sy(lexer *p, slice &f, double v1, double v2) override final {return sy(p,f,v1,v2,i,j);}
+    double sx(lexer*, slice&, double, double, int, int) override final;
+	double sy(lexer*, slice&, double, double, int, int) override final;
+    bool rows() const override final {return true;}
 };
 
 #endif

@@ -143,7 +143,7 @@ void nhflow_pjm_corr::start(lexer *p, fdm_nhf *d, solver* psolv, ghostcell* pgc,
     // (upgrad, vpgrad, wpgrad), so the cell velocities carry the face-mobility gradient of the total pressure and the
     // Rhie-Chow faces are stored with it
     if(d->MBETA!=nullptr)
-    nhflow_membrane_rc_store(p,d,pgc,(d->thinbody!=nullptr || (p->X15==11 && p->X10>0) || nhflow_bodyflux::srcwall(d,1)) ? d->P : PCORR,alpha*p->dt);
+    nhflow_membrane_rc_store(p,d,pgc,(d->thinbody!=nullptr || nhflow_bodyflux::on(p,d) || nhflow_bodyflux::srcwall(d,1)) ? d->P : PCORR,alpha*p->dt);
     
     // NHF_SRC_WALL=5: the pressure of the closed nodes inside the hull from the water next to them (for the loads only)
     if(nhflow_bodyflux::srcwall(d,1))
@@ -447,7 +447,7 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
 void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *PCORR, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // cut faces (X 15 10): the horizontal pressure force of the cells as finite volumes (nhflow_cut_gx, sigma faces
     // included), the correction of a cut cell per its water (nhflow_thinbody::ik), as nhflow_pjm
@@ -477,14 +477,14 @@ void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double 
                 (dPdx
                 
                 + (cut ? 0.0 : MBETAVAL*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((PCORR[FIJKp1]-PCORR[FIJK])/p->DZN[KP]))
-                + (cons ? nhflow_pjm_cons::x(p,WL,PCORR,i,j,k) : 0.0));
+                + (cons && nhflow_bodyflux::cons(d,IJ) ? nhflow_pjm_cons::x(p,WL,PCORR,i,j,k) : 0.0));
     }
 }
 
 void nhflow_pjm_corr::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double *PCORR, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
     
     if(p->j_dir==1)
@@ -510,7 +510,7 @@ void nhflow_pjm_corr::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double 
                 (dPdy
                 
                 + (cut ? 0.0 : MBETAVAL*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((PCORR[FIJKp1]-PCORR[FIJK])/p->DZN[KP]))
-                + (cons ? nhflow_pjm_cons::y(p,WL,PCORR,i,j,k) : 0.0));
+                + (cons && nhflow_bodyflux::cons(d,IJ) ? nhflow_pjm_cons::y(p,WL,PCORR,i,j,k) : 0.0));
     }
 }
 
@@ -524,7 +524,7 @@ void nhflow_pjm_corr::wcorr(lexer* p, fdm_nhf *d, slice &WL, double *WH, double 
 void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // curvilinear grid: g eta sum(d_face S_face)/A (nhflow_curv.h)
     if(p->geo_curv==1)
@@ -547,7 +547,7 @@ void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
     dPdx = (p->A541>0.0 ? nhflow_drywall::gradx(p,d->P,i,j,k) : (0.5*(d->P[FIp1JKp1]+d->P[FIp1JK])-0.5*(d->P[FIm1JKp1]+d->P[FIm1JK]))/(p->DXP[IP]+p->DXP[IM1]));
     
     // sharp thin bodies: the old pressure with the link mobilities, as the correction (no pressure across the hull)
-    const bool tb = (d->thinbody!=nullptr || (p->X15==11 && p->X10>0) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr;   // X 15 11: the open fractions of the links
+    const bool tb = (d->thinbody!=nullptr || nhflow_bodyflux::on(p,d) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr;   // X 15 11: the open fractions of the links
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
     
     // cut faces (X 15 10): the finite-volume force of the cell (sigma faces included), as the correction; the cut cell
@@ -565,14 +565,14 @@ void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
     d->F[IJK] -= (1.0/p->W1)*WL(i,j)*
                 (dPdx
                 + (cut ? 0.0 : (tb ? MBETAVAL : 1.0))*0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP])
-                + (cons ? nhflow_pjm_cons::x(p,WL,d->P,i,j,k) : 0.0));
+                + (cons && nhflow_bodyflux::cons(d,IJ) ? nhflow_pjm_cons::x(p,WL,d->P,i,j,k) : 0.0));
     }
 }
 
 void nhflow_pjm_corr::vpgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && d->MBETA==nullptr && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     if(p->geo_curv==1)
     LOOP
@@ -594,7 +594,7 @@ void nhflow_pjm_corr::vpgrad(lexer*p, fdm_nhf *d, slice &WL)
     else
     dPdy = (p->A541>0.0 ? nhflow_drywall::grady(p,d->P,i,j,k) : (0.5*(d->P[FIJp1Kp1]+d->P[FIJp1K])-0.5*(d->P[FIJm1Kp1]+d->P[FIJm1K]))/(p->DYP[JP]+p->DYP[JM1]));
     
-    const bool tb = (d->thinbody!=nullptr || (p->X15==11 && p->X10>0) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr;   // X 15 11: the open fractions of the links
+    const bool tb = (d->thinbody!=nullptr || nhflow_bodyflux::on(p,d) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr;   // X 15 11: the open fractions of the links
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
     
     // cut faces (X 15 10): the finite-volume force of the cell (sigma faces included), as the correction; the cut cell
@@ -611,7 +611,7 @@ void nhflow_pjm_corr::vpgrad(lexer*p, fdm_nhf *d, slice &WL)
 	d->G[IJK] -= (1.0/p->W1)*WL(i,j)*
                 (dPdy
                 + (cut ? 0.0 : (tb ? MBETAVAL : 1.0))*0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*((d->P[FIJKp1]-d->P[FIJK])/p->DZN[KP])
-                + (cons ? nhflow_pjm_cons::y(p,WL,d->P,i,j,k) : 0.0));
+                + (cons && nhflow_bodyflux::cons(d,IJ) ? nhflow_pjm_cons::y(p,WL,d->P,i,j,k) : 0.0));
     }
 }
 
@@ -619,6 +619,6 @@ void nhflow_pjm_corr::wpgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     LOOP
     WETDRYDEEP
-    d->H[IJK] -= ((d->thinbody!=nullptr || (p->X15==11 && p->X10>0) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr ? nhflow_bodyflux::mobility_w(p,d,MBETAVAL) : 1.0)*(1.0/p->W1)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
+    d->H[IJK] -= ((d->thinbody!=nullptr || nhflow_bodyflux::on(p,d) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr ? nhflow_bodyflux::mobility_w(p,d,MBETAVAL) : 1.0)*(1.0/p->W1)*((d->P[FIJKp1]-d->P[FIJK])/(p->DZN[KP]));
 }
 

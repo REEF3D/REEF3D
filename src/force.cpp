@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"force.h"
+#include"cfd_ghost_device.h"
 #include"gradient.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -180,7 +181,7 @@ void force::rod_force(lexer *p)
 
 void force::start(lexer *p, fdm *a, ghostcell *pgc)
 {
-    pgc->start4(p,a->press,gcval_press);
+    cfd_host_start4(p,pgc,a->press,gcval_press);
 
 	// forcecalc
     force_calc(p,a,pgc);

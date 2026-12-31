@@ -1,0 +1,23 @@
+{
+ "base": "cfd_2d_nwt_amr_pic1",
+ "ctrl_set": {
+  "T 10": "2",
+  "P 48": "50",
+  "P 49": "0"
+ },
+ "description": "cfd_2d_nwt_amr_pic1 with k-omega and the stabilization for waves (T 41 1 by default): the eddy viscosity without the bound (eddyv0) on the patches, with a checkpoint every 50 steps.",
+ "tags": [
+  "2d",
+  "waves",
+  "pic",
+  "amr",
+  "turbulence",
+  "checkpoint"
+ ],
+ "covers": [
+  "cfd_amr::register_fields: eddyv0",
+  "rans_io::gcupdate with T 41 1",
+  "strain::stab_ratio"
+ ],
+ "architect": "Hans Bihs"
+}

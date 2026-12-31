@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"sediment_curv.h"
 #include"sediment_fdm.h"
+#include"sediment_rows.h"
 #include"ghostcell.h"
 #include"slice.h"
 #include<iostream>
@@ -53,25 +54,33 @@ void sediment_curv::check(lexer *p)
 
 void sediment_curv::face_normals(lexer *p, ghostcell *pgc, sediment_fdm *s, int wetcheck)
 {
-    double nx,ny,len;
+    drop(s);
 
-    SLICELOOP1
+    host_par_if(p->knox-p->ulast,16L*p->knox*p->knoy,[&](int i0, int i1)
     {
+    for(int i=i0; i<i1; ++i) for(int j=0; j<p->knoy; ++j) PSLICECHECK1
+    {
+    double nx,ny,len;
     normal(p,1,i,j,nx,ny,len);
     s->P(i,j) = 0.5*((s->ub(i,j)+s->ub(i+1,j))*nx + (s->vb(i,j)+s->vb(i+1,j))*ny);
 
         if(wetcheck==1 && (p->wet[IJ]==0 || p->wet[Ip1J]==0))
         s->P(i,j) = 0.0;
     }
+    });
 
-    SLICELOOP2
+    host_par_if(p->knox,16L*p->knox*p->knoy,[&](int i0, int i1)
     {
+    for(int i=i0; i<i1; ++i) for(int j=0; j<p->knoy-p->vlast; ++j) PSLICECHECK2
+    {
+    double nx,ny,len;
     normal(p,2,i,j,nx,ny,len);
     s->Q(i,j) = 0.5*((s->ub(i,j)+s->ub(i,j+1))*nx + (s->vb(i,j)+s->vb(i,j+1))*ny);
 
         if(wetcheck==1 && (p->wet[IJ]==0 || p->wet[IJp1]==0))
         s->Q(i,j) = 0.0;
     }
+    });
 
     pgc->gcsl_start1(p,s->P,10);
     pgc->gcsl_start2(p,s->Q,11);
@@ -79,6 +88,13 @@ void sediment_curv::face_normals(lexer *p, ghostcell *pgc, sediment_fdm *s, int 
 
 void sediment_curv::facevec(lexer *p, sediment_fdm *s, int dir, int ii, int jj, double &u, double &v)
 {
+    if(s->cvon && ii>=-1 && ii<=p->knox && jj>=-1 && jj<=p->knoy)
+    {
+    u = s->cvf[2*dir-2][q(p,ii,jj)];
+    v = s->cvf[2*dir-1][q(p,ii,jj)];
+    return;
+    }
+
     double nx,ny,len;
     normal(p,dir,ii,jj,nx,ny,len);
 
@@ -97,6 +113,18 @@ void sediment_curv::facevec(lexer *p, sediment_fdm *s, int dir, int ii, int jj, 
 }
 
 void sediment_curv::cellvel(lexer *p, sediment_fdm *s, int ii, int jj, double &u, double &v)
+{
+    if(s->cvon && ii>=0 && ii<p->knox && jj>=0 && jj<p->knoy)
+    {
+    u = s->cvf[4][q(p,ii,jj)];
+    v = s->cvf[5][q(p,ii,jj)];
+    return;
+    }
+
+    cellmean(p,s,ii,jj,u,v);
+}
+
+void sediment_curv::cellmean(lexer *p, sediment_fdm *s, int ii, int jj, double &u, double &v)
 {
     double pu1,pv1,pu2,pv2,qu1,qv1,qu2,qv2;
 
@@ -132,6 +160,52 @@ void sediment_curv::cellvel(lexer *p, sediment_fdm *s, int ii, int jj, double &u
 
     u = a1*g1x + a2*g2x;
     v = a1*g1y + a2*g2y;
+}
+
+void sediment_curv::drop(sediment_fdm *s)
+{
+    s->cvon = false;
+}
+
+void sediment_curv::store(lexer *p, sediment_fdm *s)
+{
+    s->cvon = false;
+
+    for(std::vector<double> &f : s->cvf)
+    f.resize(size_t(p->imax*p->jmax));
+
+    auto put = [&](int f, int ii, int jj, double u, double v)
+    {
+        s->cvf[f][q(p,ii,jj)] = u;
+        s->cvf[f+1][q(p,ii,jj)] = v;
+    };
+
+    host_par_if(p->knox+2,16L*p->knox*p->knoy,[&](int i0, int i1)
+    {
+        double u,v;
+
+        for(int ii=i0-1; ii<i1-1; ++ii)
+        for(int jj=-1; jj<=p->knoy; ++jj)
+        for(int dir=1; dir<=2; ++dir)
+        {
+        facevec(p,s,dir,ii,jj,u,v);
+        put(2*dir-2,ii,jj,u,v);
+        }
+    });
+
+    // the cells from the stored faces: cellvel() asks for the faces first
+    s->cvon = true;
+
+    sed_rows(p,[&](int i0, int i1)
+    {
+        double u,v;
+
+        BASEROWS
+        {
+        cellmean(p,s,i,j,u,v);
+        put(4,i,j,u,v);
+        }
+    });
 }
 
 double sediment_curv::face_sign(lexer *p, sediment_fdm *s, int dir, int ii, int jj, double td)

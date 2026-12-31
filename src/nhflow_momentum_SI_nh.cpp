@@ -75,8 +75,7 @@ Architect: Hans Bihs
 // checked against probing F with three or five colours with the environment variable NHCHECK). One cell in y on one rank: band LU of the interleaved unknowns (bandwidth
 // 2 (K+1)). Otherwise (2D, MPI): FGMRES(30) preconditioned with the multigrid of nhflow_si_nhmg, whose relaxation
 // solves the K+1 unknowns of a column at once, as in Popinet 2020; the coarse levels by aggregation,
-// K-cycle (grid-independent iteration counts: 10 - 13 for 16^2 .. 64^2 columns at |r| <= 1e-6 |b|; one pre- and
-// post-sweep, the initial guess extrapolated in time, |r| <= A 506 |b| with A 506 = 1e-5 by default: 6 - 7).
+// V(1,1) cycle, the initial guess extrapolated in time: 4 - 5 iterations per step at A 506 1e-4.
 // ---------------------------------------------------------------------------
 
 #include"nhflow_momentum_SI.h"
@@ -126,6 +125,7 @@ void nhflow_momentum_SI::nh_ini(lexer *p)
 
     nhreg = (p->A630>0);
 
+    nh_NC = (size_t)p->imax*p->jmax*(p->kmax+2);
     nWLh.assign((size_t)p->imax*p->jmax,0.0);
     nWLo.assign((size_t)p->imax*p->jmax,-1.0);
     nAct.assign((size_t)p->imax*p->jmax,0);
@@ -141,6 +141,37 @@ void nhflow_momentum_SI::nh_ini(lexer *p)
     nCL2.assign((size_t)p->imax*p->jmax,0.0);
     nCT.assign((size_t)4*p->imax*p->jmax,0.0);
     }
+}
+
+double* nhflow_momentum_SI::wd_ckpt()
+{
+    return psi!=nullptr ? psi->wd_state() : nullptr;
+}
+
+// after a restart: the face discharges are there; without the levels of the pressure (a checkpoint of an earlier version, or
+// written before the first step) the initial guess has no step before
+void nhflow_momentum_SI::ckpt_restored()
+{
+    qini = true;
+
+    if(psi!=nullptr)
+    psi->wd_back = true;
+
+    if(!nh)
+    return;
+
+    bool have = false;
+    for(double v : nEtaP)
+    if(v<1.0e29 && v!=0.0)
+    have = true;
+
+    if(!have)
+    {
+    nEtaP.clear();
+    nPhiP.clear();
+    }
+
+    ho_phi = have;
 }
 
 void nhflow_momentum_SI::nh_free()
@@ -279,7 +310,11 @@ void nhflow_momentum_SI::nh_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
 void nhflow_momentum_SI::nh_levels(lexer *p, fdm_nhf *d)
 {
-    // the layer thicknesses of the non-hydrostatic terms at t^{n+1/2}, extrapolated from t^n and t^{n-1}
+    // the layer thicknesses of the non-hydrostatic terms at t^{n+1/2}, extrapolated from t^n and t^{n-1}. A further solve of
+    // the step (a grid that is not orthogonal, nhco_it) keeps them: the level of the step before (nWLo) is gone by then
+    if(nhco_it>0)
+    return;
+
     const double r = p->dt/MAX(p->dt_old,1.0e-20);
 
     SLICELOOP4
@@ -656,6 +691,11 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
     if(vr)
     y[(size_t)B*n] += (d->PORS(i,j) - 1.0)*(nPw[IJ]*(etaI(i,j) + d->depth(i,j)) - WL0(i,j));
 
+    // cut columns at fixed solids: the storage of the open part
+    const double cb = cutb(i,j);
+    if(dfcut)
+    y[(size_t)B*n] += (cb - 1.0)*(nPw[IJ]*(etaI(i,j) + d->depth(i,j)) - WL0(i,j));
+
         if(!nAct[IJ])
         {
         for(k=0;k<K;++k)
@@ -703,7 +743,7 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
         uz -= um*SX(kc) + (yd ? vm*SY(kc) : 0.0);
         k=kc;
 
-        D -= uz;
+        D -= cb*uz;
 
         // [w]_k, Keller box, with w^{n+1}; 6DOF: in a cell of a body the body velocity (fb_wcell)
         const int fbc = fbon ? fb_wcell(p) : 0;
@@ -715,7 +755,7 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
         const double dtw = vr ? dt*vr_sw(p) : dt;    // VRANS: the inertia factor and the drag of w
         const double wk = fbc>0 ? fbW[IJK] : WHS[PIJK]*iH0 - fw*dtw*(ph_up - PHI[PIJK])/h;
         const double wup = 2.0*wk - wlo;
-        D += wup - wlo;
+        D += cb*(wup - wlo);
         wlo = wup;
 
         // the scaling of the row (2 h/(theta dt) with theta 1, as Popinet 2020); 6DOF: a cell of a body above another
@@ -996,6 +1036,11 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
 
     if(vr)
     at(0,0,0) += ((*psi->stor)(i,j) - 1.0)*nPw[IJ];    // VRANS: the storage n_s (d->PORS)
+
+    const double cb = cutb(i,j);
+    if(dfcut)
+    at(0,0,0) += (cb - 1.0)*nPw[IJ];
+
     for(int kk=0;kk<K;++kk)
     adddiv(0,dt*theta*p->DZN[kk+marge],kk);
 
@@ -1035,7 +1080,7 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
                     {
                     k=kk+1; const double fu = NSFx[PIJK];
                     k=kk;   const double fl = NSFx[PIJK];
-                    const double cx = (uk*su*fu - um*sl*fl)/nSdx[qc];
+                    const double cx = cb*(uk*su*fu - um*sl*fl)/nSdx[qc];
                     if(nSx[2*qc]>-9)   at(blk(1,nSx[2*qc]),1+kk,0)   -= sc*cx;
                     if(nSx[2*qc+1]>-9) at(blk(1,nSx[2*qc+1]),1+kk,0) += sc*cx;
                     }
@@ -1044,7 +1089,7 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
                     {
                     k=kk+1; const double fu = NSFy[PIJK];
                     k=kk;   const double fl = NSFy[PIJK];
-                    const double cy = (vk*su*fu - vm*sl*fl)/nSdy[qc];
+                    const double cy = cb*(vk*su*fu - vm*sl*fl)/nSdy[qc];
                     if(nSy[2*qc]>-9)   at(blk(2,nSy[2*qc]),1+kk,0)   -= sc*cy;
                     if(nSy[2*qc+1]>-9) at(blk(2,nSy[2*qc+1]),1+kk,0) += sc*cy;
                     }
@@ -1073,7 +1118,7 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
 
                 for(int m=0;m<K;++m)
                 {
-                at(0,1+kk,1+m) += sc*(2.0*wc[m] - 2.0*wl[m]);
+                at(0,1+kk,1+m) += sc*cb*(2.0*wc[m] - 2.0*wl[m]);
                 wl[m] = 2.0*wc[m] - wl[m];
                 }
 
@@ -1174,6 +1219,38 @@ int nhflow_momentum_SI::nh_islands(lexer *p)
     return nisl;
 }
 
+// A column that falls dry in the step (nPw 0 in the pattern of the pass) is hydrostatic for the rest of the step, and so are
+// its neighbours, as nh_prepare has the columns next to land dry at t^n. The eta of a dry column only balances its faces
+// (Casulli 2009), up to many metres below the bed. The hydrostatic faces take from it no more than the water of the column, but
+// the constraint rows of a non-hydrostatic column next to it took it into their interface slopes ([u . grad z], implicit in
+// eta), and a dry column with its own constraint rows is no longer a row of a monotone system: phi and the levels around it
+// came out by orders wrong, the pattern switched from pass to pass, and after 20 passes the step went on with the last,
+// inconsistent solution (dam model with a 3 cm sheet between piers and banks, dx 5 cm: a column of 2.8 cm fell dry, eta of
+// its neighbour + 15 m in the second pass, 3900 m after 20 passes, the run lost five steps later). sw: columns that still switch
+// after three passes, the same. The non-hydrostatic columns only become fewer from pass to pass. Returns the number of
+// columns that changed on this rank
+int nhflow_momentum_SI::nh_wdhyd(lexer *p, ghostcell *pgc, const std::vector<char> &sw)
+{
+    for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+    for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+    tS(ii,jj) = 0.0;
+
+    SLICELOOP4
+    tS(i,j) = ((p->wet[IJ]==1 && nPw[IJ]<0.5) || (!sw.empty() && sw[IJ])) ? 1.0 : 0.0;
+
+    exchange4(p,pgc,tS);
+
+    int n=0;
+    SLICELOOP4
+    if(nAct[IJ] && (tS(i,j)>0.5 || tS(i-1,j)>0.5 || tS(i+1,j)>0.5 || (p->j_dir==1 && (tS(i,j-1)>0.5 || tS(i,j+1)>0.5))))
+    {
+    nAct[IJ] = 0;
+    ++n;
+    }
+
+    return n;
+}
+
 void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     const double starttime_nh = pgc->timer();
@@ -1224,11 +1301,29 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     SLICELOOP4
     nPw[IJ] = psi->wd_pattern(i,j)>0.5 ? 1.0 : 0.0;
 
+    // phi of the step before for the initial guess (nh_solve_mg): the residuals below load their own state into PHI
+    if(p->j_dir==1 || p->mpi_size>1)
+    nPhiG.assign(PHI,PHI+lN);
+
     nh_wdpass = false;
     nh_warm = false;
     bool restarted = !est;
     bool dryreg = false;
     int wdit = 0;
+    std::vector<char> sw;       // the columns that still switch after three passes (nh_wdhyd)
+
+    // the last resort of the pattern: the step hydrostatic, from all wet (its iteration settles, si_eta2D::solve_wetdry)
+    bool allhyd = false;
+    auto allhydro = [&]()
+    {
+        allhyd = restarted = true;
+        dryreg = false;
+        std::fill(nAct.begin(),nAct.end(),0);
+        std::fill(nPw.begin(),nPw.end(),1.0);
+
+        if(p->mpirank==0)
+        cout<<"NHFLOW semi-implicit non-hydrostatic: wetting and drying not settled in "<<wdit<<" passes, hydrostatic step"<<endl;
+    };
 
     for(int itw=0; itw<itwd; ++itw)
     {
@@ -1242,6 +1337,10 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     SLICELOOP4
     if(nPw[IJ]<0.5)
     nPw[IJ] = 1.0e-6;
+
+    // hydrostatic next to the columns that are dry in the pattern of this pass
+    if(itwd>1)
+    nh_wdhyd(p,pgc,sw);
 
     bool ok = true;
 
@@ -1380,18 +1479,29 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // singular all the same (a group of dry columns over several ranks): once more with the wet area in all dry rows
     if(pgc->globalimin(ok ? 1 : 0)==0)
     {
-        if(itwd==1 || dryreg)
+        if(itwd==1 || allhyd)
         {
         if(p->mpirank==0)
         cout<<"!!! NHFLOW A 510 11/12/13 with A 520 "<<p->A520<<": the coupled eta-phi system is singular !!!"<<endl;
         exit(1);
         }
 
-    // the same pass again
-    dryreg = true;
+    // the same pass again; singular with the wet area as well: the step hydrostatic (below)
     nh_wdpass = true;
     nh_warm = false;
-    --itw;
+
+        if(dryreg)
+        {
+        allhydro();
+        itw = -1;
+        }
+
+        else
+        {
+        dryreg = true;
+        --itw;
+        }
+
     continue;
     }
 
@@ -1400,6 +1510,7 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     // the new wet pattern from eta of x
     int change = 0;
+    sw.assign(itw>=3 ? (size_t)p->imax*p->jmax : 0,0);
     {
     int n=0;
     SLICELOOP4
@@ -1411,6 +1522,8 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
         {
         nPw[IJ] = pn;
         ++change;
+            if(itw>=3)
+            sw[IJ] = 1;
         }
     ++n;
     }
@@ -1422,14 +1535,27 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
         break;
 
         // the pattern of the step before did not settle: from all wet
-        if(itw==3 && !restarted)
+        const bool again = itw==3 && !restarted;
+
+        if(again)
         {
         std::fill(nPw.begin(),nPw.end(),1.0);
         restarted = true;
         }
 
     nh_wdpass = true;
-    nh_warm = est;
+
+    // the restart from the guess of the step, not from the pass before: its levels can be off by many orders (1e12 m), and
+    // the round-off of their residual was then metres, the pattern from it arbitrary
+    nh_warm = est && !again;
+
+        // not settled after all passes
+        if(itw==itwd-1 && !allhyd)
+        {
+        allhydro();
+        nh_warm = false;
+        itw = -1;
+        }
     }
 
     nh_wdpass = false;
@@ -1504,7 +1630,7 @@ void nhflow_momentum_SI::nh_cell_faces(lexer *p, fdm_nhf *d, double *cx, double 
 
     for(k=0;k<K;++k)
     {
-    cx[k] = h4x ? (9.0*(NQx[PIm1JK] + NQx[PIJK]) - NQx[PIm2JK] - NQx[PIp1JK])/16.0 : (ww*NQx[PIm1JK] + we*NQx[PIJK])/wsx;
+    cx[k] = h4x ? (9.0*(NQx[PIm1JK] + NQx[PIJK]) - NQx[PIm2JK] - NQx[PIp1JK])/16.0 : (ww*NQx[PIm1JK]/cutx(i-1,j) + we*NQx[PIJK]/cutx(i,j))/wsx;
 
     cy[k] = 0.0;
 
@@ -1513,7 +1639,7 @@ void nhflow_momentum_SI::nh_cell_faces(lexer *p, fdm_nhf *d, double *cx, double 
 
     else
     if(p->j_dir==1)
-    cy[k] = (vw*NQy[PIJm1K] + ve*NQy[PIJK])/wsy;
+    cy[k] = (vw*NQy[PIJm1K]/cuty(i,j-1) + ve*NQy[PIJK]/cuty(i,j))/wsy;
     }
 }
 
@@ -1547,6 +1673,24 @@ void nhflow_momentum_SI::nh_cell(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 }
 
+void nhflow_momentum_SI::nh_spacing(lexer *p, MPI_Comm comm, double &hx, double &hy)
+{
+    // the mean distances of the columns in x and y, for the direction of the coarsening (nhflow_si_nhmg::setup)
+    double s[3] = {0.0, 0.0, 0.0};
+
+    SLICELOOP4
+    {
+    s[0] += p->geo_curv==1 ? sflow_curv::dnorm(p,1,i,j) : p->DXN[IP];
+    s[1] += p->j_dir==0 ? 1.0 : (p->geo_curv==1 ? sflow_curv::dnorm(p,2,i,j) : p->DYN[JP]);
+    s[2] += 1.0;
+    }
+
+    MPI_Allreduce(MPI_IN_PLACE,s,3,MPI_DOUBLE,MPI_SUM,comm);
+    const bool ok = std::isfinite(s[0]) && std::isfinite(s[1]) && s[0]>0.0 && s[1]>0.0;
+    hx = ok ? s[0]/s[2] : 1.0;
+    hy = ok ? s[1]/s[2] : 1.0;
+}
+
 std::vector<char> nhflow_momentum_SI::nh_mask(int B, bool yd)
 {
     // the entries of the blocks of the coupled system that nh_assemble can set (the multigrid stores only these): the
@@ -1571,7 +1715,7 @@ std::vector<char> nhflow_momentum_SI::nh_mask(int B, bool yd)
 void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const std::vector<double> &F0, std::vector<double> &xr)
 {
     // the coupled system A x = -F(0): A assembled from the face derivatives (block 5-point over the columns),
-    // FGMRES(30) right-preconditioned with one K-cycle of nhflow_si_nhmg (single precision), stopping test below (A 506);
+    // FGMRES(30) right-preconditioned with one V-cycle of nhflow_si_nhmg (single precision), stopping test below (A 506);
     // A 507 1: eta, then phi (two smaller systems, the same solver)
     const int K = p->knoz, B = K+1;
     const int nx = p->knox, ny = p->knoy;
@@ -1588,7 +1732,9 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     {
     nhmg = std::make_shared<nhflow_si_nhmg>();
     const std::vector<char> mk = nh_mask(B,yd);
-    nhmg->setup(pgc->mpi_comm,B,nx,ny,nbr,&mk);
+    double hx, hy;
+    nh_spacing(p,pgc->mpi_comm,hx,hy);
+    nhmg->setup(pgc->mpi_comm,B,nx,ny,nbr,&mk,hx,hy);
 
         if(p->mpirank==0)
         cout<<"NHFLOW semi-implicit non-hydrostatic: multigrid of the coupled system with "<<nhmg->levels()<<" levels, "<<B<<" unknowns per column"<<endl;
@@ -1736,10 +1882,13 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     if(warm)
     continue;
 
-    // initial guess: eta^n and phi of the step before, both extrapolated in time (r = dt/dt_old)
+    // initial guess: eta^n and phi of the step before, both extrapolated in time (r = dt/dt_old). Before, PHI was read
+    // here, which the residual F(0) had set to zero: every solve started from phi = 0 (standing wave 4.0 iterations per
+    // step, 2.8 with phi; waves on a beach 200 x 64 x 8 4.3 / 3.4, the same error). A further solve of the step (the
+    // non-orthogonal terms, nhco_it): phi of the solve before as it is
     x[q] = eta0(i,j);
         for(k=0;k<K;++k)
-        x[q+1+k] = nAct[IJ] ? PHI[PIJK] : 0.0;
+        x[q+1+k] = nAct[IJ] ? nPhiG[PIJK] : 0.0;
 
         if(guess && hist)
         {
@@ -1747,7 +1896,7 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
         x[q] += r*(eta0(i,j) - nEtaP[IJ]);
             for(k=0;k<K;++k)
             if(nAct[IJ])
-            x[q+1+k] += r*(PHI[PIJK] - nPhiP[IJK]);
+            x[q+1+k] += nhco_it>0 ? 0.0 : r*(nPhiG[PIJK] - nPhiP[IJK]);
         }
     }
 
@@ -1761,8 +1910,9 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     SLICELOOP4
     {
     nEtaP[IJ] = eta0(i,j);
+        if(nhco_it==0)
         for(k=0;k<K;++k)
-        nPhiP[IJK] = PHI[PIJK];
+        nPhiP[IJK] = nPhiG[PIJK];
     }
     }
 
@@ -1778,8 +1928,8 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     // reb, itreb: the preconditioner rebuilt inside the solve (stall, below) and the iterations before that
     struct fg_result { int it=0, cyc=0, reb=0, itreb=0; double r0max=0.0, rmax=0.0, tolmax=0.0; };
 
-    // tabs > 0: at most this stopping residual (a further pass of the wet pattern: that of the first pass, or A 506 of its
-    // own starting residual where that is smaller)
+    // tabs > 0: at most this stopping residual (the first pass: A 506 of the residual of the guess with phi = 0; a further pass
+    // of the wet pattern: that of the first pass), or A 506 of its own starting residual where that is smaller
     auto fgmres = [&](nhflow_si_nhmg &MM, const std::vector<double> &bb, std::vector<double> &xx,
                       std::vector<std::vector<double>> &V, std::vector<std::vector<double>> &Z, std::vector<double> &wv,
                       double tabs=0.0) -> fg_result
@@ -1996,7 +2146,30 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     if(nsplit==0)
     {
     M.finalize(refresh);
-    R = fgmres(M,b,x,fgV,fgZ,nmv,warm ? nh_tolabs : 0.0);
+
+    // the stop relative to the residual of the start with phi, or with phi = 0 where that is smaller (a pressure that
+    // changes much from step to step: a dam break, a wave front at dry land): never looser than with phi = 0
+    double tstop = nh_tolabs;
+
+    if(!warm)
+    {
+    std::vector<double> &x0 = nmv;
+    x0.assign(x.begin(),x.end());
+
+    for(size_t q=0; q<nm; ++q)
+    if(q%B!=0)
+    x0[q] = 0.0;
+
+    M.matvec(x0.data(),w.data());
+    tstop = 0.0;
+
+    for(size_t q=0; q<nm; ++q)
+    tstop = MAX(tstop,fabs(b[q]-w[q]));
+
+    tstop = p->A506*pgc->globalmax(tstop);
+    }
+
+    R = fgmres(M,b,x,fgV,fgZ,nmv,tstop);
 
         if(!warm)
         nh_tolabs = R.tolmax;
@@ -2009,7 +2182,9 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     if(!nhme)
     {
     nhme = std::make_shared<nhflow_si_nhmg>();
-    nhme->setup(pgc->mpi_comm,1,nx,ny,nbr);
+    double hx, hy;
+    nh_spacing(p,pgc->mpi_comm,hx,hy);
+    nhme->setup(pgc->mpi_comm,1,nx,ny,nbr,nullptr,hx,hy);
     nhmp = std::make_shared<nhflow_si_nhmg>();
     // the phi system: the constraint rows and phi of the mask of the coupled one
     const std::vector<char> mk = nh_mask(B,yd);
@@ -2018,7 +2193,7 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     for(int r=1; r<B; ++r)
     for(int c=1; c<B; ++c)
     mkp[(size_t)dd*K*K + (r-1)*K + c-1] = mk[(size_t)dd*B*B + r*B + c];
-    nhmp->setup(pgc->mpi_comm,K,nx,ny,nbr,&mkp);
+    nhmp->setup(pgc->mpi_comm,K,nx,ny,nbr,&mkp,hx,hy);
     }
 
     nhflow_si_nhmg &Me = *nhme, &Mp = *nhmp;
@@ -2248,7 +2423,9 @@ void nhflow_momentum_SI::nh_mb_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc, MP
     if(!nhmg)
     {
     nhmg = std::make_shared<nhflow_si_nhmg>();
-    nhmg->setup(comm,B,nx,ny,nbr,&mk);
+    double hx, hy;
+    nh_spacing(p,comm,hx,hy);
+    nhmg->setup(comm,B,nx,ny,nbr,&mk,hx,hy);
     }
 
     // the preconditioner of a block on the rectangle of its own and overlap columns, not on its box: the cells around
@@ -2258,7 +2435,9 @@ void nhflow_momentum_SI::nh_mb_assemble(lexer *p, fdm_nhf *d, ghostcell *pgc, MP
     {
     const int nb0[4] = {-2,-2,-2,-2};
     nhmgs = std::make_shared<nhflow_si_nhmg>();
-    nhmgs->setup(MPI_COMM_SELF,B,sub[2],sub[3],nb0,&mk);
+    double hx, hy;
+    nh_spacing(p,MPI_COMM_SELF,hx,hy);
+    nhmgs->setup(MPI_COMM_SELF,B,sub[2],sub[3],nb0,&mk,hx,hy);
     for(int q=0; q<4; ++q)
     nhmgs_box[q] = sub[q];
     }
@@ -2326,14 +2505,18 @@ void nhflow_momentum_SI::nh_mb_assemble_h(lexer *p, fdm_nhf *d, ghostcell *pgc, 
     if(!nhmh)
     {
     nhmh = std::make_shared<nhflow_si_nhmg>();
-    nhmh->setup(comm,1,nx,ny,nbr);
+    double hx, hy;
+    nh_spacing(p,comm,hx,hy);
+    nhmh->setup(comm,1,nx,ny,nbr,nullptr,hx,hy);
     }
 
     if(sub!=nullptr && (!nhmhs || nhmhs_box[0]!=sub[0] || nhmhs_box[1]!=sub[1] || nhmhs_box[2]!=sub[2] || nhmhs_box[3]!=sub[3]))
     {
     const int nb0[4] = {-2,-2,-2,-2};
     nhmhs = std::make_shared<nhflow_si_nhmg>();
-    nhmhs->setup(MPI_COMM_SELF,1,sub[2],sub[3],nb0);
+    double hx, hy;
+    nh_spacing(p,MPI_COMM_SELF,hx,hy);
+    nhmhs->setup(MPI_COMM_SELF,1,sub[2],sub[3],nb0,nullptr,hx,hy);
     for(int q=0; q<4; ++q)
     nhmhs_box[q] = sub[q];
     }

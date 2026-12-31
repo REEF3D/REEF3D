@@ -164,6 +164,9 @@ void driver::loop_nhflow()
         //timestep control
         p->simtime+=p->dt;
 
+        // ship waves (X 10 3): the loads on the hulls, REEF3D::CORAL for the ships it moves
+        p6dof->nhflow_step_end(p,d,pgc);
+
         if(d->lock!=nullptr)
         d->lock->print(p,d,pgc,false);
 

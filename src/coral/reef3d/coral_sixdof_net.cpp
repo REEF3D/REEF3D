@@ -94,7 +94,7 @@ std::vector<std::unique_ptr<coral_sixdof_net>> coral_sixdof_net::create(lexer *p
         {
             if(p->mpirank == 0)
                 std::cout<<"X 320 "<<t<<": no such net (2, 3, 4, 12, 13, 14); a net bag is a box or a circular net in coral.txt (Z 40 1)"<<std::endl;
-            pgc->final();
+            pgc->final(true);
             exit(1);
         }
         v.emplace_back(new coral_sixdof_net(p, n));

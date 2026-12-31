@@ -62,7 +62,8 @@ class field;
 // below half a cell inside); the bed: its level set (a moving bed is followed: calculated again
 // when the level sets changed).  Below solid_aperture_min the face is closed.  A solid of one cell
 // across a direction (its two neighbours in the fluid) cannot be seen at the corners of its faces:
-// these faces are closed, as D 32 2.
+// these faces are closed, as D 32 2, but not those of the crest of a ramp or the tip of a wedge, which have
+// their open part from the geometry of the grid file.
 
 const double solid_aperture_min = 0.01;
 

@@ -148,6 +148,7 @@ std::string fnpf_device::unsupported(lexer *p, fdm_fnpf *c)
     no(p->A312==3,"the fourth-order second derivatives of eta (A 312 3)");
     no(p->A314!=2,"the linear free-surface conditions (A 314 1)");
     no(p->A318==2,"TENO weights (A 318 2)");
+    no(p->A318==3,"Fx, Fy as the mean of both WENO5 sides (A 318 3)");
     no(p->A320==2,"the fourth-order Laplace operator (A 320 2)");
     no(p->A324>0,"Picard passes of the Laplace equation (A 324)");
     no(p->A328==1,"implicit sigma cross-derivatives (A 328 1)");
@@ -510,6 +511,7 @@ void fnpf_device::breaking(lexer *p, int s, int Eo)
     H.svb = balpha*p->dt;
     H.g = 9.81;
     H.svw[0] = th_gamma;
+    a[9] = int(offF[Eo+(FA_F0-FA_E0)]); a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]);
     run(FNK_brk1,H);
     H.svw[0] = 0.0;
 
@@ -1610,6 +1612,9 @@ fnpf_device::fnpf_device(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow, s
     len[FA_TRG] = (th && l0b) ? NS : 0;
     len[FA_TTG] = len[FA_TA0] = len[FA_TA1] = (th && l0b) ? 2*NS : 0;
     len[FA_TCR] = (th && l0b) ? 3L*nx+1 : 0;
+    len[FA_TSE] = len[FA_TSF] = (th && l0b) ? 2*NS : 0;
+    len[FA_TSN] = len[FA_TSM] = len[FA_TSJ] = len[FA_TSK] = (th && l0b) ? NS : 0;
+    len[FA_TSV] = (th && l0b && brk) ? NS : 0;
     cvis = (brk && !hbrk && p->A343>=1 && p->A358==1 && p->A346>0.0);
     len[FA_VC] = cvis ? NS : 0;
 
@@ -3057,6 +3062,13 @@ bool fnpf_device::solve_x(lexer *p, bool coarsen)
     if(it<0 || !good)
     {
     fail = "the solve failed: "+err;
+    return false;
+    }
+
+    // A 310 5: a solve that diverged or did not converge fails the step, as on the CPU (fnpf_theta::solve_check)
+    if(p->A310==5 && (!(rel==rel) || rel>1.0 || (p->N46>0 && it>=p->N46)))
+    {
+    fail = "the solve did not converge";
     return false;
     }
 

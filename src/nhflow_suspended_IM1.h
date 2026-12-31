@@ -66,6 +66,7 @@ private:
 
     // phase-averaged waves (S 110): the fluxes of the suspended load, Eulerian current and asymmetry velocity
     bool wave_flux(lexer*, fdm_nhf*, sediment_fdm*);
+    void bed_flux(lexer*, fdm_nhf*, ghostcell*, sediment_fdm*, bool);
     double *FXS=nullptr,*FYS=nullptr;
     slice4 DIVMS;
     double *WLN;    // water depth belonging to the stored concentration (end of the last solve)
@@ -90,6 +91,11 @@ private:
     double esed(lexer*, fdm_nhf*, int, int, int, double);
     slice4 WEM,WEV,WUM,WUV,WVM,WVV,EWB,EWX,EWD;
     int wm_ini;
+
+    // pick-up under waves that the flow resolves, with the breaking energy in k (A 543): running means of each column
+    void breaking_stir(lexer*, fdm_nhf*, sediment_fdm*);
+    slice4 BSM,BUM,BUV,BVM,BVV;
+    int bs_ini;
     
     int count;
 };

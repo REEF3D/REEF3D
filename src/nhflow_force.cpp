@@ -144,7 +144,8 @@ void nhflow_force::columns_fill(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     filled = false;
     
-    if(p->A534!=1 || p->G1>0)
+    // (the open cell faces of the explicit schemes leave them out as well: nhflow_forcing_open.cpp)
+    if((p->A534!=1 && !d->openfix) || p->G1>0)
     return;
     
     const size_t N2 = size_t(p->imax)*p->jmax;

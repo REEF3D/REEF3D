@@ -75,7 +75,7 @@ void fnpf_6DOF::ext_connect(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"6DOF FNPF: externally driven bodies (fluid_body) not with theta-Robin (A 310 5)"<<endl;
         
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
     
@@ -84,7 +84,7 @@ void fnpf_6DOF::ext_connect(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"6DOF FNPF: "<<ndriven<<" of "<<nbody<<" bodies are driven externally (fluid_body), all or none must be"<<endl;
         
-        pgc->final();
+        pgc->final(true);
         exit(1);
     }
     

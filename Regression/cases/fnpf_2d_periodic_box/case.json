@@ -1,0 +1,17 @@
+{
+ "description": "A regular wave (Stokes 5th order, H 0.2 m, L 8 m, d 2 m) from the start (I 30 1) in a box of four wave lengths that is periodic in x (DIVEMesh C 21 1), one rank in x: the rank is its own neighbour. Before: walls at the two ends with one rank.",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 200,
+ "tags": [
+  "quick",
+  "2d",
+  "fnpf",
+  "waves",
+  "periodic"
+ ],
+ "covers": [
+  "read_grid: periodic_self in x with FNPF"
+ ],
+ "architect": "Hans Bihs"
+}

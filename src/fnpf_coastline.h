@@ -46,6 +46,7 @@ private:
    void fsm(lexer*,ghostcell*,slice&);
    void isolated(lexer*,fdm_fnpf*,ghostcell*,slice&,int*);
    void fsm_update(lexer*,int,int);
+   void fsm_periodic(lexer*);
    void disc(lexer*,ghostcell*,slice&);
    
    void step(lexer*);

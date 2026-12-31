@@ -101,12 +101,17 @@ printer_CFD::printer_CFD(lexer* p, fdm *a, ghostcell *pgc)
     nP35=p->P35;
     p->Darray(printfsftime_wT,p->P185);
     nP185=p->P185;
+    p->Darray(printtopotime_wT,p->P195);
+    nP195=p->P195;
 
     for(int qn=0; qn<p->P35; ++qn)
     printtime_wT[qn] = p->P35_ts[qn];
 
     for(int qn=0; qn<p->P185; ++qn)
     printfsftime_wT[qn] = p->P185_ts[qn];
+
+    for(int qn=0; qn<p->P195; ++qn)
+    printtopotime_wT[qn] = p->P195_ts[qn];
 
     pwsf = new print_wsf(p,a,pgc,0);
     pwsf_theory = new print_wsf_theory(p,a,pgc,0);
@@ -302,14 +307,21 @@ void printer_CFD::start(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, hea
         printfsftime_wT[qn]+=p->P185_dt[qn];
     }
 
-    // Print TOPO
-    if(((p->count%p->P191==0 && p->P182<0.0 && p->P190==1 )|| (p->count==0 &&  p->P192<0.0 && p->P190==1)) && p->P191>0)
+    // Print TOPO: at times of its own, whatever the free surface (P 180 - P 185) does
+    if(p->P190==1 && p->P191>0 && p->P192<0.0 && p->count%p->P191==0)
     ptopo->start(p,a,pgc,psed);
 
-    if((p->simtime>p->fsfprinttime && p->P192>0.0 && p->P190==1) || (p->count==0 &&  p->P192>0.0))
+    if(p->P190==1 && p->P192>0.0)
     {
-        ptopo->start(p,a,pgc,psed);
-        p->fsfprinttime+=p->P192;
+        // a restart that does not bring the time along: on with the next one
+        if(p->count>0 && topoprinttime<=0.0)
+        topoprinttime = p->P192*ceil(p->simtime/p->P192);
+
+        if(p->simtime>topoprinttime || p->count==0)
+        {
+            ptopo->start(p,a,pgc,psed);
+            topoprinttime+=p->P192;
+        }
     }
 
     if(p->P190==1 && p->P194>0)
@@ -321,11 +333,11 @@ void printer_CFD::start(lexer* p, fdm* a, ghostcell* pgc, turbulence *pturb, hea
 
     if(p->P190==1 && p->P195>0)
     for(int qn=0; qn<p->P195; ++qn)
-    if(p->simtime>printfsftime_wT[qn] && p->simtime>=p->P195_ts[qn] && p->simtime<=(p->P195_te[qn]+0.5*p->P195_dt[qn]))
+    if(p->simtime>printtopotime_wT[qn] && p->simtime>=p->P195_ts[qn] && p->simtime<=(p->P195_te[qn]+0.5*p->P195_dt[qn]))
     {
         ptopo->start(p,a,pgc,psed);
 
-        printfsftime_wT[qn]+=p->P195_dt[qn];
+        printtopotime_wT[qn]+=p->P195_dt[qn];
     }
 
     if(p->P230>0)
@@ -959,11 +971,12 @@ void printer_CFD::amr_probes(const amr_grid_lookup *amr)
     force_ini_pending = true;
 }
 
-// checkpoints (P 48, I 45): the times of the next outputs of the windows P 35 and P 185 and the counters of the
-// surface and bed files (the times of the others are in the run scalars of reefrun_ckpt)
+// checkpoints (P 48, I 45): the times of the next outputs of the windows P 35, P 185 and P 195 and of the bed
+// (P 192), and the counters of the surface and bed files (the times of the others are in the run scalars of
+// reefrun_ckpt)
 void printer_CFD::ckpt_state(std::vector<double> &v)
 {
-    v.push_back(2.0);     // 2: with P 185, behind it the row before of P 61 (none in older checkpoints)
+    v.push_back(3.0);     // 2: with P 185, behind it the row before of P 61; 3: P 192 and P 195 between the two
     v.push_back(pfsf!=nullptr ? pfsf->print_counter() : 0);
     v.push_back(ptopo!=nullptr ? ptopo->print_counter() : 0);
     v.push_back(double(nP35));
@@ -972,13 +985,17 @@ void printer_CFD::ckpt_state(std::vector<double> &v)
     v.push_back(double(nP185));
     for(int qn=0; qn<nP185; ++qn)
     v.push_back(printfsftime_wT[qn]);
+    v.push_back(topoprinttime);
+    v.push_back(double(nP195));
+    for(int qn=0; qn<nP195; ++qn)
+    v.push_back(printtopotime_wT[qn]);
     pprobe->ckpt_state(v);
 }
 
 void printer_CFD::ckpt_restore(const std::vector<double> &v)
 {
     force_ini_pending = true;
-    if(v.size()<4 || (int(v[0])!=1 && int(v[0])!=2))
+    if(v.size()<4 || int(v[0])<1 || int(v[0])>3)
     return;
     if(pfsf!=nullptr)
     pfsf->print_counter() = int(v[1]);
@@ -995,6 +1012,14 @@ void printer_CFD::ckpt_restore(const std::vector<double> &v)
     for(int qn=0; qn<m && q<v.size(); ++qn, ++q)
     if(qn<nP185)
     printfsftime_wT[qn] = v[q];
+    if(int(v[0])>=3 && q+1<v.size())
+    {
+        topoprinttime = v[q++];
+        const int o = int(v[q++]);
+        for(int qn=0; qn<o && q<v.size(); ++qn, ++q)
+        if(qn<nP195)
+        printtopotime_wT[qn] = v[q];
+    }
     pprobe->ckpt_restore(v,q);
 }
 

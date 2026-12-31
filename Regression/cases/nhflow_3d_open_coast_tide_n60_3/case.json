@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_open_coast_tide",
+ "np": 1,
+ "steps": 600,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_open_coast_tide",
+ "same_as_rtol": 0.0001,
+ "description": "nhflow_3d_open_coast_tide on the reference device in double precision (N 60 3): the open sides from the host (nhflow_device::lateral_start, _level, _vel); the water levels of the CPU run.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "zones",
+  "tide",
+  "device"
+ ],
+ "covers": [
+  "nhflow_device::lateral_start",
+  "iowave::nhflow_device_lateral"
+ ],
+ "architect": "Hans Bihs"
+}
