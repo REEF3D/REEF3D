@@ -149,3 +149,40 @@ void nhflow_geometry::entity_box(int n, double *b) const
         b[3] = MAX(b[3],tri_y[q][v]);
     }
 }
+
+bool nhflow_geometry::near_waterline(double x, double y, double z, double r) const
+{
+    for(int n=0; n<solid_entities(); ++n)
+    for(int q=tstart[n]; q<tend[n]; ++q)
+    {
+        // the two edges of the triangle that cross the level
+        double xs[2],ys[2];
+        int nc=0;
+
+        for(int v=0; v<3 && nc<2; ++v)
+        {
+            const int w = (v+1)%3;
+
+            if((tri_z[q][v]>=z)==(tri_z[q][w]>=z))
+            continue;
+
+            const double f = (z-tri_z[q][v])/(tri_z[q][w]-tri_z[q][v]);
+            xs[nc] = tri_x[q][v] + f*(tri_x[q][w]-tri_x[q][v]);
+            ys[nc] = tri_y[q][v] + f*(tri_y[q][w]-tri_y[q][v]);
+            ++nc;
+        }
+
+        if(nc<2)
+        continue;
+
+        const double ex = xs[1]-xs[0], ey = ys[1]-ys[0];
+        const double e2 = ex*ex + ey*ey;
+        const double f = (e2>0.0) ? MIN(MAX(((x-xs[0])*ex + (y-ys[0])*ey)/e2,0.0),1.0) : 0.0;
+        const double dx = x-xs[0]-f*ex, dy = y-ys[0]-f*ey;
+
+        if(dx*dx + dy*dy < r*r)
+        return true;
+    }
+
+    return false;
+}

@@ -33,6 +33,7 @@ using namespace std;
 
 class ioflow;
 class breaking_crest3d;
+class nhflow_geometry;
 struct bc3_grid;
 class nhflow_breaking;
 
@@ -135,6 +136,9 @@ public:
     // a block of a multi-block grid (nhflow_amr): the zone columns of its edges, in(i, j) for every column with i, j set
     void breaking_zone_mask(lexer*,const std::function<void(const std::function<void(int,int)>&)>&);
 
+    // the fixed solids (A 581 - A 590), set by the momentum schemes: run-up on them is no breaking (A 550 5)
+    const nhflow_geometry *brk_geo = nullptr;
+
     
 private:
 
@@ -150,6 +154,9 @@ private:
     slice4 brkvb;               // A 550 3: work array of the band
     breaking_crest3d *bt = nullptr;   // A 550 4
     void bt_ini(lexer*);              // ... with the keys of the run
+    const nhflow_breaking *bt_src = nullptr;    // a patch of the mesh refinement: the object of level 0 with the tracking
+    sliceint4 brkwall;          // A 550 5: 0 not known yet, 1 column away from the solids, 2 within the still-water depth of one
+    bool runup(lexer*, fdm_nhf*, double age);
     slice4 bt_us, bt_vs;        // A 550 4: horizontal velocity at the surface
     slice4 bt_vbs;              // A 550 4: viscosity of the tracking (not used)
     sliceint4 brkseed;          // A 550 4: seeded columns

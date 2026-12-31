@@ -218,6 +218,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     if((p->A550==1 || p->A550>=3) && !block)
     {
     pbrk = new nhflow_breaking(p,d,pgc);
+    pbrk->brk_geo = ppnhfdf;
     visc = true;
     }
 

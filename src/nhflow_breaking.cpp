@@ -27,16 +27,18 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include<vector>
 #include"breaking_crest3d.h"
+#include"nhflow_geometry.h"
 
 nhflow_breaking::nhflow_breaking(lexer* p, fdm_nhf *d, ghostcell *pgc) : bx(p), by(p), bd(p), brkflag(p), brkzone(p),
                                                                             brkage(p), brkage_n(p), brkvb(p), bt_us(p), bt_vs(p), bt_vbs(p), brkseed(p), brkHseed(p), bslope(p), bslope2(p),
-                                                                            brkkseed(p), brkk(p), brkk_n(p), brkr(p), brkr_n(p), brkh(p), brkh_n(p), brkp(p), brkp_n(p), plv(p), plv2(p), brkx(p), brkx_n(p), brky(p), brky_n(p), plk_n(p), plh_n(p), crc(p), crp(p), etf(p), etf2(p), bt_vbd(p), bt_kwd(p), bt_pa(p), count_n(-1)
+                                                                            brkkseed(p), brkk(p), brkk_n(p), brkr(p), brkr_n(p), brkh(p), brkh_n(p), brkp(p), brkp_n(p), plv(p), plv2(p), brkx(p), brkx_n(p), brky(p), brky_n(p), plk_n(p), plh_n(p), crc(p), crp(p), etf(p), etf2(p), bt_vbd(p), bt_kwd(p), bt_pa(p), brkwall(p), count_n(-1)
 {
     SLICELOOP4
     {
     d->breaking(i,j)=0;
     brkflag(i,j)=0;
     brkzone(i,j)=0;
+    brkwall(i,j)=0;
     brkage(i,j)=0.0;
     brkage_n(i,j)=0.0;
     brkseed(i,j)=0;
@@ -99,6 +101,34 @@ void nhflow_breaking::breaking(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &eta,
     if(!brk_defer)
     breaking_deep(p, d, pgc);
     }
+}
+
+// A 550 5, a column (i,j) without seed: run-up on a fixed solid. Within the still-water depth of its waterline deta/dt starts
+// no event (age 0), and within L_b/2 of a breaking deep-water crest none goes on
+bool nhflow_breaking::runup(lexer *p, fdm_nhf *d, double age)
+{
+    const nhflow_breaking *b0 = (bt_src!=nullptr) ? bt_src : this;
+
+    if(b0->brk_geo==nullptr)
+    return false;
+
+    const double x = p->XP[IP], y = p->YP[JP];
+
+    if(brkwall(i,j)==0)
+    brkwall(i,j) = b0->brk_geo->near_waterline(x,y,p->wd,d->depth(i,j)) ? 2 : 1;
+
+    if(brkwall(i,j)==1)
+    return false;
+
+    if(age<=0.0)
+    return true;
+
+    if(b0->bt!=nullptr)
+    for(const bc3_point &R : b0->bt->cand)
+    if(R.state==1 && R.mech==1 && (x-R.x)*(x-R.x) + (y-R.y)*(y-R.y) < 0.25*R.Lb*R.Lb)
+    return true;
+
+    return false;
 }
 
 void nhflow_breaking::breaking_deep(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -414,7 +444,7 @@ void nhflow_breaking::kennedy_part(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &
             return age + p->dt < p->S138*hb/c;
         };
         
-            if(canstart && et>ets && ets>0.0)
+            if(canstart && et>ets && ets>0.0 && !(p->A550==5 && !seedc && runup(p,d,age)))
             {
             const double B = (et>=2.0*ets) ? 1.0 : et/ets - 1.0;
             
