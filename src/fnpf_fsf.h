@@ -80,6 +80,8 @@ public:
     virtual int wd_runup(lexer*,int,int) {return 0;}
     // ... the bed curvature of fsfdisc without the coast rule (Bxx, Byy = 0 next to a dry cell), every cell
     virtual void wd_bed(lexer*,fdm_fnpf*,slice&,slice&) {}
+    // ... the limit of the jet at a resolved hull (X 10) on c->Fz, part of fsfwvel on the CPU
+    virtual void hull_jet(lexer*,fdm_fnpf*,ghostcell*) {}
     
 };
 

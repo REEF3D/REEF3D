@@ -1639,7 +1639,7 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
 // The velocity of the surface ahead of the waterline of the bodies: the water that the hull meets. By stations along the
 // body, at twice its wetted half width from the middle of it, on both sides (2D: ahead and behind); there the flow of a slam
 // itself adds at most 0.15 of the speed of the hull (flat plate). Over all ranks on level 0, for the patches as well;
-// Fz, Fx, Fy of the stage before. A curvilinear grid (G 50) and a device (the host holds the surface near the hull only):
+// Fz, Fx, Fy of the stage before (a device hands them to the host over the whole surface). A curvilinear grid (G 50):
 // the water at rest
 void fnpf_6DOF::water_ahead(fnpf_6DOF_grid &G, ghostcell *pgc)
 {
@@ -1649,7 +1649,7 @@ void fnpf_6DOF::water_ahead(fnpf_6DOF_grid &G, ghostcell *pgc)
     
     ahead.assign(nbody,wl_water());
     
-    if(p->geo_curv==1 || band(G)!=nullptr)
+    if(p->geo_curv==1)
     return;
     
     std::vector<int> off(nbody+1,0);
