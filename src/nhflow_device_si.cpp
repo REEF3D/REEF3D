@@ -71,8 +71,8 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     no(p->A510==1,"the one-step predictor (A 510 11; the device has A 510 12, 13)");
     if(p->A520>0)
     {
-    no(mb || p->geo_mb>0 || p->G1>0 || nhflow_momentum_SI::blockform(),
-       "the non-hydrostatic pressure in the semi-implicit step (A 520 > 0) on blocks or patches");
+    no(p->G1>0 || nhflow_momentum_SI::blockform(),
+       "the non-hydrostatic pressure in the semi-implicit step (A 520 > 0) on refined patches");
     no(p->A541>0.0,"dry walls (A 541) with the non-hydrostatic pressure in the semi-implicit step");
     no(p->A507!=0,"A 507");
     no(p->A630>0,"regions of the non-hydrostatic pressure (A 630)");
@@ -2128,6 +2128,16 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
     int i,j,k;
     const bool where = getenv("REEF3D_NHFLOW_DEVICE_CHECK_WHERE")!=nullptr;
 
+    // the coupled system over several grids: the columns around a grid carry the solution of the columns they stand for in eta
+    // and phi only; compared are the own columns (cown) and their faces
+    auto other = [&](int a, long q)
+    {
+        if(cown.empty() || cown[q])
+        return false;
+        const bool xf = a==NA_SQX || a==NA_STX || a==NA_CNX || a==NA_SQXS, yf = a==NA_SQY || a==NA_STY || a==NA_CNY || a==NA_SQYS;
+        return !((xf && cown[q+p->jmax]) || (yf && cown[q+1]));
+    };
+
     auto cmp2 = [&](const char *name, int a, const double *c, int i1, int j1)
     {
         std::vector<double> v(NS);
@@ -2137,7 +2147,7 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
 
         for(i=0; i<i1; ++i)
         for(j=0; j<j1; ++j)
-        if(nhf_cdiff(v[IJ],c[IJ])>m)
+        if(!other(a,IJ) && nhf_cdiff(v[IJ],c[IJ])>m)
         {
         m = nhf_cdiff(v[IJ],c[IJ]);
         mi=i; mj=j;
@@ -2172,7 +2182,7 @@ void nhflow_device::si_check(lexer *p, fdm_nhf *d, std::vector<std::pair<std::st
         for(i=0; i<i1; ++i)
         for(j=0; j<j1; ++j)
         for(k=0; k<p->knoz; ++k)
-        if(nhf_cdiff(v[IJK],c[IJK])>m)
+        if(!other(a,IJ) && nhf_cdiff(v[IJK],c[IJK])>m)
         {
         m = nhf_cdiff(v[IJK],c[IJK]);
         mi=i; mj=j; mk=k;

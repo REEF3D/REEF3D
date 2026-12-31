@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"nhflow_device.h"
 #include<vector>
 #include<utility>
+#include<array>
 
 class lexer;
 class fdm_nhf;
@@ -98,6 +99,8 @@ private:
           S_SQXE, S_SQYE, S_SQXNS, S_SQYNS, S_SGX0, S_SGY0, S_SQX, S_SQY, S_STX, S_STY, S_SQXS, S_SQYS,
           // eta of the eta system (the solve on the GPU alone, gsolve)
           S_ETI,
+          // the coupled system (A 520 > 0): the change of eta, phi
+          S_CDE, S_CPH,
           S_TC0, S_TC1, S_TX0, S_TX1, S_N};
     long nfill=0, offL=0, offT=0;
     bool hasP=false;                        // the pressure array (the projection)
@@ -204,6 +207,20 @@ private:
     double gtp[5] = {0.0,0.0,0.0,0.0,0.0}; // the rows queued and the wait, the levels of the ghost cells, krylov_gpu, the update, the wet pattern
     double gr0 = 0.0;                      // the residual of the start of the first solve of the step
     std::string gmsg;
+
+    //  the coupled system of eta and the pressure (A 520 > 0) of all level-0 grids (nhflow_device::nh_team_solve), as
+    //  nhflow_amr::si_nh_solve: the columns around the grids and those they stand for (nhk_cfill), their places in I
+    struct cring { int sn; long sq, sc; int dn; long dq, dc; };   // the source (sn -1: none) and the target: grid, slice, layers
+    std::vector<cring> cr;
+    std::vector<std::array<int,4>> cbox;    // the own columns of every grid (i0, j0, nx, ny)
+    int cnlev = 0;                          // the levels of the multigrid
+    std::vector<std::array<long,2>> cl;     // per level: the first entry of its list and their number
+    long cL = 0, cT = 0;                    // in I: the lists, the starts of the vectors and of the scalars per grid
+    bool c_boxes(lexer*, std::string &err);
+    void c_attach();
+    void nh_solve();
+    template<class R> void c_around(int what);
+    template<class R> void c_islands();
 
     //  the launches of every grid in one part of the step as one dispatch per kernel (nhf_rec; REEF3D_NHFLOW_DEVICE_NOBATCH:
     //  one per kernel and grid, as before)

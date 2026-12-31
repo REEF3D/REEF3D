@@ -669,7 +669,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a : {NA_CCX,NA_CCY})                       // the explicit part of a grid that is not orthogonal
     len[a] = (cnh && p->geo_curv==1) ? N : 0;
     len[NA_CZN] = cnh ? p->knoz+1 : 0;
-    len[NA_CMG] = cnh ? nh_levels(p) : 0;
+    len[NA_CMG] = cnh ? nh_levels(p,ar) : 0;
     len[NA_SRED] = sion ? 8L*p->knox*NHF_RED : 0;
     if(sion)
     len[NA_VISC] = len[NA_EV] = N;

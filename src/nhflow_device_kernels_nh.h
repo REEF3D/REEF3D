@@ -52,8 +52,9 @@ Architect: Hans Bihs
 //  over the distance of the coarse columns in fine ones, the rest to the diagonal block.  From zero, after the half sweeps
 //  of colour 0 and 1 the residual is zero in colour 1 and -O x in colour 0; the half sweep of colour 0 after the coarse
 //  correction does not read colour 0, so only colour 1 is corrected.
-//    nhk_csmo      half a sweep of colour ti[6]; ti[7] 1: x = 0 before (no neighbours)
-//    nhk_crst      the coarse right-hand side from the residuals of colour 0
+//    nhk_csmo      half a sweep of colour ti[6]; ti[7] 1: x = 0 before (no neighbours), 2: as 1, and x = 0 written into the
+//                  other colour (several grids: the columns around them are copies of it)
+//    nhk_crst      the coarse right-hand side from the residuals of colour 0 (ti[6]: the colour 0 of column (0,0))
 //    nhk_cprl      x += P x_coarse in colour 1
 //    nhk_ccrs      D and O of a coarse column
 //    nhk_cinv      V = D^-1
@@ -524,11 +525,11 @@ NHF_INL void nhf_cslope(const nhf_par P, const device sfr *F, const device nhf_u
 //  b = -F(de, phi): the mass row, the constraint rows of a non-hydrostatic column in metres
 NHF_INL void nhk_cres(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
-    const int j = g%P.nj;
-    const int i = g/P.nj;
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
     const int q = nhf_s(P,i,j);
     const int K = P.knoz;
-    device sfr *b = F + P.a[34] + ((i+1)*(P.knoy+2) + j+1)*NHF_KB;
+    device sfr *b = F + P.a[34] + ((g/P.nj+1)*(P.nj+2) + g%P.nj+1)*NHF_KB;
 
     for(int r=0; r<=K; ++r)
     b[r] = 0.0f;
@@ -648,13 +649,13 @@ NHF_INL void nhk_cres(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 //  the blocks of a column: the derivatives of the rows with respect to (de, phi) of the column and its four neighbours
 NHF_INL void nhk_casm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
-    const int j = g%P.nj;
-    const int i = g/P.nj;
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
     const int q = nhf_s(P,i,j);
     const int K = P.knoz;
     const int NB = NHF_KB;
     const int NS = 4*NB-4;
-    const int qc = i*P.knoy + j;
+    const int qc = g;
     device sfr *O = F + P.a[24] + qc*4*NS;
     device sfr *Do = F + P.a[23] + qc*NB*NB;
     sfr D[33*33];
@@ -867,15 +868,17 @@ NHF_INL void nhk_casm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 //  a: [0] x, [1] de, [2] eta^n, [3] etaI, [4] phi, [5] the non-hydrostatic columns; b: [6] fs4 > 0
 NHF_INL void nhk_cupd(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
-    const int j = g%P.nj;
-    const int i = g/P.nj;
+    // the columns of the solver from i0, j0 of the grid on (the blocks: without the columns around them)
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
     const int q = nhf_s(P,i,j);
     const int c = nhf_c(P,i,j,0);
+    const int v = ((g/P.nj+1)*(P.nj+2) + g%P.nj+1)*NHF_KB;
 
     if(P.form==1)
     {
     const bool on = B[P.a[6]+q]>0 && F[P.a[5]+q]>0.5f;
-    device sfr *y = F + P.a[0] + ((i+1)*(P.knoy+2) + j+1)*NHF_KB;
+    device sfr *y = F + P.a[0] + v;
     y[0] = 0.0f;
 
     for(int k=0; k<P.knoz; ++k)
@@ -887,7 +890,7 @@ NHF_INL void nhk_cupd(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     if(B[P.a[6]+q]==0)
     return;
 
-    const device sfr *x = F + P.a[0] + ((i+1)*(P.knoy+2) + j+1)*NHF_KB;
+    const device sfr *x = F + P.a[0] + v;
     const sfr de = F[P.a[1]+q] + x[0];
     F[P.a[1]+q] = de;
     F[P.a[3]+q] = F[P.a[2]+q] + de;
@@ -944,7 +947,12 @@ NHF_INL void nhk_csmo(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const int iy = 2*(g%n2) + ((ix^P.ti[6])&1);
 
     if(iy>=P.ti[1])
+    {
+    if(P.ti[7]==2)
+    for(int r=0; r<NB; ++r)
+    F[P.a[3]+nhf_cv(P,ix,iy^1)+r] = 0.0f;
     return;
+    }
 
     const int v = nhf_cv(P,ix,iy);
     const device sfr *b = F + P.a[2] + v;
@@ -965,6 +973,14 @@ NHF_INL void nhk_csmo(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     a += V[r*NB+c]*t[c];
     x[v+r] = a;
     }
+
+    if(P.ti[7]==2)
+    {
+    const int iz = iy^1;
+    if(iz<P.ti[1])
+    for(int r=0; r<NB; ++r)
+    x[nhf_cv(P,ix,iz)+r] = 0.0f;
+    }
 }
 
 //  a: [0] O, [1] x, [2] the coarse b
@@ -983,7 +999,7 @@ NHF_INL void nhk_crst(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     {
     const int ix = cx*P.ti[4]+a;
     const int iy = cy*P.ti[5]+e;
-    if(ix<P.ti[0] && iy<P.ti[1] && ((ix+iy)&1)==0)
+    if(ix<P.ti[0] && iy<P.ti[1] && ((ix+iy)&1)==P.ti[6])
     nhf_cnbs(P,ix,iy,F+P.a[0],F+P.a[1],t,-1.0f);
     }
 
@@ -998,7 +1014,7 @@ NHF_INL void nhk_cprl(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 {
     const int n2 = (P.ti[1]+1)/2;
     const int ix = g/n2;
-    const int iy = 2*(g%n2) + ((ix^1)&1);
+    const int iy = 2*(g%n2) + ((ix^1^P.ti[6])&1);
 
     if(iy>=P.ti[1])
     return;
@@ -1086,11 +1102,12 @@ NHF_INL void nhk_ccrs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const int m = xd ? cx : cy;
     const int n = (d==0 || d==2) ? m+1 : m-1;
 
-    if(rr==1 || n<0 || rr*n>=nf)
+    if(rr==1)
     continue;
 
+    // (beyond the edge the columns of another grid: a full coarse column; without another grid the coupling is 0)
     const int wi = (rr*(m+1)<nf ? rr*(m+1) : nf) - rr*m;
-    const int wj = (rr*(n+1)<nf ? rr*(n+1) : nf) - rr*n;
+    const int wj = (n<0 || rr*n>=nf) ? rr : (rr*(n+1)<nf ? rr*(n+1) : nf) - rr*n;
     const sfr fc = 2.0f/sfr(wi+wj);
     nhf_cfull(P,O+d*NS,D,1.0f-fc);
 
