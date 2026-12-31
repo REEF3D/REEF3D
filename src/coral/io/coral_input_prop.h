@@ -51,11 +51,15 @@ Author: Ahmet Soydan
 //        _flux [m^3/s] (net source strength of the blades and the hub, 0 but for the size of the panels))
 //   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> [nu <..>] [panels <nc> <ns> <nh>] [save <file>]
 //        (KT, KQ and efficiency in uniform inflow, computed while the input is read; written to save (<name>_open_water.dat))
-//   slipstream <foil> <propeller> [thickness <t/c>] [core <0.1>] [no_contraction] [no_width] [one_way]
+//   slipstream <foil> <propeller> [thickness <t/c>] [core <0.1>] [no_contraction] [no_width] [one_way] [behind_hull [no_answer]] [blade_rate [<32>]]
 //        (after the lines of both: a rudder behind the propeller, both solved in turn: the rudder in the mean velocities of the propeller over a blade passage, the
 //        propeller in those of the rudder, coral/io/coral_slipstream.h. thickness: of the rudder, NACA four-digit sections: it slows the water at the propeller and feels
 //        the falling pressure in the stream; without it neither. core: of the vortices behind the blades, over the radius. no_contraction, no_width, one_way: without the
 //        contraction of the stream, without its edge, without the rudder's effect on the propeller: to see how much they are.
+//        behind_hull: after the line hull_propeller of the propeller too: the rudder is in the wake_field of the ship, the hull answers to it: a force on the hull (on the body of the
+//        propeller) and other water at the rudder; lift_plane at the top of the rudder; no_answer: the hull does not feel it. Four more channels <foil>_hull_side [N] _hull_along [N]
+//        _hull_yaw [N m] _water [m/s]. blade_rate: also the force that fluctuates with the blades, from so many points along the chord, by thin sections: an upper bound; channel
+//        <foil>_rate [N], and with 'acoustics' its sound, a source with the name of the foil. 24 steps per blade passage or more.
 //        Channels <foil>_slip_u _slip_radius _slip_drag _slip_back; the forces of the foil and the propeller have the interaction in them. Accuracy: coral/io/README.md)
 //   hull_propeller <propeller> hull <mesh> [at <x y z>] [scale <1>] [core <0.1>] [looks <4>] [no_interaction] [no_contraction] [save_wake <file>] [save_effective <file>]
 //        (after the line of the propeller: the ship it is behind, a panel mesh below the water, .gdf .dat or .stl, moved by 'at' and scaled, where it is at the start and

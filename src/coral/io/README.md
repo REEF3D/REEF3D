@@ -98,6 +98,46 @@ Cost: 23 s for 160 steps on 2 threads, the propeller alone 6 s; 0.57 GB, the pro
 
 Unit test: `coral_slipstream_test` (28 of 28 planted errors found). Validation: `acoustics/validation/07_propeller_rudder` in the working folder of the acoustics (not in this repository).
 
+### Behind a ship: `behind_hull`, `blade_rate` (2026-12-31)
+
+    propeller P ... wake_field nominal.txt
+    hull_propeller P hull kcs.gdf
+    slipstream R P thickness 0.18 behind_hull blade_rate
+    acoustics ...
+
+`behind_hull`: the rudder stands in the wake of the ship, drawn together with the stream, and in the flow of the hull's sources; the hull answers to the rudder, and the force of this on the hull goes to its body. `blade_rate`: the fluctuating force on the rudder as the blades pass, for the sound (a source with the rudder's name) and as a channel; the ship does not feel it. Nothing is fitted. Method, channels and what is left out: `coral_slipstream.h`; the unsteady lift: `aero/coral_gust_lift.h`.
+
+**The side force of a ship at a rudder angle is far too small with this. Do not use it for steering.** KCS model of 3.77 m with KP505, change of the side force of the whole model from -10 to 20 deg of the rudder (raw signals of the University of Southampton, D3076):
+
+| revolutions [1/s] | measured [N] | computed [N] | limit 20 % |
+|---|---|---|---|
+| no propeller | 17.1 (14.4 to 20.5) | 6.5 (-62 %) | missed |
+| 9.9 | 23.0 (21.8 to 24.0) | 8.2 (-65 %) | missed |
+| 15.2 | 31.9 | 12.3 (-61 %) | missed |
+| 18.2 | 42.6 | 15.6 (-63 %) | missed |
+| 19.1 | 45.0 | 17.1 (-62 %) | missed |
+
+The growth with the revolutions is right: 2.1 times from 9.9 to 19.1 1/s, measured 2.0 times. What is known of the reasons:
+
+* **the stall of the sections.** At the size of the model (Re 80 000 to 160 000) the measured sections of the NACA 0018 stall at 8 to 10 deg. With sections at Re 1e6 the change is 15.8 N, still 31 % too small. Which of the two the rudder of a model in the wake of its hull is like is not known;
+* **the hull carries no lift.** Its sources answer to the rudder, but the skeg ahead of it sheds no vortices. The computed force on the hull is 0.06 of that on the rudder. The measured force attacks 0.33 m ahead of the stern on average (0.06 to 0.49), the computed one 0.17 m, the rudder's stock is at 0.10 m: a part of the measured force must be on the hull;
+* **leeway** is not in the flow.
+
+**What holds:** the sum of the side forces of hull and rudder in potential flow is rho U times the integral of the circulation, to 1.2 %; the lift in passing waves of upwash is that of Sears to 0.6 % with 24 steps per period or more; the sound of the rudder is that of point forces under a free surface to 0.5 %. The torque of the propeller behind this ship is within 6 % of the measured one at 15 to 19 1/s and 9 to 47 % too large at 9.9 1/s, where the runs themselves differ by 35 %.
+
+**The sound,** ship of 230 m, 24 knots, blade rate 8.45 Hz (no measurement known):
+
+* the force across the ship on the rudder changes by 31 kN, 1.3 % of the thrust. In its loudest direction the rudder is 27 dB below the propeller: its own sound does not count;
+* the propeller itself is 1.6 dB louder with the rudder behind it, at a thrust 5 % higher: leave the rudder in the run for that, `blade_rate` is not needed;
+* **the hull's part is missing, and at the blade rate it is large.** By a study with boundary elements a rigid hull raises the radiated power there by 7 dB for a cavity and by 12 dB for the thrust, because it keeps the water surface away from the source; from 100 Hz on by 1 dB or less, with 10 to 20 dB in single directions. CORAL does not compute this.
+
+**Two changes after the first results.** (1) The edge of the stream first took the speeds of the wake inside and outside of it as its jump (U/V 1.67). The shear of a wake is spread, not an edge, so now only what the propeller adds is the jump (about 1.2), as without a ship. The change at 9.9 1/s went from 7.2 to 8.1 N. (2) The hub of the propeller is left out of what the rudder feels: the ship's boss is there. With the leading edge of the rudder 5 cm from the end of the hub (full scale) and 28 x 14 panels on a blade the run grew without limit. This gave 8.2 for 8.1 N, and at full scale 31 for 40 kN of fluctuating force. Neither was chosen by the measurement, which stays far away in all of them.
+
+Numerics: side force at 9.9 1/s with 40 elements for 20 -5 %, propeller 28 x 14 for 20 x 10 -4 %, hull 2112 for 1091 panels -4 %, 120 steps for 60 -7 % (limit 2 %, missed: elements next to the shaft stall). Fluctuating force: 120 steps for 60 -0.4 %, 64 points for 32 +0.1 %, propeller 28 x 14 -7 %; it is steady from the fourth turn on. Sound takes a turn or so to an observer 1000 m away: start `surface from` later than that.
+Cost: about 2 min for 4 turns of 60 steps on 3 threads with 1091 half panels on the hull. Without the words nothing changes, to the last digit.
+
+Validation: `acoustics/validation/10_kcs_rudder` in the working folder of the acoustics (not in this repository). Unit test: parts `ship` and `rate` of `coral_slipstream_test` (37 of 39 planted errors found; the other two change no result).
+
 ## Propeller behind its ship: `hull_propeller` (2026-12-30)
 
     propeller P body ship file kp505.txt ... wake_field nominal.txt
@@ -181,6 +221,8 @@ PPTC under the wall of the tunnel, wetted, shaft at 12 degrees, blade rate in kP
 * 7 of 9 within 3 dB of the measurement (9 were wanted). At p2 every method here is about 3 dB too high; why is not known.
 * **Near the propeller use this word, not `acoustic_observer`.** The sound of the blades alone leaves out the quadrupoles, at this distance the vortices of the slipstream that pass by: up to 43 % off at p10 (limit 2 %, missed). A surface around the propeller (`acoustic_permeable`) has them and agrees with this word within 1.2 % at p2 and p5 and 7 % at p10.
 * In the middle of a large plate the pressure is 2.0004 times that without it (exact: 2), with panels of 0.04 D.
+
+**Do not use it on a ship at present (found 2026-12-31).** On the water plane the potential is 0, by sources of the other sign on the image of the hull. Where the hull is flat and closer to the water than its panels are wide, as a counter is, panel and image cancel and the strengths grow without sense. For a slowly pulsating cavity above this propeller, against boundary elements that solve for the potential and do not have this error: largest pressure 2.4 times too large with 1091 half panels, 0.89 of it with 2112, 0.2 to 20 times on three other meshes. The numbers below are from the hull with 2112 panels, probably 10 to 20 % too low; the comparison of the two hulls says nothing. A wall, a plate and `deep` are not affected, `hull_propeller` neither (its image has the same sign). Numbers: `acoustics/validation/10_kcs_rudder`.
 
 KCS, ship of 230 m, 24 knots, blade rate 8 Hz. **Not validated: no measured pressures of this hull were found.**
 

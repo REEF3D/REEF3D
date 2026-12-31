@@ -68,6 +68,18 @@ namespace
         const double s = p.settings().flow.cavity->largest_step();
         return s > 0.0 ? 2.0*M_PI/(s*p.flow().geometry().blades) : 1e9;
     }
+
+    fwh_panel as_panel(const prop_volume &v)
+    {
+        fwh_panel q;
+        q.y = v.y;
+        q.V = v.V;
+        q.Vt = v.Vt;
+        q.p = v.F.norm();
+        if(q.p > 0.0) q.n = v.F/q.p;
+        q.dS = 1.0;
+        return q;
+    }
 }
 
 void sound_output::add_propeller(prop_load &p)
@@ -102,6 +114,40 @@ void sound_output::add_propeller(prop_load &p)
     src_.push_back(std::move(q));
 }
 
+std::function<void(double t, const std::vector<prop_volume>&)> sound_output::add_body(const std::string &name, prop_load &p)
+{
+    const source *of = nullptr;
+    for(const auto &s : src_)
+    {
+        if(s->name == name) throw std::runtime_error("the source of sound '" + name + "' is there already");
+        if(s->p == &p && !s->body) of = s.get();
+    }
+    if(!of) throw std::runtime_error("the propeller of '" + name + "' has no sound");
+    auto q = std::make_unique<source>();
+    q->name = name;
+    q->p = &p;
+    q->body = true;
+    q->f = of->f;
+    q->nh = of->nh;
+    q->U = of->U;
+    source *s = q.get();
+    src_.push_back(std::move(q));
+    return [this, s](double t, const std::vector<prop_volume> &x)
+    {
+        if(!s->k)
+        {
+            s->k = std::make_unique<fwh_kernel>(s_.c0, s_.rho, dt_);
+            s->k->add_surface(fwh_surface::volume, (int)x.size());
+            open(*s, t);
+        }
+        if(!(t > s->last + 1e-6*dt_)) return;
+        s->last = t;
+        std::vector<fwh_panel> b(x.size());
+        for(size_t i = 0; i < x.size(); ++i) b[i] = as_panel(x[i]);
+        s->k->step(t, b);
+    };
+}
+
 void sound_output::add_broadband(const prop_load &p, std::shared_ptr<const section_noise> x, double to)
 {
     for(const auto &b : broad_) if(b.first == &p && b.second->name() == x->name()) throw std::runtime_error(x->name() + " of the propeller '" + p.name() + "' is there already");
@@ -126,6 +172,18 @@ void sound_output::add_permeable(const std::string &name, prop_load &p, const pr
     {
         for(const auto &s : per_) if(s->p == &p && s->number == i) step(*s, t, y);
     };
+}
+
+void sound_output::open(source &s, double t)
+{
+    for(const observer &o : obs_)
+    {
+        const int i = s.k->add_observer(o.x, o.v);
+        if(s_.surface) s.k->add_mirror(i, 0.0, -1.0);
+    }
+    s.k->set_medium_velocity(s.U);
+    s.from = std::isnan(s_.from) ? t + 2.0*s.p->flow().geometry().blades/s.f : s_.from;
+    if(s_.every > 0.0 && next_ == 0.0) next_ = t + s_.every;
 }
 
 void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
@@ -153,14 +211,7 @@ void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
                 s.inside.push_back(w > 1.0);
             }
         }
-        for(const observer &o : obs_)
-        {
-            const int i = s.k->add_observer(o.x, o.v);
-            if(s_.surface) s.k->add_mirror(i, 0.0, -1.0);
-        }
-        s.k->set_medium_velocity(s.U);
-        s.from = std::isnan(s_.from) ? t + 2.0*s.p->flow().geometry().blades/s.f : s_.from;
-        if(s_.every > 0.0 && next_ == 0.0) next_ = t + s_.every;
+        open(s, t);
     }
     // a coupled run may repeat a step: the kernel keeps what it had first
     if(!(t > s.last + 1e-6*dt_)) return;
@@ -179,17 +230,7 @@ void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
     if(!s.cavity.empty())
     {
         for(int i : s.cavity) buf_.push_back(buf_[(size_t)i]);
-        for(const prop_volume &v : s.p->cavities())
-        {
-            fwh_panel q;
-            q.y = v.y;
-            q.V = v.V;
-            q.Vt = v.Vt;
-            q.p = v.F.norm();
-            if(q.p > 0.0) q.n = v.F/q.p;
-            q.dS = 1.0;
-            buf_.push_back(q);
-        }
+        for(const prop_volume &v : s.p->cavities()) buf_.push_back(as_panel(v));
     }
     s.k->step(t, buf_);
 }
@@ -290,7 +331,7 @@ bool sound_output::permeable_signal(int o, int i, double &t0, std::vector<double
 {
     std::vector<const source*> q(1, per_[i].get());
     if(q[0]->k && q[0]->inside[o]) return false;
-    for(const auto &s : src_) if(s->p == q[0]->p) q.push_back(s.get());
+    for(const auto &s : src_) if(s->p == q[0]->p && !s->body) q.push_back(s.get());
     long k0, k1;
     if(!range(q, o, dt_, k0, k1)) return false;
     t0 = k0*dt_;
@@ -351,7 +392,7 @@ sound_density sound_output::between_tones(int o, int i) const
     const source &s = *src_[i];
     double t0;
     std::vector<double> p;
-    if(!s.p->turbulence() || !signal(o, i, -1, t0, p)) return {};
+    if(s.body || !s.p->turbulence() || !signal(o, i, -1, t0, p)) return {};
     const long n = (long)p.size(), len = whole(n, t0, s.from, s), seg = std::lround(4.0*s.p->flow().geometry().blades/(s.f*dt_));
     if(len < seg) return {};
     // the first harmonic above those of the tones as well: it would leak into the highest band
@@ -557,7 +598,7 @@ void sound_output::write_broadband(const std::string &dir, const std::vector<ton
         {
             const std::unique_ptr<source> &s = src_[i];
             const double R = s->p->flow().geometry().tip_radius();
-            if(const prop_turbulence *u = s->p->turbulence())
+            if(const prop_turbulence *u = s->body ? nullptr : s->p->turbulence())
             {
                 double T = 0.0;
                 for(const tone_sum &a : sums) if(a.i == i) T = a.t1 - a.t0;
@@ -648,7 +689,7 @@ void sound_output::write_broadband(const std::string &dir, const std::vector<ton
             const source &s = *src_[q.i];
             ++found;
             tones.insert(tones.end(), q.c.begin(), q.c.end());
-            const bool u = s.p->turbulence() != nullptr;
+            const bool u = !s.body && s.p->turbulence() != nullptr;
             if(s.model.empty() && !u) continue;
             table S(nk, std::vector<double>(edges.size() - 1, 0.0));
             std::vector<double> W(edges.size() - 1, 0.0);

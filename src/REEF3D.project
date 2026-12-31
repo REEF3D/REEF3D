@@ -1009,6 +1009,7 @@
           <File Name="coral/aero/coral_rotor.h"/>
           <File Name="coral/aero/coral_rotor_aero.h"/>
           <File Name="coral/aero/coral_rotor_tune.h"/>
+          <File Name="coral/aero/coral_gust_lift.h"/>
           <File Name="coral/aero/coral_stream_edge.h"/>
           <File Name="coral/aero/coral_wake.h"/>
           <File Name="coral/aero/coral_wind_drag.h"/>
@@ -2972,6 +2973,7 @@
           <File Name="coral/aero/coral_rotor.cpp"/>
           <File Name="coral/aero/coral_rotor_aero.cpp"/>
           <File Name="coral/aero/coral_rotor_tune.cpp"/>
+          <File Name="coral/aero/coral_gust_lift.cpp"/>
           <File Name="coral/aero/coral_stream_edge.cpp"/>
           <File Name="coral/aero/coral_wake.cpp"/>
           <File Name="coral/aero/coral_wind_drag.cpp"/>

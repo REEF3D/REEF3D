@@ -30,6 +30,7 @@ Author: Ahmet Soydan
 // The first is the better one: the pressures need the velocities where the hull is most curved.
 // The water plane: a rigid mirror (1), none (0), or the potential 0 on it (-1: motions far faster than waves of the size of the hull, w^2 L/g >> 1, as the blades of a
 // propeller make them; the sources of the image have the other sign). There the forces above are not for use: the pressure is that of io/coral_hull_pressure.h.
+//   With -1 the matrix is almost singular for flat panels closer to the plane than they are wide (a counter): not to be used for a ship until it is solved for the potential.
 // Not here: waves (coral_panel_resistance.h), the boundary layer.
 
 #ifndef CORAL_PANEL_HULL_POTENTIAL_H_

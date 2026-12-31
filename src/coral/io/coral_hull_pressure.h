@@ -29,6 +29,8 @@ Author: Ahmet Soydan
 // Linear: the products of the propeller's own velocities are left out, as in the sound of the blades. Water that does not give way: right
 // near the propeller, where the distance is small against the wave length of the sound (8 Hz: 187 m), not along a whole ship. A hull that does not move or shake. No boundary
 // layer (its effect is on the small term with V0).
+// WRONG, to be corrected: where the hull is flat and closer to the water plane than its panels are wide (a counter), panel and image of the other sign cancel and the sources
+// grow without sense: 0.2 to 20 times the right largest pressure, depending on the mesh (io/README.md). Not with 'deep'.
 // 'deep': no water plane, the hull is a closed body in water without end (a plate, a wall).
 // The panels in the hub of the propeller (the end of the boss) get no pressure. Those of the boss that lie on the hub of the propeller's model, which goes on upstream, see the
 // propeller's flow as it is one of its hub panels farther out, and none of it through them: on the hub itself it is that of one flat panel, 30 times as large.

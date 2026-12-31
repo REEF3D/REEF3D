@@ -87,6 +87,13 @@ namespace coral
         double deduction() const {return thrust_ > 0.0 ? drag_/thrust_ : 0.0;}
         double added(bool contraction) const {return contraction ? wc_ : wi_;}  // mean over the disc / U
         double change() const {return change_;}
+        // of the last repetition, for another body in the same water (a rudder, io/coral_slipstream.h), in the axes of the mesh: the hull's sources in the stream and the
+        // propeller's velocities, the part of them that answers to the propeller, the flow at the panels without them. Empty from a restart on until the end of the revolution
+        const VecX &sources() const {return all_;}
+        const VecX &answer() const {return sp_;}
+        const std::vector<Vec3> &around() const {return around_;}
+        const Mat3 &axes() const {return A_;}                   // of the propeller there, and its centre
+        const Vec3 &centre() const {return o_;}
 
     private:
         static constexpr int nr = 11, na = 24;                  // points in the disc
@@ -110,6 +117,8 @@ namespace coral
         std::vector<Vec3> X_, Y_;                               // centroids and their mirror images in the axes of the propeller
         VecX su_;                                               // sources in the stream of 1 m/s along the shaft
         std::vector<Vec3> vu_;                                  // and their velocities on the hull
+        VecX all_, sp_;
+        std::vector<Vec3> around_;
         std::vector<double> in_;                                // part of a panel that is in the hub: no water on it
         std::vector<int> when_;                                 // steps of a revolution with a look
         long steps_ = 0;

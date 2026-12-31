@@ -215,8 +215,12 @@ void hull_propeller::solve()
     const Vec3 Us = U*A_.col(0);
     std::vector<Vec3> v(n);
     for(int i = 0; i < n; ++i) v[i] = sum_[i]/(far(i) ? 1 : seen_);
-    const VecX sp = hull_.sources(v);
-    const hull_potential::load a = hull_.force(U*su_ + sp, v, rho_), b = hull_.force(sp, std::vector<Vec3>(n, Us), rho_);
+    sp_ = hull_.sources(v);
+    const VecX &sp = sp_;
+    all_ = U*su_ + sp;
+    around_ = v;
+    for(Vec3 &q : around_) q += Us;
+    const hull_potential::load a = hull_.force(all_, v, rho_), b = hull_.force(sp, std::vector<Vec3>(n, Us), rho_);
     std::vector<Vec3> V0(n), V = hull_.on_hull(sp);
     for(int i = 0; i < n; ++i) {V0[i] = Us + U*vu_[i]; V[i] += V0[i] + v[i];}
     const hull_potential::load c = hull_.pressures(V, rho_, &in_), d = hull_.pressures(V0, rho_, &in_);     // the change on the end in the hub

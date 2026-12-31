@@ -30,6 +30,7 @@ Author: Ahmet Soydan
 //                          thickness, loading and both, level of both [dB re pref]. Only harmonics with at least 10 steps of the
 //                          propeller per period: above, the pressures are not resolved, and what is there is numerical noise, no sound.
 //                          Propellers with the same blade rate: also their sum, as 'all'
+//                          A rudder with 'blade_rate' (coral_slipstream.h) is a source of its own there and in the files below, its forces as points: loading only
 //   sound_directivity.dat  of arcs of observers (add_arc): per arc, propeller and angle the level of the resolved tones, of their thickness, loading
 //                          and cavity, and of every harmonic. No signals in time, no broadband sound of these points
 //                          With a cavity (given or computed, coral/prop/) its sound is a part too, and in the sum: that of its sources on the
@@ -69,6 +70,7 @@ Author: Ahmet Soydan
 #include"coral/acoustic/coral_acoustic_spectrum.h"
 #include"coral/core/coral_types.h"
 #include"coral/prop/coral_prop_load.h"
+#include<functional>
 #include<limits>
 #include<memory>
 #include<ostream>
@@ -99,11 +101,14 @@ namespace coral
         void add_propeller(prop_load&);
         // before the start of the propeller
         void add_permeable(const std::string &name, prop_load&, const prop_permeable_settings&);
+        // a body beside the propeller with forces at its blade rate (a rudder, io/coral_slipstream.h), after all propellers: a source of its own in all files, with the loading alone,
+        // in the sum of its propeller's rate. To be called after every step of the propeller with the forces on the water as points; always as many of them
+        std::function<void(double t, const std::vector<prop_volume>&)> add_body(const std::string &name, prop_load&);
         // a broadband mechanism on the blades, before add_propeller; files up to the frequency to [Hz]
         void add_broadband(const prop_load&, std::shared_ptr<const section_noise>, double to);
         int permeables() const {return (int)per_.size();}
         int observers() const {return (int)obs_.size();}        // with the points of arcs
-        int propellers() const {return (int)src_.size();}
+        int propellers() const {return (int)src_.size();}       // with the bodies beside them
 
         // the common range of the signals of all propellers at observer o; false: nothing has arrived yet
         // part 0 thickness, 1 loading, 2 cavity, -1 their sum, 3 the cavity as volumes (in no sum); propeller -1: all
@@ -130,6 +135,7 @@ namespace coral
         {
             std::string name;
             const prop_load *p = nullptr;
+            bool body = false;                                  // beside p: forces as points
             int number = -1;                                    // of a permeable surface of p, -1: the blades
             std::vector<bool> inside;                           // per observer, of that surface at its start: no sound there
             std::vector<int> cavity;                            // panels of the blades with sources, surface 1 of the kernel; 2: the volumes
@@ -146,6 +152,7 @@ namespace coral
         };
         struct tone_sum {int o, i; double t0, t1; std::vector<sound_tone> c;};         // of propeller i (or all) at o, in that time
         void step(source&, double t, const std::vector<prop_surface>&);
+        void open(source&, double t);                           // observers and times, after its surfaces
         void keep_strips(source&, double t);
         sound_medium medium(const source&) const;
         static bool has(const source&, const std::string &mechanism);

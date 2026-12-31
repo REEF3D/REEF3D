@@ -152,15 +152,30 @@ namespace
         s.contraction = !it.has("no_contraction");
         s.width = !it.has("no_width");
         s.one_way = it.has("one_way");
+        const bool hull = it.has("behind_hull");
+        s.answer = !it.has("no_answer");
+        if(it.has("blade_rate"))
+        {
+            s.rate = 32;
+            // the number of points may follow
+            const int i = it.find("blade_rate") + 1;
+            char *end = nullptr;
+            if(i < (int)it.t.size() && (std::strtod(it.t[i].c_str(), &end), end != it.t[i].c_str())) s.rate = (int)it.num(i);
+            if(s.rate < 8) it.fail("blade_rate: 8 points along the chord or more");
+        }
+        if(!s.answer && !hull) it.fail("no_answer belongs to behind_hull");
         it.finish();
         if(check_only) return;                          // no propellers then
         prop_load &p = propeller_named(m, it, prop);
         for(const auto &l : m.load_list)
             if(const auto *q = dynamic_cast<const slipstream*>(l.get()); q && q->name() == "slipstream " + foil) it.fail("the foil '" + foil + "' is in a slipstream already");
+        const hull_propeller *h = nullptr;
+        for(const auto &l : m.load_list) if(const auto *q = dynamic_cast<const hull_propeller*>(l.get()); q && &q->prop() == &p) h = q;
+        if(hull && !h) it.fail("behind_hull: a line 'hull_propeller " + prop + " ...' is needed before it");
         for(const auto &l : m.load_list)
             if(auto *q = dynamic_cast<lifting_system*>(l.get()); q && q->name() == "foils")
                 for(int i = 0; i < q->size(); ++i)
-                    if(q->surface(i).name == foil) {m.add_load(std::make_unique<slipstream>(*q, i, p, rho, s)); return;}
+                    if(q->surface(i).name == foil) {m.add_load(std::make_unique<slipstream>(*q, i, p, rho, s, hull ? h : nullptr)); return;}
         it.fail("no foil '" + foil + "' before this line");
     }
 
@@ -406,11 +421,14 @@ void finish_prop(model &m, std::shared_ptr<sound_output> &sound, std::ostream &o
     if(!sound) return;
     for(const auto &l : m.load_list)
         if(auto *p = dynamic_cast<prop_load*>(l.get())) sound->add_propeller(*p);
+    for(const auto &l : m.load_list)
+        if(auto *q = dynamic_cast<slipstream*>(l.get()); q && q->has_rate()) q->listener = sound->add_body(q->foil(), q->prop());
     if(!sound->propellers() || !sound->observers())
     {
         out << "CORAL: WARNING acoustics: no " << (sound->propellers() ? "acoustic_observer or acoustic_arc" : "propeller") << ", nothing is written" << std::endl;
         for(const auto &l : m.load_list)
             if(auto *p = dynamic_cast<prop_load*>(l.get())) {p->listener = nullptr; p->clear_permeable();}
+            else if(auto *q = dynamic_cast<slipstream*>(l.get())) q->listener = nullptr;
         sound.reset();
     }
 }
