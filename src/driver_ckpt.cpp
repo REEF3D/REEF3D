@@ -55,6 +55,7 @@ Author: Hans Bihs
 #include"nhflow_breaking.h"
 #include"fnpf_ice.h"
 #include"reefckpt.h"
+#include"cfd_pocket.h"
 #include"reefrun_ckpt.h"
 #include"fnpf_ckpt_fields.h"
 #include"nhflow_ckpt_fields.h"
@@ -305,6 +306,14 @@ reefrun_ckpt& driver::ckpt()
             pdem->ckpt_state(p,dg,dr);
             ck.blob("dem",dg);
             ck.rank_blob("dem_rank",dr);
+        }
+
+        // the closed air pockets (F 41 2)
+        if(p->A10==6 && p->F41==2)
+        {
+            vector<double> po;
+            cfd_pocket_ckpt_state(po);
+            ck.blob("cfd_pockets",po);
         }
 
         // PIC (F 81): the counters, the particles of the rank
@@ -567,6 +576,10 @@ reefrun_ckpt& driver::ckpt()
                 return false;
             }
         }
+
+        // the closed air pockets (F 41 2)
+        if(p->A10==6 && p->F41==2)
+        cfd_pocket_ckpt_restore(ck.get_blob("cfd_pockets"));
 
         // PIC (F 81): after the fields and the patches
         if(p->A10==6 && p->F81>0 && ppic!=nullptr)

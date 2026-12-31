@@ -135,6 +135,11 @@ struct cfd_pocket_edge
 // refinement (cfd_amr::pocket_grids)
 void cfd_pocket_update(lexer*, fdm*, ghostcell*, momentum*, cfd_amr*);
 
+// checkpoints (P 48, I 45) and the steps that are repeated (N 66): the pockets of the last labelling and the step that followed it; the pocket
+// of the cells is a field of the grid
+void cfd_pocket_ckpt_state(std::vector<double>&);
+void cfd_pocket_ckpt_restore(const std::vector<double>&);
+
 // one grid (level 0) with its fields lab, pid, pa: the level set without mesh refinement, PIC
 void cfd_pocket_single(lexer*, fdm*, ghostcell*, field &lab, field &pid, field &pa);
 

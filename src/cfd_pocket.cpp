@@ -791,3 +791,29 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
         std::cout<<"F 41 2: "<<v.size()<<" air pockets, the largest "<<std::setprecision(4)<<v[0].Vk<<" m3 at "<<v[0].p<<" Pa"<<std::endl;
     }
 }
+
+void cfd_pocket_ckpt_state(std::vector<double> &v)
+{
+    v = {stamp,dt_last};
+    
+    for(const auto &q : last)
+    {
+        const double a[5] = {q.first,q.second.m,q.second.Vk,q.second.p,q.second.V};
+        v.insert(v.end(),a,a+5);
+    }
+}
+
+void cfd_pocket_ckpt_restore(const std::vector<double> &v)
+{
+    last.clear();
+    
+    // (a checkpoint without them: every pocket starts with p = 0)
+    if(v.size()<2)
+    return;
+    
+    stamp = v[0];
+    dt_last = v[1];
+    
+    for(size_t q=2; q+5<=v.size(); q+=5)
+    last[v[q]] = {v[q+1],v[q+2],v[q+3],v[q+4]};
+}
