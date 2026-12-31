@@ -374,6 +374,11 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `cfd_2d_nwt_f48_f49_2` | 1 | `cfd_2d_nwt_f48` (narrow band F 48 6) with the reinitialisation on the reference device: the mask of the band on the device, a cell outside keeps its value exactly; `same_as` the CPU run within 1e-4 |
 | `cfd_2d_nwt_amr_f49_refused` | 1 | `cfd_2d_nwt_amr` with F 49 2: mesh refinement is not on the device, the reinitialisation stays on the CPU (a message at the first step); `same_as` `cfd_2d_nwt_amr` bit for bit |
 | `cfd_2d_dambreak_mpi2_f49_2` | 2 | `cfd_2d_dambreak_mpi2` with the reinitialisation on the reference device: a closed tank, zero gradient on all sides, 2 ranks; `same_as` the CPU run within 1e-2 (u and w to 3e-6 of their maxima after 80 steps) |
+| `cfd_2d_nwt_singlephase_onestep` | 1 | `cfd_2d_nwt_singlephase` with N 40 5: in waves the reinitialisation holds the zero level (F 99 1) and F 69 1 is on, by themselves |
+| `cfd_2d_nwt_singlephase_f99_0` | 1 | `cfd_2d_nwt_singlephase` with F 99 0, the results of before F 99 |
+| `cfd_2d_nwt_singlephase_onestep_mpi2` | 2 | `cfd_2d_nwt_singlephase_onestep` on 2 ranks, `same_as` the one-rank run within 1e-4 |
+| `cfd_2d_nwt_singlephase_onestep_amr` | 1 | ... with a refined box at the surface (G 1 1) |
+| `cfd_2d_dambreak_onestep_f99` | 1 | `cfd_2d_dambreak_onestep` with F 99 1 (two phases) |
 | `cfd_2d_nwt_onestep_f48` | 1 | `cfd_2d_nwt_onestep` with N 63 3 and F 48 6: the mask of the transport from the first stage, kept for the three stages |
 | `cfd_2d_dambreak_onestep_f48` | 1 | `cfd_2d_dambreak_onestep_n63_rk3` with F 48 6: the free surface moving fast, cells entering and leaving the band |
 | `cfd_2d_dambreak_mpi2_f48` | 2 | `cfd_2d_dambreak_mpi2` with F 48 6: the mask across the partition edge |
