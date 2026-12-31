@@ -322,12 +322,16 @@ SFL_INL void sis_cell_a(const sfl_par P, int j, int i,
     }
 
     const sfr mm = uh[q]*uh[q] + vh[q]*vh[q];
-    //  the Courant number of the shortest wave (2 dx) at most 1, with the phase speed of the model (non-hydrostatic:
-    //  kh = pi h/dx); A 220 3: that of the long wave at most 0.7 (sflow_momentum_SI::ho_begin)
+    //  the Courant number of the shortest wave of the grid at most 1, with the phase speed of the model (non-hydrostatic:
+    //  kh = pi h rd, rd = sqrt(1/dx^2 + 1/dy^2)); non-hydrostatic: that of the long wave at most 1.5, with A 220 3 1.3,
+    //  or 1 with theta below 0.55 (sflow_momentum_SI::ho_begin)
     const sfr pi = sfr(3.14159274101257324f) - sfr(8.742278e-8f);     //  pi in float and (to 4e-15) in double
-    const sfr kh = pi*h/dxm;
+    const sfr rd = sfl_sqrt(rdx[i+3]*rdx[i+3] + rdy[j+3]*rdy[j+3]);
+    const sfr kh = pi*h*rd;
     const sfr dk = P.nh!=0 ? (1.0f + P.bdisp*kh*kh)/(1.0f + (P.bdisp + 1.0f/3.0f)*kh*kh) : 1.0f;
-    const int fc = (sfl_sqrt(P.g*h*dk)*P.dt<=dxm && !(P.nh!=0 && P.bdisp>0.0f && sfl_sqrt(P.g*h)*P.dt>0.7f*dxm)) ? 1 : 0;
+    const sfr cr = sfl_sqrt(P.g*h)*P.dt*rd;
+    const sfr cm = P.bdisp>0.0f ? (P.th<0.549f ? 1.0f : 1.3f) : 1.5f;
+    const int fc = (cr*sfl_sqrt(dk)<=1.0f && (P.nh==0 || cr<=cm)) ? 1 : 0;
     const int f = (w==1 && h>10.0f*P.a244 && mm<0.25f*P.g*h*h*h && sfl_max(je,jw)<h/10.0f
                    && fc==1 && sfl_max(jn,js)<h/10.0f) ? 1 : 0;
 
@@ -4888,10 +4892,11 @@ SFL_INL void nhs_coef(const sfl_par P, int q, int st, sfr dp, sfr L, int ho, con
             c1 += sb*(lc0[qr] - lc0[q]);
         }
 
-        //  fourth order (ho_phi_corr): the part -delta^2/12 of the pressure terms, explicit with P extrapolated
+        //  fourth order (ho_phi_corr): the part -delta^2/12 of the pressure terms, explicit with P extrapolated; not
+        //  with A 220 3
         const int qm = q - st, qp = qr + st;
 
-        if(ho!=0 && int(hoc[qm])==1 && int(hoc[q])==1 && int(hoc[qr])==1 && int(hoc[qp])==1
+        if(ho!=0 && P.bdisp<=0.0f && int(hoc[qm])==1 && int(hoc[q])==1 && int(hoc[qr])==1 && int(hoc[qp])==1
            && act[qm]>0.5f && act[q]>0.5f && act[qr]>0.5f && act[qp]>0.5f)
         {
             const sfr rr = P.first!=0 ? 0.0f : P.r;
