@@ -44,13 +44,14 @@ godunov_device::~godunov_device()
     delete cpu;
 }
 
-void godunov_device::consistent_set(field *phi, double dtu)
+void godunov_device::consistent_set(field *phi, double dtu, bool mid)
 {
     cphi = phi;
     cdt = dtu;
+    cmid = mid;
 
     if(cpu!=nullptr)
-    cpu->consistent_set(phi,dtu);
+    cpu->consistent_set(phi,dtu,mid);
 }
 
 void godunov_device::hold(bool on)
@@ -136,7 +137,7 @@ void godunov_device::build(lexer *p)
         cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU"<<endl;
         failed = true;
         cpu = new godunov(p);
-        cpu->consistent_set(cphi,cdt);
+        cpu->consistent_set(cphi,cdt,cmid);
         return;
     }
 
@@ -240,7 +241,7 @@ void godunov_device::fetch(lexer *p, fdm *a, int ipol)
         failed = true;
         kept = false;
         cpu = new godunov(p);
-        cpu->consistent_set(cphi,cdt);
+        cpu->consistent_set(cphi,cdt,cmid);
         if(kf!=nullptr)
         cpu->start(p,a,*kf,ipol,*kU,*kV,*kW);
         return;
@@ -374,7 +375,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
 
     if(cons)
     {
-    H.hls=hls ? 1 : 0;
+    H.hls=hls ? (cmid ? 2 : 1) : 0;
     H.aRF=int(oR);           H.aRX=int(oR+ncell);    H.aRY=int(oR+2*ncell);  H.aRZ=int(oR+3*ncell);
     H.aRTX=int(oR+4*ncell);  H.aRTY=int(oR+5*ncell); H.aRTZ=int(oR+6*ncell);
     H.aPHN=int(lPHI);
@@ -415,7 +416,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
         cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU from here on"<<endl;
         failed = true;
         cpu = new godunov(p);
-        cpu->consistent_set(cphi,cdt);
+        cpu->consistent_set(cphi,cdt,cmid);
         cpu->start(p,a,f,ipol,U,V,W);
         return;
     }

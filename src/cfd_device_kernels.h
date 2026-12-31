@@ -695,6 +695,10 @@ CFK_INL void cfk_grslope(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 
 CFK_INL sfr cfk_phh(CFK_TP P, const device sfr *F, int q)
 {
+    // hls 2: aPHN is the middle of the transport itself (the full step of N 40 6)
+    if(P.hls==2)
+    return F[P.aPHN + q];
+
     return P.hlf*(F[P.aCPH + q] + F[P.aPHN + q]);
 }
 
@@ -759,8 +763,8 @@ CFK_INL void cfk_gtermc(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const sfr w = F[P.aWX + i+P.mg];
     const sfr wl = F[P.aWX + i-1+P.mg];
     const sfr wr = F[P.aWX + i+1+P.mg];
-    const sfr m2 = v.b*((P.hls==1) ? cfk_hdens(P,F,0,i,j,k) : cfk_gstate(P,rf,F+P.aRX,F+P.aUC,F+P.aRTY,F+P.aRTZ,q,qe,w,wr,v.b));
-    const sfr m1 = v.a*((P.hls==1) ? cfk_hdens(P,F,0,i-1,j,k) : cfk_gstate(P,rf,F+P.aRX,F+P.aUC,F+P.aRTY,F+P.aRTZ,qw,q,wl,w,v.a));
+    const sfr m2 = v.b*((P.hls>0) ? cfk_hdens(P,F,0,i,j,k) : cfk_gstate(P,rf,F+P.aRX,F+P.aUC,F+P.aRTY,F+P.aRTZ,q,qe,w,wr,v.b));
+    const sfr m1 = v.a*((P.hls>0) ? cfk_hdens(P,F,0,i-1,j,k) : cfk_gstate(P,rf,F+P.aRX,F+P.aUC,F+P.aRTY,F+P.aRTZ,qw,q,wl,w,v.a));
     Dm += (m2-m1)/w;
     const sfr u2 = cfk_gstate(P,sf,F+P.aSX,F+P.aUC,F+P.aTY,F+P.aTZ,q,qe,w,wr,v.b);
     const sfr u1 = cfk_gstate(P,sf,F+P.aSX,F+P.aUC,F+P.aTY,F+P.aTZ,qw,q,wl,w,v.a);
@@ -778,8 +782,8 @@ CFK_INL void cfk_gtermc(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const sfr w = F[P.aWY + j+P.mg];
     const sfr wl = F[P.aWY + j-1+P.mg];
     const sfr wr = F[P.aWY + j+1+P.mg];
-    const sfr m2 = v.b*((P.hls==1) ? cfk_hdens(P,F,1,i,j,k) : cfk_gstate(P,rf,F+P.aRY,F+P.aVC,F+P.aRTX,F+P.aRTZ,q,qn,w,wr,v.b));
-    const sfr m1 = v.a*((P.hls==1) ? cfk_hdens(P,F,1,i,j-1,k) : cfk_gstate(P,rf,F+P.aRY,F+P.aVC,F+P.aRTX,F+P.aRTZ,qs,q,wl,w,v.a));
+    const sfr m2 = v.b*((P.hls>0) ? cfk_hdens(P,F,1,i,j,k) : cfk_gstate(P,rf,F+P.aRY,F+P.aVC,F+P.aRTX,F+P.aRTZ,q,qn,w,wr,v.b));
+    const sfr m1 = v.a*((P.hls>0) ? cfk_hdens(P,F,1,i,j-1,k) : cfk_gstate(P,rf,F+P.aRY,F+P.aVC,F+P.aRTX,F+P.aRTZ,qs,q,wl,w,v.a));
     Dm += (m2-m1)/w;
     const sfr u2 = cfk_gstate(P,sf,F+P.aSY,F+P.aVC,F+P.aTX,F+P.aTZ,q,qn,w,wr,v.b);
     const sfr u1 = cfk_gstate(P,sf,F+P.aSY,F+P.aVC,F+P.aTX,F+P.aTZ,qs,q,wl,w,v.a);
@@ -796,8 +800,8 @@ CFK_INL void cfk_gtermc(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const sfr w = F[P.aWZ + k+P.mg];
     const sfr wl = F[P.aWZ + k-1+P.mg];
     const sfr wr = F[P.aWZ + k+1+P.mg];
-    const sfr m2 = v.b*((P.hls==1) ? cfk_hdens(P,F,2,i,j,k) : cfk_gstate(P,rf,F+P.aRZ,F+P.aWC,F+P.aRTX,F+P.aRTY,q,qt,w,wr,v.b));
-    const sfr m1 = v.a*((P.hls==1) ? cfk_hdens(P,F,2,i,j,k-1) : cfk_gstate(P,rf,F+P.aRZ,F+P.aWC,F+P.aRTX,F+P.aRTY,qb,q,wl,w,v.a));
+    const sfr m2 = v.b*((P.hls>0) ? cfk_hdens(P,F,2,i,j,k) : cfk_gstate(P,rf,F+P.aRZ,F+P.aWC,F+P.aRTX,F+P.aRTY,q,qt,w,wr,v.b));
+    const sfr m1 = v.a*((P.hls>0) ? cfk_hdens(P,F,2,i,j,k-1) : cfk_gstate(P,rf,F+P.aRZ,F+P.aWC,F+P.aRTX,F+P.aRTY,qb,q,wl,w,v.a));
     Dm += (m2-m1)/w;
     const sfr u2 = cfk_gstate(P,sf,F+P.aSZ,F+P.aWC,F+P.aTX,F+P.aTY,q,qt,w,wr,v.b);
     const sfr u1 = cfk_gstate(P,sf,F+P.aSZ,F+P.aWC,F+P.aTX,F+P.aTY,qb,q,wl,w,v.a);

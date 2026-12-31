@@ -85,7 +85,7 @@ public:
 
     // N 59: as godunov
     // kept here for the kernels and handed on to the CPU scheme, which takes over if the device fails
-    void consistent_set(field *phi, double dtu) override;
+    void consistent_set(field *phi, double dtu, bool mid=false) override;
     bool consistent() const override {return true;}
 
     // the fields of the calls in between are sent once
@@ -113,6 +113,7 @@ private:
 
     field *cphi = nullptr;          // N 59: consistent_set
     double cdt = 0.0;
+    bool cmid = false;
 
     // the flags of the four loops as bytes, and the flags they were made from: written again only when
     // these change (writing the bytes waits for the kernels in the queue)

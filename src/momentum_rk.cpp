@@ -580,9 +580,9 @@ void momentum_rk::amr_twoproj_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *
         pdiff->apply_w(p,a,pgc,DC(2),urk1,vrk1,wrk1);
     }
 
-    // N 59: the full step from the density of phi(n)
+    // N 59: the full step from the density of phi(n), a->phi is that of the middle of the step
     if(pgod!=nullptr)
-    pgod->consistent_set(frk1,p->dt);
+    pgod->consistent_set(frk1,p->dt,true);
 
     pconvec->hold(true);
     for(int c=0; c<3; ++c)

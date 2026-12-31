@@ -42,7 +42,7 @@ virtual void start(lexer*,fdm*,field&,int,field&,field&,field&)=0;
     // N 59 (godunov, godunov_device): the level set of the density at the start of the update (nullptr:
     // a->phi) and the time of the update (<= 0: dt); consistent(): the scheme carries the momentum with
     // the mass flux and takes these
-    virtual void consistent_set(field*, double) {}
+    virtual void consistent_set(field*, double, bool=false) {}
     virtual bool consistent() const {return false;}
 
     // a scheme on a device (N 60). hold(true) .. hold(false): the velocities U, V, W of the calls of
