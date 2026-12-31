@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"nhflow_gradient.h"
 #include<iostream>
 #include<fstream>
+#include<vector>
 
 class lexer;
 class fdm_nhf;
@@ -41,6 +42,9 @@ public:
 	virtual ~nhflow_force_ale();
 	void start(lexer*,fdm_nhf*,ghostcell*);
     void ini(lexer*,fdm_nhf*,ghostcell*);
+    // checkpoints: the velocities and the water level of the last step (gauge_ckpt.h), all ranks call
+    void ckpt_state(std::vector<double>&, ghostcell*);
+    void ckpt_restore(const std::vector<double>&, size_t&);
 
 private:	
 	
@@ -71,6 +75,8 @@ private:
 
     // parallelisation
     double xstart,ystart,xend,yend;
+    bool here() const {return xc>=xstart && xc<xend && yc>=ystart && yc<yend;}
+    int nk=0;       // values per column
 };
 
 #endif

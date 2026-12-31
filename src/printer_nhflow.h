@@ -130,6 +130,8 @@ private:
     nhflow_print_Hs *phs;
     nhflow_force **pforce;
     nhflow_force_ale **pforce_ale;
+    int nale = 0;
+    ghostcell *pg = nullptr;
     lagoon_output *plagoon = nullptr;  // P 18: LAGOON store of the volume
 
 };

@@ -205,6 +205,7 @@
           </VirtualDirectory>
           <VirtualDirectory Name="Discharge">
             <File Name="gage_discharge_x.h"/>
+            <File Name="gauge_ckpt.h"/>
             <File Name="gage_discharge_section.h"/>
             <File Name="gage_discharge_window_x.h"/>
           </VirtualDirectory>
