@@ -627,6 +627,7 @@ private:
     void nh_run(int kernel, int l, std::initializer_list<long> a, long n, int form=0, int col=0, int first=0, int slot=0);
     void nh_build();
     void nh_vcycle(long b0, long x0);
+    void nh_sum(int n, int form, int slot);
     double nh_scalar(int m) const;
     int nh_krylov(double r0, double beta, double stop, bool refresh, double &res);
     void nh_faces(const nhf_host_par &H);

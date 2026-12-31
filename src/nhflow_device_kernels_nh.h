@@ -58,7 +58,8 @@ Architect: Hans Bihs
 //    nhk_capl      y = A x; form 1: y = b - A x, 2: y = b + A x
 //    nhk_cdot      partial sums of w.v0 .. w.v(nv-1) per part of 32 columns, nv = ti[7] <= 4; form 1: w.w and max |w|;
 //                  form 2: w.w as the fifth sum
-//    nhk_csum      the sums (form 1: the second one the maximum; form 3: the first one) into the scalars at ti[8]
+//    nhk_csum      ti[7] sums (form 1: the second one the maximum) of the partial sums, in two stages: ti[6] 0 groups of 96
+//                  parts, 1 the sums of the groups into the scalars at ti[8]
 //    nhk_csub      w -= s0 v0 + .. , nv = ti[7] vectors, the scalars at ti[8]; form 1: the partial sums of w.w of the result
 //    nhk_cscl      w /= sqrt(s) of the scalar at ti[8]; form 1: y = w / sqrt(s)
 //    nhk_cadd      x += r[45] z0 + .. + r[48] z3
@@ -996,19 +997,26 @@ NHF_INL void nhk_cdot(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     F[P.a[5]+5*g+4] = s4;
 }
 
-//  a: [5] the parts, [6] the scalars; the sums with the round-off carried along
+//  a: [5] the parts, behind them the groups, [6] the scalars; the sums with the round-off carried along.  Two stages: one
+//  thread of the GPU needs 0.1 us per term, 1 ms for the 8000 parts of 512 x 512 columns
 NHF_INL void nhk_csum(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
-    const device sfr *p = F + P.a[5] + g;
+    const int ns = P.ti[7];
+    const int m = g%ns;
+    const int b = P.ti[6]==0 ? (g/ns)*96 : 0;
+    const int n = P.ti[6]==0 ? P.ti[9] : (P.ti[9]+95)/96;
+    const int l = P.ti[6]==0 ? (b+96<n ? 96 : n-b) : n;
+    const int o = 5*P.ti[9];
+    const device sfr *p = F + P.a[5] + (P.ti[6]==0 ? 5*b : o) + m;
     sfr s = 0.0f;
     sfr e = 0.0f;
 
-    if(P.form==1 && g==1)
-    for(int q=0; q<P.ti[9]; ++q)
+    if(P.form==1 && m==1)
+    for(int q=0; q<l; ++q)
     s = p[5*q]<=s ? s : p[5*q];
 
     else
-    for(int q=0; q<P.ti[9]; ++q)
+    for(int q=0; q<l; ++q)
     {
     const sfr y = p[5*q]-e;
     const sfr t = s+y;
@@ -1016,7 +1024,10 @@ NHF_INL void nhk_csum(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     s = t;
     }
 
-    F[P.a[6]+P.ti[8]+g] = s;
+    if(P.ti[6]==0)
+    F[P.a[5]+o+5*(g/ns)+m] = s;
+    else
+    F[P.a[6]+P.ti[8]+m] = s;
 }
 
 //  a part of 32 columns; a: [0] w, [1] .. [4] v0 .. v3, [5] the parts, [6] the scalars

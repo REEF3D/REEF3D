@@ -125,7 +125,7 @@ long nhflow_device::nh_levels(lexer *p)
 
     czero = o; o += nh_up(v);
     cparts = (v+32*KB-1)/(32*KB);
-    cpart = o; o += nh_up(5*cparts);
+    cpart = o; o += nh_up(5*(cparts+(cparts+95)/96));
     csc = o; o += 64;
     return o;
 }
@@ -228,6 +228,13 @@ void nhflow_device::nh_vcycle(long b0, long x0)
     }
 }
 
+// n sums of the partial sums into the scalars from slot, in two stages (nhk_csum)
+void nhflow_device::nh_sum(int n, int form, int slot)
+{
+    nh_run(NHK_csum,0,{0,0,0,0,0,cpart,csc},n*((cparts+95)/96),form,0,n,slot);
+    nh_run(NHK_csum,0,{0,0,0,0,0,cpart,csc},n,form,1,n,slot);
+}
+
 double nhflow_device::nh_scalar(int m) const
 {
     return bits==64 ? ((const double*)F)[offF[NA_CMG]+csc+m] : double(((const float*)F)[offF[NA_CMG]+csc+m]);
@@ -252,7 +259,7 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
     auto dot = [&](long w, const long *v, int slot, int form, int nv)
     {
         nh_run(NHK_cdot,0,{w,v[0],v[1],v[2],v[3],cpart,csc},cparts,form,0,nv,slot);
-        nh_run(NHK_csum,0,{w,v[0],v[1],v[2],v[3],cpart,csc},form==1 ? 2 : (form==2 ? 5 : nv),form,0,nv,slot);
+        nh_sum(form==1 ? 2 : (form==2 ? 5 : nv),form,slot);
     };
 
     // the slots of the scalars: 0, 1 the norm and the maximum, nsub the norm after the last launch of nhk_csub, 8+l the
@@ -311,7 +318,7 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
                 nh_run(NHK_csub,0,{cV[jj+1],v[0],v[1],v[2],v[3],cpart,csc},cparts,last ? 1 : 0,0,std::min(4,jj+1-l),l==0 ? n0s-4 : 8+l);
 
                 if(last)
-                nh_run(NHK_csum,0,{cV[jj+1],v[0],v[1],v[2],v[3],cpart,csc},1,3,0,0,nsub);
+                nh_sum(1,0,nsub);
                 }
 
                 be->sync(err);
@@ -726,7 +733,7 @@ void nhflow_device::nh_solve(lexer *p)
         nh_rows(H,NHK_cres);
         nh_rows(H,NHK_casm);
         nh_run(NHK_cdot,0,{cl[0].b,czero,czero,czero,czero,cpart,csc},cparts,1);
-        nh_run(NHK_csum,0,{cl[0].b,czero,czero,czero,czero,cpart,csc},2,1);
+        nh_sum(2,1,0);
 
         // the first pass: the residual of the start with phi = 0, b + A (0, phi): the stop is relative to the smaller one of
         // the two (nh_solve_mg)
@@ -743,7 +750,7 @@ void nhflow_device::nh_solve(lexer *p)
         run(NHK_cupd,K);
         nh_run(NHK_capl,0,{cl[0].D,cl[0].O,cV[0],cV[1],cl[0].b},long(cl[0].nx)*cl[0].ny,2);
         nh_run(NHK_cdot,0,{cV[1],czero,czero,czero,czero,cpart,csc},cparts,1);
-        nh_run(NHK_csum,0,{cV[1],czero,czero,czero,czero,cpart,csc},2,1,0,0,4);
+        nh_sum(2,1,4);
         }
 
         be->sync(err);
