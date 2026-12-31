@@ -1917,13 +1917,22 @@ SFL_INL void sil_sum2a(const sfl_par P, int t, device sfr *row)
 //  B 99 1/2, still water): the level of a wet cell, the velocities and the momenta times the weight of the cell (1
 //  outside the zones); the depth not below zero; duh, dvh the change of the momenta (for the faces); deta, the change
 //  of the level over the step (the fourth-order operators: eta^n - eta^{n-1}, ho_begin), gets that of the level
+//  (... the weight to the power P.nbf, the explicit steps this one is long: sflow_momentum_SI::beach_factor)
+SFL_INL sfr sis_beach(const sfl_par P, sfr w)
+{
+    if(P.nbf>1.0f && w>0.0f && w<1.0f)
+    return sfl_exp(P.nbf*sfl_log(w));
+
+    return w;
+}
+
 SFL_INL void sis_relax(const sfl_par P, int j, int i, const device sfr *nb, device sfr *eta, device sfr *el,
                        const device sfr *dep, const device sfl_u8 *wet, device sfr *uh, device sfr *vh,
                        device sfr *U, device sfr *V, device sfr *duh, device sfr *dvh, const device sfl_u8 *fl,
                        device sfr *deta)
 {
     const int q = sfl_q(i,j,P.nj);
-    const sfr w = nb[q];
+    const sfr w = sis_beach(P,nb[q]);
 
     if(int(fl[q])==0)
     {
@@ -1986,8 +1995,10 @@ SFL_INL void nhs_relax(const sfl_par P, int j, int i, const device sfr *nb, devi
 {
     const int q = sfl_q(i,j,P.nj);
 
-    wh[q] = nb[q]*wh[q];
-    p[q] = nb[q]*p[q];
+    const sfr w = sis_beach(P,nb[q]);
+
+    wh[q] = w*wh[q];
+    p[q] = w*p[q];
 }
 
 //  A 212 2: the implicit horizontal diffusion of a stage (sflow_idiff::diff_u, diff_v; sflow_diffusion_flux.h) with the

@@ -224,6 +224,7 @@ struct sfl_host_par
     int tu=0, tud=0, tup=0;     // turbulence (A 260; sflow_device_turb.cpp)
     int bri=0;                  // the explicit step: a free outfall at the outflow side of B 60
     int nux=0;                  // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step
+    double nbf=1.0;             // the semi-implicit step: the weights of the beach to this power
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -257,6 +258,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.rig=H.rig; Q.brl=H.brl;
     Q.adis=REAL(H.adis); Q.adpad=REAL(0.0);
     Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.bri=H.bri; Q.nux=H.nux;
+    Q.nbf=REAL(H.nbf); Q.nbpad=REAL(0.0);
 }
 
 class sflow_device_backend
@@ -695,6 +697,8 @@ private:
     std::vector<double> gwe;      // ... w, e of the components
   public:
     void set_beach(lexer*,const std::vector<double>&);
+    //  ... the semi-implicit step: the step of the explicit scheme (sflow_momentum_SI::beach_dt), 0: the weights as they are
+    double beach_dte=0.0;
     //  ... the cells (i, j), their weights and what the generation relaxes (1 level, 2 u, 4 v, 8 w)
     void set_gen(lexer*,const std::vector<int>&,const std::vector<int>&,const std::vector<double>&,int,
                  const sflow_device_waves *gw=nullptr);

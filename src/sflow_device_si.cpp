@@ -1278,6 +1278,8 @@ void sflow_device::si_end()
     //  the numerical beach (B 99 1/2: relax, once per step); the face discharges follow the change of the momenta
     if(beach)
     {
+        P.nbf=sflow_momentum_SI::beach_factor(P.dt,beach_dte);
+
         //  the relaxation wave generation (B 98 2): the level of its zone before (in the CPU's relax eta_relax both),
         //  the momenta after the clamp of the level; set_gen sets the weights of the beach to 1 without one
         if(gen && (P.gsw&1)!=0)

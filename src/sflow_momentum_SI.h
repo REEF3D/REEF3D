@@ -247,6 +247,13 @@ private:
     void eta_update(lexer*, fdm2D*, ghostcell*);
     void cell_update(lexer*, fdm2D*, ghostcell*);
     void relax(lexer*, fdm2D*, ghostcell*);
+public:
+    // the numerical beach once per step: how many times its weights count, so that it damps as much per time as in the
+    // explicit step; dte: the step of the explicit scheme (beach_dt)
+    static double beach_factor(double dt, double dte);
+    static double beach_dt(lexer*, fdm2D*, ghostcell*);
+private:
+    static double beach_dte;    // ... of level 0, for the patches and blocks too
     void log(lexer*, fdm2D*, ghostcell*);
 
     void exchange1(lexer*, ghostcell*, slice&);

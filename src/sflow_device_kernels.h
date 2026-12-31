@@ -209,6 +209,7 @@ struct sfl_par
     int tup;             // ... the second pass of the k-eps model
     int bri;             // the explicit step: a free outfall at the outflow side of B 60 (F 50 2/3; sflow_HLL: brink_flux)
     int nux, nuxpad;     // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step (stu_nuf)
+    sfr nbf, nbpad;      // the semi-implicit step: the weights of the beach to this power (sflow_momentum_SI::beach_factor)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)

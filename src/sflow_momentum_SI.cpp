@@ -4302,6 +4302,44 @@ void sflow_momentum_SI::cell_update_sub(lexer *p, fdm2D *b, ghostcell *pgc)
     face_velocities(p,b,pgc,b->WL);
 }
 
+// The numerical beach (B 99 1/2, B 107, B 520 1/2) multiplies the level and the velocities with its weights r once per step
+// here, but in every stage of the explicit step. A large step would damp less per time: at a tenth of the steps the waves of
+// a ship that starts came back from the end of the canal (validation 71). The weights are therefore taken to the power
+//   f = 11/6 dt/dte,
+// dte the explicit step at the Courant number 0.5, 11/6 the share of the three stages of RK3 (iowave_stage.cpp); not below 1.
+double sflow_momentum_SI::beach_dte = 0.0;
+
+double sflow_momentum_SI::beach_factor(double dt, double dte)
+{
+    return dte>0.0 ? MAX(1.0,11.0/6.0*dt/dte) : 1.0;
+}
+
+double sflow_momentum_SI::beach_dt(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    double s = 0.0;
+
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    {
+        const int q = (ii-p->imin)*p->jmax + jj-p->jmin;
+
+        if(p->flagslice4[q]<=0)
+        continue;
+
+        const double c = sqrt(fabs(p->W22)*MAX(b->depth.V[q],0.0));
+
+        if(p->geo_curv==1)
+        s = MAX(s,c*sqrt(2.0*sflow_curv::inv2(p,ii,jj)));
+
+        else
+        s = MAX(s,c/p->DXN[ii+marge] + (p->j_dir==1 ? c/p->DYN[jj+marge] : 0.0));
+    }
+
+    s = pgc->globalmax(s);
+
+    return s>0.0 ? 0.5/s : 0.0;
+}
+
 void sflow_momentum_SI::relax(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // relaxation zones (B 98 2, B 99 1/2, B 520 1/2), once per step: eta, then U, V with
@@ -4314,6 +4352,11 @@ void sflow_momentum_SI::relax(lexer *p, fdm2D *b, ghostcell *pgc)
 
     if(p->B95!=0.0 && p->B98==2)
     pflow->wavegen_2D_stage(p,b,pgc,p->simtime+p->dt);
+
+    if(!patch && beach_dte<=0.0)
+    beach_dte = beach_dt(p,b,pgc);
+
+    pflow->beach_step(p,beach_factor(p->dt,beach_dte));
 
     SLICELOOP4
     {

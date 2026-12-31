@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"sflow_momentum_SI.h"
 #include"outflow_level.h"
 #include"sflow_f.h"
 #include"sflow_device.h"
@@ -171,6 +172,9 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         }
 
         pdev->set_beach(p,w);
+
+        if(p->A226==1 && !(p->B95!=0.0 && p->B98==2))
+        pdev->beach_dte = sflow_momentum_SI::beach_dt(p,b,pgc);
     }
 
     device_walls(p,b,pgc);

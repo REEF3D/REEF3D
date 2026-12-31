@@ -270,6 +270,8 @@ private:
     double stage_time = 0.0;
     double relax_fac = 1.0;
     void relax_stage_factor(lexer*,double w=1.0);
+    void beach_step(lexer*,double) override final;
+    double beach_fac = 1.0;
     bc_zone_set zones;      // generation and beach zones (B 96, B 107, B 108)
     
     // combined beach (B 99 6, NHFLOW, SFLOW and FNPF): the beach relaxes to the state low-passed over beach_tau,
