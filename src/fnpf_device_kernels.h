@@ -2044,7 +2044,8 @@ FNK_INL void fnk_ghosts(const fnk_par P, int g, device sfr *F, device fnk_u8 *B,
 //  the criteria: a: [0] eta of the stage (double-float), [1] eta of the time level (double-float), [2] WL, [3] Ex,
 //  [4] Ey of the last fsfdisc; out: [5] the steepness flag of x (10: Ex < -A 355, 20: Ex > A 355), [6] of y, [7] the
 //  depth flag (2: the rise of eta over alpha dt above A 354 sqrt(9.81 WL)); a[8]: 1 the steepness, 2 the depth
-//  criterion is on; ca: A 355, cdt: A 354, svb: alpha dt, g: 9.81
+//  criterion is on; ca: A 355, cdt: A 354, svb: alpha dt, g: 9.81; A 310 5: svw0: gamma, a: [9] Fifsf (double-float, with
+//  its ghost cells), [10], [11] the tables of x and y
 FNK_INL void fnk_brk1(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, device int *I)
 {
     const int q = fnk_s(P,fnk_ci(P,g),fnk_cj(P,g));
@@ -2076,14 +2077,30 @@ FNK_INL void fnk_brk1(const fnk_par P, int g, device sfr *F, device fnk_u8 *B, d
         bd = 2.0f;
     }
 
-    //  A 310 5 (svw0 = gamma > 0): the surface above gamma times the still-water depth (fnfp_breaking_baquet_wd)
+    //  A 310 5 (svw0 = gamma > 0): the travelling part of the crest above gamma times the still-water depth
+    //  (fnfp_breaking_baquet_wd)
     if(P.svw0>0.0f && (P.a[8]&2)!=0 && (fnk_wdb(P,B,q)&1)!=0)
     {
         const sfr eta = fnk_val(fnk_ld(F+P.a[0],q));
         const sfr h = F[P.a[2]+q] - eta;
 
         if(h>0.0f && eta>P.svw0*h)
+        {
+        const device sfr *TX = F + P.a[10] + (fnk_ci(P,g)+3)*FNK_TW;
+        const sfr u = fnk_dif(fnk_ld(F+P.a[9],q+P.jmax),fnk_ld(F+P.a[9],q-P.jmax))/(TX[36]+TX[36-FNK_TW]);
+        sfr v = 0.0f;
+
+        if(P.jdir==1)
+        {
+        const device sfr *TY = F + P.a[11] + (fnk_cj(P,g)+3)*FNK_TW;
+        v = fnk_dif(fnk_ld(F+P.a[9],q+1),fnk_ld(F+P.a[9],q-1))/(TY[36]+TY[36-FNK_TW]);
+        }
+
+        const sfr ep = fnk_sqrt(h*(u*u+v*v)/P.g);
+
+        if(0.5f*(eta + (ep<eta ? ep : eta))>P.svw0*h)
         bd = 2.0f;
+        }
     }
 
     F[P.a[5]+q] = bx;

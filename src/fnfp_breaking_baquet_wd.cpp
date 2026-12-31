@@ -123,6 +123,9 @@ void fnpf_breaking::breaking_baquet_wd(lexer *p, fdm_fnpf *c, ghostcell *pgc, sl
     // the bore; at the step of N 48 1 (the phase error N 55 of the peak period) the harmonics that form the front are
     // not resolved in time, nothing breaks and the wave height on a shelf stays 15 to 45 % above that of RK3. This
     // criterion needs no front. It never acts in deep water.
+    // Of eta only the travelling part counts, 0.5 (eta + min(eta, |u| sqrt(h/g))) with u = grad Fifsf: all of eta for a
+    // travelling wave (there |u| sqrt(h/g) >= eta), half of it for the crest of a standing wave, which is higher than
+    // gamma h in front of a reflecting wall without breaking
     {
     const double theta_gamma = p->A310==5 ? fnpf_timestep::theta_gamma(p) : 0.0;
 
@@ -133,7 +136,13 @@ void fnpf_breaking::breaking_baquet_wd(lexer *p, fdm_fnpf *c, ghostcell *pgc, sl
         const double h = c->WL(i,j) - eta(i,j);
 
         if(h>0.0 && eta(i,j) > theta_gamma*h)
+        {
+        const double u = (Fifsf(i+1,j)-Fifsf(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
+        const double v = p->j_dir==1 ? (Fifsf(i,j+1)-Fifsf(i,j-1))/(p->DYP[JP]+p->DYP[JM1]) : 0.0;
+
+        if(0.5*(eta(i,j) + MIN(eta(i,j), sqrt(h*(u*u+v*v)/9.81))) > theta_gamma*h)
         bx(i,j)=2;
+        }
     }
     }
     

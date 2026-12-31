@@ -511,6 +511,7 @@ void fnpf_device::breaking(lexer *p, int s, int Eo)
     H.svb = balpha*p->dt;
     H.g = 9.81;
     H.svw[0] = th_gamma;
+    a[9] = int(offF[Eo+(FA_F0-FA_E0)]); a[10] = int(offF[FA_TX]); a[11] = int(offF[FA_TY]);
     run(FNK_brk1,H);
     H.svw[0] = 0.0;
 
