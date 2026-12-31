@@ -721,6 +721,17 @@ Architect: Hans Bihs
 //        stress), <name>_<body>_Fx .. _Mz (on the interfaces, global axes), <name>_<point>_svm _sxx _syy _szz _sxy _syz _szx
 //        (surface node next to the point, axes that turn with the part); surface with displacement and stress in the VTP
 //        output)
+//   breaking_solid <name> file <fem.dat> interface <body>|ground <x0> <x1> <y0> <y1> <z0> <z1> [interface ...] [tolerance <e>] [max_runs <n>]
+//        (a solid that cracks, yields and breaks, and the bodies that strike it; coral/solid/coral_breaking_solid.h. The file is that of
+//        REEF3D's solid (Z 30), in the coordinates of this input: lattice, material (concrete C30, steel S355, ...), rebar, box, stl, remove,
+//        element, damping, contact, ground, ... without fix. Interfaces as for 'solid'. What strikes the solid gets a piece of the mesh too
+//        (a second box or STL surface beside it, 0.8 elements or more away) with an interface to its body: all nodes of it in the box
+//        make a rigid block of that shape, those at its back only one that crushes. Give the body what it weighs besides. The solid has small
+//        steps of its own (the time step of the model should follow the impact: 1/50 of it or less) and is run again within a step until the
+//        forces are right within tolerance (0.001), at most max_runs (4) times. No water on it, no buoyancy of fragments. Channels
+//        <name>_<body>_Fx .. _Mz (of the solid on the body, mean over the last step, global, about its centre, with the contact and the weight of what is tied to it),
+//        <name>_damage (largest, 0 - 1), _eroded and _fragments (parts of the mass that failed or broke off), _dissipated [J], _svm_max, _runs
+//        (of the solid in the last step); surface with displacement, stress and damage in the VTP output)
 //   solid_water <name> solid <solid> [Ca <Ca>] [Cd <Cd>] [D <D>] [axis x|y|z] [strips <n>] [flooded] [no_waves] [no_stretching]
 //        [dry <x0> <x1> <y0> <y1> <z0> <z1>] ...
 //        (the water's pressure on the surface of an elastic solid, coral/solid/coral_solid_water.h: hydrostatic and of the undisturbed

@@ -336,6 +336,10 @@ bool fem_solid::settle(int maxsteps,double tol,double* residual,bool supported_o
     wref += m[i]*grav.norm() + fext[i].norm();
     if(wref<=0.0)
     wref = 1.0;
+    // on holders also without weight: a stress of 1e-6 E on an element counts
+    if(!hold.empty())
+    for(const material& mt : mats)
+    wref = std::max(wref,1.0e-6*(mt.lambda+2.0*mt.mu)*hmin()*hmin());
 
     std::fill(v.begin(),v.end(),Vec3::Zero());
     double res = 1.0e30;
@@ -962,6 +966,22 @@ void fem_solid::rigid_velocity(std::vector<Vec3>& vr) const
         if(b<0 || body_fixed[b] || M[b]<=0.0)
         continue;
         vr[i] = P[b]/M[b] + W[b].cross(x[i]-C[b]);
+    }
+
+    // parts on holders: the motion of the holders (their mean)
+    if(!hold.empty())
+    for(int i=0; i<nnode(); ++i)
+    {
+        const int mask = body[i]>=0 ? bhold[body[i]] : 0;
+        if(!mask) continue;
+        int n = 0;
+        for(size_t k=0; k<hold.size(); ++k)
+        if(mask & (1<<k))
+        {
+            vr[i] += hold[k].V + hold[k].W.cross(x[i]-hold[k].c);
+            ++n;
+        }
+        vr[i] /= double(n);
     }
 }
 

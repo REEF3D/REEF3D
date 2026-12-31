@@ -1114,6 +1114,7 @@
         <VirtualDirectory Name="Soil">
           <File Name="coral/soil/README.md"/>
           <File Name="coral/soil/coral_soil.h"/>
+          <File Name="coral/solid/coral_breaking_solid.h"/>
           <File Name="coral/solid/coral_fem_solid.h"/>
           <File Name="coral/solid/coral_solid_mesh.h"/>
           <File Name="coral/solid/coral_solid_part.h"/>
@@ -3058,6 +3059,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Soil">
           <File Name="coral/soil/coral_soil.cpp"/>
+          <File Name="coral/solid/coral_breaking_solid.cpp"/>
           <File Name="coral/solid/coral_fem_solid.cpp"/>
           <File Name="coral/solid/coral_fem_solid_contact.cpp"/>
           <File Name="coral/solid/coral_fem_solid_dist.cpp"/>

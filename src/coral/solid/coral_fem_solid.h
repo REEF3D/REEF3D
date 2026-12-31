@@ -315,6 +315,35 @@ public:
     // first natural frequency per direction (Rayleigh quotient of the static
     // deflection under 1 g), the state is restored afterwards
     void rayleigh_frequencies(double f[3],bool ok[3]);
+    // holders: groups of nodes tied to something outside that moves (a body of CORAL, breaking_solid). Before build(): the
+    // nodes in a box, centre: the reference point of the holder (its motion and the moments are about it), returns its
+    // number. Elements with all nodes on one holder have no forces inside. During advance() a holder goes from its present
+    // pose to that of holder_target (centre, rotation since the reference; velocity and angular velocity for holders_place,
+    // all global) with a constant velocity and angular velocity: the work of the force on it is then its impulse times that
+    // velocity. Results: the impulse J of the solid on it and the impulse of the moment H about its centre in the axes that
+    // turn with it (weight and contact of the tied nodes included, not their inertia); F, M: an estimate at the end of the step
+    int add_holder(const Vec3& lo,const Vec3& hi,const Vec3& centre);
+    void holder_target(int k,const Vec3& c,const Mat3& R,const Vec3& V,const Vec3& W);
+    // to the target at once, with everything that hangs on it (several holders on one part: elastic equilibrium between
+    // them). false: the equilibrium was not found
+    bool holders_place(double tol=1.0e-4);
+    struct holder
+    {
+        Vec3 lo, hi, c0;                                    // box, reference point
+        std::vector<int> nodes;
+        Vec3 c, V = Vec3::Zero(), W = Vec3::Zero();         // present state
+        Mat3 R = Mat3::Identity();
+        Vec3 ct, Vt = Vec3::Zero(), Wt = Vec3::Zero();      // target
+        Mat3 Rt = Mat3::Identity();
+        Vec3 F = Vec3::Zero(), M = Vec3::Zero(), J = Vec3::Zero(), H = Vec3::Zero();    // results
+        double dte = 0.0;                                   // last substep; F and M in it are corrected in the next step
+        double m = 0.0;                                     // mass of its nodes, first and second moment about c0
+        Vec3 ms = Vec3::Zero();
+        Mat3 mrr = Mat3::Zero();
+    };
+    int n_holder() const {return (int)hold.size();}
+    const holder& get_holder(int k) const {return hold[k];}
+    int holder_of_node(int i) const {return nhold.empty() ? -1 : nhold[i];}
     void set_ground(double z,double kfac,double mu) {ground_on = true; zground = z; kground = kfac; mu_ground = mu;}
     void set_contact(bool on,double kfac,double mu) {contact_on = on; kcontact = kfac; mu_contact = mu;}
     void set_snap(bool on) {snap_on = on;}
@@ -600,6 +629,10 @@ private:
     std::vector<int> rnode;                     // node -> rigid body (-1: deformable)
     void setup_rigid();
     void rigid_props(rigid_body& rb,int k);         // added mass, impact stiffness and crushing force
+    std::vector<holder> hold;
+    std::vector<int> nhold;                     // node -> holder (-1: none)
+    std::vector<int> bhold;                     // body -> its holders as a bit mask (count_bodies)
+    void setup_holders();                       // after make_fixes: nodes, masses
     bool fragments_rigid = true;                    // parts that break off a supported structure become rigid bodies
     void make_rigid_fragments(const std::vector<unsigned char>& was_supported);
     void update_time_steps();

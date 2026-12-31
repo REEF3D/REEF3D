@@ -19,6 +19,9 @@ through `reef3d/coral_fem_link`. Slender and thin structures belong to `structur
 * `coral_solid_water.h/.cpp`: the water on its surface (`solid_water`), for concrete floaters and columns: hydrostatic pressure and that of the
   waves (CORAL's or sampled in REEF3D) up to the water surface, added mass and drag of a round column as a pressure around it; static
   shapes give the local stresses (hoop compression) that the few modes do not have
+* `coral_breaking_solid.h/.cpp`: a solid that cracks, yields and breaks as a part of a model (`breaking_solid`): `fem_solid` in its own small
+  steps between bodies that move and the implicit steps of the model, with the bodies that strike it (a ship's bow, a dropped object as a
+  piece of the mesh). The bodies get exactly the impulse and the work of the solid. No water on it, no checkpoints
 * `coral_solid_mesh.h/.cpp`: its mesh, from the keywords of `fem.dat` (hexahedra from boxes and STL) or from Gmsh (tetrahedra with 10
   nodes). Hexahedra from STL leave small steps on curved surfaces: the stress at the edge of a hole in a plate 20 % off, with a Gmsh
   mesh 1 to 4 %
@@ -29,13 +32,16 @@ turbine as a solid and as beams, the plate with a hole. Unit test `Regression/un
 Morison's loads, hoop stresses. Validation 151: a floating concrete spar in irregular waves as a solid under the water's pressure and as beams with
 Morison loads.
 
+Unit test `Regression/unit/coral_breaking_solid_test.cpp`: a bar as a spring between bodies (period, amplitude, momentum), turning, weight, a blow in
+free space against finite elements alone, strength and crack energy of concrete, a column that breaks. Validation 153: a ship against the concrete
+column of a floater.
+
 Unit test `Regression/unit/coral_fem_test.cpp`: cantilever, objectivity, plasticity, crack energy, contact, collapse, debris,
 reinforced column, threads and ranks.
 
 ## Planned
 
-* solids that fail on CORAL bodies (collisions, dropped objects, breaking waves on a wall): `fem_solid` with its own small steps against
-  the implicit steps of the model
+* water on a `breaking_solid` and buoyancy of its fragments (breaking waves on a wall); its state in the checkpoints
 * the pressure of a resolved body of REEF3D (`fluid_body`) on the surface of a `solid_part`
 
 ## May include from
