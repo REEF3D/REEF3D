@@ -1016,6 +1016,108 @@ struct nhmb_grid
 };
 }
 
+int nhflow_amr::si_islands(std::vector<std::vector<char>> &pw, const std::function<bool(int ig, int dir, long q)> &open)
+{
+    std::vector<int> G(1,-1);
+    std::vector<int> ig(P.size()+1,-1);
+    ig[0] = 0;
+
+    for(int id : lev[0])
+    {
+    ig[id+1] = int(G.size());
+    G.push_back(id);
+    }
+
+    const int n = int(G.size());
+
+    // the cells around the grids: the cell they stand for (of this rank; none: -1)
+    std::vector<std::vector<std::pair<int,int>>> src(n);
+    for(int m=0; m<n; ++m)
+    {
+        lexer *q = glex(G[m]);
+        src[m].assign((size_t)q->imax*q->jmax,std::pair<int,int>(-1,0));
+        const std::vector<reefamr_fill> &fl = m==0 ? nfill : P[G[m]]->fill;
+
+        for(const reefamr_fill &f : fl)
+        if(f.kind==0 && ig[f.g+1]>=0)
+        src[m][lij(q,f.di,f.dj)] = std::pair<int,int>(ig[f.g+1],int(lij(glex(f.g),f.si,f.sj)));
+    }
+
+    std::vector<std::vector<char>> mark(n);
+    for(int m=0; m<n; ++m)
+    mark[m].assign(pw[m].size(),0);
+
+    std::vector<std::pair<int,int>> comp;
+    int nisl = 0;
+
+    for(int m=0; m<n; ++m)
+    {
+        lexer *q0 = glex(G[m]);
+
+        for(int ii=0; ii<q0->knox; ++ii)
+        for(int jj=0; jj<q0->knoy; ++jj)
+        {
+            const int s0 = int(lij(q0,ii,jj));
+
+            if(pw[m][s0]!=0 || mark[m][s0] || !rsi_own(G[m],ii,jj))
+            continue;
+
+            comp.assign(1,std::pair<int,int>(m,s0));
+            mark[m][s0] = 1;
+            bool out = false;
+
+            for(size_t e=0; e<comp.size(); ++e)
+            {
+                const int a = comp[e].first, s = comp[e].second;
+                lexer *q = glex(G[a]);
+                const int jm = q->jmax;
+                const bool yd = q->j_dir==1;
+                const bool op[4] = {open(a,1,s), open(a,1,s-jm), yd && open(a,2,s), yd && open(a,2,s-1)};
+                const int nb[4] = {s+jm, s-jm, s+1, s-1};
+
+                for(int f=0; f<4; ++f)
+                {
+                    if(!op[f])
+                    continue;
+
+                    std::pair<int,int> t(a,nb[f]);
+                    const int i1 = nb[f]/jm + q->imin, j1 = nb[f]%jm + q->jmin;
+
+                    if(i1<0 || j1<0 || i1>=q->knox || j1>=q->knoy || q->flagslice4[nb[f]]<=0)
+                    {
+                    out = true;
+                    continue;
+                    }
+
+                    if(!rsi_own(G[a],i1,j1))
+                    t = src[a][nb[f]];
+
+                    if(t.first<0 || pw[t.first][t.second]!=0)
+                    {
+                    out = true;
+                    continue;
+                    }
+
+                    if(!mark[t.first][t.second])
+                    {
+                    mark[t.first][t.second] = 1;
+                    comp.push_back(t);
+                    }
+                }
+            }
+
+            if(!out)
+            {
+            for(const std::pair<int,int> &t : comp)
+            pw[t.first][t.second] = 2;
+            ++nisl;
+            }
+        }
+    }
+
+    return nisl;
+}
+
 void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
 {
     const double t0 = pgc->timer();
@@ -1364,8 +1466,66 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
         ++wdit;
 
         // hydrostatic next to the columns that are dry in the pattern of this pass (as nh_solve; the first pass: all wet)
+        // the pattern of the columns around the grids is that of the columns they stand for: a column that falls dry next to
+        // the face of two blocks makes its neighbours hydrostatic on both sides, the discharge of the face is one
         if(itw>0)
         {
+            // the groups of dry columns whose open faces lead only to each other (nh_islands)
+            std::vector<std::vector<char>> pw(G.size());
+            std::vector<nhflow_momentum_SI*> gm;
+            for(size_t n=0; n<G.size(); ++n)
+            {
+                pw[n].assign((size_t)G[n].q->imax*G[n].q->jmax,1);
+                gm.push_back(G[n].m);
+                for(int c=0; c<G[n].N; ++c)
+                if(G[n].own[(size_t)G[n].cix[c]*G[n].ny + G[n].ciy[c]])
+                {
+                const size_t qc = (size_t)(G[n].cix[c]-G[n].q->imin)*G[n].q->jmax + (G[n].ciy[c]-G[n].q->jmin);
+                pw[n][qc] = G[n].m->nPw[qc]>0.5 ? 1 : 0;
+                }
+            }
+
+            si_islands(pw,[&](int n, int dir, long q) { return (dir==1 ? gm[n]->Hx.V[q] : gm[n]->Hy.V[q])>0.0; });
+
+            for(size_t n=0; n<G.size(); ++n)
+            for(size_t q=0; q<pw[n].size(); ++q)
+            if(pw[n][q]!=1)
+            G[n].m->nPw[q] = pw[n][q]==2 ? 1.0e-6 : 0.0;
+
+            // around the grids (etaI is free here: the residual sets it)
+            for(int what=0; what<2; ++what)
+            {
+                if(what==1 && (swg.empty() || swg[0].empty()))
+                break;
+
+                for(int side=0; side<2; ++side)
+                {
+                    size_t ng = 0;
+                    each([&](nhmb_grid &c)
+                    {
+                        for(int n=0; n<c.N; ++n)
+                        {
+                            const int ii = c.cix[n], jj = c.ciy[n];
+                            const size_t qc = (size_t)(ii-c.q->imin)*c.q->jmax + (jj-c.q->jmin);
+                            const bool own = c.own[(size_t)ii*c.ny + jj];
+
+                            if(side==0)
+                            c.m->etaI(ii,jj) = what==0 ? (own ? c.m->nPw[qc] : 1.0) : (own ? double(swg[ng][qc]) : 0.0);
+
+                            else if(!own && what==0)
+                            c.m->nPw[qc] = c.m->etaI(ii,jj);
+
+                            else if(!own)
+                            swg[ng][qc] = c.m->etaI(ii,jj)>0.5 ? 1 : 0;
+                        }
+                        ++ng;
+                    });
+
+                    if(side==0)
+                    xslice(1,7680,[&](int g, int k) -> slice* { return &gsi(g)->etaI; });
+                }
+            }
+
             const std::vector<char> none;
             size_t ng = 0;
             each([&](nhmb_grid &c){ c.m->nh_wdhyd(c.q,pgc,ng<swg.size() ? swg[ng] : none); ++ng; });
