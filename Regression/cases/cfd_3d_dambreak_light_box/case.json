@@ -1,0 +1,17 @@
+{
+ "np": 2,
+ "steps": 100,
+ "description": "cfd_2d_dambreak_light_box in 3D on cells of 0.02 m, all six degrees of freedom, 2 ranks: 1900 m/s and a stop at 0.23 s before.",
+ "tags": [
+  "quick",
+  "3d",
+  "6dof",
+  "floating",
+  "levelset",
+  "closed"
+ ],
+ "covers": [
+  "pjm_corr: body_press_extend across ranks"
+ ],
+ "architect": "Hans Bihs"
+}
