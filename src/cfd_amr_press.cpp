@@ -2582,7 +2582,7 @@ void cfd_amr::pr_matrix(int s)
             // (X 49 1: the share of the bodies alone, 2 with the solids)
             double o = 1.0 - MAX(forcing_share_face(glex(F.gface),gfd(F.gface),F.cf[0],F.cf[1],F.cf[2],F.d,p0->X49==2),
                                  forcing_share_face(glex(F.pid),gfd(F.pid),F.ff[0],F.ff[1],F.ff[2],F.d,p0->X49==2));
-            if(o<1.0e-3)
+            if(o<forcing_open_limit)
             o = 0.0;
             F.kf *= o;
             F.kc *= o;
@@ -4577,7 +4577,7 @@ void cfd_amr::pr_level(lexer *p, ghostcell *pgc, int l, int s, double thv, doubl
             // (X 49 1: the share of the bodies alone, 2 with the solids)
             double o = 1.0 - MAX(forcing_share_face(glex(F.gface),gfd(F.gface),F.cf[0],F.cf[1],F.cf[2],F.d,p0->X49==2),
                                  forcing_share_face(glex(F.pid),gfd(F.pid),F.ff[0],F.ff[1],F.ff[2],F.d,p0->X49==2));
-            if(o<1.0e-3)
+            if(o<forcing_open_limit)
             o = 0.0;
             F.kf *= o;
         }

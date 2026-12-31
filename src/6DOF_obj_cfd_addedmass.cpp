@@ -203,8 +203,18 @@ void sixdof_obj_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *ps
     
     bool ok = true;
     
+    // (a hull out of the water, single phase F 41 1: no added mass in that direction.  Taken for a failed solve, the
+    // coupling fell back on X 197, whose extrapolated acceleration let a box in the air fall faster than g)
+    const double Mf = p->W1*fabs(Vfb);
+    
     for(int qn=0; qn<6; ++qn)
-    if(free_dof[qn] && !(A(qn,qn)>0.0))
+    if(free_dof[qn] && fabs(A(qn,qn))<=1.0e-6*(qn<3 ? Mf : Mf*pow(fabs(Vfb),2.0/3.0)))
+    {
+        A.row(qn).setZero();
+        A.col(qn).setZero();
+    }
+    
+    else if(free_dof[qn] && !(A(qn,qn)>0.0))
     ok = false;
     
     for(int qn=0; qn<6; ++qn)
