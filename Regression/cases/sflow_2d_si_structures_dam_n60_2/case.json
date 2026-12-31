@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_structures_dam",
+ "np": 1,
+ "steps": 300,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_si_structures_dam",
+ "same_as_rtol": 0.02,
+ "same_as_atol": 0.0001,
+ "description": "sflow_2d_si_structures_dam on the reference device in single precision (N 60 2): hydraulic structures (A 238 1), a dam with its ends on dry ground, a gate and a turbine from files; within 2e-02 of the CPU run (the levels at the drying banks make the case sensitive: the CPU run changes as much with N 47 0.599999) (needs patch Metal GPU/SFLOW/0090).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures",
+  "device"
+ ],
+ "covers": [
+  "sflow_device_struc.cpp: the structures of the CPU step on the cells next to them, sis_struc_f, sis_struc_c, sis_struc_u, sis_struc_q"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_3d_curv_dambreak_rot30_mpi2",
+ "np": 1,
+ "ctrl_set": {
+  "A 510": "13",
+  "A 520": "2",
+  "A 535": "0.55",
+  "A 536": "0.02"
+ },
+ "steps": 100,
+ "description": "a dam break onto a dry bed on the grid turned by 30 deg with the semi-implicit step and the non-hydrostatic pressure (A 510 13, A 520 2), on one rank: the CPU run of the device cases `_n60_2`, `_n60_3`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "nonhydrostatic",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_momentum_SI: the second-order time levels on one curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}
