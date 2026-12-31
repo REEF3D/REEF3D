@@ -27,6 +27,9 @@ void gc_flag_periodic(lexer*,int*);
 #include"cfd_share.h"
 #include"fdm.h"
 #include"fieldint4.h"
+#include"solid_aperture.h"
+#include"wall_cut.h"
+#include"solid_closed.h"
 
 void ghostcell::gcdf_update(lexer *p, fdm *a)
 {
@@ -124,6 +127,37 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     p->flagsf4[IJK]=-1;
     }
 
+    // D 1 2: the walls of the velocity components are their closed faces (as DF1-3, solid_forcing_flag_update).  With the
+    // centre of the cell a face that is open but next to a cell with its centre in the solid was a wall: on a slope
+    // the wall law acted on the face above it, the diffusion between the two was cut, and the water in the cut cell
+    // slid along the wall without friction
+    if(p->D1==2 && (p->solidread>0 || p->topoforcing>0))
+    solid_aperture_update(p,a,this);
+
+    const bool cut = wall_cut_active(p,a);
+
+    auto closed = [&](double ap, int di, int dj, int dk)
+    {
+        if(ap==0.0)
+        return true;
+        for(int s=0; s<2; ++s)
+        {
+            const int ii = i+s*di, jj = j+s*dj, kk = k+s*dk;
+            if((p->X10==1 && a->fb(ii,jj,kk)<0.0) || (p->toporead>0 && p->topoforcing==0 && a->topo(ii,jj,kk)<0.0))
+            return true;
+        }
+        return false;
+    };
+
+    auto cutflags = [&]()
+    {
+        if(!cut)
+        return;
+        p->flagsf1[IJK] = closed(a->apx(i,j,k),1,0,0) ? -1 : 1;
+        p->flagsf2[IJK] = closed(a->apy(i,j,k),0,p->j_dir,0) ? -1 : 1;
+        p->flagsf3[IJK] = closed(a->apz(i,j,k),0,0,1) ? -1 : 1;
+    };
+
     BASELOOP
     {
     p->flagsf1[IJK]=p->flagsf4[IJK];
@@ -138,6 +172,8 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     
     if(p->flagsf4[IJK]>0 && p->flagsf4[IJKp1]<0)
     p->flagsf3[IJK]=-1;
+
+    cutflags();
     }
     
     flagx(p,p->flagsf1);
@@ -167,6 +203,9 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
 
     if(p->flagsf4[IJK]>0 && k+1<p->kmin+p->kmax && p->flagsf4[IJKp1]<0)
     p->flagsf3[IJK]=-1;
+
+    if(i+1<p->imin+p->imax && j+1<p->jmin+p->jmax && k+1<p->kmin+p->kmax)
+    cutflags();
     }
 
     // -----------------------------------------------------------

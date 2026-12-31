@@ -280,6 +280,7 @@
             <File Name="poisson_regions.h"/>
             <File Name="diff_wallghost.h"/>
             <File Name="diff_walllaw.h"/>
+            <File Name="wall_cut.h"/>
             <File Name="diff_dynamic.h"/>
             <File Name="diff_forced.h"/>
             <File Name="bc_noflux.h"/>
@@ -2224,6 +2225,7 @@
             <File Name="poisson_regions.cpp"/>
             <File Name="diff_wallghost.cpp"/>
             <File Name="diff_walllaw.cpp"/>
+            <File Name="wall_cut.cpp"/>
             <File Name="diff_dynamic.cpp"/>
             <File Name="diff_forced.cpp"/>
             <File Name="bc_noflux.cpp"/>
