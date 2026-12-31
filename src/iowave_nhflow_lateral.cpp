@@ -47,16 +47,17 @@ the amplitude from the energy flux (shoaling, refraction); the velocities
 from continuity over the local depth; regular waves with their bound
 second harmonic. The energy they have lost and the phase they have gained
 in the domain next to the zone (a strip of a quarter of its width) goes
-into them (nhflow_lateral_strip). They are given up to H/h = 0.25 and
-free from 0.4 on, before they break. From there to the shore, regular
-waves follow the first four harmonics of the strip, irregular waves are
-free.
+into them (nhflow_lateral_strip). Regular waves are given up to H/h = 0.25
+and free from 0.4 on, before they break; from there to the shore they
+follow the first four harmonics of the strip. Irregular waves are given
+through the outer surf zone, up to Hs/h = 0.6, and free from 0.8 on.
 
 Mean flow. The zone nudges the state only in the band of the waves
 (nhflow_lateral_relax). Set-up, undertow and longshore current are those
 of the momentum balance, held to the mean of the strip, so that there is
-no difference along the coast; offshore of the breaker zone the level of
-the two sides is the same. The turbulence of the breaking waves stays
+no difference along the coast; offshore of the breaker zone, with
+irregular waves as far as they are given, the level of the two sides is
+the same. The turbulence of the breaking waves stays
 (turb_relax_nhflow; the zones along x- take it out).
 
 Tide and current. A background (B 510 - 515, B 523) of the zone, or else
@@ -68,7 +69,8 @@ changed (nhflow_lateral_state), the waves are carried over the profile
 again, on this level and with sigma = omega - k_y V.
 
 Edge. The waves pass the edge behind the zone with their speed along the
-coast, the mean flow with zero gradient (nhflow_lateral_edge). The sides
+coast, irregular waves component by component (nhflow_lateral_ghost), the
+mean flow with zero gradient (nhflow_lateral_edge). The sides
 need to be outflow sides in DIVEMesh (C 12 2, C 13 2). In the corner with
 the generation zone along x- that zone acts with its own weight.
 
@@ -393,7 +395,7 @@ bool iowave::nhflow_lateral_state(lexer *p, lateral_side &S, const std::vector<d
     std::vector<double> vc(nx,0.0);
 
     for(int q=S.n0; q<=S.n1; ++q)
-    if(S.fade[q]>=0.5 && S.xx[q]>S.xz && v[6*size_t(q)]>0.5)
+    if(S.off[q]>=0.5 && S.xx[q]>S.xz && v[6*size_t(q)]>0.5)
     {
         lo += S.lv[q] + bv[q] - S.eb[q];
         nl += 1.0;
@@ -416,7 +418,7 @@ bool iowave::nhflow_lateral_state(lexer *p, lateral_side &S, const std::vector<d
     // the generation zone along x- : the current of the first column behind it; to the shore that of the last one
     int q0=-1, q1=-1;
     for(int q=S.n0; q<=S.n1; ++q)
-    if(S.fade[q]>=0.5 && S.xx[q]>S.xz && v[6*size_t(q)]>0.5)
+    if(S.off[q]>=0.5 && S.xx[q]>S.xz && v[6*size_t(q)]>0.5)
     {
         q0 = q0<0 ? q : q0;
         q1 = q;
@@ -444,7 +446,7 @@ void iowave::nhflow_lateral_carry(lexer *p, lateral_side &S)
     const bool reg = M==1;
     const std::vector<double> &x = S.xx, &W = lat_w, &A = S.A0, &KX = S.kx0, &KY = S.ky, &F = S.F0;
 
-    S.D.assign(nx,0.0); S.fade.assign(nx,0.0); S.wn.assign(nx,0.0); S.H.assign(nx,0.0); S.eb.assign(nx,0.0);
+    S.D.assign(nx,0.0); S.fade.assign(nx,0.0); S.off.assign(nx,0.0); S.wn.assign(nx,0.0); S.H.assign(nx,0.0); S.eb.assign(nx,0.0);
     S.a.assign(size_t(M)*nx,0.0f); S.k.assign(size_t(M)*nx,0.0f); S.kx.assign(size_t(M)*nx,0.0f); S.psi.assign(size_t(M)*nx,0.0);
     S.r2.assign(nx,0.0); S.b2.assign(nx,0.0); S.sg.assign(size_t(M)*nx,0.0f);
     S.ta = 0.0;
@@ -553,9 +555,16 @@ void iowave::nhflow_lateral_carry(lexer *p, lateral_side &S)
         S.H[q] = H;
         S.eb[q] = eb;
         // given up to H/h = 0.25, free from 0.4 on (Hs/h for irregular waves), well before they break: the waves
-        // steepen and break in the zone as inside the domain
+        // steepen and break in the zone as inside the domain, regular waves with the harmonics of the strip. This is
+        // also where the current along the coast and the level are held (off)
         const double fd = MIN(MAX((0.4 - (reg ? 1.0 : sqrt(2.0))*H/D)/0.15,0.0),1.0);
-        S.fade[q] = MIN(fd*fd*(3.0-2.0*fd), q>n0 ? S.fade[q-1] : 1.0);
+        S.off[q] = MIN(fd*fd*(3.0-2.0*fd), q>n0 ? S.off[q-1] : 1.0);
+
+        // irregular waves are given through the outer surf zone, with the height they have left in the strip, up to
+        // Hs/h = 0.6 (Hs without breaking), free from 0.8 on: where the up-wave side gives no waves, those from its
+        // direction are missing inside, and the others arrive nearly normal to the shore
+        const double fw = MIN(MAX((0.8 - sqrt(2.0)*H/D)/0.2,0.0),1.0);
+        S.fade[q] = reg ? S.off[q] : MIN(fw*fw*(3.0-2.0*fw), q>n0 ? S.fade[q-1] : 1.0);
 
         S.wn[q] = S.fade[q];
 
@@ -586,7 +595,7 @@ void iowave::nhflow_lateral_carry(lexer *p, lateral_side &S)
     // weight), to 0 over the inner half
     int q1 = n0;
     for(int q=n0; q<=n1; ++q)
-    if(S.fade[q]>=1.0)
+    if(S.off[q]>=1.0)
     q1 = q;
 
     S.an.assign(nx,0.0);
@@ -870,13 +879,25 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
         nhflow_lateral_print(p,S);
     }
 
+    // irregular waves: the two sides have the same level as far as they give waves, also where these break. The zones
+    // follow the current of the domain, so that a slope along the coast can stand against the force of the breaking waves
+    // and hold the current at any speed; along a uniform coast there is none
+    if(M>1 && lat.size()==2 && lat[0].on && lat[1].on && lat[0].mn>0 && lat[1].mn>0)
+    for(int q=0; q<nx; ++q)
+    {
+        const double w = 0.5*MIN(lat[0].fade[q],lat[1].fade[q]);
+        const double l0 = lat[0].lv[q], l1 = lat[1].lv[q];
+        lat[0].lv[q] = (1.0-w)*l0 + w*l1;
+        lat[1].lv[q] = (1.0-w)*l1 + w*l0;
+    }
+
     // offshore of the breaking waves the two sides have the same level: a slope along the coast would drive a current
     // through the domain, with little friction to stop it. What remains of the difference is taken out by its sum lat_dl
-    if(lat.size()==2 && lat[0].on && lat[1].on && lat[0].mn>0 && lat[1].mn>0 && !(lat[0].cur && lat[1].cur))
+    if(M==1 && lat.size()==2 && lat[0].on && lat[1].on && lat[0].mn>0 && lat[1].mn>0 && !(lat[0].cur && lat[1].cur))
     {
         double dl=0.0, nd=0.0;
         for(int q=0; q<nx; ++q)
-        if(lat[0].xx[q]>lat[0].xz && MIN(lat[0].fade[q],lat[1].fade[q])>=1.0)
+        if(lat[0].xx[q]>lat[0].xz && MIN(lat[0].off[q],lat[1].off[q])>=1.0)
         {
             dl += lat[1].lv[q]-lat[0].lv[q];
             nd += 1.0;
@@ -887,7 +908,7 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
         for(int q=0; q<nx; ++q)
         {
-            const double w = 0.5*MIN(lat[0].fade[q],lat[1].fade[q]);
+            const double w = 0.5*MIN(lat[0].off[q],lat[1].off[q]);
             const double l0 = lat[0].lv[q], l1 = lat[1].lv[q];
             lat[0].lv[q] = (1.0-w)*l0 + w*(l1+lat_dl);
             lat[1].lv[q] = (1.0-w)*l1 + w*(l0-lat_dl);
@@ -1136,7 +1157,99 @@ void iowave::nhflow_lateral_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
     });
 
+    if(M>1)
+    for(lateral_side &S : lat)
+    if(S.on)
+    nhflow_lateral_ghost(p,d,S);
+
     pgc->gcsl_start4(p,eta,50);
+}
+
+// Irregular waves: every component has its own speed along the coast, c_y = omega/k_y, from all directions of the
+// spectrum. The waves of the zone with their weight in the edge cell and in the three cells behind the edge, per column:
+// eta and U, V, W, U h, V h, W h of the layers (nhflow_lateral_edge)
+void iowave::nhflow_lateral_ghost(lexer *p, fdm_nhf *d, lateral_side &S)
+{
+    const int j0 = S.edge==3 ? 0 : p->knoy-1;
+    const double yb = S.edge==3 ? p->YN[marge]-p->ycoormin : p->ycoormax-p->YN[p->knoy+marge];
+
+    if(fabs(yb)>0.01*p->DYN[j0+marge])
+    return;
+
+    const double dj = S.edge==3 ? -1.0 : 1.0;
+    const double t = p->simtime;
+    const double rp = ramp(p);
+    const int M = int(lat_w.size());
+    const int nz = p->knoz;
+    const size_t nf = size_t(1+6*nz);
+    S.eg.assign(4*nf*size_t(p->knox),0.0);
+
+    std::vector<double> cj(4*size_t(M)), sj(4*size_t(M));
+    for(int s=0; s<4; ++s)
+    for(int m=0; m<M; ++m)
+    {
+        const double th = S.ky[m]*(p->YP[j0+marge] + dj*double(s)*p->DYN[j0+marge]) - lat_w[m]*t;
+        cj[size_t(s)*M+m] = cos(th);
+        sj[size_t(s)*M+m] = sin(th);
+    }
+
+    nhflow_lateral_par(p->knox,[&](int i0, int i1)
+    {
+    std::vector<float> cf(M), sf(M);
+
+    for(int i=i0; i<i1; ++i)
+    {
+        const int gi = p->origin_i+i;
+        const int j = j0;
+
+        if(S.fade[gi]<=0.0 || lat_col[IJ]<0)
+        continue;
+
+        const double *ac = &S.ac[size_t(i)*M], *as = &S.as[size_t(i)*M];
+
+        for(int s=0; s<4; ++s)
+        {
+            const double *c = &cj[size_t(s)*M], *q = &sj[size_t(s)*M];
+            double *g = &S.eg[(4*size_t(i)+size_t(s))*nf];
+            double et = 0.0;
+            for(int m=0; m<M; ++m)
+            {
+                const double a = ac[m]*c[m] - as[m]*q[m];
+                et += a;
+                cf[m] = float(a);
+                sf[m] = float(as[m]*c[m] + ac[m]*q[m]);
+            }
+
+            const double hv = MAX(d->depth(i,j) + S.Lo + S.eb[gi] + et,0.0);
+            g[0] = et;
+
+            for(int k=0; k<nz; ++k)
+            {
+                const float *v = &S.tv[size_t(i)*M*3*nz + size_t(3*k)*M];
+                double *u = &g[1+6*size_t(k)];
+                u[0] = lat_dot(v,cf.data(),M);
+                u[1] = lat_dot(v+M,cf.data(),M);
+                u[2] = lat_dot(v+2*M,sf.data(),M);
+                for(int m=0; m<3; ++m)
+                u[3+m] = hv*u[m];
+            }
+        }
+
+        for(size_t m=0; m<4*nf; ++m)
+        S.eg[4*size_t(i)*nf+m] *= rp*S.fade[gi];
+    }
+    });
+}
+
+// those of the column i, j of the edge, s cells behind it
+const double* iowave::nhflow_lateral_ghost(lexer *p, int s) const
+{
+    if(!lat_on || lat_col[IJ]<0)
+    return nullptr;
+
+    const lateral_side &S = lat[size_t(lat_col[IJ])];
+
+    return S.eg.empty() ? nullptr : &S.eg[(4*size_t(i)+size_t(s))*size_t(1+6*p->knoz)];
 }
 
 // the filters of a field (nhflow_lateral_relax)
@@ -1174,7 +1287,7 @@ double iowave::nhflow_lateral_relax(lexer *p, lowpass &lp, int n, int idx, doubl
     const double fp = m>0 && bgs.profiled(S.bg) ? bg_prof(p,S.bg,hb,k) : 1.0;
     const double ub = lat_bu[IJ]*fp, vb = lat_bv[IJ]*fp;
 
-    const double aw = m>=3 ? S.fade[gi]*(S.cur ? 1.0 : MAX(lat_w0,S.an[gi])) : 0.0;
+    const double aw = m>=3 ? S.off[gi]*(S.cur ? 1.0 : MAX(lat_w0,S.an[gi])) : 0.0;
     const double av = m==3 ? vb : m==4 ? vb*hb + S.sv[size_t(i)*size_t(p->knoz)+k] : 0.0;
 
     if(m==0)
@@ -1194,7 +1307,9 @@ double iowave::nhflow_lateral_relax(lexer *p, lowpass &lp, int n, int idx, doubl
         lp.c[idx] = p->count;
     }
 
-    const double w = 1.0-relax4_wg(i,j);
+    // irregular waves: over the whole width of the zone. Oblique ones pass its outer part in less than a period, and the
+    // slow waves along the shore (edge waves) that the wave groups make would go to and fro between the two sides
+    const double w = lat_w.size()>1 ? sqrt(MAX(1.0-relax4_wg(i,j),0.0)) : 1.0-relax4_wg(i,j);
 
     f -= w*S.wn[gi]*MIN(4.0*p->dt/lat_T,1.0)*(d-l1-l2);
 
@@ -1238,9 +1353,10 @@ void iowave::nhflow_lateral_edge(lexer *p, fdm_nhf *d, int side, int sc, int dj,
     if(gc[n][3]==sc)
     {
         i=gc[n][0]; j=gc[n][1]; k=gc[n][2];
-        for(double *f : F)
-        now.f.push_back(f[IJK]);
-        now.f.push_back(WL(i,j));
+        const double *e = nhflow_lateral_ghost(p,0);
+        for(int m=0; m<6; ++m)
+        now.f.push_back(F[m][IJK] - (e!=nullptr ? e[1+6*size_t(k)+m] : 0.0));
+        now.f.push_back(WL(i,j) - (e!=nullptr ? e[0] : 0.0));
     }
     }
 
@@ -1300,7 +1416,7 @@ void iowave::nhflow_lateral_edge(lexer *p, fdm_nhf *d, int side, int sc, int dj,
         ++q;
 
         // no swash
-        const bool wv = on && now.f[c0+6]>0.05*MAX(p->wH,p->wHs);
+        const bool wv = on && WL(i,j)>0.05*MAX(p->wH,p->wHs);
 
         for(int s=1; s<=3; ++s)
         {
@@ -1315,6 +1431,14 @@ void iowave::nhflow_lateral_edge(lexer *p, fdm_nhf *d, int side, int sc, int dj,
 
                 if(wv && dt>0.0)
                 v[m] = mean[c] + ca[s]*(now.f[c]-mean[c]) - sa[s]*(b1*H[r1].f[c] + (1.0-b1)*H[r1-1].f[c] - mean[c]);
+            }
+
+            // the irregular waves of the zone, component by component; the above is what the state has beside them
+            if(const double *e = nhflow_lateral_ghost(p,s))
+            {
+                for(int m=0; m<6; ++m)
+                v[m] += e[1+6*size_t(k)+m];
+                v[6] += e[0];
             }
 
             v[6] = MAX(v[6],p->A544);
