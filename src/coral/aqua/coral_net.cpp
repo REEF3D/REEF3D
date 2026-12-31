@@ -282,6 +282,8 @@ double net_system::tension(const bar_t &b, double q, double *dT) const
         else
             s = q - 0.5*band;
     }
+    // a line that softens (k2 < 0) holds the largest force of its parabola beyond it
+    if(b.k2 < 0.0 && s > -0.5/b.k2) return -0.25*b.EA/b.k2;
     if(dT) *dT = b.EA*ds*(1.0 + 2.0*b.k2*s);
     return b.EA*s*(1.0 + b.k2*s);
 }
@@ -733,6 +735,13 @@ void net_system::commit(const model &m, double t, double dt)
             }
             const double most = b.Aw*(Q > 0.0 ? h - std::max(zr, out) : std::max(zr, h) - out);
             b.Vw -= std::copysign(std::min(std::fabs(Q)*dt, std::max(most, 0.0)), Q);
+            // pumped dry: the last thousandth stays, below it the level has no meaning
+            if(b.Vw < 1.0e-3*b.V0)
+            {
+                b.Vw = 1.0e-3*b.V0;
+                if(!b.empty && message) message(part_[b.part].name + ": empty at t = " + std::to_string(t) + " s, nothing more is pumped or leaks out");
+                b.empty = true;
+            }
             double A = 0.0;
             bag_volume(b.part, xc_, h, &A);
             if(A > 0.0) b.Aw = A;
@@ -758,6 +767,20 @@ void net_system::commit(const model &m, double t, double dt)
             if(message) message(part_[b.part].name + ": " + (b.n != 1.0 ? "twines" : "a segment") + " broken at " + std::to_string(T)
                                 + " N, t = " + std::to_string(t) + " s");
         }
+    }
+    for(part_t &q : part_)
+    {
+        if(q.torn || q.c1 == q.c0 || !(cprop_[cloth_[q.c0].prop].T_break > 0.0)) continue;
+        double N = 0.0;
+        for(int k=q.c0; k<q.c1; ++k)
+        {
+            double N1, N2;
+            cloth_strain(cloth_[k], N1, N2);
+            N = std::max(N, std::max(N1, N2));
+        }
+        if(N < cprop_[cloth_[q.c0].prop].T_break) continue;
+        q.torn = true;
+        if(message) message(q.name + ": the fabric reaches its strength, " + std::to_string(N) + " N/m at t = " + std::to_string(t) + " s (it keeps its load)");
     }
     update_fouling(t);
     if(shield_ && !two_way_) shield_->update(*this, t);
