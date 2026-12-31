@@ -225,6 +225,7 @@ struct cfd_amr_patch : public r3patch
     vrans *pvrans = nullptr;
     momentum_rk *pmom = nullptr;
     cfd_amr_6dof *p6dof = nullptr;  // the floating bodies on the patch (X 10 1)
+    field4 *ppid = nullptr;         // F 81 1 with F 41 2: the air pocket of the cells (level 0: ppid0)
     cfd_amr_scgrid *sc = nullptr;   // heat, concentration: the work fields
     vector<force*> forces;          // the forces on the solids (P 81) of the patch: per force box it reaches into
     vector<char> forces_tri;        // (triangulated)
@@ -380,6 +381,10 @@ public:
     // the same with the fields f(g,k) of grid g, k 0 the labels, 1 the pocket, 2 its pressure (PIC: pic_f_amr::pockets)
     void pocket_grids(lexer*, ghostcell*, const std::function<field&(int,int)>&);
     void pocket_fill(ghostcell*, const std::function<field&(int)>&);     // ghost cells of the ranks and the siblings
+    void pocket_covered(const std::function<field&(int,int)>&);         // the cells under the patches: the pocket of the finer grid
+    // PIC: layer() takes the pressure of the pockets one layer into the water on every grid, here also across the patch edges
+    void pocket_layer(const std::function<field&(int,int)>&, const std::function<void()> &layer);
+    field4 *ppid0 = nullptr;
 
     // F 41 1, 2 (cfd_amr_press.cpp): the extension of the water velocity into the air on the patches
     // after the composite projection of stage s, over all patches of a level with the fills of the

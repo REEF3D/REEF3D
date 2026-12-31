@@ -696,6 +696,7 @@ cfd_amr::~cfd_amr()
     for(cfd_amr_lmg &M : lmg)
     delete M.mg;
     delete zones0;
+    delete ppid0;
     sc_free();
     delete smat;
     if(lvc_ckid!=0)
@@ -843,6 +844,7 @@ void cfd_amr::free_patch(cfd_amr_patch *c)
     delete f;
     c->forces.clear();
     delete c->pmom;
+    delete c->ppid;
     delete c->p6dof;
     delete c->ppress;
     delete c->ppois;
@@ -1062,6 +1064,12 @@ void cfd_amr::patch_objects(r3patch *rp)
 
     if(bodies && !c->shadow)
     c->p6dof = new cfd_amr_6dof(pp,b6);
+
+    if(pp->F81==1 && pp->F41==2)
+    {
+        c->ppid = new field4(pp);
+        std::fill(c->ppid->V,c->ppid->V+(size_t)pp->imax*pp->jmax*pp->kmax,-2.0);
+    }
 
     // the forces on the solids (P 81): the force objects of the patch (cfd_amr_force.cpp)
     if(!c->shadow)

@@ -62,6 +62,18 @@ void pic_f::pocket_ini(lexer *p)
     pic_gfm_air_field(p,ppa);
 }
 
+// the mesh refinement: the pocket of the cells in a field of cfd_amr, which the regrid carries onto new patches
+void pic_f::pocket_share(field4 *f)
+{
+    if(f==nullptr || ppa==nullptr)
+    return;
+
+    if(!pid_shared)
+    delete ppid;
+    ppid = f;
+    pid_shared = true;
+}
+
 void pic_f::pockets(lexer *p, fdm *a, ghostcell *pgc)
 {
     if(ppa==nullptr)

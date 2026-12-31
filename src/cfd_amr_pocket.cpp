@@ -27,6 +27,9 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"cell_index.h"
+#include<map>
+#include<utility>
 
 // F 41 2: the grids of the labelling of the air pockets: the leaf cells of level 0 and of the patches
 // (lq), the faces at the patch edges (cf: the fine cell and the coarse leaf cell), the ghost cells
@@ -114,4 +117,89 @@ void cfd_amr::pocket_grids(lexer *p, ghostcell *pgc, const std::function<field&(
     };
 
     cfd_pocket_core(p0,G,E,ex);
+    pocket_covered(pf);
+}
+
+// The cells under a patch take the pocket of a cell in the air of the finer grid: where a patch goes, the labelling of
+// the next step finds the mass of the pocket there.  (With the value from before the patch came, or that of the
+// atmosphere, the pocket took in air at p_ref.)  PIC: its pressure as well
+void cfd_amr::pocket_covered(const std::function<field&(int,int)> &pf)
+{
+    for(int l=maxlev; l>=1; --l)
+    for(int w=0; w<2; ++w)
+    for(int id : lev[l])
+    {
+        cfd_amr_patch *c = CP(id);
+        field &cp = pf(id,1);
+        field &ca = pf(id,2);
+
+        for(const r3patch::pblock &B : c->par)
+        {
+            int og[3];
+            goff(B.g,og);
+            field &pp = pf(B.g,1);
+            field &pa = pf(B.g,2);
+
+            int I[3];
+            for(I[0]=c->lo[0]; I[0]<=c->hi[0]; ++I[0])
+            for(I[1]=c->lo[1]; I[1]<=c->hi[1]; ++I[1])
+            for(I[2]=c->lo[2]; I[2]<=c->hi[2]; ++I[2])
+            {
+                int s[3];
+                bool in = true;
+                for(int d=0; d<3; ++d)
+                {
+                    const int P = floor_div(I[d],rr[d]);
+                    in = in && P>=B.lo[d] && P<=B.hi[d];
+                    s[d] = P-og[d];
+                }
+                if(!in)
+                continue;
+
+                if(w==0)
+                {
+                    pp(s[0],s[1],s[2]) = -2.0;
+                    if(p0->F81==1)
+                    pa(s[0],s[1],s[2]) = 0.0;
+                    continue;
+                }
+
+                const int i = I[0]-c->lo[0], j = I[1]-c->lo[1], k = I[2]-c->lo[2];
+                if(cp(i,j,k)>pp(s[0],s[1],s[2]))
+                {
+                    pp(s[0],s[1],s[2]) = cp(i,j,k);
+                    if(p0->F81==1)
+                    pa(s[0],s[1],s[2]) = ca(i,j,k);
+                }
+            }
+        }
+    }
+}
+
+void cfd_amr::pocket_layer(const std::function<field&(int,int)> &pf, const std::function<void()> &layer)
+{
+    // a cell at a patch edge without a pressure (mark 0): sum and number of its neighbours across that have one
+    std::map<std::pair<int,int>,std::pair<double,double>> W;
+
+    for(const cfd_amr_cf &F : cf)
+    {
+        const int nf = cell_index(glex(F.pid),F.fi[0],F.fi[1],F.fi[2]), nc = cell_index(glex(F.gc),F.ci[0],F.ci[1],F.ci[2]);
+        const bool wf = pf(F.pid,0).V[nf]>0.5, wc = pf(F.gc,0).V[nc]>0.5;
+        if(wf==wc)
+        continue;
+        auto &x = wf ? W[std::make_pair(F.gc,nc)] : W[std::make_pair(F.pid,nf)];
+        x.first += wf ? pf(F.pid,2).V[nf] : pf(F.gc,2).V[nc];
+        x.second += 1.0;
+    }
+
+    layer();
+
+    for(const auto &x : W)
+    {
+        double &mk = pf(x.first.first,0).V[x.first.second];
+        if(mk>0.5)
+        continue;
+        mk = 1.0;
+        pf(x.first.first,2).V[x.first.second] = x.second.first/x.second.second;
+    }
 }
