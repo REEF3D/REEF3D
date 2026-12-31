@@ -218,6 +218,12 @@ private:
     bool freeboard(lexer*, double, double, double) const;
     double c0z=0.0;   // z of the centre of gravity at the start
     
+public:
+    // X 27 0: the highest water over a deck with freeboard so far (ray_cast_fnpf); -1: warned of it (fnpf_6DOF::deck_warning)
+    double deck_water=0.0;
+    
+private:
+    
     bool hull_par=false, hull_odd=false;   // hull_threads
     
     void externalForces_fnpf(lexer*, ghostcell*, int, bool);
