@@ -40,11 +40,11 @@ Architect: Hans Bihs
 #include<sstream>
 
 //  NHFLOW on a device (N 60): the hydrostatic semi-implicit step (A 510 12/13, A 520 0) of nhflow_momentum_SI in the
-//  form of the blocks (tp2: step_single without the second-order time levels of one grid, which the multi-block grids run;
-//  on one curvilinear grid with REEF3D_NHFLOW_SI_BLOCKFORM=1) and with the second-order time levels and the fourth-order
-//  operators on one grid, Cartesian or curvilinear (tl2: stl), with the kernels of nhflow_device_kernels_si.h.  The eta system
-//  (ax, ay, rhsW, bdiag; the wetting and drying iteration) is solved by the host with si_eta2D::solve_wetdry of the CPU
-//  object: the device waits once per pass for it.
+//  form of the refined grids (tp2: step_single without the second-order time levels; on one curvilinear grid with
+//  REEF3D_NHFLOW_SI_BLOCKFORM=1) and with the second-order time levels on one grid, Cartesian or curvilinear, and on
+//  the blocks of a multi-block grid (tl2: stl), the fourth-order operators on one grid, with the kernels of
+//  nhflow_device_kernels_si.h.  The eta system (ax, ay, rhsW, bdiag; the wetting and drying iteration) is solved by the
+//  host with si_eta2D::solve_wetdry of the CPU object: the device waits once per pass for it.
 
 namespace
 {
@@ -112,7 +112,7 @@ nhf_host_par nhflow_device::si_par(lexer *p)
     H.a545 = p->A545*p->A544;
     H.a546 = si!=nullptr ? si->thin_depth(p) : p->A546;
     H.a548 = p->A548;
-    H.si = (sqini ? 1 : 0) | (svisc ? 2 : 0) | ((stl ? scvn : p->A539>=1) ? 4 : 0) | ((p->A519==1 || p->A519==2) ? 8 : 0)
+    H.si = (sqini ? 1 : 0) | (svisc ? 2 : 0) | (((stl && !sblk) ? scvn : p->A539>=1) ? 4 : 0) | ((p->A519==1 || p->A519==2) ? 8 : 0)
          | (stl ? 16 : 0) | ((stl && houx) ? 32 : 0) | ((stl && houy) ? 64 : 0) | (szon==2 ? 256 : 0);
     return H;
 }
@@ -375,12 +375,16 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
         // one curvilinear grid: fourth order on a turned uniform grid of rectangles only (ho_turned)
         if(p->geo_curv==1)
         {
-        if(m->hoT<0)
+        if(m->hoT<0 && !sblk)
         m->ho_turned(p,pgc);
 
         houx = houy = m->hoT==1;
         scvn = m->cvE;
         }
+
+        // the blocks: second order (nhflow_amr::si_step)
+        if(sblk)
+        houx = houy = scvn = false;
 
     si_tlwalls(p);
     nh_attach(p);

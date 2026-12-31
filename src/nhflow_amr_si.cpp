@@ -556,7 +556,8 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
 
     // A 510 11: the face depths and omega of every grid at t^{n+1/2} (nh_begin, from the levels of t^n and of the step
     // before of the grid itself; the cells around the grids hold the state of t^n)
-    if(gsi(-1)->onestep || gsi(-1)->nh)
+    // (every predictor with the second-order time levels, tl2: the multi-block grid without refinement)
+    if(gsi(-1)->onestep || gsi(-1)->nh || gsi(-1)->tl2)
     si_all(pgc,[&](int g, lexer *q, fdm_nhf *dd, nhflow_momentum_SI *m, nhflow_stage_obj &S)
     {
         m->nh_begin(q,dd,pgc);
@@ -564,7 +565,7 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
 
     // tp2: two passes as step_single, the first (the estimate) gives the advecting transport of the step,
     // theta Q^{n+1} + (1 - theta) Q^n, the second advects with it and solves again (the faces back to t^n)
-    const int npass = gsi(-1)->tp2 ? 2 : 1;
+    const int npass = (gsi(-1)->tl2 || gsi(-1)->tp2) ? 2 : 1;
 
     for(int pass=0; pass<npass; ++pass)
     {
@@ -576,6 +577,10 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
             if(pass>0)
             m->si_corrector(q,dd,pgc);
         });
+
+        // tl2: omega of the transport of the estimate (omega_step) around the grids
+        if(pass>0 && gsi(-1)->tl2)
+        si_fillF(pgc);
 
         // the advection hooks (face matching with the patches)
         if(si_lv)
@@ -721,6 +726,22 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
             for(int jj=q->jmin; jj<q->jmin+q->jmax; ++jj)
             m->WLk(ii,jj) = dd->WL(ii,jj);
         }
+    }
+
+    // tl2: the acceleration of the implicit part of the step around the grids (the face states of the one-step predictor)
+    if(gsi(-1)->tl2 && gsi(-1)->onestep)
+    {
+        si_fill3(pgc,3,7630,[&](int g, int c) -> double*
+        {
+            nhflow_momentum_SI *m = gsi(g);
+            return c==0 ? m->accU : (c==1 ? m->accV : m->accW);
+        });
+
+        si_fill3(pgc,3,7640,[&](int g, int c) -> double*
+        {
+            nhflow_momentum_SI *m = gsi(g);
+            return c==0 ? m->vaU : (c==1 ? m->vaV : m->vaW);
+        });
     }
 
     // the state of t^{n+1} around the blocks and in the ring (output, time step)

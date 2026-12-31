@@ -264,17 +264,17 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     // A 510 11, and every predictor with the non-hydrostatic pressure: the vertical advection of the column operator
     // Crank-Nicolson (with omega at t^{n+1/2}, nh_begin)
     // second-order time levels of the nonlinear terms (every predictor, hydrostatic or not) on one grid, Cartesian or
-    // curvilinear: the
+    // curvilinear, and on the blocks of a multi-block grid (nhflow_amr::si_step, the cells around the blocks filled): the
     // advecting transport of the step from an estimate pass (step_single), the face depths and omega at t^{n+1/2}
     // (nh_begin), the acceleration of the step in the advected velocities (the BCG source of A 510 11, the stage
-    // velocities of SSP-RK), Crank-Nicolson vertical advection in the column operator. Multi-block and
-    // refined grids and A 549 1 keep the other time levels of the step before (first order in time for the nonlinear
+    // velocities of SSP-RK), Crank-Nicolson vertical advection in the column operator. Refined
+    // grids (G 1) and A 549 1 keep the other time levels of the step before (first order in time for the nonlinear
     // terms). On a curvilinear grid the acceleration and the free surface terms of the step before are Cartesian
     // vectors of the cells, so they are used as they are; the wall sides of the cell terms as in the Cartesian branch
     // (cell_update, nh_cell_faces_curv). Without them a dam break on a turned grid was 13 % off its Cartesian twin in
     // the sum of eta^2 after 30 steps (1 % with them), a sloshing wave 6e-4 (3e-6)
-    tl2 = elm_mode(p)==0 && p->geo_mb==0 && p->G1==0 && !patch && !blockform();
-    // the estimate pass of the advecting transport also where tl2 is not available (multi-block and refined
+    tl2 = elm_mode(p)==0 && p->G1==0 && !blockform();
+    // the estimate pass of the advecting transport also where tl2 is not available (refined
     // grids, not A 549 1): advected with the transport of the step before (one pass) the short waves in a current grew
     // from about theta - 1/2 < Fr (flume, h 0.109 m, U 0.42 m/s, theta 0.55, 0.5 - 4 % per step from flow Courant
     // numbers 0.25 on, curvilinear grid 4 - 29 mm noise; linear analysis of the hydrostatic step: the lag of the
@@ -300,7 +300,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     cvE_n = cvE ? 1 : 0;
     nhco_n = cvE ? 2 : 1;
 
-    // A 510 11 without tl2 (multi-block and refined grids): Crank-Nicolson vertical advection with
+    // A 510 11 without tl2 (refined grids): Crank-Nicolson vertical advection with
     // omega at t^{n+1/2} (nh_begin), as with tl2
     if(onestep)
     thv = 0.5;

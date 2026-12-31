@@ -597,6 +597,7 @@ private:
     bool hdon=false;
     bool stl=false;              // the second-order time levels of one grid, Cartesian or curvilinear (tl2 of the CPU object) ...
     bool tlini=false;            // ... omega of the step before exists ...
+    bool sblk=false;            // ... a grid of nhflow_device_mb (without the fourth-order operators, as the CPU)
     bool scvn=false;            // ... one curvilinear grid that is not orthogonal (cvE): the non-orthogonal part of the gradients
     void si_dry_level(lexer *p);                 // eta of the solve as the level of the explicit gradient terms (dry_level)
     void si_curv_corr(lexer *p, bool rhs);       // curv_corr_update

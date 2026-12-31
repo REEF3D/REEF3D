@@ -1192,6 +1192,10 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
         if(pass>0)
         grids([&](int n){ dev[n]->si_corrector(lx[n]); });
 
+        // the second-order time levels: omega of the transport of the estimate around the grids
+        if(pass>0 && dev[0]->stl)
+        fill({S_OMF});
+
         const int ns = dev[0]->si_stages();
 
         // the predictor: the velocities of a stage around the grids before its fluxes; with patches the coarse faces next to
