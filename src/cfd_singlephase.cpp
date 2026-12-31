@@ -31,6 +31,8 @@ Architect: Hans Bihs
 #include<mutex>
 #include<cmath>
 #include<algorithm>
+#include<cstdlib>
+#include<iostream>
 
 // N 60 on one rank: the loops of the extension in the threads of the host (host_threads.h), else f as one call. The result does
 // not depend on the threads: disjoint writes, the lists put together in the order of the loop, only maxima taken over the parts
@@ -123,6 +125,53 @@ void cfd_singlephase::air_velocity(lexer *p, fdm *a, ghostcell *pgc, field &u, f
 
     if(p->F67>0)
     band(p,a,pgc,u,v,w);
+}
+
+bool cfd_singlephase::air_velocity_device(lexer *p, fdm *a, idiff2_FS_device *hd)
+{
+    return sdev.air_velocity(p,a,hd,pic_gfm_wet41_level(p));
+}
+
+void cfd_singlephase::air_check(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v, field &w)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_AIR_CHECK"); return e!=nullptr && e[0]=='1';}();
+
+    if(!on)
+    return;
+
+    // the faces next to the water are the same before and after, the host starts from them
+    const size_t size = size_t(p->imax)*p->jmax*p->kmax;
+    double *f[3] = {u.V, v.V, w.V};
+    std::vector<double> d[3];
+
+    for(int c=0; c<3; ++c)
+    d[c].assign(f[c],f[c]+size);
+
+    air_velocity(p,a,pgc,u,v,w);
+
+    double dmax[3] = {0.0,0.0,0.0}, vmax[3] = {0.0,0.0,0.0};
+    int at[3] = {0,0,0};
+
+    for(int c=0; c<3; ++c)
+    {
+        for(int i=0; i<p->knox; ++i)
+        for(int j=0; j<p->knoy; ++j)
+        for(int k=0; k<p->knoz; ++k)
+        {
+            const int q = cell_index(p,i,j,k);
+            vmax[c] = std::max(vmax[c],fabs(f[c][q]));
+            if(fabs(f[c][q]-d[c][q])>dmax[c])
+            {
+            dmax[c] = fabs(f[c][q]-d[c][q]);
+            at[c] = q;
+            }
+        }
+
+        std::copy(d[c].begin(),d[c].end(),f[c]);
+    }
+
+    std::cout<<"N 60 check of the velocity into the air (step "<<p->count<<"): device - host u "<<dmax[0]<<" of "<<vmax[0]
+             <<", v "<<dmax[1]<<" of "<<vmax[1]<<", w "<<dmax[2]<<" of "<<vmax[2]<<" (cells "<<at[0]<<" "<<at[1]<<" "<<at[2]<<")"<<std::endl;
 }
 
 // F 67: the band of the first F 67 layers of fluid cells in the air next to the water (the cells of

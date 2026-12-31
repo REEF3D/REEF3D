@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"fish_cage.h"
 #include"lexer.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include<sstream>
 #include<string>
 #include<cmath>
@@ -83,9 +84,11 @@ fish_forcing::fish_forcing(lexer *p, ghostcell *pgc) : current(-1)
     if(p->mpirank==0)
     {
         mkdir("./REEF3D_CFD_6DOF",0777);
-        logout.open("./REEF3D_CFD_6DOF/REEF3D_fish_forcing.dat");
+        if(reefckpt_open(logout,"./REEF3D_CFD_6DOF/REEF3D_fish_forcing.dat",p->I45))   // I 45: continued
+        {
         logout<<"# X 340: the forces of the fish on the water from fish_forces.dat, the block acting from each time on"<<endl;
         logout<<"time \t block \t points \t Fx [N] \t Fy [N] \t Fz [N]"<<endl;
+        }
 
         cout<<"X 340: fish forcing, "<<blocks.size()<<" block(s) in fish_forces.dat"<<endl;
     }

@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_2d_si_nh_wetdry_breaking",
+ "np": 1,
+ "steps": 60,
+ "ctrl_set": {
+  "P 48": "17",
+  "P 49": "0"
+ },
+ "description": "nhflow_2d_si_nh_wetdry_breaking with a checkpoint every 17 steps: the uninterrupted run of nhflow_2d_si_nh_wetdry_breaking_restart.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "waves",
+  "wetdry",
+  "checkpoint"
+ ],
+ "covers": [
+  "nhflow_print_runup_max_gage_x::ckpt_state"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -53,6 +53,7 @@ Author: Hans Bihs
 
 printer_fnpf::printer_fnpf(lexer* p, fdm_fnpf *c, ghostcell *pgc)
 {
+    pg = pgc;
     switch (p->P10)
     {
         case vtk3D::type::none: case vtk3D::type::vtr:
@@ -144,6 +145,7 @@ printer_fnpf::printer_fnpf(lexer* p, fdm_fnpf *c, ghostcell *pgc)
     if(p->P85>0)
     {
         pforce_ale = new fnpf_force_ale*[p->P85];
+        nale = p->P85;
 
         for(n=0;n<p->P85;++n)
             pforce_ale[n] = new fnpf_force_ale(p,c,pgc,n);
@@ -155,6 +157,7 @@ printer_fnpf::printer_fnpf(lexer* p, fdm_fnpf *c, ghostcell *pgc)
     if(p->P88>0)
     {
         pkin = new fnpf_print_kinematics*[p->P88];
+        nkin = p->P88;
 
         for(n=0;n<p->P88;++n)
             pkin[n] = new fnpf_print_kinematics(p,c,pgc,n);
@@ -169,6 +172,7 @@ printer_fnpf::printer_fnpf(lexer* p, fdm_fnpf *c, ghostcell *pgc)
     if(p->P140>0)
     {
         prunup = new fnpf_runup*[p->P140];
+        nrunup = p->P140;
 
         for(n=0;n<p->P140;++n)
             prunup[n]=new fnpf_runup(p,c,pgc,n);
@@ -862,6 +866,13 @@ void printer_fnpf::ckpt_state(std::vector<double> &v)
     v.push_back(printfsftime_wT[qn]);
     if(pscour!=nullptr)
     pscour->ckpt_state(v);   // the scour gauges P 83, P 84
+    // ALE forces P 85, kinematics P 88, run-up P 140
+    for(int n=0; n<nale; ++n)
+    pforce_ale[n]->ckpt_state(v,pg);
+    for(int n=0; n<nkin; ++n)
+    pkin[n]->ckpt_state(v,pg);
+    for(int n=0; n<nrunup; ++n)
+    prunup[n]->ckpt_state(v,pg);
 }
 
 void printer_fnpf::ckpt_restore(const std::vector<double> &v)
@@ -886,6 +897,12 @@ void printer_fnpf::ckpt_restore(const std::vector<double> &v)
     }
     if(pscour!=nullptr)
     pscour->ckpt_restore(v,q);
+    for(int n=0; n<nale; ++n)
+    pforce_ale[n]->ckpt_restore(v,q);
+    for(int n=0; n<nkin; ++n)
+    pkin[n]->ckpt_restore(v,q);
+    for(int n=0; n<nrunup; ++n)
+    prunup[n]->ckpt_restore(v,q);
 }
 
 void printer_fnpf::flush_outputs()

@@ -58,6 +58,8 @@ public:
     void flowfile(lexer*,fdm*,ghostcell*,turbulence*) override final;
     
     void wavegen_precalc(lexer*,ghostcell*) override final;
+    // no relaxation zones without W 41: the velocities the diffusion holds on the device (N 60) stay there
+    bool vel_relax_device(lexer*,fdm*,ghostcell*,idiff2_FS_device*) override final;
     void u_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void v_relax(lexer*,fdm*, ghostcell*,field&) override final;
     void w_relax(lexer*,fdm*, ghostcell*,field&) override final;

@@ -1,0 +1,32 @@
+{
+ "base": "nhflow_2d_nwt_stokes5_p64_ckpt",
+ "np": 1,
+ "steps": 40,
+ "same_as": "nhflow_2d_nwt_stokes5_p64_ckpt",
+ "chain": [
+  {
+   "case": "nhflow_2d_nwt_stokes5_p64_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_ProbePoint",
+    "REEF3D_NHFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "17"
+ },
+ "description": "the restart of nhflow_2d_nwt_stokes5_p64_ckpt from step 17 (I 45 17) in the folder of the run before: the files of the probes P 64 and P 66 are cut back to the checkpoint and go on; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "waves",
+  "probes",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "nhflow_probe_press, nhflow_probe_vel_theory (continued files)"
+ ],
+ "architect": "Hans Bihs"
+}

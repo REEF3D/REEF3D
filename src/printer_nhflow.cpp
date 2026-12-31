@@ -62,6 +62,7 @@ Author: Hans Bihs
 
 printer_nhflow::printer_nhflow(lexer* p, fdm_nhf *d, ghostcell *pgc)
 {
+    pg = pgc;
     switch (p->P10)
     {
         case vtk3D::type::none: case vtk3D::type::vtr:
@@ -172,6 +173,7 @@ printer_nhflow::printer_nhflow(lexer* p, fdm_nhf *d, ghostcell *pgc)
     if(p->P85>0)
     {
         pforce_ale = new nhflow_force_ale*[p->P85];
+        nale = p->P85;
 
         for(n=0;n<p->P85;++n)
         pforce_ale[n] = new nhflow_force_ale(p,d,pgc,n);
@@ -1074,6 +1076,10 @@ void printer_nhflow::ckpt_state(std::vector<double> &v)
     v.push_back(printfsftime_wT[qn]);
     if(pscour!=nullptr)
     pscour->ckpt_state(v);   // the scour gauges P 83, P 84
+    if(prunupmaxx!=nullptr)
+    prunupmaxx->ckpt_state(v);   // the largest run-up P 134
+    for(int n=0; n<nale; ++n)
+    pforce_ale[n]->ckpt_state(v,pg);   // the ALE forces P 85
 }
 
 void printer_nhflow::ckpt_restore(const std::vector<double> &v)
@@ -1098,6 +1104,10 @@ void printer_nhflow::ckpt_restore(const std::vector<double> &v)
     }
     if(pscour!=nullptr)
     pscour->ckpt_restore(v,q);
+    if(prunupmaxx!=nullptr)
+    prunupmaxx->ckpt_restore(v,q);
+    for(int n=0; n<nale; ++n)
+    pforce_ale[n]->ckpt_restore(v,q);
 }
 
 void printer_nhflow::flush_outputs()

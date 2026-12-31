@@ -475,6 +475,19 @@ void sixdof_obj_cfd::ckpt_coupling(std::vector<double> &s) const
     // G 7 1: the loads of the pressure of the last synchronisation
     for(int q=0; q<6; ++q)
     s.push_back(amr_sync_(q));
+
+    // X 14 11: the last step of loads_in_time
+    s.push_back(double(lt_n_));
+    for(int q=0; q<6; ++q)
+    s.push_back(lt_F_(q));
+    for(int q=0; q<6; ++q)
+    s.push_back(lt_D_(q));
+    for(int q=0; q<3; ++q)
+    s.push_back(lt_c_(q));
+    for(int q=0; q<9; ++q)
+    s.push_back(lt_R_(q/3,q%3));
+    s.push_back(lt_t_[0]);
+    s.push_back(lt_t_[1]);
 }
 
 void sixdof_obj_cfd::ckpt_coupling_restore(const std::vector<double> &s)
@@ -533,4 +546,20 @@ void sixdof_obj_cfd::ckpt_coupling_restore(const std::vector<double> &s)
     if(s.size()>=j+6)
     for(int q=0; q<6; ++q)
     amr_sync_(q) = s[j++];
+
+    // (not in older checkpoints)
+    if(s.size()<j+27)
+    return;
+
+    lt_n_ = int(s[j++]);
+    for(int q=0; q<6; ++q)
+    lt_F_(q) = s[j++];
+    for(int q=0; q<6; ++q)
+    lt_D_(q) = s[j++];
+    for(int q=0; q<3; ++q)
+    lt_c_(q) = s[j++];
+    for(int q=0; q<9; ++q)
+    lt_R_(q/3,q%3) = s[j++];
+    lt_t_[0] = s[j++];
+    lt_t_[1] = s[j++];
 }

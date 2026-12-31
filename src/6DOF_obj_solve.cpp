@@ -112,6 +112,12 @@ void sixdof_obj_cfd::solve_eqmotion_cfd(lexer *p, fdm *a, ghostcell *pgc, int it
     {
     rb.dp.setZero();
     rb.dh.setZero();
+    
+    // nor is there an acceleration for the added mass of the next step (X 14 11, X 197).  The one of the weight alone
+    // was kept: a box released 10 mm above its rest had 3.4 times the velocity after its first step
+    am_prev_.setZero();
+    acc_.setZero();
+    am_h_ = am_history();
     }
     
     if(p->X51>0.0)

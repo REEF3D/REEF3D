@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"fdm2D.h"
 #include"sflow_subgrid.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include<iomanip>
 
 /*--------------------------------------------------------------------
@@ -594,7 +595,8 @@ void iowave::sflow_mass_balance(lexer *p, fdm2D *b, ghostcell *pgc)
     {
         if(p->mpirank==0)
         {
-            mb_out.open("./REEF3D_SFLOW_Log/REEF3D-SFLOW-iowave-mass-balance.dat");
+            if(reefckpt_open(mb_out,"./REEF3D_SFLOW_Log/REEF3D-SFLOW-iowave-mass-balance.dat",p->I45))
+            {
             mb_out<<"# iowave edge mass balance (B 529 "<<p->B529<<"): flux into the domain [m3/s], mean over the interval"<<std::endl;
             mb_out<<"# residual = dV/dt - sum of the edges: relaxation / beach zones and time discretisation"<<std::endl;
             mb_out<<"# t  V  dV/dt";
@@ -602,6 +604,7 @@ void iowave::sflow_mass_balance(lexer *p, fdm2D *b, ghostcell *pgc)
             if(zones.open_edge(side)!=nullptr && sflow_edge_open(p,side)==1)
             mb_out<<"  Q_edge"<<side<<"(zone "<<zones.open_edge(side)->id<<")";
             mb_out<<"  sum  residual"<<std::endl;
+            }
         }
 
         mb_t = mb_t0 = t;

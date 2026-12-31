@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"iowave.h"
 #include"lexer.h"
 #include"wave_lib.h"
+#include"reefckpt.h"
 #include<iomanip>
 
 namespace
@@ -260,8 +261,8 @@ void iowave::ckpt_restore(lexer *p, const std::vector<double> &v)
 
     // the edge mass balance (B 529) continues its file
     if(mb_t>=0.0 && p->mpirank==0 && !mb_out.is_open())
-    mb_out.open(p->A10==2 ? "./REEF3D_SFLOW_Log/REEF3D-SFLOW-iowave-mass-balance.dat"
-                          : "./REEF3D_Log/REEF3D-NHFLOW-iowave-mass-balance.dat",std::ios::app);
+    reefckpt_open(mb_out,p->A10==2 ? "./REEF3D_SFLOW_Log/REEF3D-SFLOW-iowave-mass-balance.dat"
+                                   : "./REEF3D_Log/REEF3D-NHFLOW-iowave-mass-balance.dat",1);
 
     if(!r.ok && p->mpirank==0)
     std::cout<<"I 45: the state of iowave in the checkpoint is incomplete"<<std::endl;

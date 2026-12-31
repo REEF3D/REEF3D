@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include<cmath>
 #include<cstdio>
 #include<sys/stat.h>
@@ -68,7 +69,8 @@ void fnpf_iwave::print_ini(lexer *p, ghostcell *pgc)
     {
         if(ngauge>0)
         {
-        gout.open("./REEF3D_FNPF_IW/REEF3D-FNPF-IW-Gauges.dat");
+        if(reefckpt_open(gout,"./REEF3D_FNPF_IW/REEF3D-FNPF-IW-Gauges.dat",p->I45))   // I 45: continued
+        {
         gout<<"number of gauges: "<<ngauge<<endl;
         for(int n=0; n<ngauge; ++n)
         gout<<n+1<<"\t"<<p->P51_x[n]<<"\t"<<p->P51_y[n]<<endl;
@@ -77,10 +79,13 @@ void fnpf_iwave::print_ini(lexer *p, ghostcell *pgc)
         gout<<"\t eta_P"<<n+1<<"\t etal_P"<<n+1;
         gout<<endl;
         }
+        }
 
-        eout.open("./REEF3D_FNPF_IW/REEF3D-FNPF-IW-Energy.dat");
+        if(reefckpt_open(eout,"./REEF3D_FNPF_IW/REEF3D-FNPF-IW-Energy.dat",p->I45))
+        {
         eout<<"h_u "<<hu<<" R "<<R<<" Nl "<<Nl<<" Nu "<<Nu<<endl;
         eout<<"time\t E/rho_l\t KE/rho_l\t PE/rho_l\t vol_eta\t vol_etal\t mean_iter"<<endl;
+        }
 
         // parameters for the post-processing
         ofstream par("./REEF3D_FNPF_IW/REEF3D-FNPF-IW-Parameters.dat");

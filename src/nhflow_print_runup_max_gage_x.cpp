@@ -64,6 +64,35 @@ nhflow_print_runup_max_gage_x::nhflow_print_runup_max_gage_x(lexer *p, fdm_nhf *
     }
     
     T=0.0;
+    num=p->P134;
+}
+
+void nhflow_print_runup_max_gage_x::ckpt_state(std::vector<double> &v) const
+{
+    v.push_back(num);
+    v.push_back(T);
+    
+    for(int m=0; m<num; ++m)
+    {
+    v.push_back(xloc[m]);
+    v.push_back(zloc[m]);
+    }
+}
+
+void nhflow_print_runup_max_gage_x::ckpt_restore(const std::vector<double> &v, size_t &k)
+{
+    // (another number of gauges, or a checkpoint without them: they start again)
+    if(k+2>v.size() || int(v[k])!=num || k+2+2*size_t(num)>v.size())
+    return;
+    
+    T = v[k+1];
+    k += 2;
+    
+    for(int m=0; m<num; ++m)
+    {
+    xloc[m] = v[k++];
+    zloc[m] = v[k++];
+    }
 }
 
 nhflow_print_runup_max_gage_x::~nhflow_print_runup_max_gage_x()

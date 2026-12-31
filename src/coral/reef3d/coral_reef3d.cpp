@@ -485,6 +485,8 @@ bool coral_reef3d::load_state(const std::vector<double> &v)
 void coral_reef3d::flush()
 {
     cp_->flush();
+    if(walls_)
+        walls_->flush_outputs();
 }
 
 // ---- external dynamics of the 6DOF bodies (6DOF_external.h)

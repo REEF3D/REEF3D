@@ -289,6 +289,8 @@ private:
     // the force log with the loads from the accelerations: the loads of the first stage are due until they are
     // known (external dynamics: after the last stage)
     void print_forces(lexer*);
+    void deck_warning(lexer*, ghostcell*);
+    int deck_warned=0;     // bodies warned of (X 27 0)
     // the load on body i from the accelerations of the free DOFs of all bodies (oneway: of the one-way bodies of
     // the external dynamics only): - A_ii a_i - sum_j A_ij a_j
     Eigen::Matrix<double,6,1> acceleration_load(lexer*, int i, bool oneway) const;

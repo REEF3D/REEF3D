@@ -99,6 +99,8 @@ public:
     // changed, the host solves (REEF3D_CFD_DEVICE_PICVOL=0: always)
     static bool volume(lexer*, fdm*, field &q, double tol);
     static bool takes_volume(lexer*);
+    // where the level set the projection of this step sent is on the device r of the rank (from its start), -1: nowhere
+    static long phi_at(lexer*, const cfd_device *r);
 
     // REEF3D_CFD_DEVICE_PCHECK=1: a->M and a->rhsvec of the host against level 0
     // rows() takes the velocities where the diffusion holds them on the device (not with the check)
@@ -115,6 +117,7 @@ private:
     bool volume_solve(lexer*, fdm*, field&, double tol);
 
     static pjm_corr_device *self;
+    long phicount = -1;
     std::vector<double> volrhs;
     int vbatch = 1;
 

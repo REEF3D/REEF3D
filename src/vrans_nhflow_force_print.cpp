@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -49,11 +50,12 @@ void vrans_nhflow_f::print_force_ini(lexer* p, fdm_nhf *d, ghostcell *pgc)
     // open force surf file
 	sprintf(name,"./REEF3D_NHFLOW_VRANS_Force/REEF3D_VRANS_NHFLOW_Force.dat");
 	
-	fout.open(name);
-
+	if(reefckpt_open(fout,name,p->I45))   // I 45: continued
+	{
     
     fout<<"time \t Fx \t Fy \t Fz ";
 
     fout<<endl;
+	}
 	}
 }

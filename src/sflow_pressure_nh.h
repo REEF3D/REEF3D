@@ -65,13 +65,13 @@ protected:
     double hqx(lexer *p, fdm2D *b, slice &WL, int a) { return sflow_drywall::wall(p,i+a,j) ? WL(i,j)*b->press(i,j) : WL(i+a,j)*b->press(i+a,j); }
     double hqy(lexer *p, fdm2D *b, slice &WL, int a) { return sflow_drywall::wall(p,i,j+a) ? WL(i,j)*b->press(i,j) : WL(i,j+a)*b->press(i,j+a); }
     
-    // A 220 2/3 (sflow_pjm_quad: steep = true): a cell next to a step of the bed steeper than nh_steep per cell (a quay
-    // under water, the end of a bank) is hydrostatic, as the semi-implicit step makes such a face a wall for the pressure
-    // terms (sflow_momentum_SI::nh_steep). The bed terms of the quadratic pressure hold for mild slopes; with the face as
-    // a wall alone the collocated projection still grew at the start of a bank of the ship basin (a non-hydrostatic cell
-    // between a step of 0.17 m and a wet cell of 5 mm at dx 0.0375 m; without either rule NaN after 12 steps)
-    bool steep = false;
-    static constexpr double nh_steep = 2.0;
+    // a cell next to a step of the bed steeper than nh_steep per cell (a quay under water, a steep shore, the end of a
+    // bank) is hydrostatic. The bed terms of the pressure hold for mild slopes; with the face as a wall alone the
+    // collocated projection still grew at the start of a bank of the ship basin (a non-hydrostatic cell between a step of
+    // 0.17 m and a wet cell of 5 mm at dx 0.0375 m; without either rule NaN after 12 steps). Up to 1:1: with 2 per cell,
+    // and with A 220 1 without a limit, still water next to a quay 14 m high (8 m deep, dx 2.5 m) got into motion by
+    // itself, several m/s after 40 s, at any time step. The semi-implicit step has its own rule (sflow_momentum_SI::nh_steep)
+    static constexpr double nh_steep = 1.0;
 };
 
 #endif

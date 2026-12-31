@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"sediment.h"
+#include"reefckpt.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -38,8 +39,7 @@ sloshing_force::sloshing_force(lexer *p, fdm* a, ghostcell *pgc)
     if(p->mpirank==0 && p->P101>0)
     {
     // open file
-	result.open("./REEF3D_CFD_Force/REEF3D-CFD-Sloshing-Force.dat");
-
+	if(reefckpt_open(result,"./REEF3D_CFD_Force/REEF3D-CFD-Sloshing-Force.dat",p->I45))   // I 45: continued
     result<<"time \t Fx_l \t Fx_r \t Fz \t M "<<endl;
     }
 

@@ -177,6 +177,16 @@ int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double
             }
         }
         
+        // without X 27 the column opens: the height of the water over the deck, for the warning of fnpf_6DOF::geometry
+        else if(deck_water>=0.0)
+        {
+            k = p->knoz;
+            const double ztop = *std::max_element(h.begin(),h.end());
+            
+            if(p->flag7[FIJK]>0 && p->ZSN[FIJK]>ztop && freeboard(p,p->XP[IP],p->YP[JP],ztop))
+            deck_water = MAX(deck_water,p->ZSN[FIJK]-ztop);
+        }
+        
         k = p->knoz;
         if(fabs(FBF[FIJK]-id)<0.5)
         foot(i,j) = id;

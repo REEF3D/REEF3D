@@ -98,6 +98,10 @@ namespace fnpf_prof
     inline void sub(id k, double v) {if(active==laplace) t[k] += v;}
     inline bool in_laplace() {return active==laplace;}
     
+    // mesh refinement (G 1): the timings of fnpf_amr (tm, summed over the run), nullptr without; report() prints
+    // them in a table of their own (they lie in the RK stages above)
+    extern const double *amr;
+    
     void step_end(double steptime);
     void step_line(lexer*, ghostcell*);
     void report(lexer*, ghostcell*, bool final);

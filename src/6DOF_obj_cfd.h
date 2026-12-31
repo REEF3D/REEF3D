@@ -65,6 +65,7 @@ public:
     // add up to 1 at most (a body that reaches into a solid or into another body)
     field *sfh[3] = {nullptr,nullptr,nullptr};
     void hydrodynamic_forces_cfd(lexer*, fdm*, ghostcell*,field&,field&,field&,int,bool);
+    void loads_in_time(lexer*, fdm*, ghostcell*, field&, field&, field&, int);
     void update_position_3D(lexer*, fdm*, ghostcell*, bool);
     
     // X 14 11: the added mass of the hull on the grid, after the projection of the step with its matrix

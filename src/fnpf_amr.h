@@ -531,8 +531,8 @@ private:
     int printcount_amr;
     // timings: 0 patch stages, 1 Laplace (all solves), 2 preconditioner, 3 operator, 4 regrid,
     // 5 setup of a layout, 6 psi solves (of 1), 7 assembly and coarsening of the solves (of 1),
-    // 8 of which psi solves (of 6)
-    double tm[9];
+    // 8 of which psi solves (of 6), 9 the V-cycles of level 0 (of 2), 10 those of the patches (of 2)
+    double tm[11];
 };
 
 #endif

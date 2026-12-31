@@ -27,12 +27,14 @@ Architect: Hans Bihs
 #include"field2.h"
 #include"field3.h"
 #include"field4.h"
+#include"cfd_singlephase_device.h"
 #include<vector>
 
 class lexer;
 class fdm;
 class ghostcell;
 class field;
+class idiff2_FS_device;
 
 // F 41 1: the single-phase level set. Only the water is in the momentum: the air takes the density
 // and viscosity of the water (W 3 = W 1, W 4 = W 2, so that the face densities of the water at the
@@ -48,6 +50,12 @@ public:
     ~cfd_singlephase();
 
     void air_velocity(lexer*, fdm*, ghostcell*, field&, field&, field&);
+
+    // the same on the device, on the velocities the diffusion holds there (N 60); false: nothing done
+    bool air_velocity_device(lexer*, fdm*, idiff2_FS_device*);
+
+    // REEF3D_CFD_DEVICE_AIR_CHECK=1: the largest difference of what the device made to the host on the same velocities
+    void air_check(lexer*, fdm*, ghostcell*, field&, field&, field&);
 
     // the patches of the mesh refinement (cfd_amr::single_extend): the same extension component by
     // component, layer by layer over all patches of a level, the faces and the marks of the cells
@@ -77,6 +85,8 @@ public:
 
 private:
     void extend(lexer*, fdm*, ghostcell*, field&, int, int);
+
+    cfd_singlephase_device sdev;
 
     field1 km1;
     field2 km2;

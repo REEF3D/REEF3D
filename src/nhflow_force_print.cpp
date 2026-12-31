@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -66,8 +67,8 @@ void nhflow_force::print_ini(lexer* p, fdm_nhf *d, ghostcell *pgc)
     // open force surf file
 	sprintf(name,"./REEF3D_NHFLOW_Force/REEF3D_NHFLOW_Force-%i.dat",ID+1);
 	
-	fout.open(name);
-
+	if(reefckpt_open(fout,name,p->I45))   // I 45: continued
+	{
     fout<<"x_start xend     y_start y_end     z_start z_end"<<endl;
 
     fout<<p->Xout(p->P81_xs[ID],p->P81_ys[ID])<<" "<<p->Xout(p->P81_xe[ID],p->P81_xe[ID])<<" . "<<p->Yout(p->P81_xs[ID],p->P81_ys[ID])<<" "<<p->Yout(p->P81_xe[ID],p->P81_ye[ID])<<" . "<<p->P81_zs[ID]<<" "<<p->P81_ze[ID]<<endl;
@@ -81,5 +82,6 @@ void nhflow_force::print_ini(lexer* p, fdm_nhf *d, ghostcell *pgc)
     fout<<"\t Fx_rod \t Fy_rod \t Fz_rod \t Fx_tot \t Fy_tot \t Fz_tot ";
 
     fout<<endl;
+	}
 	}
 }

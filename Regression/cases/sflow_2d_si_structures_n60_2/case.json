@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_structures",
+ "np": 1,
+ "steps": 300,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_si_structures",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 1e-05,
+ "description": "sflow_2d_si_structures on the reference device in single precision (N 60 2): hydraulic structures (A 238 1), a bridge, a gate with control, a dam that breaches, culverts, a pump; within 1e-03 of the CPU run (needs patch Metal GPU/SFLOW/0090).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures",
+  "device"
+ ],
+ "covers": [
+  "sflow_device_struc.cpp: the structures of the CPU step on the cells next to them, sis_struc_f, sis_struc_c, sis_struc_u, sis_struc_q"
+ ],
+ "architect": "Hans Bihs"
+}

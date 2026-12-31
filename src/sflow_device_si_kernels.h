@@ -704,7 +704,7 @@ SFL_INL void sfx_wyface(const sfl_par P, int gj, int i, const device sfr *eta, c
 
 //  the non-hydrostatic cells (sflow_pressure_nh::active): wet (A 221 2: deep = wet), next to a dry cell only at a cliff
 //  (sflow_drywall::cliff; a solid next to it as the wet flag of its ghost cell gs, the edge of the grid as the cell
-//  itself), else not next to a step of the bed steeper than 2 per cell (fluid neighbours)
+//  itself), else not next to a step of the bed steeper than 1 per cell (fluid neighbours)
 SFL_INL void sfx_act(const sfl_par P, int j, int i, const device sfr *eta, const device sfr *el, const device sfr *dep,
                      const device sfl_u8 *wet, const device sfl_u8 *fl, const device sfr *gs, const device sfr *dpx,
                      const device sfr *dpy, const device sfr *rdx, const device sfr *rdy, device sfl_u8 *act,
@@ -749,12 +749,12 @@ SFL_INL void sfx_act(const sfl_par P, int j, int i, const device sfr *eta, const
         a = c;
     }
 
-    //  a step of the bed steeper than 2 per cell next to it
+    //  a step of the bed steeper than 1 per cell next to it (sflow_pressure_nh::nh_steep)
     const sfr d = dep[q];
-    const int st = (int(fl[qe])==1 && sfl_abs(dep[qe] - d)>2.0f*dpx[i+3])
-                 | (int(fl[qw])==1 && sfl_abs(d - dep[qw])>2.0f*dpx[i+2])
-                 | (int(fl[qn])==1 && sfl_abs(dep[qn] - d)>2.0f*dpy[j+3])
-                 | (int(fl[qs])==1 && sfl_abs(d - dep[qs])>2.0f*dpy[j+2]);
+    const int st = (int(fl[qe])==1 && sfl_abs(dep[qe] - d)>1.0f*dpx[i+3])
+                 | (int(fl[qw])==1 && sfl_abs(d - dep[qw])>1.0f*dpx[i+2])
+                 | (int(fl[qn])==1 && sfl_abs(dep[qn] - d)>1.0f*dpy[j+3])
+                 | (int(fl[qs])==1 && sfl_abs(d - dep[qs])>1.0f*dpy[j+2]);
 
     //  2: a breaking cell, no pressure of its own, but the gradient of the pressure of its neighbours (nhcell)
     act[q] = sfl_u8((st!=0 && nd==0) ? 0 : (nb!=0 ? 2*a : a));

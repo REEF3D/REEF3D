@@ -28,6 +28,7 @@ Authors: Arun Kamath, Tobias Martin
 #include"field5.h"
 #include<iostream>
 #include<fstream>
+#include<vector>
 
 class lexer;
 class fdm_fnpf;
@@ -43,6 +44,9 @@ public:
 	virtual ~fnpf_print_kinematics();
 	void start(lexer*,fdm_fnpf*,ghostcell*);
     void ini(lexer*,fdm_fnpf*,ghostcell*);
+    // checkpoints: the velocities and the water level of the last step (gauge_ckpt.h), all ranks call
+    void ckpt_state(std::vector<double>&, ghostcell*);
+    void ckpt_restore(const std::vector<double>&, size_t&);
 
 private:	
     void kinematics_calc(lexer*,fdm_fnpf*,ghostcell*);
@@ -69,6 +73,8 @@ private:
 
     // parallelisation
     double xstart,ystart,xend,yend;
+    bool here() const {return xc>=xstart && xc<xend && yc>=ystart && yc<yend;}
+    int nk=0;       // values per column
 };
 
 #endif

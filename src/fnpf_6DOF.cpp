@@ -1496,6 +1496,33 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
     pgc->gcsl_start4(p,fi_ext,gcval_fifsf);
 }
 
+// Water over a deck with freeboard and X 27 off: the columns over the deck open with a thin sheet of water, whose vertical
+// velocity can jump from step to step; its suction pulls a light body over within a few tenths of a second (module of a
+// floating breakwater, freeboard 30 mm, crest of 32 mm at its side). One line in the log per body, the run is not changed
+void fnpf_6DOF::deck_warning(lexer *p, ghostcell *pgc)
+{
+    if(p->X27>0 || deck_warned>=nbody)
+    return;
+    
+    vector<double> h(nbody);
+    for(int nb=0; nb<nbody; ++nb)
+    h[nb] = fb_obj[nb]->deck_water;
+    
+    pgc->globalmax(h.data(),nbody);
+    
+    for(int nb=0; nb<nbody; ++nb)
+    if(h[nb]>0.0)
+    {
+        if(p->mpirank==0)
+        cout<<"6DOF FNPF: WARNING t = "<<p->simtime<<" s: water over the deck of body "<<nb+1<<" ("<<h[nb]<<" m). With X 27 off "
+            <<"the columns over the deck open with this thin sheet of water, the loads can jump and turn the body over; "
+            <<"X 27 1 keeps them closed (no water on the deck). A body that is meant to go under water: leave X 27 off"<<endl;
+        
+        fb_obj[nb]->deck_water = -1.0;
+        ++deck_warned;
+    }
+}
+
 void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
 {
     fnpf_prof::part pt_(fnpf_prof::bd_geometry);
@@ -1540,6 +1567,8 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     
     if(G.l0)
     {
+    deck_warning(p,pgc);
+    
     pgc->gcparax7(p,c->FBx,7);
     pgc->gcparax7(p,c->FBy,7);
     pgc->gcparax7(p,c->FBz,7);

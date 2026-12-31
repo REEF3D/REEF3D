@@ -1,0 +1,38 @@
+{
+ "base": "fnpf_2d_probes_ckpt",
+ "np": 1,
+ "steps": 120,
+ "same_as": "fnpf_2d_probes_ckpt",
+ "chain": [
+  {
+   "case": "fnpf_2d_probes_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_FNPF_6DOF",
+    "REEF3D_FNPF_WSF",
+    "REEF3D_FNPF_ProbePoint",
+    "REEF3D_FNPF_Force_ALE",
+    "REEF3D_FNPF_Runup",
+    "REEF3D_FNPF_Kinematics"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "47"
+ },
+ "description": "the restart of fnpf_2d_probes_ckpt from step 47 (I 45 47) in the folder of the run before: the files of the probes and gauges are cut back to the checkpoint and go on, the acceleration in the ALE force from the velocities of the last step; regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "waves",
+  "probes",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "fnpf_vel_probe, fnpf_vel_probe_theory, fnpf_force_ale, fnpf_runup, fnpf_print_kinematics (continued files)",
+  "fnpf_force_ale::ckpt_restore"
+ ],
+ "architect": "Hans Bihs"
+}

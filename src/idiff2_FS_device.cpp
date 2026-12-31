@@ -936,6 +936,17 @@ void idiff2_FS_device::held_ghost(lexer *p, int c)
     dev->put_list(hoff[c],push[c].data(),long(push[c].size()),hfld[c]);
 }
 
+void idiff2_FS_device::held_cells(int c, const std::vector<int> &l, bool put)
+{
+    if(l.empty())
+    return;
+
+    if(put)
+    dev->put_list(hoff[c],l.data(),long(l.size()),hfld[c]);
+    else
+    dev->get_list(hoff[c],l.data(),long(l.size()),hfld[c]);
+}
+
 void idiff2_FS_device::held_read(int c)
 {
     dev->get_where(hoff[c],in[c].data(),ncell,hfld[c]);

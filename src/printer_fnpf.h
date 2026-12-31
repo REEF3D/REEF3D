@@ -100,6 +100,8 @@ private:
     fnpf_state *pstate;
     fnpf_breaking_log *pbreaklog;
     fnpf_force_ale **pforce_ale;
+    int nale = 0, nkin = 0, nrunup = 0;
+    ghostcell *pg = nullptr;
     fnpf_runup **prunup;
     fnpf_print_Hs *phs;
     fnpf_vel_probe *pvel;
