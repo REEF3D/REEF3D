@@ -117,7 +117,7 @@ void control::ini_default()
     A339=1;      // int coastline initialization: 1 = fast sweeping, 0 = PDE reinitialization
     A341=0.0;    // double coastline damping distance factor for dxm
     A342=0.0;    // double coastline damping absolute distance
-    A343=1;      // int wetting-drying: 0 off, 1 static coastline, 2 dynamic runup and rundown (no coastline damping), 3 dynamic rundown only
+    A343=1;      // int wetting-drying: 0 off, 1 static coastline (A 310 5 with A 350 0, 1: as 0 where no column is dry and the smallest depth is at least 5 x the wave height, with A 350 1 1 x), 2 dynamic runup and rundown (no coastline damping), 3 dynamic rundown only
     A344=0.001; // double wetting criterion value
     A346=1.86;   // double viscosity of the coastline viscosity, used with A358 1
     A347=1;     // int coastline relaxation for Fi and eta
