@@ -291,6 +291,7 @@ public:
         double fcstep = 0.0;            // max contact force in the last fluid step
         double Vol = 0.0;               // volume
         double Aunit = 0.0, A = 0.0;    // added mass for the stabilisation: per unit fluid density, current
+        double Aw = 0.0;                // real added mass (coral_breaking_water)
         double Aface = 0.0;             // largest face (terminal speed)
         int nlimit = 0;                 // fluid steps with the relative speed limited
         Vec3 V0 = Vec3::Zero(), w0 = Vec3::Zero(), a_prev = Vec3::Zero(), al_prev = Vec3::Zero();
@@ -302,6 +303,7 @@ public:
         Vec3 Jc = Vec3::Zero(), Hc = Vec3::Zero();   // contact impulse and its moment over the fluid step
     };
     void set_rigid_added_mass(int k,double A) {rbs[k].A = A;}
+    void set_rigid_water_mass(int k,double A) {rbs[k].Aw = A;}     // water that is accelerated with the body
     // strong coupling: acceleration of the last fluid step used by the added-mass stabilisation,
     // mean velocity of a node over the step (seen by the fluid forcing)
     void set_rigid_accel(int k,const Vec3& a,const Vec3& al) {rbs[k].a_prev = a; rbs[k].al_prev = al;}
@@ -353,6 +355,8 @@ public:
     int n_holder() const {return (int)hold.size();}
     const holder& get_holder(int k) const {return hold[k];}
     int holder_of_node(int i) const {return nhold.empty() ? -1 : nhold[i];}
+    // the holders that node i hangs on, as a bit mask (0: a fragment, debris, a free part)
+    int holders_of_node(int i) const {return nhold.empty() ? 0 : nhold[i]>=0 ? 1<<nhold[i] : body[i]>=0 ? bhold[body[i]] : 0;}
     void set_ground(double z,double kfac,double mu) {ground_on = true; zground = z; kground = kfac; mu_ground = mu;}
     void set_contact(bool on,double kfac,double mu) {contact_on = on; kcontact = kfac; mu_contact = mu;}
     void set_snap(bool on) {snap_on = on;}
@@ -438,6 +442,8 @@ public:
     bool is_debris(int i) const {return nalive[i]==0;}
     int  surface_version() const {return surf_version;}
     double hmin() const {return std::min(hx,std::min(hy,hz));}
+    Vec3 lattice_origin() const {return Vec3(ox,oy,oz);}
+    int lattice_n(int d) const {return d==0 ? nx : d==1 ? ny : nz;}
     double lattice_h(int d) const {return d==0 ? hx : d==1 ? hy : hz;}
     const coupling_options& coupling() const {return copt;}
     const std::vector<monitor>& monitors() const {return mons;}
