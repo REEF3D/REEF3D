@@ -64,6 +64,10 @@ void fnpf_amr::start_values(lexer *p, int kind, double t)
     if(sv.empty())
     sv.resize(3+SVPSI);
 
+    // (the first solve of a new layout: the unknowns in lg are still those of the last one)
+    if(lap_layout!=layout_id || lg.size()!=P.size()+1)
+    return;
+
     startkind &K = sv[kind];
 
     // the form of this solve
