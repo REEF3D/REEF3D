@@ -801,6 +801,13 @@ void driver::logic_cfd()
     if(p->X46<0)
     p->X46 = (p->X49>0) ? 1 : 0;
 
+    // X 34 not given: the loads of a rigid body from two probe points and a parabola (X 34 3, 6DOF_obj_forces_stl.cpp).  From
+    // one point with the gradient of the wall (X 34 2) the added mass is too large with few cells on the hull, by a tenth at 12
+    // cells per diameter of a sphere in heave, and the period too long.  Deforming bodies (X 195): X 34 2 as before, their gaits are
+    // set with it
+    if(p->X34==0 && p->X49>0 && p->X10>0 && p->X195==0)
+    p->X34 = 3;
+
     // X 49: a body does not leak any more and the fluid answers its acceleration with the full added
     // mass.  The explicit coupling of the loads is then unstable for a light body (a box of density
     // 500 in heave), which the leak of the open projection damped.  The stabilised coupling X 197

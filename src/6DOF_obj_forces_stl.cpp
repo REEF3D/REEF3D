@@ -200,7 +200,8 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
             
             // Add normal stress contributions
             // with X 49 (the pressure inside the body is not solved) the probe points lie off the hull
-            // and their pressure is taken to the hull: X 42 1.5 and X 34 2 where they are not set
+            // and their pressure is taken to the hull: X 34 3 where it is not set (driver_logic_cfd), deforming bodies
+            // X 34 2 with X 42 1.5
             // X 34 3: two probe points, X 42 and twice X 42 cells off the hull (1 and 2 cells where X 42 is not
             // set; at most 1.25 and 2.5 cells, the reach of the ghost cells of a rank)
             const int x34 = (q->X49>0 && q->X34==0) ? 2 : q->X34;
