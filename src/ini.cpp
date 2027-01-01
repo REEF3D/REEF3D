@@ -53,7 +53,7 @@ void control::ini_default()
     A249=0.3;    // double breaking persistence parameter beta
     A250=1.86;   // double viscosity breaking wave
     A226=0;      // int SFLOW free surface: 0 explicit (HLL), 1 semi-implicit theta method (set from A 210 12 / 13, lexer_read)
-    A227=-1.0;   // double SFLOW semi-implicit: implicitness theta of the free surface; not given (-1): 0.5 with generated waves (B 90, B 92, B 98: 0.55 damps them on their way), else 0.55 (rivers, tides and surge settle) (control_parse)
+    A227=-1.0;   // double SFLOW semi-implicit: implicitness theta of the free surface; not given (-1): 0.5 with generated waves (B 90, B 92, B 98) and with ships (X 10 3) without an inflow (B 60), 0.55 damps the waves on their way; else 0.55 (rivers, tides and surge settle) (control_parse)
     A228=0.0;    // double SFLOW semi-implicit: maximum time step (s), 0 no cap
     A229=1;      // int SFLOW semi-implicit: wetting and drying iteration (Casulli 2009), 0 off (set from A 243, lexer_read)
     A232=0.005;  // double SFLOW thin water depth: semi-implicit, below it the cell velocities of the momentum predictor are desingularised; with B 60, below it the Froude number next to a dry cell is limited to 0.1 A 531
