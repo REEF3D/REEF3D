@@ -682,11 +682,14 @@ void control::ini_default()
 	B191_4=0.0;		// double z-coordinate for rotation around x-axis
 	B192=0;			// int rotation around y-axis
 	B192_1=0.0;		// double angle for rotation around y-axis
-	B192_2=0.0;		// double frequency forrotation around y-axis
+	B192_2=0.0;		// double frequency for rotation around y-axis; 0: the angle from tank_motion.dat (CFD)
 	B192_3=0.0;		// double x-coordinate for rotation around y-axis
 	B192_4=0.0;		// double z-coordinate for rotation around y-axis
     B194_s=-1.0e9; // double start rotation
 	B194_e= 1.0e9; // double end rotation
+    for(int qn=0; qn<2; ++qn)
+    for(int qm=0; qm<3; ++qm)
+    tank_rot[qn][qm]=0.0;
     
     B200=0;			// int VRANS on/off -> assigned as 1 for VRANS Structure, 2 for Vegetation, 3 for Net interaction
     B201=0;          // int porosity

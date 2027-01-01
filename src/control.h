@@ -262,6 +262,7 @@ public:
     double B181_1,B181_2,B181_3,B182_1,B182_2,B182_3,B183_1,B183_2,B183_3;
     double B191_1,B191_2,B191_3,B191_4,B192_1,B192_2,B192_3,B192_4;
     double B194_s,B194_e;
+    double tank_rot[2][3];  // B 191, B 192: the angle [rad], the velocity and the acceleration of the tank now (ioflow_gravity)
     
     int B200,B201,B208;
     double B201_n, B201_d50, B201_alpha, B201_beta;

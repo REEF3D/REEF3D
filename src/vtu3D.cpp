@@ -138,6 +138,13 @@ void vtu3D::structureWrite(lexer *p, fdm *a, std::vector<char> &buffer, size_t &
     if(p->B192==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)
         phase = omega_y*p->simtime;
 
+    // the roll from tank_motion.dat (ioflow_gravity)
+    if(p->B192==1 && p->B192_2==0.0)
+    {
+    theta_y = p->tank_rot[1][0];
+    phase = 0.5*PI;
+    }
+
     iin=3*sizeof(float)*p->pointnum;
     std::memcpy(&buffer[m],&iin,sizeof(int));
     m+=sizeof(int);
