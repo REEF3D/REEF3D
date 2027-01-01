@@ -31,6 +31,7 @@ Architect: Hans Bihs
 #include"host_threads.h"
 #include"cfd_share.h"
 #include"6DOF_prof.h"
+#include<atomic>
 #include<cstdlib>
 
 // One moving body on a grid without solids and bed, N 60 on one rank: the level set, the shares of the forcing and the
@@ -73,7 +74,19 @@ void box_union(const int *b, const int *c, int *u)
 template<class F> void box_par(int n, long work, F &&f)
 {
     if(host_par_on() && work>=16384)
-    host_par(n,f);
+    {
+        // (host_par leaves less than 32 parts to one core)
+        const int m = MAX(n,32);
+
+        host_par(m,[&](int q0, int q1)
+        {
+            const int a = int(long(n)*q0/m), b = int(long(n)*q1/m);
+
+            if(b>a)
+            f(a,b);
+        });
+    }
+
     else
     f(0,n);
 }
@@ -170,9 +183,9 @@ void sixdof_obj_cfd::box_place(lexer *p, int *band, int *hull)
 }
 
 // do the ghost cells of a field see the cells of the box
-bool sixdof_obj_cfd::box_sides(lexer *p, const int *b) const
+bool sixdof_obj_cfd::box_sides(lexer *p, const int *b, int m) const
 {
-    return !box_none(b) && (p->j_dir==0 || b[0]<4 || b[1]>p->knox-4 || (p->j_dir==1 && (b[2]<4 || b[3]>p->knoy-4)) || b[4]<4 || b[5]>p->knoz-4);
+    return !box_none(b) && (p->j_dir==0 || b[0]<m || b[1]>p->knox-m || b[2]<m || b[3]>p->knoy-m || b[4]<m || b[5]>p->knoz-m);
 }
 
 // after a cast of the whole grid: where the body is
@@ -255,7 +268,29 @@ void sixdof_obj_cfd::cast_box(lexer *p, fdm *a, ghostcell *pgc)
     g.js = band[2]; g.je = band[3];
     g.ks = band[4]; g.ke = band[5];
 
-    // (in slabs across the rays: a slab writes its own cells only)
+    // the cells under each triangle in the three directions, for the slabs below
+    if(!box_none(band))
+    {
+        const double *const *tri[3] = {tri_x,tri_y,tri_z};
+        const int nt = entity_sum>0 ? tend[entity_sum-1] : 0;
+
+        // (the first lookup makes the table of the grid: not in a thread)
+        p->posc_i(p->XP[marge]);
+        p->posc_j(p->YP[marge]);
+        p->posc_k(p->ZP[marge]);
+
+        for(int d=0; d<3; ++d)
+        trng_[d].resize(size_t(2*nt));
+
+        box_list(nt,[&](long m0, long m1)
+        {
+            for(int d=0; d<3; ++d)
+            for(long m=m0; m<m1; ++m)
+            georay.footprint(p,d,tri[d][m],g,trng_[d][size_t(2*m)],trng_[d][size_t(2*m+1)]);
+        });
+    }
+
+    // (in slabs across the rays: a slab writes its own cells only, and takes the triangles above them only)
     if(!box_none(band))
     for(int it=0; it<2; ++it)
     {
@@ -272,18 +307,71 @@ void sixdof_obj_cfd::cast_box(lexer *p, fdm *a, ghostcell *pgc)
             c = c2;
 
             const int n = band[2*c+1]-band[2*c];
+            const int ns = host_par_on() ? MAX(MIN(n/2,32),1) : 1;
+            const int c0 = band[2*c];
 
-            box_par(n,long(tend[qn]-tstart[qn])*16,[&](int m0, int m1)
+            // the triangles of each slab, in their order
+            const std::vector<int> &rg = trng_[c];
+            auto slab = [&](int cell){return int((long(cell-c0)*ns + ns - 1)/n);};      // the first slab that starts at or after
+            auto first = [&](int s){return c0 + int(long(n)*s/ns);};
+            tfirst_.assign(size_t(ns+1),0);
+
+            auto slabs = [&](int m, int &s0, int &s1)
             {
-                geo_cart h = g;
-                int *lo[3] = {&h.is,&h.js,&h.ks}, *hi[3] = {&h.ie,&h.je,&h.ke};
-                *lo[c] = band[2*c] + m0;
-                *hi[c] = band[2*c] + m1;
+                s0 = s1 = 0;
 
-                if(it==0)
-                georay.cart_io(p,d,tri_x,tri_y,tri_z,tstart[qn],tend[qn],h,io,cutl.V,cutr.V);
-                else
-                georay.cart_dist(p,d,tri_x,tri_y,tri_z,tstart[qn],tend[qn],h,io,fb);
+                if(rg[size_t(2*m+1)]<=rg[size_t(2*m)])
+                return;
+
+                s0 = MAX(MIN(slab(rg[size_t(2*m)]),ns-1),0);
+                while(s0>0 && first(s0)>rg[size_t(2*m)])
+                --s0;
+
+                s1 = s0+1;
+                while(s1<ns && first(s1)<rg[size_t(2*m+1)])
+                ++s1;
+            };
+
+            int s0, s1;
+            for(int m=tstart[qn]; m<tend[qn]; ++m)
+            {
+                slabs(m,s0,s1);
+                for(int s=s0; s<s1; ++s)
+                ++tfirst_[size_t(s+1)];
+            }
+
+            for(int s=0; s<ns; ++s)
+            tfirst_[size_t(s+1)] += tfirst_[size_t(s)];
+
+            tlist_.resize(size_t(tfirst_[size_t(ns)]));
+            std::vector<int> at(tfirst_.begin(),tfirst_.end()-1);
+
+            for(int m=tstart[qn]; m<tend[qn]; ++m)
+            {
+                slabs(m,s0,s1);
+                for(int s=s0; s<s1; ++s)
+                tlist_[size_t(at[size_t(s)]++)] = m;
+            }
+
+            box_par(ns,long(tend[qn]-tstart[qn])*64 + long(n)*(band[1]-band[0]),[&](int m0, int m1)
+            {
+                for(int s=m0; s<m1; ++s)
+                {
+                    geo_cart h = g;
+                    int *lo[3] = {&h.is,&h.js,&h.ks}, *hi[3] = {&h.ie,&h.je,&h.ke};
+                    *lo[c] = first(s);
+                    *hi[c] = first(s+1);
+                    h.list = tlist_.data();
+
+                    for(int q=0; q<3; ++q)
+                    h.foot[q] = trng_[q].data();
+
+
+                    if(it==0)
+                    georay.cart_io(p,d,tri_x,tri_y,tri_z,tfirst_[size_t(s)],tfirst_[size_t(s+1)],h,io,cutl.V,cutr.V);
+                    else
+                    georay.cart_dist(p,d,tri_x,tri_y,tri_z,tfirst_[size_t(s)],tfirst_[size_t(s+1)],h,io,fb);
+                }
             });
         }
     }
@@ -307,7 +395,7 @@ void sixdof_obj_cfd::cast_box(lexer *p, fdm *a, ghostcell *pgc)
         fb[q] = MAX(MIN(fb[q],far),-far);
     });
 
-    if(box_sides(p,old) || box_sides(p,band))
+    if(box_sides(p,old,1) || box_sides(p,band,1))
     pgc->start4a(p,a->fb,50);
     }
 
@@ -417,7 +505,7 @@ void sixdof_obj_cfd::reini_box(lexer *p, fdm *a, ghostcell *pgc)
     r[4] = MAX(r[4],p->kmin); r[5] = MIN(r[5],p->kmin+p->kmax);
     box_loop(p,r,[&](int q, int, int, int){fr[q] = fb[q];});
 
-    const bool sides = box_sides(p,box_b);
+    const bool sides = box_sides(p,box_b,1);     // (zero gradient: of the last cell)
     const long nc = long(rcell_.size());
 
     auto dtau = [&](int q)
@@ -477,6 +565,28 @@ void sixdof_obj_cfd::forcing_box(lexer *p, fdm *a, ghostcell *pgc)
     // (the band of fbh5 of the whole grid: the spacing at its end)
     const double psi5 = (p->j_dir==0) ? 1.1*0.5*(p->DXN[p->knox+marge]+p->DZN[p->knoz+marge])
                                       : 1.1*(1.0/3.0)*(p->DXN[p->knox+marge]+p->DYN[p->knoy+marge]+p->DZN[p->knoz+marge]);
+
+    // ghost cells to set: a share next to a side of the grid, before or now
+    bool ghosts = box_sides(p,b) && p->j_dir==0;
+
+    auto shares = [&]()
+    {
+        if(ghosts || !box_sides(p,b))
+        return;
+
+        std::atomic<bool> any{false};
+
+        box_loop(p,b,[&](int q, int i, int j, int k)
+        {
+            if((i<4 || i>=p->knox-4 || j<4 || j>=p->knoy-4 || k<4 || k>=p->knoz-4)
+               && (h4[q]!=0.0 || hh[0][q]!=0.0 || hh[1][q]!=0.0 || hh[2][q]!=0.0 || ww[0][q]!=0.0 || ww[1][q]!=0.0 || ww[2][q]!=0.0))
+            any.store(true,std::memory_order_relaxed);
+        });
+
+        ghosts = any.load();
+    };
+
+    shares();
 
     if(!box_none(b))
     box_loop(p,b,[&](int q, int i, int j, int k)
@@ -581,7 +691,9 @@ void sixdof_obj_cfd::forcing_box(lexer *p, fdm *a, ghostcell *pgc)
         }
     }
 
-    if(box_sides(p,b))
+    shares();
+
+    if(ghosts)
     {
     pgc->start1(p,a->fbh1,10);
     pgc->start2(p,a->fbh2,11);

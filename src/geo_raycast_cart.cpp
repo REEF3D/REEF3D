@@ -187,8 +187,10 @@ void geo_raycast::cart_io(lexer *p, int dir, double **tri_x, double **tri_y, dou
         CR[IJK]=0;
     }
 
-    for(n=ts; n<te; ++n)
+    for(int m=ts; m<te; ++m)
     {
+        n = g.list!=nullptr ? g.list[m] : m;
+
         Ax = tri_x[n][0];
         Ay = tri_y[n][0];
         Az = tri_z[n][0];
@@ -212,8 +214,18 @@ void geo_raycast::cart_io(lexer *p, int dir, double **tri_x, double **tri_y, dou
         s2 = MIN3(c2[0],c2[1],c2[2]);
         e2 = MAX3(c2[0],c2[1],c2[2]);
 
+        if(g.foot[0]!=nullptr)
+        {
+            const int lo[3] = {g.is,g.js,g.ks}, hi[3] = {g.ie,g.je,g.ke};
+            as = MAX(g.foot[d1][2*n],lo[d1]);  ae = MIN(g.foot[d1][2*n+1],hi[d1]);
+            bs = MAX(g.foot[d2][2*n],lo[d2]);  be = MIN(g.foot[d2][2*n+1],hi[d2]);
+        }
+
+        else
+        {
         bracket(p,d1,s1,e1,g,as,ae);
         bracket(p,d2,s2,e2,g,bs,be);
+        }
 
         for(int a=as; a<ae; ++a)
         for(int b=bs; b<be; ++b)
@@ -329,8 +341,10 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
     const int d1 = (dir==0) ? 1 : 0;
     const int d2 = (dir==2) ? 1 : 2;
 
-    for(n=ts; n<te; ++n)
+    for(int m=ts; m<te; ++m)
     {
+        n = g.list!=nullptr ? g.list[m] : m;
+
         Ax = tri_x[n][0];
         Ay = tri_y[n][0];
         Az = tri_z[n][0];
@@ -354,8 +368,18 @@ void geo_raycast::cart_dist(lexer *p, int dir, double **tri_x, double **tri_y, d
         s2 = MIN3(c2[0],c2[1],c2[2]);
         e2 = MAX3(c2[0],c2[1],c2[2]);
 
+        if(g.foot[0]!=nullptr)
+        {
+            const int lo[3] = {g.is,g.js,g.ks}, hi[3] = {g.ie,g.je,g.ke};
+            as = MAX(g.foot[d1][2*n],lo[d1]);  ae = MIN(g.foot[d1][2*n+1],hi[d1]);
+            bs = MAX(g.foot[d2][2*n],lo[d2]);  be = MIN(g.foot[d2][2*n+1],hi[d2]);
+        }
+
+        else
+        {
         bracket(p,d1,s1,e1,g,as,ae);
         bracket(p,d2,s2,e2,g,bs,be);
+        }
 
         for(int a=as; a<ae; ++a)
         for(int b=bs; b<be; ++b)

@@ -210,7 +210,7 @@ private:
     const fdm *fbc_a = nullptr;
     
     void box_place(lexer*, int*, int*);
-    bool box_sides(lexer*, const int*) const;
+    bool box_sides(lexer*, const int*, int m=4) const;     // m: cells from the side that its ghost cells see
     void box_begin(lexer*, fdm*);
     void box_shell(lexer*, fdm*);
     void cast_box(lexer*, fdm*, ghostcell*);
@@ -222,6 +222,7 @@ private:
     std::vector<int> rcell_, shell_, flist_[3];
     std::vector<double> rval_, fwgt_[3], fvel_[3];
     std::vector<unsigned char> mark_;
+    std::vector<int> trng_[3], tlist_, tfirst_;                 // the cells under the triangles, the triangles of the slabs
 
     fieldint5 cutl,cutr,fbio;
     reinidisc *prdisc;

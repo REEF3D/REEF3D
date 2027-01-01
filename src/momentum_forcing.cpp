@@ -39,6 +39,7 @@ Architect: Hans Bihs
 #include"6DOF_void.h"
 #include"6DOF_cfd.h"
 #include"6DOF_obj_cfd.h"
+#include"6DOF_prof.h"
 #include"cfd_share.h"
 #include"host_threads.h"
 #include"dem_void.h"
@@ -95,6 +96,7 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
 
     // REEF3D_CFD_DEVICE_TIME=1: where the time of the forcing goes (rank 0, per step)
     static double tfo[7] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+    static double tbody[2] = {0.0,0.0};
     static long nfo = 0;
     const bool tm = cfd_device_clock::on();
     double t0 = tm ? cfd_device_clock::now() : 0.0;
@@ -146,7 +148,11 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
             }
 
             if(hbody!=nullptr)
+            {
+            const double tl = tm ? cfd_device_clock::now() : 0.0;
             hbody->held_list(pbox->object(0)->forcing_shell(),u,v,w);
+            tbody[0] += tm ? cfd_device_clock::now()-tl : 0.0;
+            }
         }
 
         quiet_pre = -1;
@@ -168,7 +174,9 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
             const std::vector<double> *wb[3] = {&b->forcing_weights(0),&b->forcing_weights(1),&b->forcing_weights(2)};
             const std::vector<double> *ub[3] = {&b->forcing_velocities(0),&b->forcing_velocities(1),&b->forcing_velocities(2)};
 
+            const double tl = tm ? cfd_device_clock::now() : 0.0;
             fdev = hbody->force_body(p,a,l,wb,ub);
+            tbody[1] += tm ? cfd_device_clock::now()-tl : 0.0;
 
             if(!fdev)
             {
@@ -310,6 +318,26 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
 
             cout<<"N 60 time forcing: per step zero the forces "<<tfo[0]/n<<" + solids "<<tfo[1]/n<<" + bodies and structures "<<tfo[2]/n
                 <<" + velocity update "<<tfo[3]/n<<" + particles "<<tfo[4]/n<<" + flags "<<tfo[5]/n<<" + ghost cells "<<tfo[6]/n<<" s"<<endl;
+
+            // a floating body: the parts of its time since the last line (6DOF_prof.h, whose sums start again every 100 steps)
+            if(pbox!=nullptr)
+            {
+                static double tb[sixdof_prof::N] = {0.0};
+                double d[sixdof_prof::N];
+
+                for(int q=0; q<sixdof_prof::N; ++q)
+                {
+                d[q] = (sixdof_prof::t[q]-(sixdof_prof::t[q]>=tb[q] ? tb[q] : 0.0))/n;
+                tb[q] = sixdof_prof::t[q];
+                }
+
+                cout<<"N 60 time body: per step inside or outside "<<d[sixdof_prof::ray_io]<<" + distances "<<d[sixdof_prof::ray_dist]
+                    <<" + signs and halos "<<d[sixdof_prof::ray_rest]<<" + reinitialisation "<<d[sixdof_prof::reini]
+                    <<" + forcing "<<d[sixdof_prof::forcing]<<" + loads "<<d[sixdof_prof::forces]
+                    <<" + drivers "<<d[sixdof_prof::other]<<" + velocities for the loads "<<tbody[0]/n<<" + forcing on the device "<<tbody[1]/n<<" s"<<endl;
+
+                tbody[0] = tbody[1] = 0.0;
+            }
 
             for(int q=0; q<7; ++q)
             tfo[q] = 0.0;
