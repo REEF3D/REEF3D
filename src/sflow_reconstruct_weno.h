@@ -46,7 +46,7 @@ public:
     void reconstruct_x(lexer*,ghostcell*,fdm2D*,slice&,slice&,slice&) override final;
     void reconstruct_y(lexer*,ghostcell*,fdm2D*,slice&,slice&,slice&) override final;
     void reconstruct_WL(lexer*,ghostcell*,fdm2D*) override final;
-    void prepare(lexer*,fdm2D*,ghostcell*) override final;
+    void prepare(lexer*,fdm2D*,ghostcell*,slice&) override final;
     void fronts(lexer*,ghostcell*,fdm2D*,slice&) override final;
     
 

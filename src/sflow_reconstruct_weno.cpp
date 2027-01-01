@@ -626,7 +626,7 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
 //     of WENO-Z took the dry cell in, and small waves lost their energy at the shoreline
 // All other cells are unchanged. Solids hold the wet flag of their fluid neighbour (gcsl_start4Vint) and mirrored
 // values: not dry.
-void sflow_reconstruct_weno::prepare(lexer *p, fdm2D *b, ghostcell *pgc)
+void sflow_reconstruct_weno::prepare(lexer *p, fdm2D *b, ghostcell *pgc, slice &WL)
 {
     drs = false;
     
@@ -666,8 +666,8 @@ void sflow_reconstruct_weno::prepare(lexer *p, fdm2D *b, ghostcell *pgc)
         return fabs(depth[m]-depth[q])<=hypot(p->XC2D[m]-p->XC2D[q],p->YC2D[m]-p->YC2D[q]);
     };
     
-    // the Froude number of the cell up to 2
-    const double *const U = b->U.V, *const V = b->V.V, *const Hw = b->WL.V;
+    // the Froude number of the cell up to 2, with the velocity and the depth of the stage (b->WL is that of t^n)
+    const double *const U = b->U.V, *const V = b->V.V, *const Hw = WL.V;
     const double gFr = 4.0*fabs(p->W22);
     auto slow = [&](int q)
     {
