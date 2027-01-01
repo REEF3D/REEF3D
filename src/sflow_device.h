@@ -72,7 +72,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_UH0, SFA_UH1, SFA_UH2, SFA_VH0, SFA_VH1, SFA_VH2,
                 SFA_U, SFA_V,
                 SFA_DEP,                            // still water depth
-                SFA_KS2,                            // g n^2 (Manning), (1.16 u_rms)^2 of the waves at the bed
+                SFA_KS2,                            // g n^2 (Manning), (1.16 u_rms)^2 of the waves at the bed; behind them the
+                                                    // vegetation (A 239 1), 3 per cell
                                                     //     (A 750): 2 per cell
                 SFA_FEX, SFA_FUX, SFA_FVX, SFA_FEY, SFA_FUY, SFA_FVY,
                 SFA_KL,                             // factor of the positivity limiter
@@ -238,6 +239,7 @@ struct sfl_host_par
     int nux=0;                  // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step
     double nbf=1.0;             // the semi-implicit step: the weights of the beach to this power
     double sgq=1.0e-12, sge=1.0e-8;   // subgrid bathymetry (A 237 1; sflow_device_sub.cpp)
+    int vg=0;                         // vegetation (A 239 1)
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -273,7 +275,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.bri=H.bri; Q.nux=H.nux;
     Q.ewt=H.ewt; Q.ewpad=0;
     Q.nbf=REAL(H.nbf); Q.nbpad=REAL(0.0);
-    Q.sgq=REAL(H.sgq); Q.sge=REAL(H.sge);
+    Q.sgq=REAL(H.sgq); Q.sge=REAL(H.sge); Q.vg=H.vg; Q.vgpad=0;
 }
 
 class sflow_device_backend

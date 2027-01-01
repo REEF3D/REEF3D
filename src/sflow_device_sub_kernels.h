@@ -202,11 +202,12 @@ SFL_INL sgt_lev sgt_dlevel(const device sfr *ti, const device sfr *tv, int c, sf
     return s;
 }
 
-//  1/(1 + dt gamma) of a face (sflow_momentum_SI::sub_alpha): km the roughness height, A the flow area, C the conveyance times n
-SFL_INL sfr sgs_alpha(const sfl_par P, sfr km, sfr A, sfr C, sfr u, sfr grad, sfr v)
+//  1/(1 + dt gamma) of a face (sflow_momentum_SI::sub_alpha): km the roughness height, A the flow area, C the conveyance times n,
+//  cv [1/m] what the plants add (A 239 1)
+SFL_INL sfr sgs_alpha(const sfl_par P, sfr km, sfr A, sfr C, sfr u, sfr grad, sfr v, sfr cv)
 {
     const sfr r = C>0.0f ? A/C : 0.0f;
-    const sfr k = P.dt*(P.g*sfl_cbrt(km)/400.0f)*r*r;
+    const sfr k = P.dt*(P.g*sfl_cbrt(km)/400.0f)*r*r + P.dt*cv;
     const sfr w = sfl_abs(u - P.dt*P.g*grad);
     sfr s = k>1.0e-12f ? 2.0f*w/(1.0f + sfl_sqrt(1.0f + 4.0f*k*w)) : w;
 
@@ -239,8 +240,20 @@ SFL_INL void sgs_face(const sfl_par P, int q, int st, sfr dp,
         H = sgt_volume(fi,fv,q,both==1 ? hm : hu);
 
         if(P.fric!=0 && H>0.0f)
-        al = sgs_alpha(P,0.5f*(ks[2*q] + ks[2*qr]),H,sgt_convey(fi,fv,q,both==1 ? hm : sfl_max(h1,h2)),uf[q],
-                       sis_de(eta,el,qr,q)/dp,0.5f*(T[q] + T[qr]));
+        {
+            const sfr km = 0.5f*(ks[2*q] + ks[2*qr]), he = both==1 ? hm : sfl_max(h1,h2);
+            sfr cv = 0.0f;
+
+            //  vegetation: with the mean depth of the wet part of the face (sflow_momentum_SI::friction_sub)
+            if(P.vg>0)
+            {
+                const sfr h = H/sfl_max(sgt_share(fi,fv,q,he),sfr(1.0f)/sfr(1000.0f));
+                const sfr cb = P.g*sfl_cbrt(km)/(400.0f*sfl_cbrt(h));
+                cv = (sfl_veg_face(P,ks,q,qr,cb,h) - cb)/h;
+            }
+
+            al = sgs_alpha(P,km,H,sgt_convey(fi,fv,q,he),uf[q],sis_de(eta,el,qr,q)/dp,0.5f*(T[q] + T[qr]),cv);
+        }
     }
 
     //  first step: the discharge from the cells

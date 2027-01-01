@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"sflow_device.h"
 #include"outflow_level.h"
 #include"sflow_subgrid.h"
+#include"sflow_vegetation.h"
 #include"seastate_sflow.h"
 #include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
@@ -840,7 +841,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         if(a==SFA_EDY) n=10L*nx*w;
         if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
         if(a==SFA_FC) n=5L*N*w;
-        if(a==SFA_KS2) n=2L*N*w;
+        if(a==SFA_KS2) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
     }
@@ -913,7 +914,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
-            if(a==SFA_KS2 || a==SIA_KS) n=2L*N*w;
+            if(a==SFA_KS2 || a==SIA_KS) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
@@ -1023,7 +1024,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
-            if(a==SFA_KS2 || a==SIA_KS) n=2L*N*w;
+            if(a==SFA_KS2 || a==SIA_KS) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SIA_LID) n=w;
@@ -1126,6 +1127,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.mode|=4;
     P.a243=p->A243;
     P.fric=(p->A218==1) ? 1 : 0;
+    P.vg=b->veg!=nullptr ? (int)(2L*N) : 0;
     P.rb=rb;
     P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
     P.mw=((b->met!=nullptr && b->met->wind) ? (1 | (b->met->pressure ? 2 : 0)) : 0) | (P.wvf!=0 ? 4 : 0) | ((p->X10==3 && p->A218==1) ? 8 : 0);
@@ -1418,6 +1420,14 @@ void sflow_device::push(lexer *p,fdm2D *b)
         const double mn=pow(std::max(b->ks.V[h],0.0),1.0/6.0)/20.0;
         set(SFA_KS2,2*q,g*mn*mn);
         set(SFA_KS2,2*q+1,b->wave!=nullptr ? 1.16*1.16*b->wave->orbital().V[h]*b->wave->orbital().V[h] : 0.0);
+
+        //  vegetation (A 239 1; sflow_vegetation)
+        if(b->veg!=nullptr)
+        {
+            set(SFA_KS2,P.vg+3*q,b->veg->K.V[h]);
+            set(SFA_KS2,P.vg+3*q+1,b->veg->hv.V[h]);
+            set(SFA_KS2,P.vg+3*q+2,b->veg->pl.V[h]);
+        }
 
         set(SFA_FC,5*q,P.cor!=0 ? b->met->Fc.V[h] : 0.0);
         for(int k=1;k<5;++k)

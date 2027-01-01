@@ -162,7 +162,9 @@ SFL_INL void sis_face_a(const sfl_par P, int q, int st,
     if(P.fric!=0 && H>0.0f)
     {
         const sfr hb = deep==1 ? hm : H;
-        const sfr cf = P.g*sfl_cbrt(0.5f*(ks[2*q] + ks[2*qr]))/(400.0f*sfl_cbrt(hb));
+        //  (vegetation, A 239 1: bed and plants as one resistance)
+        const sfr cb = P.g*sfl_cbrt(0.5f*(ks[2*q] + ks[2*qr]))/(400.0f*sfl_cbrt(hb));
+        const sfr cf = P.vg>0 ? sfl_veg_face(P,ks,q,qr,cb,hb) : cb;
         const sfr un = qq/hb;
         //  curvilinear grid: the tangential part of the mean cell velocity (sflow_momentum_SI::friction)
         const sfr um = mo==0 ? 0.5f*(T2[q] + T2[qr]) : 0.5f*(T[q] + T[qr]);
@@ -299,7 +301,11 @@ SFL_INL void sis_cell_a(const sfl_par P, int j, int i,
     sfr al = 1.0f;
 
     if(P.fric!=0 && w==1 && h>P.a244)
-    al = 1.0f/(1.0f + P.dt*(ks2[2*q]/sfl_cbrt(h))*sfl_sqrt(u*u + v*v + P.wvr*P.wvr*ks2[2*q+1])/h);
+    {
+        const sfr cb = ks2[2*q]/sfl_cbrt(h);
+        const sfr cf = P.vg>0 ? sfl_veg_cell(P,ks2,q,cb,h) : cb;
+        al = 1.0f/(1.0f + P.dt*cf*sfl_sqrt(u*u + v*v + P.wvr*P.wvr*ks2[2*q+1])/h);
+    }
 
     alc[q] = al;
 

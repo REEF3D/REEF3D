@@ -213,7 +213,41 @@ struct sfl_par
     sfr nbf, nbpad;      // the semi-implicit step: the weights of the beach to this power (sflow_momentum_SI::beach_factor)
     sfr sgq, sge;        // subgrid bathymetry (A 237 1): the discharge a face has a direction from, the slope of the volume below
                          // the lowest point of a cell (sflow_subgrid: sub_eps)
+    int vg, vgpad;       // vegetation (A 239 1): where its values start behind the bed roughness (SFA_KS2, SIA_KS), 3 per
+                         // cell: 1/2 C_D m D [1/m], height, 1 for the depth mean speed at the plants; 0 without
 };
+
+//  resistance of bed and plants (vegetation_law::resistance)
+SFL_INL sfr sfl_veg_law(sfr cb, sfr h, sfr K, sfr hv, int plain)
+{
+    if(K<=0.0f || hv<=0.0f || h<=0.0f)
+    return cb;
+
+    if(h<=hv || plain==1)
+    return cb + K*(h<hv ? h : hv);
+
+    const sfr r = 1.0f/sfl_sqrt(cb + K*hv) + sfl_log(h/hv)*(5.0f/2.0f);
+    const sfr c = 1.0f/(r*r);
+    return c>cb ? c : cb;
+}
+
+//  ... of the cell q, of the face between q and qr (sflow_vegetation::cell, ::face); ks the array with the bed roughness
+SFL_INL sfr sfl_veg_cell(const sfl_par P, const device sfr *ks, int q, sfr cb, sfr h)
+{
+    const int o = P.vg + 3*q;
+    return sfl_veg_law(cb,h,ks[o],ks[o+1],ks[o+2]>0.5f ? 1 : 0);
+}
+
+SFL_INL sfr sfl_veg_face(const sfl_par P, const device sfr *ks, int q, int qr, sfr cb, sfr h)
+{
+    const int o = P.vg + 3*q, r = P.vg + 3*qr;
+    const sfr k = ks[o] + ks[r];
+
+    if(k<=0.0f)
+    return cb;
+
+    return sfl_veg_law(cb,h,0.5f*k,(ks[o]*ks[o+1] + ks[r]*ks[r+1])/k,ks[o]*ks[o+2] + ks[r]*ks[r+2]>0.5f*k ? 1 : 0);
+}
 
 SFL_INL int sfl_q(int i, int j, int nj)
 {
@@ -907,7 +941,9 @@ SFL_INL void sfl_mom(const sfl_par P, int j, int i,
     const sfr hs = sfl_wl(etas[q],els[q],d);
     const sfr hf = hs>P.a244 ? hs : 1.0e20f;
     const sfr u = U[q], v = V[q];
-    const sfr cf = ks2[2*q]/sfl_cbrt(hf);
+    //  (vegetation, A 239 1: bed and plants as one resistance)
+    const sfr cb = ks2[2*q]/sfl_cbrt(hf);
+    const sfr cf = P.vg>0 ? sfl_veg_cell(P,ks2,q,cb,hf) : cb;
     const sfr uw2 = P.wvr*P.wvr*ks2[2*q+1];
     const sfr fr = (P.fric!=0 && wn==1) ? 1.0f/(1.0f + P.dt*cf*sfl_sqrt(u*u + v*v + uw2)/hf) : 1.0f;
 
