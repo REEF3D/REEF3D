@@ -3094,6 +3094,7 @@
           <File Name="coral/prop/coral_prop_permeable.cpp"/>
           <File Name="coral/prop/coral_prop_turbulence.cpp"/>
           <File Name="coral/prop/coral_prop_vapour.cpp"/>
+          <File Name="coral/prop/coral_prop_viscous.cpp"/>
           <File Name="coral/panel/coral_panel_hull_quay.cpp"/>
           <File Name="coral/panel/coral_panel_quay.cpp"/>
         </VirtualDirectory>

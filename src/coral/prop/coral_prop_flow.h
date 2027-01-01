@@ -79,6 +79,13 @@ namespace coral
         double tip = 0.95;                      // strips beyond this part of the tip radius keep Morino's condition: the flow around the
                                                 // side edge leaves no solution with equal pressures there on fine grids
         double follow = 0.0;                    // the wake in time follows the speed, shapes at so much less and more of it; 0: kept as at the start
+        // for thrust and power (README, 'Open water for thrust and power'); each off as it stands here
+        bool contract = false;                  // the wake becomes narrower as its water becomes faster
+        double edge = 0.0;                      // the nose holds the suction of the flow around it up to this value of ua sqrt(2/rho)/Un, a vortex beyond it
+                                                // (coral_prop_viscous.cpp); 1.1556: where a laminar layer on a parabola separates; 0: it holds all of it
+        bool layers = false;                    // friction by the boundary layers of every strip, laminar at first, instead of the line of ITTC 1978
+        double trip = -1.0;                     // with layers: turbulent from this part of the chord on; < 0: where they become it by themselves
+        double roughness = 0.0;                 // with layers: height of the sand on the blades [m], drag not below that of ITTC 1978 for rough blades
         bool kutta = true;                      // equal pressure at the trailing edge; false: Morino's condition (steady)
         std::shared_ptr<const prop_cavity> cavity;      // in time
         // a cavity where the pressure falls to that of vapour, in time; not with a given one
@@ -100,6 +107,7 @@ namespace coral
     {
         Vec3 F = Vec3::Zero(), M = Vec3::Zero();        // on the propeller, about its centre, in the frame of the propeller
         Vec3 Ff = Vec3::Zero(), Mf = Vec3::Zero();      // their part from friction
+        Vec3 Fe = Vec3::Zero(), Me = Vec3::Zero();      // and from the vortices at the leading edges
     };
 
     // a panel of the surface at a time, for the sound: position, velocity, normal into the water, area, pressure without the hydrostatic one
@@ -146,8 +154,15 @@ namespace coral
         double J() const {return va_/(n_*geo_.D);}              // va: mean over the disc
         double KT() const {return -blades().F(0)/(set_.rho*n_*n_*std::pow(geo_.D, 4));}
         double KQ() const {return blades().M(0)/(set_.rho*n_*n_*std::pow(geo_.D, 5));}
-        double KT_potential() const {const prop_load_sum b = blades(); return -(b.F(0) - b.Ff(0))/(set_.rho*n_*n_*std::pow(geo_.D, 4));}
-        double KQ_potential() const {const prop_load_sum b = blades(); return (b.M(0) - b.Mf(0))/(set_.rho*n_*n_*std::pow(geo_.D, 5));}
+        double KT_potential() const {const prop_load_sum b = blades(); return -(b.F(0) - b.Ff(0) - b.Fe(0))/(set_.rho*n_*n_*std::pow(geo_.D, 4));}
+        double KQ_potential() const {const prop_load_sum b = blades(); return (b.M(0) - b.Mf(0) - b.Me(0))/(set_.rho*n_*n_*std::pow(geo_.D, 5));}
+        // the flow around the nose of a strip: load is its ua sqrt(2/rho)/Un (settings.edge); the suction [N] that the nose holds and that it loses; force and
+        // moment of the vortex of the lost one, in the frame of sector 0. The pressures of the panels have this suction only with panels as small as the nose
+        struct nose {double load = 0.0, held = 0.0, lost = 0.0;};
+        nose leading_edge(int strip, int sector, Vec3 *force=nullptr, Vec3 *moment=nullptr) const;
+        double drag(int strip) const {return cf_[strip];}       // friction of a strip over 1/2 rho v^2, v the velocity at the panel
+        // radius of the line j of the wake over that where it left the blade, after the angle a
+        double wake_radius(int j, double a) const;
         // pitch of the wake far behind over the diameter, per strip edge
         double wake_pitch(int j) const;
         int alignments() const {return nalign_;}
@@ -195,12 +210,14 @@ namespace coral
 
     private:
         prop_wake wake(int steps) const;
-        struct wake_state {MatX ux, wt; std::vector<double> va;};
+        struct wake_state {MatX ux, wt; std::vector<double> va; VecX far;};
         prop_wake wake(const wake_state&, int steps);           // in the shape of that state; the present one stays
         void more_wakes();                                      // those of side_ to the matrices
         double through() const;                                 // mean speed of inflow_ along the shaft through the disc
         void follow();                                          // the shape of the wake for the present inflow
         double align(MatX &ux, MatX &wt) const;
+        VecX far_speed() const;                                 // of the present solution: mean velocity that it adds far behind, per strip
+        void layer_friction();                                  // cf_ by the boundary layers of the steady solution
         double edge(int j) const;                               // radius between the strips j - 1 and j: mean of leading and trailing edge
         void relative(const std::function<Vec3(const Vec3&)> &inflow);
         void set_cavity();                                      // at the present angle
@@ -227,6 +244,7 @@ namespace coral
         std::vector<double> cf_;                                // per strip
         // velocities of the wake: at the ages age_ (angles), per edge of the strips
         std::vector<double> age_;
+        VecX far_;                                              // with contract: far_speed() as the wake has it [m/s]
         MatX ux_, wt_;                                          // [m/s], ut/r [1/s]; ages x (ns + 1)
         std::vector<double> va_strip_;                          // inflow per edge
         int nalign_ = 0;

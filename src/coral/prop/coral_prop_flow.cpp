@@ -71,6 +71,9 @@ propeller::propeller(const prop_geometry &g, const prop_settings &s, bool unstea
     ux_.setZero((int)age_.size(), s.ns + 1);
     wt_ = ux_;
     va_strip_.assign(s.ns + 1, 0.0);
+    far_.setZero(s.ns);
+    if(s.edge < 0.0 || s.roughness < 0.0) throw std::runtime_error("propeller: edge and roughness >= 0");
+    if(s.layers && !(s.nu > 0.0)) throw std::runtime_error("propeller: boundary layers need the viscosity");
     if(s.cavity)
     {
         if(!unsteady) throw std::runtime_error("propeller: a cavity needs a run in time");
@@ -120,15 +123,53 @@ prop_wake propeller::wake(int steps) const
         w.far.at(0, j) = w.near.at(nn, j);
         for(int i = 1; i <= nf; ++i) w.far.at(i, j) = row(2.0*M_PI/coarse);
     }
+    if(!set_.contract) return w;
+    // as much water between two lines as at the blade: the velocity there grows from half to all of far_, as in the tube of vortices of a disc
+    const int ns = set_.ns;
+    VecX mid(ns), lag(ns), ring(ns);                            // strips: middle of the blade, speed and area (over pi) where the wake begins
+    auto speed = [&](int j, double x)
+    {
+        const double V = 0.5*(va_strip_[j] + va_strip_[j + 1]), z = (x - mid(j))/geo_.tip_radius();
+        return std::make_pair(V, 0.5*far_(j)*(1.0 + z/std::sqrt(1.0 + z*z)));
+    };
+    auto r2 = [](const Vec3 &p) {return p(1)*p(1) + p(2)*p(2);};
+    for(int j = 0; j < ns; ++j)
+    {
+        const Vec3 &a = blade_.at(0, j), &b = blade_.at(0, j + 1);
+        mid(j) = 0.25*(a(0) + b(0) + blade_.at(set_.nc, j)(0) + blade_.at(set_.nc, j + 1)(0));
+        const auto v = speed(j, 0.5*(a(0) + b(0)));
+        lag(j) = v.first + v.second;
+        ring(j) = r2(b) - r2(a);
+    }
+    auto narrow = [&](prop_grid &g, int first)
+    {
+        for(int i = first; i <= g.ni; ++i)
+        {
+            double q = r2(g.at(i, 0));
+            for(int j = 0; j < ns; ++j)
+            {
+                const auto v = speed(j, 0.5*(g.at(i, j)(0) + g.at(i, j + 1)(0)));
+                // far from the use of this: no tube to half or twice its area
+                const double f = lag(j) > 0.0 && v.first + v.second > 0.0 ? std::min(2.0, std::max(0.5, lag(j)/(v.first + v.second))) : 1.0;
+                q += f*ring(j);
+                Vec3 &p = g.at(i, j + 1);
+                const double k = std::sqrt(q/r2(p));
+                p(1) *= k;
+                p(2) *= k;
+            }
+        }
+    };
+    narrow(w.near, 1);
+    narrow(w.far, 0);
     return w;
 }
 
 prop_wake propeller::wake(const wake_state &a, int steps)
 {
-    wake_state keep = {ux_, wt_, va_strip_};
-    ux_ = a.ux; wt_ = a.wt; va_strip_ = a.va;
+    wake_state keep = {ux_, wt_, va_strip_, far_};
+    ux_ = a.ux; wt_ = a.wt; va_strip_ = a.va; far_ = a.far;
     prop_wake w = wake(steps);
-    ux_.swap(keep.ux); wt_.swap(keep.wt); va_strip_.swap(keep.va);
+    ux_.swap(keep.ux); wt_.swap(keep.wt); va_strip_.swap(keep.va); far_.swap(keep.far);
     return w;
 }
 
@@ -215,6 +256,8 @@ void propeller::solve_steady(const std::vector<Vec3> &Vin, const MatX &flux)
     double last = 1.0e300, keep = 0.3;
     int most = set_.align;
     const MatX x0 = ux_, t0 = wt_;
+    const VecX f0 = far_;
+    VecX f1, f;
     MatX x1, t1, x, t;                                          // twice the velocities at the first wake, at the present one
     for(nalign_ = 0; ; ++nalign_)
     {
@@ -224,7 +267,8 @@ void propeller::solve_steady(const std::vector<Vec3> &Vin, const MatX &flux)
         if(std::fabs(k - last) < set_.tol*(1.0 - keep)/0.7 || most == 0 || keep == 1.0) break;          // a smaller step changes less
         const bool leap = align(x, t) > 2.0 && nalign_ > 0;
         if(!leap && nalign_ >= most) break;
-        if(nalign_ == 0) {x1 = x; t1 = t;}
+        if(set_.contract) f = far_speed();
+        if(nalign_ == 0) {x1 = x; t1 = t; f1 = f;}
         last = k;
         if(leap)
         {
@@ -232,6 +276,8 @@ void propeller::solve_steady(const std::vector<Vec3> &Vin, const MatX &flux)
             wt_ = t0;
             x = x1;
             t = t1;
+            f = f1;
+            far_ = f0;
             last = 1.0e300;
             most = 4*set_.align;
             keep = nalign_ < most ? 0.5*(1.0 + keep) : 1.0;     // 1: it stays there
@@ -243,7 +289,9 @@ void propeller::solve_steady(const std::vector<Vec3> &Vin, const MatX &flux)
                 ux_(i, j) = keep*ux_(i, j) + step*0.5*x(i, j);
                 wt_(i, j) = keep*wt_(i, j) + step*0.5*t(i, j);
             }
+        if(set_.contract) far_ = keep*far_ + step*f;
     }
+    if(set_.layers) layer_friction();
 }
 
 void propeller::steady(double Va, double n)
@@ -364,7 +412,7 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
         if(!(set_.follow < 0.5)) throw std::runtime_error("propeller: the wake follows the speed between shapes at less than half of it to each side");
         through0_ = through();
         ratio_ = 1.0;
-        const wake_state mid = {ux_, wt_, va_strip_};
+        const wake_state mid = {ux_, wt_, va_strip_, far_};
         const std::vector<double> cf = cf_;
         const int n = nalign_;
         for(int k = 0; k < 2; ++k)
@@ -382,8 +430,8 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
             });
             for(size_t j = 0; j < mid.va.size(); ++j) va_strip_[j] = s*mid.va[j];
             solve_steady(Vs, Qs);
-            side_[k] = {ux_, wt_, va_strip_};
-            ux_ = mid.ux; wt_ = mid.wt; va_strip_ = mid.va;
+            side_[k] = {ux_, wt_, va_strip_, far_};
+            ux_ = mid.ux; wt_ = mid.wt; va_strip_ = mid.va; far_ = mid.far;
         }
         cf_ = cf;
         nalign_ = n;
@@ -694,7 +742,8 @@ void propeller::save(state_out &o) const
     o.d(va_); o.d(n_); o.d(t_);
     o.vd(cf_); o.vd(va_strip_);
     o.m(ux_); o.m(wt_);
-    if(set_.follow > 0.0) {o.d(through0_); for(const wake_state &a : side_) {o.m(a.ux); o.m(a.wt); o.vd(a.va);}}
+    if(set_.contract) o.m(far_);
+    if(set_.follow > 0.0) {o.d(through0_); for(const wake_state &a : side_) {o.m(a.ux); o.m(a.wt); o.vd(a.va); if(set_.contract) o.m(a.far);}}
     bem_.save(o, cavitates());
     if(cavitates()) for(const MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) o.m(*q);
     if(vapour_)
@@ -717,6 +766,8 @@ bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow
     o.m(ux_); o.m(wt_);
     if(!o.ok || !(n_ > 0.0) || (int)va_strip_.size() != set_.ns + 1 || (int)cf_.size() != set_.ns || ux_.cols() != set_.ns + 1 || ux_.rows() != (int)age_.size()
        || wt_.cols() != ux_.cols() || wt_.rows() != ux_.rows()) return false;
+    auto far = [&](VecX &q) {MatX a; o.m(a); if(!o.ok || a.cols() != 1 || a.rows() != set_.ns) return false; q = a.col(0); return true;};
+    if(set_.contract && !far(far_)) return false;
     omega_ = 2.0*M_PI*n_;
     inflow_ = inflow;
     vin_.assign(geo_.blades, std::vector<Vec3>(bem_.panels(), Vec3::Zero()));
@@ -728,6 +779,7 @@ bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow
         {
             o.m(a.ux); o.m(a.wt); o.vd(a.va);
             if(!o.ok || a.ux.rows() != ux_.rows() || a.ux.cols() != ux_.cols() || a.wt.rows() != ux_.rows() || a.wt.cols() != ux_.cols() || a.va.size() != va_strip_.size()) return false;
+            if(set_.contract && !far(a.far)) return false;
         }
         more_wakes();
     }
@@ -781,6 +833,19 @@ prop_load_sum propeller::load(int first, int last, int k) const
 prop_load_sum propeller::blade(int k) const
 {
     prop_load_sum s = load(0, blade_.panels(), k);
+    if(set_.edge > 0.0)
+    {
+        const Mat3 R = turn(angle(k));
+        for(int j = 0; j < set_.ns; ++j)
+        {
+            Vec3 f, m;
+            leading_edge(j, k, &f, &m);
+            s.Fe += R*f;
+            s.Me += R*m;
+        }
+        s.F += s.Fe;
+        s.M += s.Me;
+    }
     if(cf6_.cols()) for(int j = 0; j < lines(); ++j) {s.F -= cf6_.col(k*lines() + j).head(3); s.M -= cf6_.col(k*lines() + j).tail(3);}
     return s;
 }
@@ -791,7 +856,7 @@ prop_load_sum propeller::blades() const
     for(int k = 0; k < geo_.blades; ++k)
     {
         const prop_load_sum b = blade(k);
-        s.F += b.F; s.M += b.M; s.Ff += b.Ff; s.Mf += b.Mf;
+        s.F += b.F; s.M += b.M; s.Ff += b.Ff; s.Mf += b.Mf; s.Fe += b.Fe; s.Me += b.Me;
     }
     return s;
 }

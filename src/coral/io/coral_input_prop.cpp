@@ -84,6 +84,15 @@ namespace
         s.rho = rho;
         s.nu = it.get("nu", 1.19e-6);
         if(const int i = it.find("panels"); i >= 0) {s.nc = (int)it.num(i + 1); s.ns = (int)it.num(i + 2); s.nh = (int)it.num(i + 3);}
+        if(it.has("performance"))
+        {
+            s.contract = s.layers = true;
+            s.edge = 1.1556;
+            s.trip = it.get("trip", s.trip);
+            s.roughness = it.get("roughness", s.roughness);
+            if(!(s.nu > 0.0) || s.trip >= 0.97 || s.roughness < 0.0) it.fail("performance: nu > 0, trip < 0.97, roughness >= 0");
+        }
+        else if(it.has("trip") || it.has("roughness")) it.fail("trip and roughness: with performance");
         return s;
     }
 
@@ -363,36 +372,80 @@ namespace
         m.add_load(std::make_unique<hull_pressure>(hull, p, rho, s));
     }
 
+    // revolutions at which the propeller has the thrust T [N] at the speed V [m/s]
+    double rate_for_thrust(propeller &p, double T, double V)
+    {
+        const prop_geometry &g = p.geometry();
+        auto miss = [&](double n) {p.steady(V, n); return p.KT()*p.settings().rho*n*n*std::pow(g.D, 4)/T - 1.0;};
+        double n0 = V/(0.9*g.section(0.35*g.D).pitch), f0 = miss(n0), n1 = n0*(f0 < 0.0 ? 1.15 : 0.95), f1 = miss(n1);
+        for(int i = 0; i < 30; ++i)
+        {
+            if(std::fabs(f1) < 1.0e-5) return n1;
+            // the thrust grows with the revolutions; no step beyond a quarter of them
+            const double slope = (f1 - f0)/(n1 - n0), d = slope > 0.0 ? -f1/slope : f1 < 0.0 ? n1 : -n1, n = n1 + std::clamp(d, -0.25*n1, 0.25*n1);
+            n0 = n1;
+            f0 = f1;
+            n1 = n;
+            f1 = miss(n1);
+        }
+        throw std::runtime_error("no revolutions for this thrust");
+    }
+
     void open_water(const input_item &it, double rho, const std::string &dir, bool check_only, std::ostream &out)
     {
         const std::string name = it.word(1), save = it.has("save") ? it.word("save") : name + "_open_water.dat";
         const prop_geometry g = geometry(it, dir);
         const prop_settings s = settings(it, rho);
-        const double n = it.need("rps");
-        const int i = it.find("J");
-        if(i < 0) it.fail("'J <from> <to> <number>' is required");
-        const double a = it.num(i + 1), b = it.num(i + 2);
-        const int k = (int)it.num(i + 3);
-        if(!(a > 0.05) || k < 1 || (k > 1 && !(b > a))) it.fail("J: 0.05 < from < to, number >= 1");
+        const bool wanted = it.has("thrust"), full = it.has("performance");
+        const double T = wanted ? it.need("thrust") : 0.0, V = wanted ? it.need("speed") : 0.0;
+        double n = wanted ? 0.0 : it.need("rps"), a = 0.0, b = 0.0;
+        int k = 1;
+        if(!wanted)
+        {
+            const int i = it.find("J");
+            if(i < 0) it.fail("'J <from> <to> <number>' is required");
+            a = it.num(i + 1);
+            b = it.num(i + 2);
+            k = (int)it.num(i + 3);
+            if(!(a > 0.05) || k < 1 || (k > 1 && !(b > a))) it.fail("J: 0.05 < from < to, number >= 1");
+        }
+        else if(!(T > 0.0) || !(V > 0.0)) it.fail("thrust and speed > 0");
         it.finish();
         if(check_only) return;
         propeller p(g, s);
+        if(wanted)
+        {
+            n = rate_for_thrust(p, T, V);
+            a = V/(n*g.D);
+        }
         FILE *f = std::fopen(in_folder(save, dir).c_str(), "w");
         if(!f) it.fail("cannot write " + save);
-        std::fprintf(f, "# REEF3D::CORAL propeller_open_water %s: %s, D %g m, %g rps, rho %g, nu %g, panels %d %d %d\n# J KT KQ eta KT_pot KQ_pot (without friction)\n",
-                     name.c_str(), g.name.c_str(), g.D, n, s.rho, s.nu, s.nc, s.ns, s.nh);
+        std::fprintf(f, "# REEF3D::CORAL propeller_open_water %s: %s, D %g m, %g rps, rho %g, nu %g, panels %d %d %d%s\n# J KT KQ eta KT_pot KQ_pot (without friction)%s\n",
+                     name.c_str(), g.name.c_str(), g.D, n, s.rho, s.nu, s.nc, s.ns, s.nh, full ? ", performance" : "", full || wanted ? " thrust [N] torque [N m] power [W]" : "");
         try
         {
             for(int q = 0; q < k; ++q)
             {
                 const double J = k > 1 ? a + (b - a)*q/(k - 1.0) : a;
                 p.steady(J*n*g.D, n);
-                std::fprintf(f, "%.4f %.5f %.6f %.4f %.5f %.6f\n", J, p.KT(), p.KQ(), J/(2.0*M_PI)*p.KT()/p.KQ(), p.KT_potential(), p.KQ_potential());
+                std::fprintf(f, "%.4f %.5f %.6f %.4f %.5f %.6f", J, p.KT(), p.KQ(), J/(2.0*M_PI)*p.KT()/p.KQ(), p.KT_potential(), p.KQ_potential());
+                const double w = s.rho*n*n*std::pow(g.D, 4), Q = p.KQ()*w*g.D;
+                if(full || wanted) std::fprintf(f, " %.6g %.6g %.6g", p.KT()*w, Q, 2.0*M_PI*n*Q);
+                std::fprintf(f, "\n");
             }
         }
         catch(...) {std::fclose(f); throw;}
         std::fclose(f);
-        out << "CORAL: propeller_open_water " << name << ": " << k << " points, " << save << std::endl;
+        out << "CORAL: propeller_open_water " << name << ": ";
+        if(wanted)
+        {
+            const double Q = p.KQ()*s.rho*n*n*std::pow(g.D, 5);
+            char l[200];
+            std::snprintf(l, sizeof(l), "%.5g 1/s, J %.4f, power %.5g W, efficiency %.4f, ", n, a, 2.0*M_PI*n*Q, T*V/(2.0*M_PI*n*Q));
+            out << l;
+        }
+        else out << k << " points, ";
+        out << save << std::endl;
     }
 }
 

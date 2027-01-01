@@ -60,8 +60,13 @@ Author: Ahmet Soydan
 //        density: rho; channels <name>_thrust [N] _torque [N m] _KT _KQ (blades with friction) _J (mean speed through the disc
 //        over n D) _side _up (forces across the shaft on the propeller, in its own axes: y = z x downstream) _blade1 (thrust of a blade)
 //        _flux [m^3/s] (net source strength of the blades and the hub, 0 but for the size of the panels))
-//   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> [nu <..>] [panels <nc> <ns> <nh>] [save <file>]
-//        (KT, KQ and efficiency in uniform inflow, computed while the input is read; written to save (<name>_open_water.dat))
+//   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> | speed <m/s> thrust <N> [nu <..>] [panels <nc> <ns> <nh>] [save <file>]
+//        [performance [trip <x/c>] [roughness <m>]]
+//        (KT, KQ and efficiency in uniform inflow, computed while the input is read; written to save (<name>_open_water.dat). speed and thrust: the revolutions and the
+//        power for that thrust.
+//        performance, here and in 'propeller': for thrust and power, the parts of a real fluid in coral/prop/coral_prop_viscous.cpp: a wake that becomes narrower, a vortex where the
+//        flow leaves the nose of a section, friction by the boundary layers. A model: laminar where the layers are; trip 0: turbulent from the nose on, as on a ship; roughness: height
+//        of the sand on her blades (ITTC 1978: 30e-6). How far to trust it: coral/prop/README.md)
 //   slipstream <foil> <propeller> [thickness <t/c>] [core <0.1>] [no_contraction] [no_width] [one_way] [behind_hull [no_answer]] [blade_rate [<32>]]
 //        (after the lines of both: a rudder behind the propeller, both solved in turn: the rudder in the mean velocities of the propeller over a blade passage, the
 //        propeller in those of the rudder, coral/io/coral_slipstream.h. thickness: of the rudder, NACA four-digit sections: it slows the water at the propeller and feels

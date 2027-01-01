@@ -33,7 +33,7 @@ Author: Ahmet Soydan
 //
 // Not in it: the flow along the span and the rotation, a bubble with laminar separation, the turbulence of the water ahead (it makes the
 // layer turbulent earlier), roughness, what the layer does to the flow outside. Compared with XFOIL and with measurements: README.md.
-// Only the sound of the trailing edges uses it (coral/acoustic/): the friction of coral_prop_flow.h stays that of the whole section.
+// It serves the sound of the trailing edges (coral/acoustic/) and, with 'performance', the friction of the blades (coral_prop_viscous.cpp).
 
 #ifndef CORAL_PROP_BOUNDARY_H_
 #define CORAL_PROP_BOUNDARY_H_
