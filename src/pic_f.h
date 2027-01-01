@@ -321,6 +321,9 @@ private:
     bool beyond_waves(double x) const { return (wavein && x<xglo_s) || (outflowsrc && x>=xglo_e); }
     bool wavein = false;                                // the ghost cells of x-min have particles for the waves (with inflowsrc)
     bool outflowsrc = false;                            // those of x-max
+    bool levelend = false;                              // x-max is open at a fixed water level (F 62), without discharge and waves
+    double reservoir_speed(lexer*, fdm*, double y, double z, double u) const;
+    bool dry_row(lexer*, fdm*, double x, double y, double z);
     std::vector<char> awaend;                           // per boundary cell (y, z) at x-max: active absorption
 
     // checkpoints (pic_f_ckpt.cpp)

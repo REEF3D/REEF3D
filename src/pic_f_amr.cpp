@@ -550,6 +550,10 @@ void pic_f_amr::start(lexer *p, fdm *a, ghostcell *pgc)
     if(g0->inflowsrc)
     g0->inflow_seed(p,a,pgc);
 
+    // the reservoir behind an open end at a fixed level, on level 0 as well
+    if(g0->outflowsrc)
+    g0->wave_rows(p,a,pgc);
+
     volume();
 
     // N 40 5: the surface of the corrected particles (pic_f::start)
