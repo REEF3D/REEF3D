@@ -25,6 +25,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
+#include"hydro_sflow.h"
 #include<cmath>
 #include<mpi.h>
 
@@ -462,7 +463,7 @@ void sflow_amr::si_nh_solve(lexer *p, ghostcell *pgc, rsi_result &res)
     res.wd_iter = 0;
     res.dry = 0;
 
-    for(int wdit=0; wdit<(p->A229==1 ? 20 : 1); ++wdit)
+    for(int wdit=0; wdit<hydro_sflow::wdpass(p); ++wdit)
     {
         ++res.wd_iter;
 
