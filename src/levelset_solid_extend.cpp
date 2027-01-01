@@ -330,9 +330,20 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         all.push_back(m*nk);
         const std::vector<int> &cols = narrow ? M.near : all;
 
+        // the columns in the threads of the host (one-step schemes with N 60)
+        auto columns = [&](auto &&fn)
+        {
+            const int m = int(cols.size());
+            host_par_if(m,long(m)*nk,[&](int m0, int m1)
+            {
+            for(int q=m0; q<m1; ++q)
+            fn(cols[q]);
+            });
+        };
+
         // sees 1: the fluid cells that see the free surface, air 1: the fluid cells with f < 0
         // (the end of the partition or of a patch in a column counts as open)
-        for(int c : cols)
+        columns([&](int c)
         {
             std::fill(&sees[c],&sees[c]+nk,0);
             std::fill(&air[c],&air[c]+nk,0);
@@ -369,7 +380,7 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
                 else
                 open = 1;
             }
-        }
+        });
 
         // the values of the layers. Ghost cells of g are read across a partition edge or a periodic edge only
         const bool edges = p->mpi_size>1 || xm || xp || ym || yp || zm || zp;
@@ -382,24 +393,24 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         double *g = gf.V;
 
         if(edges || !narrow)
-        std::copy(f.V,f.V+n,g);
+        host_range(long(n),[&](long s, long e) { std::copy(f.V+s,f.V+e,g+s); });
 
         // lay 0: the fluid that sees the free surface; the cells to do (med): the other fluid, then
         // the solid.  Around a patch of the mesh refinement the fluid that does not see the free
         // surface is a source with its own level set (the level it carries on the coarser level is
         // not known on the patch; its level set follows the solids there, which are tied to the free
         // surface).  Across a partition edge the level comes with the exchange.
-        for(int c : cols)
+        columns([&](int c)
         {
-            i = c/si + p->imin;
-            j = (c/sj)%p->jmax + p->jmin;
+            const int i = c/si + p->imin;
+            const int j = (c/sj)%p->jmax + p->jmin;
 
             if(!edges && narrow)
             std::copy(f.V+c,f.V+c+nk,g+c);
 
             for(int q=c; q<c+nk; ++q)
             {
-            k = q-c + p->kmin;
+            const int k = q-c + p->kmin;
             lay[q] = unreached;
             med[q] = 0;
             src[q] = 0;
@@ -414,7 +425,7 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
                 lay[q] = 0;
             }
             }
-        }
+        });
 
         // the layers of the cells med from the cells src next to them
         std::vector<std::vector<int> > band(1);
@@ -422,8 +433,15 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         {
             const int l0 = int(band.size());
             band.push_back(std::vector<int>());
-            for(int c : cols)
-            for(int q=c; q<c+nk; ++q)
+            const int m = int(cols.size()), parts = std::min(m,64);
+            std::vector<std::vector<int> > part(parts);
+
+            // (the parts one after the other: the order of the columns)
+            host_par_if(parts,long(m)*nk,[&](int p0, int p1)
+            {
+            for(int b=p0; b<p1; ++b)
+            for(int x=int(long(m)*b/parts); x<int(long(m)*(b+1)/parts); ++x)
+            for(int c=cols[x], q=c; q<c+nk; ++q)
             if(med[q] && lay[q]==unreached)
             {
                 const int ii = q/si, jj = (q/sj)%p->jmax, kk = q%p->kmax;
@@ -431,8 +449,13 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
                 if((ii>0 && from(q-si)) || (ii<p->imax-1 && from(q+si))
                 || (jd && jj>0 && from(q-sj)) || (jd && jj<p->jmax-1 && from(q+sj))
                 || (kk>0 && from(q-sk)) || (kk<p->kmax-1 && from(q+sk)))
-                band[l0].push_back(q);
+                part[b].push_back(q);
             }
+            });
+
+            for(const std::vector<int> &b : part)
+            band[l0].insert(band[l0].end(),b.begin(),b.end());
+
             for(int q : band[l0])
             lay[q] = l0;
 
@@ -465,14 +488,17 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         // the one that does: the air over a dry sill in front of a gate takes the level in front of
         // the gate through the air, however near the water behind the gate is (through the leaf, or
         // in the gap at its heel)
-        for(int c : cols)
+        columns([&](int c)
+        {
         for(int q=c; q<c+nk; ++q)
         src[q] = lay[q]==0;
+        });
         layers(true);
 
         // 2. the solid, from the fluid next to it: the level the fluid carries (its own level set in
         // a pocket no fluid that sees the free surface reaches)
-        for(int c : cols)
+        columns([&](int c)
+        {
         for(int q=c; q<c+nk; ++q)
         {
             if(layer[q]==0 && lay[q]==unreached)
@@ -481,6 +507,7 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
             src[q] = layer[q]==0;
             med[q] = insolid[q];
         }
+        });
         layers(false);
 
         // (every rank takes part in the ghost cell exchange)
