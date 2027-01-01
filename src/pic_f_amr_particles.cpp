@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"cell_index.h"
 #include<algorithm>
 #include<cmath>
 #include<cstring>
@@ -290,18 +291,48 @@ bool pic_f_amr::leaf(double x, double y, double z, int &l, int *I) const
     return true;
 }
 
+// A particle at the surface with a part of the water of a sub-cell (pic_f::seed, pic_f::inflow_seed) is a layer: as wide
+// as the spacing of the particles of its grid, as thick as its water. h: that spacing in x, y, z, to split it so; else null.
+// c: its cell of grid g
+const double* pic_f_amr::layer(int g, const int *c, const pic_data &q, double *h)
+{
+    pic_f &f = F(g);
+    lexer *p = pamr->glex(g);
+
+    if(f.porous || q.d!=0.0)
+    return nullptr;
+
+    h[0] = p->DXN[c[0]+marge]/double(f.npd);
+    h[1] = p->j_dir==1 ? p->DYN[c[1]+marge]/double(f.npd) : 1.0;
+    h[2] = p->DZN[c[2]+marge]/double(f.npd);
+
+    const double full = q.vol/(h[0]*h[1]*h[2]);
+
+    if(full<0.2 || full>1.3 || std::fabs(full-1.0)<1.0e-6)
+    return nullptr;
+
+    return pamr->gfd(g)->phi.V[cell_index(p,c[0],c[1],c[2])]<double(f.npd)*h[2] ? h : nullptr;
+}
+
 // 2 per direction, each with its part of the water, at the quarter points of the square (cube) of the particle;
-// the velocity there from the gradients (APIC), the same gradients
-void pic_f_amr::children(const pic_data &q, std::vector<pic_data> &out)
+// the velocity there from the gradients (APIC), the same gradients. With h (pic_f_amr::layer) at the quarter points of the
+// layer, one below half of its thickness: as a cube it left gaps between its children and those of its neighbours, and
+// the surface behind the edge of a patch was a pattern of lumps
+void pic_f_amr::children(const pic_data &q, std::vector<pic_data> &out, const double *h)
 {
     const double s = 0.25*(dim==3 ? std::cbrt(q.vol) : std::sqrt(q.vol));
+    const double thick = h!=nullptr ? q.vol/(h[0]*h[1]) : 0.0;
+    const double sx = h!=nullptr ? 0.25*h[0] : s;
+    const double sy = h!=nullptr ? 0.25*h[1] : s;
+    const double sz = h!=nullptr ? 0.25*thick : s;
+    const int ne = h!=nullptr && thick<0.5*h[2] ? 1 : 2;
 
     for(int a=0; a<2; ++a)
     for(int b=0; b<(dim==3 ? 2 : 1); ++b)
-    for(int e=0; e<2; ++e)
+    for(int e=0; e<ne; ++e)
     {
         pic_data c = q;
-        const double d[3] = {a==0 ? -s : s, dim==3 ? (b==0 ? -s : s) : 0.0, e==0 ? -s : s};
+        const double d[3] = {a==0 ? -sx : sx, dim==3 ? (b==0 ? -sy : sy) : 0.0, ne==1 ? 0.0 : (e==0 ? -sz : sz)};
 
         c.x += d[0];
         c.y += d[1];
@@ -313,7 +344,7 @@ void pic_f_amr::children(const pic_data &q, std::vector<pic_data> &out)
         c.u += q.b[0]*d[0] + q.b[1]*d[1] + q.b[2]*d[2];
         c.v += q.b[3]*d[0] + q.b[4]*d[1] + q.b[5]*d[2];
         c.w += q.b[6]*d[0] + q.b[7]*d[1] + q.b[8]*d[2];
-        c.vol = q.vol/(dim==3 ? 8.0 : 4.0);
+        c.vol = q.vol/double(ne*(dim==3 ? 4 : 2));
         out.push_back(c);
     }
 }
@@ -399,12 +430,19 @@ void pic_f_amr::ghosts(bool vel)
                 {
                     const double Vl = f.cellvolume(p,c[0],c[1],c[2])/double(f.npc)/std::pow(2.0,dim*(l-lg));
 
+                    double hs[3];
+                    const double *hl = one[0].vol>2.0*Vl ? layer(g,c,q,hs) : nullptr;
+
                     while(one[0].vol>2.0*Vl)
                     {
                         two.clear();
                         for(const auto &t : one)
-                        children(t,two);
+                        children(t,two,hl);
                         one.swap(two);
+
+                        for(int d=0; d<3; ++d)
+                        if(d!=1 || dim==3)
+                        hs[d] *= 0.5;
                     }
                 }
 
@@ -585,8 +623,8 @@ void pic_f_amr::still_level()
     P.resize(w);
 }
 
-// a particle to the grid of its leaf cell, split until it has the size of the level
-void pic_f_amr::place(const pic_data &q0, int depth, std::vector<std::vector<pic_data>> &fresh, std::vector<std::vector<double>> &sb)
+// a particle to the grid of its leaf cell, split until it has the size of the level; h: pic_f_amr::layer
+void pic_f_amr::place(const pic_data &q0, int depth, std::vector<std::vector<pic_data>> &fresh, std::vector<std::vector<double>> &sb, const double *h)
 {
     // beyond a periodic side: in again on the other one
     pic_data q = q0;
@@ -613,8 +651,13 @@ void pic_f_amr::place(const pic_data &q0, int depth, std::vector<std::vector<pic
     if(depth<8 && l>0 && q.vol>2.0*volref(l,I))
     {
         std::vector<pic_data> ch;
-        children(q,ch);
+        children(q,ch,h);
         ++nsplit;
+
+        double half[3] = {0.0,1.0,0.0};
+        if(h!=nullptr)
+        for(int d=0; d<3; ++d)
+        half[d] = (d!=1 || dim==3) ? 0.5*h[d] : h[d];
 
         for(size_t m=0; m<ch.size(); ++m)
         {
@@ -643,7 +686,7 @@ void pic_f_amr::place(const pic_data &q0, int depth, std::vector<std::vector<pic
             t.xn[d] -= 0.99*x[d];
             }
 
-            place(t,depth+1,fresh,sb);
+            place(t,depth+1,fresh,sb,h!=nullptr ? half : nullptr);
         }
 
         return;
@@ -710,13 +753,18 @@ void pic_f_amr::rehome(bool all)
             continue;
             }
 
-            place(q,0,fresh,sb);
+            // (the cell it comes from: at most one outside of its grid)
+            const int c[3] = {std::min(std::max(f.cell(p->XN,p->knox,q.x),0),p->knox-1),
+                              p->j_dir==1 ? std::min(std::max(f.cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0,
+                              std::min(std::max(f.cell(p->ZN,p->knoz,q.z),0),p->knoz-1)};
+            double h[3];
+            place(q,0,fresh,sb,layer(g,c,q,h));
         }
         f.P.resize(w);
     }
 
     for(const auto &q : pool)
-    place(q,0,fresh,sb);
+    place(q,0,fresh,sb,nullptr);
     pool.clear();
 
     if(nr>1)
