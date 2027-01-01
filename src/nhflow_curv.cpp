@@ -23,6 +23,7 @@ Author: Hans Bihs
 #include"nhflow_curv.h"
 #include"sediment_curv.h"
 #include"sflow_curv.h"
+#include"open_edge.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"slice.h"
@@ -395,11 +396,15 @@ void nhflow_curv::bc_fluxes(lexer *p, fdm_nhf *d, int comp, double *Fx, double *
     for(int kk=0; kk<p->knoz; ++kk)
     if(p->flag1[C(ii,jj,kk)]>0)
     {
-        if(p->flag1[C(ii-1,jj,kk)]<0 && (comp<4 || inflow==1))
-        Fx[C(ii-1,jj,kk)] = flux(1,ii-1,jj,C(ii-1,jj,kk),d->eta(ii-1,jj),d->dfx(ii,jj),inflow);
+        // (the walls of solids inside the grid are closed, open_edge.h)
+        const int openw = (inflow==1 && p->flag1[C(ii-1,jj,kk)]<0 && !solid_xface(p,C(ii-1,jj,kk),p->origin_i+ii,0)) ? 1 : 0;
+        const int opene = (outflow==1 && p->flag1[C(ii+1,jj,kk)]<0 && !solid_xface(p,C(ii+2,jj,kk),p->origin_i+ii+1,p->gknox-1)) ? 1 : 0;
+
+        if(p->flag1[C(ii-1,jj,kk)]<0 && (comp<4 || openw==1))
+        Fx[C(ii-1,jj,kk)] = flux(1,ii-1,jj,C(ii-1,jj,kk),d->eta(ii-1,jj),d->dfx(ii,jj),openw);
         
-        if(p->flag1[C(ii+1,jj,kk)]<0 && (comp<4 || outflow==1))
-        Fx[C(ii+1,jj,kk)] = flux(1,ii+1,jj,C(ii+2,jj,kk),d->eta(ii+2,jj),d->dfx(ii+1,jj),outflow);
+        if(p->flag1[C(ii+1,jj,kk)]<0 && (comp<4 || opene==1))
+        Fx[C(ii+1,jj,kk)] = flux(1,ii+1,jj,C(ii+2,jj,kk),d->eta(ii+2,jj),d->dfx(ii+1,jj),opene);
     }
     
     // j-faces (open: the y edges of iowave)

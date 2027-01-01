@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include"nhflow_curv.h"
 #include"sflow_curv.h"
 #include"patchBC_codes.h"
+#include"open_edge.h"
 #include"met_forcing.h"
 #include<chrono>
 #include<cmath>
@@ -205,7 +206,6 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
     {
     const int inflow_open  = (p->B98>=3 || p->B60>=1) ? 1 : 0;
     const int outflow_open = (p->B99>=3 || p->B60>=1) ? 1 : 0;
-    const int open_side[5] = {0,p->open_xm,p->open_yp,p->open_ym,p->open_xp};
     std::vector<int> fl;
     std::vector<double> fg;
     int nother = 0;
@@ -233,7 +233,7 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
         // 0 wall, 1 discharge, 2 level, 3 Riemann, 4 Flather (bc_type of the CPU)
         int type = 0;
 
-        if(open_side[cs]==1 && m->method[cs]>0)
+        if(open_edge(p,cs,bc,i,j) && m->method[cs]>0)
         {
         const int me = m->method[cs];
         type = me==3 ? 3 : (me==4 ? 4 : (me==5 ? 2 : (me==6 ? 1 : 0)));
