@@ -2676,6 +2676,136 @@ inline void rmg_tail_run(constant rmg_tail &X, device char *B, unsigned tid, uns
     }
 }
 
+//  The outer iteration of the composite solve of a refined grid (reefmg_composite::solve_outer) in double-float: x and b of
+//  every level as rmg_df, the residual with the exact rows in single precision for the inner solve. The regular columns
+//  from their RMG_MCN numbers (planes as rmg_dfcol_load, mc the leading, mcl the low parts) and the factors of the layers
+//  (ml, mll), the other unknowns from a list of rows. cls, one byte per column: 1 a regular column, 2 all its nodes are
+//  unknowns of the leaf. Compiled without fast math, as the block of N 28
+
+//  f = sc (b - A x) in the regular leaf column of work item (m,r)
+inline void rmg_dx_resid(const rmg_lp P, float sc, int m, int r, const device rmg_df *b, const device rmg_df *x,
+                         device float *f, const device unsigned char *cls,
+                         const device float *mc, const device float *mcl, const device float *ml, const device float *mll)
+{
+    if(m>=P.hh)
+    return;
+    const rmg_ijk c = rmg_cell(m,r,0,P.ny);
+    if(!c.ok || c.i>=P.nx)
+    return;
+    const int qc = rmg_q(c.i,c.j,0,P.hh,P.si,P.sk);
+    if((cls[qc] & 2)==0)
+    return;
+    const int o = (1-2*c.c)*P.hh;
+    const int dn = P.si+o, ds = o-P.si, dw = o+c.b, de = o+c.b-1;
+    rmg_dfp D;
+    D.nx = P.nx; D.ny = P.ny; D.nz = P.nz; D.hh = P.hh; D.si = P.si; D.sk = P.sk;
+    D.n = 0; D.g = 0; D.mode = 0; D.ah = 0.0f; D.al = 0.0f; D.bh = 0.0f; D.bl = 0.0f; D.sc = 0; D.pad = 0;
+    const rmg_dfcol C = rmg_dfcol_load(mc,mcl,P.sk,qc);
+    const rmg_df z = rmg_dfv(0.0f,0.0f);
+    rmg_df xm = z, x0 = x[qc];
+    for(int k=0; k<P.nz; ++k)
+    {
+        const int q = qc + k*P.sk;
+        const rmg_df xp = (k<P.nz-1) ? x[q+P.sk] : z;
+        rmg_df y = rmg_df_cellrow(D,2,k,q,qc,x0,x[q+dn],x[q+ds],x[q+dw],x[q+de],xp,xm,
+                                  mc,mc,mc,mc,mc,mc,mc,mc,mc,mc,mc,mc,mc,mc,C,mc,mcl,ml,mll);
+        if(k==P.nz-1 && k>=2)
+        y = rmg_df_robx(y,mc,mcl,P.sk,qc,x[q-2*P.sk],k>=3 ? x[q-3*P.sk] : z);
+        f[q] = sc*rmg_df_sub(b[q],y).h;
+        xm = x0;
+        x0 = xp;
+    }
+}
+
+//  f = sc (b - A x) at the unknown t of a list of n rows with up to w couplings: li its place, then those of the couplings
+//  (-1 none), cf the coefficients, both by planes of cap entries
+struct rmg_dxr
+{
+    int n, w, cap;
+    float sc;
+};
+
+inline void rmg_dx_rows(const rmg_dxr G, int t, const device int *li, const device rmg_df *cf,
+                        const device rmg_df *b, const device rmg_df *x, device float *f)
+{
+    rmg_df S = rmg_dfv(0.0f,0.0f);
+    for(int m=0; m<G.w; ++m)
+    {
+        const int q = li[(m+1)*G.cap+t];
+        if(q>=0)
+        S = rmg_df_term(S,cf[m*G.cap+t],x[q]);
+    }
+    const int o = li[t];
+    f[o] = G.sc*rmg_df_sub(b[o],rmg_df_end(S)).h;
+}
+
+//  rmg_gather of a double-float vector, its weights are exact in single precision (fractions with a power of 2)
+inline void rmg_dx_gather(const rmg_gp G, int t, int k, device rmg_df *d, const device rmg_df *s,
+                          const device int *li, const device float *lw)
+{
+    rmg_df S = rmg_dfv(0.0f,0.0f);
+    for(int m=0; m<G.nm; ++m)
+    {
+        const int q = li[(m+1)*G.n+t];
+        if(q>=0)
+        S = rmg_df_term(S,rmg_dfv(lw[m*G.n+t],0.0f),s[q+k*G.sks]);
+    }
+    d[li[t]+k*G.skd] = rmg_df_end(S);
+}
+
+//  x += s u at the entries where lf is not 0
+inline void rmg_dx_add(int t, float s, device rmg_df *x, const device float *u, const device unsigned char *lf)
+{
+    if(lf[t]!=0)
+    x[t] = rmg_df_add(x[t],rmg_two_prod(s,u[t]));
+}
+
+//  the single-precision couplings of the regular column of work item (m,r) from its numbers; full 0: not the horizontal
+//  ones above the bed row, which do not change in time. The couplings of the top row beyond k-1 are added to that of k-1
+inline void rmg_dx_coef(const rmg_lp P, int full, int m, int r, const device unsigned char *cls,
+                        const device float *mc, const device float *ml,
+                        device float *cp, device float *cn, device float *cs, device float *cw, device float *ce,
+                        device float *ct, device float *cb)
+{
+    if(m>=P.hh)
+    return;
+    const rmg_ijk c = rmg_cell(m,r,0,P.ny);
+    if(!c.ok || c.i>=P.nx)
+    return;
+    const int qc = rmg_q(c.i,c.j,0,P.hh,P.si,P.sk);
+    if((cls[qc] & 1)==0)
+    return;
+    const int sk = P.sk, nz = P.nz;
+    cp[qc] = mc[10*sk+qc];
+    cn[qc] = mc[11*sk+qc];
+    cs[qc] = mc[12*sk+qc];
+    cw[qc] = mc[13*sk+qc];
+    ce[qc] = mc[14*sk+qc];
+    ct[qc] = mc[15*sk+qc];
+    cb[qc] = 0.0f;
+    const float mn = mc[qc], ms = mc[sk+qc], mw = mc[2*sk+qc], me = mc[3*sk+qc], hxy = mc[4*sk+qc];
+    const float g = mc[5*sk+qc], d = mc[6*sk+qc], e = mc[7*sk+qc], a = mc[8*sk+qc], b = mc[9*sk+qc];
+    for(int k=1; k<nz; ++k)
+    {
+        const int q = qc + k*sk;
+        const float s = ml[k];
+        const float s2 = g + s*(d + s*e);
+        const float X = (a + s*b)*ml[3*nz+k];
+        const float A = s2*ml[nz+k], B = s2*ml[2*nz+k];
+        const bool top = (k==nz-1);
+        cp[q] = hxy + A + B + (top ? mc[16*sk+qc] : 0.0f);
+        ct[q] = top ? 0.0f : -(A + X);
+        cb[q] = -(B - X) + (top ? mc[17*sk+qc] + mc[18*sk+qc] + mc[19*sk+qc] : 0.0f);
+        if(full!=0)
+        {
+            cn[q] = mn;
+            cs[q] = ms;
+            cw[q] = mw;
+            ce[q] = me;
+        }
+    }
+}
+
 )
 
 #undef device

@@ -659,6 +659,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Convect">
           <File Name="nhflow_solid_columns.h"/>
+          <File Name="nhflow_solid_map.h"/>
           <File Name="nhflow_solid_flux.h"/>
           <File Name="nhflow_flux_face.h"/>
           <VirtualDirectory Name="Scalar">
@@ -2828,6 +2829,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Laplace">
           <File Name="fnpf_laplace_cds2.cpp"/>
+          <File Name="fnpf_laplace_cds2_col.cpp"/>
           <File Name="fnpf_laplace_cds2_o4.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Initialize">

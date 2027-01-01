@@ -187,6 +187,12 @@ void fnpf_amr::lap_rows()
         if(g<0) { i0=0; i1=NX0-1; j0=0; j1=NY0-1; }
         else    { i0=EXT; i1=EXT+P[g]->nx-1; j0=EY; j1=EY+P[g]->ny-1; }
 
+        // what a solve on all grids reads of the columns (matrix_diag::fnpf_columns)
+        const bool all = (skip==nullptr && wlo==0 && wtop()==maxlev);
+        vector<char> &need = gfd(g)->M.mf.need;
+        if(all)
+        need.assign(size_t(q->knox)*size_t(q->knoy),2);
+
         for(int ii=i0; ii<=i1; ++ii)
         for(int jj=j0; jj<=j1; ++jj)
         {
@@ -196,6 +202,11 @@ void fnpf_amr::lap_rows()
             // leaf columns of the window, the hulls there on this grid's resolution)
             const int gc = (l<wtop()) ? gpatch_at(l+1,2*I,ychild(J)) : -1;
             const bool covered = (gc>=0 && (skip==nullptr || lap_wgp==nullptr || (*lap_wgp)[gc]));
+
+            const int ic = ii*q->knoy + jj;
+            if(all)
+            need[ic] = covered ? 1 : 0;
+            const int a0 = (int)L.aq.size();
 
             for(int kk=0; kk<q->knoz; ++kk)
             {
@@ -212,12 +223,82 @@ void fnpf_amr::lap_rows()
                     L.ar.push_back(r);
                 }
             }
+
+            if(!covered && (int)L.aq.size()>a0)
+            L.col.push_back({ic,fidx(q,ii,jj,0),a0,(int)L.aq.size()-a0});
         }
     }
 }
 
-// vectors, multigrids and their coefficients for this solve
-void fnpf_amr::lap_prepare(ghostcell *pgc)
+// the leaf unknowns of grid g: its leaf rows without the fixed rows (identity rows of the assembly: nodes inside a
+// resolved body), which are no unknowns: they keep their value, and no fluid row couples to them (Neumann faces).
+// Left in the composite system they took up the coarse correction across the hull and the solve needed 200
+// iterations instead of 5
+void fnpf_amr::lap_leaves(int g)
+{
+    lgrid &L = lg[g+1];
+    const matrix_diag &M = gfd(g)->M;
+    const bool hasbody = (body!=nullptr);
+    const vector<char> *reg = M.mf.on ? &M.mf.reg : nullptr;
+
+    auto fixed = [&](int r)
+    {
+        return M.p[r]==1.0 && M.n[r]==0.0 && M.s[r]==0.0 && M.w[r]==0.0 && M.e[r]==0.0 && M.t[r]==0.0 && M.b[r]==0.0;
+    };
+
+    // the fixed rows (a regular column, without its stored rows, has none); as in the last solve: the same unknowns
+    bool same = (L.stamp>=0);
+
+    if(hasbody)
+    {
+        if(L.fix.size()!=L.aq.size())
+        {
+            L.fix.assign(L.aq.size(),0);
+            same = false;
+        }
+
+        for(const lgrid::column &C : L.col)
+        {
+            const bool r0 = (reg!=nullptr && (*reg)[C.ic]!=0);
+            for(int n=C.a; n<C.a+C.n; ++n)
+            {
+                const char f = (!r0 && fixed(L.ar[n])) ? 1 : 0;
+                same = same && L.fix[n]==f;
+                L.fix[n] = f;
+            }
+        }
+    }
+
+    if(!same)
+    {
+        L.stamp = lap_stamp++;
+        L.lq.clear();
+        L.lr.clear();
+        L.run.clear();
+        for(size_t n=0; n<L.aq.size(); ++n)
+        if(!hasbody || L.fix[n]==0)
+        {
+            if(L.lq.empty() || L.aq[n]!=L.lq.back()+1)
+            L.run.push_back({L.aq[n],0});
+            ++L.run.back().second;
+            L.lq.push_back(L.aq[n]);
+            L.lr.push_back(L.ar[n]);
+        }
+        L.leaf.clear();
+    }
+
+    // A 310 5: the leaf rows of the in-column couplings of the Robin rows (xcol)
+    if(!M.xcol.empty() && L.leaf.empty())
+    {
+        lexer *q = glex(g);
+        L.leaf.assign((size_t)q->imax*q->jmax*(q->kmax+2),0);
+        for(int qq : L.lq)
+        L.leaf[qq] = 1;
+    }
+}
+
+// the unknowns, vectors and multigrids of a new layout (or of another window of grids)
+void fnpf_amr::lap_setup(ghostcell *pgc)
 {
     const int wkey = wlo*1000 + wtop() + lap_wextra;
     if(lap_layout==layout_id && lap_wkey!=wkey)
@@ -232,6 +313,9 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
 
         lap_rows();
         lap_wkey = wkey;
+
+        for(int g=-1; g<(int)P.size(); ++g)
+        gfd(g)->M.mf.geo.clear();
 
         const int n0 = p0->imax*p0->jmax*(p0->kmax+2);
         if(kv0.empty())
@@ -287,6 +371,14 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
         lap_layout = layout_id;
         tm[5] += MPI_Wtime()-ts;
     }
+}
+
+// the unknowns and the coefficients of the multigrids (or of the device) for this solve
+void fnpf_amr::lap_prepare(ghostcell *pgc)
+{
+    const int wkey = wlo*1000 + wtop() + lap_wextra;
+
+    lap_setup(pgc);
 
     // the rows of the last preparation: with a body (psi solves) or Picard passes (A 324) a stage
     // has several solves with the same rows
@@ -296,10 +388,6 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
         return;
     }
 
-    // fixed rows (identity rows of the assembly: nodes inside a resolved body) are no unknowns:
-    // they keep their value, and no fluid row couples to them (Neumann faces).  Left in the
-    // composite system they took up the coarse correction across the hull and the solve
-    // needed 200 iterations instead of 5
     const bool hasbody = (body!=nullptr);
     auto fixed = [&](const matrix_diag &M, int r)
     {
@@ -307,31 +395,7 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
     };
 
     for(int g=-1; g<(int)P.size(); ++g)
-    {
-        lgrid &L = lg[g+1];
-        const matrix_diag &M = gfd(g)->M;
-        // (without a body: all rows, those of the last solve of the layout)
-        if(!hasbody && M.xcol.empty() && L.leaf.empty() && L.lq.size()==L.aq.size() && !L.aq.empty())
-        continue;
-        L.lq.clear();
-        L.lr.clear();
-        for(size_t n=0; n<L.aq.size(); ++n)
-        if(!fixed(M,L.ar[n]))
-        {
-            L.lq.push_back(L.aq[n]);
-            L.lr.push_back(L.ar[n]);
-        }
-
-        // A 310 5: the leaf rows of the in-column couplings of the Robin rows (xcol)
-        L.leaf.clear();
-        if(!M.xcol.empty())
-        {
-            lexer *q = glex(g);
-            L.leaf.assign((size_t)q->imax*q->jmax*(q->kmax+2),0);
-            for(int qq : L.lq)
-            L.leaf[qq] = 1;
-        }
-    }
+    lap_leaves(g);
 
     // A 310 5: the in-column couplings xcol of the Robin rows (row knoz-1 to knoz-3, knoz-4, ... of the sz stencils
     // of 5 and 7 points) are added to the k-1 coupling of the row in the V-cycles of the preconditioner, as in
@@ -375,6 +439,7 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
         comp_rows(pgc);
         return;
     }
+    comp_store();
     compnew = true;
 
     // level 0: all rows of the rank grid, 7-point part (X 36, a window without level 0: none)
@@ -493,6 +558,52 @@ bool fnpf_amr::lap_same(ghostcell *pgc, int wkey)
             R.wkey = wkey;
             R.m.resize(7*n);
             same = 0;
+        }
+
+        // (on a device: the numbers of the regular columns, the rows of the other ones)
+        const matrix_diag::fnpf_columns &mf = M.mf;
+
+        if(R.col!=mf.on)
+        same = 0;
+        R.col = mf.on;
+
+        if(mf.on)
+        {
+            if(same && !(R.reg==mf.reg && R.cc==mf.col))
+            same = 0;
+
+            if(!same)
+            {
+                R.reg = mf.reg;
+                R.cc = mf.col;
+            }
+
+            const vector<int> &row = (g<0) ? rowmap0 : FP(g)->row;
+            lexer *q = glex(g);
+            const int nz = q->knoz;
+            size_t ic = 0;
+
+            for(int ii=0; ii<q->knox; ++ii)
+            for(int jj=0; jj<q->knoy; ++jj, ++ic)
+            {
+                if(mf.reg[ic] || (mf.need.size()==mf.reg.size() && mf.need[ic]==2))
+                continue;
+
+                const int *rw = row.data() + fidx(q,ii,jj,0);
+                for(int kk=0; kk<nz; ++kk)
+                if(rw[kk]>=0)
+                for(int k=0; k<7; ++k)
+                {
+                    double &s = R.m[k*n+rw[kk]];
+                    const double v = a[k][rw[kk]];
+                    if(s!=v)
+                    {
+                        same = 0;
+                        s = v;
+                    }
+                }
+            }
+            continue;
         }
 
         for(int k=0; k<7; ++k)
@@ -975,24 +1086,27 @@ void fnpf_amr::lap_core(lexer *p, ghostcell *pgc)
     lap_prepare(pgc);
     lap_tsetup(MPI_Wtime()-ts);
 
-    // right-hand side into NS
-    for(int g=-1; g<(int)P.size(); ++g)
+    // right-hand side into NS, A x into NVV
+    auto start = [&]()
     {
-        const double *R = gfd(g)->rhsvec.V.data();
-        double *b = lvec(g,NS);
-        const lgrid &L = lg[g+1];
-        for(size_t n=0; n<L.lq.size(); ++n)
-        b[L.lq[n]] = R[L.lr[n]];
-        for(int qq : L.cq)
-        b[qq] = 0.0;
-    }
+        for(int g=-1; g<(int)P.size(); ++g)
+        {
+            const double *R = gfd(g)->rhsvec.V.data();
+            double *b = lvec(g,NS);
+            const lgrid &L = lg[g+1];
+            for(size_t n=0; n<L.lq.size(); ++n)
+            b[L.lq[n]] = R[L.lr[n]];
+            for(int qq : L.cq)
+            b[qq] = 0.0;
+        }
 
-    lap_apply(-1,NVV);
+        lap_apply(-1,NVV);
+    };
 
     // N 44 < 0 (theta-Robin, A 307: the inexact solves of the corrector passes): the residual reduced by -N 44
     // relative to that of the initial guess, as REEFMG
     double tol = p->N44;
-    if(tol<0.0)
+    auto relative = [&]()
     {
         double sb=0.0, sr=0.0;
         for(int g=-1; g<(int)P.size(); ++g)
@@ -1007,6 +1121,14 @@ void fnpf_amr::lap_core(lexer *p, ghostcell *pgc)
         sb = pgc0->globalsum(sb);
         sr = pgc0->globalsum(sr);
         tol = (sb>0.0) ? -tol*sqrt(sr/sb) : 0.0;
+    };
+
+    // (on a device: comp_solve forms the residual from the rows and the right-hand sides themselves)
+    if(!comprows)
+    {
+        start();
+        if(tol<0.0)
+        relative();
     }
 
     double bn, rn;
@@ -1025,9 +1147,12 @@ void fnpf_amr::lap_core(lexer *p, ghostcell *pgc)
         {
             lmr.clear();
             compon = false;
+            comp_store();
             lap_prepare(pgc);
             compon = true;
-            lap_apply(-1,NVV);
+            start();
+            if(tol<0.0)
+            relative();
         }
     }
     if(!done)
@@ -1081,6 +1206,9 @@ void fnpf_amr::lap_picard(lexer *p, fdm_fnpf *c, ghostcell *pgc, fnpf_fsf *pf, A
     const int nouter = 1 + MAX(p->A324,0);
     double dfirst = 0.0;
 
+    // (a new layout, or after the window solves of X 36: the unknowns first, the start values are set at them)
+    lap_setup(pgc);
+
     for(int qo=0; qo<nouter; ++qo)
     {
         if(qo>0)
@@ -1108,6 +1236,10 @@ void fnpf_amr::lap_picard(lexer *p, fdm_fnpf *c, ghostcell *pgc, fnpf_fsf *pf, A
                 pold[g+1].assign(ltgt[g+1],ltgt[g+1]+(size_t)q->imax*q->jmax*(q->kmax+2));
             }
         }
+
+        for(int g=-1; g<(int)P.size(); ++g)
+        if(lg[g+1].stamp<0)
+        lap_leaves(g);
 
         if(qo==0)
         start_values(p,sv_kind,sv_time);
@@ -1184,16 +1316,20 @@ void fnpf_amr::lap_solve(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, f
     sv_time = p->simtime + (stg==1 ? 0.5 : 1.0)*p->dt;
     lap_picard(p,c,pgc,pf,[&]()
     {
+        col_mode(pgc,true);
         plap0->assemble_only = true;
         plap0->start(p,c,pgc,psolv,pf,f,Fifsf);
         plap0->assemble_only = false;
 
+        {
         comms_off guard(pgc);
         for(int id=0; id<(int)P.size(); ++id)
         {
             fnpf_amr_patch *pc = FP(id);
             pc->plap->start(pc->pp,pc->c,pgc,nullptr,pc->pf,pc->c->Fi,sval(id,stg,1));
         }
+        }
+        col_mode(pgc,false);
     });
 
     // body band
@@ -1232,16 +1368,20 @@ void fnpf_amr::lap_solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
     sv_time = t;
     lap_picard(p,c,pgc,pf,[&]()
     {
+        col_mode(pgc,true);
         plap0->assemble_only = true;
         plap0->start(p,c,pgc,psolv,pf,f[0],*D[0]);
         plap0->assemble_only = false;
 
+        {
         comms_off guard(pgc);
         for(int id=0; id<(int)P.size(); ++id)
         {
             fnpf_amr_patch *pc = FP(id);
             pc->plap->start(pc->pp,pc->c,pgc,nullptr,pc->pf,f[id+1],*D[id+1]);
         }
+        }
+        col_mode(pgc,false);
     });
     lap_kind = 0;
 

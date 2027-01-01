@@ -268,11 +268,17 @@ void fnpf_amr::theta_rows(fnpf_amr_patch &pc, slice &fs, double beta)
 
     c->M.xcol.clear();
 
+    // (a regular column without its stored rows: the change of its top row, matrix_diag::fnpf_columns)
+    typedef matrix_diag::fnpf_columns F;
+    F &mf = c->M.mf;
+
     int n=0;
     ILOOP
     JLOOP
     {
         T.colD(i,j) = 0.0;
+        const size_t ic = size_t(i)*size_t(p->knoy) + size_t(j);
+        double *cc = (mf.on && mf.reg[ic]) ? &mf.col[ic*F::NC] : nullptr;
 
         KLOOP
         if(p->flag4[IJK]>0)
@@ -293,10 +299,10 @@ void fnpf_amr::theta_rows(fnpf_amr_patch &pc, slice &fs, double beta)
             T.colB(i,j) = B;
 
             rhs[r] += mt*fs(i,j) - mt*B/D;
-            Mp[r] += -mt*A*w[1]/D;
+            (cc!=nullptr ? cc[F::r1] : Mp[r]) += -mt*A*w[1]/D;
 
             if(T.npt>2 && N>1)
-            Mb[r] += -mt*A*w[2]/D;
+            (cc!=nullptr ? cc[F::r2] : Mb[r]) += -mt*A*w[2]/D;
 
             for(int m=3; m<T.npt; ++m)
             if(N-m>=0)
@@ -317,6 +323,7 @@ void fnpf_amr::theta_solve(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f, int
     const double t0 = MPI_Wtime();
 
     dmax = xmax = 0.0;
+    col_mode(pgc,true);
 
     // the patches: free-surface derivatives, sigma grid, boundary conditions, the rows
     {
@@ -355,6 +362,8 @@ void fnpf_amr::theta_solve(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f, int
         T.fsold(i,j) = Sf(i,j);
     }
     }
+
+    col_mode(pgc,false);
 
     ltgt.assign(P.size()+1,nullptr);
     ltgt[0] = f;

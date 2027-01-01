@@ -141,6 +141,7 @@ private:
     int unit_run(lexer*, fdm*, int qn, const unit_vel&, field &P, field *const *own);
     std::vector<float> ukeep[6];          // the pressures of the last unit solves on level 0
     int ubatch[6] = {4,4,4,4,4,4}, ubox[6] = {0,0,0,0,0,0};
+    int ubicg[6] = {2,2,2,2,2,2}, ustall[6] = {0,0,0,0,0,0};
     long uiter = 0;
     long solved = -1;                     // the step whose rows are on level 0
 

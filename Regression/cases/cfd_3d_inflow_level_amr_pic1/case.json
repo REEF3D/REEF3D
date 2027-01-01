@@ -1,0 +1,17 @@
+{
+ "description": "discharge inflow (B 60) of 0.106 m of water at 2 m/s without friction, the level between the rows of particles (cells of 2 cm, rows of 1 cm), a refined box over a part of the width at the surface (G 1 1, G 15), F 81 1: the particles of the row at the surface come in with their part of the water and are split as a layer, so the surface stays even from the inflow through the box (whole particles at a longer spacing, split as cubes: uneven by 5 mm)",
+ "np": 1,
+ "steps": 400,
+ "tags": [
+  "3d",
+  "inflow",
+  "pic",
+  "singlephase",
+  "amr"
+ ],
+ "covers": [
+  "pic_f::inflow_seed: the row at the surface",
+  "pic_f_amr::layer, children: a layer at the surface is split as one"
+ ],
+ "architect": "Hans Bihs"
+}

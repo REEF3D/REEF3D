@@ -1,0 +1,21 @@
+{
+ "description": "NHFLOW sloshing in a 3D tank on two ranks, semi-implicit step (A 510 11) with A 520 2: the roll about x from tank_motion.dat (B 191 with the frequency 0) and the translation in x, y and z (B 181, B 182, B 183) at the same time.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 200,
+ "files": [
+  "tank_motion.dat"
+ ],
+ "tags": [
+  "quick",
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "closed"
+ ],
+ "covers": [
+  "ioflow_gravity: isource_nhflow, jsource_nhflow, ksource_nhflow (B 181 - B 183, B 191), read_roll with NHFLOW"
+ ],
+ "architect": "Hans Bihs"
+}

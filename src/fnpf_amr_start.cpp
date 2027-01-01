@@ -64,6 +64,10 @@ void fnpf_amr::start_values(lexer *p, int kind, double t)
     if(sv.empty())
     sv.resize(3+SVPSI);
 
+    // (the first solve of a new layout: the unknowns in lg are still those of the last one)
+    if(lap_layout!=layout_id || lg.size()!=P.size()+1)
+    return;
+
     startkind &K = sv[kind];
 
     // the form of this solve
@@ -138,18 +142,28 @@ void fnpf_amr::start_values(lexer *p, int kind, double t)
 
         double *x = ltgt[g+1];
         const double *v = w[m];
-        const vector<int> &lq = lg[g+1].lq;
 
-        if(m==4)
-        for(int q : lq)
-        x[q] = xb*x[q] + cs + v[0]*h[0][q] + v[1]*h[1][q] + v[2]*h[2][q] + v[3]*h[3][q];
-        else
-        for(int q : lq)
+        // (the nodes of a column one after the other)
+        for(const std::pair<int,int> &r : lg[g+1].run)
         {
-            double s = xb*x[q] + cs;
-            for(int a=0; a<m; ++a)
-            s += v[a]*h[a][q];
-            x[q] = s;
+            const int q1 = r.first+r.second;
+
+            if(m==4)
+            {
+                double *const __restrict y = x;
+                const float *const __restrict h0 = h[0], *const __restrict h1 = h[1], *const __restrict h2 = h[2], *const __restrict h3 = h[3];
+                const double v0 = v[0], v1 = v[1], v2 = v[2], v3 = v[3];
+                for(int q=r.first; q<q1; ++q)
+                y[q] = xb*y[q] + cs + v0*h0[q] + v1*h1[q] + v2*h2[q] + v3*h3[q];
+            }
+            else
+            for(int q=r.first; q<q1; ++q)
+            {
+                double s = xb*x[q] + cs;
+                for(int a=0; a<m; ++a)
+                s += v[a]*h[a][q];
+                x[q] = s;
+            }
         }
     }
 

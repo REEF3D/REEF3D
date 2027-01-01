@@ -1119,11 +1119,18 @@ void fnpf_theta::robin_build_mg(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *p
     
     c->M.xcol.clear();
     
+    // mesh refinement with the solves on a device: a regular column without its stored rows, the change of its top row
+    // (matrix_diag::fnpf_columns)
+    typedef matrix_diag::fnpf_columns F;
+    F &mf = c->M.mf;
+    
     int n=0;
     ILOOP
     JLOOP
     {
         colD(i,j) = 0.0;
+        const size_t ic = size_t(i)*size_t(p->knoy) + size_t(j);
+        double *cc = (mf.on && mf.amr && mf.reg[ic]) ? &mf.col[ic*F::NC] : nullptr;
         
         KLOOP
         if(p->flag4[IJK]>0)
@@ -1148,10 +1155,10 @@ void fnpf_theta::robin_build_mg(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *p
             colB(i,j) = B;
             
             rhs[r] += mt*fs(i,j) - mt*B/D;
-            Mp[r] += -mt*A*wsz[1]/D;
+            (cc!=nullptr ? cc[F::r1] : Mp[r]) += -mt*A*wsz[1]/D;
             
             if(npt>2 && N>1)
-            Mb[r] += -mt*A*wsz[2]/D;
+            (cc!=nullptr ? cc[F::r2] : Mb[r]) += -mt*A*wsz[2]/D;
             
             for(int m=3;m<npt;++m)
             if(N-m>=0)
@@ -1170,6 +1177,9 @@ double fnpf_theta::robin_solve_mg(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver 
 {
     const double t0 = pgc->timer();
     const int N = p->knoz;
+    
+    if(pamr!=nullptr && pamr->active())
+    pamr->col_mode(pgc,true);
     
     robin_build_mg(p,c,pgc,psolv,fs,R);
     

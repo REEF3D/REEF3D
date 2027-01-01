@@ -109,6 +109,10 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
             const double fr = MAX(MIN((182.5 - 0.65*psi)/150.0, 1.0), 20.0/150.0);
 
             d->ks(i,j) = MAX(MIN(fr*p->B50, ksx), ksm);
+
+            // steepness of the ripples under waves with the same psi (van Rijn 1993): 0.18 below psi = 10, zero at 250. For
+            // the pick-up of the suspended load (bedconc_VR)
+            s->rst(i,j) = d->ks(i,j)>ksm ? (psi<10.0 ? 0.18 : 2.0e-7*pow(MAX(250.0-psi,0.0),2.5)) : 0.0;
             }
         }
 

@@ -1,0 +1,17 @@
+{
+ "description": "NHFLOW sloshing in a tank pitching about an axis 0.5 m above the water (B 192, 0.3 deg, 0.9 of the first natural frequency), explicit step (SSP-RK2) with A 520 2. The angular acceleration is there larger than gravity along the tank: with its sign wrong the surface is almost three times as high and on the other side. Linear theory is met within 2 % at 0.1 deg, CFD within 3 % at 0.3 deg (Dropbox, nhflow_sloshing/validation).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 600,
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "nonhydrostatic",
+  "closed"
+ ],
+ "covers": [
+  "ioflow_gravity: isource_nhflow, ksource_nhflow (B 192), rotation"
+ ],
+ "architect": "Hans Bihs"
+}

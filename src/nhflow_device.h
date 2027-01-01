@@ -252,6 +252,9 @@ public:
     //  32 or 64: the size of a number in the arrays
     virtual int bits() const=0;
 
+    //  the numbers in half precision (nhf_h of nhflow_device_kernels_nh.h) in the place of one number of the arrays
+    virtual int half_div() const {return 1;}
+
     //  the three blocks of zeroed memory: numbers (bits()), bytes, integers; false with a message
     virtual bool alloc(long nf,long nb,long ni,void *&F,unsigned char *&B,int *&I,std::string &err)=0;
 
@@ -653,11 +656,13 @@ private:
     void si_relax(lexer*, const nhf_host_par &H);
 
     // the non-hydrostatic pressure in the semi-implicit step (nhflow_device_nh.cpp)
-    struct nh_level {int nx=0, ny=0, rx=1, ry=1, par=0; long D=0, O=0, V=0, b=0, x=0;};   // (par: the colour of column (0,0))
+    struct nh_level {int nx=0, ny=0, rx=1, ry=1, par=0; long D=0, O=0, V=0, b=0, x=0, H=0, S=0;};   // (par: the colour of column (0,0); H, S: O in half precision, its scales)
     bool cnh=false;              // A 520 > 0 with the semi-implicit step of one grid ...
     bool chist=false;            // ... a step before exists (the extrapolation of the start) ...
     static const int cm=16;      // ... the vectors of FGMRES before a restart ...
     std::vector<nh_level> cl;
+    // the smoother in half precision (single precision, more than one unknown per column; REEF3D_NHFLOW_DEVICE_HALF=0: not)
+    bool chalf=false;
     std::vector<long> cV, cZ;
     long czero=0, cpart=0, csc=0, cparts=0, cW=0;
     static const int cnv=2*cm+4; // ... the vectors b, x, V, Z and one more (cvec -2 .. 2 cm+1)
@@ -675,7 +680,7 @@ private:
         std::vector<nh_level> cl;
         std::vector<long> cV, cZ;
         long czero=0, cpart=0, csc=0, cparts=0, cW=0, creb=0;
-        bool cfresh=false, cwasfresh=false;
+        bool cfresh=false, cwasfresh=false, chalf=false;
         int csolve=0, cnb=1;
         int clast[4]={0,0,0,0};
     };

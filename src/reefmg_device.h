@@ -170,6 +170,27 @@ struct rmg_level_desc
     int ring=0;     // level 0: the ring sources of the Krylov operator (RMG_RS)
 };
 
+//  The memory of the outer iteration of the composite solve (reefmg_composite::solve_outer) for level 0 of a device: byte
+//  offsets in one block of the caller: x and b (double-float), the numbers of the regular columns (RMG_MCN planes) and the
+//  factors of the layers with their low parts, one class byte per column (rmg_kern::rmg_dx_resid)
+struct rmg_dxlay
+{
+    long x=0, b=0, mc=0, mcl=0, ml=0, mll=0, cls=0, bytes=0;
+
+    rmg_dxlay() {}
+    rmg_dxlay(const rmg_layout &L,int nz)
+    {
+        auto put=[this](long n) {const long o=bytes; bytes+=(n+255)/256*256; return o;};
+        x=put(L.sk*nz*8);
+        b=put(L.sk*nz*8);
+        mc=put(L.sk*RMG_MCN*4);
+        mcl=put(L.sk*RMG_MCN*4);
+        ml=put(4L*nz*4);
+        mll=put(4L*nz*4);
+        cls=put(L.sk);
+    }
+};
+
 class reefmg_device
 {
 public:
@@ -268,6 +289,10 @@ public:
     //  device number id, visible to the host (allocated anew where bytes is larger than before; bytes 0: as it is)
     virtual void join(reefmg_device *m)=0;
     virtual void* aux(int id,long bytes)=0;
+    //  memory of the caller (page aligned) as number id; p null: number id is given back. false: the device cannot use it
+    virtual bool aux_use(int id,void *p,long bytes)=0;
+    //  the kernels of the outer iteration are available (Metal: a library of their own, compiled on the first call)
+    virtual bool dx_ready(std::string &) {return true;}
 
     //  level 0 lies at the byte offset off of the caller's buffer b (Metal: an MTLBuffer), the memory ext0 of the next
     //  build(): the device binds that buffer itself. Metal orders launches by the buffers they use: with a buffer
@@ -397,6 +422,15 @@ protected:
     //  array a of level 0 at the n columns of the list (rmg_gather) from array b of level 0 of s; the list in aux
     //  il (places) and il+1 (weights), nm sources per column, mode 0 set, 1 add
     virtual void k_gather(int a,reefmg_device *s,int b,int il,int n,int nm,int mode)=0;
+    //  the outer iteration of the composite solve, the memory D of level 0 in aux id (rmg_dxlay): x at the columns of a
+    //  list (as k_gather, from s) ; RMG_F = sc (b - A x) in the regular leaf columns, and at the rows of a list (aux ir:
+    //  places, then the coefficients at the byte offset oc); x += s RMG_U at the bytes of aux im that are not 0; the couplings
+    //  RMG_P.. of the regular columns
+    virtual void k_dx_gather(int id,const rmg_dxlay &D,reefmg_device *s,const rmg_dxlay &S,int il,int n,int nm)=0;
+    virtual void k_dx_resid(int id,const rmg_dxlay &D,float sc)=0;
+    virtual void k_dx_rows(int id,const rmg_dxlay &D,int ir,long oi,long oc,int n,int w,int cap,float sc)=0;
+    virtual void k_dx_add(int id,const rmg_dxlay &D,float s,int im)=0;
+    virtual void k_dx_coef(int id,const rmg_dxlay &D,int full)=0;
     //  the partial sums (RMG_KD) of s added to those of this device
     virtual void k_kadd(reefmg_device *s)=0;
     reefmg_device *mst=this;     //  join: the device with the scalars

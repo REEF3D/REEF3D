@@ -56,8 +56,11 @@ void reefmg_composite::release()
 
     L.clear();
 
-    if(win!=MPI_WIN_NULL)
-    MPI_Win_free(&win);
+    dxon = false;
+    rowm = nullptr;
+    for(MPI_Win *w : {&win,&dxwin,&rowwin})
+    if(*w!=MPI_WIN_NULL)
+    MPI_Win_free(w);
 }
 
 int reefmg_composite::find(int l, int I, int J) const
@@ -153,6 +156,17 @@ void reefmg_composite::weights(int l, int I, int J, bool cubic, std::vector<std:
         return;
     }
 
+    // (the columns around the patches: that of fnpf_amr::pweights, without the terms of third and fourth order)
+    if(cubic)
+    {
+        const double c = 0.25*x*y;
+        const double v[3][3] = {{c, wx[0], -c}, {wy[0], 1.0-x*x-y*y, wy[2]}, {-c, wx[2], c}};
+        for(int a=0; a<3; ++a)
+        for(int b=0; b<3; ++b)
+        w.push_back(std::make_pair(q[a][b],float(v[a][b])));
+        return;
+    }
+
     for(int a=0; a<3; ++a)
     for(int b=0; b<3; ++b)
     w.push_back(std::make_pair(q[a][b],float(wx[a]*wy[b])));
@@ -187,7 +201,7 @@ int reefmg_composite::upload(int l, int il, const list &G)
 void reefmg_composite::lists(int l)
 {
     level &q = L[l];
-    list Gf, Gs, Gr, Gp;
+    list Gf, Gs, Gr, Gp, Gx;
     std::vector<std::pair<int,float> > w;
 
     // the columns around the patches
@@ -256,6 +270,22 @@ void reefmg_composite::lists(int l)
                 w.push_back(std::make_pair(cell(l,I+a,J+b),0.25f));
                 Gr.dst.push_back(c);
                 Gr.src.push_back(w);
+
+                // the exact operator: cubic on the 4 x 4 cells around where the level holds them all (fnpf_amr::rcub, rc4)
+                const double c4[4] = {-1.0/16.0, 9.0/16.0, 9.0/16.0, -1.0/16.0};
+                bool all = true;
+                for(int a=-1; a<=2 && all; ++a)
+                for(int b=-1; b<=2 && all; ++b)
+                all = find(l,I+a,J+b)>=0;
+                if(all)
+                {
+                    w.clear();
+                    for(int a=-1; a<=2; ++a)
+                    for(int b=-1; b<=2; ++b)
+                    w.push_back(std::make_pair(cell(l,I+a,J+b),float(c4[a+1]*c4[b+1])));
+                }
+                Gx.dst.push_back(c);
+                Gx.src.push_back(w);
             }
         }
     }
@@ -268,10 +298,16 @@ void reefmg_composite::lists(int l)
     upload(l,AX_SIB,Gs);
     upload(l,AX_PRO,Gp);
     upload(l-1,AX_RES,Gr);
+    q.mres = upload(l-1,AX_XRES,Gx);
 }
 
-bool reefmg_composite::setup(reefmg_core *core0, int nzz, const std::vector<rmc_patch> &patches, std::string &err)
+bool reefmg_composite::setup(reefmg_core *core0, int nzz, const std::vector<rmc_patch> &patches, std::string &err, bool want_outer)
 {
+    // (level 0 keeps its device: the memory of the last layout back before it is freed)
+    if(rank==0 && !L.empty() && L[0].dev!=nullptr)
+    for(int a : {int(AX_DX),int(AX_ROWS)})
+    L[0].dev->aux_use(a,nullptr,0);
+
     release();
 
     core = core0;
@@ -504,7 +540,120 @@ bool reefmg_composite::setup(reefmg_core *core0, int nzz, const std::vector<rmc_
         release();
         return false;
     }
+
+    // the memory of the outer iteration; without it the caller forms the residual
+    if(want_outer)
+    {
+        std::vector<long> o(nl+1,0);
+        long n = 0;
+        for(int l=0; l<=nl; ++l)
+        {
+            L[l].dx = rmg_dxlay(*L[l].lay,nz);
+            o[l] = n;
+            n += (L[l].dx.bytes+page-1)/page*page;
+        }
+        char *b0 = shared(n,dxwin);
+        for(int l=0; l<=nl; ++l)
+        L[l].dxm = b0+o[l];
+
+        int good = 1;
+        if(rank==0)
+        {
+            std::string e;
+            for(int l=0; l<=nl && good; ++l)
+            good = (!L[l].copy && L[l].dev->dx_ready(e) && L[l].dev->aux_use(AX_DX,L[l].dxm,L[l].dx.bytes)) ? 1 : 0;
+        }
+        MPI_Bcast(&good,1,MPI_INT,0,comm);
+        dxon = (good==1);
+    }
     return true;
+}
+
+// n bytes of memory shared by the ranks, page aligned and 0 (collective)
+char* reefmg_composite::shared(long n, MPI_Win &w)
+{
+    const long page = std::max(sysconf(_SC_PAGESIZE),16384L);
+    char *mine=nullptr, *b0=nullptr;
+    MPI_Win_allocate_shared(rank==0 ? MPI_Aint(n+2*page) : 0,1,MPI_INFO_NULL,comm,&mine,&w);
+    MPI_Aint qs=0; int du=0;
+    MPI_Win_shared_query(w,0,&qs,&du,&b0);
+    long off = 0;
+    if(rank==0)
+    {
+        off = long((size_t(page)-size_t(b0)%size_t(page))%size_t(page));
+        std::memset(b0+off,0,size_t(n));
+    }
+    MPI_Bcast(&off,1,MPI_LONG,0,comm);
+    return b0+off;
+}
+
+void reefmg_composite::rows(const std::vector<int> &n, int w)
+{
+    const int nl = int(L.size());
+    int np;
+    MPI_Comm_size(comm,&np);
+
+    std::vector<int> all(size_t(np)*nl);
+    MPI_Allgather(n.data(),nl,MPI_INT,all.data(),nl,MPI_INT,comm);
+
+    bool room = (rowm!=nullptr && w<=roww);
+    for(int l=0; l<nl; ++l)
+    {
+        level &q = L[l];
+        q.rn = q.rat = 0;
+        for(int r=0; r<np; ++r)
+        {
+            if(r==rank)
+            q.rat = q.rn;
+            q.rn += all[size_t(r)*nl+l];
+        }
+        room = room && q.rn<=q.rcap;
+    }
+
+    if(room)
+    return;
+
+    // new memory, with some room for a hull that moves
+    const long page = std::max(sysconf(_SC_PAGESIZE),16384L);
+    roww = std::max(w,roww);
+    std::vector<long> o(nl,0);
+    long tot = 0;
+    for(int l=0; l<nl; ++l)
+    {
+        level &q = L[l];
+        q.rcap = q.rn + q.rn/4 + 1024;
+        o[l] = tot;
+        q.ri = 0;
+        q.rc = (long(q.rcap)*(roww+1)*4+255)/256*256;
+        tot += (q.rc+long(q.rcap)*roww*8+page-1)/page*page;
+    }
+
+    if(rank==0)
+    for(level &q : L)
+    q.dev->aux_use(AX_ROWS,nullptr,0);
+    if(rowwin!=MPI_WIN_NULL)
+    MPI_Win_free(&rowwin);
+
+    rowm = shared(tot,rowwin);
+    int good = 1;
+    for(int l=0; l<nl; ++l)
+    {
+        level &q = L[l];
+        if(rank==0 && !q.dev->aux_use(AX_ROWS,rowm+o[l],((l+1<nl) ? o[l+1] : tot)-o[l]))
+        good = 0;
+        q.ri = o[l];
+        q.rc += o[l];
+        q.ro = o[l];
+    }
+    MPI_Bcast(&good,1,MPI_INT,0,comm);
+    if(good==0)
+    dxon = false;
+}
+
+reefmg_composite::rowmem reefmg_composite::row(int l) const
+{
+    const level &q = L[l];
+    return rowmem{(int*)(rowm+q.ri),(float*)(rowm+q.rc),q.rat,q.rcap,roww};
 }
 
 float* reefmg_composite::array(int l, int a) const
@@ -530,10 +679,11 @@ int reefmg_composite::place(int n, int i, int j) const
     return rmg_kern::rmg_q(a,b,0,q.lay->hh,q.lay->si,int(q.lay->sk));
 }
 
-void reefmg_composite::coarsen(bool changed)
+void reefmg_composite::coarsen(bool changed, int numbers)
 {
-    int c = changed ? 1 : 0;
-    MPI_Allreduce(MPI_IN_PLACE,&c,1,MPI_INT,MPI_MAX,comm);
+    int cf[2] = {changed ? 1 : 0, numbers};
+    MPI_Allreduce(MPI_IN_PLACE,cf,2,MPI_INT,MPI_MAX,comm);
+    const int c = cf[0];
 
     // values left at cells that are no unknowns any more: every rank clears its share of the shared memory
     if(c!=0)
@@ -566,6 +716,12 @@ void reefmg_composite::coarsen(bool changed)
             for(int a=RMG_P; a<=RMG_B; ++a)
             std::memcpy(q.dev->arr(0,a),q.mem+q.lay->off[a],N*sizeof(float));
             std::memcpy(q.dev->arr(0,RMG_ACT),q.mem+q.lay->off[RMG_ACT],N);
+        }
+        // (the couplings of the regular columns from their numbers)
+        if(dxon && cf[1]>0)
+        {
+            q.dev->kgate = -1;
+            q.dev->k_dx_coef(AX_DX,q.dx,cf[1]==2 ? 1 : 0);
         }
         q.dev->coarsen(q.nlev);
     }
@@ -666,6 +822,41 @@ void reefmg_composite::reduce(int op, int first, float tol, float maxit, bool be
     L[0].dev->k_kred(op,first,tol,maxit,begin);
 }
 
+// the iterations first .. first+n-1 of BiCGStab (not beyond maxit) queued, each gated by the stop of the one before
+void reefmg_composite::iterate(int first0, int n, int maxit)
+{
+    using namespace rmg_kern;
+    const int F=RMG_F, R=RMG_KR, PP=RMG_KP, V=RMG_KV, Y=RMG_KY, Z=RMG_KZ, T=RMG_KT, U=RMG_U;
+
+    for(int q=first0; q<first0+n && q<maxit; ++q)
+    {
+        const int first = (q==0) ? 1 : 0;
+
+        gate(RMG_KS_RUN);
+        axpyk(PP,first ? F : R,first ? F : V,RMG_KS_CP);
+        prec(PP,Y);
+        apply(Y,V);
+        dot2(F,V,F,V);
+        reduce(RMG_KOP_ALPHA,first,0.0f,0.0f,false);
+
+        gate(RMG_KS_RUN);
+        axpyk_dot(R,first ? F : V,V,R,RMG_KS_CS);
+        reduce(RMG_KOP_S,first,0.0f,0.0f,false);
+
+        gate(RMG_KS_RUN2);
+        prec(R,Z);
+        apply(Z,T);
+        dot2(T,T,T,R);
+        reduce(RMG_KOP_OMEGA,first,0.0f,0.0f,false);
+
+        gate(RMG_KS_RUN);
+        axpyk(U,Y,Z,RMG_KS_CX);
+        gate(RMG_KS_RUN2);
+        axpyk_dot(R,T,T,F,RMG_KS_CR);
+        reduce(RMG_KOP_R,0,0.0f,0.0f,true);
+    }
+}
+
 // BiCGStab as reefmg_device::krylov_gpu, on all levels: the scalars and the stop on the device, as many iterations queued
 // as the last solve of the kind needed, one wait
 int reefmg_composite::solve(double tol, int maxit, double &rel, int kind)
@@ -680,7 +871,7 @@ int reefmg_composite::solve(double tol, int maxit, double &rel, int kind)
     {
         const double t0 = MPI_Wtime();
         ++nsolve;
-        const int F=RMG_F, R=RMG_KR, PP=RMG_KP, V=RMG_KV, Y=RMG_KY, Z=RMG_KZ, T=RMG_KT, U=RMG_U;
+        const int F=RMG_F, U=RMG_U;
 
         for(level &q : L)
         if(q.copy)
@@ -698,33 +889,8 @@ int reefmg_composite::solve(double tol, int maxit, double &rel, int kind)
 
         while(true)
         {
-            for(int b=0; b<nb && q<maxit; ++b,++q)
-            {
-                const int first = (q==0) ? 1 : 0;
-
-                gate(RMG_KS_RUN);
-                axpyk(PP,first ? F : R,first ? F : V,RMG_KS_CP);
-                prec(PP,Y);
-                apply(Y,V);
-                dot2(F,V,F,V);
-                reduce(RMG_KOP_ALPHA,first,0.0f,0.0f,false);
-
-                gate(RMG_KS_RUN);
-                axpyk_dot(R,first ? F : V,V,R,RMG_KS_CS);
-                reduce(RMG_KOP_S,first,0.0f,0.0f,false);
-
-                gate(RMG_KS_RUN2);
-                prec(R,Z);
-                apply(Z,T);
-                dot2(T,T,T,R);
-                reduce(RMG_KOP_OMEGA,first,0.0f,0.0f,false);
-
-                gate(RMG_KS_RUN);
-                axpyk(U,Y,Z,RMG_KS_CX);
-                gate(RMG_KS_RUN2);
-                axpyk_dot(R,T,T,F,RMG_KS_CR);
-                reduce(RMG_KOP_R,0,0.0f,0.0f,true);
-            }
+            iterate(q,nb,maxit);
+            q = std::min(q+nb,maxit);
 
             if(!L[0].dev->sync(err))
             {
@@ -755,6 +921,135 @@ int reefmg_composite::solve(double tol, int maxit, double &rel, int kind)
     MPI_Bcast(&rel,1,MPI_DOUBLE,0,comm);
     MPI_Bcast(&it,1,MPI_INT,0,comm);
     return it;
+}
+
+// x of all columns that the exact operator reads, then RMG_F = sc (b - A x) at the leaf unknowns
+void reefmg_composite::dx_residual(float sc)
+{
+    const int nl = int(L.size())-1;
+
+    gate(-1);
+    for(int l=nl; l>=1; --l)
+    L[l-1].dev->k_dx_gather(AX_DX,L[l-1].dx,L[l].dev,L[l].dx,AX_XRES,L[l].nres,L[l].mres);
+    for(int l=1; l<=nl; ++l)
+    {
+        L[l].dev->k_dx_gather(AX_DX,L[l].dx,L[l-1].dev,L[l-1].dx,AX_FILL,L[l].nfill,L[l].mfill);
+        L[l].dev->k_dx_gather(AX_DX,L[l].dx,L[l].dev,L[l].dx,AX_SIB,L[l].nsib,1);
+    }
+    for(level &q : L)
+    {
+        q.dev->k_dx_resid(AX_DX,q.dx,sc);
+        q.dev->k_dx_rows(AX_DX,q.dx,AX_ROWS,q.ri-q.ro,q.rc-q.ro,q.rn,roww,q.rcap,sc);
+    }
+}
+
+// Steps of the defect correction.  Every step: x plus the last correction, the residual and its norm, BiCGStab for the next
+// correction to the reduction DTOL or to 0.3 tol (the target of the scalars on the device).  The residuals are in units of |b|.
+// As many steps as the last solve of the kind needed get their iterations queued behind the residual, the one after them
+// only if its residual is not small enough: one wait per step
+int reefmg_composite::solve_outer(double tol, int maxit, double sc, int kind, double &rn, double &r0)
+{
+    using namespace rmg_kern;
+    const double DTOL = 2.0e-4;
+
+    MPI_Barrier(comm);
+    double v[3] = {0.0,0.0,0.0};        // the iterations, |r|, |r0|
+
+    if(rank==0)
+    {
+        const double t0 = MPI_Wtime();
+        const int F=RMG_F, U=RMG_U;
+        const float *ks = (const float*)L[0].dev->arr(0,RMG_KD)+2*RMG_DOTG;
+        const double itol = (tol>0.0) ? DTOL : std::max(-0.3*tol,DTOL);
+        double to = tol, last = 0.0;
+        int total = 0, slow = 0, o = 0;
+        bool ok = false;
+        std::string err;
+
+        auto wait = [&]()
+        {
+            if(!L[0].dev->sync(err))
+            {
+                fprintf(stderr,"REEFMG device (N 16) failed: %s\n",err.c_str());
+                MPI_Abort(MPI_COMM_WORLD,-2771);
+            }
+        };
+
+        for(;;++o)
+        {
+            gate(-1);
+            if(o>0)
+            for(level &q : L)
+            q.dev->k_dx_add(AX_DX,q.dx,float(1.0/sc),AX_LEAF);
+
+            dx_residual(float(sc));
+
+            for(level &q : L)
+            q.dev->k_axpy3(0,U,0.0f,F,0.0f,F,0.0f);
+            dot2(F,F,F,F);
+            L[0].dev->set_target(to>0.0 ? float(0.3*to) : 0.0f);
+            reduce(RMG_KOP_INIT,1,float(itol),float(maxit),true);
+            L[0].dev->set_target(0.0f);
+
+            const int io = std::min(o,3);
+            int nb = batcho[kind][io], q = 0;
+            if(o<nout[kind])
+            {
+                iterate(0,nb,maxit);
+                q = std::min(nb,maxit);
+            }
+            wait();
+
+            const double r = ks[RMG_KS_BN];
+            if(o==0)
+            {
+                v[2] = r;
+                if(to<0.0)
+                to = -tol*r;
+            }
+            v[1] = r;
+
+            if(!std::isfinite(r))
+            break;
+            if(r<=to)
+            {
+                ok = true;
+                break;
+            }
+            if(o>0 && !(r<0.5*last))
+            ++slow;
+            last = r;
+            if(slow>1 || total>=maxit)
+            break;
+
+            // the iterations that were not queued yet or not enough
+            while(ks[RMG_KS_DONE]==0.0f && q<maxit)
+            {
+                const int n = (q==0) ? nb : 1;
+                iterate(q,n,maxit);
+                q += n;
+                wait();
+            }
+
+            const int it = int(ks[RMG_KS_IT]);
+            if(!std::isfinite(ks[RMG_KS_RN]))
+            break;
+            batcho[kind][io] = std::max(it,1);
+            total += std::max(it,1);
+            nsweep += 2*it-((ks[RMG_KS_HALF]!=0.0f) ? 1 : 0);
+            ++nsolve;
+        }
+
+        if(ok)
+        nout[kind] = std::max(o,1);
+        v[0] = ok ? total : -1;
+        tdev += MPI_Wtime()-t0;
+    }
+
+    MPI_Bcast(v,3,MPI_DOUBLE,0,comm);
+    rn = v[1];
+    r0 = v[2];
+    return int(v[0]);
 }
 
 double reefmg_composite::busy_time() const

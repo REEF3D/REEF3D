@@ -68,10 +68,12 @@ void bedconc_VR::start(lexer* p, ghostcell *pgc, sediment_fdm *s)
     }
 
     // waves resolved by the flow, with the breaking energy in k (A 543): 0.3 of the wave part of the skin friction and
-    // the turbulence of the breaking waves at the bed (nhflow_suspended_IM1::breaking_stir)
+    // the turbulence of the breaking waves at the bed (nhflow_suspended_IM1::breaking_stir). Over ripples (S 28 2) all of
+    // the wave part: the vortices behind the crests lift the sand. All from a steepness of 0.06, linear to 0.3 on the flat bed
     if(p->A10==5 && (s->wvs(i,j)>0.0 || s->kbr(i,j)>0.0))
     {
-    Tb = (1.0 - 0.7*s->wvs(i,j))*Tb + s->kbr(i,j);
+    const double flat = 1.0 - MIN(s->rst(i,j)/0.06, 1.0);
+    Tb = (1.0 - 0.7*flat*s->wvs(i,j))*Tb + s->kbr(i,j);
     us = sqrt(Tb/rhowat);
     }
 

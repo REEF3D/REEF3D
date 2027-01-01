@@ -1,0 +1,23 @@
+{
+ "description": "NHFLOW on a sheared curvilinear grid (G 50 2): waves of 10 mm on both sides of a wall of solid cells two cells thick, one cell from the middle of the grid. Reference of the run on 2 ranks (_mpi2).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 300,
+ "files": [
+  "curvgrid.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "curvilinear",
+  "waves",
+  "solid",
+  "nonhydrostatic",
+  "quick"
+ ],
+ "covers": [
+  "nhflow_solid_map::nearest, build (exchange lists of the slices)",
+  "ghostcell::start4V, start5V, start7P, gcsl_start4 at a solid at a rank edge"
+ ],
+ "architect": "Hans Bihs"
+}

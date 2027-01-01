@@ -72,7 +72,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_UH0, SFA_UH1, SFA_UH2, SFA_VH0, SFA_VH1, SFA_VH2,
                 SFA_U, SFA_V,
                 SFA_DEP,                            // still water depth
-                SFA_KS2,                            // g n^2 (Manning), (1.16 u_rms)^2 of the waves at the bed
+                SFA_KS2,                            // g n^2 (Manning), (1.16 u_rms)^2 of the waves at the bed; behind them the
+                                                    // vegetation (A 239 1), 3 per cell
                                                     //     (A 750): 2 per cell
                 SFA_FEX, SFA_FUX, SFA_FVX, SFA_FEY, SFA_FUY, SFA_FVY,
                 SFA_KL,                             // factor of the positivity limiter
@@ -86,6 +87,7 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_MET,                            // curvilinear grid (G 50): SX1 SY1 LEN1 SX2 SY2 LEN2 AREA2D of the cells, 7 numbers each
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
                 SFA_FL,                             // 1 a cell of the fluid, 0 a solid and the halo (bytes)
+                SFA_MLD,                            // the bed to the next cell not steeper than 1:1: bit 1 in x, 2 in y (bytes)
                 SFA_EWT,                            // 1 a cell at an edge with a given level above its bed (set_edgewet)
                 SFA_N};
 
@@ -237,6 +239,7 @@ struct sfl_host_par
     int nux=0;                  // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step
     double nbf=1.0;             // the semi-implicit step: the weights of the beach to this power
     double sgq=1.0e-12, sge=1.0e-8;   // subgrid bathymetry (A 237 1; sflow_device_sub.cpp)
+    int vg=0;                         // vegetation (A 239 1)
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -272,7 +275,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.bri=H.bri; Q.nux=H.nux;
     Q.ewt=H.ewt; Q.ewpad=0;
     Q.nbf=REAL(H.nbf); Q.nbpad=REAL(0.0);
-    Q.sgq=REAL(H.sgq); Q.sge=REAL(H.sge);
+    Q.sgq=REAL(H.sgq); Q.sge=REAL(H.sge); Q.vg=H.vg; Q.vgpad=0;
 }
 
 class sflow_device_backend
@@ -426,6 +429,7 @@ public:
     //  with the device waited for, the host sets the edges (sflow_momentum_SI::device_edges): si_edge_get gives the
     //  cell n along side (1: x-, 2: x+, 3: y-, 4: y+) and the discharge of its edge face, si_edge_set takes the 14
     //  numbers of the edge at that cell (sflow_device_si_kernels.h)
+    void faces_before(lexer*,fdm2D*,int i0,int i1,int j0,int j1);              // explicit step: P and Q with the wet flags before the sweep at its end
     bool semi_implicit() const {return si;}
     bool si_first() const {return sfirst;}
     void si_edge_get(int side,int n,double &eta,double &wl,double &u,double &v,double &uh,double &vh,int &wet,double &q) const;
@@ -505,7 +509,8 @@ public:
     //  b to the device, the water column of the cells is kept
     std::function<void()> bed_step;
     void bed_pull(lexer*,fdm2D*);
-    void bed_set(fdm2D*);
+    void mild_beds(lexer*,fdm2D*);
+    void bed_set(lexer*,fdm2D*);
     void bed_here();
     //  ... a block of a multi-block grid, its step and sweep done: the sweep again with the new bed
     void bed_sweep();
@@ -627,6 +632,7 @@ private:
     long mnw=0;              // ... the nodes of the window of a record
     int mrec[2]={-2,-2};     // ... the records on the device
     class met_forcing *mfo=nullptr;
+    bool swept=false;        // the sweep at the end of an explicit step has run: the flags before it are in the other array
     long qo=0;               // io*nj: the lexer's index of the device's cell q is q + qo
     double tsg=0.0;          // timestep(): the largest signal speed per cell size
     long N=0;

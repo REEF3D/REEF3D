@@ -41,6 +41,11 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
 {
     bool any = false;
 
+    // the discharges of the boundary faces of the step before, for the outflow of the log (eta_update)
+    std::vector<double> qbo;
+    for(const bc_face &f : bcf)
+    qbo.push_back((f.cs==1 || f.cs==4) ? qx(f.fi,f.fj) : qy(f.fi,f.fj));
+
     for(int side=1; side<=4; ++side)
     if(pdev->edge_open(side))
     {
@@ -140,7 +145,13 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
 
     // ghost cells of the open edges (si_begin: inflow), the boundary faces (bc_setup)
     pflow->device_background(p);
-    b->qoset = false;     // the face discharges of the step stay on the device
+    b->qoset = !first && !bcf.empty();
+    b->qoface = 0.0;
+    for(size_t k=0; k<bcf.size(); ++k)
+    if(bcf[k].out)
+    b->qoface -= bcf[k].s*(theta*((bcf[k].cs==1 || bcf[k].cs==4) ? qx(bcf[k].fi,bcf[k].fj) : qy(bcf[k].fi,bcf[k].fj)) + (1.0-theta)*qbo[k])*bcf[k].ds;
+
+    io_faces(p,b);
     pflow->discharge2D(p,b,pgc);
     pflow->inflow2D(p,b,pgc,b->U,b->V,b->bed,b->eta);
 

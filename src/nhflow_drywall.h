@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"increment.h"
+#include"nhflow_solid_map.h"
 
 // Dry land next to deep water (A 541 f, f > 0): a quay, a breakwater, a cliff.
 //
@@ -36,10 +37,11 @@ Architect: Hans Bihs
 // of the grid).
 //
 // With A 541 f a column deeper than f times its horizontal cell size keeps its non-hydrostatic pressure (deep) when
-// all the dry columns around it are land its water cannot reach (ground above the water level of the column, no
-// solid column), and a dry column next to it is a wall: dp/dn = 0 in the Poisson equation and in the pressure
-// gradients, the normal velocity mirrored in the divergence. Thinner columns, the front of a bore on a dry beach
-// (the dry cell ahead lies below the water level) and the columns around solids (piers) are treated as before.
+// all the dry columns around it are land its water cannot reach (ground above the water level of the column), and a dry
+// column next to it is a wall: dp/dn = 0 in the Poisson equation and in the pressure gradients, the normal velocity
+// mirrored in the divergence. Thinner columns and the front of a bore on a dry beach (the dry cell ahead lies below the
+// water level) are treated as before. Solids inside the grid (piers) are no land but walls, with any A 541
+// (nhflow_fsf_f::wetdry, nhflow_solid_map.h).
 
 namespace nhflow_drywall
 {
@@ -57,7 +59,7 @@ inline bool cliff(lexer *p, fdm_nhf *d, int i, int j, double WL)
     auto reach = [&](int a, int b)
     {
         const int q = (i+a-p->imin)*p->jmax + (j+b-p->jmin);
-        return p->wet[q]==0 && (p->flagslice4[q]<0 || d->bed(i+a,j+b) <= level);
+        return p->wet[q]==0 && !nhflow_solid_map::at(p,q) && (p->flagslice4[q]<0 || d->bed(i+a,j+b) <= level);
     };
 
     if(reach(1,0) || reach(2,0) || reach(-1,0) || reach(-2,0))
@@ -71,10 +73,18 @@ inline bool cliff(lexer *p, fdm_nhf *d, int i, int j, double WL)
     return true;
 }
 
-// q: a column (slice index) next to a non-hydrostatic one; a dry column of the grid is a wall
+// q: a column (slice index) next to a non-hydrostatic one; a dry column of the grid is a wall, and a solid inside the grid.
+// The terms below take the cell itself at a wall, not the ghost cell: a solid of one column has one ghost cell for the
+// water on its two sides, and the pressure of one side acted on the other
 inline bool wall(lexer *p, int q)
 {
-    return p->A541>0.0 && p->flagslice4[q]>0 && p->wet[q]==0;
+    return nhflow_solid_map::at(p,q) || (p->A541>0.0 && p->flagslice4[q]>0 && p->wet[q]==0);
+}
+
+// are there such walls
+inline bool on(const lexer *p)
+{
+    return p->A541>0.0 || !p->solidcol.empty();
 }
 
 // horizontal gradient of the pressure at the cell centre, second order, dp/dn = 0 at a wall
@@ -99,7 +109,7 @@ inline double grady(lexer *p, double *P, int i, int j, int k)
 // the velocities of the neighbours in the divergence at the pressure node: mirrored at a wall (Uc, Vc: the cell itself)
 inline void mirror(lexer *p, int i, int j, double Uc, double Vc, double &U1, double &U2, double &V1, double &V2)
 {
-    if(p->A541<=0.0)
+    if(!on(p))
     return;
 
     const int q = (i-p->imin)*p->jmax + (j-p->jmin);

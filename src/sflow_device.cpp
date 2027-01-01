@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #include"sflow_device.h"
 #include"outflow_level.h"
 #include"sflow_subgrid.h"
+#include"sflow_vegetation.h"
 #include"seastate_sflow.h"
 #include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
@@ -840,7 +841,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         if(a==SFA_EDY) n=10L*nx*w;
         if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
         if(a==SFA_FC) n=5L*N*w;
-        if(a==SFA_KS2) n=2L*N*w;
+        if(a==SFA_KS2) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
     }
@@ -913,7 +914,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
-            if(a==SFA_KS2 || a==SIA_KS) n=2L*N*w;
+            if(a==SFA_KS2 || a==SIA_KS) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
@@ -1023,7 +1024,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_EDY) n=10L*nx*w;
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
-            if(a==SFA_KS2 || a==SIA_KS) n=2L*N*w;
+            if(a==SFA_KS2 || a==SIA_KS) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SIA_LID) n=w;
@@ -1126,6 +1127,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.mode|=4;
     P.a243=p->A243;
     P.fric=(p->A218==1) ? 1 : 0;
+    P.vg=b->veg!=nullptr ? (int)(2L*N) : 0;
     P.rb=rb;
     P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
     P.mw=((b->met!=nullptr && b->met->wind) ? (1 | (b->met->pressure ? 2 : 0)) : 0) | (P.wvf!=0 ? 4 : 0) | ((p->X10==3 && p->A218==1) ? 8 : 0);
@@ -1419,10 +1421,20 @@ void sflow_device::push(lexer *p,fdm2D *b)
         set(SFA_KS2,2*q,g*mn*mn);
         set(SFA_KS2,2*q+1,b->wave!=nullptr ? 1.16*1.16*b->wave->orbital().V[h]*b->wave->orbital().V[h] : 0.0);
 
+        //  vegetation (A 239 1; sflow_vegetation)
+        if(b->veg!=nullptr)
+        {
+            set(SFA_KS2,P.vg+3*q,b->veg->K.V[h]);
+            set(SFA_KS2,P.vg+3*q+1,b->veg->hv.V[h]);
+            set(SFA_KS2,P.vg+3*q+2,b->veg->pl.V[h]);
+        }
+
         set(SFA_FC,5*q,P.cor!=0 ? b->met->Fc.V[h] : 0.0);
         for(int k=1;k<5;++k)
         set(SFA_FC,5*q+k,0.0);
     }
+
+    mild_beds(p,b);
 
     //  W 200 on the device: the stencils of the cells in the records of the file
     met_ini(p);
@@ -1634,10 +1646,10 @@ void sflow_device::stage(int in,int out,double a)
     ex_pre(in);
 
     {
-        const int ax[18]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET,shl(),SFA_EDX};
-        launch(SFK_XFACE,ax,18);
-        const int ay[18]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET,shl(),SFA_EDY};
-        launch(SFK_YFACE,ay,18);
+        const int ax[19]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET,shl(),SFA_EDX,SFA_MLD};
+        launch(SFK_XFACE,ax,19);
+        const int ay[19]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET,shl(),SFA_EDY,SFA_MLD};
+        launch(SFK_YFACE,ay,19);
     }
 
     //  A 212 1/2 (sflow_ediff, sflow_idiff): the stage momenta with the diffusion of the stage velocities, as increments of
@@ -1864,6 +1876,7 @@ void sflow_device::step_sweep()
         if(xnh && nout>0)
         ex_wghost(0);
         wc=1-wc;
+        swept=true;
     }
 
     solid_ghosts_e(0);
@@ -1909,7 +1922,8 @@ void sflow_device::mb_copy(const sflow_device &src,const std::vector<long> &dq,c
 
 void sflow_device::mb_cells(const std::vector<long> &q,std::vector<double> &u,std::vector<double> &v,std::vector<int> &w) const
 {
-    const unsigned char *wn=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
+    //  the flags of the end of the last stage: the explicit step has not made its sweep yet, the semi-implicit one has
+    const unsigned char *wn=(const unsigned char*)(base+off[SFA_WET0+(si ? 1-wc : wc)]);
     u.resize(q.size());
     v.resize(q.size());
     w.resize(q.size());
@@ -2100,8 +2114,34 @@ void sflow_device::bed_pull(lexer *p,fdm2D *b)
     pull_range<double>(p,b,0,nx-1,0,ny-1,si);
 }
 
-void sflow_device::bed_set(fdm2D *b)
+//  the bed between two cells not steeper than 1:1 (sflow_reconstruct_weno::prepare), from the host in double precision
+void sflow_device::mild_beds(lexer *p,fdm2D *b)
 {
+    unsigned char *m=(unsigned char*)(base+off[SFA_MLD]);
+    const double *const d=b->depth.V;
+
+    host_range(N,[&](long q0,long q1)
+    {
+    for(long q=q0;q<q1;++q)
+    {
+        const long h=q+qo;
+        int k=0;
+
+        if(q+nj<N && fabs(d[h+nj]-d[h])<=hypot(p->XC2D[h+nj]-p->XC2D[h],p->YC2D[h+nj]-p->YC2D[h]))
+        k|=1;
+
+        if(q+1<N && fabs(d[h+1]-d[h])<=hypot(p->XC2D[h+1]-p->XC2D[h],p->YC2D[h+1]-p->YC2D[h]))
+        k|=2;
+
+        m[q]=(unsigned char)k;
+    }
+    });
+}
+
+void sflow_device::bed_set(lexer *p,fdm2D *b)
+{
+    mild_beds(p,b);
+
     const bool two=(P.mode&2)!=0;
     const int E=SFA_ETA0+(si ? le : 0), L=SFA_EL0+(si ? le : 0);
 
@@ -2149,6 +2189,39 @@ void sflow_device::bed_sweep()
     wait();
     std::copy(wp,wp+N,w);
     std::copy(keep.begin(),keep.end(),wp);
+}
+
+//  Explicit step: the face velocities of the outputs are those of the end of the last stage, before the sweep at the end of
+//  the step (sflow_momentum_func::face_velocities, sflow_eta::depth_update).  The faces of the cells whose flag the sweep
+//  changed, with the flags before it: a cell that dried in the sweep had got wet in the last stage and has no velocity,
+//  the velocities of the others are as they were
+void sflow_device::faces_before(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1)
+{
+    if(si || !swept)
+    return;
+
+    const unsigned char *w=(const unsigned char*)(base+off[SFA_WET0+wc]), *wp=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
+    i0=std::max(i0,0); i1=std::min(i1,nx-1);
+    j0=std::max(j0,0); j1=std::min(j1,ny-1);
+
+    host_par_if(i1-i0+1,8L*(i1-i0+1)*(j1-j0+1),[&](int n0,int n1)
+    {
+    for(int i=i0+n0;i<i0+n1;++i)
+    {
+        long q=(long)(i+3)*nj + j0+3;
+
+        for(int j=j0;j<=j1;++j,++q)
+        {
+            const long h=q+qo;
+
+            if(i<nx-1 && p->flagslice1[h]>0 && (w[q]!=wp[q] || w[q+nj]!=wp[q+nj]))
+            b->P.V[h]=(wp[q]==1 && wp[q+nj]==1) ? 0.5*(b->U.V[h] + b->U.V[h+nj]) : 0.0;
+
+            if(j<ny-1 && p->flagslice2[h]>0 && (w[q]!=wp[q] || w[q+1]!=wp[q+1]))
+            b->Q.V[h]=(wp[q]==1 && wp[q+1]==1) ? 0.5*(b->V.V[h] + b->V.V[h+1]) : 0.0;
+        }
+    }
+    });
 }
 
 void sflow_device::pull_box(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1,bool pre)

@@ -51,6 +51,21 @@ void pic_f::redistribute(lexer *p, fdm *a, ghostcell *pgc)
 
     const int iters = 4;
     std::vector<double> H;
+    std::vector<pic_data> Q, D;
+
+    if(dev_check() && dev_use(p))
+    Q = dev_copy();
+
+    // on the device (N 60)
+    if(dev_redistribute(p,a,iters,std::max(1,int(std::ceil(2.0/double(npd))))))
+    {
+        if(Q.empty())
+        return;
+
+        D = dev_copy();
+        dev_host();
+        P.swap(Q);
+    }
 
     redist_begin(p,a);
 
@@ -62,6 +77,12 @@ void pic_f::redistribute(lexer *p, fdm *a, ghostcell *pgc)
 
     redist_end(p);
 
+    if(!D.empty())
+    {
+    dev_say("redistribution",D,P);
+    P.swap(D);
+    }
+
     xchange(p,pgc);
 }
 
@@ -69,8 +90,6 @@ void pic_f::redistribute(lexer *p, fdm *a, ghostcell *pgc)
 void pic_f::redist_begin(lexer *p, fdm *a)
 {
     dev_pull();
-
-    const bool d3 = p->j_dir==1;
 
     // the particles that may move: deeper than a cell under the surface
     const size_t np = P.size();
@@ -82,12 +101,8 @@ void pic_f::redist_begin(lexer *p, fdm *a)
     for(size_t m=s; m<e; ++m)
     {
         const pic_data &q = P[m];
-        const int ci = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
-        const int cj = d3 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0;
-        const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
-        const double h = crad[lid(p,ci,cj,ck)]/2.0;
 
-        rmobile[m] = ipol(p,a->phi,4,q.x,q.y,q.z) >= h && q.x>=xglo_s && q.x<xglo_e;
+        rmobile[m] = redist_mobile(p,a,q);
         rx0[3*m] = q.x;
         rx0[3*m+1] = q.y;
         rx0[3*m+2] = q.z;
@@ -95,10 +110,90 @@ void pic_f::redist_begin(lexer *p, fdm *a)
     });
 }
 
+bool pic_f::redist_mobile(lexer *p, fdm *a, const pic_data &q)
+{
+    const int ci = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
+    const int cj = p->j_dir==1 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0;
+    const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
+    const double h = crad[lid(p,ci,cj,ck)]/2.0;
+
+    return ipol(p,a->phi,4,q.x,q.y,q.z) >= h && q.x>=xglo_s && q.x<xglo_e;
+}
+
+// the displacement d from the sum f of the repulsion of the neighbours
+void pic_f::redist_shift(lexer *p, fdm *a, const pic_data &q, double *f, double *d)
+{
+    const double beta = p->F79;
+    const int cic = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
+    const int cjc = p->j_dir==1 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0;
+    const int ckc = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
+    const double s = crad[lid(p,cic,cjc,ckc)]/2.0/double(npd);
+    const double re = 2.0*s;
+    const double re2 = re*re;
+
+    // the solids (a->solid, a->topo) repel as the walls do: the mirror image of the particle
+    // across the surface. Without it the particles near the 1:35 slope of the breaker were
+    // pushed into the gap the seeding leaves above it and lined the slope, with an empty
+    // band of half a cell above.
+    {
+        double fs, gn[3];
+        if(solid_distance(p,a,q.x,q.y,q.z,fs,gn) && fs>0.0 && 2.0*fs<re)
+        {
+        const double r2 = 4.0*fs*fs;
+        const double w = kernel(r2,re2)/(2.0*fs);
+
+        f[0] -= w*2.0*fs*gn[0];
+        f[1] -= w*2.0*fs*gn[1];
+        f[2] -= w*2.0*fs*gn[2];
+        }
+    }
+
+    for(int c=0; c<3; ++c)
+    d[c] = -beta*s*f[c];
+
+    const double dn = std::sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
+    const double dmax = 0.25*s;
+
+    if(dn>dmax)
+    for(int c=0; c<3; ++c)
+    d[c] *= dmax/dn;
+
+    if(p->j_dir!=1)
+    d[1] = 0.0;
+}
+
+// by d. Not into solids, bodies or out of the domain: false
+bool pic_f::redist_to(lexer *p, fdm *a, pic_data &q, const double *d)
+{
+    if(d[0]==0.0 && d[1]==0.0 && d[2]==0.0)
+    return false;
+
+    const double x = q.x + d[0], y = q.y + d[1], z = q.z + d[2];
+
+    if(x<=xglo_s || x>=xglo_e || z<=zglo_s || z>=zglo_e || (p->j_dir==1 && (y<=yglo_s || y>=yglo_e)))
+    return false;
+
+    if(blocked(p,a,x,y,z))
+    return false;
+
+    q.x = x;
+    q.y = y;
+    q.z = z;
+    return true;
+}
+
+// the change of the water velocity from x, y, z to where it is now
+void pic_f::redist_velocity(lexer *p, pic_data &q, double x, double y, double z)
+{
+    q.u += ipol(p,*uw,1,q.x,q.y,q.z) - ipol(p,*uw,1,x,y,z);
+    if(p->j_dir==1)
+    q.v += ipol(p,*vw,2,q.x,q.y,q.z) - ipol(p,*vw,2,x,y,z);
+    q.w += ipol(p,*ww,3,q.x,q.y,q.z) - ipol(p,*ww,3,x,y,z);
+}
+
 // one iteration, H: the particles around this grid (pic_f::halo)
 void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
 {
-    const double beta = p->F79;
     const double kre = 2.0;
     const bool d3 = p->j_dir==1;
     const int fm = fmarg;
@@ -120,19 +215,6 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
     std::vector<double> Q, QV, &dx = tmp_dx;
     dx.resize(3*np);
     std::vector<int> head, next;
-
-    // on the device (N 60): the sums of the neighbours
-    std::vector<double> &fd = tmp_fd;
-    bool ondev = false;
-
-    if(H.empty())
-    {
-    fd.resize(3*np);
-    ondev = dev_pairs(p,fd,ns);
-    }
-
-    const bool lists = !ondev || dev_check();
-    std::vector<double> fh(ondev && lists ? 3*np : 0,0.0);
 
     // the neighbours: own, halo and the mirror images across the walls of the domain
     Q.clear();
@@ -184,10 +266,6 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         add(xs[a1],ys[a2],zs[a3],vol);
     };
 
-    int nq = 0;
-
-    if(lists)
-    {
     // the own particles first: Q[3 m] is particle m
     for(const auto &q : P)
     add(q.x,q.y,q.z,q.vol);
@@ -198,7 +276,7 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
     for(size_t m=0; m+NH<=H.size(); m+=NH)
     images(H[m],H[m+1],H[m+2],H[m+3],false);
 
-    nq = int(Q.size()/3);
+    const int nq = int(Q.size()/3);
     head.assign(size_t(nx)*ny*nz,-1);
     next.assign(nq,-1);
 
@@ -215,7 +293,6 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         const int b = at[n];
         next[n] = head[b];
         head[b] = n;
-    }
     }
 
     each([&](size_t s0, size_t e0)
@@ -240,7 +317,6 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         const double re2 = re*re;
         double f[3] = {0.0,0.0,0.0};
 
-        if(lists)
         for(int bi=std::max(ci-ns,-fm); bi<=std::min(ci+ns,p->knox+fm-1); ++bi)
         for(int bj=(d3 ? std::max(cj-ns,-fm) : 0); bj<=(d3 ? std::min(cj+ns,p->knoy+fm-1) : 0); ++bj)
         for(int bk=std::max(ck-ns,-fm); bk<=std::min(ck+ns,p->knoz+fm-1); ++bk)
@@ -265,47 +341,14 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
             f[2] += w*rz;
         }
 
-        if(ondev)
-        for(int c=0; c<3; ++c)
-        {
-        if(lists)
-        fh[3*m+c] = f[c];
-        f[c] = fd[3*m+c];
-        }
-
-        // the solids (a->solid, a->topo) repel as the walls do: the mirror image of the particle
-        // across the surface. Without it the particles near the 1:35 slope of the breaker were
-        // pushed into the gap the seeding leaves above it and lined the slope, with an empty
-        // band of half a cell above.
-        {
-            double fs, gn[3];
-            if(solid_distance(p,a,q.x,q.y,q.z,fs,gn) && fs>0.0 && 2.0*fs<re)
-            {
-            const double r2 = 4.0*fs*fs;
-            const double w = kernel(r2,re2)/(2.0*fs);
-
-            f[0] -= w*2.0*fs*gn[0];
-            f[1] -= w*2.0*fs*gn[1];
-            f[2] -= w*2.0*fs*gn[2];
-            }
-        }
-
-        double d[3] = {-beta*s*f[0], -beta*s*f[1], -beta*s*f[2]};
-        const double dn = std::sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
-        const double dmax = 0.25*s;
-
-        if(dn>dmax)
-        for(int c=0; c<3; ++c)
-        d[c] *= dmax/dn;
+        double d[3];
+        redist_shift(p,a,q,f,d);
 
         dx[3*m] = d[0];
-        dx[3*m+1] = d3 ? d[1] : 0.0;
+        dx[3*m+1] = d[1];
         dx[3*m+2] = d[2];
     }
     });
-
-    if(ondev && lists)
-    dev_say("repulsion",fd,fh);
 
     dev_host();
 
@@ -314,28 +357,13 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
     {
     for(size_t m=s0; m<e0; ++m)
     {
-        if(dx[3*m]==0.0 && dx[3*m+1]==0.0 && dx[3*m+2]==0.0)
-        continue;
-
-        pic_data &q = P[m];
-        const double x = q.x + dx[3*m], y = q.y + dx[3*m+1], z = q.z + dx[3*m+2];
-
-        if(x<=xglo_s || x>=xglo_e || z<=zglo_s || z>=zglo_e || (d3 && (y<=yglo_s || y>=yglo_e)))
-        continue;
-
-        if(blocked(p,a,x,y,z))
-        continue;
-
-        q.x = x;
-        q.y = y;
-        q.z = z;
+        redist_to(p,a,P[m],&dx[3*m]);
     }
     });
 }
 
 void pic_f::redist_end(lexer *p)
 {
-    const bool d3 = p->j_dir==1;
     const size_t np = P.size();
 
     // F 81 1, 2: the change of the water velocity between the old and the new position
@@ -348,10 +376,7 @@ void pic_f::redist_end(lexer *p)
         if(!flipmode || (q.x==rx0[3*m] && q.y==rx0[3*m+1] && q.z==rx0[3*m+2]))
         continue;
 
-        q.u += ipol(p,*uw,1,q.x,q.y,q.z) - ipol(p,*uw,1,rx0[3*m],rx0[3*m+1],rx0[3*m+2]);
-        if(d3)
-        q.v += ipol(p,*vw,2,q.x,q.y,q.z) - ipol(p,*vw,2,rx0[3*m],rx0[3*m+1],rx0[3*m+2]);
-        q.w += ipol(p,*ww,3,q.x,q.y,q.z) - ipol(p,*ww,3,rx0[3*m],rx0[3*m+1],rx0[3*m+2]);
+        redist_velocity(p,q,rx0[3*m],rx0[3*m+1],rx0[3*m+2]);
     }
     });
 }

@@ -32,7 +32,7 @@ Author: Hans Bihs
 // the fluid cells behind it are not overwritten.
 static inline int gcsl_depth(int d, int m0)
 {
-    return (d>0 && d<m0) ? d : m0;
+    return d<0 ? 0 : ((d>0 && d<m0) ? d : m0);     // -1: none (nhflow_solid_map::build)
 }
 
 // the y sides (cs 2, 3) at most jmargin deep (grid.h: one ghost row for the semi-implicit NHFLOW with one cell in y)
@@ -41,6 +41,11 @@ static inline int gcsl_depth(const lexer *p, int d, int m0, int cs)
     const int m = gcsl_depth(d,m0);
     return (cs==2 || cs==3) && p->jmargin<m ? p->jmargin : m;
 }
+
+// NHFLOW, a solid inside the grid at a rank edge (nhflow_solid_map.h): the exchange after the walls brings the values of the
+// other rank into its ghost cells, where that rank has no water next to the solid those nobody set. The walls once more
+static bool gcsl_again=false;
+#define GCSL_WALLSLAST(CALL) if(p->solidedge==1 && do_comms && !gcsl_again) { gcsl_again=true; CALL; set_comms(false); CALL; set_comms(true); gcsl_again=false; return; }
 
 namespace
 {
@@ -197,6 +202,8 @@ void ghostcell::gcsl_start2(lexer *p, slice &f, int gcv)
 
 void ghostcell::gcsl_start4(lexer *p, slice &f, int gcv)
 {
+    GCSL_WALLSLAST(gcsl_start4(p,f,gcv))
+
     const int m0 = margin;
     starttime=timer();
     // (labels 4, 14 and 5 inline, the others through gcsldistro4)
@@ -335,6 +342,8 @@ void ghostcell::gcsl_start2int(lexer *p, sliceint &f, int gcv)
 
 void ghostcell::gcsl_start4int(lexer *p, sliceint &f, int gcv)
 {
+    GCSL_WALLSLAST(gcsl_start4int(p,f,gcv))
+
     const int m0 = margin;
     starttime=timer();
     QQGCSL4LOOP
@@ -355,6 +364,8 @@ void ghostcell::gcsl_start4int(lexer *p, sliceint &f, int gcv)
 
 void ghostcell::gcsl_start4Vint(lexer *p, int *f, int gcv)
 {
+    GCSL_WALLSLAST(gcsl_start4Vint(p,f,gcv))
+
     const int m0 = margin;
     starttime=timer();
     // (one cell in y, the semi-implicit NHFLOW in the time loop: the y sides and the corners, all in the y ghost rows,

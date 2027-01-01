@@ -227,6 +227,10 @@ public:
     bool theta_damping(lexer*, ghostcell*);
     bool theta_breaking(lexer*, ghostcell*);
 
+    // on around the assembly of the rows of all grids: without the stored rows of the regular columns where the solve
+    // runs on a device (fnpf_amr_device.cpp)
+    void col_mode(ghostcell*, bool on);
+
     // the Laplace solver for fnpf_RK3: level 0 assembled by plap0, then all grids together
     fnpf_laplace* laplace(fnpf_laplace *outer, fnpf_laplace_cds2 *plap0);
     bool active() const { return maxlev>0 && patches_total>0; }
@@ -381,6 +385,8 @@ private:
     void lap_prepare(ghostcell*);
     void lap_sync(int, bool d1=false);  // d1: the columns next to the patches only (the operator)
     void lap_rows();
+    void lap_setup(ghostcell*);
+    void lap_leaves(int g);
     int lap_layout = -1;
     int lap_wkey = 0;               // level window of the row lists (G 7 1)
     struct lgrid
@@ -389,6 +395,11 @@ private:
         vector<int> lq, lr;         // leaf unknowns: Fi index, matrix row
         vector<int> cq;             // covered unknowns: Fi index
         vector<int> aq, ar;         // all leaf rows (lq, lr: without the fixed rows)
+        struct column {int ic, q, a, n;};   // number (i*knoy + j), Fi index of k = 0, its entries a .. a+n-1 of aq
+        vector<column> col;         // the leaf columns
+        vector<char> fix;           // the fixed rows of lq, lr by columns with a hull (lap_leaves)
+        long stamp = -1;            // changes with lq
+        vector<std::pair<int,int>> run;     // lq as runs of consecutive nodes: first node, length
     };
     vector<lgrid> lg;               // [g+1]
     vector<double*> kv0;            // level-0 Krylov vectors
@@ -421,15 +432,39 @@ private:
     bool comp_again = false;
     bool compnew = true;            // the core of level 0 used the memory of the device since the last rows of comp
     double comp_scale[2] = {1.0,1.0};       // 1 / |b| of the last solve (phi, psi): the residuals are written with it
-    vector<vector<int>> comp_lq;    // [g+1]: the leaf unknowns of comp_map
-    vector<vector<int>> comp_map;   // [g+1]: the places of the leaf unknowns lg.lq in comp
+    struct compgrid
+    {
+        long stamp = -2;            // of the leaf unknowns (lgrid::stamp) below
+        struct column {int ic, q, r, d;};   // number, Fi index, matrix row and place in comp of k = 0
+        vector<column> col;         // the leaf columns with an unknown in every layer
+        vector<int> m, d;           // the other leaf unknowns: entry of lgrid::lq, place in comp
+        vector<char> hz;            // per column: the coefficients that do not change in time are on the device
+        vector<int> x0;             // per column: the first of its couplings xcol, -1 none
+        vector<char> nb;            // per column: its numbers that do not change in time are on the device
+        bool rb = false;            // the last rows had couplings xcol
+    };
+    vector<compgrid> cg;            // [g+1]
+    long lap_stamp = 0;
     vector<int> comp_id;            // patch of this rank -> its number in comp
     int comp_kind();                // the device of N 16 (reefmg_core::set_device), 0 none
     int comp_auto = -1;             // N 16 1: the GPU where it pays, decided with the first layout
     bool comp_now() const;          // this solve on the device
     void comp_setup();
     void comp_rows(ghostcell*);
-    bool comp_solve(double tol, int maxit, int &it, double &bn, double &rn, double &r0);
+    double comp_residual(double sc, double *b2);
+    void comp_correct(double s);
+    // the outer iteration on the device as well (reefmg_composite::solve_outer)
+    bool compout = false;           // this layout; checked against comp_residual in its first solve
+    int compchk = 0;                // solves of this layout so far
+    bool comp_cols = false;         // the last comp_rows wrote the numbers of the regular columns and the list of rows
+    bool comp_told = false;
+    void comp_xcol(int g);
+    void comp_list();
+    double comp_write();
+    void comp_read();
+    void comp_count();
+    void comp_store();              // the stored rows after all
+    bool comp_solve(double &tol, int maxit, int &it, double &bn, double &rn, double &r0);
     reefamr_xzlu xz0;               // a 2D grid: the exact level-0 solve instead of the V-cycle
     bool xz0on = false;
     long xz0key[3] = {-1,-1,-1};
@@ -442,6 +477,9 @@ private:
     {
         int layout = -1, wkey = -1;
         vector<double> m;           // the 7 coefficients of every row, coefficient by coefficient
+        bool col = false;           // the regular columns without their rows: their numbers (matrix_diag::fnpf_columns)
+        vector<double> cc;
+        vector<char> reg;
     };
     vector<lmrows> lmr;             // [g+1]
     bool lap_same(ghostcell*, int);

@@ -44,12 +44,14 @@ Architect: Hans Bihs
 #include"runlog.h"
 #include<mpi.h>
 #include<algorithm>
+#include<array>
 #include<cmath>
 #include<limits>
 #include<fstream>
 #include<iostream>
 #include<sstream>
 #include<stdexcept>
+#include<vector>
 #include<sys/stat.h>
 
 namespace
@@ -923,6 +925,19 @@ namespace
     {
         return p->A10==2 || ((p->A10==3 || p->A10==5) && p->P19==2);
     }
+
+    // start, end and interval of the windows: those of the volume (P 35) and, but in CFD, those of the surface (P 185)
+    std::vector<std::array<double,3>> store_windows(lexer *p)
+    {
+        std::vector<std::array<double,3>> w;
+        if(p->A10!=2)
+            for(int q=0; q<p->P35; ++q)
+                w.push_back({p->P35_ts[q], p->P35_te[q], p->P35_dt[q]});
+        if(p->A10!=6)
+            for(int q=0; q<p->P185; ++q)
+                w.push_back({p->P185_ts[q], p->P185_te[q], p->P185_dt[q]});
+        return w;
+    }
 }
 
 void coral_reef3d::store_timing(lexer *p)
@@ -932,15 +947,14 @@ void coral_reef3d::store_timing(lexer *p)
     store_next_ = dt > 0.0 ? (std::floor(p->simtime/dt + 1.0e-9) + 1.0)*dt : 0.0;
     if(p->P15==1 && dt > 0.0)
         store_count_ = (long long)std::floor(p->simtime/dt + 1.0e-9);
-    const int nw = p->A10==6 ? p->P35 : p->P185;
-    const double *ts = p->A10==6 ? p->P35_ts : p->P185_ts, *wdt = p->A10==6 ? p->P35_dt : p->P185_dt;
-    store_window_.assign(std::max(0, nw), 0.0);
-    for(int q=0; q<nw; ++q)
+    const std::vector<std::array<double,3>> w = store_windows(p);
+    store_window_.assign(w.size(), 0.0);
+    for(size_t q=0; q<w.size(); ++q)
     {
-        store_window_[q] = ts[q];
-        if(wdt[q] > 0.0)
+        store_window_[q] = w[q][0];
+        if(w[q][2] > 0.0)
             while(store_window_[q] < p->simtime - 1.0e-9*std::max(1.0, std::fabs(p->simtime)))
-                store_window_[q] += wdt[q];
+                store_window_[q] += w[q][2];
     }
 }
 
@@ -964,14 +978,12 @@ bool coral_reef3d::store_due(lexer *p, double t)
         else if(every > 0 && p->count%every==0)
             due = true;
     }
-    const int nw = (int)store_window_.size();
-    const double *ts = p->A10==6 ? p->P35_ts : p->P185_ts, *te = p->A10==6 ? p->P35_te : p->P185_te;
-    const double *wdt = p->A10==6 ? p->P35_dt : p->P185_dt;
-    for(int q=0; q<nw; ++q)
-        if(t > store_window_[q] && t >= ts[q] && t <= te[q] + 0.5*wdt[q])
+    const std::vector<std::array<double,3>> w = store_windows(p);
+    for(size_t q=0; q<store_window_.size() && q<w.size(); ++q)
+        if(t > store_window_[q] && t >= w[q][0] && t <= w[q][1] + 0.5*w[q][2])
         {
             due = true;
-            store_window_[q] += wdt[q];
+            store_window_[q] += w[q][2];
         }
     return due;
 }

@@ -95,7 +95,6 @@ private:
     // pick-up under waves that the flow resolves, with the breaking energy in k (A 543): running means of each column
     void breaking_stir(lexer*, fdm_nhf*, sediment_fdm*);
     slice4 BSM,BUM,BUV,BVM,BVV;
-    int bs_ini;
     
     int count;
 };

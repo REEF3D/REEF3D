@@ -1037,16 +1037,34 @@ int pjm_corr_device::unit_run(lexer *p, fdm *a, int qn, const unit_vel &unit, fi
     else
     K.assign(size_t(nr),0.0f);
 
-    rmg->set_batch(ubatch[qn]);
-    rmg->set_method(minres ? 1 : 0);
     if(from)
     rmg->set_floor(float(utol));
 
+    // one V-cycle per iteration with the residual minimised. Where that does not get on (reefmg_device_kernels.h, RMG_KOP_MR:
+    // the heave of a box at the surface), BiCGStab from the start as in krylov(), and for the next solves of this direction at once
+    const double tol = from ? 0.0 : utol;
+    const bool mr = minres && ustall[qn]==0;
     double rel = 1.0;
-    const int it = rmg->krylov_gpu(nlev,sweeps,sweeps,0,minres ? 2 : 16,1,from ? 0.0 : utol,20,rel);
+    int it = 0;
+
+    if(mr)
+    {
+    rmg->set_batch(ubatch[qn]);
+    rmg->set_method(1);
+    it = rmg->krylov_gpu(nlev,sweeps,sweeps,0,2,1,tol,20,rel);
+    ubatch[qn] = rmg->batch();
+    }
+
+    if(!mr || !(rel*rmg->krylov_start()<=1.0001*utol*bn))
+    {
+    rmg->set_batch(ustall[qn]>0 ? ubicg[qn] : 2);
+    rmg->set_method(0);
+    it += rmg->krylov_gpu(nlev,sweeps,sweeps,0,minres ? 2 : 16,1,tol,20,rel);
+    ubicg[qn] = rmg->batch();
+    ustall[qn] = mr ? 20 : MAX(ustall[qn]-1,0);
+    }
 
     rmg->set_floor(0.0f);
-    ubatch[qn] = rmg->batch();
 
     if(!rmg->sync(err))
     return -1;

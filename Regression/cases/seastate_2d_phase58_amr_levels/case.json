@@ -1,0 +1,20 @@
+{
+ "description": "seastate_2d_amr_static with the levels of the criteria by boxes (G 16, 0162): level 1 everywhere, level 3 in a box of 1.2 x 1.2 km, and a finer depth raster in the box (RASTER in seastate-bathy.dat, 0161) with an islet that the first raster does not have.",
+ "solver": "seastate",
+ "np": 1,
+ "steps": 1,
+ "time": 1.0,
+ "files": [
+  "seastate-bathy.dat"
+ ],
+ "tags": [
+  "2d",
+  "seastate",
+  "amr",
+  "quick"
+ ],
+ "covers": [
+  "0161: finer rasters in seastate-bathy.dat",
+  "0162: G 16 with SEASTATE"
+ ]
+}

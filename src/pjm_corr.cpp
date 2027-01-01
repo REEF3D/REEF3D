@@ -694,7 +694,8 @@ bool pjm_corr::device_projection(lexer *p)
 
 bool pjm_corr::pgrad_level_set(lexer *p)
 {
-    return p->F41!=2 && p->j_dir==1 && p->G1==0 && dynamic_cast<density_f*>(pd)!=nullptr;
+    // (density_df, with a floating body: the same density of a face)
+    return p->F41!=2 && p->j_dir==1 && p->G1==0 && (dynamic_cast<density_f*>(pd)!=nullptr || dynamic_cast<density_df*>(pd)!=nullptr);
 }
 
 void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)

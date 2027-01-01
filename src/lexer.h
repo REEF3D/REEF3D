@@ -150,6 +150,9 @@ public:
     // per type 1,2,3,4,7; gcbl_count: the step they were built for, -2: rebuild
     std::vector<int> gcbl_ijk[8];
     int gcbl_count[8];
+    // the solid columns inside the grid, with the ghost rows (nhflow_solid_map.h)
+    std::vector<signed char> solidcol, soliddist;
+    int solidedge = 0;
     int **gcdf1,**gcdf2,**gcdf3,**gcdf4;
     int gcsldfeta4_count,gcsldfbed4_count;
     int **gcsldfeta4,**gcsldfbed4;

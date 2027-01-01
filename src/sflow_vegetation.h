@@ -40,7 +40,7 @@ like the Manning friction (A 218 1, needed): explicit scheme sflow_rough_manning
 sflow_momentum_SI::friction, there with the subgrid bathymetry too (A 237 1: the height of the plants against the mean
 depth of the wet part of the cell or face). A face takes the mean K of its two cells.
 Input vegetation.dat (vegetation_map.h). Sediment (S 10) and mud (A 245) see the bed shear stress below the plants.
-Not with mesh refinement, multi-block grids and the device (N 60)
+On the device (N 60): sfl_veg_cell, sfl_veg_face (sflow_device_kernels.h). Not with mesh refinement and multi-block grids
 --------------------------------------------------------------------*/
 
 class sflow_vegetation : public increment

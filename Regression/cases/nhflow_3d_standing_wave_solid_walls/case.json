@@ -1,0 +1,20 @@
+{
+ "description": "NHFLOW (A 510 2, A 520 2): a standing wave (mode 4, 10 mm, kh 2.1) in a basin of 3 m whose end walls are blocks of solid cells (S 10) inside the grid. It swings as between the walls of the domain: the columns next to a solid are non-hydrostatic and the velocity at its face is mirrored as at a wall, not as at a shore.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 500,
+ "tags": [
+  "3d",
+  "nhflow",
+  "waves",
+  "solid",
+  "nonhydrostatic",
+  "quick"
+ ],
+ "covers": [
+  "nhflow_solid_map::build",
+  "nhflow_fsf_f::wetdry (solid columns are no shore)",
+  "nhflow_drywall::wall on solid columns"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -136,6 +136,12 @@ private:
     template<class T> void dev_sort(lexer*, long n, T &&at);
     pic_data dev_get(lexer*, long m);
     void dev_set(lexer*, long m, const pic_data&, int &c, int &k);
+    int dev_number(long m) const;
+    void dev_name(long m, int n, int v);
+    int dev_top(lexer*);
+    bool dev_regroup(lexer*, cfd_host_par, long add);
+    template<class T> bool dev_carry(lexer*, cfd_host_par, long long &left, T &&one);
+    bool dev_broken(lexer*, const std::string&);
     bool dev_held() const;
     void dev_pull();                                    // P is to be read
     void dev_host();                                    // P is to be changed
@@ -158,7 +164,7 @@ private:
     bool dev_fraction(lexer*, std::vector<double> &sw, int reach);
     bool dev_density(lexer*, std::vector<double> &r);
     bool dev_shift(lexer*, fdm*);
-    bool dev_pairs(lexer*, std::vector<double> &f, int reach);
+    bool dev_redistribute(lexer*, fdm*, int iters, int reach);
     const std::vector<double>* dev_water(lexer*);
     void dev_say(const char*, const std::vector<double>&, const std::vector<double>&);
     void dev_say(const char*, std::vector<pic_data>, std::vector<pic_data>);
@@ -269,6 +275,10 @@ private:
     void redist_begin(lexer*, fdm*);                    // its parts
     void redist_iter(lexer*, fdm*, const std::vector<double>&);
     void redist_end(lexer*);
+    bool redist_mobile(lexer*, fdm*, const pic_data&);  // those of one particle
+    void redist_shift(lexer*, fdm*, const pic_data&, double *f, double *d);
+    bool redist_to(lexer*, fdm*, pic_data&, const double *d);
+    void redist_velocity(lexer*, pic_data&, double x, double y, double z);
     std::vector<char> rmobile;
     std::vector<double> rx0;
 
@@ -355,7 +365,7 @@ private:
         else
         host_range(long(n),[&](long s, long e) { std::fill(v.begin()+s,v.begin()+e,val); });
     }
-    std::vector<double> tmp_sw, tmp_r2, tmp_r, tmp_fd, tmp_dx;
+    std::vector<double> tmp_sw, tmp_r2, tmp_r, tmp_dx;
     std::vector<int> tmp_count, tmp_keep, tmp_want;
     std::vector<char> tmp_used, tmp_low;
     double radmax = -1.0;               // the largest kernel radius, -1: not known
@@ -504,7 +514,7 @@ private:
     std::ofstream logout;
 
     // values per particle in the gathered output: x y z u v w id rank
-    static const int NG = 9;
+    static const int NG = 10;
     static const int NF = sizeof(pic_data)/sizeof(double);
     static const int NH = 4;   // values per particle of the halo without velocities (pic_f::halo): x y z vol
 };

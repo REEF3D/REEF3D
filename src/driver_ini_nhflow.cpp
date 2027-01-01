@@ -47,6 +47,7 @@ Author: Hans Bihs
 #include"nhflow_lock.h"
 #include"seastate_nhflow.h"
 #include"nhflow_ice.h"
+#include"nhflow_solid_map.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -54,6 +55,8 @@ Author: Hans Bihs
 
 void driver::driver_ini_nhflow()
 {
+    
+    nhflow_solid_map::build(p,pgc);
     
     pnhf->ini(p,d,pgc,pflow,pnhfsf);
 

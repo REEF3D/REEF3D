@@ -110,8 +110,9 @@ private:
     int parent(int g, int l, const int *c) const;
     void field_at(int g, const double *x, double *v, double *b);
     void merge();
-    void place(const pic_data&, int depth, std::vector<std::vector<pic_data> >&, std::vector<std::vector<double> >&);
-    void children(const pic_data&, std::vector<pic_data>&);
+    void place(const pic_data&, int depth, std::vector<std::vector<pic_data> >&, std::vector<std::vector<double> >&, const double*);
+    void children(const pic_data&, std::vector<pic_data>&, const double*);
+    const double* layer(int g, const int *c, const pic_data&, double *h);
     bool leaf(double x, double y, double z, int &l, int *I) const;
     double volref(int l, const int *I) const;   // the water of a particle of level l in cell I
 

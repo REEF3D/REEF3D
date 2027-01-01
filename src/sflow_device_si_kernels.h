@@ -162,7 +162,9 @@ SFL_INL void sis_face_a(const sfl_par P, int q, int st,
     if(P.fric!=0 && H>0.0f)
     {
         const sfr hb = deep==1 ? hm : H;
-        const sfr cf = P.g*sfl_cbrt(0.5f*(ks[2*q] + ks[2*qr]))/(400.0f*sfl_cbrt(hb));
+        //  (vegetation, A 239 1: bed and plants as one resistance)
+        const sfr cb = P.g*sfl_cbrt(0.5f*(ks[2*q] + ks[2*qr]))/(400.0f*sfl_cbrt(hb));
+        const sfr cf = P.vg>0 ? sfl_veg_face(P,ks,q,qr,cb,hb) : cb;
         const sfr un = qq/hb;
         //  curvilinear grid: the tangential part of the mean cell velocity (sflow_momentum_SI::friction)
         const sfr um = mo==0 ? 0.5f*(T2[q] + T2[qr]) : 0.5f*(T[q] + T[qr]);
@@ -299,7 +301,11 @@ SFL_INL void sis_cell_a(const sfl_par P, int j, int i,
     sfr al = 1.0f;
 
     if(P.fric!=0 && w==1 && h>P.a244)
-    al = 1.0f/(1.0f + P.dt*(ks2[2*q]/sfl_cbrt(h))*sfl_sqrt(u*u + v*v + P.wvr*P.wvr*ks2[2*q+1])/h);
+    {
+        const sfr cb = ks2[2*q]/sfl_cbrt(h);
+        const sfr cf = P.vg>0 ? sfl_veg_cell(P,ks2,q,cb,h) : cb;
+        al = 1.0f/(1.0f + P.dt*cf*sfl_sqrt(u*u + v*v + P.wvr*P.wvr*ks2[2*q+1])/h);
+    }
 
     alc[q] = al;
 
@@ -635,14 +641,15 @@ SFL_INL void sfx_begin(const sfl_par P, int j, int i, const device sfr *eta0, co
 SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device sfr *c, int cs,
                    const device sfr *e, const device sfr *l, const device sfr *un, const device sfr *wh,
                    const device sfr *dep, const device sfl_u8 *wet, const device sfl_u8 *flg, const device sfr *sp,
-                   const device sfr *ot, const device sfr *met, int mo, const device sfr *lid)
+                   const device sfr *ot, const device sfr *met, int mo, const device sfr *lid, const device sfl_u8 *mld)
 {
     const int q1 = q-2*st, q2 = q-st, q4 = q+st, q5 = q+2*st, q6 = q+3*st;
     const int o = n+3;
     const int wL = int(wet[q]), wR = int(wet[q4]);
     const int ww = wL*wR;
-    const int cl = sfl_code(wet,flg,q,st);
-    const int cr = sfl_code(wet,flg,q4,st);
+    const int mb = mo==0 ? 1 : 2;
+    const int cl = sfl_code(P.g,wet,flg,mld,mb,e,l,dep,un,ot,q,st);
+    const int cr = sfl_code(P.g,wet,flg,mld,mb,e,l,dep,un,ot,q4,st);
 
     //  X 402 1: the level of the faces from the surface of the pressure head, as sfl_face
     const sfr ps = P.xps!=0 ? -0.5f*(sp[q] + sp[q4]) : 0.0f;
@@ -689,21 +696,21 @@ SFL_INL sfr sfx_wf(const sfl_par P, int q, int st, int n, int nn, const device s
 SFL_INL void sfx_wxface(const sfl_par P, int j, int gi, const device sfr *eta, const device sfr *el, const device sfr *U,
                         const device sfr *WH, const device sfr *dep, const device sfl_u8 *wet, const device sfr *cx,
                         const device sfl_u8 *fl, device sfr *FW, const device sfr *sp, const device sfr *V,
-                        const device sfr *met, const device sfr *lid)
+                        const device sfr *met, const device sfr *lid, const device sfl_u8 *mld)
 {
     const int i = gi - 1;
     const int q = sfl_q(i,j,P.nj);
-    FW[q] = sfx_wf(P,q,P.nj,i,P.nx,cx,P.nx+6,eta,el,U,WH,dep,wet,fl,sp,V,met,0,lid);
+    FW[q] = sfx_wf(P,q,P.nj,i,P.nx,cx,P.nx+6,eta,el,U,WH,dep,wet,fl,sp,V,met,0,lid,mld);
 }
 
 SFL_INL void sfx_wyface(const sfl_par P, int gj, int i, const device sfr *eta, const device sfr *el, const device sfr *V,
                         const device sfr *WH, const device sfr *dep, const device sfl_u8 *wet, const device sfr *cy,
                         const device sfl_u8 *fl, device sfr *FW, const device sfr *sp, const device sfr *U,
-                        const device sfr *met, const device sfr *lid)
+                        const device sfr *met, const device sfr *lid, const device sfl_u8 *mld)
 {
     const int j = gj - 1;
     const int q = sfl_q(i,j,P.nj);
-    FW[q] = sfx_wf(P,q,1,j,P.ny,cy,P.nj,eta,el,V,WH,dep,wet,fl,sp,U,met,3,lid);
+    FW[q] = sfx_wf(P,q,1,j,P.ny,cy,P.nj,eta,el,V,WH,dep,wet,fl,sp,U,met,3,lid,mld);
 }
 
 //  the non-hydrostatic cells (sflow_pressure_nh::active): wet (A 221 2: deep = wet), next to a dry cell only at a cliff
@@ -5781,8 +5788,8 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SFK_RLXE,sfl_relax_eta(P,x,y,f[0],f[1],f[2],b[3])) \
     SFL_SI_LOOP(SFK_RLXM,sfl_relax_mom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],b[8])) \
     SFL_SI_LOOP(XK_BEGIN,sfx_begin(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],f[8],f[9])) \
-    SFL_SI_LOOP(XK_WXFACE,sfx_wxface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9],f[10],f[11],f[12])) \
-    SFL_SI_LOOP(XK_WYFACE,sfx_wyface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9],f[10],f[11],f[12])) \
+    SFL_SI_LOOP(XK_WXFACE,sfx_wxface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9],f[10],f[11],f[12],b[13])) \
+    SFL_SI_LOOP(XK_WYFACE,sfx_wyface(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],b[7],f[8],f[9],f[10],f[11],f[12],b[13])) \
     SFL_SI_LOOP(XK_ACT,sfx_act(P,x,y,f[0],f[1],f[2],b[3],b[4],f[5],f[6],f[7],f[8],f[9],b[10],b[11])) \
     SFL_SI_LOOP(XK_GRAD,sfx_grad(P,x,y,f[0],f[1],b[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9])) \
     SFL_SI_LOOP(XK_HX,sfx_hx(P,x,y,f[0])) \

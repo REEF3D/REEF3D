@@ -394,7 +394,7 @@ void fnpf_ice::footprint(lexer *p)
     cover(e.i,e.j) = MIN(1.0, cover(e.i,e.j) + e.phi);
 
     // Ice in layers (broken pieces under a hull): the lid springs of the layers add up, the time step limit is
-    // made for one. Above 1.5 layers they share the stiffness, each still carries its weight.
+    // made for one. The layers share the stiffness of one, each still carries its weight.
     SLICELOOP4
     dtot(i,j) = 0.0;
 
@@ -402,8 +402,8 @@ void fnpf_ice::footprint(lexer *p)
     dtot(e.i,e.j) += e.phi;
 
     for(auto &e : cell)
-    if(dtot(e.i,e.j)>1.5)
-    e.ks = 1.5/dtot(e.i,e.j);
+    if(dtot(e.i,e.j)>1.0)
+    e.ks = 1.0/dtot(e.i,e.j);
 
     // equilibrium depression of the surface, sum over the floes sharing a cell
     SLICELOOP4
