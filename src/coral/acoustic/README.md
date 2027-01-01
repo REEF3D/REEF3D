@@ -1,11 +1,12 @@
 # CORAL: acoustic/
 
 The sound that moving surfaces radiate in water, by the acoustic analogy of Ffowcs Williams and Hawkings (FW-H) in the time
-domain, and its levels and spectra. Nothing here knows where the pressures come from: a flow solver hands over its panels at
-every time step.
+domain, and its levels and spectra. What a rigid hull does to this sound comes from a second solver, for the Helmholtz equation, by
+the boundary element method (BEM) in the frequency domain. Nothing here knows where the pressures come from: a flow solver hands over
+its panels at every time step.
 
-**State:** the kernel and the spectra are complete and tested. In the CORAL input they are used for propellers (`prop/`) through
-`io/coral_sound` (`acoustics`, `acoustic_observer`, `acoustic_arc`), and for permeable surfaces around them (`acoustic_permeable`). Broadband sound comes from
+**State:** the kernel, the spectra and the Helmholtz solver are complete and tested; no measurement of a ship with its hull was found. In the CORAL input they are used for propellers (`prop/`) through
+`io/coral_sound` (`acoustics`, `acoustic_observer`, `acoustic_arc`), for permeable surfaces around them (`acoustic_permeable`), and with the hull of the ship (`acoustic_hull`). Broadband sound comes from
 models beside them (`acoustic_broadband`): the leading edges in turbulence, the trailing edges and, empirical, sheet cavitation and the cavity in the vortex from the tip.
 
 ## Content
@@ -22,8 +23,11 @@ models beside them (`acoustic_broadband`): the leading edges in turbulence, the 
   give, the force of a strip or its share of a measured source level; `turbulence_noise`: Amiet's theory of a leading edge in turbulence; `trailing_noise`: his theory of a trailing edge below a turbulent boundary layer, with an empirical spectrum of the wall pressure; `cavitation_noise`: Brown's formula for sheet
   cavitation, empirical; `vortex_noise`: Bosschers' hump of the cavity in the vortex from the tip, empirical and not confirmed; `strip_sound`: from the strips of turning blades
   to an observer, the same for every mechanism. The equations are in the header.
-* `coral_acoustic_scatter.h/.cpp`: what a rigid body in the water (the hull of a ship) adds to the tones of sources near it, by boundary elements per frequency:
-  `scatter_body`, `sound_harmonics` (from the kernel's panels, step by step), `sound_scatter`. The equations are in the header. In the CORAL input: `acoustic_hull`.
+* `coral_acoustic_scatter.h/.cpp`: the Helmholtz equation by a boundary element method (BEM): what a rigid body in the water (the hull of a ship) adds to the tones of
+  sources near it. For each tone, with the wave number k = 2 pi f/c0: Laplacian(p) + k^2 p = 0 in the water, dp/dn = 0 on the body, p = 0 at the water surface (images), waves that
+  only go out far away. Unknown: the pressure on the body, linear on each panel, equation at the centroids, full matrix, solved directly; with the term of Burton and Miller (1971)
+  against the frequencies without a unique answer. `scatter_body`, `sound_harmonics` (the sound that arrives, from the kernel's panels, step by step), `sound_scatter`. The equations
+  are in the header. In the CORAL input: `acoustic_hull`.
 
 ## Use
 
@@ -121,7 +125,7 @@ amplitude and phase, BPF / 2 BPF: forces 9e-5 / 1.5e-3 at Mach 0.02 and 0.3, ord
 the third derivative of the distance comes from five source times. The series against Gutin's formula: 7.5e-9. 8 deliberate errors were each found. The loads of a
 propeller with panels: `fnpf-coral/acoustics/validation/04_tones`.
 
-### A rigid body beside the sources: `sound_scatter` (`Regression/unit/coral_scatter_test.cpp`)
+### A rigid body beside the sources: Helmholtz equation by BEM, `sound_scatter` (`Regression/unit/coral_scatter_test.cpp`)
 
 Error of the level where it is within 20 dB of the largest one, against the exact series of spherical waves:
 
@@ -302,7 +306,9 @@ Broadband: 0.3 us per strip, time and frequency on one thread, with a free surfa
 ## Not covered
 
 * Viscous stress. Quadrupoles outside of the surfaces unless cells are given.
-* Scattering by a hull or a rudder; a free surface that is not flat; sound speed that varies.
+* A free surface that is not flat; sound speed that varies.
+* Scattering (`sound_scatter`) is that of tones by one rigid body, the hull. Not in it: broadband sound, a hull that gives way or shakes, a sea bed, scattering by a rudder or by the blades, what the sound from
+  the hull does to the blades. A rudder is a source of sound only.
 * Observers in accelerated motion; restart from a checkpoint.
 * Broadband sound of the vortex from the tip without a cavity in it (with one: a hump that was not confirmed, above); of trailing edges what is listed above. That of cavities is a level through measurements only: how bubbles collapse is not computed. A spectrum of
   numerical noise is not broadband sound. In the turbulence noise: humps, the sweep of the leading edge and the short blade (all three, at low frequency: `propeller ... turbulence`), eddies that are stretched ahead of a loaded propeller, eddies longer than a blade.
