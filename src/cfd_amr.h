@@ -581,6 +581,7 @@ private:
     void advance(int l, double dtc, double tc);
     void patch_step(int l, double dt, double th0, double t);
     void save_old(int l);
+    void press_start(int l);
     void interp(int l, double th, int only=-1);     // only: this field alone (a time level index)
     void fill_level(int l, double th);
     void restrict_sub(int l);

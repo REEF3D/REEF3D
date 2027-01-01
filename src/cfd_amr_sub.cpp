@@ -135,6 +135,20 @@ void cfd_amr::save_old(int l)
     }
 }
 
+// SSP-RK2, after the projection of its first stage on level l: the pressure of this stage is the one at the start of the
+// step (interp).  The two stages make the velocity of the level with half of each of their pressures, so that the edges of
+// the next level get in the mean over its two steps just this.  With the end value of the step before in its place the
+// water was the same, but the air over the edge, where the surface crosses it, was 1.5 times as fast
+void cfd_amr::press_start(int l)
+{
+    if(mom0->amr_stages()!=2 || tl_press<0)
+    return;
+
+    for(int g : (l==0) ? vector<int>{-1} : lev[l])
+    if(gts(g)!=nullptr)
+    std::copy(stf(g,tl_press).V,stf(g,tl_press).V+asize(glex(g)),gts(g)->o[tl_press]->V);
+}
+
 // the values of the grids of level l at the time th of their step (0 start, 1 end); only: one field.
 // A field that is at that time already is left (th_in: advance clears it when level l has made its step;
 // until the finer level has made its two steps and is restricted, nothing changes the fields of level l)
@@ -162,6 +176,8 @@ void cfd_amr::interp(int l, double th, int only)
     else
     gs = lev[l];
 
+    const bool rk2 = (mom0->amr_stages()==2);
+
     for(int g : gs)
     {
         if(gts(g)==nullptr)
@@ -179,8 +195,9 @@ void cfd_amr::interp(int l, double th, int only)
             const size_t a = q1 + b*st;
             const double *o = gts(g)->o[m]->V+a, *c = stf(g,m).V+a;
             double *t = gts(g)->t[m]->V+a;
-            // the pressure of a step belongs to its middle: linear between the middles of the
-            // steps (the start value at -1/2, the end value at 1/2), beyond the middle extrapolated;
+            // the pressure of a step belongs to its middle (SSP-RK3: the last stage, N 40 5: the step): linear
+            // between the middles of the steps (the start value at -1/2, the end value at 1/2), beyond the middle
+            // extrapolated (SSP-RK2: the pressures of its two stages belong to the start and the end, press_start);
             // in the first step the end value (the initial pressure is not that of a step).  The
             // pressure of a patch follows the edge pressure of its own coarser level and the
             // synchronisation, it is not smooth from step to step at the free surface: extrapolated
@@ -189,7 +206,7 @@ void cfd_amr::interp(int l, double th, int only)
             // the end value in the interface band and the air (phi < 3 psi; G 28: 3 psi_rho),
             // extrapolated in the water (held everywhere, the waves lost 1-3.5 % of their amplitude
             // along two levels)
-            const double w = (m!=tl_press) ? th : (press_step ? th+0.5 : 1.0);
+            const double w = (m!=tl_press || rk2) ? th : (press_step ? th+0.5 : 1.0);
             if(m==tl_press && l>=1 && w>1.0)
             {
                 const double *ph = stf(g,tl_phi).V+a;
@@ -490,6 +507,9 @@ void cfd_amr::patch_step(int l, double dt, double th0, double t)
             
             pr_level(p0,pgc,l,s,tho,thi,thi);
         }
+
+        if(s==0)
+        press_start(l);
 
         {
         cfd_amr_wclock wc(wtp);
@@ -972,6 +992,8 @@ void cfd_amr::step_sub(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof *
         mom0->amr_ls_finish(p,a,pgc,s,false,-1);
         mom0->amr_momentum(p,a,pgc,pvrans,p6dof,s,1);
         mom0->amr_projection(p,a,pgc,s);
+        if(s==0)
+        press_start(0);
         mom0->amr_stage_end(p,a,pgc,s);
     }
 

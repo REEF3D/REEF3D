@@ -50,8 +50,7 @@ class lexer;
 //  last step of the patch extrapolated by 1/4 of the step of that level (cfd_amr::pr_level, interp): on level l the lag
 //  is less by (1 - 1/2^l)/2 of the step of level 0, N 40 5: 1, 3/4, 5/8, .., N 40 3: 1/2, 1/4, 1/8, ..  In the steps
 //  with one time step for all levels (cfd_amr::step_small) it is the lag of level 0 with this small step.
-//  N 40 2: the edges are extrapolated as with the others, the pressure of a patch is 1/2 (1 - 1/2^l) ahead of the surface
-//  (measured, 0.5 on level 1); its rows keep the time of the end of the step.
+//  N 40 2: no lag on all levels.
 //
 //  The fields (P 10) and lines (P 62) keep the pressure as it is.
 
