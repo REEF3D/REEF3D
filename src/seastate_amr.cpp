@@ -432,6 +432,19 @@ void seastate_amr::tag(int l, vector<unsigned char> &M)
         if(e->wet(ii,jj)!=1)
         return false;
 
+        // G 16: the criteria refine up to level l in a box, the highest l of the boxes at the cell (no box: up to G 1)
+        if(p0->G16>0)
+        {
+        const double x = q->XP[ii+marge], y = q->YP[jj+marge];
+        int lim = -1;
+            for(int b=0; b<p0->G16; ++b)
+            if(x>=p0->G16_xs[b] && x<=p0->G16_xe[b] && y>=p0->G16_ys[b] && y<=p0->G16_ye[b])
+            lim = std::max(lim,int(p0->G16_l[b]+0.5));
+
+            if(lim>=0 && l>=lim)
+            return false;
+        }
+
         const double d = e->depth(ii,jj);
 
         // water width below A 762 cells of this level (the width from the level-0 wet cells)
