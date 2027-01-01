@@ -63,6 +63,7 @@ private:
     
     const bool fixed_interface;
     const double *held=nullptr;
+    double hold_term(lexer*, const double *F, const double *H) const;
     const double tie;
 };
 
