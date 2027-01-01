@@ -302,6 +302,7 @@ void human_coupling::read(lexer *p, ghostcell *pgc)
         q->female = o.female==1;
         q->body.setup(o.H,o.M,o.female==1,o.dens,rho,grav,cd,ct);
         for(human_body::joint &j : q->body.jnt) {j.tmax_p *= o.strength; j.tmax_n *= o.strength;}
+        q->motor.fit = o.strength;
         q->body.mu = mu;
         q->body.mudry = mudry;
         q->brain.task = o.task;

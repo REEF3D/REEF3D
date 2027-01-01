@@ -70,6 +70,7 @@ public:
     // what the brain wants: the velocity over the ground (standing: 0), the direction of the body, swimming
     vec2 vwant = vec2::Zero();
     double hwant = 0.0;
+    double fit = 1.0;                               // the strength of the person: below 0.85 nobody runs
     bool swim = false, rise = true;
     double brace = 0.0;                             // 1: the water pushes, or a wave comes: the feet one ahead of the other, the knees bent
 
@@ -129,10 +130,22 @@ public:
     double Bck = 0.12;                              // the balance so far behind [legs]: a step back
     double Stu = 2.2, Std = 2, Stw = 1.5;         // slower on steep ground, per slope above 0.12: uphill, downhill, more on wet ground
     double Skr = 0.6;                               // the pelvis sinks for a step that saves the balance
+    double Tpush = 0.5;                             // a push that is no water: felt as a steady one over this time [s]
+    double Tlv = 0.35;                              // the heading at most so far ahead of the way of the body [rad]
+    double Kyw = 0.5;                               // in water slower by this part when it is turned off its way
+    double Stb = 1.0;                               // on a slope under water slower from so much gentler slopes on [0 to 1]
+    double Cst = 0.45;                              // standing: no step onto a foot farther than this from the balance [legs]
+    double Lpd = 0.4;                               // pushed: the heading not farther from the pelvis than this [rad]
+    double Ws0 = 0.5, Ws1 = 2.0;                    // the sole that spins on the ground: from this rate on, over this band [rad/s]
+    double Rcv = 1.7;                               // pushed on faster than this [m/s]: a few steps of a run
     double stag = 0.10, Kbr = 0.01;                 // bracing: a foot ahead [heights], the knees bent [legs]
     double Fr = 0.45;                               // the fastest walk, over the root of g times the leg (1.36 m/s for 0.93 m)
     double Vfy = 4.7, Msy = 0.057;                  // a push late in the step: the foot goes on to its new place at the side at this speed
                                                     // [m/s], when it is farther than this [m]
+    double Vfx = 6.0, Msx = 0.10;                   // the same for the way ahead
+    double Lup = 0.06, Lg0 = 0.15, Lg1 = 0.15;      // a foot that lags behind its target by more than Lg0 [m], over the band Lg1, stays so high up [m]
+    double Lt = 2.0;                                // (not longer than so many steps)
+    double Lh0 = 0.08, Lh1 = 0.1, Lks = 0.8, Lqa = 200.0;   // and its leg, from Lh0 on, over Lh1 [m]: stiffer by this part, faster by this [rad/s2]
     double Tzt = 0.015, Tza = 0.25;                 // turned away from the heading by more than this [rad]: the moment about the vertical [m]
     double cross = 0.45;                            // a step across the leg that stands, at most [m], after a push to the outer side
     double careful = 0.2;                           // the least part of the careful gait (0 to 1)
@@ -245,6 +258,9 @@ private:
     void leg(int side, double hp, double hr, double hy, double kn, double ap, double ar, double kp, double h, double rate);
     void arm(int side, double sp, double sr, double sy, double el, double kp, double h, double rate);
 
+    vec Fpf_ = vec::Zero(), Mpf_ = vec::Zero();     // the push of a car, a wall, a person, as felt (with the moment), its moment
+    double shove_ = 0.0;                            // and its size now
+    double lag_ = 0.0;                              // how far the swing foot is behind its target [m]
     int mode_ = STAND, falls_ = 0, nstep_ = 0;
     double t_ = 0.0, tmode_ = 0.0, trise_ = -10.0;
 
@@ -269,7 +285,9 @@ private:
     double off_ = 0.0;                              // how far the balance was off its course lately
     double toff_ = 0.0;                             // how long the feet have carried nothing (afloat: something)
     double trip_ = 0.0;                             // the foot has touched the ground on its way
-    double br_ = 0.0; bool place_ = false;
+    double br_ = 0.0;
+    bool place_ = false, adjust_ = false;           // a foot goes ahead to brace; one is set right after a push
+    int adjs_ = 0;                                  // (which)
     double vavg_ = 0.0, vint_ = 0.0;                // the speed over the last step, the correction of the step for it
     human_gait gt;                                  // the measured walk at the speed now
     double nat_ = 0.0, natv_ = 0.0;                 // its share; the part that depends on the speed
