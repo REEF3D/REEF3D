@@ -23,6 +23,8 @@ Authors: Hans Bihs, Tobias Martin
 #ifndef SIXDOF_OBJ_CFD_H_
 #define SIXDOF_OBJ_CFD_H_
 
+#include<array>
+#include<map>
 #include"6DOF_obj.h"
 #include"amr_grid_lookup.h"
 #include<functional>
@@ -78,6 +80,11 @@ public:
     typedef std::function<int(int,const am_unit&)> am_solve;
     typedef std::function<field&(int,fdm*)> am_pres;
     void added_mass_run(lexer*, fdm*, ghostcell*, const am_solve&, const am_pres&);
+    // ... several bodies (X 20 > 1), this one with a free degree of freedom: the shares of the faces that this body took in
+    // the forcing of the stage on each grid (update_forcing; fbw1-3 is the sum over the bodies)
+    bool am_several(lexer*);
+    void am_share_get(lexer*, const fdm*, int, field&);     // into a field, 0 elsewhere
+    void am_share_clean(const std::vector<const fdm*>&);    // only the grids that are there are kept
     
     // lateral line (X 194): pressure and velocity relative to the hull at the probes, printed with
     // the body output
@@ -153,6 +160,13 @@ private:
     field2 *am_v_ = nullptr;
     field3 *am_w_ = nullptr;
     field4 *am_p_[6] = {nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
+    struct am_face
+    {
+        int q;          // the face in the array of the field
+        double w;
+    };
+    typedef std::array<std::vector<am_face>,3> am_faces;
+    std::map<const fdm*,am_faces> am_share_;
     ofstream amout_;
     
     void externalForces_cfd(lexer*, fdm*, ghostcell*, double, bool);

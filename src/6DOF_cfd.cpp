@@ -188,12 +188,13 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
     pgc->gcdf_update(p,a);
 }
 
-// X 14 11: the added mass of the hull on the grid (one body, driver_logic_cfd)
+// X 14 11: the added mass of the hull on the grid (one body with free degrees of freedom, driver_logic_cfd)
 void sixdof_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *psolv)
 {
     sixdof_prof::scope ps_(sixdof_prof::motion);
-    if(number6DOF==1 && !amr_predict)
-    fb_obj[0]->added_mass_cfd(p,a,pgc,psolv);
+    if(!amr_predict)
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->added_mass_cfd(p,a,pgc,psolv);
 }
 
 void sixdof_cfd::start_sflow(lexer *p, fdm2D *b, ghostcell *pgc, int iter, slice &fsglobal, slice &P, slice &Q, slice &w, slice &fx, slice &fy, slice &fz, bool finalize)

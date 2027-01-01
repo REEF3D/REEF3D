@@ -114,7 +114,8 @@ public:
     // reach the sides. The iterations; -1: failed. takes_unit: is the projection of this step the one of the device
     typedef std::function<double(double,double,double,int)> unit_vel;
     static bool takes_unit(lexer*);
-    static int unit_solve(lexer*, fdm*, ghostcell*, int qn, const unit_vel&, field &P);
+    // (own: the shares of the faces of this body, u, v, w, with several bodies; nullptr: those of the projection)
+    static int unit_solve(lexer*, fdm*, ghostcell*, int qn, const unit_vel&, field &P, field *const *own=nullptr);
 
     // REEF3D_CFD_DEVICE_PCHECK=1: a->M and a->rhsvec of the host against level 0
     // rows() takes the velocities where the diffusion holds them on the device (not with the check)
@@ -137,7 +138,7 @@ private:
     void share_rows(lexer*, fdm*);
     void share_velocities(bool after);
 
-    int unit_run(lexer*, fdm*, int qn, const unit_vel&, field &P);
+    int unit_run(lexer*, fdm*, int qn, const unit_vel&, field &P, field *const *own);
     std::vector<float> ukeep[6];          // the pressures of the last unit solves on level 0
     int ubatch[6] = {4,4,4,4,4,4}, ubox[6] = {0,0,0,0,0,0};
     long uiter = 0;

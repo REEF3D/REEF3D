@@ -38,6 +38,7 @@ Architect: Hans Bihs
 #include"pic_gfm.h"
 #include"pjm_corr_device.h"
 #include<sys/stat.h>
+#include<algorithm>
 
 // X 14 11: the added mass of the hull on the grid (CFD, as NHFLOW X 15 11, 6DOF_obj_nhflow_addedmass.cpp)
 //
@@ -64,7 +65,10 @@ Architect: Hans Bihs
 // freedom after the projection of every X 28 th time step (default every step); the solves start from the pressure
 // of the last one.
 //
-// One body, the one-step scheme N 40 5 (driver_logic_cfd). Until the first added mass is there
+// Several bodies (X 20 > 1), one of them with free degrees of freedom (a ship between the gates of a lock): the unit motion
+// is that of its own faces (am_share_), the faces of the other bodies are closed in the matrix, as walls.
+//
+// The one-step scheme N 40 5 (driver_logic_cfd). Until the first added mass is there
 // (the first step) and after a failed solve the coupling is that of X 197. A is in the checkpoint (ckpt_coupling).
 //
 // With the mesh refinement (G 1) the same solves over the leaf cells of all grids, with the matrix of the composite
@@ -209,23 +213,45 @@ void sixdof_obj_cfd::added_mass_run(lexer *p, fdm *a, ghostcell *pgc, const am_s
     }
 }
 
+// several bodies and this one with a free degree of freedom: its shares are kept apart
+bool sixdof_obj_cfd::am_several(lexer *p)
+{
+    if(p->X14!=11 || p->X20<=1)
+    return false;
+    
+    for(int n=0; n<6; ++n)
+    if(!p_fixed_dof(p,n))
+    return true;
+    
+    return false;
+}
+
+void sixdof_obj_cfd::am_share_get(lexer *p, const fdm *a, int d, field &f)
+{
+    std::fill(f.V, f.V + size_t(p->imax*p->jmax*p->kmax), 0.0);
+    
+    const auto it = am_share_.find(a);
+    
+    if(it!=am_share_.end())
+    for(const am_face &F : it->second[d])
+    f.V[F.q] = F.w;
+}
+
+void sixdof_obj_cfd::am_share_clean(const std::vector<const fdm*> &grids)
+{
+    for(auto it=am_share_.begin(); it!=am_share_.end();)
+    {
+        if(std::find(grids.begin(),grids.end(),it->first)==grids.end())
+        it = am_share_.erase(it);
+        
+        else
+        ++it;
+    }
+}
+
 // the pressure of the unit acceleration (velocity unit(x,y,z,c) of the hull) on the grid without refinement, am_p_[qn]
 int sixdof_obj_cfd::added_mass_solve(lexer *p, fdm *a, ghostcell *pgc, solver *psolv, int qn, const am_unit &unit)
 {
-    // N 60: the projection of this step was made on the device, its matrix is there (a->M was not filled)
-    if(p->N60>0 && pjm_corr_device::takes_unit(p))
-    {
-        if(am_p_[qn]==nullptr)
-        {
-        am_p_[qn] = new field4(p);
-        
-        LOOP
-        (*am_p_[qn])(i,j,k) = 0.0;
-        }
-        
-        return pjm_corr_device::unit_solve(p,a,pgc,qn,unit,*am_p_[qn]);
-    }
-    
     if(am_u_==nullptr)
     {
     am_u_ = new field1(p);
@@ -238,14 +264,39 @@ int sixdof_obj_cfd::added_mass_solve(lexer *p, fdm *a, ghostcell *pgc, solver *p
     field &wa = *am_w_;
     
     // the share of the faces taken by the forcing of this body, times the unit velocity
+    const bool several = am_several(p);
+    
+    if(several)
+    {
+    am_share_get(p,a,0,ua);
+    am_share_get(p,a,1,va);
+    am_share_get(p,a,2,wa);
+    }
+    
+    // N 60: the projection of this step was made on the device, its matrix is there (a->M was not filled)
+    if(p->N60>0 && pjm_corr_device::takes_unit(p))
+    {
+        if(am_p_[qn]==nullptr)
+        {
+        am_p_[qn] = new field4(p);
+        
+        LOOP
+        (*am_p_[qn])(i,j,k) = 0.0;
+        }
+        
+        field *const own[3] = {am_u_,am_v_,am_w_};
+        
+        return pjm_corr_device::unit_solve(p,a,pgc,qn,unit,*am_p_[qn],several ? own : nullptr);
+    }
+    
     ULOOP
-    ua(i,j,k) = forcing_share_face(p,a,i,j,k,0,false)*unit(p->pos1_x(),p->pos1_y(),p->pos1_z(),0);
+    ua(i,j,k) = (several ? ua(i,j,k) : forcing_share_face(p,a,i,j,k,0,false))*unit(p->pos1_x(),p->pos1_y(),p->pos1_z(),0);
     
     VLOOP
-    va(i,j,k) = (p->j_dir==1) ? forcing_share_face(p,a,i,j,k,1,false)*unit(p->pos2_x(),p->pos2_y(),p->pos2_z(),1) : 0.0;
+    va(i,j,k) = (p->j_dir==1) ? (several ? va(i,j,k) : forcing_share_face(p,a,i,j,k,1,false))*unit(p->pos2_x(),p->pos2_y(),p->pos2_z(),1) : 0.0;
     
     WLOOP
-    wa(i,j,k) = forcing_share_face(p,a,i,j,k,2,false)*unit(p->pos3_x(),p->pos3_y(),p->pos3_z(),2);
+    wa(i,j,k) = (several ? wa(i,j,k) : forcing_share_face(p,a,i,j,k,2,false))*unit(p->pos3_x(),p->pos3_y(),p->pos3_z(),2);
     
     pgc->start1(p,ua,10);
     pgc->start2(p,va,11);
