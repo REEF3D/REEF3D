@@ -56,7 +56,6 @@ nhflow_suspended_IM1::nhflow_suspended_IM1(lexer* p) : ED(p),RT(p),WEM(p),WEV(p)
 
     SLICEBASELOOP
     BSM(i,j)=BUM(i,j)=BUV(i,j)=BVM(i,j)=BVV(i,j)=0.0;
-    bs_ini=0;
     
     acc[0]=acc[1]=0.0;
     ckid = ckpt_registry::add_raw(p,acc,2,false);
@@ -725,7 +724,7 @@ void nhflow_suspended_IM1::wavemix(lexer *p, fdm_nhf *d, ghostcell *pgc, sedimen
     // M_E, T32), the sand lifted at the bar settles within a metre, and the flux under the crests carries much of it back
     // onshore. H = 2 sqrt(2) sigma_eta (the height of regular waves, H_rms of a spectrum) and U_d = sqrt(2) sigma_u of
     // the bottom cell, running averages over S 148 wave periods T (B 93); k_s = S 21 d50. Sediment only: the momentum
-    // keeps its viscosity. Not in the checkpoint: after a restart the averages start again from the current state.
+    // keeps its viscosity. The averages are in the checkpoint and go on after a restart (wl_ini: started).
     if(p->S147<=0.0)
     return;
     
@@ -758,7 +757,7 @@ void nhflow_suspended_IM1::wavemix(lexer *p, fdm_nhf *d, ghostcell *pgc, sedimen
         const double ub = d->U[IJK];
         const double vb = d->V[IJK];
         
-        if(wm_ini==0)
+        if(wl_ini==0)
         {
         WEM(i,j) = d->eta(i,j);
         WUM(i,j) = ub;
@@ -855,7 +854,7 @@ pick-up (van Rijn's efficiency of the waves, there about 0.1 to 0.35), of the cu
 The factors 0.1 and 0.3 are set with that flume (offshore of the bar 0.1 to 1 kg/m3, over it more than 1, behind it 1 to
 10 kg/m3 in the lower half of the depth). Over ripples (S 28 2) the wave part counts in full (bedconc_VR): with 0.3 the 0.6 m
 waves of LIP 11D test 1C lifted less than a third of the measured sand.
-After a restart the means start again, as those of S 147.
+The means are in the checkpoint and go on after a restart, as those of S 147 (wl_ini: started).
 --------------------------------------------------------------------*/
 void nhflow_suspended_IM1::breaking_stir(lexer *p, fdm_nhf *d, sediment_fdm *s)
 {
@@ -895,7 +894,7 @@ void nhflow_suspended_IM1::breaking_stir(lexer *p, fdm_nhf *d, sediment_fdm *s)
         const double ub = d->U[IJK];
         const double vb = d->V[IJK];
 
-        if(bs_ini==0)
+        if(wl_ini==0)
         {
         BUM(i,j) = ub;
         BVM(i,j) = vb;
@@ -925,8 +924,6 @@ void nhflow_suspended_IM1::breaking_stir(lexer *p, fdm_nhf *d, sediment_fdm *s)
         s->kbr(i,j) = al*MAX(BSM(i,j),0.0);
         s->wvs(i,j) = u2>1.0e-12 ? uw/u2 : 0.0;
     }
-
-    bs_ini=1;
 }
 
 double nhflow_suspended_IM1::esed(lexer *p, fdm_nhf *d, int a, int b, int c, double e0)
