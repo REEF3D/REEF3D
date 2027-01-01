@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include<vector>
 
 class fnpf_bed_update;
+class fnpf_laplace_planes;
 
 using namespace std;
 
@@ -53,6 +54,12 @@ public:
     // last solve in the explicit sigma cross terms: the solution is the same within the tolerance of the solve.
     // For the next solve only.
     void start_value(lexer*, int kind, double c);
+    
+    // the stage solves of RK3 on the CPU without the rows of the matrix, where the run allows it
+    // (fnpf_laplace_planes.h): nullptr until the first stage solve and where it does not
+    fnpf_laplace_planes *planes = nullptr;
+    void planes_ini(lexer*, fdm_fnpf*, ghostcell*);
+    bool plkeep = false;     // the next solve: with the coarse levels of the last one (reefmg::keep_coarse)
     
     // theta-Robin (A 310 5): if set, the coupling mt of the top rows to the free-surface node (moved to rhs as
     // -mt Fifsf) is stored at their row index; the other rows are not written
@@ -92,6 +99,10 @@ private:
     std::vector<double> o4_xx,o4_x,o4_yy,o4_y;   // 5 weights per i (j): second and first derivative at XP (YP)
     std::vector<double> o4_hx,o4_hy,o4_dx,o4_dy; // column work space
     std::vector<double> o4_f;                    // the start value of the solve with its halo columns
+    
+    bool planes_told = false;
+    int svkind = 0;              // start_value of the next solve
+    double svc = 0.0;
     
     // A 321
     std::vector<double> fn;      // the solution at t^n (t^n-1 until the first solve of the step)

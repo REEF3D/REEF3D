@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"solver.h"
 #include"fnpf_bed_update.h"
+#include"fnpf_laplace_planes.h"
 #include"fnpf_sigma_col.h"
 #include"fnpf_laplace_body_bc.h"
 #include"solver_print.h"
@@ -47,10 +48,28 @@ bool fnpf_laplace_cds2::stage_tol = false;
 
 fnpf_laplace_cds2::~fnpf_laplace_cds2()
 {
+    delete planes;
+}
+
+void fnpf_laplace_cds2::planes_ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    if(planes_told)
+    return;
+    
+    planes_told = true;
+    
+    if(fnpf_laplace_planes::possible(p,c,pgc))
+    planes = new fnpf_laplace_planes(p,c,pgc);
 }
 
 void fnpf_laplace_cds2::start_value(lexer *p, int kind, double c)
 {
+    svkind = kind;
+    svc = c;
+    
+    if(planes!=nullptr)
+    return;
+    
     if(kind==1)
     {
     if(fn.empty())
@@ -122,6 +141,14 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
 {
     p->poissoniter=0;
     p->poissontime=0.0;
+    
+    if(planes!=nullptr && stage_tol && !assemble_only && mtsurf==nullptr)
+    {
+    planes->start(p,c,pgc,f,Fifsf,svkind,svc,plkeep);
+    svkind = 0;
+    plkeep = false;
+    return;
+    }
     
     starttime=pgc->timer();
     

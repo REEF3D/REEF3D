@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"fnpf_RK3.h"
+#include"fnpf_fsf_rows.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
@@ -56,17 +57,25 @@ void fnpf_RK3::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, conve
     const bool sv = (p->A321>=1 && pamr==nullptr && p->X10==0);
     const bool kc = (p->A321>=2 && pamr==nullptr && p->X10==0 && p->N10==1);
 
-    SLICELOOP4
-    en(i,j) = c->eta(i,j);
+    stage_copy(p,c,en,c->eta);
 
 // Step 1: t^n + dt
     stage_tendency(p,c,pgc,psolv,c->eta,ek,fk,0);
 
+    if(c->rows!=nullptr)
+    {
+    c->rows->sum(p,erk1,1.0,c->eta,0.0,nullptr,p->dt,ek);
+    c->rows->sum(p,frk1,1.0,c->Fifsf,0.0,nullptr,p->dt,fk);
+    }
+
+    else
+    {
     SLICELOOP4
 	erk1(i,j) = c->eta(i,j) + p->dt*ek(i,j);
 
     SLICELOOP4
 	frk1(i,j) = c->Fifsf(i,j) + p->dt*fk(i,j);
+    }
 
     stage_surface(p,c,pgc,pflow,erk1,frk1,1.0,p->simtime+1.0*p->dt,1.0,1.0,0,true);
     stage_solve(p,c,pgc,psolv,erk1,frk1,sv?1:0,1.0,false);     // start value: Fi at t^n, for t^n + dt
@@ -74,11 +83,20 @@ void fnpf_RK3::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, conve
 // Step 2: t^n + dt/2
     stage_tendency(p,c,pgc,psolv,erk1,ek,fk,1);
 
+    if(c->rows!=nullptr)
+    {
+    c->rows->sum(p,erk2,0.75,c->eta,0.25,&erk1,0.25*p->dt,ek);
+    c->rows->sum(p,frk2,0.75,c->Fifsf,0.25,&frk1,0.25*p->dt,fk);
+    }
+
+    else
+    {
     SLICELOOP4
 	erk2(i,j) = 0.75*c->eta(i,j) + 0.25*erk1(i,j) + 0.25*p->dt*ek(i,j);
 
     SLICELOOP4
 	frk2(i,j) = 0.75*c->Fifsf(i,j) + 0.25*frk1(i,j) + 0.25*p->dt*fk(i,j);
+    }
 
     stage_surface(p,c,pgc,pflow,erk2,frk2,0.25,p->simtime+0.5*p->dt,1.0,0.5,1,false);
     stage_solve(p,c,pgc,psolv,erk2,frk2,sv?3:0,0.0,kc);        // start value: Fi at t^n + dt, for t^n + dt/2
@@ -86,11 +104,20 @@ void fnpf_RK3::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, conve
 // Step 3: t^n+1
     stage_tendency(p,c,pgc,psolv,erk2,ek,fk,2);
 
+    if(c->rows!=nullptr)
+    {
+    c->rows->sum(p,c->eta,1.0/3.0,c->eta,2.0/3.0,&erk2,(2.0/3.0)*p->dt,ek);
+    c->rows->sum(p,c->Fifsf,1.0/3.0,c->Fifsf,2.0/3.0,&frk2,(2.0/3.0)*p->dt,fk);
+    }
+
+    else
+    {
     SLICELOOP4
 	c->eta(i,j) = (1.0/3.0)*c->eta(i,j) + (2.0/3.0)*erk2(i,j) + (2.0/3.0)*p->dt*ek(i,j);
 
     SLICELOOP4
 	c->Fifsf(i,j) = (1.0/3.0)*c->Fifsf(i,j) + (2.0/3.0)*frk2(i,j) + (2.0/3.0)*p->dt*fk(i,j);
+    }
 
     stage_surface(p,c,pgc,pflow,c->eta,c->Fifsf,2.0/3.0,p->simtime+1.0*p->dt,1.0,1.0,2,false);
     stage_solve(p,c,pgc,psolv,c->eta,c->Fifsf,sv?2:0,0.0,kc);  // start value: Fi at t^n + dt/2, for t^n + dt

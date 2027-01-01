@@ -33,6 +33,8 @@ Architect: Hans Bihs
 #include"fnpf_amr.h"
 #include"fnpf_prof.h"
 #include"reefmg.h"
+#include"fnpf_laplace_planes.h"
+#include"fnpf_fsf_rows.h"
 
 fnpf_rk::fnpf_rk(lexer *p, fdm_fnpf *c, ghostcell *pgc) : fnpf_ini(p,c,pgc),fnpf_sigma(p,c,pgc),en(p)
 {
@@ -86,20 +88,33 @@ fnpf_rk::~fnpf_rk()
 {
 }
 
+void fnpf_rk::stage_copy(lexer *p, fdm_fnpf *c, slice &r, slice &x)
+{
+    if(c->rows!=nullptr)
+    {
+    c->rows->copy(p,r,x);
+    return;
+    }
+    
+    SLICELOOP4
+    r(i,j) = x(i,j);
+}
+
 void fnpf_rk::stage_tendency(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, slice &eta, slice &ek, slice &fk, int s)
 {
+    // the stage solves without stored rows (fnpf_laplace_planes), where the run allows it
+    plap0->planes_ini(p,c,pgc);
+    
     // fsf eta
     {fnpf_prof::scope ps_(fnpf_prof::fsfbc); pf->kfsfbc(p,c,pgc);}
-    SLICELOOP4
-    ek(i,j) = c->K(i,j);
+    stage_copy(p,c,ek,c->K);
 
     // the time of the stage in the step for a pressure on the free surface that changes over it (shells, fdm_fnpf::lidp)
     c->lidt = s==0 ? 0.0 : p->A310==4 ? (s==3 ? 1.0 : 0.5) : (s==1 ? 1.0 : 0.5);
 
     // fsf Fi (dfsfbc only uses the eta passed to it)
     {fnpf_prof::scope ps_(fnpf_prof::fsfbc); pf->dfsfbc(p,c,pgc,eta);}
-    SLICELOOP4
-    fk(i,j) = c->K(i,j);
+    stage_copy(p,c,fk,c->K);
 
     // shells on the water: no short waves of the water within their facets
     if(c->lidw!=nullptr)
@@ -156,23 +171,38 @@ void fnpf_rk::stage_surface(lexer *p, fdm_fnpf *c, ghostcell *pgc, ioflow *pflow
     {fnpf_prof::scope ps_(fnpf_prof::fsfdisc); pf->fsfdisc(p,c,pgc,e,f);}
     {fnpf_prof::scope ps_(fnpf_prof::sigma); sigma_update(p,c,pgc,pf,e);}
 
-    // boundary conditions of Fi
+    // boundary conditions of Fi (fnpf_laplace_planes, lean: made in the solve)
+    if(plap0->planes!=nullptr && plap0->planes->lean)
+    return;
+    
     {fnpf_prof::scope ps_(fnpf_prof::bc3d); fsfbc_sig(p,c,pgc,f,c->Fi);}
     {fnpf_prof::scope ps_(fnpf_prof::bc3d); bedbc_sig(p,c,pgc,c->Fi,pf);}
 }
 
 void fnpf_rk::stage_solve(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, slice &e, slice &f, int svq, double svc, bool keep)
 {
+    const bool planes = plap0->planes!=nullptr;
+    const bool lean = planes && plap0->planes->lean;
+    
+    if(!lean)
     {fnpf_prof::scope ps_(fnpf_prof::gc3d); pgc->start7V(p,c->Fi,c->bc,gcval);}
     if(svq>0) plap0->start_value(p,svq,svc);
-    if(keep) reefmg::keep_coarse = true;
+    if(keep && !planes) reefmg::keep_coarse = true;
+    plap0->plkeep = keep;
     {fnpf_prof::scope ps_(fnpf_prof::laplace); plap->start(p,c,pgc,psolv,pf,c->Fi,f);}
+    if(!lean)
     {fnpf_prof::scope ps_(fnpf_prof::gc3d); pgc->start7V(p,c->Fi,c->bc,gcval);}
     {fnpf_prof::scope ps_(fnpf_prof::fsfwvel); pf->fsfwvel(p,c,pgc,e,f);}
 }
 
 void fnpf_rk::step_velocity(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 {
+    // fnpf_laplace_planes, lean: the halo of Fi once per step, for its readers after the step (the nodes below the
+    // bed are there)
+    if(plap0->planes!=nullptr && plap0->planes->lean)
+    {fnpf_prof::scope ps_(fnpf_prof::gc3d); pgc->start7V(p,c->Fi,c->bc,gcval);}
+    
+    else
     {fnpf_prof::scope ps_(fnpf_prof::bc3d); bedbc_sig(p,c,pgc,c->Fi,pf);}
     {fnpf_prof::scope ps_(fnpf_prof::velcalc); velcalc_sig(p,c,pgc,c->Fi);}
     {fnpf_prof::scope ps_(fnpf_prof::body); pbody->velocity(p,c,pgc);}

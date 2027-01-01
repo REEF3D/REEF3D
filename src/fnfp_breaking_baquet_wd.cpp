@@ -25,11 +25,20 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
+#include"fnpf_fsf_rows.h"
 
 void fnpf_breaking::breaking_baquet_wd(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &eta_n, slice &Fifsf, double alpha)
 {
     int ii,jj;
     
+    if(c->rows!=nullptr)
+    {
+    c->rows->breaking(p,c,pgc,bx,by,eta,eta_n,alpha,p->count>count_n);
+    count_n=p->count;
+    }
+    
+    else
+    {
     if(p->count>count_n)
     {
     SLICELOOP4
@@ -210,6 +219,7 @@ void fnpf_breaking::breaking_baquet_wd(lexer *p, fdm_fnpf *c, ghostcell *pgc, sl
         || c->breaking(i-2,j)>0 || c->breaking(i+2,j)>0 || c->breaking(i,j-2)>0 || c->breaking(i,j+2)>0))
         c->vb(i,j) = 0.5*p->A365;
     }
+    }
         
         // coastline / wet-dry front viscosity A346 (A343 1 with A337, A343 2/3 with A332)
         coast_viscosity(p,c,pgc);
@@ -250,11 +260,16 @@ void fnpf_breaking::breaking_baquet_wd(lexer *p, fdm_fnpf *c, ghostcell *pgc, sl
     pgc->gcsl_start4(p,c->vb,1);
     
     
-    SLICELOOP4
-    c->breaklog(i,j)=0;
-    
     // breaklog
     int count=0;
+    
+    if(c->rows!=nullptr)
+    count=c->rows->log_cells(p,c);
+    
+    else
+    {
+    SLICELOOP4
+    c->breaklog(i,j)=0;
     
     SLICELOOP4
     if(c->breaking(i,j)>0)
@@ -262,7 +277,9 @@ void fnpf_breaking::breaking_baquet_wd(lexer *p, fdm_fnpf *c, ghostcell *pgc, sl
     c->breaklog(i,j)=1;
     ++count;
     }
+    }
 
+    if(p->count%p->P12==0)
     count=pgc->globalisum(count);
     
     if(p->mpirank==0 && (p->count%p->P12==0))
@@ -371,16 +388,27 @@ void fnpf_breaking::zone_viscosity(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     const double g = fabs(p->W22);
     const double C = 0.5;
 
+    if(c->rows!=nullptr)
+    c->rows->depth_cells(p,c,bx);
+
+    else
     SLICELOOP4
     bx(i,j) = (c->breaking(i,j)>=2 && p->wet[IJ]==1) ? 1 : 0;
 
     pgc->gcsl_start4int(p,bx,50);
+    
+    if(c->rows!=nullptr)
+    c->rows->zone(p,bx,by);
 
     SLICELOOP4
     if(p->wet[IJ]==1)
     {
         int hit=0;
 
+        if(c->rows!=nullptr)
+        hit=by(i,j);
+
+        else
         for(int qi=-2; qi<=2; ++qi)
         for(int qj=-2*p->j_dir; qj<=2*p->j_dir; ++qj)
         if(bx(i+qi,j+qj)==1)

@@ -1062,7 +1062,7 @@ void control::ini_default()
     // Numerics
 	N10=1;		// int linear poisson solver: 1 REEFMG; hypre (10-39) only in builds with make HYPRE=1
 	N11=11;         // int precondioner
-    N12=0;         //  int REEFMG solver mode
+    N12=0;         //  int REEFMG solver mode: 0 default, FNPF RK3 in 3D on the CPU (plain water) the solver without stored rows in single precision (reefmg_planes; with N 16 0 and 1); 1, 2: reefmg.cpp; any other value: the stored rows, as 0 elsewhere
     N13=0;         //  int REEFMG max number of coarse levels, 0: automatic
     N14=32;         //  int REEFMG V-cycle precision: 32 single, otherwise double
     N18=1;         //   int permuting axes for hypre

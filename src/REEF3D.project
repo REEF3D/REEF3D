@@ -88,6 +88,7 @@
         <File Name="reefmg.h"/>
         <File Name="reefmg_composite.h"/>
         <File Name="reefmg_core.h"/>
+        <File Name="reefmg_planes.h"/>
         <File Name="reefmg2D.h"/>
         <File Name="reefmg_device.h"/>
         <File Name="reefmg_device_kernels.h"/>
@@ -875,6 +876,7 @@
         <VirtualDirectory Name="Laplace">
           <File Name="fnpf_laplace_body_bc.h"/>
           <File Name="fnpf_laplace_cds2.h"/>
+          <File Name="fnpf_laplace_planes.h"/>
           <File Name="fnpf_laplace.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Initialize">
@@ -886,6 +888,7 @@
         <VirtualDirectory Name="FSFBC">
           <File Name="fnpf_fsfbc_wd.h"/>
           <File Name="fnpf_fsfbc.h"/>
+          <File Name="fnpf_fsf_rows.h"/>
           <File Name="fnpf_fx_mean.h"/>
           <File Name="fnpf_fsf.h"/>
         </VirtualDirectory>
@@ -1830,6 +1833,7 @@
         <File Name="reefmg.cpp"/>
         <File Name="reefmg_composite.cpp"/>
         <File Name="reefmg_core.cpp"/>
+        <File Name="reefmg_planes.cpp"/>
         <File Name="reefmg2D.cpp"/>
         <File Name="reefmg_device.cpp"/>
         <File Name="reefmg_device_metal.cpp"/>
@@ -2835,6 +2839,7 @@
           <File Name="fnpf_laplace_cds2.cpp"/>
           <File Name="fnpf_laplace_cds2_col.cpp"/>
           <File Name="fnpf_laplace_cds2_o4.cpp"/>
+          <File Name="fnpf_laplace_planes.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Initialize">
           <File Name="fnpf_ini_restart_read.cpp"/>
@@ -2857,6 +2862,7 @@
           <File Name="fnpf_fsfbc_wd.cpp"/>
           <File Name="fnpf_fsfbc_damping.cpp"/>
           <File Name="fnpf_fsfbc.cpp"/>
+          <File Name="fnpf_fsf_rows.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FNPF">
           <File Name="fnpf_theta.cpp"/>

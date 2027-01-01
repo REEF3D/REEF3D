@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
 #include"solver2D.h"
+#include"fnpf_fsf_rows.h"
 
 void fnpf_fsfbc::damping(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &f, int gcval, double alpha)
 {
@@ -45,6 +46,15 @@ void fnpf_fsfbc::damping(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &f, int gc
     {
     check=1;
     alpha_eta=p->A366;
+    }
+    
+    // RK3 with fnpf_laplace_planes: only the cells with a viscosity are solved for
+    if(c->rows!=nullptr && p->j_dir==1)
+    {
+        if(p->A350>0 && check==1)
+        c->rows->diffusion(p,c,pgc,f,gcval,alpha_eta,alpha*p->dt);
+        
+        return;
     }
     
     // With vb==0 everywhere the implicit damping system is diagonal with
