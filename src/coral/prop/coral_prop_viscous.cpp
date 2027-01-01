@@ -30,6 +30,7 @@ Author: Ahmet Soydan
 // (the suction analogy, E. C. Polhamus, NASA TN D-3767, 1966). Nothing in this is taken from propellers.
 
 #include"coral/prop/coral_prop_flow.h"
+#include"coral/core/coral_parallel.h"
 #include<algorithm>
 #include<cmath>
 
@@ -121,6 +122,184 @@ void propeller::layer_friction()
         }
         if(way > 0.0) cf_[j] = D*area/c/way;
     }
+}
+
+Vec3 propeller::turned(int i, const Vec3 &v, double way) const
+{
+    if(i >= (int)turn_.size()) return v;
+    const int row = i/set_.ns;
+    const Vec3 &s = axis_[(size_t)(row < set_.nc ? set_.nc - 1 - row : row - set_.nc)*set_.ns + i%set_.ns];
+    const double a = -way*turn_[i], c = std::cos(a);
+    return c*v + std::sin(a)*s.cross(v) + (1.0 - c)*s.dot(v)*s;
+}
+
+void propeller::turn_inflow(std::vector<Vec3> &V, MatX &flux, int col) const
+{
+    for(int i = 0; i < (int)turn_.size(); ++i)
+    {
+        const Vec3 v = turned(i, V[i], 1.0);
+        flux(i, col) += (v - V[i]).dot(bem_.panel()[i].a);
+        V[i] = v;
+    }
+}
+
+void propeller::set_axes()
+{
+    // the blade lies on cylinders: from the leading to the trailing edge of a wide one the span turns by 60 degrees and more. So at every station of the chord its own
+    const int nc = set_.nc, ns = set_.ns;
+    axis_.resize((size_t)nc*ns);
+    for(int k = 0; k < nc; ++k) for(int j = 0; j < ns; ++j)
+    {
+        auto line = [&](int i, int m) {return Vec3(0.5*(blade_.at(nc + i, m) + blade_.at(nc - i, m)));};         // between back and face
+        const Vec3 a = line(k, j), b = line(k, j + 1), c = line(k + 1, j), d = line(k + 1, j + 1), e = (c + d - a - b).normalized(), w = b + d - a - c, s = (w - e*e.dot(w)).normalized();
+        const size_t back = (size_t)(nc + k)*ns + j, face = (size_t)(nc - 1 - k)*ns + j;
+        axis_[(size_t)k*ns + j] = s.cross(e).dot(bem_.panel()[back].n - bem_.panel()[face].n) < 0.0 ? Vec3(-s) : s;                     // turns the chord towards the back
+    }
+}
+
+// Between wide blades the flow is curved: a section in two dimensions with the same lift would carry it at another place of the chord, and its layers would be others. It gets a
+// camber of a parabola more, such that its circulation has the same moment about the trailing edge as that of the strip
+void propeller::make_sections()
+{
+    const int nc = set_.nc, ns = set_.ns;
+    set_axes();
+    sections_.assign(ns, std::nullopt);
+    section_angle_.assign(ns, 1.0e9);
+    bend_.assign(ns, 0.0);
+    lost_.assign(ns, 0.0);
+    turn_.assign((size_t)2*nc*ns, 0.0);
+    parallel_for(ns, [&](int j)
+    {
+        const Vec3 X = 0.5*(blade_.at(nc, j) + blade_.at(nc, j + 1)), C = 0.5*(blade_.at(0, j) + blade_.at(0, j + 1)) - X;
+        const Vec3 &p = bem_.panel()[(size_t)nc*ns + j].c;
+        const double r = std::hypot(p(1), p(2)), c = geo_.section(r).chord, W = 0.5*(vin_[0][(size_t)(nc/2)*ns + j] + vin_[0][(size_t)(nc + nc/2)*ns + j]).norm();
+        const double cl = 2.0*bem_.jump()(j, 0)/(W*c);
+        double moment = 0.0, from = 0.0;
+        for(int i = 0; i < nc; ++i)
+        {
+            const int u = (nc + i)*ns + j, l = (nc - 1 - i)*ns + j;
+            const double to = i == nc - 1 ? 1.0 : (0.5*(blade_.at(nc + i + 1, j) + blade_.at(nc + i + 1, j + 1)) - X).dot(C)/C.squaredNorm();
+            moment += (to - from)*(bem_.phi()(u, 0) - bem_.phi()(l, 0) + vin_[0][u].dot(bem_.panel()[u].c - bem_.panel()[l].c))/(W*c);
+            from = to;
+        }
+        // the layers do not follow the edge that the potential flow needs ('sharp'): the thickness goes on there as before it, but is not
+        // zero before the end, and what is left at the end is taken off along the chord
+        auto thick = [&](double q) {const double t = std::acos(1.0 - 2.0*q); return (geo_.offset(r, t) - geo_.offset(r, -t))/c;};
+        const double q1 = geo_.sharp - 0.02, q0 = q1 - 0.05, h1 = q0 > 0.5 ? thick(q1) : 0.0, h0 = q0 > 0.5 ? thick(q0) : 0.0;
+        try
+        {
+            auto make = [&](double bend)
+            {
+                std::vector<double> px, py, x, y;
+                for(int i = 0; i <= 120; ++i)
+                {
+                    const double t = M_PI*(1.0 - i/60.0), q = 0.5*(1.0 - std::cos(t));
+                    double y = geo_.offset(r, t)/c;
+                    if(q0 > 0.5 && q > q1)
+                        y = 0.5*(y + geo_.offset(r, -t)/c) + (t > 0.0 ? 0.5 : -0.5)*std::max(h1*(1.0 - q)/(1.0 - q1), h1 + (h1 - h0)*(q - q1)/(q1 - q0));
+                    px.push_back(q);
+                    py.push_back(y + 4.0*bend*q*(1.0 - q));
+                }
+                section_nodes(px, py, 120, x, y);
+                sections_[j].emplace(x, y);
+                return sections_[j]->potential_moment(sections_[j]->potential_angle(cl)) - moment;
+            };
+            double b0 = 0.0, f0 = make(0.0), b1 = -0.01, f1 = make(b1);
+            for(int k = 0; k < 6 && std::fabs(f1) > 1.0e-6 && f1 != f0; ++k)
+            {
+                const double b = std::min(0.1, std::max(-0.1, b1 - f1*(b1 - b0)/(f1 - f0)));
+                b0 = b1;
+                f0 = f1;
+                f1 = make(b1 = b);
+            }
+            bend_[j] = b1;
+        }
+        catch(const std::exception&) {sections_[j].reset();}
+    });
+}
+
+// Every strip as a section in two dimensions that has the same lift with its layers. The lift that it would have without them at that angle is what is lost. It is taken
+// from the blade by a change of the camber, which grows towards the trailing edge as the layers do, in size such that a thin section loses just as much. (Not by the line in the
+// middle between the displacement thicknesses of both sides: with a thick edge much of it lies in the last panel, which does not feel it)
+double propeller::lift_loss(std::vector<double> &turn)
+{
+    const int nc = set_.nc, ns = set_.ns;
+    const std::vector<double> before = lost_;
+    turn.assign((size_t)2*nc*ns, 0.0);
+    std::vector<char> found(ns, 0);
+    parallel_for(ns, [&](int j)
+    {
+        if(set_.lift_given != 0.0)
+        {
+            found[j] = 1;
+            lost_[j] = set_.lift_given;
+            for(int i = 0; i < 2*nc; ++i) turn[(size_t)i*ns + j] = set_.lift_given;
+            return;
+        }
+        const Vec3 &p = bem_.panel()[(size_t)nc*ns + j].c;
+        const double r = std::hypot(p(1), p(2)), c = geo_.section(r).chord, W = 0.5*(vin_[0][(size_t)(nc/2)*ns + j] + vin_[0][(size_t)(nc + nc/2)*ns + j]).norm();
+        const double cl = 2.0*bem_.jump()(j, 0)/(W*c), wire = set_.trip < 0.0 ? 1.0 : std::max(0.05, set_.trip);  // nearer to the nose no layer is turbulent
+        if(!sections_[j]) return;
+        try
+        {
+            prop_section_flow &s = *sections_[j];
+            double a = section_angle_[j] < 1.0e8 ? section_angle_[j] : s.potential_angle(cl), b = 0.0, fb = 0.0;
+            section_flow o;
+            for(int k = 0; k < 10; ++k)
+            {
+                o = s.solve(a, W*c/set_.nu, 9.0, wire, wire);
+                if(!o.found) break;
+                const double f = o.cl - cl;
+                if(std::fabs(f) < (k < 5 ? 1.0e-5 : 5.0e-4)) {found[j] = 1; break;}      // 5e-4: 0.005 degrees
+                double slope = k ? (f - fb)/(a - b) : 5.6;
+                if(!(slope > 2.0) || slope > 12.0) slope = 5.6;
+                b = a;
+                fb = f;
+                a -= std::min(0.05, std::max(-0.05, f/slope));
+            }
+            if(!found[j])
+            {
+                // once more with the next circulation, then no more
+                if(section_angle_[j] > 1.0e8) sections_[j].reset();
+                else {section_angle_[j] = 1.0e9; s.forget();}
+                return;
+            }
+            section_angle_[j] = a;
+            const double slope = (s.potential(a + 0.01) - s.potential(a - 0.01))/0.02;
+            lost_[j] = (o.cl_potential - cl)/slope;
+            // x^3 along the chord: nothing at the nose
+            const Vec3 X = 0.5*(blade_.at(nc, j) + blade_.at(nc, j + 1)), C = 0.5*(blade_.at(0, j) + blade_.at(0, j + 1)) - X;
+            std::vector<double> m(nc);
+            double all = 0.0, t0 = 0.0, x0 = 0.0;
+            for(int i = 0; i < nc; ++i)
+            {
+                const double x1 = i == nc - 1 ? 1.0 : std::min(1.0, std::max(0.0, (0.5*(blade_.at(nc + i + 1, j) + blade_.at(nc + i + 1, j + 1)) - X).dot(C)/C.squaredNorm())), t1 = std::acos(1.0 - 2.0*x1);
+                m[i] = std::pow(0.5*(x0 + x1), 3.0);
+                all += m[i]*(t1 - std::sin(t1) - t0 + std::sin(t0))/M_PI;       // the angle that this camber is worth on a thin section
+                t0 = t1;
+                x0 = x1;
+            }
+            for(int i = 0; i < nc; ++i) turn[(size_t)(nc + i)*ns + j] = turn[(size_t)(nc - 1 - i)*ns + j] = lost_[j]/all*m[i];
+        }
+        catch(const std::exception&) {found[j] = 0;}
+    });
+    without_ = 0;
+    for(int j = 0; j < ns; ++j)
+    {
+        if(found[j]) continue;
+        ++without_;
+        for(int k = 1; k < ns; ++k)
+        {
+            const int q = j - k >= 0 && found[j - k] ? j - k : j + k < ns && found[j + k] ? j + k : -1;
+            if(q < 0) continue;
+            lost_[j] = lost_[q];
+            for(int i = 0; i < 2*nc; ++i) turn[(size_t)i*ns + j] = turn[(size_t)i*ns + q];
+            break;
+        }
+    }
+    double most = 0.0;
+    for(int j = 0; j < ns; ++j) most = std::max(most, std::fabs(lost_[j] - before[j]));
+    return most;
 }
 
 }

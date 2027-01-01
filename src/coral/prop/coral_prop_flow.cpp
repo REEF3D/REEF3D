@@ -262,7 +262,20 @@ void propeller::solve_steady(const std::vector<Vec3> &Vin, const MatX &flux)
     for(nalign_ = 0; ; ++nalign_)
     {
         bem_.set_wake(wake(60), false);
-        bem_.steady(Vin, set_.kutta, flux);
+        if(!set_.lift) bem_.steady(Vin, set_.kutta, flux);
+        for(int q = 0; set_.lift; ++q)
+        {
+            if(q == 0 && nalign_ == 0) turn_.clear();           // the sections are made for the flow without a loss
+            std::vector<Vec3> V = Vin;
+            MatX Q = flux;
+            turn_inflow(V, Q, 0);
+            vin_.assign(geo_.blades, V);
+            bem_.steady(V, set_.kutta, Q);
+            if(turn_.empty()) make_sections();
+            std::vector<double> turn;
+            if(lift_loss(turn) < 1.0e-4 || q == 10) break;
+            turn_ = turn;
+        }
         const double k = KT();
         if(std::fabs(k - last) < set_.tol*(1.0 - keep)/0.7 || most == 0 || keep == 1.0) break;          // a smaller step changes less
         const bool leap = align(x, t) > 2.0 && nalign_ > 0;
@@ -344,7 +357,11 @@ void propeller::relative(const std::function<Vec3(const Vec3&)> &inflow)
             flux_(i, k) = flux(i, R, inflow);
         }
     });
-    if(!gust_) return;
+    if(!gust_)
+    {
+        for(int k = 0; k < geo_.blades; ++k) turn_inflow(vin_[k], flux_, k);
+        return;
+    }
     const int nb = blade_.panels();
     MatX q(nb, geo_.blades);
     parallel_for(nb, [&](int i)
@@ -361,6 +378,7 @@ void propeller::relative(const std::function<Vec3(const Vec3&)> &inflow)
     for(int i = nb; i < N; ++i) S += bem_.panel()[i].S;
     flux_.topRows(nb) += q;
     for(int k = 0; k < geo_.blades; ++k) for(int i = nb; i < N; ++i) flux_(i, k) -= q.col(k).sum()*bem_.panel()[i].S/S;
+    for(int k = 0; k < geo_.blades; ++k) turn_inflow(vin_[k], flux_, k);
 }
 
 void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
@@ -413,7 +431,7 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
         through0_ = through();
         ratio_ = 1.0;
         const wake_state mid = {ux_, wt_, va_strip_, far_};
-        const std::vector<double> cf = cf_;
+        const std::vector<double> cf = cf_, turn = turn_, lost = lost_;
         const int n = nalign_;
         for(int k = 0; k < 2; ++k)
         {
@@ -434,11 +452,15 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
             ux_ = mid.ux; wt_ = mid.wt; va_strip_ = mid.va; far_ = mid.far;
         }
         cf_ = cf;
+        turn_ = turn;
+        lost_ = lost;
         nalign_ = n;
         vin_.assign(geo_.blades, V);
     }
     // the same wake with a row per time step
     bem_.set_wake(wake(set_.steps), true);
+    turn_inflow(V, Q, 0);
+    if(set_.lift) vin_.assign(geo_.blades, V);
     bem_.steady(V, true, Q);
     more_wakes();
     bem_.start(dt(), set_.steps);
@@ -743,6 +765,7 @@ void propeller::save(state_out &o) const
     o.vd(cf_); o.vd(va_strip_);
     o.m(ux_); o.m(wt_);
     if(set_.contract) o.m(far_);
+    if(set_.lift) {o.vd(turn_); o.vd(lost_);}
     if(set_.follow > 0.0) {o.d(through0_); for(const wake_state &a : side_) {o.m(a.ux); o.m(a.wt); o.vd(a.va); if(set_.contract) o.m(a.far);}}
     bem_.save(o, cavitates());
     if(cavitates()) for(const MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) o.m(*q);
@@ -768,6 +791,12 @@ bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow
        || wt_.cols() != ux_.cols() || wt_.rows() != ux_.rows()) return false;
     auto far = [&](VecX &q) {MatX a; o.m(a); if(!o.ok || a.cols() != 1 || a.rows() != set_.ns) return false; q = a.col(0); return true;};
     if(set_.contract && !far(far_)) return false;
+    if(set_.lift)
+    {
+        o.vd(turn_); o.vd(lost_);
+        if(!o.ok || (int)turn_.size() != blade_.panels() || (int)lost_.size() != set_.ns) return false;
+        set_axes();
+    }
     omega_ = 2.0*M_PI*n_;
     inflow_ = inflow;
     vin_.assign(geo_.blades, std::vector<Vec3>(bem_.panels(), Vec3::Zero()));
@@ -815,7 +844,7 @@ prop_load_sum propeller::load(int first, int last, int k) const
         // no friction under a computed cavity
         const int c = vapour_ ? vapour_->cell(i) : -1;
         const double dry = c >= 0 ? vapour_->covered(c, k) : 0.0;
-        const Vec3 f = -set_.rho*bem_.pressure(i, k)*q.a;
+        const Vec3 f = turned(i, -set_.rho*bem_.pressure(i, k)*q.a, -1.0);
         s.F += f;
         s.M += q.c.cross(f);
         if(i >= nb) continue;

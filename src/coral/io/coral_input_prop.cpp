@@ -90,9 +90,11 @@ namespace
             s.edge = 1.1556;
             s.trip = it.get("trip", s.trip);
             s.roughness = it.get("roughness", s.roughness);
+            s.lift = it.has("lift_loss");
+            if(s.lift && s.trip < 0.0) it.fail("lift_loss: with trip (the sections were checked with turbulent layers only)");
             if(!(s.nu > 0.0) || s.trip >= 0.97 || s.roughness < 0.0) it.fail("performance: nu > 0, trip < 0.97, roughness >= 0");
         }
-        else if(it.has("trip") || it.has("roughness")) it.fail("trip and roughness: with performance");
+        else if(it.has("trip") || it.has("roughness") || it.has("lift_loss")) it.fail("trip, roughness and lift_loss: with performance");
         return s;
     }
 
@@ -421,7 +423,7 @@ namespace
         FILE *f = std::fopen(in_folder(save, dir).c_str(), "w");
         if(!f) it.fail("cannot write " + save);
         std::fprintf(f, "# REEF3D::CORAL propeller_open_water %s: %s, D %g m, %g rps, rho %g, nu %g, panels %d %d %d%s\n# J KT KQ eta KT_pot KQ_pot (without friction)%s\n",
-                     name.c_str(), g.name.c_str(), g.D, n, s.rho, s.nu, s.nc, s.ns, s.nh, full ? ", performance" : "", full || wanted ? " thrust [N] torque [N m] power [W]" : "");
+                     name.c_str(), g.name.c_str(), g.D, n, s.rho, s.nu, s.nc, s.ns, s.nh, s.lift ? ", performance, lift_loss" : full ? ", performance" : "", full || wanted ? " thrust [N] torque [N m] power [W]" : "");
         try
         {
             for(int q = 0; q < k; ++q)

@@ -5,6 +5,7 @@ propeller as a load on a body. Its surfaces, and permeable ones around it, go to
 
 **State:** for thrust and power there is `performance` (off by default). It makes heavy load much better on five known propellers, but **a blind test with 21 propellers of the Wageningen B-series failed: KT 13.7 % too high on
 average, up to 23 %, power 9 % too low (2 % with `trip 0`)**. Good for differences between similar propellers, not for the power of a new design to a few per cent: section Open water for thrust and power.
+With `lift_loss` added (the lift that the boundary layers take away) the same 21 propellers, no longer a blind set, are 1.5 % too high in KT and 2.0 % too low in power on average; five modern propellers become worse (KT 7.6 % off for 3.9 %).
 Without it open water is compared with experiments of four propellers: around the design point KQ is within 10 %, KT of E779A within 5 %, of the three others at one of eight points within 5 %, else 5 to 12 % too low.
 A sheet cavity is either given (a file) or computed from the pressure. The computed one is compared with experiments without tuning (sections Computed cavity and Three other propellers): **it gives trends, not
 levels.** On sections its length is right within 16 %, mostly 10. On propellers in uniform inflow its area is 1.6 to 6.6 times the measured one (mostly 2 to 3), in a wake 0.7 to 1.6 times: where a sheet begins on a smooth blade
@@ -21,6 +22,7 @@ two-dimensional solutions and with themselves. **No tone is compared with a meas
   the others by symmetry (steady) or as unknowns of their own (unsteady).
 * `coral_prop_flow.h/.cpp`, `propeller`: the wake's shape, friction, forces, `steady` and `start`/`step`; restart.
 * `coral_prop_viscous.cpp`, also `propeller`: what a real fluid changes in thrust and torque, for `performance`: the vortex at the nose, the friction by the layers, how fast the water of the wake becomes.
+* `coral_prop_section.h/.cpp`, `prop_section_flow`: a section in two dimensions with its boundary layers, both solved together (the method of XFOIL, written anew, its constants), for `lift_loss`.
 * `coral_prop_inflow.h/.cpp`, `prop_inflow`: a wake field from a file (format in the header), continued ahead and behind free of divergence.
 * `coral_prop_effective.h/.cpp`, `prop_effective`: how a sheared wake is drawn together by the propeller: vorticity over radius stays on a stream surface (Huang & Groves 1980), mean over the circles; for `hull_propeller`.
 * `coral_prop_permeable.h/.cpp`, `prop_permeable`: pressure and velocity of the same flow on a closed cylinder around the propeller.
@@ -59,6 +61,7 @@ two-dimensional solutions and with themselves. **No tone is compared with a meas
     propeller_open_water E file e779a.txt rps 11.79 nu 1.11e-6 J 0.3 1.1 9       # KT, KQ, efficiency
     propeller_open_water E file e779a.txt rps 11.79 nu 1.11e-6 J 0.3 1.1 9 performance       # for thrust and power: also N, N m, W. A model propeller
     propeller_open_water F file ship.txt speed 9 thrust 1.2e6 performance trip 0 roughness 30e-6     # a ship's propeller: the revolutions and the power for that thrust
+    propeller_open_water B file b_series.txt rps 10 nu 1e-6 J 0.3 0.9 7 performance trip 0 lift_loss # and the lift that the boundary layers take away
 
 All keywords: `io/coral_input_prop.h`. A geometry to start from: `Regression/unit/coral_prop_e779a.txt`.
 
@@ -137,8 +140,15 @@ A cavity file (angles of the blade from the top in degrees, length over the chor
     pressures along the chord it is right within 4 to 11 % with 90 panels. **With few panels the pressures have less of the suction than the nose has** (sections 1.5 % thick, 30 panels: 0.6 of it), and this part then takes away
     what was not there: E779A and KP505 at J 0.4, 28 instead of 80 panels: KQ 1.4 and 1.7 % too high.
   * *Friction by the layers* of each strip (Squire and Young from 0.97 of the chord on): laminar at first, or with `trip 0` turbulent from the nose on, as on a ship; `roughness`: not below ITTC 1978 for rough blades.
-  * *Left out: the lift that the layers take away.* Their displacement as sources on the blades took 0.8 to 1.7 % off KT. But a NACA 0012 at 4 degrees, Re 6e6, lost 2 % of its lift with it, and measured are about 10 %
-    (Ladson, NASA TM 4074: 0.108 per degree, potential flow 0.120). A fifth of an effect is no model of it. The real one would lower KT by some per cent.
+  * *Left out: the lift that the layers take away*, unless `lift_loss` is given. Their displacement as sources on the blades is no way to it: a NACA 0012 at 4 degrees, Re 6e6, lost 2 % of its lift, measured are about 10 %.
+* **`lift_loss`, with `performance trip <x/c>`:** every strip gets a section in two dimensions (`prop_section_flow`, 120 panels) with its offsets and a camber that puts its circulation where the strip has it between the
+  other blades. The angle at which this section has the strip's lift *with* its layers, less the angle without them, is lost. The water at the panels is turned by it, as by a change of the camber (x^3 along the chord), and the
+  force of the pressures turned back, so that no drag comes from it. Repeated until the angles change by less than 1e-4 rad.
+  * *Turned about the span at every station of the chord.* One axis per strip, from the leading edge, took only 0.67 to 0.83 of what blades turned by the same angle lose: a wide blade goes far around the shaft. Now 0.95 to 0.99 (DTMB 4119).
+  * *Only with a trip*, from 0.05 of the chord on. Laminar layers that separate on the face gave strips more lift, against all measurements; the word alone is an error.
+  * *In time* the angles stay as at the start. **The sound** takes the pressures as they are, not turned back.
+  * *A strip without a solution* takes the angle of its neighbour (1.1 % of the strips in the runs below, heavy load near the root).
+  * *Where the offsets end in a small hook* (the rounded edge of the measured E779A) a strip can gain lift, 0.26 degrees: the flow without layers feels the hook, the layers do not.
 
 ## Accuracy
 
@@ -153,6 +163,18 @@ A cavity file (angles of the blade from the top in degrees, length over the chor
 | sinusoidal gust (Sears), k 0.5 / 1 / 2 | error 0.010 / 0.004 / 0.008 |
 
 The lift by the pressures needs more panels along the chord than the circulation: +10 % with 12, +4 % with 24, +0.5 % with 48.
+
+**Sections with boundary layers** (`prop_section_flow`, for `lift_loss`; validation 14 and 14b, unit test `coral_prop_section_test`):
+
+| against | result |
+|---|---|
+| XFOIL 6.90, its own polars, E387, Re 1e5, 0 to 6 degrees | cl within 0.037, cd within 7 %, transition within 0.007 of the chord |
+| NACA 0012, Re 6e6, turbulent (Ladson) | lift slope +2.1 % (without layers +11 %), cl at 10 degrees +3.0 %, cd +0.5 to +2.9 % |
+| Clark Y, E387, S7075, MA409, Re 2e5 to 4e5 (UIUC), nine runs | **the loss of lift is 0.27 to 0.59 of the measured one**; cl 0.04 to 0.21 too high; cd -0.5 % on average, up to +19 % |
+| Clark Y tripped at 2 and 5 %, S7075 at 58 %, Re 2e5 to 4e5 (UIUC) | **loss 0.58 to 0.67 (Clark Y), 0.43 to 0.46 (S7075) of the measured one**; cd -8 to +6 % |
+| 200 for 120 panels | cl 0.009, cd 3.5 % at most; of 184 angles none without a solution |
+
+So at Re 6e6 (one section only) the lift is right within 3 %, at the Re of models the loss is too small. This is the method, not an error in the code: XFOIL gives the same.
 
 ### E779A in open water (INSEAN, 11.79 rps, polynomials of the report), default panels 28 x 14
 
@@ -243,10 +265,30 @@ Power for the measured thrust and speed, seven points without Princess Royal: -6
 * The error grows from 6 to 19 % in KT from 3 to 7 blades, as the chord at 0.7 R becomes shorter, 0.47 to 0.21 D; near zero thrust it is up to 55 %. The measured curves are plausible (for 3 and 5 blades they agree with DTMB 4119 and KP505 within 2 % near the
   design point), and an independent vortex lattice gives these blades more circulation, not less. The tables of
   the blades and the coefficients agree with the paper (565 numbers, none differs). Two causes are known: the blades were built without the thickness of the edges, which the paper asks for but does not give (10 % of the largest thickness would take 3 to 5 % off KT), and
-  the measured lift is that of models at Re 1e5 to 5e5, only the drag was corrected to 2e6; CORAL has no loss of lift in the boundary layer.
+  the measured lift is that of models at Re 1e5 to 5e5, only the drag was corrected to 2e6. The largest part is the loss of lift in the boundary layer, next table.
 * **Which friction:** run both, the power differs by 3 to 10 %. For the B-series `trip 0` is the fair one, its drag was corrected with the line of turbulent flow. The power of the B-series looks right with `trip 0` only because KT and KQ are both 10 to 12 % too high.
 * 40 x 20 panels change KT and KQ by 2.1 % at most, 0.7 % in the middle. The force of the vortex is on the body and in KT and KQ, **not in the sound**.
 * All numbers, targets and blades: `fnpf-coral/acoustics/validation/13_open_water`, its README section. Unit test `coral_prop_open_water_test`; of 19 planted errors it finds all.
+
+**With the loss of lift** (`performance trip 0 lift_loss`, validation 15; targets written before, but none of these propellers is blind any more):
+
+| mean (largest) error | `performance` | `trip 0` | `trip 0 lift_loss` |
+|---|---|---|---|
+| 21 of the B-series, KT at 0.6 J0 | | +7.6 (+13.2) % | +0.7 (+4.4) % |
+| KT at 0.75 J0 | +13.7 (+23.0) % | +12.2 (+21.8) % | **+1.5 (+8.2) %** |
+| KT at 0.9 J0 | | +29 (+52) % | +2.7 (+20) % |
+| KQ at 0.75 J0 | +3.9 (+8.3) % | +9.9 (+15.4) % | **-0.6 (-6.0) %** |
+| power for a given thrust and speed | -9.1 (-14.3) % | -2.2 (-7.6) % | **-2.0 (-7.8) %** |
+| five modern propellers near the design point, size of the error of KT / KQ | 3.9 / 3.6 % | 4.7 / 4.3 % | **7.6 / 4.3 %** |
+
+KT / 10 KQ [%] of the five with it: E779A -5 / 0 to +3 (J 0.7 to 0.9), PPTC -9 / -5, -12 / -5, -17 / -6 (J 1.0, 1.2, 1.4), KP505 -6 / -3, -8 / -3, -15 / -5 (J 0.6 to 0.8), Princess Royal +5 / +11, +3 / +8, DTMB 4119 -1 / +2.
+
+* **The B-series: most of the excess was this.** The error no longer grows from 5 to 18 % with the number of blades, it goes from -4 (3) over +2 (5) and +4 (6) to +6 % (7).
+* **KP505 and PPTC were too low before, and every loss of lift makes that worse.** Something else is missing there. At the root of PPTC, sections of more than 0.2 of the chord in thickness, 6 to 8 degrees are lost: no measured section was that thick.
+* The loss computed for models is smaller than that of measured sections (above). With all of it the B-series would probably be too low too, by some 5 %.
+* **Which words:** sections with a flat face, like the B-series: `performance trip 0 lift_loss`. Modern sections: `performance`, with and without `trip 0`. The difference between the two is a fair measure of how unsure the result is.
+* 40 x 20 panels change KT and KQ by 1.8 % at most. Seven points with one thread: 62 s, without it 40 s.
+* Both tests together find 13 of 13 planted errors. Without the word every result is the same to the last byte (five runs).
 
 ### In time
 
@@ -762,7 +804,7 @@ run coupled to REEF3D every rank computes the propeller, with that memory.
   second harmonic of the blade rate, no levels; harmonics above are not to be used. A step without a full solution is counted (`_cavity_unsolved`) and goes on; a run stops where there is none at all (residual 0.05).
 * Broadband sound: a potential flow with a smooth sheet has none, that of collapsing bubbles above all. In synthetic turbulence it has that of the leading edges at low frequency. `acoustic_broadband` puts models and an empirical level beside it. That of the cavity in the tip vortex is a fitted hump that a test on other conditions did not confirm (`acoustic/README.md`); that of blunt trailing edges (singing) is nowhere.
 * Friction stays that of the wetted blade under a cavity.
-* The roll-up of the wake and the viscous loss of lift; the contraction of the wake and the vortex at the nose only with `performance`. The layers are for the sound and for its friction.
+* The roll-up of the wake; the contraction of the wake and the vortex at the nose only with `performance`, the viscous loss of lift only with `lift_loss`. Else the layers are for the sound and for the friction.
 * Inflow from the resolved fluid of REEF3D: the wake field is a file and stays as it is. Its effect on the propeller's own
   suction (effective wake) is up to the user.
 * A wake that moves with the unsteady flow, see above.

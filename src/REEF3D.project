@@ -1110,6 +1110,7 @@
           <File Name="coral/prop/coral_prop_inflow.h"/>
           <File Name="coral/prop/coral_prop_load.h"/>
           <File Name="coral/prop/coral_prop_permeable.h"/>
+          <File Name="coral/prop/coral_prop_section.h"/>
           <File Name="coral/prop/coral_prop_turbulence.h"/>
           <File Name="coral/prop/coral_prop_vapour.h"/>
           <File Name="coral/panel/coral_panel_hull_quay.h"/>
@@ -3092,6 +3093,7 @@
           <File Name="coral/prop/coral_prop_inflow.cpp"/>
           <File Name="coral/prop/coral_prop_load.cpp"/>
           <File Name="coral/prop/coral_prop_permeable.cpp"/>
+          <File Name="coral/prop/coral_prop_section.cpp"/>
           <File Name="coral/prop/coral_prop_turbulence.cpp"/>
           <File Name="coral/prop/coral_prop_vapour.cpp"/>
           <File Name="coral/prop/coral_prop_viscous.cpp"/>

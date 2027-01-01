@@ -1,6 +1,7 @@
 // REEF3D::CORAL unit test of thrust and power in open water (coral/prop/coral_prop_viscous.cpp, 'performance'): the angle at which a laminar layer leaves the nose of
 // a parabola; the suction of a nose against the pressure on the section; the vortex that takes the place of what is lost, its direction and torque; the friction of a
-// screw without load against Blasius and a turbulent plate, rough blades; the narrowing of the wake against the momentum of a disc; in time the same as steady, restart; what
+// screw without load against Blasius and a turbulent plate, rough blades; the narrowing of the wake against the momentum of a disc; the loss of lift
+// against blades turned by the same angle and against the sections alone; in time the same as steady, restart; what
 // is off changes nothing; the input: errors, the revolutions and the power for a thrust.
 // Author: Ahmet Soydan
 #include"coral/core/coral_model.h"
@@ -10,6 +11,7 @@
 #include"coral/io/coral_runner.h"
 #include"coral/prop/coral_prop_flow.h"
 #include<algorithm>
+#include<array>
 #include<cmath>
 #include<cstdio>
 #include<fstream>
@@ -48,8 +50,9 @@ static prop_geometry read(const std::string &file)
 }
 static prop_geometry e779a() {return read("coral_prop_e779a.txt");}
 
-// Z blades of constant pitch P/D without camber, NACA four-digit sections of the thickness t; back: how far the tip lies behind the root along the helix, over D; D = 1 m
-static prop_geometry screw(int Z, double P, double t, double chord, double back=0.0)
+// Z blades of constant pitch P/D without camber, NACA four-digit sections of the thickness t; back: how far the tip lies behind the root along the helix, over D; D = 1 m;
+// less: angle [rad] at r/D by which the sections are turned out of that pitch
+static prop_geometry screw(int Z, double P, double t, double chord, double back=0.0, const std::function<double(double)> &less={})
 {
     const std::string file = "coral_prop_open_water_screw.txt";
     std::ofstream o(file);
@@ -60,7 +63,8 @@ static prop_geometry screw(int Z, double P, double t, double chord, double back=
     for(double r : {0.2, 0.4, 0.6, 0.8, 0.9, 0.95, 0.98, 0.998})
     {
         const double c = chord*(r > 0.9 ? std::sqrt((1.0 - r)/0.1) : 1.0);
-        o << "\nsection " << r << " " << P << " " << c << " " << 0.5*c - back*(r - 0.2)/0.8 << " 0";
+        const double P1 = less ? M_PI*r*std::tan(std::atan(P/(M_PI*r)) - less(0.5*r)) : P;
+        o << "\nsection " << r << " " << P1 << " " << c << " " << 0.5*c - back*(r - 0.2)/0.8 << " 0";
         for(int s : {1, -1})
         {
             o << (s > 0 ? "\n  back" : "\n  face");
@@ -295,6 +299,139 @@ static void test_contraction()
     check(order && std::fabs(q.wake_radius(s.ns, 10.0) - 1.0) < 1e-12 && p.KT() > q.KT() && p.KT() < 1.06*q.KT(), fmt("KT at J 0.6: %.4f, with a wake of constant radius %.4f", p.KT(), q.KT()));
 }
 
+// ---- the loss of lift
+
+static void test_lift()
+{
+    std::cout<<"the lift that the layers take away"<<std::endl;
+    const double n = 2.0, J = 0.8, lost = 1.0;                  // degrees
+    prop_settings s;
+    s.nc = 20; s.ns = 10; s.nh = 6; s.nu = 0.0; s.align = 0;
+    auto at = [&](double P, double given, double chord=0.15)
+    {
+        prop_settings t = s;
+        t.lift = given != 0.0;
+        t.lift_given = given*M_PI/180.0;
+        propeller p(screw(3, P, 0.06, chord), t);
+        p.steady(J*n, n);
+        return std::array<double, 4>{p.circulation(0.35), p.KT_potential(), p.KQ_potential(), p.circulation(0.25)};
+    };
+    // the blades themselves turned by that angle about the radius 0.7 R; the wake stays where it was with the pitch of the middle: align 0
+    const double turned = 0.7*M_PI*std::tan(std::atan(1.0/(0.7*M_PI)) - lost*M_PI/180.0);
+    const auto a = at(1.0, 0.0), b = at(1.0, lost), c = at(turned, 0.0);
+    check(b[0] < 0.97*a[0] && std::fabs((b[0] - a[0])/(c[0] - a[0]) - 1.0) < 0.02, fmt("an angle of 1 degree given: circulation at 0.7 R %.5f to %.5f; blades with the pitch turned so: %.5f", a[0], b[0], c[0]));
+    check(std::fabs((b[1] - a[1])/(c[1] - a[1]) - 1.0) < 0.05 && std::fabs((b[2] - a[2])/(c[2] - a[2]) - 1.0) < 0.1, fmt("its force has no false drag: KT %.4f to %.4f (%.4f), KQ %.5f", a[1], b[1], c[1], b[2]) + fmt(" (%.5f)", c[2]));
+    // wide blades go far around the shaft: the span has another direction at each edge
+    const auto wa = at(1.0, 0.0, 0.45), wb = at(1.0, lost, 0.45), wc = at(turned, 0.0, 0.45);
+    check(std::fabs((wb[0] - wa[0])/(wc[0] - wa[0]) - 1.0) < 0.03 && std::fabs((wb[1] - wa[1])/(wc[1] - wa[1]) - 1.0) < 0.05, fmt("the same with a chord of 0.45 D: %.5f to %.5f; turned %.5f; KT %.4f", wa[0], wb[0], wc[0], wb[1]) + fmt(" (%.4f)", wc[1]));
+    // computed: the loss of every strip is that of its section alone
+    const prop_geometry g = e779a();
+    s.nc = 16; s.ns = 8; s.nh = 5; s.nu = 1.01e-6; s.align = 6; s.contract = s.layers = s.lift = true; s.edge = 1.1556; s.trip = 0.0;
+    propeller p(g, s);
+    const double rate = 11.79;
+    p.steady(0.7*rate*g.D, rate);
+    s.lift = false;
+    propeller q(g, s);
+    q.steady(0.7*rate*g.D, rate);
+    std::string all_of;
+    for(int j = 0; j < s.ns; ++j) all_of += fmt(" %.3f", p.lost_angle(j)*180.0/M_PI);
+    // (one strip can gain: where the edge is rounded, the measured offsets end in a small hook, which a flow without layers feels and a thick layer does not)
+    const double way = 1.0 - p.KT()/q.KT();
+    check(p.strips_without_section() == 0 && p.lost_angle(0) > 2.0*p.lost_angle(4) && way > 0.005 && way < 0.08 && q.lost_angle(3) == 0.0,
+          fmt("E779A, J 0.7: KT %.4f, without the loss %.4f; lost from the root to the tip [deg]:", p.KT(), q.KT()) + all_of + fmt("; %.0f strips without a section", p.strips_without_section()));
+    // sections whose trailing edge is sharp by themselves
+    const prop_geometry h = screw(3, 1.0, 0.08, 0.15);
+    s.lift = true;
+    s.nu = 2.0e-6;
+    propeller u(h, s);
+    u.steady(0.8*n, n);
+    const int j = 4;
+    const prop_grid &w = u.flow().blade();
+    const Vec3 x = 0.5*(w.at(s.nc, j) + w.at(s.nc, j + 1));
+    const double r = std::hypot(x(1), x(2)), ch = h.section(r).chord, W = n*std::hypot(0.8, 2.0*M_PI*r), cl = 2.0*u.flow().jump()(j, 0)/(W*ch);
+    std::vector<double> px, py, sx, sy;
+    for(int i = 0; i <= 120; ++i)
+    {
+        const double t = M_PI*(1.0 - i/60.0), v = 0.5*(1.0 - std::cos(t));
+        px.push_back(v);
+        py.push_back(h.offset(r, t)/ch + 4.0*u.curved(j)*v*(1.0 - v));
+    }
+    section_nodes(px, py, 160, sx, sy);
+    prop_section_flow f(sx, sy);
+    double lo = f.potential_angle(cl), hi = lo + 0.05;
+    section_flow o;
+    for(int i = 0; i < 20; ++i) {const double m = 0.5*(lo + hi); o = f.solve(m, W*ch/s.nu, 9.0, 0.05, 0.05); (o.cl < cl ? lo : hi) = m;}
+    const double alone = lo - f.potential_angle(cl);
+    bool all = u.strips_without_section() == 0;
+    for(int i = 0; i < s.ns; ++i) all = all && u.lost_angle(i) > 0.0;
+    check(all && o.found && std::fabs(u.lost_angle(j)/alone - 1.0) < 0.1, fmt("strip at %.2f R, cl %.3f: %.4f degrees, its section alone %.4f", 2.0*r, cl, u.lost_angle(j)*180.0/M_PI, alone*180.0/M_PI));
+}
+
+static void test_twist()
+{
+    // the computed loss against blades without it whose sections are turned by the same angles
+    prop_settings s;
+    s.nc = 20; s.ns = 10; s.nh = 6; s.nu = 6.0e-6; s.align = 0; s.layers = true; s.trip = 0.0; s.edge = 1.1556;
+    const double n = 2.0, J = 0.7;
+    propeller a(screw(3, 1.0, 0.08, 0.2), s);
+    a.steady(J*n, n);
+    s.lift = true;
+    propeller b(screw(3, 1.0, 0.08, 0.2), s);
+    b.steady(J*n, n);
+    s.lift = false;
+    std::vector<double> r;
+    const prop_grid &w = b.flow().blade();
+    for(int j = 0; j < s.ns; ++j) {const Vec3 x = 0.5*(w.at(s.nc, j) + w.at(s.nc, j + 1)); r.push_back(std::hypot(x(1), x(2)));}
+    auto lost = [&](double q)
+    {
+        int j = 0;
+        while(j < s.ns - 2 && r[j + 1] < q) ++j;
+        const double t = std::min(1.0, std::max(0.0, (q - r[j])/(r[j + 1] - r[j])));
+        return (1.0 - t)*b.lost_angle(j) + t*b.lost_angle(j + 1);
+    };
+    propeller c(screw(3, 1.0, 0.08, 0.2, 0.0, lost), s);
+    c.steady(J*n, n);
+    double e = 0.0;
+    std::string o;
+    for(double q : {0.25, 0.35, 0.45})
+    {
+        const double x = (b.circulation(q) - a.circulation(q))/(c.circulation(q) - a.circulation(q));
+        e = std::max(e, std::fabs(x - 1.0));
+        o += fmt(" %.3f", x);
+    }
+    check(b.strips_without_section() == 0 && lost(0.35) > 0.1*M_PI/180.0 && e < 0.12, fmt("the computed loss, %.3f degrees at 0.7 R, KT %.4f to %.4f, against blades twisted by it, change of the circulation at 0.5, 0.7, 0.9 R:", lost(0.35)*180.0/M_PI, a.KT(), b.KT()) + o);
+}
+
+static void test_thin_edge()
+{
+    // a section that has lost nearly all its thickness at 0.93 of the chord, like the roots of the B-series: its strips must have a solution
+    const std::string file = "coral_prop_open_water_edge.txt";
+    std::ofstream o(file);
+    o << "name edge\ndiameter 1\nblades 3\nrotation right\noffset_unit 1\nsharp 0.95\nhub -0.45 0 -0.44 0.02 -0.36 0.07 -0.24 0.097 -0.18 0.1 0 0.1 1 0.1 1.3 0.085 1.5 0\nstations";
+    std::vector<double> x;
+    for(int i = 0; i <= 24; ++i) x.push_back(0.5*(1.0 - std::cos(M_PI*i/24.0)));
+    for(double q : x) o << " " << q;
+    for(double r : {0.2, 0.4, 0.6, 0.8, 0.95, 0.998})
+    {
+        const double c = 0.25*(r > 0.9 ? std::sqrt((1.0 - r)/0.1) : 1.0);
+        o << "\nsection " << r << " 1 " << c << " " << 0.5*c << " 0";
+        for(int s : {1, -1})
+        {
+            o << (s > 0 ? "\n  back" : "\n  face");
+            for(double q : x) o << " " << c*(0.03*4.0*q*(1.0 - q) + s*0.06*(q < 0.3 ? std::sqrt(1.0 - std::pow((0.3 - q)/0.3, 2)) : std::max(0.0, 1.0 - std::pow((q - 0.3)/0.67, 2))));
+        }
+    }
+    o << "\n";
+    o.close();
+    const prop_geometry g = read(file);
+    std::remove(file.c_str());
+    prop_settings s;
+    s.nc = 16; s.ns = 8; s.nh = 5; s.nu = 1.5e-6; s.contract = s.layers = s.lift = true; s.edge = 1.1556; s.trip = 0.0;
+    propeller p(g, s);
+    p.steady(1.4, 2.0);
+    check(p.strips_without_section() == 0 && p.lost_angle(3) > 0.0, fmt("sections without thickness before their end: %.0f strips without a section, lost %.3f degrees in the middle", p.strips_without_section(), p.lost_angle(3)*180.0/M_PI));
+}
+
 // ---- in time
 
 static void test_time()
@@ -313,6 +450,23 @@ static void test_time()
     double e = 0.0;
     for(int i = 0; i < 20; ++i) {p.step(); e = std::max({e, std::fabs(p.KT() - k), std::fabs(p.KQ() - q)});}
     check(e < 1e-11 && p.blades().Fe.norm() > 0.01*p.blades().F.norm() && std::hypot(p.blades().F(1), p.blades().F(2)) < 1e-9*p.blades().F.norm(), fmt("in uniform inflow KT %.4f and KQ stay: %.1e", k, e));
+    {
+        prop_settings t = s;
+        t.lift = true;
+        t.trip = 0.0;
+        propeller c(g, t, true), d(g, t, true);
+        c.start(stream, n);
+        const double k0 = c.KT();
+        double m = 0.0;
+        for(int i = 0; i < 12; ++i) {c.step(); m = std::max(m, std::fabs(c.KT() - k0));}
+        std::vector<double> kept;
+        state_out o{kept};
+        c.save(o);
+        state_in in{kept};
+        bool same = d.load(in, stream) && k0 < k;
+        for(int i = 0; i < 6; ++i) {c.step(); d.step(); same = same && (c.blades().F - d.blades().F).norm() == 0.0;}
+        check(m < 1e-11 && same, fmt("with the loss of lift: KT %.4f stays (%.1e), from a saved state the same bytes", k0, m));
+    }
     // side wind: the vortex of a blade follows its angle; from a saved state the same
     auto wind = [V](const Vec3&) {return Vec3(V, 0.0, 0.15*V);};
     propeller a(g, s, true), b(g, s, true);
@@ -362,7 +516,8 @@ static void test_input()
     check(throws([&] {in(p + "rps 11.79 J 0.6 0.8 2 trip 0\n", true);}, "performance") && throws([&] {in(p + "rps 11.79 J 0.6 0.8 2 performance trip 1\n", true);}, "trip")
           && throws([&] {in(p + "rps 11.79 J 0.6 0.8 2 performance roughness -1\n", true);}, "roughness") && throws([&] {in(p + "thrust 100\n", true);}, "speed")
           && throws([&] {in(p + "thrust -100 speed 2\n", true);}, "thrust") && throws([&] {in(p + "rps 11.79 thrust 100 speed 2\n", true);}, "rps")
-          && throws([&] {in(p + "performance\n", true);}, "rps"), "errors with their line");
+          && throws([&] {in(p + "performance\n", true);}, "rps") && throws([&] {in(p + "rps 11.79 J 0.6 0.8 2 lift_loss\n", true);}, "performance")
+          && throws([&] {in(p + "rps 11.79 J 0.6 0.8 2 performance lift_loss\n", true);}, "trip"), "errors with their line");
     in(p + "rps 11.79 J 0.6 0.6 1\n", false);
     const auto a = table(file);
     in(p + "rps 11.79 J 0.6 0.6 1 performance\n", false);
@@ -376,6 +531,13 @@ static void test_input()
         propeller q(e779a(), t);
         q.steady(0.6*n*D, n);
         check(std::fabs(q.KT() - b[0][1]) < 6e-6 && std::fabs(q.KQ() - b[0][2]) < 6e-7, "performance: the three parts, the nose up to 1.1556");
+    }
+    {
+        in(p + "rps 11.79 J 0.6 0.6 1 performance trip 0\n", false);
+        const auto d = table(file);
+        in(p + "rps 11.79 J 0.6 0.6 1 performance trip 0 lift_loss\n", false);
+        const auto e = table(file);
+        check(e.size() == 1 && e[0][1] < 0.995*d[0][1] && e[0][1] > 0.92*d[0][1], fmt("lift_loss: KT %.4f, without it %.4f", e[0][1], d[0][1]));
     }
     // the other way round: the revolutions for this thrust
     std::ostringstream t;
@@ -395,6 +557,9 @@ int main()
     test_nose();
     test_friction();
     test_contraction();
+    test_lift();
+    test_twist();
+    test_thin_edge();
     test_time();
     test_input();
     std::cout<<(nfail ? std::to_string(nfail) + " failed" : "all passed")<<std::endl;

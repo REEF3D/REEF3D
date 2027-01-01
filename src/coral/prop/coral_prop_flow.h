@@ -56,6 +56,7 @@ Author: Ahmet Soydan
 
 #include"coral/core/coral_types.h"
 #include"coral/prop/coral_prop_bem.h"
+#include"coral/prop/coral_prop_section.h"
 #include"coral/prop/coral_prop_boundary.h"
 #include"coral/prop/coral_prop_cavity.h"
 #include"coral/prop/coral_prop_geometry.h"
@@ -86,6 +87,8 @@ namespace coral
         bool layers = false;                    // friction by the boundary layers of every strip, laminar at first, instead of the line of ITTC 1978
         double trip = -1.0;                     // with layers: turbulent from this part of the chord on; < 0: where they become it by themselves
         double roughness = 0.0;                 // with layers: height of the sand on the blades [m], drag not below that of ITTC 1978 for rough blades
+        bool lift = false;                      // the strips lose the lift that their boundary layers take away, by sections in two dimensions (coral_prop_section.h)
+        double lift_given = 0.0;                // for checks: with lift, this angle [rad] on all strips in place of the computed ones
         bool kutta = true;                      // equal pressure at the trailing edge; false: Morino's condition (steady)
         std::shared_ptr<const prop_cavity> cavity;      // in time
         // a cavity where the pressure falls to that of vapour, in time; not with a given one
@@ -161,6 +164,11 @@ namespace coral
         struct nose {double load = 0.0, held = 0.0, lost = 0.0;};
         nose leading_edge(int strip, int sector, Vec3 *force=nullptr, Vec3 *moment=nullptr) const;
         double drag(int strip) const {return cf_[strip];}       // friction of a strip over 1/2 rho v^2, v the velocity at the panel
+        // with settings.lift: the angle [rad] by which a strip would have to be turned to lose as much lift; and how many of them had no solution of their section and took that
+        // of a strip beside them
+        double lost_angle(int strip) const {return lost_.empty() ? 0.0 : lost_[strip];}
+        int strips_without_section() const {return without_;}
+        double curved(int strip) const {return bend_.empty() ? 0.0 : bend_[strip];}            // the camber over the chord that its section got for the curved flow
         // radius of the line j of the wake over that where it left the blade, after the angle a
         double wake_radius(int j, double a) const;
         // pitch of the wake far behind over the diameter, per strip edge
@@ -218,6 +226,12 @@ namespace coral
         double align(MatX &ux, MatX &wt) const;
         VecX far_speed() const;                                 // of the present solution: mean velocity that it adds far behind, per strip
         void layer_friction();                                  // cf_ by the boundary layers of the steady solution
+        // the loss of lift as a change of the camber: the inflow at a panel is turned in the plane of its strip, and the force of its pressure back, so that none of it is a drag
+        Vec3 turned(int panel, const Vec3 &v, double way) const;        // way 1: the inflow, -1: a force
+        void turn_inflow(std::vector<Vec3> &V, MatX &flux, int col) const;
+        void set_axes();
+        void make_sections();                                   // of all strips, for the present solution
+        double lift_loss(std::vector<double> &turn);            // for the present circulation: the angles per panel; returns the largest change of lost_
         double edge(int j) const;                               // radius between the strips j - 1 and j: mean of leading and trailing edge
         void relative(const std::function<Vec3(const Vec3&)> &inflow);
         void set_cavity();                                      // at the present angle
@@ -242,6 +256,11 @@ namespace coral
         bool unsteady_ = false;
         double va_ = 0.0, n_ = 1.0, omega_ = 1.0, t_ = 0.0;
         std::vector<double> cf_;                                // per strip
+        std::vector<double> turn_, lost_, section_angle_;       // with lift: per panel of a blade (empty: none), per strip, per strip [rad]
+        std::vector<Vec3> axis_;                                // along the span, per station of the chord and strip
+        std::vector<std::optional<prop_section_flow>> sections_;
+        std::vector<double> bend_;                              // camber of the curved flow, over the chord, per strip
+        int without_ = 0;
         // velocities of the wake: at the ages age_ (angles), per edge of the strips
         std::vector<double> age_;
         VecX far_;                                              // with contract: far_speed() as the wake has it [m/s]
