@@ -929,9 +929,9 @@ bool pjm_corr_device::takes_unit(lexer *p)
     return self!=nullptr && !self->failed && self->rmg!=nullptr && self->solved==p->count && p->X49==1;
 }
 
-int pjm_corr_device::unit_solve(lexer *p, fdm *a, ghostcell *pgc, int qn, const unit_vel &unit, field &P)
+int pjm_corr_device::unit_solve(lexer *p, fdm *a, ghostcell *pgc, int qn, const unit_vel &unit, field &P, field *const *own)
 {
-    const int it = self->unit_run(p,a,qn,unit,P);
+    const int it = self->unit_run(p,a,qn,unit,P,own);
 
     if(self->ubox[0]<4 || self->ubox[1]>p->knox-4 || self->ubox[2]<4 || self->ubox[3]>p->knoy-4 || self->ubox[4]<4 || self->ubox[5]>p->knoz-4)
     pgc->start4(p,P,40);
@@ -939,7 +939,7 @@ int pjm_corr_device::unit_solve(lexer *p, fdm *a, ghostcell *pgc, int qn, const 
     return it;
 }
 
-int pjm_corr_device::unit_run(lexer *p, fdm *a, int qn, const unit_vel &unit, field &P)
+int pjm_corr_device::unit_run(lexer *p, fdm *a, int qn, const unit_vel &unit, field &P, field *const *own)
 {
     float *G = (float*)fx;
     const unsigned char *A = fx + rA;
@@ -973,7 +973,12 @@ int pjm_corr_device::unit_run(lexer *p, fdm *a, int qn, const unit_vel &unit, fi
         const double x = (d==0) ? p->pos1_x() : ((d==1) ? p->pos2_x() : p->pos3_x());
         const double y = (d==0) ? p->pos1_y() : ((d==1) ? p->pos2_y() : p->pos3_y());
         const double z = (d==0) ? p->pos1_z() : ((d==1) ? p->pos2_z() : p->pos3_z());
-        const double f = (1.0-sopen[d][m])*unit(x,y,z,d);
+        const double f = (own!=nullptr ? (*own[d])(i,j,k) : 1.0-sopen[d][m])*unit(x,y,z,d);
+
+        // (a face of another body)
+        if(own!=nullptr && f==0.0)
+        continue;
+
         const double h0 = (d==0) ? p->DXN[IP] : ((d==1) ? p->DYN[JP] : p->DZN[KP]);
         const double h1 = (d==0) ? p->DXN[IP1] : ((d==1) ? p->DYN[JP1] : p->DZN[KP1]);
 

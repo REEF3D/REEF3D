@@ -1,0 +1,27 @@
+{
+ "base": "cfd_2d_heave_onestep_small_drop",
+ "np": 1,
+ "steps": 30,
+ "ctrl_add": [
+  "X 20 3",
+  "X 110 0.6 0.86 0.0 0.02 -0.05 0.8",
+  "X 110 1.14 1.4 0.0 0.02 -0.05 0.8",
+  "X 111 1 0 0 0 0 0 0",
+  "X 111 2 0 0 0 0 0 0"
+ ],
+ "description": "cfd_2d_heave_onestep_small_drop with the box between two fixed bodies, 40 mm (2 cells) from each: the closed projection and the added mass of the hull (X 14 11) with several bodies, one of them free. The added mass is 1.0 to 1.2 kg, in open water half of that (validation CFD Direct Forcing/18).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "onestep",
+  "bodies"
+ ],
+ "covers": [
+  "sixdof_obj_cfd::am_share_get",
+  "driver_logic_cfd: X 14 11 and X 49 with X 20 > 1"
+ ]
+}

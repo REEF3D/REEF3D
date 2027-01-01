@@ -155,6 +155,9 @@ void iowave::ckpt_state(lexer *p, std::vector<double> &v)
             wa.vd(*q);
             wa.d(double(S.mn));
         }
+        for(const lateral_side &S : lat)
+        wa.vd(S.fs);
+        wa.vd(lat_di);
     }
     w.vd(a);
     for(int e=1; e<5; ++e)
@@ -290,6 +293,12 @@ void iowave::nhflow_lateral_restore(lexer *p)
         for(std::vector<double> *q : {&S.sb,&S.r,&S.ph,&S.st,&S.mw,&S.mm,&S.lv,&S.wn,&S.hw,&S.hh,&S.hn})
         r.vd(*q);
         S.mn = int(r.d());
+    }
+    if(r.k<lat_ck.size())
+    {
+        for(lateral_side &S : lat)
+        r.vd(S.fs);
+        r.vd(lat_di);
     }
     lat_ck.clear();
 }

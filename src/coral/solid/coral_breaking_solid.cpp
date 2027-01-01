@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_rotation.h"
 #include"coral/solid/coral_fem_solid.h"
 #include"coral/solid/coral_solid_mesh.h"
+#include"coral/solid/coral_solid_water.h"
 #include<algorithm>
 #include<cmath>
 #include<limits>
@@ -36,7 +37,7 @@ namespace coral
 
 breaking_solid::breaking_solid(model &m, const std::string &name, const std::function<void(fem_solid&)> &read,
                                const std::vector<solid_interface> &si, const breaking_solid_settings &st)
-    : name_(name), set_(st)
+    : name_(name), set_(st), si_(si)
 {
     // the solid as it is before anything breaks
     {
@@ -75,12 +76,13 @@ breaking_solid::breaking_solid(model &m, const std::string &name, const std::fun
         t.J = r.trace()*Mat3::Identity() - r;
         tied_.push_back(t);
     }
+    tiedw_ = tied_;
     D_ = VecX::Ones(6*ib_.size());
     for(size_t k=0; k<ib_.size(); ++k) D_.segment<3>(6*k+3).setConstant(0.5*tied_[k].J.trace()/std::max(tied_[k].m, 1.0e-30));
     G_ = -0.5*twin_->reduced_stiffness();               // the mean force over a step to its end
     integrator(st.rho_inf);
     const int n = 6*(int)ib_.size();
-    fn_ = an_ = carry_ = Frun_ = mean_ = VecX::Zero(n);
+    fn_ = an_ = carry_ = Frun_ = mean_ = lid_ = VecX::Zero(n);
 }
 
 breaking_solid::~breaking_solid() = default;
@@ -162,8 +164,16 @@ void breaking_solid::initialize(const model &m, double t0)
     std::vector<pose> p;
     gather(m, p);
     targets(*base_, p);
-    if(!base_->holders_place() && set_.msg)
-        (*set_.msg) << "breaking_solid " << name_ << ": the equilibrium under its weight was not reached" << std::endl;
+    bool ok = base_->holders_place(water_ ? 1.0e-2 : 1.0e-4);
+    if(water_)
+    {
+        // once more with the water on it
+        load_water(*base_, t0, 0.0);
+        ok = base_->holders_place();
+        load_water(*base_, t0, 0.0);
+    }
+    if(!ok && set_.msg)
+        (*set_.msg) << "breaking_solid " << name_ << ": the equilibrium at the start was not reached" << std::endl;
     // the forces at the start: a few small steps on the spot (the equilibrium: they do not change it)
     trial_ = std::make_unique<fem_solid>(*base_);
     std::vector<pose> q = p;
@@ -175,13 +185,14 @@ void breaking_solid::initialize(const model &m, double t0)
     }
     targets(*trial_, q);
     trial_->advance(h);
-    Frun_ = fn_ = an_ = mean_ = mean_forces(*trial_, h);
+    Frun_ = fn_ = an_ = mean_ = mean_forces(*trial_, h) + lid_;
     prun_ = p;
     tb_ = trun_ = t0;
     runs_ = set_.max_runs;
     carry_.setZero();
     Fmax_ = size(mean_);
     started_ = true;
+    tquiet_ = t0;
 }
 
 void breaking_solid::static_mode(const model &m, double t, bool on)
@@ -244,7 +255,7 @@ void breaking_solid::run(const std::vector<pose> &p, double t) const
     try
     {
         trial_->advance(t - tb_);
-        F = mean_forces(*trial_, t - tb_);
+        F = mean_forces(*trial_, t - tb_) + lid_;
         failed_ = !F.allFinite();
     }
     catch(const std::runtime_error&) {failed_ = true;}
@@ -282,6 +293,7 @@ VecX breaking_solid::mean_now(const model &m, double t) const
         {
             runs_ = 0;
             failed_ = false;
+            if(water_) load_water(*base_, tb_, h);
             run(p, t);
         }
         else if(!failed_ && runs_ < set_.max_runs)
@@ -310,6 +322,12 @@ void breaking_solid::eval(const model &m, double t, VecX &f) const
     if(static_ || !started_)
     {
         twin_->eval(m, t, f);
+        if(twater_) twater_->eval(m, t, f);
+        return;
+    }
+    if(frozen_)
+    {
+        frozen_eval(m, t, f);
         return;
     }
     VecX F = fn_, a;
@@ -317,10 +335,21 @@ void breaking_solid::eval(const model &m, double t, VecX &f) const
     for(size_t k=0; k<ib_.size(); ++k)
     {
         if(ib_[k] < 0) continue;
+        f.segment<3>(6*ib_[k]) += F.segment<3>(6*k);
+        f.segment<3>(6*ib_[k]+3) += Rr_[k].transpose()*F.segment<3>(6*k+3);
+    }
+    inertia(m, tiedw_, f);
+}
+
+void breaking_solid::inertia(const model &m, const std::vector<tied> &w, VecX &f) const
+{
+    for(size_t k=0; k<ib_.size(); ++k)
+    {
+        if(ib_[k] < 0 || !(w[k].m > 0.0)) continue;
         const rigid_body &b = m.body(ib_[k]);
-        const tied &q = tied_[k];
-        f.segment<3>(6*ib_[k]) += F.segment<3>(6*k) - q.m*b.vd - b.R*(b.wd.cross(q.s) + b.w.cross(b.w.cross(q.s)));
-        f.segment<3>(6*ib_[k]+3) += Rr_[k].transpose()*F.segment<3>(6*k+3) - q.s.cross(b.R.transpose()*b.vd) - q.J*b.wd - b.w.cross(q.J*b.w);
+        const tied &q = w[k];
+        f.segment<3>(6*ib_[k]) -= q.m*b.vd + b.R*(b.wd.cross(q.s) + b.w.cross(b.w.cross(q.s)));
+        f.segment<3>(6*ib_[k]+3) -= q.s.cross(b.R.transpose()*b.vd) + q.J*b.wd + b.w.cross(q.J*b.w);
     }
 }
 
@@ -334,6 +363,7 @@ void breaking_solid::tangent(const model &m, double t, double cK, double cC, dou
     std::vector<pose> p;
     gather(m, p);
     const Mat3 R = frame(p);
+    if(frozen_) frozen_->tangent(m, t, cK, cC, cM, T);
     const double c1 = cK*(1.0 - am_)/(gam_*(1.0 - af_));
     const auto add = [&](int r, int c, const Mat3 &K)
     {
@@ -341,7 +371,7 @@ void breaking_solid::tangent(const model &m, double t, double cK, double cC, dou
             for(int j=0; j<3; ++j) T.emplace_back(r + i, c + j, K(i, j));
     };
     const int n = (int)ib_.size();
-    if(cK != 0.0)
+    if(cK != 0.0 && !frozen_)
         for(int i=0; i<2*n; ++i)
             for(int j=0; j<2*n; ++j)
             {
@@ -356,11 +386,11 @@ void breaking_solid::tangent(const model &m, double t, double cK, double cC, dou
         {
             if(ib_[k] < 0) continue;
             const int c = 6*ib_[k];
-            const Mat3 S = skew(tied_[k].s);
-            add(c, c, -cM*tied_[k].m*Mat3::Identity());
+            const Mat3 S = skew(tiedw_[k].s);
+            add(c, c, -cM*tiedw_[k].m*Mat3::Identity());
             add(c, c+3, cM*p[k].R*S);
             add(c+3, c, -cM*S*p[k].R.transpose());
-            add(c+3, c+3, -cM*tied_[k].J);
+            add(c+3, c+3, -cM*tiedw_[k].J);
         }
 }
 
@@ -369,6 +399,23 @@ void breaking_solid::commit(const model &m, double t, double)
     if(!started_) return;
     const double h = t - tb_;
     if(!(h > 0.0)) return;
+    if(frozen_)
+    {
+        std::vector<pose> p;
+        gather(m, p);
+        frozen_positions(m, xf_);
+        mean_ = frozen_forces(m, t);
+        for(size_t k=0; k<ib_.size(); ++k) mean_.segment<3>(6*k+3) = Rr_[k]*mean_.segment<3>(6*k+3);      // as in mean_forces
+        if(water_)
+        {
+            water_->flood(water_poses(p), h);
+            water_mass(p);
+        }
+        tb_ = t;
+        ++nstep_;
+        step_runs_ = 0;
+        return;
+    }
     const VecX F = mean_now(m, t);
     if(failed_) throw std::runtime_error("breaking_solid " + name_ + ": the solid could not follow the step");
     VecX a1, f1;
@@ -395,8 +442,281 @@ void breaking_solid::commit(const model &m, double t, double)
             (*set_.msg) << "breaking_solid " << name_ << ": " << base_->n_rigid() << (base_->n_rigid()==1 ? " part has" : " parts have")
                         << " broken off, " << 100.0*base_->fragment_mass_fraction() << " % of the mass, t = " << t << " s" << std::endl;
     }
+    if(base_->n_eroded()!=neroded_ || base_->n_rigid()!=nfrag_ || base_->dissipated_energy() > 1.001*Dquiet_)
+    {
+        tquiet_ = t;
+        Dquiet_ = base_->dissipated_energy();
+    }
     neroded_ = base_->n_eroded();
     nfrag_ = base_->n_rigid();
+
+    if(water_)
+    {
+        std::vector<pose> p;
+        gather(m, p);
+        const bool was = water_->wet_inside();
+        water_->flood(water_poses(p), h);
+        water_mass(p);
+        if(!was && water_->wet_inside() && set_.msg)
+            (*set_.msg) << "breaking_solid " << name_ << ": water comes in, t = " << t << " s" << std::endl;
+        if(base_->surface_version()!=wversion_ || (base_->n_rigid() > 0 && nstep_%20==0))
+        {
+            water_->update(*base_, water_poses(p));
+            wversion_ = base_->surface_version();
+        }
+    }
+    if(t >= set_.freeze - 1.0e-9*(1.0 + std::fabs(t)) || (neroded_ > 0 && t - tquiet_ >= set_.freeze_quiet)) freeze(m, t);
+}
+
+// ---- water ------------------------------------------------------------------------------------------------------------------------
+
+void breaking_solid::set_water(std::shared_ptr<const wave_kinematics> w, const breaking_water_settings &st)
+{
+    if(water_) throw std::runtime_error("two solid_water for one solid");
+    water_ = std::make_unique<breaking_water>(st, w, this, *base_);
+    wversion_ = base_->surface_version();
+    solid_water_settings s;
+    s.rho = st.rho;
+    s.g = st.g;
+    s.depth = st.depth;
+    s.wheeler = st.wheeler;
+    s.flooded = st.flooded;
+    s.dry = st.dry;
+    s.strips = 0;
+    // a sampled source has no points for the twin: still water in the static equilibrium
+    twater_ = std::make_unique<solid_water>(name_, *twin_, st.sampled ? nullptr : w, s);
+}
+
+void breaking_solid::kinematics_points(const model&, const void *source, std::vector<Vec3> &p) const
+{
+    if(!water_ || !water_->waves() || water_->waves()!=source) return;
+    if(!xf_.empty()) p.insert(p.end(), xf_.begin(), xf_.end());
+    else for(int i=0; i<base_->nnode(); ++i) p.push_back(base_->pos(i));
+}
+
+std::vector<breaking_water::pose> breaking_solid::water_poses(const std::vector<pose> &p) const
+{
+    std::vector<breaking_water::pose> q(p.size());
+    for(size_t k=0; k<p.size(); ++k) q[k] = {p[k].x, p[k].R*Rr_[k].transpose()};
+    return q;
+}
+
+void breaking_solid::load_water(fem_solid &f, double t, double h) const
+{
+    // the middle of the step
+    const int n = f.nnode();
+    std::vector<Vec3> x(n), F;
+    for(int i=0; i<n; ++i) x[i] = f.pos(i) + 0.5*h*f.vel(i);
+    std::vector<breaking_water::pose> p(ib_.size());
+    for(size_t k=0; k<p.size(); ++k)
+    {
+        const fem_solid::holder &q = f.get_holder((int)k);
+        p[k] = {q.c + 0.5*h*q.V, exp_so3(0.5*h*q.W)*q.R};
+    }
+    std::vector<breaking_water::wrench> H;
+    water_->sample(x, t + 0.5*h);
+    water_->pressure(x, p, F, H);
+    if(h > 0.0) water_->free_parts(f, x, p, h, F);
+    f.clear_loads();
+    for(int i=0; i<n; ++i) if(!F[i].isZero(0.0)) f.add_load(i, F[i]);
+    for(size_t k=0; k<p.size(); ++k)
+    {
+        lid_.segment<3>(6*k) = H[k].F;
+        lid_.segment<3>(6*k+3) = p[k].R.transpose()*H[k].M;
+    }
+}
+
+void breaking_solid::water_mass(const std::vector<pose> &p)
+{
+    std::vector<breaking_water::lump> L;
+    const bool wet = water_->wet_inside();
+    if(wet) water_->inside_mass(water_poses(p), L);
+    for(size_t k=0; k<ib_.size(); ++k)
+    {
+        tiedw_[k] = frozen_ ? tied() : tied_[k];
+        if(!wet) continue;
+        tiedw_[k].m += L[k].m;
+        tiedw_[k].s += Rr_[k].transpose()*L[k].s;
+        tiedw_[k].J += Rr_[k].transpose()*L[k].J*Rr_[k];
+    }
+}
+
+// ---- after the damage -------------------------------------------------------------------------------------------------------------
+
+void breaking_solid::freeze(const model &m, double t)
+{
+    std::vector<pose> p;
+    gather(m, p);
+    for(pose &q : p) q.v = q.w = Vec3::Zero();
+    // the finite elements at rest in this position, without the contact between the parts
+    fem_solid f(*base_);
+    f.set_contact(false, 0.0, 0.0);
+    if(water_) load_water(f, t, 0.0);
+    const bool ok = f.settle(200000, 1.0e-4, nullptr, true, false);
+    for(int i=0; i<f.nnode(); ++i) if(f.holders_of_node(i)==0) f.set_vel(i, Vec3::Zero());
+    targets(f, p);
+    const double h = 4.0*f.critical_dt();
+    f.advance(h);
+    const VecX Fs = mean_forces(f, h);
+
+    // the elastic part: failed elements and parts that have broken off without stiffness
+    solid_mesh s = solid_mesh::from(f);
+    const std::vector<solid_mesh::material> mt = s.materials;
+    s.materials.clear();
+    const int nl = 50;
+    std::vector<int> num(mt.size()*(nl + 1), -1);
+    for(int e=0; e<f.nelem(); ++e)
+    {
+        const auto &el = f.elem(e);
+        const auto &fm = f.mat(el.mat);
+        double r = 0.0;
+        if(el.alive && f.holders_of_node(el.n[0]))
+        {
+            double d = 0.0;
+            for(int g=0; g<f.ngauss(e); ++g) d += f.gp(e, g).d/f.ngauss(e);
+            r = std::max({1.0 - d, 0.02, std::max({el.rs[0], el.rs[1], el.rs[2]})*fm.sE/fm.E});
+        }
+        const int l = r > 0.0 ? std::max(1, std::min(nl, (int)std::lround(r*nl))) : 0;
+        int &k = num[el.mat*(nl + 1) + l];
+        if(k < 0)
+        {
+            k = (int)s.materials.size();
+            s.materials.push_back(mt[el.mat]);
+            s.materials.back().E *= l > 0 ? (double)l/nl : 1.0e-9;
+        }
+        s.elements[e].mat = k;
+    }
+    for(int i=0; i<f.nnode(); ++i)
+        if(f.holders_of_node(i)==0) s.mass[i] = 0.0;
+    s.faces.clear();
+    fnode_.clear();
+    std::vector<char> seen(f.nnode(), 0);
+    for(const auto &q : f.surface())
+    {
+        if(f.holders_of_node(q.n[0])==0) continue;
+        s.faces.push_back({q.n[0], q.n[1], q.n[2], q.n[3]});
+        for(int i : q.n) if(!seen[i]) {seen[i] = 1; fnode_.push_back(i);}       // the order of solid_part
+    }
+    // the bodies in the reference configuration, then here and at rest
+    model r;
+    int nb = 0;
+    for(int i : ib_) nb = std::max(nb, i + 1);
+    for(int i=0; i<nb; ++i) r.add_body(m.body(i));
+    for(size_t k=0; k<ib_.size(); ++k)
+        if(ib_[k] >= 0) {r.bodies[ib_[k]].x = xr_[k]; r.bodies[ib_[k]].R = Rr_[k];}
+    auto part = std::make_unique<solid_part>(r, name_, s, si_, 0, 0.0, 0.0, set_.g);
+    part->initialize(r, t);
+    for(int i=0; i<nb; ++i)
+    {
+        rigid_body &b = r.bodies[i];
+        b = m.body(i);
+        b.v = b.w = b.vd = b.wd = Vec3::Zero();
+    }
+    std::vector<Vec3> x;
+    part->surface_motion(r, x);
+    const Mat3 R = frame(p);
+    fperm_.resize(fnode_.size());
+    for(size_t k=0; k<fnode_.size(); ++k) fperm_[k] = R.transpose()*(f.pos(fnode_[k]) - x[k]);
+
+    frozen_ = std::move(part);
+    xf_.resize(f.nnode());
+    for(int i=0; i<f.nnode(); ++i) xf_[i] = f.pos(i);
+    foff_ = VecX::Zero(6*ib_.size());
+    tw_ = std::numeric_limits<double>::quiet_NaN();
+    *base_ = f;
+    if(water_)
+    {
+        water_->frozen();
+        water_->update(f, water_poses(p));
+    }
+    tiedw_.assign(ib_.size(), tied());
+    const VecX g = frozen_forces(r, t);
+    for(size_t k=0; k<ib_.size(); ++k)
+    {
+        foff_.segment<3>(6*k) = R.transpose()*(Fs.segment<3>(6*k) + lid_.segment<3>(6*k) - g.segment<3>(6*k));
+        foff_.segment<3>(6*k+3) = Rr_[k].transpose()*(Fs.segment<3>(6*k+3) + lid_.segment<3>(6*k+3)) - g.segment<3>(6*k+3);
+    }
+    // at rest these forces are in balance on every part that hangs together: what is left of them there is the tolerance of
+    // the finite elements; shared out it does not push the floater
+    std::vector<unsigned> grp;
+    for(size_t k=0; k<ib_.size(); ++k) grp.push_back(1u<<k);
+    for(int i=0; i<f.nnode(); ++i)
+    {
+        const unsigned a = (unsigned)f.holders_of_node(i);
+        unsigned c = a;
+        for(const unsigned q : grp) if(q & a) c |= q;
+        if(a) for(unsigned &q : grp) if(q & a) q = c;
+    }
+    for(size_t k=0; k<grp.size(); ++k)
+    {
+        if(grp[k] & ((1u<<k) - 1u)) continue;                   // the first one of a group
+        Vec3 F = Vec3::Zero(), M = Vec3::Zero();
+        int n = 0;
+        for(size_t j=0; j<grp.size(); ++j)
+            if(grp[k] & (1u<<j)) {F += R*foff_.segment<3>(6*j); ++n;}
+        F /= n;
+        for(size_t j=0; j<grp.size(); ++j)
+            if(grp[k] & (1u<<j))
+            {
+                foff_.segment<3>(6*j) -= R.transpose()*F;
+                M += p[j].R*foff_.segment<3>(6*j+3) + (p[j].x - p[k].x).cross(R*foff_.segment<3>(6*j));
+            }
+        for(size_t j=0; j<grp.size(); ++j)
+            if(grp[k] & (1u<<j)) foff_.segment<3>(6*j+3) -= p[j].R.transpose()*M/n;
+    }
+    if(water_) water_mass(p);
+    if(set_.msg)
+        (*set_.msg) << "breaking_solid " << name_ << ": the finite elements stop, t = " << t << " s" << (ok ? "" : " (not quite at rest)") << std::endl;
+}
+
+void breaking_solid::frozen_positions(const model &m, std::vector<Vec3> &x) const
+{
+    std::vector<pose> p;
+    gather(m, p);
+    const Mat3 R = frame(p);
+    std::vector<Vec3> y;
+    frozen_->surface_motion(m, y);
+    for(size_t k=0; k<y.size(); ++k) x[fnode_[k]] = y[k] + R*fperm_[k];
+}
+
+VecX breaking_solid::frozen_forces(const model &m, double t) const
+{
+    std::vector<pose> p;
+    gather(m, p);
+    const Mat3 R = frame(p);
+    VecX f = frozen_->interface_forces(m);
+    for(size_t k=0; k<ib_.size(); ++k)
+    {
+        f.segment<3>(6*k) += R*foff_.segment<3>(6*k);
+        f.segment<3>(6*k+3) += foff_.segment<3>(6*k+3);
+    }
+    if(!water_) return f;
+    std::vector<Vec3> x = xf_, F;
+    frozen_positions(m, x);
+    if(!(std::fabs(t - tw_) < 1.0e-9*(1.0 + std::fabs(t))))
+    {
+        water_->sample(x, t);
+        tw_ = t;
+    }
+    std::vector<breaking_water::wrench> H;
+    water_->pressure(x, water_poses(p), F, H);
+    std::vector<Vec3> Fn(fnode_.size());
+    for(size_t k=0; k<fnode_.size(); ++k) Fn[k] = F[fnode_[k]];
+    f += frozen_->interface_forces(m, Fn);
+    for(size_t k=0; k<ib_.size(); ++k)
+    {
+        f.segment<3>(6*k) += H[k].F;
+        f.segment<3>(6*k+3) += p[k].R.transpose()*H[k].M;
+    }
+    return f;
+}
+
+void breaking_solid::frozen_eval(const model &m, double t, VecX &f) const
+{
+    const VecX F = frozen_forces(m, t);
+    for(size_t k=0; k<ib_.size(); ++k)
+        if(ib_[k] >= 0) f.segment<6>(6*ib_[k]) += F.segment<6>(6*k);
+    inertia(m, tiedw_, f);
 }
 
 void breaking_solid::channel_names(std::vector<std::string> &n) const
@@ -406,13 +726,19 @@ void breaking_solid::channel_names(std::vector<std::string> &n) const
     for(const char *c : {"damage", "eroded", "fragments", "dissipated", "svm_max", "runs"}) n.push_back(name_ + "_" + c);
     for(const auto &q : base_->monitors())
         for(const char *c : {"ux", "uy", "uz"}) n.push_back(name_ + "_" + q.name + "_" + c);
+    if(water_)
+    {
+        for(const char *c : {"water_Fx", "water_Fy", "water_Fz", "flooded"}) n.push_back(name_ + "_" + c);
+        for(size_t c=0; c<water_->compartments().size() && c<8; ++c)
+            for(const char *q : {"_hole", "_water", "_level"}) n.push_back(name_ + "_c" + std::to_string(c + 1) + q);
+    }
 }
 
-void breaking_solid::channel_values(const model&, double, std::vector<double> &v) const
+void breaking_solid::channel_values(const model &m, double, std::vector<double> &v) const
 {
     for(size_t k=0; k<ib_.size(); ++k)
     {
-        const Vec3 F = mean_.segment<3>(6*k), M = base_->get_holder((int)k).R*mean_.segment<3>(6*k+3);
+        const Vec3 F = mean_.segment<3>(6*k), M = m.body(ib_[k]).R*Rr_[k].transpose()*mean_.segment<3>(6*k+3);
         for(int i=0; i<3; ++i) v.push_back(F(i));
         for(int i=0; i<3; ++i) v.push_back(M(i));
     }
@@ -423,7 +749,21 @@ void breaking_solid::channel_values(const model&, double, std::vector<double> &v
     v.push_back(base_->max_vonmises());
     v.push_back(step_runs_);
     for(const auto &q : base_->monitors())
-        for(int i=0; i<3; ++i) v.push_back(base_->pos(q.node)(i) - base_->ref_pos(q.node)(i));
+        for(int i=0; i<3; ++i) v.push_back((frozen_ ? xf_[q.node] : base_->pos(q.node))(i) - base_->ref_pos(q.node)(i));
+    if(water_)
+    {
+        for(int i=0; i<3; ++i) v.push_back(water_->sea_force()(i));
+        double V = 0.0;
+        for(const auto &c : water_->compartments()) V += c.water;
+        v.push_back(V);
+        for(size_t c=0; c<water_->compartments().size() && c<8; ++c)
+        {
+            const auto &q = water_->compartments()[c];
+            v.push_back(water_->hole_area((int)c));
+            v.push_back(q.water);
+            v.push_back(q.water > 0.0 ? q.level : 0.0);
+        }
+    }
 }
 
 void breaking_solid::surface(std::vector<Vec3> &x, std::vector<Vec3> &u, std::vector<std::array<int,4>> &faces, std::vector<double> &von_mises,
@@ -433,6 +773,7 @@ void breaking_solid::surface(std::vector<Vec3> &x, std::vector<Vec3> &u, std::ve
     std::vector<int> id(f.nnode(), -1);
     for(const auto &q : f.surface())
     {
+        if(frozen_ && f.holders_of_node(q.n[0])==0) continue;       // left behind
         std::array<int,4> a;
         for(int k=0; k<4; ++k)
         {
@@ -440,8 +781,8 @@ void breaking_solid::surface(std::vector<Vec3> &x, std::vector<Vec3> &u, std::ve
             if(i < 0)
             {
                 i = (int)x.size();
-                x.push_back(f.pos(q.n[k]));
-                u.push_back(f.pos(q.n[k]) - f.ref_pos(q.n[k]));
+                x.push_back(frozen_ ? xf_[q.n[k]] : f.pos(q.n[k]));
+                u.push_back(x.back() - f.ref_pos(q.n[k]));
             }
             a[k] = i;
         }

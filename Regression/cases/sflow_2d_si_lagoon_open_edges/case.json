@@ -1,0 +1,28 @@
+{
+  "base": "nhflow_3d_si_lagoon_open_edges",
+  "description": "nhflow_3d_si_lagoon_open_edges with semi-implicit SFLOW (A 210 11).",
+  "solver": "sflow",
+  "tags": [
+    "quick",
+    "2d",
+    "sflow",
+    "si",
+    "tide",
+    "iowave",
+    "bc_zone",
+    "solid"
+  ],
+  "covers": [
+    "sflow_momentum_SI bc_setup at solids"
+  ],
+  "ctrl_set": {
+    "A 10": "2",
+    "A 510": null,
+    "A 512": null,
+    "A 520": null
+  },
+  "ctrl_add": [
+    "A 210 11",
+    "A 220 0"
+  ]
+}

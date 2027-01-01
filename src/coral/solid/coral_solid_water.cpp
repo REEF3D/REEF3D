@@ -31,6 +31,39 @@ Architect: Hans Bihs
 namespace coral
 {
 
+double wet_triangle(const Vec3 x[3], const double p[3], const double h[3], Vec3 f[3])
+{
+    for(int b=0; b<3; ++b) f[b].setZero();
+    if(h[0] >= 0.0 && h[1] >= 0.0 && h[2] >= 0.0) return 0.0;
+    const Vec3 nA = 0.5*(x[1] - x[0]).cross(x[2] - x[0]);
+    double area = 0.0;
+    // the wet part in the coordinates of the corners (columns), then its triangles
+    Vec3 c[4];
+    int nc = 0;
+    for(int k=0; k<3; ++k)
+    {
+        const int j = (k + 1)%3;
+        if(h[k] < 0.0) c[nc++] = Vec3::Unit(k);
+        if((h[k] < 0.0) != (h[j] < 0.0))
+        {
+            const double u = h[k]/(h[k] - h[j]);
+            c[nc++] = (1.0 - u)*Vec3::Unit(k) + u*Vec3::Unit(j);
+        }
+    }
+    for(int k=1; k+1<nc; ++k)
+    {
+        Mat3 C;                              // corners of the wet triangle in columns
+        C<<c[0], c[k], c[k+1];
+        const double r = std::fabs(C.determinant());        // its share of the face
+        const Vec3 pc = C.transpose()*Vec3(p[0], p[1], p[2]);
+        // int N_b p over the wet triangle for its corners, then to the corners of the face
+        const Vec3 s = C*Vec3((pc + Vec3::Constant(pc.sum()))/12.0)*r;
+        for(int b=0; b<3; ++b) f[b] -= s(b)*nA;
+        area += r*nA.norm();
+    }
+    return area;
+}
+
 solid_water::solid_water(const std::string &name, solid_part &s, std::shared_ptr<const wave_kinematics> w, const solid_water_settings &st)
     : name_(name), s_(s), w_(std::move(w)), set_(st), axis_(Vec3::Unit(st.axis))
 {
@@ -254,39 +287,19 @@ void solid_water::nodal(const model &m, double t, std::vector<Vec3> &F, double *
     for(const auto &q : tri_)
     {
         const int a[3] = {num[q[0]], num[q[1]], num[q[2]]};
-        const int dry = (h[a[0]] >= 0.0) + (h[a[1]] >= 0.0) + (h[a[2]] >= 0.0);
-        if(dry==3) continue;
-        const Vec3 nA = 0.5*(x[a[1]] - x[a[0]]).cross(x[a[2]] - x[a[0]]);
+        const Vec3 y[3] = {x[a[0]], x[a[1]], x[a[2]]};
+        const double hf[3] = {h[a[0]], h[a[1]], h[a[2]]};
+        if(hf[0] >= 0.0 && hf[1] >= 0.0 && hf[2] >= 0.0) continue;
+        const Vec3 nA = 0.5*(y[1] - y[0]).cross(y[2] - y[0]);
         double pf[3];
         for(int k=0; k<3; ++k)
         {
             pf[k] = p[a[k]];
             if(morison) pf[k] += G[a[k]].dot(nA)/nA.norm();
         }
-        // the wet part in the coordinates of the corners (columns), then its triangles
-        Vec3 c[4];
-        int nc = 0;
-        for(int k=0; k<3; ++k)
-        {
-            const int j = (k + 1)%3;
-            if(h[a[k]] < 0.0) c[nc++] = Vec3::Unit(k);
-            if((h[a[k]] < 0.0) != (h[a[j]] < 0.0))
-            {
-                const double u = h[a[k]]/(h[a[k]] - h[a[j]]);
-                c[nc++] = (1.0 - u)*Vec3::Unit(k) + u*Vec3::Unit(j);
-            }
-        }
-        for(int k=1; k+1<nc; ++k)
-        {
-            Mat3 C;                              // corners of the wet triangle in columns
-            C<<c[0], c[k], c[k+1];
-            const double r = std::fabs(C.determinant());        // its share of the face
-            const Vec3 pc = C.transpose()*Vec3(pf[0], pf[1], pf[2]);
-            // int N_b p over the wet triangle for its corners, then to the corners of the face
-            const Vec3 f = C*Vec3((pc + Vec3::Constant(pc.sum()))/12.0)*r;
-            for(int b=0; b<3; ++b) F[q[b]] -= f(b)*nA;
-            area += r*nA.norm();
-        }
+        Vec3 f[3];
+        area += wet_triangle(y, pf, hf, f);
+        for(int b=0; b<3; ++b) F[q[b]] += f[b];
     }
     if(wet) *wet = area;
 }

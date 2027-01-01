@@ -225,6 +225,20 @@ private:
     bool c_boxes(lexer*, std::string &err);
     void c_attach();
     void nh_solve();
+    //  ... with refined patches (nhflow_device_mb_lv.cpp): the lists of the patches, made with their places in the vectors of the
+    //  solver before the memory is there (cl_lists), their places in I and F (cl_attach), the parts of the solve (cl_team)
+    std::vector<int> clI;                   // the lists, one behind the other
+    std::vector<double> clF;                // the weights of phi around the patches, of the children of the covered columns
+    std::vector<lvlist> clc, clr, clp, cls; // per level: copies from patches of the same level, the columns around the patches, the
+                                            // columns of the patches from the coarser level, the covered columns (w: their weights)
+    lvlist cla, clm;                        // the coarse columns next to the patches, the coarse faces
+    long clsrc=0, clw=0, clnf=0;            // the sources of phi and their weights, the coarse faces
+    long oLI=0, oLT=0, oLF=0, oLC=0, oLD=0; // in I: the lists, the table of the grids; in F: the weights, the coefficients, the differences
+    bool cl_lists(const std::vector<int> &didx, const std::vector<int> &LR, const std::vector<double> &LW, std::string &err);
+    void cl_attach(long at);
+    void cl_team(nhf_team&);
+    void cl_state();
+    void cl_around(int what);
     template<class R> void c_around(int what);
     template<class R> void c_islands();
 

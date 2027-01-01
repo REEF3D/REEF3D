@@ -371,7 +371,11 @@ private:
         std::vector<double> breaking;   // the breaking dissipation D/E at its points; empty: none
         std::array<double,5> frame = {{0.0,0.0,1.0,0.0,1.0}};   // of the points: origin, cos and sin of the first axis, spacing
         int nx = 0, ny = 0, turns = 0;
+        std::vector<float> u, v;        // the current, of the cells of this rank
+        double u0 = 0.0, v0 = 0.0;      // at its reference points
+        std::vector<float> flow;        // with a current: U, V and the depth of the cells with the halo
     };
+    void transfer_flow(lexer*);
     void transfer_solve(lexer*, ghostcell*, own_solution&);
     void transfer_renew(lexer*, ghostcell*);
     double transfer_distance(lexer*, ghostcell*, const own_solution&, const double q[3], double &deep, double &sea) const;

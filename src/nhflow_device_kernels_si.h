@@ -506,7 +506,7 @@ NHF_INL void nhk_smlf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
     if(i<P.knox-P.ulast && B[P.a[5]+q]>0)
     {
-    if((P.si&16)!=0)
+    if((P.si&1024)!=0)
     F[P.a[10]+q] = -1.0f;
 
     if(F[P.a[0]+q]>0.0f && nhf_sdeep(P,F,B,q) && nhf_sdeep(P,F,B,q+P.jmax))
@@ -515,14 +515,14 @@ NHF_INL void nhk_smlf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const sfr hs = nhf_sstep(eta[q],eta[q+P.jmax],dep[q],dep[q+P.jmax],nhf_sg(F,P.a[9],q,0));
     F[P.a[0]+q] = nhf_min(hm,hs);
 
-    if((P.si&16)!=0 && hs<hm)
+    if((P.si&1024)!=0 && hs<hm)
     F[P.a[10]+q] = hs;
     }
     }
 
     if(P.jdir==1 && j<P.knoy-P.vlast && B[P.a[6]+q]>0)
     {
-    if((P.si&16)!=0)
+    if((P.si&1024)!=0)
     F[P.a[11]+q] = -1.0f;
 
     if(F[P.a[1]+q]>0.0f && nhf_sdeep(P,F,B,q) && nhf_sdeep(P,F,B,q+1))
@@ -531,7 +531,7 @@ NHF_INL void nhk_smlf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const sfr hs = nhf_sstep(eta[q],eta[q+1],dep[q],dep[q+1],nhf_sg(F,P.a[9],q,1));
     F[P.a[1]+q] = nhf_min(hm,hs);
 
-    if((P.si&16)!=0 && hs<hm)
+    if((P.si&1024)!=0 && hs<hm)
     F[P.a[11]+q] = hs;
     }
     }
@@ -1865,8 +1865,8 @@ NHF_INL void nhk_sasm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     sfr fl = 0.5f, fr = 0.5f;
     const sfr hl = F[P.a[3]+q], hr = F[P.a[3]+q+st];
 
-        // the second-order time levels: the face depth hMx, hMy of the mass flux (nhk_tlf), -1 none
-        if((P.si&16)!=0)
+        // the second-order time levels, the non-hydrostatic pressure: the face depth hMx, hMy of the mass flux (nhk_tlf), -1 none
+        if((P.si&1024)!=0)
         {
         const sfr hm = F[P.a[26]+q];
 
@@ -2274,7 +2274,8 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
     const sfr wr = (Hf[q]>0.0f && (d==0 ? wnE : wnN)) ? 1.0f : 0.0f;
     const sfr wl = (Hf[q-st]>0.0f && (d==0 ? wnW : wnS)) ? 1.0f : 0.0f;
-    const sfr ws = nhf_max(wr + wl + wall[0] + wall[1],1.0f);
+    // (a wall side counts with the second-order time levels)
+    const sfr ws = nhf_max(wr + wl + ((P.si&16)!=0 ? wall[0] + wall[1] : 0.0f),1.0f);
 
         for(int k=0; k<K; ++k)
         {
@@ -2579,7 +2580,7 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     }
 
     // (with the non-hydrostatic pressure the depth of w* of the constraint, nhk_cprep)
-    if(nhc)
+    if(nhc && (P.si&16)!=0)
     hc = (h0>10.0f*P.a544 && F[P.a[39]+q]>10.0f*P.a544) ? F[P.a[39]+q] : h0;
 
     nhf_snu(P,F+P.a[17],F+P.a[18],c,c,nu);

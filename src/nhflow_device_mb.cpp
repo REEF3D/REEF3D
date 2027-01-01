@@ -70,6 +70,7 @@ std::string nhflow_device_mb::unsupported(lexer *p, nhflow_amr *amr)
     no(amr->shore,"patches over dry and shallow cells (G 30 1)");
     no(amr->hb || !amr->zones.empty(),"the refinement zones of bodies");
     no(p->A600>0,"tracers (A 600) with refined patches");
+    no(p->A505==1 && (p->B98==2 || p->B99==1 || p->B99==2),"the relaxation zones in the step (A 505 1) with refined patches");
     no(amr->sy==0,"refined patches on a grid with one cell in y");
     }
     no(p->G7==1,"subcycling (G 7 1)");
@@ -164,7 +165,8 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         if(n<int(m->cbox.size()))
         for(int q=0; q<4; ++q)
         m->ar->cbox[q] = m->cbox[n][q];
-        m->ar->cnlev = m->cnlev;
+        m->ar->cnlev = m->glev[n]>0 ? -1 : m->cnlev;
+        m->ar->clv = m->maxlev>0;
 
         if(g<0)
         return new nhflow_device(m->lx[n],m->fd[n],pgc,pflow,e,nullptr,m->ar);
@@ -317,6 +319,7 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         for(int n=0; n<ng; ++n)
         {
             lexer *q = m->lx[n];
+            if(m->glev[n]==0)
             for(int i=0; i<q->knox; ++i)
             for(int j=0; j<q->knoy; ++j)
             {
@@ -340,6 +343,17 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         for(const auto &b : m->cbox)
         ne += 2L*(b[2]+b[3]);
         kxC = 4*ne*m->cnlev + (2L*nhflow_device::cm+8+m->cnlev)*ng + 16;
+
+        // the lists of the patches
+        std::string e;
+        if(m->lv_on() && !m->cl_lists(didx,LR,LW,e))
+        {
+        err = e;
+        delete m;
+        return nullptr;
+        }
+        kxC += long(m->clI.size()) + 24L*ng + 16;
+        kxF += long(m->clF.size()) + 16L*long(p->knoz)*m->clnf + 64;
     }
 
     // pass 2: the memory of all grids and the fills, the devices
@@ -1131,6 +1145,7 @@ bool nhflow_device_mb::c_boxes(lexer *p, std::string &err)
         }
 
         cbox.push_back({i0,j0,i1-i0+1,j1-j0+1});
+        if(glev[n]==0)
         cnlev = std::max(cnlev,nhflow_device::nh_nlevels(q,cbox.back().data()));
     }
 
@@ -1142,7 +1157,8 @@ bool nhflow_device_mb::c_boxes(lexer *p, std::string &err)
 void nhflow_device_mb::c_attach()
 {
     int *I = ar->I;
-    const int ng = int(dev.size());
+    const int nall = int(dev.size());
+    const int ng = nall - int(std::count_if(glev.begin(),glev.end(),[](int l){ return l>0; }));
     const int KB = lx[0]->knoz+1;
     long e = 0;
     cl.clear();
@@ -1226,21 +1242,25 @@ void nhflow_device_mb::c_attach()
 
     // the starts: b, x, V, Z (cvec -2 ..), the scalars, x of the coarse levels
     cT = cL + 4*e;
-    const int nv = 2*nhflow_device::cm+3;
+    const int nv = nhflow_device::cnv;
 
     for(int v=0; v<=nv+cnlev; ++v)
-    for(int n=0; n<ng; ++n)
-    I[cT + long(v)*ng + n] = int(dev[n]->offF[NA_CMG] + (v<nv ? dev[n]->cvec(v-2) : (v==nv ? dev[n]->csc : dev[n]->cl[v-nv-1].x)));
+    for(int n=0; n<nall; ++n)
+    I[cT + long(v)*nall + n] = int(dev[n]->offF[NA_CMG] + (v<nv ? dev[n]->cvec(v-2) : (v==nv ? dev[n]->csc :
+                                  (glev[n]>0 ? dev[n]->czero : dev[n]->cl[v-nv-1].x))));
 
-    for(int n=0; n<ng; ++n)
+    for(int n=0; n<nall; ++n)
     {
     lexer *q = lx[n];
     dev[n]->cown.assign(dev[n]->NS,0);
     for(int i=0; i<q->knox; ++i)
     for(int j=0; j<q->knoy; ++j)
-    if(amr->rsi_own(gid[n],i,j))
+    if(amr->rsi_own(gid[n],i,j) && (maxlev==0 || amr->rsi_leaf(gid[n],i,j)))
     dev[n]->cown[long(i-q->imin)*q->jmax + (j-q->jmin)] = 1;
     }
+
+    if(lv_on())
+    cl_attach(cT + long(nv+cnlev+1)*nall);
 }
 
 void nhflow_device_mb::nh_solve()
@@ -1256,7 +1276,7 @@ void nhflow_device_mb::nh_solve()
         nhf_host_par K = *dev[0]->H0;
         K.n = int(cl[l][1]);
         K.a[0] = int(cL + 4*cl[l][0]);
-        K.a[1] = int(cT + long(l==0 ? v+2 : 2*nhflow_device::cm+4+l)*ng);
+        K.a[1] = int(cT + long(l==0 ? v+2 : nhflow_device::cnv+1+l)*ng);
         K.ti[6] = lx[0]->knoz+1;
         dev[0]->run(NHK_cfill,K);
     };
@@ -1270,7 +1290,7 @@ void nhflow_device_mb::nh_solve()
         nhf_host_par K = *dev[0]->H0;
         K.n = n;
         K.form = form;
-        K.a[1] = int(cT + long(2*nhflow_device::cm+3)*ng);
+        K.a[1] = int(cT + long(nhflow_device::cnv)*ng);
         K.a[2] = ng;
         K.ti[8] = slot;
         dev[0]->run(NHK_cgs,K);
@@ -1280,6 +1300,9 @@ void nhflow_device_mb::nh_solve()
     T.islands = [this,dp](){ if(dp) c_islands<double>(); else c_islands<float>(); };
     T.around = [this,dp](int what){ if(dp) c_around<double>(what); else c_around<float>(what); };
 
+    if(lv_on())
+    cl_team(T);
+
     nhflow_device::nh_team_solve(T,0);
 }
 
@@ -1288,6 +1311,12 @@ void nhflow_device_mb::nh_solve()
 template<class R> void nhflow_device_mb::c_around(int what)
 {
     R *F = (R*)ar->F;
+
+    if(lv_on())
+    {
+    cl_around(what);
+    return;
+    }
 
     for(const cring &c : cr)
     {

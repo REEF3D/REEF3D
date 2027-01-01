@@ -20,6 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
+#include"6DOF_probe.h"
 #include"6DOF_obj_cfd.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -193,7 +194,7 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
             ylocp = yc + x42*ny*q->DYP[JP];
             zlocp = zc + x42*nz*q->DZP[KP];
 
-            p_int = q->ccipol4a(fa->press,xlocp,ylocp,zlocp) - p->pressgage;
+            p_int = sixdof_probe(p,q,fa->press,xlocp,ylocp,zlocp) - p->pressgage;
 
             // X 34: the pressure of the probe point (X 42 cells off the hull) taken to the hull along the
             // normal with the pressure gradient of the fluid there, dp/dn = rho n.(g - a): 1 the fluid at
@@ -234,11 +235,11 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
                 bool two = (x34==3);
                 
                 if(two)
-                two = (q->ccipol4a(fa->phi,xlocp,ylocp,zlocp)*q->ccipol4a(fa->phi,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz) > 0.0);
+                two = (sixdof_probe(p,q,fa->phi,xlocp,ylocp,zlocp)*sixdof_probe(p,q,fa->phi,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz) > 0.0);
                 
                 if(two)
                 {
-                    const double p2 = q->ccipol4a(fa->press,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz) - p->pressgage;
+                    const double p2 = sixdof_probe(p,q,fa->press,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz) - p->pressgage;
                     
                     p_int = (4.0*p_int - p2)/3.0 - (2.0/3.0)*rho_m*(ddx*ax + ddy*ay + ddz*az);
                 }

@@ -1,0 +1,16 @@
+{
+ "base": "seastate_2d_phase57_diffraction_current",
+ "np": 2,
+ "description": "seastate_2d_phase57_diffraction_current on 2 ranks: the same result as on one rank.",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "mpi"
+ ],
+ "covers": [
+  "seastate_f_mildslope across the ranks, with a current"
+ ],
+ "same_as": "seastate_2d_phase57_diffraction_current",
+ "same_as_rtol": 1e-05
+}

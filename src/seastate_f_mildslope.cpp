@@ -73,7 +73,8 @@ Diffraction by SEASTATE itself (A 718 4)
                    1) it ends there and open water goes on
     shore          reflects by its slope under water, the frequency and Hs
                    in front of it (seastate_mildslope): a flat one
-                   absorbs, a quay or a breakwater reflects
+                   absorbs, a steep one reflects; a solid (S 10 ..) is a
+                   vertical wall and reflects all
     speed          of the waves by their height (Kirby and Dalrymple 1986)
     losses         breaking (A 740 1, Battjes and Janssen with A 741) of the
                    whole sea and friction at the bed (A 742 1, A 743) in the
@@ -86,6 +87,18 @@ Diffraction by SEASTATE itself (A 718 4)
                    waves behind them are far too high. The companion
                    solution (seastate_f::companion) has the same losses of
                    the run (transfer_losses), else they would count twice
+
+    current        the waves of the solutions are on the current of the host
+                   (A 753 2) or of A 720, where it is more than 1 % of their
+                   group velocity: it turns them, makes them higher and
+                   shorter against it, and stops short ones. Their
+                   frequencies are then absolute ones (seastate_transfer::
+                   flow). The direction about which the solver is linear is
+                   the mean one of SEASTATE, smoothed over a wave length.
+                   The companion solution has the current too. The energy
+                   that the current makes longer or shorter goes to the bins
+                   of its intrinsic frequency. Without a current everything
+                   is as before
 
                    The frequencies are shared out to the ranks, one with
                    much work to several. K goes through the file
@@ -101,6 +114,10 @@ Diffraction by SEASTATE itself (A 718 4)
                    mean depth of the shallow ones, less than twice the
                    incident Hs, where the waves break, by 3 % (the changes
                    without their sign; cells that dry or are flooded too)
+    current        its change over the group velocity by 2 % in the mean of
+                   the wet cells, together with that of the wave number, or
+                   by 5 % in the mean of those with a current, by its
+                   strength
     sea            at the reference points: Hs by 10 %, the mean frequency
                    by 5 %, the mean direction by 5 deg
                    The solution starts from the sea of the closest one of
@@ -114,7 +131,7 @@ Diffraction by SEASTATE itself (A 718 4)
                    now (breaking, for the force on the current, the roller):
                    the rate is steep in Hs/h, a set-up a few cm off would
                    take the force away that makes it. The waves are taken as in balance with the
-                   sea at the offshore edge, and K knows no current
+                   sea at the offshore edge
 --------------------------------------------------------------------*/
 
 namespace
@@ -218,9 +235,10 @@ void seastate_f::transfer_sea(ghostcell *pgc, double q[3]) const
 // how far the depths of now and the sea q are from those of the solution s, 1: it has to be solved again. deep, sea: why
 double seastate_f::transfer_distance(lexer *p, ghostcell *pgc, const own_solution &s, const double q[3], double &deep, double &sea) const
 {
-    // the depths: k of the mean frequency in all wet cells, the depth in the shallow ones
+    // the depths: k of the mean frequency in all wet cells, the depth in the shallow ones; the current along the waves over their
+    // group velocity, which is what it changes k by: in all cells and in those that have one
     const double Hs = 4.0*std::sqrt(s.sea[0]);
-    double c[4] = {0.0,0.0,0.0,0.0};
+    double c[6] = {0.0,0.0,0.0,0.0,0.0,0.0};
         for(int ii=0; ii<p->knox; ++ii)
         for(int jj=0; jj<p->knoy; ++jj)
         {
@@ -238,11 +256,22 @@ double seastate_f::transfer_distance(lexer *p, ghostcell *pgc, const own_solutio
             c[2] += std::fabs(a-b);
             c[3] += std::max(a,b);
             }
+        const double u0 = s.u.empty() ? 0.0 : double(s.u[size_t(ii)*p->knoy+jj]), v0 = s.v.empty() ? 0.0 : double(s.v[size_t(ii)*p->knoy+jj]);
+        const double u1 = b>0.0 ? e->U(ii,jj) : 0.0, v1 = b>0.0 ? e->V(ii,jj) : 0.0;
+            if(u0!=u1 || v0!=v1)
+            {
+            const double h = std::max(a,b), cg = seastate_cg(s.sea[1],seastate_wavenumber(s.sea[1],h),h);
+            const double w = std::max(std::hypot(u0,v0),std::hypot(u1,v1))/cg, dw = std::hypot(u1-u0,v1-v0)/cg;
+            c[0] += dw;
+            c[4] += dw*w;
+            c[5] += w;
+            }
         }
         for(double &v : c)
         v = pgc->globalsum(v);
 
     deep = std::max(c[0]/std::max(0.02*c[1],1.0e-30),c[2]/std::max(0.03*c[3],1.0e-30));
+    deep = std::max(deep,c[4]/std::max(0.05*c[5],1.0e-30));
     sea = std::max(std::fabs(std::sqrt(q[0]/s.sea[0])-1.0)/0.1,std::max(std::fabs(q[1]/s.sea[1]-1.0)/0.05,std::fabs(turn(q[2]-s.sea[2]))/(5.0*pi/180.0)));
     return std::max(deep,sea);
 }
@@ -290,6 +319,7 @@ void seastate_f::transfer_renew(lexer *p, ghostcell *pgc)
             cout<<"SEASTATE diffraction (A 718 4) at "<<tnew<<" s, "<<mswhy<<": the solution of "<<msall[msnow].time<<" s again"<<endl;
         tname = msall[msnow].file;
         transfer_ini(p,pgc);
+        transfer_flow(p);
         return;
         }
     }
@@ -305,6 +335,14 @@ void seastate_f::transfer_renew(lexer *p, ghostcell *pgc)
         SLICELOOP4
         if(e->wet(i,j)==1)
         s.depth[size_t(i)*p->knoy+j] = e->depth(i,j);
+    s.u.assign(s.depth.size(),0.0f);
+    s.v = s.u;
+        SLICELOOP4
+        if(e->wet(i,j)==1)
+        {
+        s.u[size_t(i)*p->knoy+j] = float(e->U(i,j));
+        s.v[size_t(i)*p->knoy+j] = float(e->V(i,j));
+        }
 
         // no more than 24 of them
         if(msall.size()>=24)
@@ -315,6 +353,19 @@ void seastate_f::transfer_renew(lexer *p, ghostcell *pgc)
         }
     msall.push_back(s);
     msnow = int(msall.size())-1;
+    transfer_flow(p);
+}
+
+// the current that the solution in use was solved for, for the frequencies of its waves (seastate_transfer::flow)
+void seastate_f::transfer_flow(lexer *p)
+{
+    const own_solution &s = msall[msnow];
+    if(s.flow.empty())
+    return;
+
+    const size_t n = s.flow.size()/3;
+    ptrans->flow(s.u0,s.v0,std::vector<float>(s.flow.begin(),s.flow.begin()+n),std::vector<float>(s.flow.begin()+n,s.flow.begin()+2*n),
+                 std::vector<float>(s.flow.begin()+2*n,s.flow.end()));
 }
 
 void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
@@ -330,6 +381,9 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         pgc->final(true);
     };
 
+    // the solids (flagslice4), vertical walls whatever the cells of SEASTATE can show of their slope
+    std::vector<double> wall(size_t(gx)*gy,0.0);
+
     // the grid, the depth (land: minus the height of the bed over the water) and Hs of the whole domain
     std::vector<double> xf(gx+1,0.0), yf(gy+1,0.0), d(size_t(gx)*gy,0.0), hs(d.size(),0.0), q(4,0.0);
     ILOOP
@@ -343,10 +397,13 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     yf[0] = p->YN[JP];
     }
 
-    double ex = 0.0, ey = 0.0;
+    // the current and the direction of the waves
+    std::vector<double> cu(d.size(),0.0), cv(d.size(),0.0), tx(d.size(),0.0), ty(d.size(),0.0);
+    double ex = 0.0, ey = 0.0, cmax = 0.0;
     SLICELOOP4
     if(e->wet(i,j)==1)
     {
+    const double wx = ex, wy = ey, E = e->Hs(i,j)*e->Hs(i,j)/16.0;
     const float *N = e->N->spec(i,j);
         for(int l=0; l<g.nsig; ++l)
         for(int m=0; m<g.ndir; ++m)
@@ -355,6 +412,16 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         ex += a*g.costh[m];
         ey += a*g.sinth[m];
         }
+    const size_t c = size_t(i+p->origin_i)*gy+(j+p->origin_j);
+    const double w = std::hypot(ex-wx,ey-wy), sm = e->Tm01(i,j)>0.0 ? 2.0*pi/e->Tm01(i,j) : 1.0;
+        if(w>0.0 && E>0.0)
+        {
+        tx[c] = (ex-wx)/w;
+        ty[c] = (ey-wy)/w;
+        cmax = std::max(cmax,std::hypot(e->U(i,j),e->V(i,j))/seastate_cg(sm,seastate_wavenumber(sm,e->depth(i,j)),e->depth(i,j)));
+        }
+    cu[c] = e->U(i,j);
+    cv[c] = e->V(i,j);
     q[0] += 1.0;
     q[1] += e->bed(i,j)+e->depth(i,j);
     }
@@ -367,12 +434,23 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     return;
     const double zlev = 1.0e-6*std::round(1.0e6*q[1]/q[0]);
 
+    // a current of more than 1 % of the group velocity somewhere
+    const bool cur = pgc->globalmax(cmax)>0.01;
+    if(cur)
+    for(auto *v : {&cu,&cv,&tx,&ty})
+    sum(*v);
+
     SLICELOOP4
     {
     const size_t c = size_t(i+p->origin_i)*gy+(j+p->origin_j);
     d[c] = e->wet(i,j)==1 ? e->depth(i,j) : -std::max(e->bed(i,j)-zlev,0.01);
     hs[c] = e->wet(i,j)==1 ? e->Hs(i,j) : 0.0;
     }
+    ILOOP
+    JLOOP
+    if(p->flagslice4[IJ]<=0)
+    wall[size_t(i+p->origin_i)*gy+(j+p->origin_j)] = 1.0;
+    sum(wall);
     sum(d);
     sum(hs);
 
@@ -411,6 +489,13 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     if(ref.empty())
     stop("no waves at the offshore edge of the domain");
     dref /= double(ref.size());
+    double uref = 0.0, vref = 0.0;
+    for(auto &r : ref)
+    if(cur)
+    {
+    uref += cu[size_t(r.first)*gy+r.second]/double(ref.size());
+    vref += cv[size_t(r.first)*gy+r.second]/double(ref.size());
+    }
 
     // the incident spectrum there; what goes out through this edge again, turned over the shallow water, is no part of it
     std::vector<double> E(size_t(g.nbin),0.0);
@@ -494,7 +579,33 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     for(int b=j0; b<=j1; ++b)
     cell = std::min(cell,yf[b+1]-yf[b]);
     auto length = [&](double fr) {return 2.0*pi/seastate_wavenumber(2.0*pi*fr,std::max(dmean,0.1));};
-    double flo = (g.sig[l0]-0.5*g.dsig[l0])/(2.0*pi), fhi = (g.sig[l1]+0.5*g.dsig[l1])/(2.0*pi);
+    // the frequencies of the solutions are absolute ones: of an intrinsic one at the offshore edge, for a direction there
+    auto absolute = [&](double sig, double t) {return cur ? sig+seastate_wavenumber(sig,dref)*(uref*std::cos(t)+vref*std::sin(t)) : sig;};
+    double flo = absolute(g.sig[l0]-0.5*g.dsig[l0],mean)/(2.0*pi), fhi = absolute(g.sig[l1]+0.5*g.dsig[l1],mean)/(2.0*pi);
+
+    // waves against a current are shorter, and need smaller cells: of nine tenths of the cells with water the longest k over that at
+    // rest. Up to a third more the sixteen cells per wave length hold (still twelve)
+    double shorter = 1.0;
+    if(cur)
+    {
+    std::vector<double> v;
+        for(int a=i0; a<=i1; ++a)
+        for(int b=j0; b<=j1; ++b)
+        {
+        const size_t c = size_t(a)*gy+b;
+            if(d[c]>0.0)
+            {
+            const double om = 2.0*pi*fhi, s = seastate_intrinsic(om,d[c],cu[c]*tx[c]+cv[c]*ty[c]);
+            v.push_back(seastate_wavenumber(s,d[c])/seastate_wavenumber(om,d[c]));
+            }
+        }
+    const size_t n = v.size()*9/10;
+        if(n<v.size())
+        {
+        std::nth_element(v.begin(),v.begin()+n,v.end());
+        shorter = std::max(0.75*v[n],1.0);
+        }
+    }
 
     // the shortest waves that Nmax cells hold with five cells per length: shorter ones stay without diffraction
     const double lmin = 5.0*std::sqrt(Lx*Ly/Nmax);
@@ -502,7 +613,7 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     while(l1>l0+1 && length(fhi)<lmin)
     {
     --l1;
-    fhi = (g.sig[l1]+0.5*g.dsig[l1])/(2.0*pi);
+    fhi = absolute(g.sig[l1]+0.5*g.dsig[l1],mean)/(2.0*pi);
     }
     double band = 0.0;
     for(int l=l0; l<=l1; ++l)
@@ -518,7 +629,7 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     const double lam = length(fhi);
 
     // the cells of the file: those of SEASTATE, or cn of them where they are finer than needed
-    const int cn = std::max(int(std::floor(lam/cpl/cell+0.01)),1);
+    const int cn = std::max(int(std::floor(lam/(cpl*shorter)/cell+0.01)),1);
     const double pc = cell*cn;
     const int px = int(std::floor(Lx/pc+1.0e-6)), py = int(std::floor(Ly/pc+1.0e-6));
     if(double(px)*py>Nmax)
@@ -528,14 +639,15 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     std::vector<int> nbf(nf,1);
     for(int n=0; n<nf; ++n)
     {
-    nbf[n] = std::max(int(std::ceil(pc/(length(f0+n*df)/cpl)-0.05)),1);
+    nbf[n] = std::max(int(std::ceil(pc/(length(f0+n*df)/(cpl*shorter))-0.05)),1);
     while(nbf[n]>1 && double(px)*py*nbf[n]*nbf[n]>1.3*Nmax)
     --nbf[n];
     }
 
     // the bed with a sign, land negative: its height counts up to the depth of the water next to it, so that the shoreline of
     // a quay or a breakwater is at the face of its cells and that of a beach where the water ends
-    std::vector<double> dl(d);
+    // (dl). In front of a solid the water is as deep as in its cells up to the wall: a shallow strip along it would trap waves (dw)
+    std::vector<double> dl(d), dw(d);
     for(int a=0; a<gx; ++a)
     for(int b=0; b<gy; ++b)
     if(!(d[size_t(a)*gy+b]>0.0))
@@ -553,13 +665,45 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
             }
         }
         const int n = r[0]>0.0 ? 0 : 1;
+        if(r[n]>0.0 && wall[size_t(a)*gy+b]>0.0)
+        dw[size_t(a)*gy+b] = q[n]/r[n];
         if(r[n]>0.0)
-        dl[size_t(a)*gy+b] = std::max(d[size_t(a)*gy+b],-q[n]/r[n]);
+        dl[size_t(a)*gy+b] = wall[size_t(a)*gy+b]>0.0 ? -q[n]/r[n] : std::max(d[size_t(a)*gy+b],-q[n]/r[n]);
+    }
+
+    const bool walls = *std::max_element(wall.begin(),wall.end())>0.0;
+    std::vector<double> dd(dl);
+    for(size_t c=0; c<dd.size() && walls; ++c)
+    if(wall[c]>0.0 && dw[c]>0.0)
+    dd[c] = dw[c];
+
+    // the current next to land: that of the water along it, the directions of the waves as they are
+    std::vector<double> ul(cu), vl(cv);
+    if(cur)
+    for(int a=0; a<gx; ++a)
+    for(int b=0; b<gy; ++b)
+    if(!(d[size_t(a)*gy+b]>0.0))
+    {
+    double x = 0.0, y = 0.0, r = 0.0;
+        for(int u=std::max(a-1,0); u<=std::min(a+1,gx-1); ++u)
+        for(int v=std::max(b-1,0); v<=std::min(b+1,gy-1); ++v)
+        if(d[size_t(u)*gy+v]>0.0)
+        {
+        const double w = (u==a || v==b) ? 2.0 : 1.0;
+        x += w*cu[size_t(u)*gy+v];
+        y += w*cv[size_t(u)*gy+v];
+        r += w;
+        }
+        if(r>0.0)
+        {
+        ul[size_t(a)*gy+b] = x/r;
+        vl[size_t(a)*gy+b] = y/r;
+        }
     }
 
     // the depth and the shape of the shoreline (positive: water): linear between the centres of the cells of SEASTATE, or the
     // mean over those in a cell; land where half of them are land, or where land closes it from side to side
-    auto sample = [&](double X, double Y, int nb)
+    auto sample = [&](const std::vector<double> &dl, double X, double Y, int nb)
     {
         const int a = std::min(std::max(int(std::upper_bound(xf.begin(),xf.end(),X)-xf.begin())-1,0),gx-1);
         const int b = std::min(std::max(int(std::upper_bound(yf.begin(),yf.end(),Y)-yf.begin())-1,0),gy-1);
@@ -581,16 +725,17 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         for(int a=0; a<mx; ++a)
         for(int b=0; b<my; ++b)
         {
-        double w = 0.0, sw = 0.0, sl = 0.0;
+        double w = 0.0, sw = 0.0, sz = 0.0, sl = 0.0;
         std::vector<int> ra(ns,0), rb(ns,0);
             for(int u=0; u<ns; ++u)
             for(int v=0; v<ns; ++v)
             {
-            const double A = (a+(u+0.5)/ns)*dx, B = (b+(v+0.5)/ns)*dx, z = sample(ox+ca*A-sa*B,oy+sa*A+ca*B,nb);
+            const double A = (a+(u+0.5)/ns)*dx, B = (b+(v+0.5)/ns)*dx, z = sample(dl,ox+ca*A-sa*B,oy+sa*A+ca*B,nb);
                 if(z>0.0)
                 {
                 w += 1.0;
-                sw += z;
+                sz += z;
+                sw += walls ? std::max(sample(dd,ox+ca*A-sa*B,oy+sa*A+ca*B,nb),z) : z;
                 }
                 else
                 {
@@ -601,7 +746,48 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         const bool shut = *std::min_element(ra.begin(),ra.end())==1 || *std::min_element(rb.begin(),rb.end())==1;
         const bool land = (w<0.5*ns*ns || shut) && w<ns*ns;
         dm[size_t(a)*my+b] = land ? 0.0 : sw/w;
-        shape[size_t(a)*my+b] = land ? std::min(sl/(ns*ns-w),-1.0e-3) : sw/w;
+        shape[size_t(a)*my+b] = land ? std::min(sl/(ns*ns-w),-1.0e-3) : sz/w;
+        }
+    };
+
+    // the cells of the mild-slope grid with a solid in the cells of SEASTATE that their depth comes from
+    auto solids = [&](int nb)
+    {
+    const int mx = px*nb, my = py*nb;
+    const double dx = pc/nb;
+    std::vector<char> v(size_t(mx)*my,0);
+        for(int a=0; a<mx; ++a)
+        for(int b=0; b<my; ++b)
+        for(int s=0; s<9; ++s)
+        {
+        const double u = (s/3-1)*0.5*std::max(cell,dx), w = (s%3-1)*0.5*std::max(cell,dx), A = (a+0.5)*dx+u, B = (b+0.5)*dx+w, X = ox+ca*A-sa*B, Y = oy+sa*A+ca*B;
+        const int i1 = std::min(std::max(int(std::upper_bound(xf.begin(),xf.end(),X)-xf.begin())-1,0),gx-1);
+        const int j1 = std::min(std::max(int(std::upper_bound(yf.begin(),yf.end(),Y)-yf.begin())-1,0),gy-1);
+            if(wall[size_t(i1)*gy+j1]>0.0)
+            v[size_t(a)*my+b] = 1;
+        }
+    return v;
+    };
+
+    // the current in the frame of the box on the cells of the mild-slope grid
+    auto currents = [&](int nb, std::vector<float> &u, std::vector<float> &v)
+    {
+    const int ns = nb>1 ? 1 : cn, mx = px*nb, my = py*nb;
+    const double dx = pc/nb;
+    u.assign(size_t(mx)*my,0.0f);
+    v = u;
+        for(int a=0; a<mx; ++a)
+        for(int b=0; b<my; ++b)
+        {
+        double x = 0.0, y = 0.0;
+            for(int s=0; s<ns*ns; ++s)
+            {
+            const double A = (a+(s/ns+0.5)/ns)*dx, B = (b+(s%ns+0.5)/ns)*dx, X = ox+ca*A-sa*B, Y = oy+sa*A+ca*B;
+            x += sample(ul,X,Y,nb)/(ns*ns);
+            y += sample(vl,X,Y,nb)/(ns*ns);
+            }
+        u[size_t(a)*my+b] = float(ca*x+sa*y);
+        v[size_t(a)*my+b] = float(ca*y-sa*x);
         }
     };
 
@@ -666,7 +852,7 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     for(int l=0; l<g.nsig; ++l)
     for(int m=0; m<g.ndir; ++m)
     {
-    const double v = E[size_t(l)*g.ndir+m];
+    const double v = E[size_t(l)*g.ndir+m], fa = cur ? (absolute(g.sig[l],g.theta[m])-g.sig[l])/(2.0*pi) : 0.0;
     const int k = int(std::lround(turn(g.theta[m]-th0-0.5*(nd-1)*dth)/dth+0.5*(nd-1)));
         if(!(std::fabs(turn(g.theta[m]-alpha))<85.0*pi/180.0))
         continue;
@@ -675,7 +861,7 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         continue;
         for(int s=0; s<8; ++s)
         {
-        const double u = ((g.sig[l]+((s+0.5)/8.0-0.5)*g.dsig[l])/(2.0*pi)-f0)/df;
+        const double u = ((g.sig[l]+((s+0.5)/8.0-0.5)*g.dsig[l])/(2.0*pi)+fa-f0)/df;
             if(u<-0.5 || u>nf-0.5)
             continue;
         const double w = std::min(std::max(u,0.0),nf-1.0);
@@ -719,6 +905,8 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     std::vector<double> e0(wp.size(),0.0), e1(wp.size(),0.0), ek(wp.size(),0.0), cnt(wp.size(),0.0);
     // and the energy times the frequency: the long waves of a sea go further up a beach, they break at their own mean frequency
     std::vector<double> m0(wp.size(),0.0), m1(wp.size(),0.0), mk(wp.size(),0.0);
+    // with a current: the direction of the waves (model frame) by their energy and the current at the points
+    std::vector<double> wex(cur ? wp.size() : 0,0.0), wey(wex), pu(wex), pv(wex);
     {
     SLICELOOP4
     if(e->wet(i,j)==1)
@@ -733,10 +921,25 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         for(int m=0; m<g.ndir; ++m)
         {
         const double v = double(N[g.bin(l,m)])*g.sig[l]*g.dsig[l]*g.dth[m];
+        double in = has[l];
+            // the share of the bin in the band, by the absolute frequency
+            if(cur)
+            {
+            const double f = (g.sig[l]+double(e->kw->spec(i,j)[l])*(e->U(i,j)*g.costh[m]+e->V(i,j)*g.sinth[m]))/(2.0*pi), w = g.dsig[l]/(2.0*pi);
+            in = std::min(std::max((std::min(f+0.5*w,fhi)-std::max(f-0.5*w,flo))/w,0.0),1.0);
+            }
         t += v;
         ts += v*g.sig[l];
-        u += v*(1.0-has[l]);
-        us += v*(1.0-has[l])*g.sig[l];
+        u += v*(1.0-in);
+        us += v*(1.0-in)*g.sig[l];
+        }
+        if(cur)
+        {
+        const size_t c = size_t(i+p->origin_i)*gy+(j+p->origin_j), o = size_t(a)*py+b;
+        wex[o] += t*tx[c];
+        wey[o] += t*ty[c];
+        pu[o] += e->U(i,j);
+        pv[o] += e->V(i,j);
         }
     e0[size_t(a)*py+b] += t;
     e1[size_t(a)*py+b] += u;
@@ -749,6 +952,14 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     sum(m0);
     sum(m1);
     sum(cnt);
+    if(cur)
+    for(auto *v : {&wex,&wey,&pu,&pv})
+    sum(*v);
+    for(size_t c=0; c<pu.size(); ++c)
+    {
+    pu[c] /= std::max(cnt[c],1.0);
+    pv[c] /= std::max(cnt[c],1.0);
+    }
     for(size_t c=0; c<e0.size(); ++c)
     {
     e0[c] /= std::max(cnt[c],1.0);
@@ -765,6 +976,66 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         for(size_t c=0; c<e0.size(); ++c)
         if(mse[c]>0.0 && wp[c]>0.0f)
         e0[c] = mse[c]*Hin*Hin/mse.back();
+    // the direction at the points, by energy, over about a wave length: where it jumps, at the edge of a shadow, it would scatter
+    // waves. It only says where the solver follows the current exactly, for the others the error is of the second order in their angle
+    if(cur)
+    {
+    const int w = std::max(int(0.5*2.0*pi/seastate_wavenumber(sig01,std::max(dmean,0.1))/pc+0.5),1);
+        for(int t=0; t<3; ++t)
+        for(int s=0; s<2; ++s)
+        for(std::vector<double> *v : {&wex,&wey})
+        {
+        const std::vector<double> o(*v);
+        const int n = s==0 ? px : py, st = s==0 ? py : 1, rows = s==0 ? py : px, sr = s==0 ? 1 : py;
+            for(int a=0; a<rows; ++a)
+            {
+            double q = 0.0;
+                for(int b=-w; b<n; ++b)
+                {
+                if(b+w<n)
+                q += o[size_t(a)*sr+size_t(b+w)*st];
+                if(b-w-1>=0)
+                q -= o[size_t(a)*sr+size_t(b-w-1)*st];
+                if(b>=0)
+                (*v)[size_t(a)*sr+size_t(b)*st] = q;
+                }
+            }
+        }
+    }
+    // the direction of the waves at a cell, linear between the points, those on land without one
+    auto towards = [&](double a, double b)
+    {
+        const double u = std::min(std::max(a-0.5,0.0),px-1.0), v = std::min(std::max(b-0.5,0.0),py-1.0);
+        const int i0 = std::min(int(u),std::max(px-2,0)), j0 = std::min(int(v),std::max(py-2,0));
+        double x = 1.0e-6*ca, y = 1.0e-6*sa;
+        for(int s=0; s<4; ++s)
+        {
+        const int i1 = std::min(i0+s/2,px-1), j1 = std::min(j0+s%2,py-1);
+        const size_t c = size_t(i1)*py+j1;
+        const double l = std::hypot(wex[c],wey[c]), w = (s/2==0 ? 1.0-u+i0 : u-i0)*(s%2==0 ? 1.0-v+j0 : v-j0);
+            if(l>0.0)
+            {
+            x += w*wex[c]/l;
+            y += w*wey[c]/l;
+            }
+        }
+        return float(std::atan2(ca*y-sa*x,ca*x+sa*y));
+    };
+    // the current along them at a point
+    auto along = [&](size_t c)
+    {
+        const double l = std::hypot(wex[c],wey[c]);
+        return l>0.0 ? (pu[c]*wex[c]+pv[c]*wey[c])/l : 0.0;
+    };
+    // k of the mean frequency at a point over that without the current, for the limit of the steepness
+    auto steeper = [&](size_t c)
+    {
+        const double u = cur ? along(c) : 0.0;
+        if(u==0.0 || !(dp[c]>0.0f))
+        return 1.0;
+        const double om = absolute(sig01,mean);
+        return seastate_wavenumber(seastate_intrinsic(om,dp[c],u),dp[c])/seastate_wavenumber(sig01,dp[c]);
+    };
 
     // the sides along the first axis, low and high end of the second one: with zero gradient (A 712 2) the coast goes on beyond
     const int sd[4] = {p->A712_ym,p->A712_xp,p->A712_yp,p->A712_xm};
@@ -822,8 +1093,10 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         tm.rank = me-owner[n];
         depths(nb,dm,shape);
         delete ms;
-        ms = new seastate_mildslope(px*nb,py*nb,pc/nb,dm,dref,shape,on[0],on[1]);
+        ms = new seastate_mildslope(px*nb,py*nb,pc/nb,dm,dref,shape,on[0],on[1],cur ? 24 : 8);
         ms->share(&tm);
+            if(walls)
+            ms->solid(solids(nb));
         // the shores reflect by the sea in front of them, in a deep shadow by at least 5 % of the incoming one
         wl.assign(dm.size(),0.0f);
             for(int a=0; a<px*nb; ++a)
@@ -834,15 +1107,27 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
             if(brk)
             {
             wl.assign(dm.size(),0.0f);
+            std::vector<double> ks;
+                for(size_t c=0; c<wp.size() && cur && !kwam.empty(); ++c)
+                ks.push_back(steeper(c));
                 for(int a=0; a<px*nb; ++a)
                 for(int b=0; b<py*nb; ++b)
                 {
-                const size_t c = size_t(a)*py*nb+b;
+                const size_t c = size_t(a)*py*nb+b, t = size_t(a/nb)*py+b/nb;
                     if(dm[c]>0.0)
-                    wl[c] = float(breaking_rate(e0[size_t(a/nb)*py+b/nb],dm[c],m0[size_t(a/nb)*py+b/nb],wam(dm[c]),p->A741_alpha,p->A741_gamma));
+                    wl[c] = float(breaking_rate(e0[t],dm[c],m0[t],ks.empty() ? wam(dm[c]) : wam(dm[c])*ks[t],p->A741_alpha,p->A741_gamma));
                 }
             }
         ms->loss(wl,Cb);
+            if(cur)
+            {
+            std::vector<float> u, v, t(dm.size());
+            currents(nb,u,v);
+                for(int a=0; a<px*nb; ++a)
+                for(int b=0; b<py*nb; ++b)
+                t[size_t(a)*py*nb+b] = towards((a+0.5)/nb,(b+0.5)/nb);
+            ms->current(u,v,t,ca*uref+sa*vref,ca*vref-sa*uref,turn(mean-alpha));
+            }
         }
     const int mx = px*nb, my = py*nb;
     std::vector<std::vector<float>> K, U, V;
@@ -925,6 +1210,16 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         for(int k=0; k<nd; ++k)
         q[c] += double(P[n][c*nd*3+3*k])*er[size_t(n)*nd+k];
     sum(q);
+        if(cur)
+        {
+        // their intrinsic frequency here
+            for(size_t c=0; c<ek.size(); ++c)
+            {
+            ek[c] += q[c];
+            mk[c] += q[c]*seastate_intrinsic(2.0*pi*fr[n],dp[c],along(c));
+            }
+        continue;
+        }
         for(size_t c=0; c<ek.size(); ++c)
         {
         ek[c] += q[c];
@@ -1028,6 +1323,26 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     sol.energy = e0;
     sol.energy.push_back(Hin*Hin);
     sol.turns = turns;
+    sol.u0 = uref;
+    sol.v0 = vref;
+    sol.flow.clear();
+        if(cur)
+        {
+        // on the cells of seastate_transfer::map, with the halo
+        const int mi = p->margin, mj = p->jmargin, ni = p->knox+2*mi, nj = p->knoy+2*mj;
+        sol.flow.assign(size_t(ni)*nj*3,0.0f);
+            for(int a=0; a<ni; ++a)
+            for(int b=0; b<nj; ++b)
+            {
+            const int u = a-mi+p->origin_i, v = b-mj+p->origin_j;
+                if(u<0 || v<0 || u>=gx || v>=gy)
+                continue;
+            const size_t c = size_t(a)*nj+b, o = size_t(u)*gy+v;
+            sol.flow[c] = float(cu[o]);
+            sol.flow[c+size_t(ni)*nj] = float(cv[o]);
+            sol.flow[c+2*size_t(ni)*nj] = float(std::max(d[o],0.0));
+            }
+        }
     sol.frame = {ox,oy,ca,sa,pc};
     sol.nx = px;
     sol.ny = py;
@@ -1107,7 +1422,7 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     cout<<setprecision(4)<<"SEASTATE diffraction (A 718 4): the waves around the structures from the mild-slope equation, "<<Lx<<" x "<<Ly<<" m, cells of "
         <<pc/nbf[nf-1]<<" m for the shortest waves of "<<lam<<" m and "<<pc/nbf[0]<<" m for the longest; "<<nf<<" frequencies "<<flo<<" to "<<fhi<<" Hz, "<<nd<<" directions of "<<dth*180.0/pi
         <<" deg around "<<g.theta[mm]*180.0/pi<<" deg; incident Hs "<<Hin<<" m in "<<dref<<" m; "<<pgc->timer()-t0<<" s ("<<sec
-        <<" s in the solver), "<<rounds<<(rounds==1 ? " round" : " rounds")<<(brk ? " with breaking, the last one changed Hs by "+std::to_string(int(std::lround(1000.0*change)))+" in 1000" : "")<<", residual "<<setprecision(1)<<res<<endl;
+        <<" s in the solver"<<(cur ? ", on the current" : "")<<"), "<<rounds<<(rounds==1 ? " round" : " rounds")<<(brk ? " with breaking, the last one changed Hs by "+std::to_string(int(std::lround(1000.0*change)))+" in 1000" : "")<<", residual "<<setprecision(1)<<res<<endl;
     cout.precision(pr);
     }
 

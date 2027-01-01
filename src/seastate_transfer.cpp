@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"seastate_transfer.h"
+#include"seastate_dispersion.h"
 #include"seastate_grid.h"
 #include<algorithm>
 #include<cmath>
@@ -430,6 +431,21 @@ void seastate_transfer::blend(const seastate_transfer &A, const seastate_transfe
     }
 }
 
+void seastate_transfer::flow(double U0, double V0, const std::vector<float> &U, const std::vector<float> &V, const std::vector<float> &d)
+{
+    u0 = U0;
+    v0 = V0;
+    Uc.assign(wc.size(),0.0f);
+    Vc = Dc = Uc;
+    for(size_t n=0; n<cell.size(); ++n)
+    if(cell[n]>=0)
+    {
+    Uc[cell[n]] = U[n];
+    Vc[cell[n]] = V[n];
+    Dc[cell[n]] = d[n];
+    }
+}
+
 void seastate_transfer::incident(const seastate_grid &g, const std::vector<double> &Ein)
 {
     const int sub = 8;
@@ -464,7 +480,52 @@ void seastate_transfer::incident(const seastate_grid &g, const std::vector<doubl
 
     std::vector<double> ek(nd), a(nf);
 
-    for(int l=0; l<g.nsig; ++l)
+    // with a current at the reference points the absolute frequency depends on the direction
+    for(int l=0; l<g.nsig && flows(); ++l)
+    {
+    std::vector<double> en(size_t(nf)*nd,0.0), eo(en.size(),0.0);
+    double et = 0.0, es = 0.0;
+        for(int m=0; m<g.ndir; ++m)
+        {
+        const double e = Ein[size_t(l)*g.ndir+m]*g.dth[m], u = u0*g.costh[m]+v0*g.sinth[m];
+        // that of the centre of the bin for its energy: without a change of the current it stays in the bin
+        const double oc = g.sig[l]+seastate_wavenumber(g.sig[l],h0)*u;
+        double al = 0.0;
+        et += e;
+            if(!(e>0.0) || !(bm[m]>0.0))
+            continue;
+            for(int s=0; s<sub; ++s)
+            {
+            const double f = g.f[l]/r + (g.f[l]*r-g.f[l]/r)*(double(s)+0.5)/sub, om = 2.0*pi*f + seastate_wavenumber(2.0*pi*f,h0)*u;
+            double v = (om/(2.0*pi)-f0)/df;
+                if(v<-0.5 || v>double(nf)-0.5)
+                continue;
+            v = std::min(std::max(v,0.0),double(nf-1));
+            const int n = std::min(int(v),std::max(nf-2,0));
+            al += 1.0/sub;
+                for(int k=0; k<nd; ++k)
+                for(int q=0; q<2; ++q)
+                {
+                const double w = e*b[size_t(m)*nd+k]*(q==0 ? 1.0-(v-n) : v-n)/sub;
+                    if(!(w>0.0) || n+q>=nf)
+                    continue;
+                en[size_t(n+q)*nd+k] += w;
+                eo[size_t(n+q)*nd+k] += w*oc;
+                }
+            }
+        covered[size_t(l)*g.ndir+m] = al*bm[m]*Ein[size_t(l)*g.ndir+m];
+        es += al*bm[m]*e;
+        }
+        for(size_t c=0; c<en.size(); ++c)
+        if(en[c]>1.0e-7*et)
+        pl[l].push_back({int(c),en[c],eo[c]/en[c]});
+    ecov[l] = es;
+    share[l] = et>0.0 ? es/et : 0.0;
+    mk += es*g.dsig[l];
+    mt += et*g.dsig[l];
+    }
+
+    for(int l=0; l<g.nsig && !flows(); ++l)
     {
     // the bin on the bands of K
     std::fill(a.begin(),a.end(),0.0);
@@ -505,7 +566,7 @@ void seastate_transfer::incident(const seastate_grid &g, const std::vector<doubl
         const double e = a[n]*ek[k];
         es += e;
         if(e>1.0e-7*et)
-        pl[l].push_back({n*nd+k,e});
+        pl[l].push_back({n*nd+k,e,0.0});
         }
 
     for(int m=0; m<g.ndir; ++m)
@@ -590,6 +651,70 @@ void seastate_transfer::deposit(const seastate_grid &g, long s, int l, double f,
     }
 }
 
+// with a current: the energy of a wave of the absolute frequency om goes to the two bins next to the intrinsic frequency that it
+// has here, by its own direction; the two waves of a component as above
+void seastate_transfer::deposit(const seastate_grid &g, long s, std::vector<float> &o) const
+{
+    const size_t nc = size_t(nf)*nd;
+    const float *k = &K2[size_t(s)*nc], *ct = &Ct[size_t(s)*nc], *st = &St[size_t(s)*nc];
+    const int nfull = g.uniform ? int(std::lround(2.0*pi/g.dtheta)) : g.ndir;
+    const double U = Uc[size_t(s)], V = Vc[size_t(s)], d = Dc[size_t(s)];
+    o.assign(g.nbin,0.0f);
+
+    for(int l=0; l<g.nsig; ++l)
+    for(const part &q : pl[l])
+    {
+    double e[2] = {q.e*g.dsig[l]*double(k[q.c]),0.0}, th[2] = {std::atan2(double(st[q.c]),double(ct[q.c])),0.0};
+        if(!(e[0]>0.0))
+        continue;
+        if(g.uniform && g.ndir==nfull)
+        {
+        const double x = ct[q.c], y = st[q.c], ti = th0+double(q.c%nd)*dth, c = std::cos(ti), z = std::sin(ti);
+        const double up = 1.0-x*x-y*y, dn = 2.0*(1.0-x*c-y*z);
+        const double a = up>one_wave ? std::min(up/std::max(dn,1.0e-12),1.0) : 0.0;
+            if(a>0.0)
+            {
+            e[1] = (1.0-a)*e[0];
+            th[1] = std::atan2(y-a*z,x-a*c);
+            e[0] *= a;
+            th[0] = ti;
+            }
+        }
+
+        for(int n=0; n<2; ++n)
+        if(e[n]>0.0)
+        {
+        const double sig = seastate_intrinsic(q.om,d,U*std::cos(th[n])+V*std::sin(th[n]));
+        const double w = std::min(std::max(std::log(sig/g.sig[0])/std::log(g.ratio),0.0),double(g.nsig-1));
+        const int l0 = std::min(int(w),g.nsig-2);
+            for(int a=0; a<2; ++a)
+            {
+            const int lb = l0+a;
+            const double E = e[n]*(a==0 ? 1.0-(w-l0) : w-l0)/(g.sig[lb]*g.dsig[lb]);
+                if(!(E>0.0))
+                continue;
+                if(g.uniform)
+                {
+                double u = (th[n]-g.theta0)/g.dtheta;
+                u -= double(nfull)*std::floor(u/double(nfull));
+                int m1 = int(u);
+                const double r = u-double(m1);
+                m1 %= nfull;
+                const int m2 = (m1+1)%nfull;
+                auto in = [&](int m) {return m<g.ndir ? m : (m-(g.ndir-1)<=nfull-m ? g.ndir-1 : 0);};
+                o[g.bin(lb,in(m1))] += float(E*(1.0-r)/g.dth[0]);
+                o[g.bin(lb,in(m2))] += float(E*r/g.dth[0]);
+                }
+                else
+                {
+                const int m = g.direction_bin(th[n]);
+                o[g.bin(lb,m)] += float(E/g.dth[m]);
+                }
+            }
+        }
+    }
+}
+
 bool seastate_transfer::waves(const seastate_grid &g, int i, int j, std::vector<float> &out) const
 {
     out.assign(g.nbin,0.0f);
@@ -597,6 +722,12 @@ bool seastate_transfer::waves(const seastate_grid &g, int i, int j, std::vector<
     const long s = slot(i,j);
     if(s<0)
     return false;
+
+    if(flows())
+    {
+    deposit(g,s,out);
+    return true;
+    }
 
     for(int l=0; l<g.nsig; ++l)
     deposit(g,s,l,1.0,&out[g.bin(l,0)]);
@@ -696,10 +827,13 @@ void seastate_transfer::merge(const seastate_grid &g, int i, int j, const float 
     out.assign(N,N+g.nbin);
 
     const float w = wc[s];
+    std::vector<float> ew;
+    if(flows())
+    deposit(g,s,ew);
 
     for(int l=0; l<g.nsig; ++l)
     {
-        if(pl[l].empty())
+        if(pl[l].empty() && !flows())
         continue;
 
     float *o = &out[g.bin(l,0)];
@@ -715,12 +849,18 @@ void seastate_transfer::merge(const seastate_grid &g, int i, int j, const float 
         }
     const double eps = loss_eps*ecov[l]/g.sig[l];
     const double R = lossr.empty() ? 1.0 : double(lossr[size_t(s)*g.nsig+l]);
-    const double low = (std::min(en,eg)+eps*R)/(eg+eps);
+    const double low = eg+eps>0.0 ? (std::min(en,eg)+eps*R)/(eg+eps) : R;
     const double more = (en>eg && ep>0.0) ? (en-eg)/ep : 0.0;
 
         for(int m=0; m<g.ndir; ++m)
         o[m] = float(more*std::max(double(n[m])-double(c[m]),0.0));
 
+        if(flows())
+        {
+            for(int m=0; m<g.ndir; ++m)
+            o[m] += float(low)*ew[g.bin(l,m)];
+        continue;
+        }
     deposit(g,s,l,low,o);
     }
 

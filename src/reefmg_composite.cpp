@@ -427,8 +427,8 @@ bool reefmg_composite::setup(reefmg_core *core0, int nzz, const std::vector<rmc_
             desc.push_back(d0);
             int ax=q.nx, ay=q.ny;
             double Hx=core->devhx, Hy=core->devhy;      // (their ratio: that of level 0)
-            const int most = q.packed ? 4 : 64;
-            while(int(desc.size())<=most)
+            const int most = 3;       // (vcycle)
+            while(int(desc.size())<most)
             {
                 const bool cx = ax>=8 || (ax>=2 && ay>=8);
                 const bool cy = ay>=8 || (ay>=2 && ax>=8);
@@ -600,8 +600,14 @@ void reefmg_composite::apply(int x, int y)
 
 void reefmg_composite::vcycle(int l, int f, int u)
 {
+    // One V(2,2) per level and FAC sweep (N 17, N 19: others). A patch needs no grids much coarser than the level below
+    // it, which has corrected them: three levels, two sweeps on the last; four on the coarsest grid of level 0 (16 for the
+    // uniform grid). Against two V-cycles and all levels: as many FAC sweeps with a buoy, 2.7 instead of 2.1 per solve in a
+    // basin 600 m deep, each at about half the work
     const int sw = (core->devsweeps>0) ? core->devsweeps : 2;
-    L[l].dev->kprecond(f,u,L[l].nlev,sw,sw,core->sweepstyle,core->coarse_sweeps,(core->devcycles>0) ? core->devcycles : 2);
+    const int nc = (core->devcycles>0) ? core->devcycles : 1;
+    const int cs = (l==0) ? 4 : 2;
+    L[l].dev->kprecond(f,u,L[l].nlev,sw,sw,core->sweepstyle,cs,nc);
 }
 
 void reefmg_composite::prec(int r, int z)

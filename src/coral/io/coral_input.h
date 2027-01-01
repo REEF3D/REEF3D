@@ -27,7 +27,8 @@ Architect: Hans Bihs
 //
 //   gravity <gx> <gy> <gz>                        default 0 0 -9.81 (gravity on all bodies)
 //   rho <rho>                                     water density for Morison and mooring (1025)
-//   time dt <h> end <t> [start <t0>] [rho_inf <r>] [tol <tol>] [full_newton] [threads <n>]
+//   time dt <h> end <t> [start <t0>] [rho_inf <r>] [tol <tol>] [full_newton] [threads <n>] [then <h2> from <t2>]
+//        then: a longer step from t2 on, a multiple of dt (after a collision; standalone CORAL only)
 //        threads: of the standalone CORAL for the nets of a farm (default: up to 8; the results do not depend on them)
 //        rho_inf: spectral radius of the time integration at high frequencies (default 0.8, with nets or ropes 0.4)
 //   output dt <h> [file <name>] [only <prefix> ...] [model_time]   (only: the columns whose names start with one of the
@@ -722,6 +723,7 @@ Architect: Hans Bihs
 //        (surface node next to the point, axes that turn with the part); surface with displacement and stress in the VTP
 //        output)
 //   breaking_solid <name> file <fem.dat> interface <body>|ground <x0> <x1> <y0> <y1> <z0> <z1> [interface ...] [tolerance <e>] [max_runs <n>]
+//        [freeze <t>] [freeze_quiet <s>]
 //        (a solid that cracks, yields and breaks, and the bodies that strike it; coral/solid/coral_breaking_solid.h. The file is that of
 //        REEF3D's solid (Z 30), in the coordinates of this input: lattice, material (concrete C30, steel S355, ...), rebar, box, stl, remove,
 //        element, damping, contact, ground, ... without fix. For a blow on concrete without stirrups: 'material concrete C30 aggregate 0.016 rate' (cracks
@@ -731,7 +733,10 @@ Architect: Hans Bihs
 //        (a second box or STL surface beside it, 0.8 elements or more away) with an interface to its body: all nodes of it in the box
 //        make a rigid block of that shape, those at its back only one that crushes. Give the body what it weighs besides. The solid has small
 //        steps of its own (the time step of the model should follow the impact: 1/50 of it or less) and is run again within a step until the
-//        forces are right within tolerance (0.001), at most max_runs (4) times. No water on it, no buoyancy of fragments. Channels
+//        forces are right within tolerance (0.001), at most max_runs (4) times. Water: solid_water.
+//        freeze: at time t, freeze_quiet: when nothing has failed for s seconds since the first failure, the small steps end; what is left goes on
+//        as an elastic part with the stiffness of the damaged elements (minutes of a damaged floater in waves, its flooding included); what
+//        struck it should be clear by then, parts that have broken off are left behind. Channels
 //        <name>_<body>_Fx .. _Mz (of the solid on the body, mean over the last step, global, about its centre, with the contact and the weight of what is tied to it),
 //        <name>_damage (largest, 0 - 1), _eroded and _fragments (parts of the mass that failed or broke off), _dissipated [J], _svm_max, _runs
 //        (of the solid in the last step), and for every 'monitor <point> <x> <y> <z>' of the file <name>_<point>_ux _uy _uz (displacement of the
@@ -746,6 +751,13 @@ Architect: Hans Bihs
 //        strips (12): along the axis, of the local deformation under the pressure, for the stresses; the pressure in between is
 //        fitted, so take more for a column with much detail or short waves. Channels <name>_Fx .. _Mz (global, moments about
 //        the centre of the body at the first interface), <name>_area (wet))
+//   solid_water <name> solid <breaking_solid> [hole <C>] [loose_Ca <Ca>] [loose_Cd <Cd>] [flooded] [no_waves] [no_stretching] [dry ...] ...
+//        (the same on a breaking_solid, coral/solid/coral_breaking_water.h: pressure on the surface as it is, also on the parts that break off
+//        (buoyancy; with their drag Cd (1) and added mass Ca (0.5)). Cavities are dry until a hole opens: then water flows in, and between
+//        cavities, through it with the coefficient C (0.6; 0: none), the air free to leave, and acts with its weight and mass,
+//        its surface horizontal. Added mass and drag of the solid itself: Morison loads on the bodies. Further channels of the
+//        solid: <solid>_water_Fx _Fy _Fz (of the sea), _flooded (water inside [m3]), and for every cavity <solid>_c1_hole (area [m2]),
+//        _c1_water [m3], _c1_level (z of its surface, 0 when dry))
 //   soil <name> mudline <z>
 //   soil_layer <soil> sand top <d> bottom <d> phi <deg> k <N/m3> [gamma <N/m3>] [delta <deg>] [K <K>] [Nq <Nq>] [cyclic]
 //   soil_layer <soil> clay top <d> bottom <d> su <Pa> [su_bottom <Pa>] [gamma <N/m3>] [eps50 <e>] [J <J>]
@@ -1040,6 +1052,7 @@ namespace coral
         double t_start = 0.0;
         double t_end = 10.0;
         double dt = 0.01;
+        double dt_then = 0.0, t_then = 0.0;   // another step from t_then on (standalone program)
         double out_dt = 0.0;          // 0: every step
         std::string out_file = "coral_results.dat";
         std::vector<std::string> out_only;    // output ... only: column name prefixes (empty: all)

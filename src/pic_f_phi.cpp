@@ -679,12 +679,14 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
     for(size_t m=0; m+NH<=H.size(); m+=NH)
     add(-fm,p->knox+fm,H[m],H[m+1],H[m+2],H[m+3]);
 
+    // (half to 1e-9: four of eight particles of a cell are exactly half of it, and the last bit of their sum, that is
+    // the order of the particles in P, must not decide)
     std::vector<char> &low = tmp_low, old;
     low.resize(ng);
     host_range(long(ng),[&](long s, long e)
     {
     for(long g=s; g<e; ++g)
-    low[g] = vc[g]<halfcell[g];
+    low[g] = vc[g]<halfcell[g]*(1.0-1.0e-9);
     });
 
     // f: 1 where a cell within r cells of it has 1, along one axis after the other

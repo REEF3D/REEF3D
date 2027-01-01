@@ -63,7 +63,7 @@ shore       the reflection of the shore, Kr = a xi^2/(b + xi^2) with
             Ahrens 1981), of every frequency; a rough natural shore a 0.6,
             b 6.6, from a slope of 1:2 over to a smooth wall at 1:1, a 1,
             b 5.5; tan(beta) the mean slope from the shore to the first cell
-            with 1.5 Hs of water. Hs of the sea there, one value or per
+            with 1.5 Hs of water. Solids are vertical walls (solid). Hs of the sea there, one value or per
             cell. Hs = 0: Kr = 1
             Hs per cell also sets the speed of the waves, k by Kirby and Dalrymple
             (1986) with the amplitude Hs/2: high waves are faster over a
@@ -71,8 +71,23 @@ shore       the reflection of the shore, Kr = a xi^2/(b + xi^2) with
 loss        the loss rate w of the energy [1/s] per cell, e.g. the breaking
             of the sea, and the coefficient Cb of the JONSWAP friction:
             i omega w phi on the left side
+current     a current U, V per cell [m/s] and U0, V0 outside of the box, in
+            which the incident waves run; f is then the absolute frequency
+            omega = sigma + k.U. Kirby (1984), linear about the direction
+            dir of the waves per cell (dir0 outside), is the equation above
+            with grad + i A in place of grad,
+              A = sigma U/(c cg) ,  k = sigma |cg + U|/(c cg) :
+            a phase from cell to cell, with which the scheme keeps the wave
+            action exactly. Exact for waves in the direction dir, for others
+            with an error of the second order in U/cg and the angle to it.
+            dir should be smooth, a ragged one scatters waves. The matrix is
+            not symmetric any more: twice the work. Where the current stops
+            the waves (cg + U below 0.15 cg) the part of it that does not is
+            taken, and the waves are lost there. K2 is the energy of the
+            surface elevation, sigma^2 |phi|^2 over that of the incident
+            waves, and (jx,jy) the direction of the wave number
 h0          the depth outside of the box, in which the incident plane waves
-            of unit amplitude run. Eight cells around the box lead over to
+            of unit amplitude run. Eight cells (ramp) around the box lead over to
             it, then an absorbing layer (PML) takes the scattered waves
 low, high   the coast goes on beyond this side (low: y < 0): the profile of
             its last cells, a beach, a reef or a breakwater, without an end.
@@ -110,12 +125,15 @@ public:
     typedef std::complex<float> cplf;
 
     seastate_mildslope(int nx, int ny, double dx, const std::vector<double> &depth, double h0,
-                       const std::vector<double> &shape = std::vector<double>(), bool low = false, bool high = false);
+                       const std::vector<double> &shape = std::vector<double>(), bool low = false, bool high = false, int ramp = 8);
 
     void walls(const std::vector<float> &bx, const std::vector<float> &by);
     void shore(double Hs) {hshore = Hs; Hsea.clear(); Asea.clear();}
     void shore(const std::vector<float> &Hs);
     void loss(const std::vector<float> &w, double Cb);
+    void solid(const std::vector<char> &v);     // per cell, 1: the land in it or next to it is a vertical wall, Kr = 1
+    // after walls, before solve; empty: none
+    void current(const std::vector<float> &U, const std::vector<float> &V, const std::vector<float> &dir, double U0, double V0, double dir0);
 
     // K2, jx, jy: [direction][cell of the box]
     void solve(double f, const std::vector<double> &th, std::vector<std::vector<float>> &K2,
@@ -137,7 +155,7 @@ private:
         int owner = 0;
         std::vector<int> S, B;      // eliminated here, its neighbours above
         std::vector<cplf> Lf;        // (|S|+|B|) x |S|, unit lower part, the inverse diagonal on the diagonal,
-        std::vector<cplx> Ld;       // in single or in double precision
+        std::vector<cplx> Ld;       // in single or in double precision; with a current then the same of the transpose
         std::vector<cplf> &factors(cplf) {return Lf;}
         std::vector<cplx> &factors(cplx) {return Ld;}
         const std::vector<cplf> &factors(cplf) const {return Lf;}
@@ -164,6 +182,9 @@ private:
     std::vector<float> Hsea, Asea;  // Hs of the sea and the amplitude for the speed of the waves, with the layer
     std::vector<float> W;           // loss rate of the energy, with the layer
     double cfr = 0.0;
+    std::vector<char> sol;          // the cells next to a vertical wall
+    std::vector<float> Uc, Vc, Tc;  // the current and the direction of the waves, with the layer; empty: no current
+    double cu0[3] = {0.0,0.0,0.0};
     std::vector<float> wx, wy;      // closed faces, with the layer
     std::vector<char> wet;
     bool cut = false;
@@ -171,6 +192,7 @@ private:
 
     // the matrix: diagonal, coupling to i+1 and to j+1
     std::vector<cplx> D, Ax, Ay;
+    std::vector<cplx> Bx, By;       // with a current: back from there
     std::vector<front> tree;
     int root = -2;                  // -2: no tree yet
     seastate_team *team = nullptr;

@@ -51,6 +51,7 @@ Author: Hans Bihs
 #include"6DOF_sflow.h"
 #include"sflow_forcing.h"
 #include"patchBC_codes.h"
+#include"open_edge.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -1883,7 +1884,6 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
     const int inflow_open  = (p->B98>=3 || p->B60>=1) ? 1 : 0;
     const int outflow_open = (p->B99>=3 || p->B60>=1) ? 1 : 0;
-    const int open_side[5] = {0,p->open_xm,p->open_yp,p->open_ym,p->open_xp};
 
     // B 77 5 (outflow_level.h): the faces of the outflow radiate, implicit in eta^{n+1}, with the invariant that enters of the
     // given level (etaB) and the discharge W 10. du: the velocity of W 10 at the given level less the mean of the section,
@@ -1969,12 +1969,13 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         qEf(f.fi,f.fj) = 0.0;
         gf(f.fi,f.fj) = 0.0;
 
-        // boundary type
+        // boundary type (open: an edge of B 520; the face of a solid inside the grid that faces the same way is a wall)
+        const bool open = open_edge(p,f.cs,bc,i,j);
         f.type = 0;
         f.section = false;
         f.out = (bc==2 || bc==7 || bc==8);
 
-        if(open_side[f.cs]==1 && method[f.cs]>0)
+        if(open && method[f.cs]>0)
         {
         if(method[f.cs]==3) f.type = bc_riemann;
         if(method[f.cs]==4) f.type = bc_flather;
@@ -2014,13 +2015,13 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         if(fall)
         f.type = bc_riemann;
 
-        const bool rad = radout && f.type==bc_level && f.out && !patch_bc(bc) && open_side[f.cs]!=1;
+        const bool rad = radout && f.type==bc_level && f.out && !patch_bc(bc) && !open;
 
         if(rad)
         f.type = bc_riemann;
 
         // B 98 4: generating-absorbing inflow (Flather with the wave of the ghost cell, sflow_momentum_SI::si_begin)
-        const bool wgen = !(open_side[f.cs]==1 && method[f.cs]>0) && (bc==1 || bc==6) && inflow_open==1 && p->B98==4 && p->B90>0;
+        const bool wgen = !(open && method[f.cs]>0) && (bc==1 || bc==6) && inflow_open==1 && p->B98==4 && p->B90>0;
 
         // wall: the face stays closed
         if(f.type==0)
@@ -2045,7 +2046,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         // or below the bed (a free outfall of rain-on-grid) its wet flag is that of the film, not of its water
         // A water level at the edge above the bed of the cell floods it (a river, a surge that rises over dry land)
         // subgrid bathymetry: a dry boundary face of a Riemann or Flather edge is flooded by the level behind it as well
-        if(b->sg!=nullptr && (f.type==bc_riemann || f.type==bc_flather) && open_side[f.cs]==1 && method[f.cs]>0)
+        if(b->sg!=nullptr && (f.type==bc_riemann || f.type==bc_flather) && open && method[f.cs]>0)
         {
         const int dir = xf ? 1 : 2;
 
@@ -2085,7 +2086,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
         // subgrid bathymetry (A 237 1): the depth the discharge was shared with (ioflow_f::Qin2D)
         if(b->sg!=nullptr)
-        f.qin = ung*(open_side[f.cs]==1 && method[f.cs]>0 ? hi : b->hp(f.gi,f.gj));     // a discharge edge (B 520 6): the volume
+        f.qin = ung*(open && method[f.cs]>0 ? hi : b->hp(f.gi,f.gj));     // a discharge edge (B 520 6): the volume
 
             if(!qini)
             qf(f.fi,f.fj) = f.s*f.qin;

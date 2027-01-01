@@ -652,7 +652,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_TLWD] = stl ? 4*NS : 0;
     // the relaxation zones of the step
     // (A 505 1 on a Cartesian grid only)
-    szon = (stl && nz>0) ? (p->A505==1 && p->geo_curv!=1 ? 2 : 1) : 0;
+    szon = (sion && nz>0) ? (p->A505==1 && p->geo_curv!=1 ? 2 : 1) : 0;
     szf = -1.0;
     szg = zw.rg;
     szb = zw.rb;
@@ -661,7 +661,17 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_RZD] = szon>0 ? NS : 0;
     len[NA_RZG] = len[NA_RZB] = szon>0 ? nz : 0;
     // the coupled system of eta and the non-hydrostatic pressure (A 520 > 0)
-    cnh = stl && p->A520>0;
+    // (on refined grids, tp2, without the acceleration of the step before in the slopes: TLAU, TLAV stay 0)
+    cnh = sion && p->A520>0;
+    tlh = stl || cnh;
+    if(cnh && !stl)
+    {
+    len[NA_TLAU] = len[NA_TLAV] = N;
+    len[NA_TLWD] = 4*NS;
+    len[NA_TLOM] = NF;
+        for(int a : {NA_TLMX,NA_TLMY,NA_TLHX,NA_TLHY})
+        len[a] = NS;
+    }
     for(int a : {NA_CWH,NA_CWO,NA_CAC,NA_CPW,NA_CDE,NA_CEP})
     len[a] = cnh ? NS : 0;
     for(int a : {NA_CWS,NA_CPH,NA_CPO,NA_CPG,NA_CNX,NA_CNY})

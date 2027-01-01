@@ -3269,7 +3269,8 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(tlf,2) X(tlo,1) X(tlc,2) X(tld,2) X(tla,3) X(tlw,1) \
     X(brslope,2) X(brrow,1) X(brflt,2) X(brken,2) X(brband,2) X(brdet,2) X(brflag,2) X(brvb,2) X(brlim,2) \
     X(cprep,2) X(cguess,2) X(cnq,2) X(ccor,2) X(cres,1) X(casm,1) X(cupd,1) \
-    X(csmo,1) X(crst,1) X(cprl,1) X(ccrs,1) X(cinv,1) X(capl,1) X(cdot,1) X(csum,1) X(csub,1) X(cscl,1) X(cadd,1)
+    X(csmo,1) X(crst,1) X(cprl,1) X(ccrs,1) X(cinv,1) X(capl,1) X(cdot,1) X(csum,1) X(csub,1) X(cscl,1) X(cadd,1) \
+    X(clint,1) X(clrst,1) X(clcf,1) X(cldif,1) X(cladd,1) X(clfr,1) X(clfe,1)
 
 enum nhf_kernel {
 #define NHF_ENUM(name,kind) NHK_##name,
@@ -3322,7 +3323,7 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_kreach || kernel==NHK_kcnt || kernel==NHK_ksum || kernel==NHK_hdface || kernel==NHK_hdini
        || kernel==NHK_hdapl || kernel==NHK_hdr0 || kernel==NHK_hdpart || kernel==NHK_hdsum || kernel==NHK_hdfin || kernel==NHK_hdupd
        || kernel==NHK_hdpupd || kernel==NHK_hdend || kernel==NHK_brrow || kernel==NHK_tlo || kernel==NHK_tlw
-       || (kernel>=NHK_cres && kernel<=NHK_cadd))
+       || (kernel>=NHK_cres && kernel<=NHK_clfe))
     return H.n;
     if(kernel==NHK_reduce || kernel==NHK_sred || kernel==NHK_tred || kernel==NHK_tst)
     return long(H.knox)*NHF_RED;
@@ -3504,6 +3505,13 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_csub: for(long g=g0;g<g1;++g) nhk_csub(P,int(g),F,B,I); break; \
     case NHK_cscl: for(long g=g0;g<g1;++g) nhk_cscl(P,int(g),F,B,I); break; \
     case NHK_cadd: for(long g=g0;g<g1;++g) nhk_cadd(P,int(g),F,B,I); break; \
+    case NHK_clint: for(long g=g0;g<g1;++g) nhk_clint(P,int(g),F,B,I); break; \
+    case NHK_clrst: for(long g=g0;g<g1;++g) nhk_clrst(P,int(g),F,B,I); break; \
+    case NHK_clcf: for(long g=g0;g<g1;++g) nhk_clcf(P,int(g),F,B,I); break; \
+    case NHK_cldif: for(long g=g0;g<g1;++g) nhk_cldif(P,int(g),F,B,I); break; \
+    case NHK_cladd: for(long g=g0;g<g1;++g) nhk_cladd(P,int(g),F,B,I); break; \
+    case NHK_clfr: for(long g=g0;g<g1;++g) nhk_clfr(P,int(g),F,B,I); break; \
+    case NHK_clfe: for(long g=g0;g<g1;++g) nhk_clfe(P,int(g),F,B,I); break; \
     default: break;                                                                                           \
     }                                                                                                         \
 }

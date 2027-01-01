@@ -292,6 +292,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             tol_given = it.has("tol");
             run.ti.full_newton = it.has("full_newton");
             run.threads = (int)it.get("threads", 0.0);
+            if(it.has("then"))
+            {
+                run.dt_then = it.need("then");
+                run.t_then = it.need("from");
+                const double q = run.dt_then/run.dt;
+                if(!(q >= 1.0) || std::fabs(q - std::round(q)) > 1.0e-6*q) it.fail("then: a multiple of dt");
+            }
         }
         else if(k=="output")
         {
@@ -587,6 +594,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
     std::map<std::string, std::vector<int>> stations;     // frame member -> node bodies
     std::map<std::string, member_spec> frame_specs;
     std::map<std::string, solid_part*> solids;
+    std::map<std::string,breaking_solid*> breaking;
     std::map<std::string, superelement*> super_of;        // superelement member -> its superelement
     {
         auto parse_member = [&](const item &it)
@@ -769,6 +777,9 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             breaking_solid_settings st;
             st.tol = it.get("tolerance", st.tol);
             st.max_runs = (int)it.get("max_runs", st.max_runs);
+            st.freeze = it.get("freeze", st.freeze);
+            st.freeze_quiet = it.get("freeze_quiet", st.freeze_quiet);
+            if(!(st.freeze_quiet > 0.0)) it.fail("freeze_quiet: a time > 0");
             if(!(st.tol > 0.0) || st.max_runs < 1) it.fail("tolerance > 0 and max_runs >= 1 needed");
             if(gravity_on) st.g = m.gravity;
             st.msg = m.msg;
@@ -779,6 +790,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 if(m.msg)
                     (*m.msg) << "breaking_solid " << it.word(1) << ": " << bs->solid().nelem() << " elements, " << bs->solid().nnode() << " nodes, mass "
                              << bs->elastic().mass() << " kg; its own time step " << bs->solid().critical_dt() << " s at most" << std::endl;
+                breaking[it.word(1)] = bs.get();
                 m.add_load(std::move(bs));
             }
             catch(const std::exception &e) {it.fail(e.what());}
@@ -3675,7 +3687,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             // the water's pressure on the surface of an elastic solid (coral_solid_water.h)
             if(!it.has("solid")) it.fail("'solid <name>' is required");
             const auto sp = solids.find(it.word(it.find("solid") + 1));
-            if(sp==solids.end()) it.fail("unknown solid '" + it.word(it.find("solid") + 1) + "'");
+            const auto bp = breaking.find(it.word(it.find("solid") + 1));
+            if(sp==solids.end() && bp==breaking.end()) it.fail("unknown solid '" + it.word(it.find("solid") + 1) + "'");
             solid_water_settings st;
             st.rho = rho;
             st.g = std::fabs(m.gravity(2)) > 0.0 ? std::fabs(m.gravity(2)) : 9.81;
@@ -3705,6 +3718,36 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 }
                 st.dry.push_back(b);
             }
+            if(bp!=breaking.end())
+            {
+                // on a solid that breaks (coral_breaking_water.h)
+                for(const char *w : {"Ca", "Cd", "D", "axis", "strips"})
+                    if(it.has(w)) it.fail(std::string(w) + ": not on a breaking_solid (added mass and drag: a Morison load on the bodies)");
+                breaking_water_settings bw;
+                bw.rho = st.rho;
+                bw.g = st.g;
+                bw.depth = st.depth;
+                bw.sampled = st.sampled;
+                bw.wheeler = st.wheeler;
+                bw.flooded = st.flooded;
+                bw.dry = st.dry;
+                bw.hole = it.get("hole", bw.hole);
+                bw.Ca = it.get("loose_Ca", bw.Ca);
+                bw.Cd = it.get("loose_Cd", bw.Cd);
+                if(!(bw.hole >= 0.0) || !(bw.Ca >= 0.0) || !(bw.Cd >= 0.0)) it.fail("hole, loose_Ca and loose_Cd: not negative");
+                try {bp->second->set_water(it.has("no_waves") ? nullptr : kin, bw);}
+                catch(const std::exception &e) {it.fail(e.what());}
+                if(m.msg)
+                {
+                    const breaking_water &w = *bp->second->water();
+                    (*m.msg) << "solid_water " << it.word(1) << ": " << w.wettable_area() << " m2 of the surface can get wet";
+                    for(const auto &c : w.compartments()) (*m.msg) << (bw.flooded ? ", open to the sea: " : ", a dry compartment of ") << c.volume << " m3";
+                    (*m.msg) << std::endl;
+                }
+                continue;
+            }
+            for(const char *w : {"hole", "loose_Ca", "loose_Cd"})
+                if(it.has(w)) it.fail(std::string(w) + ": on a breaking_solid only");
             try
             {
                 auto sw = std::make_unique<solid_water>(it.word(1), *sp->second, it.has("no_waves") ? nullptr : kin, st);

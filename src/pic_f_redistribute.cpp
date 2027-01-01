@@ -68,6 +68,8 @@ void pic_f::redistribute(lexer *p, fdm *a, ghostcell *pgc)
 // the particles that may move, and the positions before
 void pic_f::redist_begin(lexer *p, fdm *a)
 {
+    dev_pull();
+
     const bool d3 = p->j_dir==1;
 
     // the particles that may move: deeper than a cell under the surface
@@ -305,7 +307,7 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
     if(ondev && lists)
     dev_say("repulsion",fd,fh);
 
-    dev_stale();
+    dev_host();
 
     // all at once; not into solids, bodies or out of the domain
     each([&](size_t s0, size_t e0)

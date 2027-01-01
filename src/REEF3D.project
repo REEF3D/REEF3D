@@ -770,6 +770,7 @@
           <VirtualDirectory Name="Poisson">
             <File Name="nhflow_poisson_pcorr.h"/>
             <File Name="nhflow_xwall.h"/>
+            <File Name="open_edge.h"/>
             <File Name="nhflow_poisson.h"/>
             <File Name="nhflow_poisson_cross.h"/>
           </VirtualDirectory>
@@ -1119,6 +1120,7 @@
           <File Name="coral/soil/README.md"/>
           <File Name="coral/soil/coral_soil.h"/>
           <File Name="coral/solid/coral_breaking_solid.h"/>
+          <File Name="coral/solid/coral_breaking_water.h"/>
           <File Name="coral/solid/coral_fem_solid.h"/>
           <File Name="coral/solid/coral_solid_mesh.h"/>
           <File Name="coral/solid/coral_solid_part.h"/>
@@ -1220,6 +1222,7 @@
       <VirtualDirectory Name="PIC">
         <File Name="pic.h"/>
         <File Name="pic_void.h"/>
+        <File Name="pic_air.h"/>
         <File Name="pic_f.h"/>
         <File Name="pic_f_amr.h"/>
         <File Name="pic_gfm.h"/>
@@ -1452,6 +1455,7 @@
         <File Name="6DOF_obj_fnpf.h"/>
         <File Name="6DOF_nhflow.h"/>
         <File Name="6DOF_cfd.h"/>
+        <File Name="6DOF_probe.h"/>
         <File Name="6DOF_prof.h"/>
         <File Name="6DOF_sflow.h"/>
         <File Name="6DOF_sflow_cross.h"/>
@@ -2249,6 +2253,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Momentum">
           <File Name="momentum_void.cpp"/>
+          <File Name="momentum_column.cpp"/>
           <File Name="momentum_rk.cpp"/>
           <File Name="momentum_sink.cpp"/>
           <File Name="momentum_RK3_PLIC.cpp"/>
@@ -2660,6 +2665,7 @@
             <File Name="nhflow_device_tr.cpp"/>
             <File Name="nhflow_device_mb.cpp"/>
             <File Name="nhflow_device_mb_eta.cpp"/>
+            <File Name="nhflow_device_mb_lv.cpp"/>
             <File Name="nhflow_device_metal.cpp"/>
           </VirtualDirectory>
           <File Name="fdm_nhf.cpp"/>
@@ -3070,6 +3076,7 @@
         <VirtualDirectory Name="Soil">
           <File Name="coral/soil/coral_soil.cpp"/>
           <File Name="coral/solid/coral_breaking_solid.cpp"/>
+          <File Name="coral/solid/coral_breaking_water.cpp"/>
           <File Name="coral/solid/coral_fem_solid.cpp"/>
           <File Name="coral/solid/coral_fem_solid_contact.cpp"/>
           <File Name="coral/solid/coral_fem_solid_dist.cpp"/>
@@ -3181,6 +3188,7 @@
         <File Name="nhflow_particle_f_move.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="PIC">
+        <File Name="pic_air.cpp"/>
         <File Name="pic_f.cpp"/>
         <File Name="pic_f_seed.cpp"/>
         <File Name="pic_f_move.cpp"/>

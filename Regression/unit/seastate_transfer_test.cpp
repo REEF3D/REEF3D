@@ -1,10 +1,11 @@
 // Architect: Hans Bihs
 // Unit test of the diffraction from an FNPF transfer function (A 718 3): src/seastate_transfer, with files written here
 //
-//   g++ -std=c++20 -O2 -I src Regression/unit/seastate_transfer_test.cpp src/seastate_transfer.cpp src/seastate_grid.cpp -o /tmp/seastate_transfer_test
+//   g++ -std=c++20 -O2 -I src Regression/unit/seastate_transfer_test.cpp src/seastate_transfer.cpp src/seastate_dispersion.cpp src/seastate_grid.cpp -o /tmp/seastate_transfer_test
 //   /tmp/seastate_transfer_test
 #include"seastate_grid.h"
 #include"seastate_transfer.h"
+#include"seastate_dispersion.h"
 #include<algorithm>
 #include<cmath>
 #include<cstdint>
@@ -386,6 +387,47 @@ int main()
     seastate_transfer F;
     F.open(name,err);
     check(!A.same(F),"other bands are not the same grid");
+    }
+
+    std::cout<<"on a current (A 718 4): absolute frequencies"<<std::endl;
+    {
+    // the incident waves alone. The same current everywhere leaves them in their bins; a current only in the cells moves the
+    // energy to the intrinsic frequencies there, and none of it is lost
+    write(s,one,[](int,int,int,int){return 1.0f;},along);
+    const size_t nc = (xf.size()-1)*(yf.size()-1);
+    for(int v=0; v<3; ++v)
+    {
+    const double U0 = v==0 ? -1.0 : 0.0, U = v==0 ? -1.0 : (v==1 ? -1.0 : 1.5);
+    seastate_transfer A, B;
+    A.open(name,err);
+    B.open(name,err);
+    A.map(xf,yf,all,none,err);
+    B.map(xf,yf,all,none,err);
+    A.flow(U0,0.0,std::vector<float>(nc,float(U)),std::vector<float>(nc,0.0f),std::vector<float>(nc,20.0f));
+    std::vector<double> Ein(g.nbin);
+    std::vector<float> a, b;
+    spectrum(g,0.08,0.0,40.0,Ein,N);
+    A.incident(g,Ein);
+    B.incident(g,Ein);
+    A.waves(g,10,7,a);
+    B.waves(g,10,7,b);
+    double ea = 0.0, eb = 0.0, sa = 0.0, sb = 0.0, d = 0.0;
+        for(int l=0; l<g.nsig; ++l)
+        for(int m=0; m<g.ndir; ++m)
+        {
+        const double w = g.sig[l]*g.dsig[l]*g.dth[m], x = w*a[g.bin(l,m)], y = v==0 ? A.covered[g.bin(l,m)]*g.dsig[l]*g.dth[m] : w*b[g.bin(l,m)];
+        ea += x;
+        eb += y;
+        // the exact intrinsic frequency of the waves of the bin, by its direction
+        sa += x*g.sig[l];
+        sb += v==0 ? y*g.sig[l] : y*seastate_intrinsic(g.sig[l],20.0,U*g.costh[m]);
+        d = std::max(d,std::fabs(x-y));
+        }
+        if(v==0)
+        check(close(ea,A.mk,1.0e-4) && close(sa/ea,sb/eb,0.01),"the same current everywhere: energy "+std::to_string(ea/A.mk)+", mean frequency "+std::to_string(sa/ea)+", of the incident waves "+std::to_string(sb/eb));
+        else
+        check(close(ea,eb,1.0e-3) && close(sa/ea,sb/eb,0.005),std::string(v==1 ? "against" : "with")+" a current: energy "+std::to_string(ea/eb)+", mean intrinsic frequency "+std::to_string(sa/ea)+", exact "+std::to_string(sb/eb));
+    }
     }
 
     std::cout<<"broken files"<<std::endl;

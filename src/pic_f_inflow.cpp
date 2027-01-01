@@ -49,6 +49,8 @@ Architect: Hans Bihs
 
 void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
 {
+    dev_host();
+
     long long mine = 0;
     const int nl = 3;
     const int ny = p->j_dir==1 ? npd : 1;

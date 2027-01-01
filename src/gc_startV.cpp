@@ -45,6 +45,7 @@ void nhflow_curv::pair_forget(const lexer *p)
 #include"sliceint.h"
 #include"ghostcell.h"
 #include"nhflow_xwall.h"
+#include"open_edge.h"
 
 // iterate over the precomputed boundary-cell list L (same order as the full sweep)
 // entries are (i,j,k,h): h=1 if the cell has a flagged neighbour in x or y,
@@ -168,27 +169,27 @@ void ghostcell::start1V(lexer *p, double *f, int gcv)
 
     // inflow outflow logic
 
-    int inflow=0;
-    int outflow=0;
+    int inflow_side=0;
+    int outflow_side=0;
 
     if(p->B60>=1 && p->river_xm==1)
-        inflow=1;
+        inflow_side=1;
 
     if(p->B98>=3)
-        inflow=1;
+        inflow_side=1;
 
     if(p->B99>=3)
-        outflow=1;
+        outflow_side=1;
 
     if(p->B60>=1 && p->river_xp==1)
-        outflow=1;
+        outflow_side=1;
 
     // iowave Riemann / Flather edges (B 520 method 3, 4)
     if(p->open_xm==1)
-        inflow=1;
+        inflow_side=1;
 
     if(p->open_xp==1)
-        outflow=1;
+        outflow_side=1;
 
     // 10 U
     // 11 V
@@ -199,6 +200,11 @@ void ghostcell::start1V(lexer *p, double *f, int gcv)
     {
     if(gcbl_h==1)
     {
+        // the walls of solids inside the grid (a breakwater, a pier) are closed on an in- or outflow side as well: only the
+        // faces on the side of the grid are open (open_edge.h), as in y (start2V)
+        const int inflow = (inflow_side==1 && p->flag1[Im1JK]<0 && !solid_xface(p,Im1JK,p->origin_i+i,0)) ? 1 : 0;
+        const int outflow = (outflow_side==1 && p->flag1[Ip1JK]<0 && !solid_xface(p,Ip2JK,p->origin_i+i+1,p->gknox-1)) ? 1 : 0;
+
         // s
         // U
         if(p->flag1[Im1JK]<0 && gcv==10 && inflow==0)

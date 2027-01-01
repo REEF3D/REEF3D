@@ -528,6 +528,7 @@ private:
     double lm_n0 = 0.0, lm_np = 0.0;
     double ml_t0 = 0.0, ml_tp = 0.0;
     int ml_n = 0;
+    void prolong_press_hydro(int id, const vector<char> &from);     // the pressure of a new patch from that of the coarser grid
     void regrid_old(const vector<int> &fresh, vector<vector<char>> &got);   // G 40: from the old patches of all ranks
     void patch_fields_ini(int id);
     void free_patch(cfd_amr_patch*);
@@ -580,6 +581,7 @@ private:
     void advance(int l, double dtc, double tc);
     void patch_step(int l, double dt, double th0, double t);
     void save_old(int l);
+    void press_start(int l);
     void interp(int l, double th, int only=-1);     // only: this field alone (a time level index)
     void fill_level(int l, double th);
     void restrict_sub(int l);

@@ -114,6 +114,8 @@ void pic_f::xchange(lexer *p, ghostcell *pgc)
     if(p->M10==1)
     return;
 
+    dev_host();
+
     for(int pass=0; pass<8; ++pass)
     {
         std::vector<double> sendbuf[6], recvbuf[6];
@@ -263,6 +265,8 @@ void pic_f::halo(lexer *p, ghostcell *pgc, std::vector<double> &H, bool vel)
             }
         };
 
+        dev_pull();
+
         for(const auto &q : P)
         {
         const double r[NH+12] = {q.x,q.y,q.z,q.vol,q.u,q.v,q.w,q.b[0],q.b[1],q.b[2],q.b[3],q.b[4],q.b[5],q.b[6],q.b[7],q.b[8]};
@@ -336,8 +340,14 @@ void pic_f::order(lexer *p)
 {
     pic_lap lap(pic_lap::ORDER);
 
-    if(p->j_dir==0 || p->count%20!=0 || P.empty())
+    if(p->j_dir==0 || p->count%20!=0 || number()==0)
     return;
+
+    // on the device (N 60) they are in order
+    if(pd!=nullptr && !dev_held())
+    return;
+
+    dev_host();
 
     const int n = p->knox*p->knoy*p->knoz;
     std::vector<int> first(size_t(n)+1,0), at(P.size());
@@ -370,5 +380,4 @@ void pic_f::order(lexer *p)
     });
 
     P.swap(Q);
-    dev_stale();
 }

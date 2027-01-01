@@ -1,0 +1,27 @@
+{
+ "base": "cfd_2d_heave_amr_onestep_small_drop",
+ "np": 1,
+ "steps": 45,
+ "ctrl_set": {
+  "F 56": "0.555",
+  "X 110": "0.9 1.1 0.0 0.02 0.490 0.640",
+  "G 15": "0.5 1.5 0.0 0.02 0.3 0.47"
+ },
+ "ctrl_add": [
+  "G 15 0.6 1.4 0.0 0.02 0.49 0.76"
+ ],
+ "description": "cfd_2d_heave_amr_onestep_small_drop with two patches on top of each other, their common edge at z = 0.48 m, which the bottom of the box passes on its way down: the pressure of the loads and of the added mass under the bottom from the cells around the patch (sixdof_probe). The added mass stays at 0.45 to 0.47 kg; before, it went up to 1.42 kg (validation CFD Direct Forcing/18).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "levelset",
+  "singlephase",
+  "onestep",
+  "amr"
+ ],
+ "covers": [
+  "6DOF_probe.h: a probe point below the patch"
+ ]
+}

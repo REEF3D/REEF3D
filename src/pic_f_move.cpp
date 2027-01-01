@@ -57,30 +57,38 @@ void pic_f::move_all(lexer *p, fdm *a)
 {
     lost = 0;
 
-    gone.resize(P.size());
-
     std::vector<pic_data> Q;
-    if(dev_check())
-    Q = P;
+    if(dev_check() && dev_use(p))
+    Q = dev_copy();
 
-    if(!dev_move(p,a))
+    // on the device (N 60), with the displacements of pic_f::g2p
+    if(dev_move(p,a,lost))
     {
-    dev_stale();
+        if(dev_check())
+        {
+        for(auto &q : Q)
+        move_one(p,a,q);
+        dev_say("move",dev_copy(),Q);
+        }
+        return;
+    }
+
+    dev_host();
+    gone.resize(P.size());
+    std::atomic<bool> any{false};
 
     each([&](size_t s, size_t e)
     {
         for(size_t n=s; n<e; ++n)
+        {
         gone[n] = move_one(p,a,P[n]) ? 0 : 1;
+        if(gone[n])
+        any = true;
+        }
     });
-    }
-    else
-    if(dev_check())
-    {
-        for(auto &q : Q)
-        move_one(p,a,q);
 
-        dev_say("move",P,Q);
-    }
+    if(!any)
+    return;
 
     // the last one to the place of one that left the domain
     size_t n=0;
@@ -109,7 +117,7 @@ bool pic_f::move_one(lexer *p, fdm *a, pic_data &q)
     const places at = single ? locate(p,x0,y0,z0) : places();
 
     // spray away from the water with its own velocity (pic_f::ballistic, g2p)
-    if(single ? value(p,a->phi,4,at)<far : (flipmode && ballistic(p,a,q)))
+    if(single ? (q.d>0.0 || value(p,a->phi,4,at)<far) : (flipmode && ballistic(p,a,q)))
     {
     q.x = x0 + dt*q.u;
     q.y = y0 + dt*q.v;
@@ -208,7 +216,7 @@ void pic_f::stage(lexer *p, fdm *a, ghostcell *pgc, int s, field &U, field &V, f
 
 void pic_f::stage_move(lexer *p, fdm *a, int s)
 {
-    dev_stale();
+    dev_host();
 
     const double dt = p->dt;
     const double c0 = s==1 ? 0.0 : (s==2 ? 0.75 : 1.0/3.0);   // weight of xn

@@ -351,8 +351,8 @@ void seastate_f::second_begin(lexer *p, ghostcell *pgc, int which)
     seastate_implicit *s = which==0 ? ptsolv : pwsolv;
     seastate_source *q = which==0 ? nullptr : pwsrc;
 
-    // the companion without the current: the waves K stands for do not know it
-    if(which==0)
+    // the companion without the current: the waves K stands for do not know it, but those of A 718 4
+    if(which==0 && !ptrans->flows())
     {
     current_still(p,e,still_c,true);
         for(tpatch *c : tpat)
@@ -400,7 +400,7 @@ void seastate_f::second_end(lexer *p, ghostcell *pgc, int which)
 {
     e->N = second_N;
 
-    if(which==0)
+    if(which==0 && !ptrans->flows())
     {
     current_still(p,e,still_c,false);
         for(tpatch *c : tpat)

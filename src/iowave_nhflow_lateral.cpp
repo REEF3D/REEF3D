@@ -55,9 +55,9 @@ through the outer surf zone, up to Hs/h = 0.6, and free from 0.8 on.
 Mean flow. The zone nudges the state only in the band of the waves
 (nhflow_lateral_relax). Set-up, undertow and longshore current are those
 of the momentum balance, held to the mean of the strip, so that there is
-no difference along the coast; offshore of the breaker zone, with
-irregular waves as far as they are given, the level of the two sides is
-the same. The turbulence of the breaking waves stays
+no difference along the coast; offshore of the breaker zone the level of
+the two sides is the same, with irregular waves the flux of alongshore
+momentum (waves and mean level together) as far as they are given. The turbulence of the breaking waves stays
 (turb_relax_nhflow; the zones along x- take it out).
 
 Tide and current. A background (B 510 - 515, B 523) of the zone, or else
@@ -308,7 +308,7 @@ void iowave::nhflow_lateral_build(lexer *p, fdm_nhf *d, ghostcell *pgc)
         S.xx = x; S.hs = hs;
         S.r.assign(nx,1.0); S.ph.assign(nx,0.0); S.st.assign(6*size_t(nx),0.0);
         S.mw.assign(size_t(nx)*(1+4*p->knoz),0.0); S.mm = S.mw; S.mn = 0;
-        S.lv.assign(nx,0.0); S.sb.assign(nx,0.0); S.vc.assign(nx,0.0); S.Lo = 0.0;
+        S.lv.assign(nx,0.0); S.sb.assign(nx,0.0); S.fs.assign(nx,0.0); S.fy.assign(nx,0.0); S.vc.assign(nx,0.0); S.Lo = 0.0;
         S.d = 0.0;
         for(const bc_zone &z : zones.relax)
         if(z.user && z.id==S.zone)
@@ -767,6 +767,16 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
                         mq[1+4*k+3] += d->VH[IJK];
                     }
 
+                    // the flux of alongshore momentum through the section, without g d e of the mean level (added below)
+                    if(M>1)
+                    {
+                        const double e = d->WL(i,j) - d->depth(i,j) - e0;
+                        double fy = 0.5*9.81*e*e;
+                        for(int k=0; k<p->knoz; ++k)
+                        fy += p->DZN[k+marge]*d->WL(i,j)*(d->V[IJK]*d->V[IJK] - d->W[IJK]*d->W[IJK]);
+                        S.fs[size_t(gi)] += fy;
+                    }
+
                     if(S.D[gi]<=0.0 || p->wet[IJ]==0)
                     continue;
 
@@ -820,6 +830,12 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
         if(v[6*size_t(q)]>0.5)
         bv[q] /= v[6*size_t(q)];
         const double fm = MAX(1.0/double(S.mn),M==1 ? 0.33 : 1.0);
+
+        S.fy = S.fs;
+        std::fill(S.fs.begin(),S.fs.end(),0.0);
+        pgc->globalsum(S.fy.data(),nx);
+        for(int q=0; q<nx; ++q)
+        S.fy[q] = v[6*size_t(q)]>0.5 ? S.fy[q]/v[6*size_t(q)] : 0.0;
 
         for(int q=0; q<nx; ++q)
         if(v[6*size_t(q)]>0.5)
@@ -879,16 +895,38 @@ void iowave::nhflow_lateral_strip(lexer *p, fdm_nhf *d, ghostcell *pgc)
         nhflow_lateral_print(p,S);
     }
 
-    // irregular waves: the two sides have the same level as far as they give waves, also where these break. The zones
-    // follow the current of the domain, so that a slope along the coast can stand against the force of the breaking waves
-    // and hold the current at any speed; along a uniform coast there is none
+    // irregular waves: as far as the sides give waves, also where these break, the flux of alongshore momentum is the same
+    // through both, as along a uniform coast: that of the waves and the pressure of the mean level together. The zones
+    // follow the current of the domain, so that a difference can stand against the force of the breaking waves and hold
+    // the current at any speed: a level 1 cm higher, or waves 10 % higher, on one side are enough. The level takes out
+    // what remains of the difference, averaged over the depth in x, by its sum lat_di
     if(M>1 && lat.size()==2 && lat[0].on && lat[1].on && lat[0].mn>0 && lat[1].mn>0)
-    for(int q=0; q<nx; ++q)
     {
-        const double w = 0.5*MIN(lat[0].fade[q],lat[1].fade[q]);
-        const double l0 = lat[0].lv[q], l1 = lat[1].lv[q];
-        lat[0].lv[q] = (1.0-w)*l0 + w*l1;
-        lat[1].lv[q] = (1.0-w)*l1 + w*l0;
+        std::vector<double> df(nx,0.0);
+        lat_di.resize(nx,0.0);
+
+        for(int q=0; q<nx; ++q)
+        if(lat[0].fade[q]>0.0 && lat[1].fade[q]>0.0 && lat[0].D[q]>0.0 && lat[1].D[q]>0.0)
+        df[q] = (lat[1].fy[q]-lat[0].fy[q])/(0.5*9.81*(lat[0].D[q]+lat[1].D[q])) + lat[1].lv[q]-lat[0].lv[q];
+
+        for(int q=0; q<nx; ++q)
+        {
+            const double w = MIN(lat[0].fade[q],lat[1].fade[q]);
+            const double D = MAX(0.5*(lat[0].D[q]+lat[1].D[q]),0.0);
+            double a=0.0, n1=0.0;
+
+            for(int r=q; r>=0 && lat[0].xx[q]-lat[0].xx[r]<=D; --r)
+            {a += df[r]; n1 += 1.0;}
+            for(int r=q+1; r<nx && lat[0].xx[r]-lat[0].xx[q]<=D; ++r)
+            {a += df[r]; n1 += 1.0;}
+
+            if(lat[0].mn>2)
+            lat_di[q] = w>0.0 ? MIN(MAX(lat_di[q] + 0.3*a/n1,-0.02*D),0.02*D) : 0.0;
+
+            const double l0 = lat[0].lv[q], l1 = lat[1].lv[q];
+            lat[0].lv[q] = (1.0-0.5*w)*l0 + 0.5*w*(l1+lat_di[q]);
+            lat[1].lv[q] = (1.0-0.5*w)*l1 + 0.5*w*(l0-lat_di[q]);
+        }
     }
 
     // offshore of the breaking waves the two sides have the same level: a slope along the coast would drive a current

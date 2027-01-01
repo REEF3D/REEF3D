@@ -3005,6 +3005,9 @@ void control::read_control(lexer* p)
                 case 67: control>>N67;
                          clear(c,numint);
                          break;
+                case 70: control>>N70;
+                         clear(c,numint);
+                         break;
                 case 68: cout<<endl<<"!!! N 68 is no longer a key: N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double) !!!"<<endl<<endl;
                          exit(1);
                 case 56: control>>N56;
