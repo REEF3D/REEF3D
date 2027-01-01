@@ -1,15 +1,21 @@
 // Architect: Hans Bihs
 // Unit test of the waves around structures and islands for the diffraction of REEF3D::SEASTATE (A 718 4): src/seastate_mildslope
 //
-//   g++ -std=c++20 -O2 -I src -I ThirdParty/eigen-5.0.0 Regression/unit/seastate_mildslope_test.cpp src/seastate_mildslope.cpp src/seastate_dispersion.cpp -o /tmp/seastate_mildslope_test
+//   g++ -std=c++20 -O2 -I src -I ThirdParty/eigen-5.0.0 Regression/unit/seastate_mildslope_test.cpp src/seastate_mildslope.cpp src/seastate_dispersion.cpp -o /tmp/seastate_mildslope_test -pthread
 //   /tmp/seastate_mildslope_test
 #include"seastate_mildslope.h"
 #include"seastate_dispersion.h"
 #include<algorithm>
 #include<cmath>
 #include<complex>
+#include<condition_variable>
+#include<cstring>
+#include<deque>
 #include<iostream>
+#include<map>
+#include<mutex>
 #include<string>
+#include<thread>
 #include<vector>
 
 static int nfail = 0;
@@ -22,6 +28,58 @@ static void check(bool ok, const std::string &what, double v)
 typedef std::complex<double> cplx;
 typedef std::vector<std::vector<float>> field;
 static const double pi = 3.14159265358979323846;
+
+// the ranks that share a frequency, here threads
+struct mail
+{
+    std::mutex m;
+    std::condition_variable c;
+    std::map<std::pair<int,int>,std::deque<std::vector<char>>> box;
+};
+
+struct threads : seastate_team
+{
+    threads(mail &b, int n, int r) : o(b) {size = n; rank = r;}
+
+    void send(const void *v, size_t bytes, int to) override
+    {
+        std::lock_guard<std::mutex> l(o.m);
+        o.box[{rank,to}].emplace_back(static_cast<const char*>(v),static_cast<const char*>(v)+bytes);
+        o.c.notify_all();
+    }
+
+    void recv(void *v, size_t bytes, int from) override
+    {
+        std::unique_lock<std::mutex> l(o.m);
+        auto &q = o.box[{from,rank}];
+        o.c.wait(l,[&]() {return !q.empty();});
+        std::memcpy(v,q.front().data(),bytes);
+        q.pop_front();
+    }
+
+    void sum(double *v, int n) override
+    {
+        std::vector<double> u(n);
+        if(rank==0)
+        {
+            for(int r=1; r<size; ++r)
+            {
+            recv(u.data(),n*sizeof(double),r);
+                for(int k=0; k<n; ++k)
+                v[k] += u[k];
+            }
+            for(int r=1; r<size; ++r)
+            send(v,n*sizeof(double),r);
+        }
+        else
+        {
+        send(v,n*sizeof(double),0);
+        recv(v,n*sizeof(double),0);
+        }
+    }
+
+    mail &o;
+};
 
 // the integral of exp(-i pi t^2/2) from minus infinity to u
 static cplx fresnel(double u)
@@ -101,7 +159,7 @@ int main()
         e = std::sqrt(e/c);
         check(e<0.05,std::string(thin ? "closed faces" : "land cells")+", waves "+(n==0 ? "normal to it" : "23 deg oblique")+", rms of the height behind it",e);
         }
-        check(s.residual<1.0e-9,"residual",s.residual);
+        check(s.residual<2.1e-5,"residual",s.residual);
     }
 
     std::cout<<"far behind a breakwater, deep in the shadow: the exact solution"<<std::endl;
@@ -310,6 +368,81 @@ int main()
         q += K[0][i*ny+j]/144.0;
         const double e = std::exp(-w*24.0*dx/cg);
         check(std::fabs(q-e)<0.02,"behind two wave lengths of breaking, exact "+std::to_string(e),q);
+    }
+
+    std::cout<<"one frequency on several ranks: a breakwater on a beach that go on beyond the sides"<<std::endl;
+    {
+        const int nx = 150, ny = 110;
+        const double dx = L/14.0;
+        std::vector<double> d(nx*ny), z(nx*ny);
+        std::vector<float> w(nx*ny,0.0f);
+        for(int i=0; i<nx; ++i)
+        for(int j=0; j<ny; ++j)
+        {
+        const double v = h-1.06*h*std::max(i-30.0,0.0)/(nx-30.0);
+        const bool wall = i>=70 && i<74 && j<50;
+        z[i*ny+j] = wall ? -v : v;
+        d[i*ny+j] = wall || v<=0.0 ? 0.0 : v;
+        if(v<3.0)
+        w[i*ny+j] = 0.05f;
+        }
+        const std::vector<double> th = {-0.4,0.0,0.5};
+        field R[3];
+        for(int size : {1,2,3,4,8})
+        {
+        mail o;
+        std::vector<field> A(3*size);
+        std::vector<double> r(size);
+        std::vector<std::thread> t;
+            for(int n=0; n<size; ++n)
+            t.emplace_back([&,n]()
+            {
+                threads g(o,size,n);
+                seastate_mildslope s(nx,ny,dx,d,h,z,true,true);
+                s.share(&g);
+                s.shore(1.0);
+                s.loss(w,0.0);
+                s.solve(f,th,A[3*n],A[3*n+1],A[3*n+2]);
+                r[n] = s.residual;
+            });
+            for(std::thread &q : t)
+            q.join();
+        double e = 0.0;
+            for(int v=0; v<3; ++v)
+            {
+                for(int n=1; n<size; ++n)
+                for(size_t k=0; k<th.size(); ++k)
+                for(int c=0; c<nx*ny; ++c)
+                A[v][k][c] += A[3*n+v][k][c];
+                if(size==1)
+                R[v] = A[v];
+                // the flux of the waves, where there are any
+                for(size_t k=0; k<th.size(); ++k)
+                for(int c=0; c<nx*ny; ++c)
+                e = std::max(e,std::fabs(double(A[v][k][c])*(v ? A[0][k][c] : 1.0f)-double(R[v][k][c])*(v ? R[0][k][c] : 1.0f)));
+            }
+        if(size>1)
+        check(e<1.0e-3 && r[0]<2.1e-5,std::to_string(size)+" ranks, largest difference to one of K squared and the flux",e);
+        }
+    }
+
+    std::cout<<"parts of the domain close to a resonance of their own: double precision where single is not enough"<<std::endl;
+    {
+        const int nx = 140;
+        std::vector<double> d(nx*nx);
+        for(int i=0; i<nx; ++i)
+        for(int j=0; j<nx; ++j)
+        d[i*nx+j] = std::hypot(i-70.3,j-66.1)<14.0 ? 0.0 : 4.0+3.0*std::sin(i*0.13)*std::cos(j*0.09);
+        double r = 0.0;
+        int nd = 0;
+        for(int n=60; n<90; ++n)
+        {
+        seastate_mildslope s(nx,nx,3.5,d,4.0);
+        s.solve(0.1+0.0002*n,{0.0},K,X,Y);
+        r = std::max(r,s.residual);
+        nd += s.doubles;
+        }
+        check(nd>0 && nd<5 && r<2.1e-5,"largest residual, "+std::to_string(nd)+" of 30 frequencies in double precision",r);
     }
 
     std::cout<<(nfail ? "FAILED: "+std::to_string(nfail) : std::string("all passed"))<<std::endl;

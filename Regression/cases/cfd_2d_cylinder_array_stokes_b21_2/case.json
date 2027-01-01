@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_cylinder_array_stokes",
+ "ctrl_set": {
+  "B 21": "2"
+ },
+ "np": 1,
+ "steps": 50,
+ "description": "cfd_2d_cylinder_array_stokes with the direct forcing B 21 2 (the normal velocity removed as a vector): a surface with normals in all directions, mean velocity 1.006 of the exact one (Sangani and Acrivos 1982), as with B 21 1.",
+ "tags": [
+  "2d",
+  "cfd",
+  "periodic",
+  "singlephase",
+  "solid_forcing"
+ ],
+ "covers": [
+  "ghostcell::solid_forcing B 21 2"
+ ]
+}
