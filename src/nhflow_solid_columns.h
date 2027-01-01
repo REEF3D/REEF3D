@@ -37,8 +37,11 @@ Architect: Hans Bihs
 #include"slice.h"
 #include"increment.h"
 #include<cmath>
+#include<vector>
 
-inline bool nhflow_solid_columns(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &S)
+// Dry columns have no layers to measure the distance in (nhflow_geometry::ray_cast: no solid there). They take it from Sd
+// (nhflow_geometry::column_distance), so that a pier on dry ground is the same pier when the water arrives.
+inline bool nhflow_solid_columns(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &S, const std::vector<double> &Sd)
 {
     const int marge = increment::marge;
     int i,j,k;
@@ -46,6 +49,12 @@ inline bool nhflow_solid_columns(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &S)
 
     SLICELOOP4
     {
+        if(p->wet[IJ]==0 && !Sd.empty())
+        {
+        S(i,j) = Sd[IJ];
+        continue;
+        }
+
     double s=0.0, mn=1.0e20, mx=-1.0e20;
 
         for(k=0;k<p->knoz;++k)

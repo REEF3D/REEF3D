@@ -657,6 +657,7 @@ private:
     bool dfcut = false;
     int cutsaid = 0;    // the last message: 1 cut columns, 2 none
     slice4 dfB, dfS, dfCs;
+    std::vector<double> dfSd;   // the distance of the dry columns (nhflow_geometry::column_distance)
     slice1 dfAx;
     slice2 dfAy;
     void cut_geometry(lexer*, fdm_nhf*, ghostcell*);

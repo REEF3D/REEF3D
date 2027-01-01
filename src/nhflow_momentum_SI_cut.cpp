@@ -85,8 +85,20 @@ void nhflow_momentum_SI::cut_geometry(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(vr)
     return off("porous structures");
 
+    // the dry columns: once, the solids and the grid do not move
+    if(dfSd.empty())
+    {
+    int ndry=0;
+
+    SLICELOOP4
+    ndry += p->wet[IJ]==0 ? 1 : 0;
+
+    if(pgc->globalisum(ndry)>0)
+    pnhfdf->column_distance(p,d,pgc,dfSd);
+    }
+
     // the distance of the columns to the solid; a solid that covers a part of the depth: no cut columns
-    if(!nhflow_solid_columns(p,d,pgc,dfS))
+    if(!nhflow_solid_columns(p,d,pgc,dfS,dfSd))
     return off("a solid covers a part of the water depth");
 
     exchange4(p,pgc,dfS);

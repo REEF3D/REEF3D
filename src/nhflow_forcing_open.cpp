@@ -116,7 +116,17 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         }
     };
 
-    if(!nhflow_solid_columns(p,d,pgc,S))
+    // the dry columns
+    std::vector<double> Sd;
+    int ndry=0;
+
+    SLICELOOP4
+    ndry += p->wet[IJ]==0 ? 1 : 0;
+
+    if(pgc->globalisum(ndry)>0)
+    column_distance(p,d,pgc,Sd);
+
+    if(!nhflow_solid_columns(p,d,pgc,S,Sd))
     return off("a solid covers a part of the water depth");
 
     exch(S);
