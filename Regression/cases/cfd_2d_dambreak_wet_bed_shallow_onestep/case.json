@@ -1,0 +1,14 @@
+{
+ "np": 1,
+ "steps": 450,
+ "description": "dam break of 0.3 m onto 0.07 m of water (2.8 cells), no friction, N 40 5 with N 70 1: the momentum of the bore goes over the whole depth where the water hangs over. With all of it at the surface a tongue of water ran ahead of the bore, 0.9 m long over a layer of air (validation PICFSF/66).",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "closed"
+ ],
+ "covers": [
+  "momentum_rk::column_return: the columns with air below water (over)"
+ ]
+}
