@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_si_amr_nh_adaptive_gone",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_amr_nh_adaptive_gone",
+ "same_as_rtol": 0.01,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "nonhydrostatic",
+  "device"
+ ],
+ "description": "nhflow_3d_si_amr_nh_adaptive_gone on the reference device in single precision (N 60 2): with and without patches.",
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,21 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 400,
+ "files": [
+  "geo.dat"
+ ],
+ "description": "REEF3D::HYDRO on a hillside 300 m above the datum (the valley of sflow_2d_hydro_valley_banks_si, lifted), explicit (A 210 3) from dry land: rain 72 mm/h (R 10 1), evaporation (R 20), Green-Ampt infiltration (R 30 2), a source and an abstraction (R 40), free outfall (F 50 2, F 62 at the lower edge).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "wetdry"
+ ],
+ "covers": [
+  "hydro_sflow in the explicit step: rain, losses, sources together",
+  "the free outfall of a sheet that starts dry (sflow_HLL: brink_flux)"
+ ],
+ "architect": "Hans Bihs"
+}

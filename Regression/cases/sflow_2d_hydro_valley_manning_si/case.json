@@ -1,0 +1,30 @@
+{
+ "base": "sflow_2d_hydro_valley_banks_si",
+ "np": 1,
+ "steps": 220,
+ "files": [
+  "rain.dat",
+  "manning.asc"
+ ],
+ "ctrl_set": {
+  "R 10": "2"
+ },
+ "ctrl_add": [
+  "R 12 0",
+  "R 50 1"
+ ],
+ "description": "sflow_2d_hydro_valley_banks_si with a rain record (R 10 2, rain.dat, steps) and the roughness from a Manning raster (R 50 1, manning.asc, n 0.02 and 0.05 in patches).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "semi_implicit",
+  "wetdry"
+ ],
+ "covers": [
+  "R 10 2 rain record",
+  "R 50 1 Manning raster in two dimensions"
+ ],
+ "architect": "Hans Bihs"
+}

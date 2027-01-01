@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_3d_si_amr_adaptive",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_amr_adaptive",
+ "same_as_rtol": 0.01,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "device"
+ ],
+ "covers": [
+  "nhflow_device_runner::follow, nhflow_device_mb::create after a regrid, nhflow_amr::device_regrid: the adaptive refinement with the step on a device"
+ ],
+ "description": "nhflow_3d_si_amr_adaptive on the reference device in single precision (N 60 2): after a regrid new devices of all grids.",
+ "architect": "Hans Bihs"
+}
