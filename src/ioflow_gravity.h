@@ -124,6 +124,7 @@ private:
     // B 191, B 192: the angle of the tank, its velocity and acceleration (p->tank_rot) at p->simtime
     void rotation(lexer*);
     void read_roll(lexer*,ghostcell*);
+    double translation(lexer*,int,double,double,double);
     // the acceleration of a point of the water in the rotating tank, seen from the tank, without gravity: s the distance
     // from the axis along the first axis (x, y), z above it, vs and vz the velocity of the water in the tank
     double rot_s(const double *r, double s, double z, double vz) const {return  r[2]*z + r[1]*r[1]*s + 2.0*r[1]*vz;}
