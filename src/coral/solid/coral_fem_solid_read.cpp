@@ -134,6 +134,7 @@ void fem_solid::read(std::istream& is)
             {
                 const std::string k = tok[q];
                 if(k=="rigid") {mt.rigid = true; ++q; continue;}
+                if(k=="rate") {mt.rate = true; ++q; continue;}
                 if(q+1>=tok.size()) break;
                 if(!isnum(tok[q+1])) fail("material: value missing for '"+k+"'");
                 const double val = std::strtod(tok[q+1].c_str(),nullptr);
@@ -148,9 +149,10 @@ void fem_solid::read(std::istream& is)
                 else if(k=="fc") mt.fc = val;
                 else if(k=="Gc") mt.Gc = val;
                 else if(k=="derode") mt.derode = val;
+                else if(k=="aggregate") {if(val<0.0 || val>0.2) fail("material: aggregate: the size of the largest grains [m] (0.016)"); mt.agg = val;}
                 else if(k=="stiffness") {if(val<=0.0) fail("material: stiffness must be positive [N/m]"); mt.kdebris = val;}
                 else if(k=="crush") {if(val<=0.0) fail("material: crush must be positive [N]"); mt.fcrush = val;}
-                else fail("material: unknown parameter '"+k+"' (rho E nu fy H eps_fail ft Gf fc Gc derode stiffness crush, or 'rigid')");
+                else fail("material: unknown parameter '"+k+"' (rho E nu fy H eps_fail ft Gf fc Gc derode aggregate stiffness crush, or 'rate', 'rigid')");
                 q += 2;
             }
             if(q<tok.size()) fail("material: cannot read '"+tok[q]+"'");
