@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 
+#include"6DOF_probe.h"
 #include"6DOF_obj_cfd.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -357,7 +358,7 @@ void sixdof_obj_cfd::added_mass_loads(lexer *p0, fdm *a0, ghostcell *pgc, const 
         
         const double ddx = x42*nx*p->DXP[IP], ddy = x42*ny*p->DYP[JP], ddz = x42*nz*p->DZP[KP];
         
-        double p_int = p->ccipol4a(P,xc+ddx,yc+ddy,zc+ddz);
+        double p_int = sixdof_probe(p0,p,P,xc+ddx,yc+ddy,zc+ddz);
         
         // to the hull with the pressure gradient at the wall, dp/dn = -rho n.a
         if(x34>=2 && x42>0.0)
@@ -376,10 +377,10 @@ void sixdof_obj_cfd::added_mass_loads(lexer *p0, fdm *a0, ghostcell *pgc, const 
             bool two = (x34==3);
             
             if(two)
-            two = (p->ccipol4a(a->phi,xc+ddx,yc+ddy,zc+ddz)*p->ccipol4a(a->phi,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz) > 0.0);
+            two = (sixdof_probe(p0,p,a->phi,xc+ddx,yc+ddy,zc+ddz)*sixdof_probe(p0,p,a->phi,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz) > 0.0);
             
             if(two)
-            p_int = (4.0*p_int - p->ccipol4a(P,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz))/3.0 + (2.0/3.0)*rho_m*(ddx*ax + ddy*ay + ddz*az);
+            p_int = (4.0*p_int - sixdof_probe(p0,p,P,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz))/3.0 + (2.0/3.0)*rho_m*(ddx*ax + ddy*ay + ddz*az);
             
             else
             p_int += rho_m*(ddx*ax + ddy*ay + ddz*az);
