@@ -209,7 +209,8 @@ struct sfl_par
     int tup;             // ... the second pass of the k-eps model
     int bri;             // the explicit step: a free outfall at the outflow side of B 60 (F 50 2/3; sflow_HLL: brink_flux)
     int nux, nuxpad;     // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step (stu_nuf)
-    int ewt, ewpad;      // cells at an edge whose given level lies above their bed (SFA_EWT): 1 the explicit, 2 the semi-implicit step
+    int ewt, thg;        // cells at an edge whose given level lies above their bed (SFA_EWT): 1 the explicit, 2 the semi-implicit step;
+                         // the semi-implicit step: theta of the gravity term in fast flow (SIA_THG): 0 off, 1 A 210 11, 2 A 210 12/13
     sfr nbf, nbpad;      // the semi-implicit step: the weights of the beach to this power (sflow_momentum_SI::beach_factor)
     sfr sgq, sge;        // subgrid bathymetry (A 237 1): the discharge a face has a direction from, the slope of the volume below
                          // the lowest point of a cell (sflow_subgrid: sub_eps)

@@ -274,6 +274,16 @@ SFL_INL void sis_yface_a(const sfl_par P, int gj, int i,
     sis_face_e(q,ed,P.nx,j<0 ? 0 : 1,i,qy,qyo,hy,aly,mfy,qya,qyn);
 }
 
+//  what the gravity term gets on top of A 227 at the Froude number fr (sflow_momentum_SI::gravity_theta)
+SFL_INL sfr sis_gth(const sfl_par P, sfr fr)
+{
+    const sfr wf = fr<=0.5f ? 0.0f : (fr>=1.0f ? 1.0f : (fr - 0.5f)/0.5f);
+    const sfr d = P.thg==1 ? sfr(6.0f)/sfr(10.0f)*fr*fr
+                           : fr*(1.0f + 0.5f*fr)/(1.0f + fr) - (P.th - 0.5f)*(2.0f - fr*fr);
+
+    return sfl_min((1.0f - wf)*sfl_max(d,0.0f),sfl_max(1.0f - P.th,0.0f));
+}
+
 //  the cell at the start of the step; U, V in: the velocities of the end of the last step (friction), out: the
 //  velocities of the predictor
 SFL_INL void sis_cell_a(const sfl_par P, int j, int i,
@@ -281,7 +291,7 @@ SFL_INL void sis_cell_a(const sfl_par P, int j, int i,
                         device sfr *U, device sfr *V, const device sfr *uh, const device sfr *vh, const device sfr *ks2,
                         device sfr *wlo, device sfr *wlh, device sfr *alc, device sfl_u8 *hoc, device sfl_u8 *bca,
                         const device sfr *rdx, const device sfr *rdy, device sfr *wlq, device sfr *fwc,
-                        const device sfl_u8 *dwc, const device sfl_u8 *fl, const device sfr *met)
+                        const device sfl_u8 *dwc, const device sfl_u8 *fl, const device sfr *met, device sfr *thg)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -361,6 +371,9 @@ SFL_INL void sis_cell_a(const sfl_par P, int j, int i,
     const sfr wt = P.fast==2 ? sfl_max(wf,wg) : wf;
 
     fwc[q] = (P.fast!=0 && w==1 && h>sfl_max(10.0f*P.a244,P.a232)) ? wt : 0.0f;
+
+    //  theta of the gravity term (fast_theta)
+    thg[q] = (P.thg!=0 && w==1 && h>sfl_max(10.0f*P.a244,P.a232)) ? P.th + sis_gth(P,fr) : P.th;
 }
 
 //  limited slope of the BCG face values
@@ -2886,10 +2899,12 @@ SFL_INL void sis_asm(const sfl_par P, int q, int st, int ho, sfr dp, sfr len,
                      const device sfr *mp, const device sfr *hf, const device sfr *alf,
                      device sfr *g0, device sfr *c0, device sfr *qe, device sfr *af, device sfr *as, const device sfr *sps,
                      const device sfr *mp2, const device sfr *met, const device sfr *cg, int mo,
-                     const device sfr *qn, const device sfr *dep, const device sfl_u8 *bca, const device sfl_u8 *fl, sfr dl, sfr dr, sfr cl, sfr cr)
+                     const device sfr *qn, const device sfr *dep, const device sfl_u8 *bca, const device sfl_u8 *fl, sfr dl, sfr dr, sfr cl, sfr cr,
+                     const device sfr *thg)
 {
     const int qr = q + st;
     const sfr H = hf[q];
+    const sfr tf = 0.5f*(thg[q] + thg[qr]);     //  theta of the gravity term
     sfr g = 0.0f, c = 0.0f, e = 0.0f, a = 0.0f;
 
     //  curvilinear grid (si_assemble): the normal distance of the centres, the face length, the predictor along the
@@ -2908,11 +2923,11 @@ SFL_INL void sis_asm(const sfl_par P, int q, int st, int ho, sfr dp, sfr len,
             const sfr vm = mo==0 ? 0.5f*(mp2[q] + mp2[qr]) : 0.5f*(mp[q] + mp[qr]);
 
             g = sis_de(eta,el,qr,q)/dp;
-            e = alf[q]*(um*nxf + vm*nyf - P.dt*P.g*H*(1.0f - P.th)*g);
+            e = alf[q]*(um*nxf + vm*nyf - P.dt*P.g*H*(1.0f - tf)*g);
             const sis_kj K = sis_diss(P,q,st,H,dp,1.0f,1.0f,1.0f,1.0f,1.0f,eta,el,qn,dep,bca,fl);
 
             e += K.k/dp*K.j;
-            a = P.th*P.dt*(P.g*P.th*P.dt*alf[q]*H + K.k)/dp;
+            a = P.th*P.dt*(P.g*tf*P.dt*alf[q]*H + K.k)/dp;
         }
 
         g0[q] = g;
@@ -2942,11 +2957,11 @@ SFL_INL void sis_asm(const sfl_par P, int q, int st, int ho, sfr dp, sfr len,
             pr = (9.0f*(mp[q] + mp[qr]) - mp[q-st] - mp[qr+st])/16.0f;
         }
 
-        e = alf[q]*(pr - P.dt*P.g*H*((1.0f - P.th)*g + P.th*c));
+        e = alf[q]*(pr - P.dt*P.g*H*((1.0f - tf)*g + tf*c));
         const sis_kj K = sis_diss(P,q,st,H,dp,dl,dp,dr,cl,cr,eta,el,qn,dep,bca,fl);
 
         e += K.k/dp*K.j;
-        a = P.th*P.dt*(P.g*P.th*P.dt*alf[q]*H + K.k)/dp;
+        a = P.th*P.dt*(P.g*tf*P.dt*alf[q]*H + K.k)/dp;
 
         //  X 10 3: the ship pressure as the level it holds, its face gradient with the gravity term (si_assemble)
         if(P.ship!=0)
@@ -2963,7 +2978,7 @@ SFL_INL void sis_asm(const sfl_par P, int q, int st, int ho, sfr dp, sfr len,
 //  the face of an edge: s = 1 at the lower edge, qc the cell
 SFL_INL void sis_asm_e(const sfl_par P, int q, int qc, sfr s, const device sfr *ed, int n, int side, int c,
                        const device sfr *mp, device sfr *g0, device sfr *c0, device sfr *qe, device sfr *af, device sfr *as,
-                       const device sfr *mp2, const device sfr *met, int mo)
+                       const device sfr *mp2, const device sfr *met, int mo, const device sfr *thg)
 {
     const int t = int(sis_ed(ed,n,side,0,c));
     const sfr H = sis_ed(ed,n,side,4,c), al = sis_ed(ed,n,side,5,c), g = sis_ed(ed,n,side,6,c);
@@ -2983,8 +2998,8 @@ SFL_INL void sis_asm_e(const sfl_par P, int q, int qc, sfr s, const device sfr *
             up = mo==0 ? mp[qc]*nxf + mp2[qc]*nyf : mp2[qc]*nxf + mp[qc]*nyf;
         }
 
-        e = al*(up - P.dt*P.g*H*(1.0f - P.th)*g);
-        a = P.th*P.dt*P.g*P.th*P.dt*al*H*sis_ed(ed,n,side,8,c);
+        e = al*(up - P.dt*P.g*H*(1.0f - thg[qc])*g);
+        a = P.th*P.dt*P.g*thg[qc]*P.dt*al*H*sis_ed(ed,n,side,8,c);
     }
 
     e = t==4 ? s*sis_ed(ed,n,side,3,c) : e;
@@ -3003,16 +3018,17 @@ SFL_INL void sis_xasm(const sfl_par P, int j, int gi,
                       device sfr *gx0, device sfr *cx0, device sfr *qxe, device sfr *ax, device sfr *axs,
                       const device sfr *rdy, const device sfr *dpx, const device sfr *ed, const device sfr *sps,
                       const device sfr *vhp, const device sfr *met, const device sfr *cg, const device sfr *qxn,
-                      const device sfr *dep, const device sfl_u8 *bca, const device sfr *rdx, const device sfl_u8 *fl)
+                      const device sfr *dep, const device sfl_u8 *bca, const device sfr *rdx, const device sfl_u8 *fl,
+                      const device sfr *thg)
 {
     const int i = gi-1;
     const int q = sfl_q(i,j,P.nj);
 
     if(i>=0 && i<P.nx-1)
     sis_asm(P,q,P.nj,P.hox,dpx[i+3],1.0f/rdy[j+3],eta,el,deta,hoc,uhp,hx,alx,gx0,cx0,qxe,ax,axs,sps,vhp,met,cg,0,
-            qxn,dep,bca,fl,dpx[i+2],dpx[i+4],1.0f/rdx[i+3],1.0f/rdx[i+4]);
+            qxn,dep,bca,fl,dpx[i+2],dpx[i+4],1.0f/rdx[i+3],1.0f/rdx[i+4],thg);
     else
-    sis_asm_e(P,q,i<0 ? q+P.nj : q,i<0 ? 1.0f : -1.0f,ed,P.ny,i<0 ? 0 : 1,j,uhp,gx0,cx0,qxe,ax,axs,vhp,met,0);
+    sis_asm_e(P,q,i<0 ? q+P.nj : q,i<0 ? 1.0f : -1.0f,ed,P.ny,i<0 ? 0 : 1,j,uhp,gx0,cx0,qxe,ax,axs,vhp,met,0,thg);
 }
 
 SFL_INL void sis_yasm(const sfl_par P, int gj, int i,
@@ -3021,16 +3037,17 @@ SFL_INL void sis_yasm(const sfl_par P, int gj, int i,
                       device sfr *gy0, device sfr *cy0, device sfr *qye, device sfr *ay, device sfr *ays,
                       const device sfr *rdx, const device sfr *dpy, const device sfr *ed, const device sfr *sps,
                       const device sfr *uhp, const device sfr *met, const device sfr *cg, const device sfr *qyn,
-                      const device sfr *dep, const device sfl_u8 *bca, const device sfr *rdy, const device sfl_u8 *fl)
+                      const device sfr *dep, const device sfl_u8 *bca, const device sfr *rdy, const device sfl_u8 *fl,
+                      const device sfr *thg)
 {
     const int j = gj-1;
     const int q = sfl_q(i,j,P.nj);
 
     if(j>=0 && j<P.ny-1)
     sis_asm(P,q,1,P.hoy,dpy[j+3],1.0f/rdx[i+3],eta,el,deta,hoc,vhp,hy,aly,gy0,cy0,qye,ay,ays,sps,uhp,met,cg,3,
-            qyn,dep,bca,fl,dpy[j+2],dpy[j+4],1.0f/rdy[j+3],1.0f/rdy[j+4]);
+            qyn,dep,bca,fl,dpy[j+2],dpy[j+4],1.0f/rdy[j+3],1.0f/rdy[j+4],thg);
     else
-    sis_asm_e(P,q,j<0 ? q+1 : q,j<0 ? 1.0f : -1.0f,ed,P.nx,j<0 ? 0 : 1,i,vhp,gy0,cy0,qye,ay,ays,uhp,met,3);
+    sis_asm_e(P,q,j<0 ? q+1 : q,j<0 ? 1.0f : -1.0f,ed,P.nx,j<0 ? 0 : 1,i,vhp,gy0,cy0,qye,ay,ays,uhp,met,3,thg);
 }
 
 //  the eta system of a cell for the increment d of the level, scaled with the cell area:
@@ -3467,12 +3484,13 @@ SFL_INL void sis_mom(const sfl_par P, int q, int st, int c, int n, int o, int ho
                      const device sfr *g0, const device sfr *c0, const device sfr *wlh, const device sfr *alc,
                      device sfr *mh, device sfr *W, const device sfr *dpf, const device sfr *ed, int ne,
                      const device sfr *qnh, device sfr *dn, const device sfl_u8 *dwc, const device sfl_u8 *fl,
-                     const device sfr *sps)
+                     const device sfr *sps, const device sfr *thg)
 {
     sfr dnh = 0.0f;
 
     const int w = int(wetn[q]);
     const sfr hg = wlh[q];
+    const sfr tc = thg[q];      //  theta of the gravity term
     const sfr gdt = P.dt*P.g;
     sfr mo = 0.0f;
 
@@ -3501,9 +3519,9 @@ SFL_INL void sis_mom(const sfl_par P, int q, int st, int c, int n, int o, int ho
 
         //  X 10 3: the face gradients of the level of the ship pressure, with weight 1 (cell_update)
         if(P.ship!=0)
-        gn1 += (ww*hw*(inm==1 ? (sps[q] - sps[qm])/dpf[c+2] : 0.0f) + we*he*(inp==1 ? (sps[qp] - sps[q])/dpf[c+3] : 0.0f))/(ws*P.th);
+        gn1 += (ww*hw*(inm==1 ? (sps[q] - sps[qm])/dpf[c+2] : 0.0f) + we*he*(inp==1 ? (sps[qp] - sps[q])/dpf[c+3] : 0.0f))/(ws*tc);
 
-        mo = alc[q]*(mp[q] - gdt*hg*(P.th*gn1 + (1.0f - P.th)*gn) - P.dt*fw/ws);
+        mo = alc[q]*(mp[q] - gdt*hg*(tc*gn1 + (1.0f - tc)*gn) - P.dt*fw/ws);
 
         //  fourth order: the gravity term of four faces
         int h4 = (ho!=0 && c>=2 && c<n-2) ? 1 : 0;
@@ -3522,7 +3540,8 @@ SFL_INL void sis_mom(const sfl_par P, int q, int st, int c, int n, int o, int ho
             for(int m=0; m<4; ++m)
             {
                 const int k = q + (m-2)*st;
-                af[m] = hf[k]*(P.th*((sis_de(eta,el,k+st,k) + (d[k+st] - d[k]))/dpf[c+m+1] + c0[k]) + (1.0f - P.th)*g0[k]);
+                const sfr tf = 0.5f*(thg[k] + thg[k+st]);
+                af[m] = hf[k]*(tf*((sis_de(eta,el,k+st,k) + (d[k+st] - d[k]))/dpf[c+m+1] + c0[k]) + (1.0f - tf)*g0[k]);
             }
 
             mo = alc[q]*(mp[q] - gdt*(9.0f*(af[1] + af[2]) - af[0] - af[3])/16.0f);
@@ -3559,9 +3578,9 @@ SFL_INL void sis_xmom(const sfl_par P, int j, int i,
                       const device sfr *gx0, const device sfr *cx0, const device sfr *wlh, const device sfr *alc,
                       device sfr *uh, device sfr *U, const device sfr *dpx, const device sfr *edx,
                       const device sfr *qxnh, device sfr *dnx, const device sfl_u8 *dwc, const device sfl_u8 *fl,
-                      const device sfr *sps)
+                      const device sfr *sps, const device sfr *thg)
 {
-    sis_mom(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,j,P.hox,eta,el,d,dep,etan,eln,wetn,hoc,uhp,fsx,hx,mfx,gx0,cx0,wlh,alc,uh,U,dpx,edx,P.ny,qxnh,dnx,dwc,fl,sps);
+    sis_mom(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,j,P.hox,eta,el,d,dep,etan,eln,wetn,hoc,uhp,fsx,hx,mfx,gx0,cx0,wlh,alc,uh,U,dpx,edx,P.ny,qxnh,dnx,dwc,fl,sps,thg);
 }
 
 SFL_INL void sis_ymom(const sfl_par P, int j, int i,
@@ -3571,9 +3590,9 @@ SFL_INL void sis_ymom(const sfl_par P, int j, int i,
                       const device sfr *gy0, const device sfr *cy0, const device sfr *wlh, const device sfr *alc,
                       device sfr *vh, device sfr *V, const device sfr *dpy, const device sfr *edy,
                       const device sfr *qynh, device sfr *dny, const device sfl_u8 *dwc, const device sfl_u8 *fl,
-                      const device sfr *sps)
+                      const device sfr *sps, const device sfr *thg)
 {
-    sis_mom(P,sfl_q(i,j,P.nj),1,j,P.ny,i,P.hoy,eta,el,d,dep,etan,eln,wetn,hoc,vhp,fsy,hy,mfy,gy0,cy0,wlh,alc,vh,V,dpy,edy,P.nx,qynh,dny,dwc,fl,sps);
+    sis_mom(P,sfl_q(i,j,P.nj),1,j,P.ny,i,P.hoy,eta,el,d,dep,etan,eln,wetn,hoc,vhp,fsy,hy,mfy,gy0,cy0,wlh,alc,vh,V,dpy,edy,P.nx,qynh,dny,dwc,fl,sps,thg);
 }
 
 //  the non-hydrostatic increment of the momentum of a cell of the curvilinear grid (nh_cell): per index direction the
@@ -3672,7 +3691,8 @@ SFL_INL void nhs_cvec(const sfl_par P, int j, int i,
 //  direction the mean unit normal and the mean normal gradient of its faces, the cell vector from the two (from one
 //  direction only its component along that normal). A wall face counts with the gradient that keeps the discharge
 //  through it zero, the sources normal to it over g H (only with an open face in that direction, else zero). The
-//  Froude limiter on the magnitude (velcalc), the velocities with the depth of t^{n+1}
+//  Froude limiter on the magnitude (velcalc), the velocities with the depth of t^{n+1}.  dnx: the non-hydrostatic increment;
+//  in the hydrostatic step theta of the gravity term (the Metal limit of 31 buffers)
 SFL_INL void sis_cmom(const sfl_par P, int j, int i,
                       const device sfr *eta, const device sfr *el, const device sfr *d, const device sfr *dep,
                       const device sfr *etan, const device sfr *eln, const device sfl_u8 *wetn,
@@ -3687,6 +3707,7 @@ SFL_INL void sis_cmom(const sfl_par P, int j, int i,
     const int q = sfl_q(i,j,nj);
     const int w = int(wetn[q]);
     const sfr hg = wlh[q];
+    const sfr tc = P.nh!=0 ? P.th : dnx[q];     //  theta of the gravity term
     sfr mu = 0.0f, mv = 0.0f;
 
     if(w==1)
@@ -3747,7 +3768,7 @@ SFL_INL void sis_cmom(const sfl_par P, int j, int i,
                 const sfr G0 = x==1 ? gx0[fq] : gy0[fq];
                 const sfr mf = x==1 ? mfx[fq] : mfy[fq];
                 const sfr hr = mf>0.5f ? Hf[f]/hg : 1.0f;
-                G = hr*(P.th*G1 + (1.0f - P.th)*G0);
+                G = hr*(tc*G1 + (1.0f - tc)*G0);
             }
 
             if(x==1)
@@ -5706,18 +5727,18 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     for(int n=0;n<L.na;++n){f[n]=(sfr*)(base+off[L.a[n]]); b[n]=(sfl_u8*)(base+off[L.a[n]]);}                \
     SFL_SI_LOOP(SIK_XFACE_A,sis_xface_a(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],b[16],f[17],f[18],f[19],f[20])) \
     SFL_SI_LOOP(SIK_YFACE_A,sis_yface_a(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],b[16],f[17],f[18],f[19],f[20])) \
-    SFL_SI_LOOP(SIK_CELL_A,sis_cell_a(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],b[12],b[13],f[14],f[15],f[16],f[17],b[18],b[19],f[20])) \
+    SFL_SI_LOOP(SIK_CELL_A,sis_cell_a(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],b[12],b[13],f[14],f[15],f[16],f[17],b[18],b[19],f[20],f[21])) \
     SFL_SI_LOOP(SIK_XFLUX,sis_xflux(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],b[18],f[19],f[20],f[21],b[22])) \
     SFL_SI_LOOP(SIK_YFLUX,sis_yflux(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],b[18],f[19],f[20],f[21],b[22])) \
     SFL_SI_LOOP(SIK_PRED,sis_pred(P,x,y,f[0],f[1],f[2],f[3],b[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21])) \
-    SFL_SI_LOOP(SIK_XASM,sis_xasm(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],b[21],f[22],b[23])) \
-    SFL_SI_LOOP(SIK_YASM,sis_yasm(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],b[21],f[22],b[23])) \
+    SFL_SI_LOOP(SIK_XASM,sis_xasm(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],b[21],f[22],b[23],f[24])) \
+    SFL_SI_LOOP(SIK_YASM,sis_yasm(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],b[21],f[22],b[23],f[24])) \
     SFL_SI_LOOP(SIK_RHS,sis_rhs(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16])) \
     SFL_SI_LOOP(SIK_XQNEW,sis_xqnew(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8])) \
     SFL_SI_LOOP(SIK_YQNEW,sis_yqnew(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8])) \
     SFL_SI_LOOP(SIK_ETA,sis_eta(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14])) \
-    SFL_SI_LOOP(SIK_XMOM,sis_xmom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],b[6],b[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21],b[22],b[23],f[24])) \
-    SFL_SI_LOOP(SIK_YMOM,sis_ymom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],b[6],b[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21],b[22],b[23],f[24])) \
+    SFL_SI_LOOP(SIK_XMOM,sis_xmom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],b[6],b[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21],b[22],b[23],f[24],f[25])) \
+    SFL_SI_LOOP(SIK_YMOM,sis_ymom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],b[6],b[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21],b[22],b[23],f[24],f[25])) \
     SFL_SI_LOOP(SIK_CMOM,sis_cmom(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],f[18],f[19],f[20],f[21],f[22],f[23],f[24],b[25],f[26],f[27],f[28],f[29])) \
     SFL_SI_LOOP(SIK_REDUCE,sis_reduce(P,x,y,f[0],f[1],f[2],f[3],f[4],b[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14])) \
     SFL_SI_LOOP(SIK_DIAG,sil_diag(P,x,y,f[0],f[1],f[2],f[3])) \
