@@ -1861,6 +1861,9 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                     nwc = pgc->globalisum(nwc);
                     nws = pgc->globalisum(nws);
 
+                    if(p->mpirank==0 && nhflow_srchull::wrel() && nhflow_srchull::stream()!=0.0)
+                    std::cout<<"WARNING NHF_SRC_WREL in a stream (NHF_SRC="<<nhflow_srchull::stream()<<" m/s): this option is for zero speed only, in a stream it gives a false drag, see nhflow_srchull.h"<<std::endl;
+
                     if(p->mpirank==0)
                     std::cout<<"NHF_SRC_WALL="<<nwall<<": "<<nwc<<" cells between the core and the hull surface held to the "<<((nwall==1 || nwall==4) ? "normal " : nwall==3 ? "normal velocity of the rigid hull and the tangential velocity of the core; " : "")<<"velocity of the rigid hull (offset "<<walld<<" m"<<(nwall==4 ? ", slip wall: "+std::to_string(nws)+" of them with the tangential velocity of the flow outside" : "")<<(walln==1 ? ", normal from the steeper one-sided differences" : "")<<(wallc==1 ? ", only above the core" : "")<<")"<<std::endl;
                 }

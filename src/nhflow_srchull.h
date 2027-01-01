@@ -149,9 +149,15 @@ Author: Ahmet Soydan
 //                              point, the normal part stays (6DOF_obj_forcing_nhflow.cpp); (b) the convection of the tangential
 //                              momentum through a face between a held and a free cell takes the velocity of the free cell,
 //                              in x and y with A 511 2 only (nhflow_HLL.cpp).
-//                              Tested at zero speed in forced heave with NHF_SRC_WALLC=2, NHF_SRC_WALLM=3 and NHF_SRC_GB=1 only:
-//                              not in a stream, not in waves, not with a free hull. After a restart the cells set free in the
-//                              first step are not seen
+//                              FOR ZERO SPEED ONLY, a warning is printed with a stream (NHF_SRC not 0). Tested in a stream in 2D
+//                              (1 Jan 2027, NHF_SRC_WALLC=1 without NHF_SRC_WALLM): the false drag coefficient of a cylinder goes
+//                              from 0.16 to 0.40 (exact 0, no better on the finer grid), the pressure under a flat keel gets up
+//                              to 7.5 points worse; that is part (b), no cell is set free by a hull at rest. The damping of a
+//                              section in heave still gets better there. A hull that moves ahead through water at rest is the
+//                              same flow, but is not recognised.
+//                              At zero speed tested in forced heave with NHF_SRC_WALLC=2, NHF_SRC_WALLM=3 and NHF_SRC_GB=1 only:
+//                              not in waves, not with a free hull. After a restart the cells set free in the first step are not
+//                              seen
 //      NHF_SRC_WALL = 5        (4 Dec 2026, experiment) the slip wall of 4 inside the pressure projection: the held cells (core and
 //                              wall cells) take no pressure correction, their faces are closed in the Poisson matrix and carry
 //                              a prescribed velocity in the divergence (the body-flux terms of X 15 11, nhflow_bodyflux.h, with
