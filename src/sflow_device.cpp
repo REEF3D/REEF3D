@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_device.h"
+#include"outflow_level.h"
 #include"seastate_sflow.h"
 #include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
@@ -249,6 +250,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "ice floes (A 380)";
     if(p->P167>0)
     return "discharge gauges (P 167)";
+    if(outflow_open(p))
+    return "the outflow B 77 5";
     //  the semi-implicit step (sflow_device_si.cpp)
     const bool sim=(p->A226==1);
 

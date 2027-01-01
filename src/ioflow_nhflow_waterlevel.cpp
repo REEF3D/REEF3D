@@ -27,16 +27,10 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"patchBC_interface.h"
 
-// B 77 5: the level at the outflow for which long waves leave the domain, from the Riemann invariants of the depth-averaged
-// flow over the outflow section.  The invariant that leaves, u + 2c, comes from the cells next to the outflow, the one that
-// enters, u - 2c, is that of the given level (F 62, F 64) with the given discharge (W 10).  Where the flow arrives with W 10
-// the result is the given level itself; otherwise it departs from it as much as the wave needs to pass.
+// B 77 5: the level at the outflow for which the long waves leave the domain (outflow_level.h), from the cells next to it
 double ioflow_f::outflow_open_level(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, double level)
 {
-    double B=0.0;       // wetted width
-    double Az=0.0;      // width times bed level
-    double A=0.0;       // wetted area
-    double Q=0.0;       // discharge
+    outflow_section S;
     
     for(n=0;n<p->gcslout_count;n++)
     {
@@ -53,31 +47,13 @@ double ioflow_f::outflow_open_level(lexer *p, fdm_nhf *d, ghostcell *pgc, slice 
         if(p->DF[Im1JK]>0)
         qn += p->DZN[KP]*(p->geo_curv==1 ? d->U[Im1JK]*p->SX1[IJ] + d->V[Im1JK]*p->SY1[IJ] : d->U[Im1JK]*b);
         
-        B  += b;
-        Az += b*d->bed(i,j);
-        A  += b*h;
-        Q  += h*qn;
+        S.add(b,d->bed(i,j),h,h*qn);
         }
     }
     
-    B  = pgc->globalsum(B);
-    Az = pgc->globalsum(Az);
-    A  = pgc->globalsum(A);
-    Q  = pgc->globalsum(Q);
+    S.sum(pgc);
     
-    if(B<1.0e-10 || A<1.0e-10*B)
-    return level;
-    
-    const double g  = fabs(p->W22);
-    const double zb = Az/B;
-    const double h1 = level - zb;
-    
-    if(h1<=p->A544)
-    return level;
-    
-    const double c = 0.25*(Q/A + 2.0*sqrt(g*A/B) - p->W10/(B*h1) + 2.0*sqrt(g*h1));
-    
-    return c>0.0 ? zb + c*c/g : level;
+    return S.open_level(p,level,p->A544);
 }
 
 void ioflow_f::fsfinflow_nhflow(lexer *p, fdm_nhf* d, ghostcell* pgc, slice &WL)
@@ -167,7 +143,7 @@ void ioflow_f::fsfinflow_nhflow(lexer *p, fdm_nhf* d, ghostcell* pgc, slice &WL)
     {
         wsfout=outflow_level(p,p->F62);
         
-        if(p->B77==5 && p->B60==1)
+        if(outflow_open(p))
         wsfout=outflow_open_level(p,d,pgc,WL,wsfout);
     }
     

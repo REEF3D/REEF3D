@@ -98,6 +98,7 @@ public:
     void Qin_nhf(lexer*,fdm_nhf*,ghostcell*);
 	void Qout_nhf(lexer*,fdm_nhf*,ghostcell*);
 	double outflow_open_level(lexer*,fdm_nhf*,ghostcell*,slice&,double);
+	double outflow_open_level(lexer*,fdm2D*,ghostcell*,slice&,double);
     
     double wave_fsf(lexer*,ghostcell*,double) override final;
     double wave_xvel(lexer*,ghostcell*,double,double,double) override final;
