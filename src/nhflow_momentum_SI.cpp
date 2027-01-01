@@ -1037,14 +1037,14 @@ void nhflow_momentum_SI::mid_depths(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     exchange4(p,pgc,tS);
 
-    // not the faces whose depth a steep bed step limits (mlflux_faces)
+    // not the faces whose depth a steep bed step limits (mlflux_faces); at a fixed solid the open part of the face (cut_faces)
     SLICELOOP1
     if(Hx(i,j)>0.0 && p->flagslice4[Ip1J]>0 && tS(i,j)>0.0 && tS(i+1,j)>0.0)
     {
     const double hm = 0.5*(tS(i,j) + tS(i+1,j));
 
         if(hm<step_depth(p,d,1,i,j))
-        Hx(i,j) = hm;
+        Hx(i,j) = hm*cutx(i,j);
     }
 
     if(p->j_dir==1)
@@ -1054,7 +1054,7 @@ void nhflow_momentum_SI::mid_depths(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double hm = 0.5*(tS(i,j) + tS(i,j+1));
 
         if(hm<step_depth(p,d,2,i,j))
-        Hy(i,j) = hm;
+        Hy(i,j) = hm*cuty(i,j);
     }
 
     exchange1(p,pgc,Hx);
