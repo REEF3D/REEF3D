@@ -827,6 +827,70 @@ static void test_rc_column()
     check(er0>0 && Mend0<0.2*Mpk0,"plain concrete: the section breaks");
 }
 
+// one element of concrete between two holders: the upper one goes to the displacement u over the time T, the mean force on it
+struct one_element
+{
+    fem_solid f;
+    explicit one_element(const std::string& extra)
+    {
+        std::istringstream s("lattice 0.1 0.1 0.1\nelement full\ndamping off\nmaterial 1 concrete 2400 33e9 0.0 2.9e6 140 38e6 54000 "+extra+"\nbox 0 0.1 0 0.1 0 0.1\n");
+        f.read(s);
+        f.set_gravity(Vec3::Zero());
+        const double b = 1.0e30;
+        f.add_holder(Vec3(-b,-b,0.0),Vec3(b,b,0.0),Vec3::Zero());
+        f.add_holder(Vec3(-b,-b,0.1),Vec3(b,b,0.1),Vec3::Zero());
+        f.build();
+    }
+    Vec3 go(const Vec3& u,double T,int n=1,double* peak=nullptr)
+    {
+        const Vec3 u0 = f.get_holder(1).c;
+        Vec3 F = Vec3::Zero();
+        for(int i=1; i<=n; ++i)
+        {
+            f.holder_target(1,u0+(double(i)/n)*(u-u0),fem_solid::Mat3::Identity(),Vec3::Zero(),Vec3::Zero());
+            f.advance(T/n);
+            F = f.get_holder(1).J/(T/n);
+            if(peak) *peak = std::max(*peak,F.norm());
+        }
+        return F;
+    }
+};
+
+static void test_interlock()
+{
+    char b[300];
+    // a crack that closes again
+    one_element e("aggregate 0.016"), o("");
+    e.go(Vec3(0,0,2.0e-4),0.02);
+    o.go(Vec3(0,0,2.0e-4),0.02);
+    const double Fo = e.go(Vec3(0,0,2.0e-4),0.001)(2), eo = o.f.n_eroded();
+    e.go(Vec3(0,0,-2.0e-5),0.02);
+    const double Fc = e.go(Vec3(0,0,-2.0e-5),0.001)(2), Fe = 33.0e9*2.0e-4*0.01;
+    std::snprintf(b,sizeof(b),"interlock: cracked by 0.2 mm %.1f N, closed and pressed %.0f N (elastic %.0f N); without 'aggregate' %.0f element failed",-Fo,Fc,Fe,eo);
+    check(std::fabs(Fc/Fe-1.0)<0.01 && std::fabs(Fo)<0.05*2.9e6*0.01 && eo==1.0,b);
+
+    // shear on an open crack: elastic, then the strength of Vecchio and Collins
+    const double w = 5.0e-4, tm = 0.18e6*std::sqrt(38.0)/(0.31+24.0*w*1.0e3/(16.0+16.0));
+    one_element q("aggregate 0.016");
+    q.go(Vec3(0,0,w),0.02);
+    q.go(Vec3(1.0e-6,0,w),0.005);
+    const double k1 = -q.go(Vec3(1.0e-6,0,w),0.001)(0)/(33.0e9/2.0*1.0e-5*0.01);
+    q.go(Vec3(1.0e-3,0,w),0.05);
+    const Vec3 F = q.go(Vec3(1.0e-3,0,w),0.001);
+    std::snprintf(b,sizeof(b),"interlock: shear stiffness %.3f of the elastic one, strength of a crack of 0.5 mm %.3f MPa (formula %.3f MPa)",k1,-F(0)/0.01e6,tm*1.0e-6);
+    check(std::fabs(k1-1.0)<0.03 && std::fabs(-F(0)/(tm*0.01)-1.0)<0.03,b);
+    q.go(Vec3(1.0e-3,0,9.0e-3),0.05);
+    check(q.f.n_eroded()==1,"interlock: the element fails once the crack is open by half a grain");
+
+    // strength at a strain rate of 0.01 1/s: 1e4^0.018 = 1.180
+    double p0 = 0.0, p1 = 0.0;
+    one_element r0(""), r1("rate");
+    r0.go(Vec3(0,0,2.0e-5),0.02,100,&p0);
+    r1.go(Vec3(0,0,2.0e-5),0.02,100,&p1);
+    std::snprintf(b,sizeof(b),"rate: tensile strength %.3f MPa, at 0.01 1/s %.3f times that (Model Code 1.180)",p0/0.01e6,p1/p0);
+    check(std::fabs(p0/(2.9e6*0.01)-1.0)<0.02 && std::fabs(p1/p0-1.18)<0.02,b);
+}
+
 static void test_adaptive()
 {
     std::cout<<"adaptive integration: RC cantilever as with full integration, the elastic part on one point"<<std::endl;
@@ -982,6 +1046,7 @@ int main(int argc,char** argv)
     if(w=="all"||w=="tie") test_rebar_tension();
     if(w=="all"||w=="rc") test_rc_column();
     if(w=="all"||w=="adaptive") test_adaptive();
+    if(w=="all"||w=="quick"||w=="interlock") test_interlock();
     if(w=="all"||w=="threads") test_threads();
     if(w=="all"||w=="quick"||w=="ranks") test_ranks();
     std::cout<<(nfail ? "FAILED: " : "all passed")<<(nfail? std::to_string(nfail):"")<<std::endl;

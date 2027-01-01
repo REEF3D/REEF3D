@@ -724,7 +724,10 @@ Architect: Hans Bihs
 //   breaking_solid <name> file <fem.dat> interface <body>|ground <x0> <x1> <y0> <y1> <z0> <z1> [interface ...] [tolerance <e>] [max_runs <n>]
 //        (a solid that cracks, yields and breaks, and the bodies that strike it; coral/solid/coral_breaking_solid.h. The file is that of
 //        REEF3D's solid (Z 30), in the coordinates of this input: lattice, material (concrete C30, steel S355, ...), rebar, box, stl, remove,
-//        element, damping, contact, ground, ... without fix. Interfaces as for 'solid'. What strikes the solid gets a piece of the mesh too
+//        element, damping, contact, ground, ... without fix. For a blow on concrete without stirrups: 'material concrete C30 aggregate 0.016 rate' (cracks
+//        close again and pass on shear by the interlock of the grains, of the given largest size [m]; strengths that grow with the strain
+//        rate). With stirrups the plain material was closer to tests, and under slow loads members without stirrups come out
+//        too strong with it. Interfaces as for 'solid'. What strikes the solid gets a piece of the mesh too
 //        (a second box or STL surface beside it, 0.8 elements or more away) with an interface to its body: all nodes of it in the box
 //        make a rigid block of that shape, those at its back only one that crushes. Give the body what it weighs besides. The solid has small
 //        steps of its own (the time step of the model should follow the impact: 1/50 of it or less) and is run again within a step until the

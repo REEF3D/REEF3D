@@ -237,7 +237,8 @@ void fem_solid::stress(const material& mt,gpstate& st,const Mat3& F,const Mat3& 
         // (reinforced: with the eigenvectors for the unilateral damage below; the
         // eigenvalues are the same as without)
         Eigen::SelfAdjointEigenSolver<Mat3> es;
-        es.computeDirect(S0,rs ? Eigen::ComputeEigenvectors : Eigen::EigenvaluesOnly);
+        const bool lock = mt.agg>0.0;
+        es.computeDirect(S0,rs || lock ? Eigen::ComputeEigenvectors : Eigen::EigenvaluesOnly);
         const Eigen::Vector3d sp = es.eigenvalues();   // ascending
 
         const double et = std::max(sp(2),0.0)/mt.E;
@@ -245,17 +246,39 @@ void fem_solid::stress(const material& mt,gpstate& st,const Mat3& F,const Mat3& 
         st.kt = std::max(st.kt,et);
         st.kc = std::max(st.kc,ec);
 
+        // 'rate': the strengths grow with the strain rate (fib Model Code 2010, 5.1.11.2), smoothed over ten passages of a wave
+        // through the element; the strain at which the damage starts grows with them, the softening behind it keeps its strains
+        if(mt.rate)
+        {
+            const Mat3 Ed = 0.5*(F.transpose()*Fdot + Fdot.transpose()*F);
+            Eigen::SelfAdjointEigenSolver<Mat3> ev;
+            ev.computeDirect(Ed,Eigen::EigenvaluesOnly);
+            const double a = std::min(1.0,dts_cur*mt.cp/(10.0*h));
+            st.rt += a*(std::max(0.0,ev.eigenvalues()(2))-st.rt);
+            st.rc += a*(std::max(0.0,-ev.eigenvalues()(0))-st.rc);
+            if(st.kt<=st.gt*mt.ft/mt.E && et>0.5*mt.ft/mt.E)
+            {
+                const double q = std::max(1.0,std::min(st.rt,300.0)/1.0e-6);
+                st.gt = q<=1.0e7 ? std::pow(q,0.018) : 0.0062*std::cbrt(q);
+            }
+            if(st.kc<=st.gc*mt.fc/mt.E && ec>0.5*mt.fc/mt.E)
+            {
+                const double q = std::max(1.0,std::min(st.rc,300.0)/3.0e-5);
+                st.gc = q<=1.0e6 ? std::pow(q,0.014) : 0.012*std::cbrt(q);
+            }
+        }
+
         double dt = 0.0, dc = 0.0;
         if(mt.ft>0.0)
         {
-            const double e0 = mt.ft/mt.E;
-            const double ef = 0.5*e0 + mt.Gf/(mt.ft*h);
+            const double e0 = st.gt*mt.ft/mt.E;
+            const double ef = (st.gt-0.5)*mt.ft/mt.E + mt.Gf/(mt.ft*h);
             dt = damage_exp(st.kt,e0,ef);
         }
         if(mt.fc>0.0)
         {
-            const double e0 = mt.fc/mt.E;
-            const double ef = 0.5*e0 + mt.Gc/(mt.fc*h);
+            const double e0 = st.gc*mt.fc/mt.E;
+            const double ef = (st.gc-0.5)*mt.fc/mt.E + mt.Gc/(mt.fc*h);
             dc = damage_exp(st.kc,e0,ef);
         }
 
@@ -267,7 +290,7 @@ void fem_solid::stress(const material& mt,gpstate& st,const Mat3& F,const Mat3& 
             st.d = dnew;
         }
 
-        if(!rs)
+        if(!rs && !lock)
         {
             S = (1.0-st.d)*S0;
             if(st.d>=mt.derode)
@@ -291,15 +314,56 @@ void fem_solid::stress(const material& mt,gpstate& st,const Mat3& F,const Mat3& 
                 const double si = sv(i)>0.0 ? (1.0-dt)*sv(i) : (1.0-dc)*sv(i);
                 S += si*V.col(i)*V.col(i).transpose();
             }
-            const double r = std::max(0.0,0.01-(1.0-st.d))*2.0*mt.mu;
-            S(0,1) += r*E(0,1); S(1,0) += r*E(1,0);
-            S(1,2) += r*E(1,2); S(2,1) += r*E(2,1);
-            S(0,2) += r*E(0,2); S(2,0) += r*E(2,0);
+            double w1 = 0.0;                        // opening of the first crack
+            if(!lock)
+            {
+                const double r = std::max(0.0,0.01-(1.0-st.d))*2.0*mt.mu;
+                S(0,1) += r*E(0,1); S(1,0) += r*E(1,0);
+                S(1,2) += r*E(1,2); S(2,1) += r*E(2,1);
+                S(0,2) += r*E(0,2); S(2,0) += r*E(2,0);
+            }
+            else if(dt>0.0)
+            {
+                // 'aggregate': the first crack keeps its direction. The shear stress in its plane is that of the
+                // interlocking grains: elastic with plastic slip up to the strength of the crack, which falls with its
+                // opening w (Vecchio and Collins 1986: 0.18 sqrt(fc)/(0.31 + 24 w/(a+16)), MPa and mm; at most ft),
+                // and grows with the pressure on it
+                if(!st.crack)
+                {
+                    st.crack = 1;
+                    for(int i=0; i<3; ++i) st.nc[i] = V(i,2);
+                }
+                const Eigen::Vector3d n(st.nc[0],st.nc[1],st.nc[2]), en = E*n;
+                const double enn = n.dot(en);
+                w1 = std::max(0.0,h*enn);
+                const Eigen::Vector3d tr = S*n;
+                // an open crack passes on no pressure (a strut of the turning principal stresses would cross it)
+                const double sr = n.dot(tr), sn = std::max(sr,std::min(0.0,n.dot(S0*n)));
+                S += (sn-sr)*n*n.transpose();
+                double tm = 1.0e6*0.18*std::sqrt(mt.fc*1.0e-6)/(0.31 + 24.0*w1*1.0e3/(mt.agg*1.0e3+16.0));
+                if(mt.ft>0.0) tm = std::min(tm,mt.ft);
+                tm += 0.7*std::max(0.0,-sn);
+                Eigen::Vector3d sl(st.slip[0],st.slip[1],st.slip[2]);
+                Eigen::Vector3d ta = 2.0*mt.mu*(en - enn*n - sl);
+                const double tn = ta.norm();
+                if(tn>tm)
+                {
+                    const double ds = (tn-tm)/(2.0*mt.mu);
+                    sl += (ds/tn)*ta;
+                    ta *= tm/tn;
+                    for(int i=0; i<3; ++i) st.slip[i] = sl(i);
+                    wadd(w*2.0*tm*ds);
+                }
+                const Eigen::Vector3d q = ta - (tr - sr*n);
+                S += q*n.transpose() + n*q.transpose();
+            }
 
             // bars along the reference axes: 1D elastic-plastic, linear kinematic
             // hardening, axial Green-Lagrange strain, perfect bond
+            // (with 'rate': yield stress after CEB, 1 + 6/fy ln(rate/5e-5), fy in MPa)
+            const double sfy = mt.rate ? mt.sfy + 6.0e6*std::log(std::max(1.0,std::max(st.rt,st.rc)/5.0e-5)) : mt.sfy;
             bool intact = false;
-            for(int k=0; k<3; ++k)
+            for(int k=0; k<3 && rs; ++k)
             {
                 if(rs[k]<=0.0 || (st.sfail & (1u<<k)))
                 continue;
@@ -315,17 +379,18 @@ void fem_solid::stress(const material& mt,gpstate& st,const Mat3& F,const Mat3& 
                 intact = true;
                 double sig = mt.sE*(eps-st.es[k]);
                 const double xi = sig - mt.sH*st.es[k];
-                const double f = std::fabs(xi) - mt.sfy;
+                const double f = std::fabs(xi) - sfy;
                 if(f>0.0)
                 {
                     const double dp = (xi>0.0 ? 1.0 : -1.0)*f/(mt.sE+mt.sH);
                     st.es[k] += dp;
                     sig -= mt.sE*dp;
-                    wadd(w*rs[k]*(mt.sfy + 0.5*mt.sH*std::fabs(dp))*std::fabs(dp));
+                    wadd(w*rs[k]*(sfy + 0.5*mt.sH*std::fabs(dp))*std::fabs(dp));
                 }
                 S(k,k) += rs[k]*sig;
             }
-            if(dc>=mt.derode || (st.d>=mt.derode && st.kt>=mt.seu && !intact))
+            // (without bars: when the crack is open by half a grain, the end of the interlock)
+            if(dc>=mt.derode || (rs ? st.d>=mt.derode && st.kt>=mt.seu && !intact : w1>=0.5*mt.agg))
             failed = true;
         }
     }
