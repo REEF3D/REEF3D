@@ -659,6 +659,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Convect">
           <File Name="nhflow_solid_columns.h"/>
+          <File Name="nhflow_solid_map.h"/>
           <File Name="nhflow_solid_flux.h"/>
           <File Name="nhflow_flux_face.h"/>
           <VirtualDirectory Name="Scalar">

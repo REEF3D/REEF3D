@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"nhflow_drywall.h"
+#include"nhflow_solid_map.h"
 #include"nhflow_lock.h"
 
 // Solid columns inside the grid (DIVEMesh solids as bed level, A 580 0: no slice cell) are dry. The ghost cell
@@ -61,6 +62,11 @@ void nhflow_fsf_f::solid_dry(lexer *p)
     if(ii+p->origin_i>=0 && ii+p->origin_i<p->gknox && jj+p->origin_j>=0 && jj+p->origin_j<p->gknoy)
     p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)] = 0;
     }
+    
+    // and those in the ghost rows, where the rank next to this one has its wall faces
+    for(size_t q=0; q<p->solidcol.size(); ++q)
+    if(p->solidcol[q]==1)
+    p->wet[q] = 0;
 }
 
 void nhflow_fsf_f::wetdry(lexer* p, fdm_nhf* d, ghostcell* pgc, double *UH, double *VH, double *WH, slice &WL)
@@ -220,23 +226,27 @@ void nhflow_fsf_f::wetdry(lexer* p, fdm_nhf* d, ghostcell* pgc, double *UH, doub
     SLICELOOP4
     p->deep[IJ]=p->wet[IJ];
     
+    // dry land. The columns of solids inside the grid are dry as well (solid_dry), but a pier is a wall, not a shore: the
+    // water beside it keeps its non-hydrostatic pressure, with dp/dn = 0 at the solid as at the walls of the domain
+    auto shore = [&](const int q) { return p->wet[q]==0 && !nhflow_solid_map::at(p,q); };
+    
     SLICELOOP4
     {
     // dry land next to deep water (A 541): the column keeps its non-hydrostatic pressure (nhflow_drywall.h)
     if(nhflow_drywall::cliff(p,d,i,j,WL(i,j)))
     continue;
 
-    if(p->wet[Ip1J]==0 || p->wet[Ip2J]==0 || p->wet[Im1J]==0 || p->wet[Im2J]==0)
+    if(shore(Ip1J) || shore(Ip2J) || shore(Im1J) || shore(Im2J))
     p->deep[IJ]=0;
     
     
     // (2 cells in y as in x: with 3 cells in y the solution of a case that is symmetric about x = y was not)
     if(p->j_dir==1)
-    if(p->wet[IJp1]==0 || p->wet[IJp2]==0 || p->wet[IJm1]==0 || p->wet[IJm2]==0)
+    if(shore(IJp1) || shore(IJp2) || shore(IJm1) || shore(IJm2))
     p->deep[IJ]=0;
     
     if(p->j_dir==1)
-    if(p->wet[Ip1Jp1]==0 || p->wet[Ip1Jm1]==0 || p->wet[Im1Jp1]==0 || p->wet[Im1Jm1]==0)
+    if(shore(Ip1Jp1) || shore(Ip1Jm1) || shore(Im1Jp1) || shore(Im1Jm1))
     p->deep[IJ]=0;
     }
     
