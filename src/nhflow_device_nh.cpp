@@ -456,6 +456,7 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
     // passes from s0: s0 the norm after the last launch of nhk_csub, s0+1 .. s0+4 the products with the first four vectors, s0+5
     // the norm before, s0+2+l the products with the vectors l >= 4
     const int s1 = 8, s2 = 8+2+cm;
+    static const bool gs2 = getenv("REEF3D_NHFLOW_DEVICE_GS2")!=nullptr;     // two passes always (a check)
 
     if(refresh)
     {
@@ -496,9 +497,16 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
 
             ahead = false;
 
-            // classical Gram-Schmidt in two passes, four vectors per launch
+            // classical Gram-Schmidt in two passes, four vectors per launch; in single precision one pass for the first vectors
+            // of a cycle (the stop is the residual b - A x, and a cycle of that length loses no digits that matter)
+            const bool two = me.bits==64 || jj>=8 || gs2;
+            const int s3 = two ? s2 : s1;
+
             for(int s0 : {s1,s2})
             {
+                if(s0==s2 && !two)
+                continue;
+
                 int v[4];
                 auto slot = [&](int l){ return l==0 ? s0+1 : s0+2+l; };
 
@@ -537,7 +545,7 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
             if(look)
             {
             T.each([&](nhflow_device &d, lexer*)
-            { d.nh_run(NHK_cscl,0,{d.cV[jj+1],0,0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,0,0,0,s2); });
+            { d.nh_run(NHK_cscl,0,{d.cV[jj+1],0,0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,0,0,0,s3); });
             nh_precond(T,jj+1,VZ+jj+1);
             product(VZ+jj+1,jj+2,0);
             me.be->flush();
@@ -551,9 +559,9 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
             return -1;
 
             for(int l=0; l<=jj; ++l)
-            H[l*cm+jj] = me.nh_scalar(l<4 ? s1+1+l : s1+2+l) + me.nh_scalar(l<4 ? s2+1+l : s2+2+l);
+            H[l*cm+jj] = me.nh_scalar(l<4 ? s1+1+l : s1+2+l) + (two ? me.nh_scalar(l<4 ? s2+1+l : s2+2+l) : 0.0);
 
-            const double n1 = me.nh_scalar(s2), h1 = sqrt(std::max(n1,0.0));
+            const double n1 = me.nh_scalar(s3), h1 = sqrt(std::max(n1,0.0));
 
             if(!std::isfinite(me.nh_scalar(s1+5)) || !std::isfinite(n1))
             return -1;
@@ -582,7 +590,7 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
 
             if(jj<cm && !ahead)
             T.each([&](nhflow_device &d, lexer*)
-            { d.nh_run(NHK_cscl,0,{d.cV[jj],0,0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,0,0,0,s2); });
+            { d.nh_run(NHK_cscl,0,{d.cV[jj],0,0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,0,0,0,s3); });
         }
 
         ahead = false;
