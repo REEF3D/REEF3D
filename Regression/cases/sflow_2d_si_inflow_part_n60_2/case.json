@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_inflow_part",
+ "np": 1,
+ "steps": 300,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_si_inflow_part",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 1e-05,
+ "description": "sflow_2d_si_inflow_part on the reference device in single precision (N 60 2): a river 40 x 20 m whose in- and outflow sides (B 60) are partly closed by solids, with a tributary of 4 m3/s (B 440, B 411) in at y- and a free outlet at y+; within 1e-03 of the CPU run (needs patch Metal GPU/SFLOW/0093).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "patch",
+  "device"
+ ],
+ "covers": [
+  "sflow_device: sfl_kind, the kind of the boundary per cell of a side (edge_kind, edges)"
+ ],
+ "architect": "Hans Bihs"
+}

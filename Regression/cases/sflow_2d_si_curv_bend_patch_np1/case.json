@@ -1,0 +1,16 @@
+{
+ "base": "sflow_2d_si_curv_bend_patch",
+ "np": 1,
+ "description": "sflow_2d_si_curv_bend_patch on one rank: the CPU run of the _n60 cases.",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "curvilinear",
+  "patch"
+ ],
+ "covers": [
+  "patchBC_2D on a curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

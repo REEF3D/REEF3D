@@ -1,0 +1,22 @@
+{
+ "description": "a dry flat bed at 0.7 m flooded from the water level of a patch (B 422, 0.2 m to 1.6 m in 30 s), explicit RK3. Before patch Metal GPU/SFLOW/0092 the water stayed outside: the depth of the film, computed as level minus bed, is not above A 244 at this bed level.",
+ "solver": "sflow",
+ "np": 1,
+ "time": 60.0,
+ "files": [
+  "hydrograph_FSF_1.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "explicit",
+  "patch",
+  "wetting_drying"
+ ],
+ "covers": [
+  "sflow_momentum_func::film_edge",
+  "patchBC_2D: b->edgewet"
+ ],
+ "architect": "Hans Bihs"
+}

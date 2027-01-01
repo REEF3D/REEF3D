@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_inflow_part",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "A 210": "13"
+ },
+ "description": "sflow_2d_inflow_part with the semi-implicit step (A 210 13).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "patch"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_setup with B 60 over part of a side and patches"
+ ],
+ "architect": "Hans Bihs"
+}
