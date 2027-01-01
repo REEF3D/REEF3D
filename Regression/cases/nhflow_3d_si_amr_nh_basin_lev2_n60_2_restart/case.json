@@ -1,0 +1,29 @@
+{
+ "base": "nhflow_3d_si_amr_nh_basin_lev2_n60_2_ckpt",
+ "same_as": "nhflow_3d_si_amr_nh_basin_lev2_n60_2_ckpt",
+ "same_as_rtol": 0.0,
+ "chain": [
+  {
+   "case": "nhflow_3d_si_amr_nh_basin_lev2_n60_2_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_WSF",
+    "REEF3D_NHFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "10"
+ },
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "device",
+  "checkpoint"
+ ],
+ "description": "the restart of nhflow_3d_si_amr_nh_basin_lev2_n60_2_ckpt from step 10: the final state is that of the uninterrupted run.",
+ "architect": "Hans Bihs"
+}

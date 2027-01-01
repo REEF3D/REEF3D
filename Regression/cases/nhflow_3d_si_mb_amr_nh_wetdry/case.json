@@ -1,0 +1,25 @@
+{
+ "base": "nhflow_3d_si_tl2_mb_wetdry",
+ "ctrl_add": [
+  "G 1 2",
+  "G 2 0",
+  "G 3 2",
+  "G 4 8",
+  "G 10 3.0 5.5 0.5 1.5"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "curvilinear",
+  "multiblock",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_amr::si_nh_solve, si_islands: wetting and drying with patches"
+ ],
+ "description": "nhflow_3d_si_tl2_mb_wetdry (a dam break onto a beach with bumps on four blocks) with refined patches of two levels across the block faces.",
+ "architect": "Hans Bihs"
+}
