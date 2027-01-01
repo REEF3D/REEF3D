@@ -61,7 +61,7 @@ struct pic_dev
     long oX[2]={0,0}, oC[2]={0,0}, oV[2]={0,0}, oS[2]={0,0}, oO[2]={0,0};    // two sets of the particles, cur is the one in use, the sort writes the other
     int cur = 0;
     long oD=0, oR=0, oU[3]={0,0,0}, oW[3]={0,0,0}, oPHI=0, oOUT=0, oN[3]={0,0,0}, oP[3]={0,0,0};
-    long oE=0, oT=0, oWA=0;                         // dev_regroup: the new ones by columns, those of a column, the water per cell
+    long oE=0, oT=0, oM=0, oL=0;                    // dev_regroup: the new ones by columns, those of a column, how many leave it, which
     long bNEAR=0, bSKIP=0, bGO=0;
 
     bool devok = false;             // the particles on the device are right
@@ -203,7 +203,8 @@ bool pic_f::dev_open(lexer *p)
     pd->oD = take(4*pd->cap);
     pd->oE = take(ncol+1);
     pd->oT = take(ncol);
-    pd->oWA = take(pd->nc);
+    pd->oM = take(ncol);
+    pd->oL = take(pd->cap);
     pd->oR = take(pd->nc);
     for(int c=0; c<3; ++c)
     pd->oU[c] = take(pd->nf);
@@ -274,10 +275,9 @@ template<class REAL> void pic_f::dev_place(lexer *p, int c0, int c1)
     for(int c=c0; c<c1; ++c)
     {
         const long n0 = pd->col[c], n1 = pd->col[c+1];
-        REAL *S = F+pd->oS[b]+2*long(c), *O = F+pd->oO[b]+long(c)*(nz+1), *w = F+pd->oWA+long(c)*nz;
+        REAL *S = F+pd->oS[b]+2*long(c), *O = F+pd->oO[b]+long(c)*(nz+1);
 
         std::fill(at.begin(),at.end(),0);
-        std::fill(w,w+nz,REAL(0));
 
         for(long l=n0; l<n1; ++l)
         ++at[pd->at[pd->list[l]]+1];
@@ -305,7 +305,6 @@ template<class REAL> void pic_f::dev_place(lexer *p, int c0, int c1)
             Cb[4*m+1] = REAL(k);
             Cb[4*m+2] = Ca[4*size_t(n)+2];
             Cb[4*m+3] = Ca[4*size_t(n)+3];
-            w[k] += Xb[4*m+3];
         }
     }
 }
@@ -406,11 +405,12 @@ bool pic_f::dev_regroup(lexer *p, cfd_host_par H, long add)
 
     H.aX0=int(pd->oX[a]); H.aED=int(pd->oC[a]); H.aXI=int(pd->oV[a]); H.aRF=int(pd->oS[a]); H.aRX=int(pd->oO[a]);
     H.aSX=int(pd->oX[b]); H.aSY=int(pd->oC[b]); H.aSZ=int(pd->oV[b]); H.aTX=int(pd->oS[b]); H.aTY=int(pd->oO[b]);
-    H.aTZ=int(pd->oT); H.aRY=int(pd->oE); H.aRZ=int(pd->oWA);
+    H.aTZ=int(pd->oT); H.aRY=int(pd->oE); H.aWX=int(pd->oL); H.aWY=int(pd->oM);
     H.bBAND=int(pd->bGO);
     H.ni=int(pd->np);
     H.first = add>0 ? 1 : 0;
 
+    pd->dev->launch(CFK_pleave,H);
     pd->dev->launch(CFK_pcount,H);
 
     if(!pd->dev->sync(err))
@@ -436,6 +436,8 @@ bool pic_f::dev_regroup(lexer *p, cfd_host_par H, long add)
     });
 
     pd->dev->launch(CFK_pput,H);
+    H.ni = int(sum);
+    pd->dev->launch(CFK_pcopy,H);
 
     if(!pd->dev->sync(err))
     return dev_broken(p,err);
@@ -770,8 +772,14 @@ const std::vector<double>* pic_f::dev_water(lexer *p)
     if(!dev_use(p) || !dev_build(p))
     return nullptr;
 
+    cfd_host_par H;
+    dev_par(p,H);
+
+    if(!dev_run(p,CFK_pwater,H))
+    return nullptr;
+
     pd->vc.resize(pd->nc);
-    pd->dev->get(pd->oWA,pd->vc.data(),pd->nc);
+    pd->dev->get(pd->oOUT,pd->vc.data(),pd->nc);
     return &pd->vc;
 }
 
@@ -1189,9 +1197,6 @@ bool pic_f::dev_stretch(lexer *p, fdm *a)
         std::copy(C+4*(n0+m)+2,C+4*(n0+m)+4,T.begin()+18*m+16);
         }
 
-        REAL *w = F+pd->oWA+long(c)*nz;
-        std::fill(w,w+nz,REAL(0));
-
         for(long m=0; m<n; ++m)
         {
         const long q = n0+to[m];
@@ -1202,10 +1207,7 @@ bool pic_f::dev_stretch(lexer *p, fdm *a)
 
         for(int k=0; k<nz; ++k)
         for(long q=n0+long(O[k]); q<n0+long(O[k+1]); ++q)
-        {
         C[4*q+1] = REAL(k);
-        w[k] += X[4*q+3];
-        }
     }
     });
     });

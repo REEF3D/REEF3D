@@ -202,11 +202,14 @@ Architect: Hans Bihs
 //  The sort by cells (pic_f::dev_regroup). A byte per particle at bBAND says where it goes: 3 (di+1) + dj+1 for a step of di, dj
 //  columns (4: none), 10 for the host, 11 no longer there. A column collects its particles from itself and the eight around it, in
 //  the order they have, so those of a cell stay in their order. The sorted set: aSX, aSY, aSZ as aX0, aED, aXI, aTX and aTY as aRF and
-//  aRX; aTZ a number per column, how many it has; aRZ the water per cell. first 1: and the new particles, behind all others, aRY the
-//  first of a column
+//  aRX; aTZ a number per column, how many it has; aWY, aWX: how many leave a column and their list (from the first particle of the
+//  column on, counted from it). first 1: and the new particles, behind all others, aRY the first of a column
 //    cfk_pgo      one particle: the displacement in aYO to its place, its k and the byte; first 1: plus the change of its velocity (aDX)
+//    cfk_pleave   one column: those that leave it
 //    cfk_pcount   one column: where its cells start
-//    cfk_pput     one column: its particles into the sorted set
+//    cfk_pput     one column: the cells of its particles in the sorted set, and where each of them was
+//    cfk_pcopy    one place of the sorted set: the particle from where it was
+//    cfk_pwater   one cell: the water of its particles
 //
 //  The spacings come from the host in double, one array of differences of the
 //  positions and one of widths per direction, for the staggered and for the
@@ -3040,6 +3043,26 @@ CFK_INL int cfk_pnew(CFK_TP P, const device sfr *F, int c)
     return P.ni + int(F[P.aRY + c]);
 }
 
+CFK_INL void cfk_pleave(CFK_TP P, int c, device sfr *F, const device cfk_u8 *B)
+{
+    const int n0 = cfk_pfirst(P,F,c,0);
+    const int n1 = cfk_pfirst(P,F,c,P.knoz);
+    int m = 0;
+
+    for(int n=n0; n<n1; ++n)
+    {
+        const int go = B[P.bBAND + n];
+
+        if(go<9 && go!=4)
+        {
+        F[P.aWX + n0+m] = n-n0;
+        m = m+1;
+        }
+    }
+
+    F[P.aWY + c] = m;
+}
+
 CFK_INL void cfk_pcount(CFK_TP P, int c, device sfr *F, const device cfk_u8 *B)
 {
     device sfr *o = F + P.aTY + c*(P.knoz+1);
@@ -3057,13 +3080,18 @@ CFK_INL void cfk_pcount(CFK_TP P, int c, device sfr *F, const device cfk_u8 *B)
 
         const int e = c + a*P.knoy + b;
         const int go = 3*(1-a) + 1-b;
-        const int n1 = cfk_pfirst(P,F,e,P.knoz);
+        const int n0 = cfk_pfirst(P,F,e,0);
+        const int nm = (e==c) ? cfk_pfirst(P,F,e,P.knoz)-n0 : int(F[P.aWY + e]);
 
-        for(int n=cfk_pfirst(P,F,e,0); n<n1; ++n)
-        if(B[P.bBAND + n]==go)
+        for(int m=0; m<nm; ++m)
         {
-        const int k = int(F[P.aED + 4*n+1]);
-        o[k+1] = o[k+1] + 1;
+            const int n = n0 + ((e==c) ? m : int(F[P.aWX + n0+m]));
+
+            if(B[P.bBAND + n]==go)
+            {
+            const int k = int(F[P.aED + 4*n+1]);
+            o[k+1] = o[k+1] + 1;
+            }
         }
     }
 
@@ -3093,6 +3121,16 @@ CFK_INL void cfk_ptake(CFK_TP P, int c, int n, int start, device sfr *F)
     const int m = start + int(F[w]);
 
     F[w] = F[w] + 1;
+    F[P.aSY + 4*m] = c;
+    F[P.aSY + 4*m+1] = k;
+    F[P.aSY + 4*m+2] = n/4096;
+    F[P.aSY + 4*m+3] = n%4096;
+}
+
+CFK_INL void cfk_pcopy(CFK_TP P, int m, device sfr *F, const device cfk_u8 *B)
+{
+    device sfr *c = F + P.aSY + 4*m;
+    const int n = int(c[2])*4096 + int(c[3]);
 
     for(int d=0; d<4; ++d)
     F[P.aSX + 4*m+d] = F[P.aX0 + 4*n+d];
@@ -3100,11 +3138,21 @@ CFK_INL void cfk_ptake(CFK_TP P, int c, int n, int start, device sfr *F)
     for(int d=0; d<12; ++d)
     F[P.aSZ + 12*m+d] = F[P.aXI + 12*n+d];
 
-    F[P.aSY + 4*m] = c;
-    F[P.aSY + 4*m+1] = k;
-    F[P.aSY + 4*m+2] = F[P.aED + 4*n+2];
-    F[P.aSY + 4*m+3] = F[P.aED + 4*n+3];
-    F[P.aRZ + c*P.knoz + k] = F[P.aRZ + c*P.knoz + k] + F[P.aX0 + 4*n+3];
+    c[2] = F[P.aED + 4*n+2];
+    c[3] = F[P.aED + 4*n+3];
+}
+
+CFK_INL void cfk_pwater(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    const int c = g/P.knoz;
+    const int k = g%P.knoz;
+    const int n1 = cfk_pfirst(P,F,c,k+1);
+    sfr s = 0;
+
+    for(int n=cfk_pfirst(P,F,c,k); n<n1; ++n)
+    s = s + F[P.aX0 + 4*n+3];
+
+    F[P.aOUT + g] = s;
 }
 
 CFK_INL void cfk_pput(CFK_TP P, int c, device sfr *F, const device cfk_u8 *B)
@@ -3112,9 +3160,6 @@ CFK_INL void cfk_pput(CFK_TP P, int c, device sfr *F, const device cfk_u8 *B)
     const int start = int(F[P.aTX + 2*c])*4096 + int(F[P.aTX + 2*c+1]);
     const int i = c/P.knoy;
     const int j = c%P.knoy;
-
-    for(int k=0; k<P.knoz; ++k)
-    F[P.aRZ + c*P.knoz + k] = 0;
 
     for(int a=-1; a<=1; ++a)
     for(int b=-1; b<=1; ++b)
@@ -3124,11 +3169,16 @@ CFK_INL void cfk_pput(CFK_TP P, int c, device sfr *F, const device cfk_u8 *B)
 
         const int e = c + a*P.knoy + b;
         const int go = 3*(1-a) + 1-b;
-        const int n1 = cfk_pfirst(P,F,e,P.knoz);
+        const int n0 = cfk_pfirst(P,F,e,0);
+        const int nm = (e==c) ? cfk_pfirst(P,F,e,P.knoz)-n0 : int(F[P.aWY + e]);
 
-        for(int n=cfk_pfirst(P,F,e,0); n<n1; ++n)
-        if(B[P.bBAND + n]==go)
-        cfk_ptake(P,c,n,start,F);
+        for(int m=0; m<nm; ++m)
+        {
+            const int n = n0 + ((e==c) ? m : int(F[P.aWX + n0+m]));
+
+            if(B[P.bBAND + n]==go)
+            cfk_ptake(P,c,n,start,F);
+        }
     }
 
     if(P.first==1)
@@ -3140,7 +3190,7 @@ CFK_INL void cfk_pput(CFK_TP P, int c, device sfr *F, const device cfk_u8 *B)
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pout) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(krow) X(kwall) X(kjac) X(kdamp) X(kedv) X(kcopy) X(rsum) X(smark) X(slayer) X(scol) X(scon) X(sumax) X(ssor) X(sgrad) X(srow) X(sstate) X(pmove) X(pshift) X(pface) X(pfrac) X(pdens) X(ppair) X(pmobile) X(pgo) X(pcount) X(pput)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pout) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(krow) X(kwall) X(kjac) X(kdamp) X(kedv) X(kcopy) X(rsum) X(smark) X(slayer) X(scol) X(scon) X(sumax) X(ssor) X(sgrad) X(srow) X(sstate) X(pmove) X(pshift) X(pface) X(pfrac) X(pdens) X(ppair) X(pmobile) X(pgo) X(pleave) X(pcount) X(pput) X(pcopy) X(pwater)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -3219,7 +3269,7 @@ inline long cfk_items(int kernel,const cfd_host_par &H)
     return long(H.ni)*H.nj*H.nk;
 
     if(kernel==CFK_gface || kernel==CFK_gwall || kernel==CFK_force || kernel==CFK_kwall || kernel==CFK_kcopy || kernel==CFK_pout
-       || kernel==CFK_pmove || kernel==CFK_pshift || kernel==CFK_ppair || kernel==CFK_pmobile || kernel==CFK_pgo)
+       || kernel==CFK_pmove || kernel==CFK_pshift || kernel==CFK_ppair || kernel==CFK_pmobile || kernel==CFK_pgo || kernel==CFK_pcopy)
     return long(H.ni);
 
     if(kernel==CFK_srow)
@@ -3229,7 +3279,7 @@ inline long cfk_items(int kernel,const cfd_host_par &H)
     return 1;
 
     if(kernel==CFK_rsum || kernel==CFK_scol || kernel==CFK_scon || kernel==CFK_sumax || kernel==CFK_ssor || kernel==CFK_sgrad
-       || kernel==CFK_pcount || kernel==CFK_pput)
+       || kernel==CFK_pleave || kernel==CFK_pcount || kernel==CFK_pput)
     return long(H.knox)*H.knoy;
 
     return long(H.knox)*H.knoy*H.knoz;
@@ -3281,6 +3331,9 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,cfk_u8 *B,long g0,long g1
     case CFK_ppair: for(long g=g0;g<g1;++g) cfk_ppair(P,int(g),F,B); break;                  \
     case CFK_pmobile: for(long g=g0;g<g1;++g) cfk_pmobile(P,int(g),F,B); break;              \
     case CFK_pgo: for(long g=g0;g<g1;++g) cfk_pgo(P,int(g),F,B); break;                      \
+    case CFK_pleave: for(long g=g0;g<g1;++g) cfk_pleave(P,int(g),F,B); break;                \
+    case CFK_pcopy: for(long g=g0;g<g1;++g) cfk_pcopy(P,int(g),F,B); break;                  \
+    case CFK_pwater: for(long g=g0;g<g1;++g) cfk_pwater(P,int(g),F,B); break;                \
     case CFK_pcount: for(long g=g0;g<g1;++g) cfk_pcount(P,int(g),F,B); break;                \
     case CFK_pput: for(long g=g0;g<g1;++g) cfk_pput(P,int(g),F,B); break;                    \
     default: break;                                                                          \
