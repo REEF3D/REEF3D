@@ -49,7 +49,8 @@ Author: Ahmet Soydan
 // Friction, for the forces only: 1/2 rho Cf |V| V on every panel, Cf = (1 + 2 t/c) (0.044 Re^(-1/6) - 5 Re^(-2/3)), half the drag
 // coefficient of a section at model scale in the ITTC 1978 method; Re with the chord and the inflow of the section. nu = 0: none.
 //
-// Coefficients: J = Va/(n D), KT = T/(rho n^2 D^4), KQ = Q/(rho n^2 D^5): of the blades, as in experiments (the bladeless hub subtracted).
+// Coefficients: J = Va/(n D), KT = T/(rho n^2 D^4), KQ = Q/(rho n^2 D^5): of the blades. An experiment subtracts the drag of a hub without blades, so its KT
+// also holds what the blades do to the hub: 1 to 4 % of KT and more at light load, not in KT() (README, open water).
 
 #ifndef CORAL_PROP_FLOW_H_
 #define CORAL_PROP_FLOW_H_

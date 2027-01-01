@@ -219,8 +219,9 @@ Measurements of SVA Potsdam (workshops smp'11 and smp'15), NMRI/SRI and KRISO, a
 * **PPTC, corrected on 2027-01-01.** Two things were wrong here before, and they hid each other. The measured curve was that of the blades *and* the hub (page 2.11 of SVA report 3752); the computed thrust is that of the blades, page 2.13.
   And the hub behind the blades was a cylinder of 0.3 D; in the test a cone goes down to the shaft of 0.16 D. The table had -7, -4, -1, +3, +10, +24 % at J 0.6 to 1.5. With the right curve and the cylinder it is -8.0, -5.4, -3.5, -1.5,
   +0.7, +6.3 %. The cylinder adds 0.007 to 0.014 to KT. The other PPTC cases below still have it, unless they say otherwise.
-* **KP505 has too little thrust, and no choice in the method explains it:** panels (20 x 10 to 40 x 20) 0.2 %, Morino's condition at the trailing edge 0.2 %, the wake not aligned makes it worse
-  (-7 % at J 0.7), without friction it would still be 4.5 % low (J 0.7). The two published measurements differ by 4 % at J 0.7. Not settled.
+* **KP505 has too little thrust: four parts, not one error** (found on 2027-01-01, `fnpf-coral/acoustics/validation/16_modern_propellers`; numbers for `performance`, J 0.8, in % of KT). 28 panels along the chord are too few at light load (1.3, all propellers; 56 are within 1 % of 80).
+  The hub of its file has the shaft ahead, as on the ship and not as in a tank (2.4). What the blades do to the hub is in a measured KT, not in ours (1.3). The 4.8 left are less than the difference between two tests: KRISO measured 5.3 less than NMRI/SRI, the curve used here.
+* **KT and KQ here are of the blades.** A test subtracts the drag of a hub without blades; the force of the blades on the hub stays in its KT. For PPTC at J 1.4 that is +4 % of KT or more (+10 % if the gap is taken at the end of the boss: this method cannot say it better). `propeller::hub()` gives the force on the closed hub, without a gap.
 * Other panels change KT by 1.2 % or less, Princess Royal with 28 strips along the span by 2 %.
 
 **Shaft inclined by 12 degrees** (PPTC, thrust along the shaft, 24 x 12 panels, 60 steps): -5.6, -2.7, 0.0, +3.1, +11.1 % at J 0.6, 0.8, 1.0, 1.2, 1.4; with the hub of the test -6.7, -4.2, -2.2, -0.4,
@@ -284,7 +285,7 @@ Power for the measured thrust and speed, seven points without Princess Royal: -6
 KT / 10 KQ [%] of the five with it: E779A -5 / 0 to +3 (J 0.7 to 0.9), PPTC -9 / -5, -12 / -5, -17 / -6 (J 1.0, 1.2, 1.4), KP505 -6 / -3, -8 / -3, -15 / -5 (J 0.6 to 0.8), Princess Royal +5 / +11, +3 / +8, DTMB 4119 -1 / +2.
 
 * **The B-series: most of the excess was this.** The error no longer grows from 5 to 18 % with the number of blades, it goes from -4 (3) over +2 (5) and +4 (6) to +6 % (7).
-* **KP505 and PPTC were too low before, and every loss of lift makes that worse.** Something else is missing there. At the root of PPTC, sections of more than 0.2 of the chord in thickness, 6 to 8 degrees are lost: no measured section was that thick.
+* **KP505 and PPTC were too low before, and every loss of lift makes that worse.** Why they were: above, and validation 16. These two cannot decide whether the loss is right, tests of KP505 differ by as much. At the root of PPTC, sections of more than 0.2 of the chord in thickness, 6 to 8 degrees are lost: no measured section was that thick.
 * The loss computed for models is smaller than that of measured sections (above). With all of it the B-series would probably be too low too, by some 5 %.
 * **Which words:** sections with a flat face, like the B-series: `performance trip 0 lift_loss`. Modern sections: `performance`, with and without `trip 0`. The difference between the two is a fair measure of how unsure the result is.
 * 40 x 20 panels change KT and KQ by 1.8 % at most. Seven points with one thread: 62 s, without it 40 s.
