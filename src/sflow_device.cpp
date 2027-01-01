@@ -1424,6 +1424,8 @@ void sflow_device::push(lexer *p,fdm2D *b)
         set(SFA_FC,5*q+k,0.0);
     }
 
+    mild_beds(p,b);
+
     //  W 200 on the device: the stencils of the cells in the records of the file
     met_ini(p);
 
@@ -1634,10 +1636,10 @@ void sflow_device::stage(int in,int out,double a)
     ex_pre(in);
 
     {
-        const int ax[18]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET,shl(),SFA_EDX};
-        launch(SFK_XFACE,ax,18);
-        const int ay[18]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET,shl(),SFA_EDY};
-        launch(SFK_YFACE,ay,18);
+        const int ax[19]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET,shl(),SFA_EDX,SFA_MLD};
+        launch(SFK_XFACE,ax,19);
+        const int ay[19]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET,shl(),SFA_EDY,SFA_MLD};
+        launch(SFK_YFACE,ay,19);
     }
 
     //  A 212 1/2 (sflow_ediff, sflow_idiff): the stage momenta with the diffusion of the stage velocities, as increments of
@@ -2100,8 +2102,34 @@ void sflow_device::bed_pull(lexer *p,fdm2D *b)
     pull_range<double>(p,b,0,nx-1,0,ny-1,si);
 }
 
-void sflow_device::bed_set(fdm2D *b)
+//  the bed between two cells not steeper than 1:1 (sflow_reconstruct_weno::prepare), from the host in double precision
+void sflow_device::mild_beds(lexer *p,fdm2D *b)
 {
+    unsigned char *m=(unsigned char*)(base+off[SFA_MLD]);
+    const double *const d=b->depth.V;
+
+    host_range(N,[&](long q0,long q1)
+    {
+    for(long q=q0;q<q1;++q)
+    {
+        const long h=q+qo;
+        int k=0;
+
+        if(q+nj<N && fabs(d[h+nj]-d[h])<=hypot(p->XC2D[h+nj]-p->XC2D[h],p->YC2D[h+nj]-p->YC2D[h]))
+        k|=1;
+
+        if(q+1<N && fabs(d[h+1]-d[h])<=hypot(p->XC2D[h+1]-p->XC2D[h],p->YC2D[h+1]-p->YC2D[h]))
+        k|=2;
+
+        m[q]=(unsigned char)k;
+    }
+    });
+}
+
+void sflow_device::bed_set(lexer *p,fdm2D *b)
+{
+    mild_beds(p,b);
+
     const bool two=(P.mode&2)!=0;
     const int E=SFA_ETA0+(si ? le : 0), L=SFA_EL0+(si ? le : 0);
 

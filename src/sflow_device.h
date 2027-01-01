@@ -86,6 +86,7 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_MET,                            // curvilinear grid (G 50): SX1 SY1 LEN1 SX2 SY2 LEN2 AREA2D of the cells, 7 numbers each
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
                 SFA_FL,                             // 1 a cell of the fluid, 0 a solid and the halo (bytes)
+                SFA_MLD,                            // the bed to the next cell not steeper than 1:1: bit 1 in x, 2 in y (bytes)
                 SFA_EWT,                            // 1 a cell at an edge with a given level above its bed (set_edgewet)
                 SFA_N};
 
@@ -505,7 +506,8 @@ public:
     //  b to the device, the water column of the cells is kept
     std::function<void()> bed_step;
     void bed_pull(lexer*,fdm2D*);
-    void bed_set(fdm2D*);
+    void mild_beds(lexer*,fdm2D*);
+    void bed_set(lexer*,fdm2D*);
     void bed_here();
     //  ... a block of a multi-block grid, its step and sweep done: the sweep again with the new bed
     void bed_sweep();

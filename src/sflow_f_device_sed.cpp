@@ -69,7 +69,7 @@ void sflow_f::device_sediment(lexer *p, fdm2D *b, ghostcell *pgc)
 
     pgc->gcsl_start4(p,b->depth,50);
 
-    pdev->bed_set(b);
+    pdev->bed_set(p,b);
     device_walls(p,b,pgc);
 
     if(pdmb!=nullptr)
