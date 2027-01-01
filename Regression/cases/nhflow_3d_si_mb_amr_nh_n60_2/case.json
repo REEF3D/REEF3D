@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_si_mb_amr_nh",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_mb_amr_nh",
+ "same_as_rtol": 0.01,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "curvilinear",
+  "multiblock",
+  "device"
+ ],
+ "covers": [
+  "nhflow_device_mb: the coupled system of eta and the pressure with refined patches (nhflow_device_mb_lv.cpp)"
+ ],
+ "description": "nhflow_3d_si_mb_amr_nh on the reference device in single precision (N 60 2): the coupled system of eta and the pressure of all grids and levels on the device.",
+ "architect": "Hans Bihs"
+}
