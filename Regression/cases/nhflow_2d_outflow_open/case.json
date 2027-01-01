@@ -1,0 +1,15 @@
+{
+ "description": "NHFLOW, outflow open for long waves (B 77 5): a wave of 5 cm, 10 m long, on a current of 0.5 m/s, 1.1 m deep, runs out through the level F 62 1.1 m with the discharge W 10. At the gauge 10 m before the outflow 6 % of its height comes back, with the level held (B 77 1) 71 %.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 580,
+ "tags": [
+  "quick",
+  "2d",
+  "nhflow",
+  "outflow"
+ ],
+ "covers": [
+  "ioflow_f::outflow_open_level (NHFLOW), fsfinflow_nhflow"
+ ]
+}

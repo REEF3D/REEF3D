@@ -1971,6 +1971,7 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `sflow_2d_narrow_channel_1cell` (+ `_si`) | 1 | SFLOW channel one cell wide between dry banks stays wet (patch 0006) |
 | `sflow_1d_outflow_level_below_zero` (+ `_si`) | 1 | SFLOW river with the bed below the datum, outflow level F 62 -1.53 m, start from a lake at F 60 (patch 0001) |
 | `sflow_1d_outflow_level_ramp`, `nhflow_2d_outflow_level_ramp` | 1 | the level at the outflow from F 60 to F 62 in the first F 64 100 s, SFLOW and NHFLOW: F 64 is a time since patch CFD AMR speed/0211, before a number of iterations |
+| `sflow_1d_outflow_open`, `sflow_1d_si_outflow_open`, `nhflow_2d_outflow_open`, `cfd_2d_outflow_open` | 1 | B 77 5, the outflow open for long waves: a wave of 5 cm runs out on a current through the level F 62; less than 6 % of it comes back at the gauge, 71 to 97 % with the level held (B 77 1). SFLOW explicit and semi-implicit, NHFLOW, CFD with the level set |
 | `cfd_2d_channel_kepsilon_stretched_ifou` | 1 | CFD open channel on a grid stretched in x (B 101 1, B 111 2.0), k-ε with implicit first-order upwind T 12 1: per-face conservative upwind |
 | `nhflow_2d_bump_ediff` | 1 | NHFLOW 2D flow over a bump, constant viscosity, explicit momentum diffusion A 512 1: σ face metrics, A 513 wall rule (no no-slip bed from the A 518 2 ghost), viscous time-step limit |
 | `nhflow_3d_bank_kepsilon` | 1 | NHFLOW 3D channel with a sloping bank (T 62) and a shoreline along x, k-ε: zero gradient of k and ε towards dry columns |

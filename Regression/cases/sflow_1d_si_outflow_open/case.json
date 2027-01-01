@@ -1,0 +1,16 @@
+{
+ "description": "SFLOW semi-implicit (A 210 11), outflow open for long waves (B 77 5): a wave of 5 cm, 10 m long, on a current of 0.5 m/s, 1.1 m deep, runs out through the level F 62 1.1 m with the discharge W 10. At the gauge 10 m before the outflow 4 % of its height comes back, with the level held (B 77 1) 88 %.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 106,
+ "tags": [
+  "quick",
+  "1d",
+  "sflow",
+  "outflow",
+  "semi_implicit"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_setup: radiating outflow faces with the level F 62 at the discharge W 10"
+ ]
+}
