@@ -34,11 +34,11 @@ Architect: Hans Bihs
 //   d->FBNEAR        the columns near the solid; the scheme is unchanged beyond them
 // Cells: solid columns (open part below nhflow_solid_cutmin) at rest, DF -1. In the cut columns no velocity through the wall;
 // columns with less than half of their water follow the open water next to them for the rest (as in the semi-implicit step:
-// their explicit terms are those of a much smaller cell). A 517 0: no slip, the cut columns at rest.
+// their explicit terms are those of a much smaller cell).
 //
 // One Cartesian grid. As before (whole cells) for solids that cover a part of the depth, with other bodies, VRANS, mesh
-// refinement, blocks, and with the fourth-order projection (A 508 1) and the implicit cross terms (A 529 1).
-// Environment NHCUT=0: off.
+// refinement, blocks, and with the fourth-order projection (A 508 1), the implicit cross terms (A 529 1) and no slip (A 517 0).
+// The log says why. Environment NHCUT=0: off.
 // ---------------------------------------------------------------------------
 
 #include"nhflow_forcing.h"
@@ -57,14 +57,41 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     const char *env = getenv("NHCUT");
 
-    if(d->openfix || (env!=nullptr && atoi(env)==0))
+    if(d->openfix || solid_flag!=1 || (p->A510!=2 && p->A510!=3) || amr_grid || p->amr_patch!=0)
     return;
 
-    if(solid_flag!=1 || (p->A510!=2 && p->A510!=3) || p->A534==1 || (p->A520!=1 && p->A520!=2) || p->A508==1 || p->A529==1
-    || floating_flag==1 || dlm_flag==1 || amr_grid || p->amr_patch!=0 || p->X10>0 || p->X13>0 || p->X330>0 || p->Z30>0 || p->Z40>0
-    || p->B200>0 || p->A599==1 || p->G1>0 || p->geo_mb>0 || p->geo_curv==1 || p->j_dir==0 || p->knoz<1 || d->thinbody!=nullptr
-    || d->MBETA!=nullptr)
-    return;
+    // whole cells instead, and why (once: at the first stage, the last try)
+    auto off = [&](const char *why)
+    {
+        if(openlate && p->mpirank==0)
+        cout<<"NHFLOW: no open cell faces at the fixed solids ("<<why<<"), whole cells"<<endl;
+    };
+
+    if(env!=nullptr && atoi(env)==0)
+    return off("NHCUT=0");
+
+    if(p->j_dir==0 || p->knoz<1)
+    return off("2D");
+
+    if(p->geo_curv==1)
+    return off("curvilinear grid G 50");
+
+    if(p->geo_mb>0 || p->G1>0)
+    return off("blocks or mesh refinement");
+
+    if(p->A534==1 || (p->A520!=1 && p->A520!=2) || p->A508==1 || p->A529==1)
+    return off("A 534 1, A 508 1, A 529 1 or not A 520 1, 2");
+
+    // the cut columns at rest, their faces open for the fluxes: the velocities grew without limit after 20 to 35 s
+    if(p->A517==0)
+    return off("no slip A 517 0 in the explicit schemes");
+
+    if(floating_flag==1 || dlm_flag==1 || p->X10>0 || p->X13>0 || p->X330>0 || p->Z30>0 || p->Z40>0 || p->A599==1
+    || d->thinbody!=nullptr || d->MBETA!=nullptr)
+    return off("other bodies or structures");
+
+    if(p->B200>0)
+    return off("porous structures B 200");
 
     openS = std::make_shared<slice4>(p);
     openB = std::make_shared<slice4>(p);
@@ -80,7 +107,7 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     };
 
     if(!nhflow_solid_columns(p,d,pgc,S))
-    return;
+    return off("a solid covers a part of the water depth");
 
     exch(S);
 
@@ -109,7 +136,7 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
     if(pgc->globalisum(nc)==0)
-    return;
+    return off("they take no part of a column: outside of the water or much thinner than a cell");
 
     exch(B);
 
@@ -235,7 +262,7 @@ void nhflow_forcing::open_faces_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, do
 
     double un=0.0, vn=0.0, wn=0.0;      // the velocity after the forcing
 
-        if(b>0.0 && p->A517!=0)
+        if(b>0.0)
         {
         double nx = (S(i+1,j)-S(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
         double ny = (S(i,j+1)-S(i,j-1))/(p->DYP[JP]+p->DYP[JM1]);

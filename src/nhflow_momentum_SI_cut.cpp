@@ -35,7 +35,7 @@ Architect: Hans Bihs
 //    than half of their water follow the open water next to them
 //  - columns with less than nhflow_solid_cutmin water are solid (df_columns: walls of the solve)
 // One Cartesian grid without 6DOF bodies and VRANS. Solids that cover a part of the depth only: as before (df_faces).
-// Environment NHCUT=0: off, whole columns as before (comparisons).
+// The log says why. Environment NHCUT=0: off, whole columns as before (comparisons).
 // ---------------------------------------------------------------------------
 
 #include"nhflow_momentum_SI.h"
@@ -55,16 +55,39 @@ void nhflow_momentum_SI::cut_geometry(lexer *p, fdm_nhf *d, ghostcell *pgc)
     static const char *env = getenv("NHCUT");
     dfcut = false;
 
-    if(env!=nullptr && atoi(env)==0)
+    // whole columns instead, and why (at the start, and when it changes in the run)
+    auto off = [&](const char *why)
+    {
+        if(cutsaid!=2 && p->mpirank==0)
+        cout<<"NHFLOW SI: no cut columns at the fixed solids ("<<why<<"), whole columns"<<endl;
+
+        cutsaid = 2;
+    };
+
+    if(pnhfdf==nullptr || pnhfdf->solid_flag!=1 || patch)
     return;
 
-    if(pnhfdf==nullptr || pnhfdf->solid_flag!=1 || fbon || vr || patch || prun!=nullptr || p->geo_curv==1 || p->geo_mb>0
-    || p->G1>0 || p->j_dir==0 || p->knoz<1)
-    return;
+    if(env!=nullptr && atoi(env)==0)
+    return off("NHCUT=0");
+
+    if(p->j_dir==0 || p->knoz<1)
+    return off("2D");
+
+    if(p->geo_curv==1)
+    return off("curvilinear grid G 50");
+
+    if(p->geo_mb>0 || p->G1>0 || prun!=nullptr)
+    return off("blocks or mesh refinement");
+
+    if(fbon)
+    return off("6DOF body");
+
+    if(vr)
+    return off("porous structures");
 
     // the distance of the columns to the solid; a solid that covers a part of the depth: no cut columns
     if(!nhflow_solid_columns(p,d,pgc,dfS))
-    return;
+    return off("a solid covers a part of the water depth");
 
     exchange4(p,pgc,dfS);
 
@@ -93,7 +116,7 @@ void nhflow_momentum_SI::cut_geometry(lexer *p, fdm_nhf *d, ghostcell *pgc)
     dfcut = pgc->globalisum(nc)>0;
 
     if(!dfcut)
-    return;
+    return off("they take no part of a column: outside of the water or much thinner than a cell");
 
     exchange4(p,pgc,dfB);
 
@@ -122,9 +145,9 @@ void nhflow_momentum_SI::cut_geometry(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // forces P 81)
     cut_flags(p,pgc);
 
-    if(!cutsaid)
+    if(cutsaid!=1)
     {
-    cutsaid = true;
+    cutsaid = 1;
     double A=0.0;
     SLICELOOP4
     A += (1.0-dfB(i,j))*p->DXN[IP]*p->DYN[JP];
