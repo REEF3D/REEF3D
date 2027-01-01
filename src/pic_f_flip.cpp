@@ -376,6 +376,8 @@ void pic_f::stage_convection(lexer *p, int c, double w, field &f)
 // behind the dam (0.2 m of water into 0.05 m, 8 and 2 cells) 3.6 % of the momentum were missing, 1.5 % into 0.1 m.
 // Of the faces at the surface (next to the air and in it) the difference
 //     sum (theta V d - m d)
+// (d without the part of the body force along the component, W 20 and the motion of the tank B 181, B 191: it acts on the
+// water of the particles, m; with it the water of a channel on a tilted bed went 26 % too fast at a depth of 1.6 cells)
 // goes back to its column of faces, at the surface (column_weight); not in the relaxation zones, around floating
 // bodies, at the faces of the direct forcing (D 1 1) and in columns of less than half a cell of water
 void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
@@ -568,10 +570,45 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
     const int *flag = c==0 ? p->flag1 : p->flag2;
     const int di = c==0, dj = c==1;
 
+    // the body force over the step (momentum_rk::isource, jsource)
+    const double dg = (c==0 ? a->gi + p->W29_x : a->gj + p->W29_y)*(dtvelocity>0.0 ? dtvelocity : p->dt);
+
+    // D 1 2: the closed part of the column of faces in cells, the height of the wall
+    const bool walls = p->D1==2 && solid_walls(p);
+    auto wall = [&](int i, int j)
+    {
+        double h = 0.0;
+        for(int k=0; k<p->knoz; ++k)
+        h += 1.0 - solid_face_aperture(p,a,i,j,k,di,dj,0);
+        return h;
+    };
+
     auto part = [&](int i0, int i1)
     {
     for(int i=(patch && i0==0 ? -di : i0); i<i1; ++i)
     for(int j=(patch ? -dj : 0); j<p->knoy; ++j)
+    {
+    // a thin layer on a sloping wall: the part of the wall in the pressure force is that of the pressure in the cell
+    // centres, and with the surface and the wall in the same cells theta times the open part is not the water of the
+    // face. All of the water of a layer that slides down has the acceleration d, m d is its force. The difference
+    // held a layer of one cell back, on 1:3 it was 17 % too slow.
+    // Nothing up to 1.5 cells of water, all from 2.5 (a step or a vertical wall next to the column: as before)
+    double thin = 1.0;
+
+    if(walls)
+    {
+        const double dh = std::fabs(wall(i+di,j+dj) - wall(i-di,j-dj));
+
+        if(dh>1.0e-6 && dh<3.0)
+        {
+            double h = 0.0;
+            for(int k=0; k<p->knoz; ++k)
+            h += fmass[c][cell_index(p,i,j,k)]/cellvolume(p,i,j,k);
+
+            thin = std::max(0.0,std::min(1.0,h-1.5));
+        }
+    }
+
     for(int k=0; k<p->knoz; ++k)
     {
         const int n = cell_index(p,i,j,k);
@@ -591,7 +628,7 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
         {
             const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k);
             const bool w0 = f0>=wet, w1 = f1>=wet;
-            const double d = e.V[n] - o.V[n];
+            const double d = e.V[n] - o.V[n] - dg;
 
             if(!w0 && !w1)
             s = -m*d;
@@ -607,7 +644,8 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
             }
         }
 
-        add(i,j,k,s+(clip[c].empty() ? 0.0 : clip[c][n]),m+mb,(m+mb)*column_weight(p,a,i,j,k,di,dj),out);
+        add(i,j,k,thin*s+(clip[c].empty() ? 0.0 : clip[c][n]),m+mb,(m+mb)*column_weight(p,a,i,j,k,di,dj),out);
+    }
     }
     };
 
@@ -661,9 +699,9 @@ void pic_f::g2p_one(lexer *p, fdm *a, pic_data &q, double dtv, double far)
     // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
     if(single ? value(p,a->phi,4,at)<far : ballistic(p,a,q))
     {
-    q.u += dtv*p->W20;
-    q.v = p->j_dir==1 ? q.v + dtv*p->W21 : 0.0;
-    q.w += dtv*p->W22;
+    q.u += dtv*a->gi;
+    q.v = p->j_dir==1 ? q.v + dtv*a->gj : 0.0;
+    q.w += dtv*a->gk;
     drop_stop(p,a,q);
 
         for(int m=0; m<9; ++m)
