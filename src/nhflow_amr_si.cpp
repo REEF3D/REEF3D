@@ -43,6 +43,7 @@ Architect: Hans Bihs
 #include<Eigen/Sparse>
 #include<Eigen/SparseLU>
 #include<iomanip>
+#include<algorithm>
 
 // Hydrostatic semi-implicit free surface (A 510 12/13) on the multi-block grid (G 50 1, DIVEMesh R 20 1) and with mesh
 // refinement (G 1).
@@ -673,7 +674,7 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
         });
 
         // one eta system over all grids; with the non-hydrostatic pressure (A 520 > 0) the coupled eta-phi system over
-        // the level-0 grids (the estimate pass of tp2: the eta system with the phi face terms of the step before)
+        // all grids (the estimate pass of tp2: the eta system with the phi face terms of the step before)
         if(gsi(-1)->nh && !estimate)
         si_nh_solve(p,pgc);
 
@@ -980,8 +981,9 @@ void nhflow_amr::longrun_grids(nhflow_longrun *lr)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// A 520 > 0 on a multi-block grid: the coupled eta-phi system of the non-hydrostatic pressure (nhflow_momentum_SI_nh.cpp)
-// over the level-0 grids (the native grid and the blocks), as one system in place of the eta system of si_solve.
+// A 520 > 0 on a multi-block grid or with mesh refinement: the coupled eta-phi system of the non-hydrostatic pressure (nhflow_momentum_SI_nh.cpp)
+// over the level-0 grids (the native grid and the blocks) and the patches, as one system in place of the eta system of
+// si_solve.
 //
 // The unknowns are those of the own columns of every grid (rsi_own: the native grid without its ring, a block without
 // the cells around it). Every grid keeps its operator, assembled from its face derivatives as on one grid
@@ -1009,8 +1011,21 @@ void nhflow_amr::longrun_grids(nhflow_longrun *lr)
 // the other 12 (a quarter of the non-hydrostatic cost: 13.2 s); 7.5 iterations per step either way, at A 506 1e-10 the
 // same water levels to 1e-11 m (1 and 2 ranks).
 // Wetting and drying (A 537 1): the pattern of the mass rows iterated over all grids together, from all wet, at most 20
-// passes. Not yet: patches (G 1), the non-orthogonal iteration of nhco (one solve per step), the lagged preconditioner of
-// nh_solve_mg (rebuilt every step).
+// passes. Not yet: the non-orthogonal iteration of nhco (one solve per step), the lagged preconditioner of nh_solve_mg
+// (rebuilt every step).
+//
+// Patches (G 1, fixed: G 2 0): the unknowns are those of the leaf columns of all grids, the native grid, the blocks and
+// the patches of every level, as in the eta system (rsi_solve). A covered column holds the mean of its children
+// (rsi_restrict, si_nh_restrict), the columns around a patch those of a patch of the same level or the values
+// interpolated from the coarser level. A coarse face next to a patch carries the discharge of its two fine faces in every
+// layer, in the residual (si_match_layers) and in the product (si_nh_match: the rows of the two columns of the face
+// changed by the difference of the discharges), so volume and the layer constraint are kept across the levels. The
+// preconditioner is one sweep over the levels, coarse to fine: the Schwarz cycle of the level-0 grids with rows on the
+// covered columns too, interpolated to the patches, then the cycle of the patches of each level with the residual of
+// the composite system. Standing wave with kh 3.1 (2 m long, 1 m deep, 16 coarse cells per wave) after 2 s: a patch over the
+// whole basin gives the uniform fine grid to 8e-5 m (the start interpolated), inside a patch over the middle the error of
+// the coarse grid falls from 9.7e-4 to 1.3e-4 m; 10 to 13 iterations at A 506 1e-8 (7 with the patch over the basin).
+// Groups of dry columns (si_islands) that reach the edge of a patch count as connected to the water.
 // ---------------------------------------------------------------------------------------------------------------------
 namespace
 {
@@ -1028,12 +1043,14 @@ struct nhmb_grid
     lexer *q = nullptr;
     fdm_nhf *d = nullptr;
     nhflow_momentum_SI *m = nullptr;
+    int lev = 0;
     int nx = 0, ny = 0, N = 0;
     bool h = false;                 // no non-hydrostatic own column: eta alone (Bg = 1), else Bg = B
     int Bg = 0;
     size_t off = 0, n = 0;          // the box of the grid in the composite vector (Bg per box column)
     std::vector<int> cix, ciy;      // the columns of the residual (SLICELOOP4 order)
     std::vector<char> own;          // per box column (ii ny + jj)
+    std::vector<char> cov;          // the own columns that a finer patch covers (no row in the system)
     std::vector<double> xr, F0, y;  // residual vectors (SLICELOOP4 order)
     bool sub = false;               // the preconditioner on the own rectangle box (i0, j0, nx, ny)
     int box[4] = {0,0,0,0};
@@ -1047,7 +1064,9 @@ int nhflow_amr::si_islands(std::vector<std::vector<char>> &pw, const std::functi
     std::vector<int> ig(P.size()+1,-1);
     ig[0] = 0;
 
-    for(int id : lev[0])
+    // (the native grid, the blocks, the patches by level: the order of si_all)
+    for(int l=0; l<=(si_lv ? maxlev : 0); ++l)
+    for(int id : lev[l])
     {
     ig[id+1] = int(G.size());
     G.push_back(id);
@@ -1084,7 +1103,7 @@ int nhflow_amr::si_islands(std::vector<std::vector<char>> &pw, const std::functi
         {
             const int s0 = int(lij(q0,ii,jj));
 
-            if(pw[m][s0]!=0 || mark[m][s0] || !rsi_own(G[m],ii,jj))
+            if(pw[m][s0]!=0 || mark[m][s0] || !rsi_leaf(G[m],ii,jj) || !rsi_own(G[m],ii,jj))
             continue;
 
             comp.assign(1,std::pair<int,int>(m,s0));
@@ -1117,6 +1136,10 @@ int nhflow_amr::si_islands(std::vector<std::vector<char>> &pw, const std::functi
                     if(!rsi_own(G[a],i1,j1))
                     t = src[a][nb[f]];
 
+                    // (next to another level: open)
+                    else if(!rsi_leaf(G[a],i1,j1))
+                    t.first = -1;
+
                     if(t.first<0 || pw[t.first][t.second]!=0)
                     {
                     out = true;
@@ -1143,6 +1166,164 @@ int nhflow_amr::si_islands(std::vector<std::vector<char>> &pw, const std::functi
     return nisl;
 }
 
+// PHI of the covered columns: the mean of their children (with their areas), finest level first
+void nhflow_amr::si_nh_restrict()
+{
+    const int K = p0->knoz;
+
+    for(int l=maxlev; l>=1; --l)
+    block_up(l,K,7690+l,
+             [&](reefamr_patch *q, int id, int kb, double *v)
+             {
+                 lexer *pp = q->pp;
+                 const double *f = gsi(id)->PHI;
+                 const int nby = q->ny>>sy;
+                 const int i0 = EXT+2*(kb/nby), j0 = EY+ychild(kb%nby);
+                 double w[4] = {0.5,0.5,0.0,0.0};
+                 if(sy==1)
+                 w[0] = w[1] = w[2] = w[3] = 0.25;
+                 if(pp->geo_curv==1)
+                 cw4(pp,i0,j0,w);
+
+                 for(int k=0; k<K; ++k)
+                 {
+                 v[k] = w[0]*f[cidx(pp,i0,j0,k)] + w[1]*f[cidx(pp,i0+1,j0,k)];
+                 if(sy==1)
+                 v[k] += w[2]*f[cidx(pp,i0,j0+1,k)] + w[3]*f[cidx(pp,i0+1,j0+1,k)];
+                 }
+             },
+             [&](const reefamr_block &B, int key, const double *v)
+             {
+                 double *f = gsi(B.g)->PHI;
+                 for(int k=0; k<K; ++k)
+                 f[cidx(glex(B.g),B.ic,B.jc,k)] = v[k];
+             });
+}
+
+// etaI and PHI of level l-1 (own and covered columns set) interpolated to the children on level l, added to the columns
+// vec(g,i,j) of a composite vector
+void nhflow_amr::si_nh_prolong(int l, const std::function<double*(int g, int ii, int jj)> &vec)
+{
+    const int K = p0->knoz, nv = K+1;
+
+    // the cells around the grids of the coarser levels
+    xslice(1,7680,[&](int g, int k) -> slice* { return &gsi(g)->etaI; });
+
+    for(int m=1; m<l; ++m)
+    fill_run(m,1,7700+m,
+             [&](const reefamr_fill &f, double *v)
+             {
+                 v[0] = f.kind==0 ? gsi(f.g)->etaI(f.si,f.sj)
+                      : (f.kind==1 ? rsi_interp(f.g,gsi(f.g)->etaI,f.si,f.sj,f.ox,f.oy) : 0.0);
+             },
+             [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w) { gsi(id)->etaI(f.di,f.dj) = w[0]; });
+
+    si_fill3(sipgc,1,7690,[&](int g, int c) -> double* { return gsi(g)->PHI; });
+
+    block_down(l,4*nv,7710+l,
+               [&](const reefamr_block &B, int key, double *w)
+               {
+                   lexer *q = glex(B.g);
+                   for(int a=0;a<2;++a)
+                   for(int e=0;e<=sy;++e)
+                   {
+                       const int ox = a==0 ? -1 : 1, oy = (sy==0) ? 0 : (e==0 ? -1 : 1);
+                       double *v = w + (2*a+e)*nv;
+                       double w1[25];
+                       v[0] = rsi_interp(B.g,gsi(B.g)->etaI,B.ic,B.jc,ox,oy);
+                       pweights(q,B.ic,B.jc,ox,oy,w1,1);
+                       for(int k=0; k<K; ++k)
+                       v[1+k] = pq3w(gsi(B.g)->PHI,q,B.ic,B.jc,k,true,w1);
+                   }
+               },
+               [&](reefamr_patch *q, int id, int kb, const double *w)
+               {
+                   const int nby = q->ny>>sy;
+                   for(int a=0;a<2;++a)
+                   for(int e=0;e<=sy;++e)
+                   {
+                       double *v = vec(id,EXT+2*(kb/nby)+a,EY+ychild(kb%nby)+e);
+                       if(v==nullptr)
+                       continue;
+                       const bool act = gsi(id)->nAct[lij(q->pp,EXT+2*(kb/nby)+a,EY+ychild(kb%nby)+e)]!=0;
+                       for(int t=0; t<nv; ++t)
+                       v[t] += (t==0 || act) ? w[(2*a+e)*nv+t] : 0.0;
+                   }
+               });
+}
+
+// the product of the coupled system next to the patches (etaI, PHI: the vector with the cells around the grids): a coarse
+// face takes the mean discharge of its fine faces, the rows of the leaf columns on both sides change with it
+void nhflow_amr::si_nh_match(const std::function<double*(int g, int ii, int jj)> &row)
+{
+    const int K = p0->knoz;
+    std::vector<double> f(K);
+    rsm_begin(K);
+
+    for(int g : rsi_grids())
+    {
+        if(g<0 || P[g]->lev<1)
+        continue;
+
+        for(int side=0; side<4; ++side)
+        for(int r=0; r<rsm_count(g,side); ++r)
+        {
+            int dir,fi,fj;
+            rsm_face(g,side,r,dir,fi,fj);
+            gsi(g)->nh_flux_lin(glex(g),dir,fi,fj,rsm_slot(g,side,r));
+        }
+    }
+
+    for(int l=maxlev; l>=1; --l)
+    rsm_send(l,8760);
+
+    for(int g : rsi_grids())
+    {
+        nhflow_momentum_SI *m = gsi(g);
+        lexer *q = glex(g);
+        std::vector<int> col;
+        std::vector<long> set;
+
+        rsm_take(g,[&](int dir, int fi, int fj, const double *v, int sgn)
+        {
+            if(m->mCx.empty())
+            {
+            m->mCx.assign(m->lN,0.0);
+            m->mCy.assign(m->lN,0.0);
+            }
+
+            m->nh_flux_lin(q,dir,fi,fj,f.data());
+            std::vector<double> &C = dir==1 ? m->mCx : m->mCy;
+            for(int k=0; k<K; ++k)
+            {
+            const int n = cidx(q,fi,fj,k);
+            C[n] = sgn*v[k] - f[k];
+            }
+
+            set.push_back(dir==1 ? cidx(q,fi,fj,0) : -1-long(cidx(q,fi,fj,0)));
+            col.push_back(fi);
+            col.push_back(fj);
+            col.push_back(fi + (dir==1 ? 1 : 0));
+            col.push_back(fj + (dir==1 ? 0 : 1));
+        });
+
+        // every column once
+        std::vector<std::pair<int,int>> cc;
+        for(size_t n=0; n<col.size(); n+=2)
+        cc.push_back(std::pair<int,int>(col[n],col[n+1]));
+        std::sort(cc.begin(),cc.end());
+        cc.erase(std::unique(cc.begin(),cc.end()),cc.end());
+
+        for(const std::pair<int,int> &c : cc)
+        if(double *r = row(g,c.first,c.second))
+        m->nh_flux_row(q,c.first,c.second,r);
+
+        for(long n : set)
+        for(int k=0; k<K; ++k)
+        (n>=0 ? m->mCx[n+k] : m->mCy[-1-n+k]) = 0.0;
+    }
+}
+
 void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
 {
     const double t0 = pgc->timer();
@@ -1153,12 +1334,20 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
     std::vector<nhmb_grid> G;
     size_t ntot = 0;
 
-    si_each(pgc,[&](int g, lexer *q, fdm_nhf *dd, nhflow_momentum_SI *m, nhflow_stage_obj &S)
+    // with patches (G 1): all grids, the rows of their leaf columns; the grids of a level in the order of si_all
+    const bool lv = si_lv;
+
+    if(lv && (rsi_layout!=regrids || rsi_ix.size()!=P.size()+1))
+    rsi_setup();
+
+    si_all(pgc,[&](int g, lexer *q, fdm_nhf *dd, nhflow_momentum_SI *m, nhflow_stage_obj &S)
     {
         nhmb_grid c;
+        c.lev = g<0 ? 0 : P[g]->lev;
         c.g = g; c.q = q; c.d = dd; c.m = m;
         c.nx = q->knox; c.ny = q->knoy;
         c.own.assign((size_t)c.nx*c.ny,0);
+        c.cov.assign((size_t)c.nx*c.ny,0);
 
         for(int ii=0; ii<c.nx; ++ii)
         for(int jj=0; jj<c.ny; ++jj)
@@ -1169,7 +1358,7 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
                 c.cix.push_back(ii);
                 c.ciy.push_back(jj);
                 if(rsi_own(g,ii,jj))
-                c.own[(size_t)ii*c.ny + jj] = 1;
+                (!lv || rsi_leaf(g,ii,jj) ? c.own : c.cov)[(size_t)ii*c.ny + jj] = 1;
             }
         }
 
@@ -1191,7 +1380,7 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
         if(g<0)
         MPI_Allreduce(MPI_IN_PLACE,&act,1,MPI_INT,MPI_MAX,pgc->mpi_comm);
 
-        c.h = NHH && act==0;
+        c.h = NHH && act==0 && !lv;
         c.Bg = c.h ? 1 : B;
         c.off = ntot;
         c.n = (size_t)c.nx*c.ny*c.Bg;
@@ -1200,20 +1389,36 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
         G.push_back(std::move(c));
     });
 
-    // the grids in the order of si_each (the native grid first, then the blocks of this rank)
+    // the grids in the order of si_all (the native grid first, then the blocks of this rank, the patches by level)
     auto each = [&](const std::function<void(nhmb_grid&)> &f)
     {
         size_t ig = 0;
-        si_each(pgc,[&](int g, lexer *q, fdm_nhf *dd, nhflow_momentum_SI *m, nhflow_stage_obj &S)
+        si_all(pgc,[&](int g, lexer *q, fdm_nhf *dd, nhflow_momentum_SI *m, nhflow_stage_obj &S)
         {
             f(G[ig++]);
         });
     };
 
+    std::vector<int> gix(P.size()+1,-1);
+    for(size_t n=0; n<G.size(); ++n)
+    gix[G[n].g+1] = int(n);
+
     // the cells around the grids: etaI and PHI from the cells they stand for
+    // (patches: the covered columns are the mean of their children, the columns around a patch interpolated)
+    auto fill_eta = [&]()
+    {
+        if(lv)
+        rsi_fill(7680,[&](int g) -> slice& { return gsi(g)->etaI; });
+
+        else
+        xslice(1,7680,[&](int g, int k) -> slice* { return &gsi(g)->etaI; });
+    };
+
     auto fill = [&]()
     {
-        xslice(1,7680,[&](int g, int k) -> slice* { return &gsi(g)->etaI; });
+        fill_eta();
+        if(lv)
+        si_nh_restrict();
         si_fill3(pgc,1,7690,[&](int g, int c) -> double* { return gsi(g)->PHI; });
     };
 
@@ -1222,7 +1427,19 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
     {
         each([&](nhmb_grid &c){ c.m->nh_load(c.q,pgc,c.xr); });
         fill();
-        each([&](nhmb_grid &c){ c.m->nh_eval(c.q,c.d,pgc,c.xr,useF0 ? c.F0 : c.y,zero,rows); });
+
+        // (rsi_fill sets the cells behind the open boundaries as well)
+        if(lv)
+        rsi_bound();
+
+        each([&](nhmb_grid &c){ c.m->nh_eval(c.q,c.d,pgc,c.xr,useF0 ? c.F0 : c.y,zero,rows && !lv); });
+
+        // the coarse faces next to the patches carry the discharge of the fine ones
+        if(rows && lv)
+        {
+        si_match_layers();
+        each([&](nhmb_grid &c){ c.m->nh_rows(c.q,c.d,pgc,c.xr,useF0 ? c.F0 : c.y); });
+        }
     };
 
     // vf = v with the columns around the grids from the columns they stand for: the own values of all grids into etaI
@@ -1265,11 +1482,11 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
         });
     };
 
-    auto zero_other = [&](nhmb_grid &c, double *v)
+    auto zero_other = [&](nhmb_grid &c, double *v, bool cov=false)
     {
         for(int ii=0; ii<c.nx; ++ii)
         for(int jj=0; jj<c.ny; ++jj)
-        if(!c.own[(size_t)ii*c.ny + jj])
+        if(!c.own[(size_t)ii*c.ny + jj] && !(cov && c.cov[(size_t)ii*c.ny + jj]))
         for(int t=0; t<c.Bg; ++t)
         v[c.off + ((size_t)ii*c.ny + jj)*c.Bg + t] = 0.0;
     };
@@ -1289,16 +1506,26 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
             c.m->nhmg->matvec(xf.data()+c.off,y+c.off);
             zero_other(c,y);
         });
+
+        if(lv)
+        si_nh_match([&](int g, int ii, int jj) -> double*
+        {
+            nhmb_grid &c = G[gix[g+1]];
+            const size_t qb = (size_t)ii*c.ny + jj;
+            return (ii>=0 && ii<c.nx && jj>=0 && jj<c.ny && c.own[qb]) ? y + c.off + qb*B : nullptr;
+        });
     };
 
-    // z = M^-1 r: restricted additive Schwarz with overlap, one cycle of every grid on its own and overlap rows with the
-    // residual of the overlap from the grids that hold those columns, z kept on the own columns
-    auto vcycle = [&](const double *r, double *z)
+    // restricted additive Schwarz with overlap over the grids of a level, one cycle of every grid on its own and overlap rows
+    // with the residual rf (the overlap from the grids that hold those columns), z kept on the own columns (and the covered
+    // ones, which have a row in the matrix of the preconditioner)
+    auto cycle = [&](int l, double *z)
     {
-        fillbox(r,rf);
-
         each([&](nhmb_grid &c)
         {
+            if(c.lev!=l)
+            return;
+
             const int Bg = c.Bg;
             if(c.sub)
             {
@@ -1322,8 +1549,78 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
             else
             (c.h ? c.m->nhmh : c.m->nhmg)->vcycle(rf.data()+c.off,z+c.off);
 
-            zero_other(c,z);
+            zero_other(c,z,true);
         });
+    };
+
+    // v on the patches of level l += v of level l-1 interpolated (own and covered columns)
+    auto prolong = [&](std::vector<double> &v, int l)
+    {
+        each([&](nhmb_grid &c)
+        {
+            nhflow_momentum_SI *m = c.m;
+            for(int n=0; n<c.N; ++n)
+            {
+                const int ii = c.cix[n], jj = c.ciy[n];
+                const size_t qb = (size_t)ii*c.ny + jj;
+                const bool in = c.lev<l && (c.own[qb] || c.cov[qb]);
+                const double *vc = v.data() + c.off + qb*B;
+                m->etaI(ii,jj) = in ? vc[0] : 0.0;
+                for(int k=0; k<K; ++k)
+                m->PHI[m->lso + ii*m->lsi + jj*m->lsj + k] = in ? vc[1+k] : 0.0;
+            }
+        });
+
+        si_nh_prolong(l,[&](int g, int ii, int jj) -> double*
+        {
+            nhmb_grid &c = G[gix[g+1]];
+            const size_t qb = (size_t)ii*c.ny + jj;
+            return (c.own[qb] || c.cov[qb]) ? v.data() + c.off + qb*B : nullptr;
+        });
+    };
+
+    // z = M^-1 r.  Without patches one Schwarz cycle of the level-0 grids; with patches a sweep over the levels (FAC): the
+    // cycle of level 0 with the covered rows (the mean of the residual of their children), interpolated to the patches,
+    // then level by level the cycle of the patches with the residual of the composite system
+    std::vector<double> zz, zw, zd;
+    auto vcycle = [&](const double *r, double *z)
+    {
+        fillbox(r,rf);
+
+        if(!lv)
+        {
+        cycle(0,z);
+        return;
+        }
+
+        zz.assign(ntot,0.0);
+        zw.assign(ntot,0.0);
+        cycle(0,zz.data());
+
+        for(int l=1; l<=maxlev; ++l)
+        prolong(zz,l);
+
+        for(int l=1; l<=maxlev; ++l)
+        {
+            // (the residual of the coarser columns too: the overlap of the patches takes it; 6 iterations, 10 without)
+            matvec(zz.data(),zw.data());
+            for(size_t q=0; q<ntot; ++q)
+            zw[q] = r[q] - zw[q];
+            each([&](nhmb_grid &c){ zero_other(c,zw.data()); });
+
+            fillbox(zw.data(),rf);
+            zd.assign(ntot,0.0);
+            cycle(l,zd.data());
+
+            for(int m=l+1; m<=maxlev; ++m)
+            prolong(zd,m);
+
+            for(size_t q=0; q<ntot; ++q)
+            zz[q] += zd[q];
+        }
+
+        each([&](nhmb_grid &c){ zero_other(c,zz.data()); });
+        std::copy(zz.begin(),zz.end(),z);
     };
 
     auto gsum = [&](double s) { MPI_Allreduce(MPI_IN_PLACE,&s,1,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm); return s; };
@@ -1538,7 +1835,7 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
                             c.m->etaI(ii,jj) = what==0 ? (own ? c.m->nPw[qc] : 1.0) : (own ? double(swg[ng][qc]) : 0.0);
 
                             else if(!own && what==0)
-                            c.m->nPw[qc] = c.m->etaI(ii,jj);
+                            c.m->nPw[qc] = (lv && c.m->etaI(ii,jj)>0.4) ? 1.0 : c.m->etaI(ii,jj)>1.0e-7 ? (lv ? 1.0e-6 : c.m->etaI(ii,jj)) : 0.0;
 
                             else if(!own)
                             swg[ng][qc] = c.m->etaI(ii,jj)>0.5 ? 1 : 0;
@@ -1547,7 +1844,7 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
                     });
 
                     if(side==0)
-                    xslice(1,7680,[&](int g, int k) -> slice* { return &gsi(g)->etaI; });
+                    fill_eta();
                 }
             }
 
@@ -1574,7 +1871,7 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
             for(int n=0; n<c.N; ++n)
             {
                 const int ii = c.cix[n], jj = c.ciy[n];
-                if(c.own[(size_t)ii*c.ny + jj])
+                if(c.own[(size_t)ii*c.ny + jj] || c.cov[(size_t)ii*c.ny + jj])
                 {
                     rows[(size_t)ii*c.ny + jj] = 1;
                     continue;
@@ -1584,7 +1881,7 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
                 for(int e=(yd ? -NOV : 0); e<=(yd ? NOV : 0) && !near; ++e)
                 {
                     const int ia = ii+a, ja = jj+e;
-                    if(ia>=0 && ia<c.nx && ja>=0 && ja<c.ny && c.own[(size_t)ia*c.ny + ja])
+                    if(ia>=0 && ia<c.nx && ja>=0 && ja<c.ny && (c.own[(size_t)ia*c.ny + ja] || c.cov[(size_t)ia*c.ny + ja]))
                     near = true;
                 }
                 if(near)
