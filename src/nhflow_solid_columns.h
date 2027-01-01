@@ -94,6 +94,33 @@ inline double nhflow_solid_column_wall(lexer *p, slice &S, int a, int b)
     return S(a,b) - MAX(MIN(c,0.1*dx),-0.1*dx);
 }
 
+// A column with its centre in the solid that has no solid column behind it: the solid is about one and a half cells thick or
+// less there (a slab, a thin pier, the nose of a pier). The corners of the columns, a mean of four distances, do not see such
+// a wall: of a wall one cell thick half the width was open, and in 6 of 7 positions on the grid water went through it. And
+// where two cut columns stand back to back, the explicit scheme took the difference of their levels for a slope of the water:
+// one ran dry and was filled up again in every step (basins with 0.6 and 0.4 m of water, wall one cell thick, 5 s: 5.1 m3
+// became of 4.0 m3). These columns are solid as with whole cells
+inline bool nhflow_solid_thin(lexer *p, slice &S, int a, int b)
+{
+    const int m = increment::marge;
+    const double dx = 0.5*(p->DXN[a+m]+p->DYN[b+m]);
+
+    if(S(a,b)>1.0e-6*dx)
+    return false;
+
+    double nx = (S(a+1,b)-S(a-1,b))/(p->DXP[a+m]+p->DXP[a+m-1]);
+    double ny = (S(a,b+1)-S(a,b-1))/(p->DYP[b+m]+p->DYP[b+m-1]);
+    const double nn = sqrt(nx*nx+ny*ny);
+    nx = nn>1.0e-10 ? nx/nn : 0.0;
+    ny = nn>1.0e-10 ? ny/nn : 0.0;
+
+    // the distance one cell farther into the solid
+    const int ia = nx>0.0 ? a-1 : a+1, jb = ny>0.0 ? b-1 : b+1;
+    const double u = fabs(nx), v = fabs(ny);
+
+    return (1.0-u)*(1.0-v)*S(a,b) + u*(1.0-v)*S(ia,b) + (1.0-u)*v*S(a,jb) + u*v*S(ia,jb) > -0.5*dx;
+}
+
 // columns with less open part than this are solid, faces with less than the second are closed
 const double nhflow_solid_cutmin = 0.05;
 const double nhflow_solid_facemin = 0.02;

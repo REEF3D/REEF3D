@@ -106,7 +106,7 @@ void nhflow_momentum_SI::cut_geometry(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double c[4] = {corner(i-1,j-1),corner(i,j-1),corner(i,j),corner(i-1,j)};
     dfB(i,j) = nhflow_solid_open2(c);
 
-        if(dfB(i,j)<nhflow_solid_cutmin)
+        if(dfB(i,j)<nhflow_solid_cutmin || nhflow_solid_thin(p,dfS,i,j))
         dfB(i,j) = 0.0;
 
         if(dfB(i,j)<1.0)

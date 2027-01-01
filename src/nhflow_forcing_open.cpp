@@ -128,7 +128,7 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double c[4] = {corner(i-1,j-1),corner(i,j-1),corner(i,j),corner(i-1,j)};
     B(i,j) = nhflow_solid_open2(c);
 
-        if(B(i,j)<nhflow_solid_cutmin)
+        if(B(i,j)<nhflow_solid_cutmin || nhflow_solid_thin(p,S,i,j))
         B(i,j) = 0.0;
 
         if(B(i,j)<1.0)
