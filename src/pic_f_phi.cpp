@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"pic_f.h"
 #include"cfd_ghost_device.h"
+#include"cfd_share.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -338,6 +339,9 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
 
     phi_band(p,a,pgc);
     phi_rest(p,a,pgc,stage,first);
+
+    // N 60: the level set the schemes have on the device is the one before
+    cfd_share::drop(cfd_share::PHI);
 
     phitime += pgc->timer() - starttime;
 }
