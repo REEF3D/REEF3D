@@ -90,7 +90,7 @@ NHF_INL sfr nhf_clim(sfr dz, sfr dx, sfr mx)
 //  a: [0] WL0, [1] WLh, [2] WLo, [3] the non-hydrostatic columns (0, 1), [4] w* (WH), [5] omegaF, [6] WH0, [7] WHp, [8] VISC,
 //  [9] EV, [10] DZN, [11] DZP; b: [12] flagslice4 > 0, [13] wet, [14] deep; r: [45] dt/dt_old; P.si 256 (A 505 1): a: [15] the
 //  rates of the relaxation zones, the inner part of a zone (sigma dt > 3, rz_nhcut) is hydrostatic.  form 1: a further solve of
-//  the step, WLh as it is
+//  the step, WLh as it is; [16] etaI of the estimate (tl2, else -1), [17] the depth
 NHF_INL void nhk_cprep(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -107,7 +107,17 @@ NHF_INL void nhk_cprep(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     const int c = nhf_c(P,i,j,0);
     const sfr h0 = F[P.a[0]+q];
     const sfr wo = F[P.a[2]+q];
-    const sfr hh = P.form==1 ? F[P.a[1]+q] : ((wo>0.0f && h0>P.a544) ? nhf_max(h0 + 0.5f*P.r[45]*(h0 - wo),P.a544) : h0);
+    sfr hh = P.form==1 ? F[P.a[1]+q] : ((wo>0.0f && h0>P.a544) ? nhf_max(h0 + 0.5f*P.r[45]*(h0 - wo),P.a544) : h0);
+
+    // the second pass of tl2: with eta^{n+1} of the estimate (mid_depths)
+    if(P.form!=1 && P.a[16]>=0 && B[P.a[13]+q]==1 && h0>P.a545)
+    {
+    const sfr h1 = F[P.a[16]+q] + F[P.a[17]+q];
+
+        if(h1>P.a545)
+        hh = 0.5f*(h0 + h1);
+    }
+
     F[P.a[1]+q] = hh;
     F[P.a[2]+q] = h0;
 

@@ -128,6 +128,7 @@ void nhflow_momentum_SI::nh_ini(lexer *p)
     nh_NC = (size_t)p->imax*p->jmax*(p->kmax+2);
     nWLh.assign((size_t)p->imax*p->jmax,0.0);
     nWLo.assign((size_t)p->imax*p->jmax,-1.0);
+    nWLm.assign((size_t)p->imax*p->jmax,-1.0);
     nAct.assign((size_t)p->imax*p->jmax,0);
     nPw.assign((size_t)p->imax*p->jmax,1.0);
 
@@ -191,6 +192,7 @@ void nhflow_momentum_SI::nh_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
     // non-hydrostatic pressure (A 520 > 0) and with the one-step predictor (A 510 11): with t^n the waves on the Beji &
     // Battjes bar steepened too much behind the bar, the more the larger dt
     //  - the face depths of the gravity term (H_f, face_depth) at t^{n+1/2}, extrapolated from t^n and t^{n-1}
+    //    (the estimate pass; the second pass of tl2 takes them from eta^{n+1} of the estimate, mid_depths)
     //  - omega (the vertical advection of the column operator) at t^{n+1/2}
     // The advecting transport of the predictor is that of the estimate pass of step_single (tl2)
     const double r = p->dt/MAX(p->dt_old,1.0e-20);
@@ -323,6 +325,10 @@ void nhflow_momentum_SI::nh_levels(lexer *p, fdm_nhf *d)
     const bool ok = wo>0.0 && WL0(i,j)>p->A544;
     nWLh[IJ] = ok ? MAX(WL0(i,j) + 0.5*r*(WL0(i,j) - wo), p->A544) : WL0(i,j);
     nWLo[IJ] = WL0(i,j);
+
+        // the second pass of tl2: with eta^{n+1} of the estimate (mid_depths)
+        if(tl2 && nWLm[IJ]>0.0)
+        nWLh[IJ] = nWLm[IJ];
     }
 }
 

@@ -1235,7 +1235,7 @@ void nhflow_device::nh_begin(lexer *p, const nhf_host_par &H, int nco)
     k[0]=offF[NA_SWL0]; k[1]=offF[NA_CWH]; k[2]=offF[NA_CWO]; k[3]=offF[NA_CAC]; k[4]=offF[NA_CWS]; k[5]=offF[NA_OMF];
     k[6]=offF[NA_WH0]; k[7]=offF[NA_SWP]; k[8]=offF[NA_VISC]; k[9]=offF[NA_EV]; k[10]=offF[NA_DZN]; k[11]=offF[NA_DZP];
     k[12]=offB[NB_FS4]; k[13]=offB[NB_WET]; k[14]=offB[NB_DEEP];
-    k[15]=offF[NA_RZS];
+    k[15]=offF[NA_RZS]; k[16]=stl ? int(offF[NA_SETI]) : -1; k[17]=offF[NA_DEP];
     K.form = nco>0 ? 1 : 0;
     run(NHK_cprep,K);
     }

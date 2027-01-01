@@ -952,6 +952,16 @@ void nhflow_device::si_corrector(lexer *p)
     }
 
     si_omega(H,NA_TLDT);
+
+    // mid_depths: the depth of the gravity term with eta^{n+1} of the estimate
+    {
+        nhf_host_par K = H;
+        columns(K);
+        int *a = K.a;
+        a[0]=offF[NA_SHX]; a[1]=offF[NA_SHY]; a[2]=offF[NA_SWL0]; a[3]=offB[NB_FS4]; a[4]=offB[NB_WET]; a[5]=offB[NB_FS1];
+        a[6]=offB[NB_FS2]; a[7]=offF[NA_E0]; a[8]=offF[NA_DEP]; a[9]=offF[NA_SGE]; a[10]=offF[NA_SETI];
+        run(NHK_tlm,K);
+    }
 }
 
 // omega from the layer transport of the step and the change of the water level det (omega_update of the CPU)

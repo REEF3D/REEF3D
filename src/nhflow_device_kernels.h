@@ -3266,7 +3266,7 @@ NHF_INL void nhk_reduce(const nhf_par P, int g, device sfr *F, device nhf_u8 *B,
     X(tbcf,2) X(tbcc,2) X(tn2,3) X(tgh,3) X(tsold,2) X(tst,1) X(tgv,1) X(mbfill,1) X(cfill,1) X(cgs,1) X(rivout,1) X(lvfill,1) X(lvmatch,1) X(lvrest,1) \
     X(krows,1) X(kupd,1) X(kbcl,1) X(kbz,1) X(kwd,1) X(kseed,1) X(kreach,1) X(kcnt,1) X(ksum,1) \
     X(hdface,1) X(hdini,1) X(hdapl,1) X(hdr0,1) X(hdpart,1) X(hdsum,1) X(hdfin,1) X(hdupd,1) X(hdpupd,1) X(hdend,1) \
-    X(tlf,2) X(tlo,1) X(tlc,2) X(tld,2) X(tla,3) X(tlw,1) \
+    X(tlf,2) X(tlm,2) X(tlo,1) X(tlc,2) X(tld,2) X(tla,3) X(tlw,1) \
     X(brslope,2) X(brrow,1) X(brflt,2) X(brken,2) X(brband,2) X(brdet,2) X(brflag,2) X(brvb,2) X(brlim,2) \
     X(cprep,2) X(cguess,2) X(cnq,2) X(ccor,2) X(cres,1) X(casm,1) X(cupd,1) \
     X(csmo,1) X(crst,1) X(cprl,1) X(ccrs,1) X(cinv,1) X(capl,1) X(cdot,1) X(csum,1) X(csub,1) X(cscl,1) X(cadd,1) \
@@ -3334,7 +3334,7 @@ inline long nhf_items(int kernel,const nhf_host_par &H)
        || kernel==NHK_tw1 || kernel==NHK_tom || kernel==NHK_tfl || kernel==NHK_tsub || kernel==NHK_tbcf || kernel==NHK_tbcc
        || kernel==NHK_tsold || kernel==NHK_brslope || kernel==NHK_brflt || kernel==NHK_brken || kernel==NHK_brband
        || kernel==NHK_brdet || kernel==NHK_brflag || kernel==NHK_brvb || kernel==NHK_brlim
-       || kernel==NHK_tlf || kernel==NHK_tlc || kernel==NHK_tld || kernel==NHK_srzf || kernel==NHK_scup
+       || kernel==NHK_tlf || kernel==NHK_tlm || kernel==NHK_tlc || kernel==NHK_tld || kernel==NHK_srzf || kernel==NHK_scup
        || kernel==NHK_cprep || kernel==NHK_cguess || kernel==NHK_cnq || kernel==NHK_ccor)
     return long(H.ni)*H.nj;
     return long(H.ni)*H.nj*H.nk;
@@ -3404,6 +3404,7 @@ inline void nhf_run(int kernel,const nhf_par &P,sfr *F,nhf_u8 *B,int *I,long g0,
     case NHK_sfric: for(long g=g0;g<g1;++g) nhk_sfric(P,int(g),F,B,I); break; \
     case NHK_smlf: for(long g=g0;g<g1;++g) nhk_smlf(P,int(g),F,B,I); break; \
     case NHK_tlf: for(long g=g0;g<g1;++g) nhk_tlf(P,int(g),F,B,I); break; \
+    case NHK_tlm: for(long g=g0;g<g1;++g) nhk_tlm(P,int(g),F,B,I); break; \
     case NHK_tlo: for(long g=g0;g<g1;++g) nhk_tlo(P,int(g),F,B,I); break; \
     case NHK_tlc: for(long g=g0;g<g1;++g) nhk_tlc(P,int(g),F,B,I); break; \
     case NHK_tld: for(long g=g0;g<g1;++g) nhk_tld(P,int(g),F,B,I); break; \

@@ -1004,6 +1004,61 @@ void nhflow_momentum_SI::si_corrector(lexer *p, fdm_nhf *d, ghostcell *pgc)
     qx(i,j) = qxn(i,j);
     qy(i,j) = qyn(i,j);
     }
+
+    if(tl2)
+    mid_depths(p,d,pgc);
+}
+
+// The depths of the gravity term (Hx, Hy) and of the non-hydrostatic pressure (nWLh, nh_levels) of the second pass of tl2:
+// the mean of those of t^n and of eta^{n+1} of the estimate. g H_f d(eta)/dn with eta at t^{n+1/2} is then a difference
+// of g h^2/2, and a wave train of constant height has no mean force on the water. Extrapolated from t^n and t^{n-1}
+// (nh_begin, which the estimate keeps) the depth is out of phase with the wave by (omega dt)^3/4: a mean force of
+// g a^2/2 k (omega dt)^3/4 per unit area against the waves, most of it from the short waves of a spectrum
+void nhflow_momentum_SI::mid_depths(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    const double hd = p->A545*p->A544;
+
+    // the depth of t^{n+1/2} of the wet and deep cells, of those of the neighbouring ranks as well; -1 elsewhere
+    SLICEBASELOOP
+    tS(i,j) = -1.0;
+
+    SLICELOOP4
+    if(p->wet[IJ]==1 && WL0(i,j)>hd)
+    {
+    const double h1 = etaI(i,j) + d->depth(i,j);
+
+        if(h1>hd)
+        tS(i,j) = 0.5*(WL0(i,j) + h1);
+    }
+
+    if(!nWLh.empty())
+    SLICELOOP4
+    nWLm[IJ] = tS(i,j);
+
+    exchange4(p,pgc,tS);
+
+    // not the faces whose depth a steep bed step limits (mlflux_faces)
+    SLICELOOP1
+    if(Hx(i,j)>0.0 && p->flagslice4[Ip1J]>0 && tS(i,j)>0.0 && tS(i+1,j)>0.0)
+    {
+    const double hm = 0.5*(tS(i,j) + tS(i+1,j));
+
+        if(hm<step_depth(p,d,1,i,j))
+        Hx(i,j) = hm;
+    }
+
+    if(p->j_dir==1)
+    SLICELOOP2
+    if(Hy(i,j)>0.0 && p->flagslice4[IJp1]>0 && tS(i,j)>0.0 && tS(i,j+1)>0.0)
+    {
+    const double hm = 0.5*(tS(i,j) + tS(i,j+1));
+
+        if(hm<step_depth(p,d,2,i,j))
+        Hy(i,j) = hm;
+    }
+
+    exchange1(p,pgc,Hx);
+    exchange2(p,pgc,Hy);
 }
 
 void nhflow_momentum_SI::omega_step(lexer *p, fdm_nhf *d, ghostcell *pgc)

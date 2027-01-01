@@ -52,6 +52,7 @@ Architect: Hans Bihs
 //    nhk_srzf    relax: the layer face discharges in the zones
 //    nhk_scup    curv_corr_update: the non-orthogonal part of the gradient from the solve before; nhk_sdry dry_level
 //    nhk_tlf     nh_begin: the face depths at t^{n+1/2} (the second-order time levels of one grid, tl2)
+//    nhk_tlm     mid_depths: those of the gravity term in the second pass, from eta^{n+1} of the estimate
 //    nhk_tlo     nh_begin: omega at t^{n+1/2}
 //    nhk_tlc     ho_begin: the cells of the fourth-order stencils
 //    nhk_tld     omega_step: deta/dt of the transport of the estimate
@@ -578,6 +579,42 @@ NHF_INL void nhk_tlf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
         if(h>0.0f && ho>0.0f)
         F[P.a[d]+q] = nhf_max(h + 0.5f*P.r[42]*(h - ho),P.a544);
         F[P.a[14+d]+q] = h;
+    }
+}
+
+//  mid_depths: the depth of the gravity term in the second pass, the mean of t^n and of eta^{n+1} of the estimate
+//  a: [0] Hx, [1] Hy, [2] WL (t^n); b: [3] flagslice4 > 0, [4] wet, [5] flagslice1 > 0, [6] flagslice2 > 0; a: [7] eta,
+//  [8] depth, [9] the geometry, [10] etaI
+NHF_INL void nhk_tlm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const int q = nhf_s(P,i,j);
+    const device sfr *WL = F + P.a[2];
+    const device sfr *eta = F + P.a[7];
+    const device sfr *dep = F + P.a[8];
+    const device sfr *eI = F + P.a[10];
+
+    for(int d=0; d<2; ++d)
+    {
+        if(d==0 ? !(i<P.knox-P.ulast && B[P.a[5]+q]>0) : !(P.jdir==1 && j<P.knoy-P.vlast && B[P.a[6]+q]>0))
+        continue;
+
+        const int s = q + (d==0 ? P.jmax : 1);
+
+        if(!(F[P.a[d]+q]>0.0f) || !nhf_sdeep(P,F,B,q) || !nhf_sdeep(P,F,B,s))
+        continue;
+
+        const sfr h0 = eI[q] + dep[q];
+        const sfr h1 = eI[s] + dep[s];
+
+        if(!(h0>P.a545 && h1>P.a545))
+        continue;
+
+        const sfr hm = 0.5f*(0.5f*(WL[q] + h0) + 0.5f*(WL[s] + h1));
+
+        if(hm<nhf_sstep(eta[q],eta[s],dep[q],dep[s],nhf_sg(F,P.a[9],q,d)))
+        F[P.a[d]+q] = hm;
     }
 }
 
