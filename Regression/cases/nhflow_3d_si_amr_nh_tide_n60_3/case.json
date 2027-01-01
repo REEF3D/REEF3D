@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_amr_nh_tide",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_si_amr_nh_tide",
+ "same_as_rtol": 0.001,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "openboundary",
+  "device"
+ ],
+ "covers": [
+  "nhflow_device_mb::ev_solve: the eta system of all levels on the device with an open water level"
+ ],
+ "description": "nhflow_3d_si_amr_nh_tide on the reference device in double precision (N 60 3): the cells behind the open edge keep the level of the boundary in the eta solve.",
+ "architect": "Hans Bihs"
+}
