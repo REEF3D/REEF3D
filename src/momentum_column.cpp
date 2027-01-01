@@ -41,11 +41,16 @@ Architect: Hans Bihs
 // 25 mm cells, no friction) lost 2.5 % of its momentum, all of it here, and its bore ran 5 % too slowly; the
 // spilling breaker of Ting & Kirby (1994) had 1 mm of set-up in place of 18 (validation PICFSF/58).
 //
-// The sum of (rho* - rho) u* over a column of faces goes back to the column, at the surface, as with PIC
-// (pic_f::column_momentum, column_share: smoothed along the component over some columns, the force at most a
-// fifth of the weight of the column). Not in the relaxation zones of the waves, around floating bodies and at the
-// faces of the direct forcing. With the mesh refinement every grid has its own columns; those under a finer patch
-// are overwritten by it.
+// The sum of (rho* - rho) u* over a column of faces goes back to the column, smoothed along the component over some
+// columns (pic_f::column_share), the force at most the weight of the column; what a column cannot take goes to the next
+// ones. In the column it goes
+//  - to the surface, 0 from 4 cells below it (pic_f::column_weight): evenly over the depth the spilling breaker kept its
+//    height for too long and had hardly any undertow near the bed,
+//  - evenly over the depth where the water hangs over, and OVER cells around it. Pushed at the surface only, a bore into
+//    shallow water (1 to 4 cells) sent a tongue of water ahead, up to 3 m over a layer of air of 2 to 4 cells. In it the
+//    density is smeared, it carries the tongue (validation PICFSF/66).
+// Not in the relaxation zones of the waves and around floating bodies; of the faces of the direct forcing the open part.
+// With the mesh refinement every grid has its own columns; those under a finer patch are overwritten by it.
 //
 // c: the component (0, 1), f: its velocity after the predictor, lost: (rho* - rho) u* of every face (godunov)
 void momentum_rk::column_return(lexer *p, fdm *a, ghostcell *pgc, int c, field &f, const std::vector<double> &lost)
@@ -65,12 +70,66 @@ void momentum_rk::column_return(lexer *p, fdm *a, ghostcell *pgc, int c, field &
     const bool waves = p->B90>0;
 
     const int N = pic_f::NCOL;
+    const int OVER = 8;
     std::vector<double> loc(size_t(N)*nx*ny,0.0), d;
+
+    auto at = [&](int ii, int jj) { return size_t(ii)*ny + jj; };
+    auto lsf = [&]() { return 0.5*(a->phi(i,j,k) + a->phi(i+di,j+dj,k)); };
+
+    // the open part of the face: the rest belongs to the direct forcing (X 41; with D 1 2 the cut faces below)
+    auto open = [&]() { return p->D1!=2 ? 1.0-std::min(std::max(fbh(i,j,k),0.0),1.0) : 1.0; };
+
+    // the columns with air below water, and those OVER cells around them
+    std::vector<int> over(size_t(nx)*ny,0);
 
     for(i=0; i<p->knox; ++i)
     for(j=0; j<p->knoy; ++j)
     {
-        double *q = &loc[N*(size_t(i+oi)*ny + (j+oj))];
+        bool air = false;
+
+        for(k=0; k<p->knoz; ++k)
+        if(flag[IJK]>0)
+        {
+            if(lsf()<=0.0)
+            air = true;
+            else if(air)
+            over[at(i+oi,j+oj)] = 1;
+        }
+    }
+
+    if(!patch)
+    MPI_Allreduce(MPI_IN_PLACE,over.data(),int(over.size()),MPI_INT,MPI_MAX,pgc->mpi_comm);
+
+    for(int dir=0; dir<2; ++dir)
+    {
+        if(dir==1 && p->j_dir==0)
+        continue;
+
+        const std::vector<int> o(over);
+        const int n = dir==0 ? nx : ny;
+        const bool per = dir==0 ? perx : pery;
+
+        for(int ii=0; ii<nx; ++ii)
+        for(int jj=0; jj<ny; ++jj)
+        if(o[at(ii,jj)]!=0)
+        for(int m=-OVER; m<=OVER; ++m)
+        {
+            int q = (dir==0 ? ii : jj) + m;
+
+            if(per)
+            q = ((q%n)+n)%n;
+
+            if(q>=0 && q<n)
+            over[dir==0 ? at(q,jj) : at(ii,q)] = 1;
+        }
+    }
+
+    auto weight = [&]() { return over[at(i+oi,j+oj)]!=0 ? 1.0 : pic_f::column_weight(p,a,i,j,k,di,dj); };
+
+    for(i=0; i<p->knox; ++i)
+    for(j=0; j<p->knoy; ++j)
+    {
+        double *q = &loc[N*at(i+oi,j+oj)];
 
         if((!perx && i+oi+di>=nx) || (!pery && j+oj+dj>=ny)
            || (waves && pflow->relax_zone(p->XP[IP],p->YP[JP])))
@@ -82,18 +141,16 @@ void momentum_rk::column_return(lexer *p, fdm *a, ghostcell *pgc, int c, field &
         if(flag[IJK]>0)
         {
             const double V = (c==0 ? p->DXP[IP] : p->DXN[IP])*p->DZN[KP]*(p->j_dir==1 ? (c==1 ? p->DYP[JP] : p->DYN[JP]) : 1.0)
-                            *solid_face_aperture(p,a,i,j,k,di,dj,0);
+                            *solid_face_aperture(p,a,i,j,k,di,dj,0)*open();
             // the density of the face as godunov::rho_cv and density_f
-            const double H = heaviside_face(p,a->phi,0.5*(a->phi(i,j,k) + a->phi(i+di,j+dj,k)),i,j,k,di,dj,0);
+            const double H = heaviside_face(p,a->phi,lsf(),i,j,k,di,dj,0);
             const double m = (p->W1*H + p->W3*(1.0-H))*V;
 
             if(bodies && std::min(a->fb(i,j,k),a->fb(i+di,j+dj,k))<p->DXM)
             q[2] = 1.0;
 
-            if(!(p->D1!=2 && fbh(i,j,k)>1.0e-6))
             q[0] += lost[IJK]*V;
-
-            q[1] += m*pic_f::column_weight(p,a,i,j,k,di,dj);
+            q[1] += m*weight();
             q[3] += m;
         }
     }
@@ -113,17 +170,17 @@ void momentum_rk::column_return(lexer *p, fdm *a, ghostcell *pgc, int c, field &
     loc.swap(col);
     }
 
-    pic_f::column_share(loc,d,nx,ny,c,0.2*fabs(p->W22)*p->dt,perx,pery);
+    pic_f::column_share(loc,d,nx,ny,c,fabs(p->W22)*p->dt,perx,pery);
 
     for(i=0; i<p->knox; ++i)
     for(j=0; j<p->knoy; ++j)
     {
-        const double v = d[size_t(i+oi)*ny + (j+oj)];
+        const double v = d[at(i+oi,j+oj)];
 
         if(v!=0.0)
         for(k=0; k<p->knoz; ++k)
         if(flag[IJK]>0)
-        f(i,j,k) += v*pic_f::column_weight(p,a,i,j,k,di,dj);
+        f(i,j,k) += v*weight();
     }
 
     if(c==0)
