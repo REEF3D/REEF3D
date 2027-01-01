@@ -4,7 +4,9 @@
   "N 60 3"
  ],
  "same_as": "cfd_2d_heave_onestep",
- "description": "cfd_2d_heave_onestep (a heaving body of the direct forcing, N 40 5) with the Godunov convection on the reference device in double (N 60 3): the body leaves the cells fluid, the convection runs through it as on the CPU; `same_as` the CPU run bit for bit",
+ "same_as_rtol": 1e-06,
+ "same_as_atol": 1e-09,
+ "description": "cfd_2d_heave_onestep (a heaving body of the direct forcing, N 40 5) with the Godunov convection on the reference device in double (N 60 3): the body leaves the cells fluid, the convection runs through it as on the CPU; `same_as` the CPU run within 1e-6: the level set of the body is reinitialised in the cells around the hull only (sixdof_obj_cfd::cast_box)",
  "tags": [
   "2d",
   "6dof",

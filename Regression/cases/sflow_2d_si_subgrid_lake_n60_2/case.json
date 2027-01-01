@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_subgrid_lake",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_si_subgrid_lake",
+ "same_as_rtol": 1e-05,
+ "same_as_atol": 1e-05,
+ "description": "sflow_2d_si_subgrid_lake on the reference device in single precision (N 60 2): lakes at rest between hills; within 1e-05 of the CPU run (needs patch Metal GPU/SFLOW/0095).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "wetting_drying",
+  "device"
+ ],
+ "covers": [
+  "sflow_device_sub: sgs_xface to sgs_cell, sub_solve"
+ ],
+ "architect": "Hans Bihs"
+}

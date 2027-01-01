@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_si_subgrid_tide_wind",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_si_subgrid_tide_wind",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 1e-05,
+ "description": "sflow_2d_si_subgrid_tide_wind on the reference device in single precision (N 60 2): tide, wind on the wet share of the cells, Coriolis force, Smagorinsky viscosity; within 1e-03 of the CPU run (needs patch Metal GPU/SFLOW/0095).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "tide",
+  "met",
+  "device"
+ ],
+ "covers": [
+  "sflow_device_sub: sgs_xface to sgs_cell, sub_solve"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_amr_nh_basin",
+ "np": 2,
+ "control_set": {
+  "M 10": "2"
+ },
+ "ctrl_set": {
+  "M 10": "2"
+ },
+ "same_as": "nhflow_3d_si_amr_nh_basin",
+ "same_as_rtol": 1e-06,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "mpi"
+ ],
+ "description": "nhflow_3d_si_amr_nh_basin on 2 ranks.",
+ "architect": "Hans Bihs"
+}

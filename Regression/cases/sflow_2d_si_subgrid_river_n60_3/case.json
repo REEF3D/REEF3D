@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_subgrid_river",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_si_subgrid_river",
+ "same_as_rtol": 1e-06,
+ "same_as_atol": 1e-07,
+ "description": "sflow_2d_si_subgrid_river on the reference device in double precision (N 60 3): a river 20 m wide in cells of 20 m with a bridge and a weir (with the reference renewed by patch Metal GPU/SFLOW/0094 for the CPU); within 1e-06 of the CPU run (needs patch Metal GPU/SFLOW/0095).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "structures",
+  "device"
+ ],
+ "covers": [
+  "sflow_device_sub: sgs_xface to sgs_cell, sub_solve"
+ ],
+ "architect": "Hans Bihs"
+}

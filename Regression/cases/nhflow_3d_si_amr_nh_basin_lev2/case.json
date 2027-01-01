@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_si_amr_nh_basin",
+ "ctrl_set": {
+  "G 1": "2"
+ },
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr"
+ ],
+ "covers": [
+  "nhflow_amr::si_nh_solve with patches (si_nh_restrict, si_nh_prolong, si_nh_match)"
+ ],
+ "description": "nhflow_3d_si_amr_nh_basin with two levels of refinement.",
+ "architect": "Hans Bihs"
+}
