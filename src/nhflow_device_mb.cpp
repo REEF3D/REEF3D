@@ -1080,6 +1080,29 @@ void nhflow_device_mb::solve(lexer *p, ghostcell *pgc)
     amr->sipgc = pgc;
     amr->rsipgc = pgc;
 
+    // with patches the solve sets the cells behind the domain edges from the cells next to them (reefamr::rsi_fill, native_gc4)
+    // and then the faces of an open water level from the CPU's list of them (nhflow_amr::rsi_bound), which a device run does not
+    // make: these cells keep the levels of the device (nhk_sbcw)
+    std::vector<std::vector<std::pair<long,double>>> edge(lv_on() ? dev.size() : 0);
+    for(size_t n=0; n<edge.size(); ++n)
+    {
+        lexer *q = lx[n];
+        auto s = [&](int i, int j){ return long(i-q->imin)*q->jmax + (j-q->jmin); };
+        for(int i=0; i<q->knox; ++i)
+        for(int j=0; j<q->knoy; ++j)
+        if(q->flagslice4[s(i,j)]>0)
+        for(long e : {s(i+1,j),s(i-1,j),s(i,j+1),s(i,j-1)})
+        if(q->flagslice4[e]<0)
+        edge[n].push_back({e,sm[n]->etaI.V[e]});
+    }
+    if(lv_on())
+    amr->si_edge = [&]()
+    {
+        for(size_t n=0; n<edge.size(); ++n)
+        for(const auto &e : edge[n])
+        sm[n]->etaI.V[e.first] = e.second;
+    };
+
     // the V-cycles of the preconditioner on the devices of the grids (single precision), only for this solve (the CPU
     // step of the check mode keeps its own)
     if(vdev)
@@ -1091,6 +1114,7 @@ void nhflow_device_mb::solve(lexer *p, ghostcell *pgc)
                     { return ksolve(G,rebuild,tol,maxit,rel); };
 
     amr->si_solve(p,pgc);
+    amr->si_edge = nullptr;
     amr->rsi_vdev = nullptr;
     amr->rsi_kdev = nullptr;
 
