@@ -826,10 +826,10 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
     const double *YEL = kyEL.V, *YER = kyER.V, *YPL = kyPL.V, *YPR = kyPR.V, *YB = nyB.V, *Y1 = ky1.V, *Y2 = ky2.V;
     const double *Ac = nA.V;
     double *PW = nPW.V;
+    const double *DP = b->depth.V;
 
     // wet pattern of the mass rows (A 243 > 0: Newton iteration on WL = max(eta + d, 0), Casulli 2009), all wet first
-    SLICELOOP4
-    nPW(i,j) = 1.0;
+    std::fill(PW,PW+(size_t)p->imax*p->jmax,1.0);
 
     // x-face q (between q and q+J), y-face q (between q and q+1); mode 1: the constants of the mass row (the q^E of
     // the faces are in rhsW), mode 2: all constants
@@ -950,9 +950,12 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
 
             cc += w2[n]*Pp[q];
 
-            // the slope of the change of eta (nh_sz)
+            // the slope of the change of eta (nh_sz). A cell that runs dry in this step (PW 0) has the level of its bed:
+            // its E is the multiplier that keeps its volume at zero, metres below the bed (-36 m in a run-up). As a
+            // level it threw the pressure of the cell next to it up a hundredfold, and waves on a beach blew up
+            auto lev = [&](int k) { return PW[k]>0.5 ? E[k] : (affine ? -DP[k] : 0.0); };
             const double *z = &nh_sz[5*(size_t)q];
-            cc += z[0]*E[q] + z[1]*E[q+J] + z[2]*E[q-J] + (yd ? z[3]*E[q+1] + z[4]*E[q-1] : 0.0);
+            cc += z[0]*lev(q) + z[1]*lev(q+J) + z[2]*lev(q-J) + (yd ? z[3]*lev(q+1) + z[4]*lev(q-1) : 0.0);
 
             if(affine)
             cc += cst[n];
@@ -1515,6 +1518,8 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
 
         if(change==0)
         break;
+
+        exchange4(p,pgc,nPW);
     }
 
     SLICELOOP4

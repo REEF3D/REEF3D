@@ -248,7 +248,7 @@ void sflow_amr::si_nh_solve(lexer *p, ghostcell *pgc, rsi_result &res)
         match();
 
         for(auto &c : L)
-        c.m->nh_amr_rows(c.q,affine,y.data()+2*c.off);
+        c.m->nh_amr_rows(c.q,c.b,affine,y.data()+2*c.off);
     };
 
     auto dot = [&](const std::vector<double> &a, const std::vector<double> &c)
@@ -396,7 +396,7 @@ void sflow_amr::si_nh_solve(lexer *p, ghostcell *pgc, rsi_result &res)
                 m->nh_amr_faces(q,false);
 
                 tw.resize(c.leaf.size());
-                m->nh_amr_rows(q,false,tw.data());
+                m->nh_amr_rows(q,c.b,false,tw.data());
 
                 for(size_t k=0; k<c.leaf.size(); k+=2)
                 {
@@ -584,6 +584,8 @@ void sflow_amr::si_nh_solve(lexer *p, ghostcell *pgc, rsi_result &res)
 
         if(change==0)
         break;
+
+        rsi_fill(9150,[&](int g) -> slice& { return gsi(g)->nPW; });
 
         // the wet pattern changes the preconditioner of the mass rows
         each([&](gl &c) { c.m->nh_amr_prec_setup(c.q,pgc,ownf(c.g)); });
