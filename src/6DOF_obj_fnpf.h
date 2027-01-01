@@ -233,6 +233,7 @@ private:
     fnpf_deck_layer dk;
     bool dk_ini=false;
     std::vector<double> dk_h, dk_hu, dk_hv;     // the layer of a checkpoint until deck_ini
+    std::vector<double> dk_w;                              // the load on every cell of the deck (deck_strips)
     double dk_F[6]={0.0,0.0,0.0,0.0,0.0,0.0}, dk_lim[4]={0.0,0.0,0.0,0.0}, dk_t=-1.0e20, dk_max=0.0;
     Eigen::Matrix<double,6,1> dk_v = Eigen::Matrix<double,6,1>::Zero();
     

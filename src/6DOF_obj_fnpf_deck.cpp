@@ -120,6 +120,8 @@ void sixdof_obj_fnpf::deck_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, const dou
     for(double &f : dk_F)
     f = 0.0;
     
+    std::fill(dk_w.begin(),dk_w.end(),0.0);
+    
     if(!dk.on())
     return;
     
@@ -274,6 +276,8 @@ void sixdof_obj_fnpf::deck_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, const dou
     dk.step(dt,out,g);
     
     // the load: the weight of the water in the apparent gravity, normal to the deck, on the part of the body in the grid
+    dk_w.assign(n,0.0);
+    
     for(int q=0; q<n; ++q)
     if(dk.depth(q)>0.0 && g[3*q+2]>0.0)
     {
@@ -283,7 +287,8 @@ void sixdof_obj_fnpf::deck_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, const dou
         if(!inside(c_(0)+r(0),c_(1)+r(1)))
         continue;
         
-        const Eigen::Vector3d f = -p->W1*g[3*q+2]*dk.depth(q)*dk.area()*R_.col(2), mo = r.cross(f);
+        dk_w[q] = p->W1*g[3*q+2]*dk.depth(q)*dk.area();
+        const Eigen::Vector3d f = -dk_w[q]*R_.col(2), mo = r.cross(f);
         for(int m=0; m<3; ++m)
         {
         dk_F[m]   += f(m);
@@ -303,15 +308,15 @@ void sixdof_obj_fnpf::deck_strips()
     
     double w=0.0;
     std::vector<double> s(strip_n_,0.0);
-    for(int q=0; q<dk.cells(); ++q)
-    if(dk.depth(q)>0.0)
+    for(int q=0; q<(int)dk_w.size(); ++q)
+    if(dk_w[q]>0.0)
     {
         double xc[3];
         dk.cell_point(q,xc);
         const Eigen::Vector3d x = c_ + R_*Eigen::Vector3d(xc[0],xc[1],xc[2]);
         const int ks = int(floor((x - strip_a_).dot(strip_e_)*strip_n_/strip_L_));
-        s[MAX(0,MIN(ks,strip_n_-1))] += dk.depth(q);
-        w += dk.depth(q);
+        s[MAX(0,MIN(ks,strip_n_-1))] += dk_w[q];
+        w += dk_w[q];
     }
     
     if(w>0.0)
