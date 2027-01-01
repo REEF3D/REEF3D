@@ -53,6 +53,20 @@ field& dem_f::density_cfd(lexer *p, fdm *a)
     for(k=p->kmin; k<p->kmin+p->kmax; ++k)
     (*ROW)(i,j,k) = a->ro(i,j,k)*std::max(0.0,std::min(1.0,0.5 + a->phi(i,j,k)/dxs));
 
+    // No water in the solids and the bed: the level set goes on into them (levelset_solid_extend), far from the water with
+    // values above 0. The band of the indicator of a particle that lies on them (E 18) reaches into them, and a dry floor
+    // took the particle for one in the water: a container on it was thrown about with up to 20 times its weight
+    const bool sol = p->solidread==1, bed = p->toporead>0 || p->S10>0;
+
+    if(sol || bed)
+    for(i=p->imin; i<p->imin+p->imax; ++i)
+    for(j=p->jmin; j<p->jmin+p->jmax; ++j)
+    for(k=p->kmin; k<p->kmin+p->kmax; ++k)
+    {
+    const double d = std::min(sol ? double(a->solid(i,j,k)) : dxs, bed ? double(a->topo(i,j,k)) : dxs);
+    (*ROW)(i,j,k) *= std::max(0.0,std::min(1.0,0.5 + d/dxs));
+    }
+
     return *ROW;
 }
 
