@@ -172,6 +172,34 @@ void sflow_f::logic(lexer *p, fdm2D* b, ghostcell* pgc)
 	if(p->B90>=1)
 	pflow= new iowave(p,pgc,pBC);
 
+    // open edges of the native grid (B 520 methods 3-6 without B 522): they belong to iowave (B 90 1) and act on in- and
+    // outflow faces only (DIVEMesh C 11-14: 1, 2, 6, 7, 8). Otherwise the edge is a wall, without the tide or the surge of its
+    // background. Not checked: multi-block grids (G 50), where the zones on the faces of blocks (B 522) need neither, and wave
+    // groups (A 770), where the level of the background comes in at the sea boundary of SEASTATE
+    if(p->mpirank==0 && p->G50==0 && p->A770==0)
+    for(int q=0; q<p->B520; ++q)
+    {
+        if(p->B520_method[q]<3)
+        continue;
+
+        if(p->B90==0)
+        {
+        cout<<"!!! B 90 0: zone "<<p->B520_id[q]<<" of B 520 is given but not used, its edge stays closed: open edges need the wave module, B 90 1 (without waves: B 90 1 and B 92 0) !!!"<<endl;
+        continue;
+        }
+
+        for(int m=0; m<p->B521; ++m)
+        if(p->B521_id[m]==p->B520_id[q])
+        {
+            const int e = p->B521_edge[m];                                       // 1 x-, 2 x+, 3 y-, 4 y+
+            const int bc = e==1 ? p->bcside1 : e==2 ? p->bcside4 : e==3 ? p->bcside3 : p->bcside2;
+
+            if(e>=1 && e<=4 && bc!=1 && bc!=2 && bc!=6 && bc!=7 && bc!=8)
+            cout<<"!!! B 520 zone "<<p->B520_id[q]<<": its edge (B 521 edge "<<e<<") is a wall in the grid, the level of its background does not come in: set "
+                <<(e==1 ? "C 11" : e==2 ? "C 14" : e==3 ? "C 13" : "C 12")<<" 2 in the control file of DIVEMesh !!!"<<endl;
+        }
+    }
+
     // B 60 3/4: the outflow hydrograph is read and printed (Qo_ipol) but not applied: the outflow of SFLOW is the
     // water level F 62 (F 50 2/3) or free; B 60 3 has no inflow either (W 10 with B 60 1, hydrograph.dat with B 60 2/4)
     if(p->B60>=3 && p->B90==0 && p->mpirank==0)
