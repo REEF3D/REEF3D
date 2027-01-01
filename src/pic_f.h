@@ -294,7 +294,7 @@ private:
     void water_crest(lexer*, fdm*, ghostcell*);             // the crest over which water leaves the flume
     int crest_i = 2147483647;                               // its last column: the water behind it does not count
     double crest_x = 1.0e30;                                // its rear edge
-    double water_behind(double);                      // the particles behind it
+    double water_behind(double);                            // the particles behind it
     void water_over(lexer*, ghostcell*, double);
     std::ofstream overout;
     std::vector<double> etap, etar, zbot;   // per column of the domain: surface of the particles, relaxed, bottom
