@@ -276,6 +276,9 @@ double interpolation::lint4(field& f, int& i,int& j, int& k, double wa, double w
 
 double interpolation::lint_a(field& f, int& i,int& j, int& k, double wa, double wb, double wc)
 {
+    // (local: called from threads, sixdof_obj_cfd::forces_stl)
+    double x1,x2,x3,x4,y1,y2,value;
+
     x1 = wa*f(i,j,k)   + (1.0-wa)*f(i+1,j,k);
     x2 = wa*f(i,j+1,k) + (1.0-wa)*f(i+1,j+1,k);
 

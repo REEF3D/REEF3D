@@ -23,8 +23,11 @@ Author: Hans Bihs
 #include"position.h"
 #include"lexer.h"
 
+// (local variables of the names of the members: called from threads, 6DOF_obj_cfd_box.cpp)
 int position::posc_i(double xs)
 {
+    int stop=0, count=0, ii=0, is=0, ie=0, iloc=0;
+
     // inside the grid: the node interval, without the bisection (same result)
     if(xs>=p->XN[0+marge] && xs<p->XN[p->knox+marge])
     return fast_index(ffci,p->XN,0,p->knox,xs);
@@ -96,6 +99,8 @@ int position::posc_i(double xs)
 
 int position::posc_j(double ys)
 {
+    int stop=0, count=0, jj=0, js=0, je=0, jloc=0;
+
     // inside the grid: the node interval, without the bisection (same result)
     if(ys>=p->YN[0+marge] && ys<p->YN[p->knoy+marge])
     return fast_index(ffcj,p->YN,0,p->knoy,ys);
@@ -168,6 +173,8 @@ int position::posc_j(double ys)
 
 int position::posc_k(double zs)
 {
+    int stop=0, count=0, kk=0, ks=0, ke=0, kloc=0;
+
     // inside the grid: the node interval, without the bisection (same result)
     if(zs>=p->ZN[0+marge] && zs<p->ZN[p->knoz+marge])
     return fast_index(ffck,p->ZN,0,p->knoz,zs);
