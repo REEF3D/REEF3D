@@ -43,6 +43,7 @@ Architect: Hans Bihs
 
 #if REEF3D_NHFLOW_METAL
 
+#include "gpu_filler.h"
 #include "nhflow_device_kernels.h"
 #include "reefmg_device.h"
 
@@ -569,6 +570,7 @@ NHF_KERNELS(NHF_NAME)
                 pool p;
                 msg<void>(enc,NHF_SEL("endEncoding"));
                 msg<void>(cb,NHF_SEL("commit"));
+                gpu_filler::launched(cb);
                 release(enc);
                 done.push_back(cb);
                 enc=nullptr;

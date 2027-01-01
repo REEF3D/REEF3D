@@ -26,7 +26,7 @@ Architect: Hans Bihs
 //  the host works between the solves; the same launches then take up to twice the time (Metal GPU/FNPF_device/validation
 //  46, 49). With the gaps filled the clock stays up, for about 3.5 W.
 //
-//  - enable(): a model switches it on, in the one process that launches its work (rank 0). Without it the rest does nothing.
+//  - enable(): the driver, in the one process that launches the work of the models (rank 0). Without it the rest does nothing.
 //  - launched(cb): behind the commit of every command buffer. From the first one on a thread waits for the last command
 //    buffer and then keeps two launches of about 0.15 ms of one threadgroup on their way, on a queue of its own, until the
 //    model launches again. 2 s without a launch of the model: the thread sleeps until the next one.

@@ -47,6 +47,7 @@ Architect: Hans Bihs
 
 #if REEF3D_METAL
 
+#include"gpu_filler.h"
 #include"seastate_device_kernels.h"
 #include"seastate_grid.h"
 #include"seastate_dispersion.h"
@@ -1247,6 +1248,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 }
                 msg<void>(e,SDK_SEL("endEncoding"));
                 msg<void>(cb,SDK_SEL("commit"));
+                gpu_filler::launched(cb);
                 msg<obj>(cb,SDK_SEL("retain"));
             }
             const bool ok = wait(cb,err);
@@ -1415,6 +1417,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 }
                 msg<void>(e,SDK_SEL("endEncoding"));
                 msg<void>(cb,SDK_SEL("commit"));
+                gpu_filler::launched(cb);
                 msg<obj>(cb,SDK_SEL("retain"));
             }
             const bool ok = wait(cb,err);
@@ -1530,6 +1533,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 dispatch1(e,PS_HSLOT,swn);
                 msg<void>(e,SDK_SEL("endEncoding"));
                 msg<void>(cb,SDK_SEL("commit"));
+                gpu_filler::launched(cb);
                 msg<obj>(cb,SDK_SEL("retain"));
             }
             const bool ok = wait(cb,err);
@@ -1576,6 +1580,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
                 }
                 msg<void>(e,SDK_SEL("endEncoding"));
                 msg<void>(cb,SDK_SEL("commit"));
+                gpu_filler::launched(cb);
                 msg<obj>(cb,SDK_SEL("retain"));
             }
             const bool ok = wait(cb,err);
@@ -1891,6 +1896,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
             msg<void>(e,SDK_SEL("endEncoding"));
             msg<void>(cb,SDK_SEL("commit"));
+            gpu_filler::launched(cb);
             return msg<obj>(cb,SDK_SEL("retain"));
         }
 
@@ -2056,6 +2062,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
 
             msg<void>(e,SDK_SEL("endEncoding"));
             msg<void>(cb,SDK_SEL("commit"));
+            gpu_filler::launched(cb);
             return msg<obj>(cb,SDK_SEL("retain"));
         }
 

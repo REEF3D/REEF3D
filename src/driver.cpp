@@ -49,6 +49,7 @@ Author: Hans Bihs
 #include"coral/reef3d/coral_fluid_sampler.h"
 #include"surfer_coupling.h"
 #include"fnpf_amr.h"
+#include"gpu_filler.h"
 
 driver::driver(int& argc, char **argv)
 {
@@ -93,6 +94,9 @@ driver::driver(int& argc, char **argv)
     // run log: REEF3D_Case/REEF3D_<SOLVER>_run.jsonl (rank 0 writes)
     p->plog = new runlog(p,VERSION);
 
+    // Metal: launches in the gaps of the GPU keep its clock up (rank 0 launches the work of all models)
+    if(p->mpirank==0)
+    gpu_filler::enable();
 
     if(p->mpirank==0)
     {

@@ -40,6 +40,7 @@ Architect: Hans Bihs
 
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
 
+#include "gpu_filler.h"
 #include "levelset_device_kernels.h"
 
 #include <dlfcn.h>
@@ -358,6 +359,7 @@ kernel void k_reini_stage(constant lsd_gp &P [[buffer(0)]],
             pool p;
             msg<void>(enc,LSD_SEL("endEncoding"));
             msg<void>(cb,LSD_SEL("commit"));
+            gpu_filler::launched(cb);
             msg<void>(cb,LSD_SEL("waitUntilCompleted"));
             gpu+=msg<double>(cb,LSD_SEL("GPUEndTime"))-msg<double>(cb,LSD_SEL("GPUStartTime"));
 

@@ -49,6 +49,7 @@ Architect: Hans Bihs
 
 #if REEF3D_SFLOW_METAL
 
+#include "gpu_filler.h"
 #include "sflow_device_si_kernels.h"
 
 #include <dlfcn.h>
@@ -2691,6 +2692,7 @@ kernel void k_sgs_cell(constant sfl_par &P [[buffer(0)]],
                 pool p;
                 msg<void>(enc,SFL_SEL("endEncoding"));
                 msg<void>(cb,SFL_SEL("commit"));
+                gpu_filler::launched(cb);
                 release(enc);
                 done.push_back(cb);
                 enc=nullptr;
