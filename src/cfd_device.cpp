@@ -163,6 +163,7 @@ public:
     }
 
     unsigned char* bytes() override {return B.data();}
+    void* numbers() override {return F.data();}
 
     void launch(int kernel,const cfd_host_par &H) override
     {

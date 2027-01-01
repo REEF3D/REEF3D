@@ -580,9 +580,9 @@ void momentum_rk::amr_twoproj_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *
         pdiff->apply_w(p,a,pgc,DC(2),urk1,vrk1,wrk1);
     }
 
-    // N 59: the full step from the density of phi(n)
+    // N 59: the full step from the density of phi(n), a->phi is that of the middle of the step
     if(pgod!=nullptr)
-    pgod->consistent_set(frk1,p->dt);
+    pgod->consistent_set(frk1,p->dt,true);
 
     pconvec->hold(true);
     for(int c=0; c<3; ++c)
@@ -733,6 +733,7 @@ void momentum_rk::amr_ls_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool pi
 void momentum_rk::amr_ls_reini(lexer *p, fdm *a, ghostcell *pgc, int s, int iters)
 {
     p->reini_iter = iters;
+    preini->resume();
     preini->start(a,p,amr_phi_out(s),pgc,pflow);
 }
 
@@ -2248,8 +2249,14 @@ void momentum_rk::convection_start(lexer *p, fdm *a, int c, field &f, field &U, 
     // next to the water (by the mean of phi, as for F 81 2, the faces from the water to the air
     // got the convection with the extended velocities: 0.2 % more decay per period in the sloshing
     // tank), and those in the air are extended from the water after the projection (pic_f::air_velocity)
+    // N 60: the predictor of the device takes the velocities from the scheme of the convection, and 0 for the term
     if(ppic!=nullptr && ppic->singlephase())
-    return;
+    {
+        if(godunov_device *gd = dynamic_cast<godunov_device*>(pconvec))
+        gd->still(p,f,c+1,U,V,W);
+
+        return;
+    }
 
     if(ppic!=nullptr && ppic->flip())
     {
@@ -2571,7 +2578,7 @@ bool momentum_rk::devpred_ok(lexer *p, vrans *pv, int s)
     static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_PREDICTOR"); return !(e!=nullptr && e[0]=='0');}();
 
     return on && p->N60>0 && stages==1 && s==0 && !conservative && pwall==nullptr
-        && (ppic==nullptr || (!ppic->singlephase() && !ppic->flip()))
+        && (ppic==nullptr || ppic->singlephase() || !ppic->flip())
         && dynamic_cast<vrans_f*>(pv)==nullptr;
 }
 

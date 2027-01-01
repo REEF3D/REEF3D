@@ -293,6 +293,7 @@ double seastate_coupling::ddy(lexer *p, slice &f, int ii, int jj)
 // The dissipation in the box of a transfer function (A 718 3): the corrected spectrum N follows from K and the losses of the
 // solution of the run N0, not from an energy balance of its own. Its waves lose what those of the run lose, per frequency
 // the net rate of N0, unless its own terms take more (the waves in the shadow of N0, a focus that breaks). S = P - D N
+// Not with A 718 4: its solutions hold the breaking and the friction of the corrected waves themselves
 void seastate_coupling::transfer_net(const float *N, const float *N0, double d, const float *kc, const float *cc, std::vector<double> &P, std::vector<double> &D)
 {
     const seastate_grid &g = *pwave->e->grid;
@@ -336,6 +337,18 @@ void seastate_coupling::transfer_net(const float *N, const float *N0, double d, 
         }
 }
 
+// A 718 4: the breaking of the cell i,j as its solutions have it (seastate_f::breaking)
+void seastate_coupling::own_breaking(lexer *p, const seastate_source *q, std::vector<double> &D)
+{
+    if(p->A718!=4 || !q->param().breaking || q->param().breaking_model!=1)
+    return;
+
+    const double r = pwave->breaking(p,i,j,q->brk_rate)-q->brk_rate;
+        if(r!=0.0)
+        for(double &v : D)
+        v += r;
+}
+
 // The roller of the random waves (seastate_roller::balance) from the spectra the forces take. With a transfer function the
 // waves break at the larger of the rates of the run and of the corrected spectrum (transfer_net)
 void seastate_coupling::roller_balance(lexer *p, ghostcell *pgc)
@@ -354,7 +367,7 @@ void seastate_coupling::roller_balance(lexer *p, ghostcell *pgc)
                    [&](int ii, int jj)
                    {
                    const double r = rate(pwave->spectrum(p,ii,jj),ii,jj);
-                   return pwave->transferred(p,ii,jj) ? std::max(r,rate(e->N->spec(ii,jj),ii,jj)) : r;
+                   return pwave->transferred(p,ii,jj) && p->A718!=4 ? std::max(r,rate(e->N->spec(ii,jj),ii,jj)) : pwave->breaking(p,ii,jj,r);
                    });
 }
 
@@ -403,8 +416,10 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
 
         pnet->compute(N,d,kc,cc,P.data(),D.data());
 
-            if(pwave->transferred(p,i,j))
+            if(pwave->transferred(p,i,j) && p->A718!=4)
             transfer_net(N,e->N->spec(i,j),d,kc,cc,P,D);
+
+        own_breaking(p,pnet,D);
         }
 
         for(int l=0; l<g.nsig; ++l)
@@ -460,6 +475,7 @@ void seastate_coupling::forces(lexer *p, ghostcell *pgc, slice &U, slice &V)
         if(psurf!=nullptr)
         {
         psurf->compute(N,d,kc,cc,P.data(),D.data());
+        own_breaking(p,psurf,D);
 
             for(int l=0; l<g.nsig; ++l)
             for(int m=0; m<g.ndir; ++m)

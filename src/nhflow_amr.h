@@ -749,6 +749,9 @@ private:
 public:
     int si_islands(std::vector<std::vector<char>> &pw, const std::function<bool(int ig, int dir, long q)> &open);
 private:
+    void si_nh_restrict();                          // the parts next to the patches
+    void si_nh_prolong(int l, const std::function<double*(int,int,int)>&);
+    void si_nh_match(const std::function<double*(int,int,int)>&);
     void si_nh_solve(lexer*, ghostcell*);  // A 520 > 0: the coupled eta-phi system over the level-0 grids (nhflow_amr_si.cpp)
     void si_hooks(bool);                  // the advection hooks of the grids (face matching with patches)
     void si_match_faces();                // q^E, q^n of the coarse faces next to the patches

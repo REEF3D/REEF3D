@@ -43,7 +43,7 @@ Architect: Hans Bihs
 //    (ho_gradient, ho_phi_corr): with the compact divergence of the faces, which stays as it is (the volume is exact),
 //    the Laplacian is fourth order. This part is explicit, so the eta system and the coupled eta-P system keep their
 //    compact matrices: for eta^{n+1} it takes eta extrapolated from t^n and t^{n-1}, for P the pressure of the two
-//    steps before extrapolated to this one.
+//    steps before extrapolated to this one. With A 220 3 the pressure terms keep the compact operators (ho_phi_corr).
 // A face or a cell whose stencil leaves the wet deep fluid cells (walls, open boundaries, the shoreline, dry cells)
 // keeps the second-order terms. Second order stays on curvilinear, multi-block and refined grids, with REEF3D::HYDRO
 // (rain and point sources) and with the moving bodies X 10 2/3. The A 220 3 dispersion term h^3 lap(eta) and the
@@ -94,24 +94,26 @@ void sflow_momentum_SI::ho_begin(lexer *p, fdm2D *b, ghostcell *pgc)
     f = f && (UH0(i,j)*UH0(i,j) + VH0(i,j)*VH0(i,j)) < 0.25*g*h*h*h;
     f = f && MAX(jump(i-1,j),jump(i+1,j)) < 0.1*h;
 
-    // the explicit part is stable up to a Courant number of about 1 of the shortest wave of the grid (2 dx), with the
-    // phase speed of the model: sqrt(g h) hydrostatic, sqrt(g h (1 + B (kh)^2)/(1 + (B + 1/3)(kh)^2)) with the
-    // non-hydrostatic pressure, kh = pi h/dx (B of A 220 3, 0 with A 220 2). Hydrostatic standing waves at 16 cells per
-    // wave length: stable at c dt/dx 1.0, growing from 1.45 on (sflow_2d_hydro_soil_si, c dt/dx 2.8: 0.1 m/s in a
-    // basin at rest); larger steps keep the second-order operators there
+    // The explicit part of the operators bounds the step (linear stability of the step, all wave numbers, theta 0.5 to 1).
+    // rd = sqrt(1/dx^2 + 1/dy^2), one row of cells: 1/dx. Larger steps keep the second-order operators there:
+    // - the Courant number of the shortest wave of the grid at most 1, with the phase speed of the model: sqrt(g h)
+    //   hydrostatic (stable below 1.00 with theta 0.5, 1.26 with 0.55), sqrt(g h (1 + B (kh)^2)/(1 + (B + 1/3)(kh)^2))
+    //   with the non-hydrostatic pressure, kh = pi h rd (B of A 220 3, 0 with A 220 2)
+    // - non-hydrostatic: that of the long wave, sqrt(g h) dt rd. In deep cells the shortest wave is slow and does not
+    //   bound the step, the explicit parts do. A 220 2: at most 1.5; the pressure part, extrapolated from two steps, grows
+    //   with a change of sign every step from 2.90 on with theta 0.55 (2.18 with 0.6, 1.74 with 0.75). A 220 3 (without
+    //   this part, ho_phi_corr): at most 1.3 (stable below 1.50 where it bounds the step), 1.0 with theta below 0.55
+    //   (1.02)
     if(f)
     {
-    const double dxm = p->j_dir==1 ? MIN(p->DXN[IP],p->DYN[JP]) : p->DXN[IP];
-    const double kh = PI*h/dxm;
+    const double rd = p->j_dir==1 ? sqrt(1.0/(p->DXN[IP]*p->DXN[IP]) + 1.0/(p->DYN[JP]*p->DYN[JP])) : 1.0/p->DXN[IP];
+    const double kh = PI*h*rd;
     const double D = nh ? (1.0 + Bdisp*kh*kh)/(1.0 + (Bdisp + 1.0/3.0)*kh*kh) : 1.0;
-    f = sqrt(g*h*D)*p->dt <= dxm;
+    const double cr = sqrt(g*h)*p->dt*rd;
 
-    // A 220 3 on a grid with more than one cell in y: second order above a Courant number of 0.7 of the long wave.
-    // Waves along a channel with walls (h 10 m, dx 2 m, T 6 s): steady at sqrt(g h) dt/dx 0.69; at 0.79 A 210 12
-    // stops after 28 s; at the automatic step (0.89) A 210 11 stops after 24 s and A 210 12 after 38 s; with A 220 2
-    // steady at 0.89
-    if(f && nh && Bdisp>0.0 && p->j_dir==1)
-    f = sqrt(g*h)*p->dt <= 0.7*dxm;
+    const double cm = Bdisp>0.0 ? (theta<0.549 ? 1.0 : 1.3) : 1.5;
+
+    f = cr*sqrt(D) <= 1.0 && (!nh || cr <= cm);
     }
 
     if(p->j_dir==1)
@@ -212,7 +214,11 @@ double sflow_momentum_SI::ho_pred(lexer *p, int dir, slice &Q)
 // extrapolated to this step from the two steps before; the four cells of the stencil non-hydrostatic
 void sflow_momentum_SI::ho_phi_corr(lexer *p, fdm2D *b, ghostcell *pgc)
 {
-    if(!ho)
+    // A 220 3: the pressure terms keep the compact operators, as the dispersion term g B grad(h^3 lap(eta)) does. Their
+    // explicit fourth-order part against the compact dispersion term is unstable on a grid with more than one cell in y
+    // where the cells are deeper than about four cell widths (h/dx 10: 0.6 % per step at any step size), and without it
+    // the phase error is smaller (h/dx 5, 10 cells per wave length: 0.1 instead of 1.3 %; compact operators 2.1 %)
+    if(!ho || Bdisp>0.0)
     return;
 
     const double r = nh_x0 ? p->dt/MAX(p->dt_old,1.0e-20) : 0.0;
@@ -242,7 +248,4 @@ void sflow_momentum_SI::ho_phi_corr(lexer *p, fdm2D *b, ghostcell *pgc)
     const double dR = pe(i,j+2) - 2.0*pe(i,j+1) + pe(i,j);
     ny0(i,j) += (nyR(i,j)*dR - nyL(i,j)*dL)/12.0;
     }
-
-    // The A 220 3 dispersion term g B grad(h^3 lap(eta)) keeps its compact operators: its fourth-order part as an
-    // explicit term would remove the remaining phase error of A 220 3, but it is stiff (unstable at practical steps)
 }

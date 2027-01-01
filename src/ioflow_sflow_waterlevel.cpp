@@ -29,6 +29,34 @@ Author: Hans Bihs
 #include"patchBC_interface.h"
 #include"gcsl_side.h"
 
+// B 77 5: the level at the outflow for which the long waves leave the domain (outflow_level.h). From the depth and the velocity
+// of the boundary cells themselves: with those of the cells upstream the level is one cell late, and several times more comes back
+double ioflow_f::outflow_open_level(lexer *p, fdm2D *b, ghostcell *pgc, slice &eta, double level)
+{
+    outflow_section S;
+
+    for(n=0;n<p->gcslout_count;n++)
+    {
+        i=p->gcslout[n][0];
+        j=p->gcslout[n][1];
+
+        const gcsl_side sd(p->gcslout[n][3]);
+
+        if(p->wet[IJ]==1)
+        {
+        const double dl = p->geo_curv==1 ? p->LEN1[IJ] : (sd.xdir() ? p->DYN[JP] : p->DXN[IP]);
+        const double h  = MAX(eta(i,j) + p->wd - b->bed(i,j),0.0);
+        const double un = p->geo_curv==1 ? (b->U(i,j)*p->SX1[IJ] + b->V(i,j)*p->SY1[IJ])/dl : b->U(i,j)*sd.di + b->V(i,j)*sd.dj;
+
+        S.add(dl,b->bed(i,j),h,dl*h*un);
+        }
+    }
+
+    S.sum(pgc);
+
+    return S.open_level(p,level,p->A244);
+}
+
 void ioflow_f::waterlevel2D(lexer *p, fdm2D *b, ghostcell* pgc, slice &eta)
 {
     // -------------------------------------
@@ -39,6 +67,10 @@ void ioflow_f::waterlevel2D(lexer *p, fdm2D *b, ghostcell* pgc, slice &eta)
     if(p->F62>-1.0e20)
     {
         wsfout=outflow_level(p,p->F62);
+        
+        // semi-implicit: the given level, the outflow faces are radiating there (sflow_momentum_SI::bc_setup)
+        if(outflow_open(p) && p->A226!=1)
+        wsfout=outflow_open_level(p,b,pgc,eta,wsfout);
     }
         
         if(p->F50==2 || p->F50==3)

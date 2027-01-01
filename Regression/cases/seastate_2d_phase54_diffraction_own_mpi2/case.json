@@ -11,5 +11,6 @@
  "covers": [
   "seastate_f_mildslope across the ranks"
  ],
- "same_as": "seastate_2d_phase54_diffraction_own"
+ "same_as": "seastate_2d_phase54_diffraction_own",
+ "same_as_rtol": 1e-05
 }

@@ -540,6 +540,12 @@ private:
     void nh_residual(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero=false, bool rows=true);
     void nh_load(lexer*, ghostcell*, const std::vector<double>&);       // nh_residual in two parts: x into etaI, PHI
     void nh_eval(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero, bool rows);
+    void nh_rows(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&);
+    // a patch next to coarser cells (nhflow_amr::si_nh_solve): the layer discharges of a face that are linear in (eta, phi),
+    // from the fields etaI and PHI, and the change of the rows of a column with a change of its layer discharges mCx, mCy
+    void nh_flux_lin(lexer*, int dir, int fi, int fj, double *f);
+    void nh_flux_row(lexer*, int ii, int jj, double *r);
+    std::vector<double> mCx, mCy;
     // the coupled system on the level-0 grids of a multi-block grid (nhflow_amr::si_nh_solve, nhflow_amr_si_nh.cpp)
     void nh_mb_begin(lexer*, fdm_nhf*, ghostcell*);
     // A 630: the regions of the non-hydrostatic pressure (nh_region): the weight of a column (0 hydrostatic, the ramp to 1

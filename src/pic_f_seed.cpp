@@ -37,6 +37,7 @@ Architect: Hans Bihs
 void pic_f::seed(lexer *p, fdm *a, ghostcell *pgc)
 {
     P.clear();
+    dev_stale();
 
     const int ny = p->j_dir==1 ? npd : 1;
 

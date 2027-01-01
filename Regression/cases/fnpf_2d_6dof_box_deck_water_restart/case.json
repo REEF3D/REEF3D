@@ -1,0 +1,30 @@
+{
+ "base": "fnpf_2d_6dof_box_deck_water",
+ "same_as": "fnpf_2d_6dof_box_deck_water",
+ "same_as_rtol": 1e-06,
+ "chain": [
+  {
+   "case": "fnpf_2d_6dof_box_deck_water",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_FNPF_6DOF",
+    "REEF3D_FNPF_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "450"
+ },
+ "description": "the restart of fnpf_2d_6dof_box_deck_water from its checkpoint at step 450, with water on the deck, the box 190 mm off its starting position: the speed of the waterline and the columns at the hull (patch 0032).",
+ "tags": [
+  "2d",
+  "fnpf",
+  "6dof",
+  "floating",
+  "checkpoint"
+ ],
+ "covers": [
+  "sixdof_obj_fnpf::ckpt_fnpf_restore version 6"
+ ],
+ "architect": "Hans Bihs"
+}

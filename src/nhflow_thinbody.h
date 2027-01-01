@@ -207,6 +207,10 @@ public:
     //   head        the free surface of the column where its top is open, the outer level eta_L where the body
     //               covers it, weighted with the open fraction of the top (head())
     bool cutmode = false;
+    // Fluxes at the open faces next to the wall (flux_hook) with slopes that use the wall velocity, and slopes of the level: for
+    // fabric. Without them the water in a closed cage sloshed with 2.5 - 4 % of the critical damping. Not for hulls
+    // (nhflow_hullbody): in a fast current with a breaking bow wave their loads became noisier
+    bool slopes = true;
     // cut_forcing for walls of fabric (coral_thin_wall): the velocity of the cells at a wall, normal to it, linear between the
     // wall and the next cell (wall_cells). The client sets the normals of the blocked links, along its own orientation, times
     // their shares g in the area of the wall: gn[0..2], gn[3] = g of the x links, gn[4..7] of the y links

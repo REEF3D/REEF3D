@@ -238,10 +238,13 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
 
 pic_f::~pic_f()
 {
+    dev_free();
+
     if(ppa!=nullptr)
     pic_gfm_air_field(nullptr,ppa);
 
     delete plab;
+    delete wsolid;
     if(!pid_shared)
     delete ppid;
     delete ppa;
@@ -253,6 +256,7 @@ pic_f::~pic_f()
 void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
 {
     solids(p,a);
+    solid_exact(p,a,pgc);
     seed(p,a,pgc);
 
     waves_ini(p);
@@ -292,6 +296,8 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
 // the positions at the start of the step and those now
 void pic_f::swap_xn()
 {
+    dev_stale();
+
     for(auto &q : P)
     {
     std::swap(q.x,q.xn[0]);
@@ -388,6 +394,16 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
 
     if(print_due(p))
     print(p,pgc);
+    }
+
+    if(cfd_device_clock::on())
+    {
+    ++dev_steps;
+    if(p->P12>0 && p->count%p->P12==0)
+    {
+    dev_time(p,dev_steps);
+    dev_steps = 0;
+    }
     }
 
     pic_lap::step(p,pgc,P.size());

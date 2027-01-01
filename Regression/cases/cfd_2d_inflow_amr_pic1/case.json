@@ -1,0 +1,18 @@
+{
+ "description": "discharge inflow (B 60) of 0.10 m of water at 2 m/s without friction over a refined box at the surface (G 1 1, G 15), F 81 1: the particles of the inflow come in on level 0, split at the box and merge behind it. The level stays at 0.10 m and the discharge the same in front of, on and behind the box (PICFSF patch 0092; B 60 with G 1 was refused before)",
+ "np": 1,
+ "steps": 400,
+ "tags": [
+  "quick",
+  "2d",
+  "inflow",
+  "pic",
+  "singlephase",
+  "amr"
+ ],
+ "covers": [
+  "pic_f_amr::start: inflow_seed on level 0",
+  "pic_f_amr::place: the particles in the ghost cells of the inflow"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -119,6 +119,8 @@ void pic_f::zone_stretch(lexer *p, fdm *a)
     if(etap.empty() || etar.empty())
     return;
 
+    dev_stale();
+
     // (the marks of the columns are made by the first call)
     inzone(p,p->XP[marge],p->YP[marge]);
 

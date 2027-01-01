@@ -414,6 +414,14 @@ CFK_KERNELS(CFK_NAME)
             return B;
         }
 
+        //  the block of numbers, written by the host as the bytes; nullptr without memory
+        void* numbers() override
+        {
+            if(enc)
+            commit_and_wait();
+            return F;
+        }
+
         //  two more blocks behind those there are: new buffers with the old entries copied. The blocks of
         //  bytes start at multiples of 256 (the offset of a buffer binding)
         bool grow(long nreal,long nbyte,long &rbase,long &bbase) override

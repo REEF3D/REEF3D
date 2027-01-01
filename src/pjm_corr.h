@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #ifndef PJM_CORR_H_
@@ -31,6 +31,7 @@ Author: Hans Bihs
 class heat;
 class concentration;
 class density;
+class face_density;
 class pjm_corr_device;
 
 using namespace std;
@@ -77,6 +78,9 @@ private:
 	
     
     density *pd;
+
+    // the face densities of this grid, for its projection and its pressure gradient (face_density.h)
+    face_density &facedens;
 
     // N 60: the projection on the device (pjm_corr_device.h); false: the projection of the host
     bool device_start(fdm*,lexer*,poisson*,ghostcell*,field&,field&,field&,double);

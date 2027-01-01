@@ -327,7 +327,7 @@ void sixdof_obj_fnpf::print_force_fnpf(lexer *p, const Eigen::Matrix<double,6,1>
 void sixdof_obj_fnpf::ckpt_fnpf_state(std::vector<double> &v) const
 {
     ckpt_put w{v};
-    w.d(5.0);   // version
+    w.d(6.0);   // version
     w.i(chim_nx); w.i(chim_ny); w.i(chim_count);
     for(double x : {chim_x0,chim_y0,chim_h,chim_bx0,chim_bx1,chim_by0,chim_by1,Fx,Fy,Fz,DSM})
     w.d(x);
@@ -356,6 +356,14 @@ void sixdof_obj_fnpf::ckpt_fnpf_state(std::vector<double> &v) const
     }
     for(double x : mr_z)
     w.d(x);
+    
+    // the water on the decks
+    w.vd(dk.h); w.vd(dk.hu); w.vd(dk.hv);
+    w.d(dk_t);
+    for(int n=0; n<6; ++n)
+    {
+    w.d(dk_v(n)); w.d(dk_F[n]);
+    }
 }
 
 bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
@@ -363,7 +371,7 @@ bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
     ckpt_get r{v};
     double version=0.0;
     r.d(version);
-    if(!r.ok || int(version)<2 || int(version)>5)
+    if(!r.ok || int(version)<2 || int(version)>6)
     return false;
     r.i(chim_nx); r.i(chim_ny); r.i(chim_count);
     for(double *x : {&chim_x0,&chim_y0,&chim_h,&chim_bx0,&chim_bx1,&chim_by0,&chim_by1,&Fx,&Fy,&Fz,&DSM})
@@ -407,6 +415,18 @@ bool sixdof_obj_fnpf::ckpt_fnpf_restore(const std::vector<double> &v)
         }
         for(double &x : mr_z)
         r.d(x);
+        }
+        
+        // from version 6: the water on the decks
+        if(int(version)>=6)
+        {
+        r.vd(dk_h); r.vd(dk_hu); r.vd(dk_hv);
+        r.d(dk_t);
+        for(int n=0; n<6; ++n)
+        {
+        r.d(dk_v(n)); r.d(dk_F[n]);
+        }
+        dk_ini = false;
         }
     }
     

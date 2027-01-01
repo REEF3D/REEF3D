@@ -21,6 +21,8 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pic_f.h"
+#include"cfd_ghost_device.h"
+#include"cfd_share.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -254,6 +256,7 @@ void pic_f::support(lexer *p, fdm *a)
     return;
 
     halfnew = true;
+    radmax = -1.0;
 
     const int n = p->knox*p->knoy*p->knoz;
 
@@ -337,7 +340,22 @@ void pic_f::phi_build(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
     phi_band(p,a,pgc);
     phi_rest(p,a,pgc,stage,first);
 
+    // N 60: the level set the schemes have on the device is the one before
+    cfd_share::drop(cfd_share::PHI);
+
     phitime += pgc->timer() - starttime;
+}
+
+double pic_f::largest_radius()
+{
+    if(radmax<0.0)
+    {
+    radmax = 0.0;
+    for(double r : crad)
+    radmax = std::max(radmax,r);
+    }
+
+    return radmax;
 }
 
 void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
@@ -349,15 +367,15 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     support(p,a);
 
     const int n = p->knox*p->knoy*p->knoz;
-    std::vector<double> sw(n,0.0);
+    std::vector<double> &sw = tmp_sw;
+    filled(sw,size_t(n),0.0);
 
     // the largest kernel radius
-    double rm = 0.0;
-    for(int l=0; l<n; ++l)
-    rm = std::max(rm,crad[l]);
+    const double rm = largest_radius();
     const double rm2 = rm*rm;
 
-    std::vector<double> crad2(n);
+    std::vector<double> &crad2 = tmp_r2;
+    crad2.resize(n);
     host_range(long(n),[&](long s, long e)
     {
     for(long l=s; l<e; ++l)
@@ -485,6 +503,8 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         return (x>=xglo_e && (!outflowsrc || x>p->XN[p->knox+marge+3])) || (x<xglo_s && (!inflowsrc || x<p->XN[marge-3]));
     };
 
+    auto sums = [&]()
+    {
     slabs(p,0,p->knox,4,band[0],[&](int lo, int hi, auto part)
     {
         part([&](const pic_data *q, const pic_data *e)
@@ -494,6 +514,25 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
             images(lo,hi,q->x,q->y,q->z,q->vol);
         });
     });
+    };
+
+    // on the device (N 60)
+    if(H.empty() && dev_fraction(p,sw,kernel_reach(p)))
+    {
+        if(dev_check())
+        {
+        std::vector<double> d(n,0.0);
+        d.swap(sw);
+        sums();
+        for(int l=0; l<n; ++l)
+        if(!deep.empty() && deep[l])
+        sw[l] = d[l] = 0.0;
+        dev_say("water fraction",d,sw);
+        d.swap(sw);
+        }
+    }
+    else
+    sums();
 
     for(size_t m=0; m+NH<=H.size(); m+=NH)
     if(!beyond(H[m]))
@@ -501,7 +540,7 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
 
     // the new level set: near the surface from the water fraction, the old one extended elsewhere
     std::vector<char> &inband = sband;
-    inband.assign(n,0);
+    filled(inband,size_t(n),char(0));
 
     planes(p,[&](int i0, int i1)
     {
@@ -545,6 +584,22 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
         }
     }
     });
+}
+
+// the cells around a particle its kernel can reach: it ends 2 mean spacings from the particle, which is up to half a cell off
+// the centre of its cell
+int pic_f::kernel_reach(lexer *p)
+{
+    const double rm = largest_radius();
+    double dm=1.0e30;
+    for(int ci=0; ci<p->knox; ++ci)
+    dm = std::min(dm,p->DXN[ci+marge]);
+    for(int cj=0; cj<p->knoy && p->j_dir==1; ++cj)
+    dm = std::min(dm,p->DYN[cj+marge]);
+    for(int ck=0; ck<p->knoz; ++ck)
+    dm = std::min(dm,p->DZN[ck+marge]);
+
+    return rm<=2.4*dm ? 2 : 3;
 }
 
 // The cells deep in the water: phi of the step before at least 3 cells there (a particle moves less than one in a step),
@@ -603,6 +658,15 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
         vc[gid(ci,cj,ck)] += vol;
     };
 
+    // on the device (N 60) it is known already
+    if(const std::vector<double> *w = H.empty() ? dev_water(p) : nullptr)
+    planes(p,[&](int i0, int i1)
+    {
+        for(int ci=i0; ci<i1; ++ci)
+        for(int cj=0; cj<p->knoy; ++cj)
+        std::copy(w->begin()+lid(p,ci,cj,0),w->begin()+lid(p,ci,cj,0)+p->knoz,vc.begin()+gid(ci,cj,0));
+    });
+    else
     slabs(p,-fm,p->knox+fm,1,0.0,[&](int lo, int hi, auto part)
     {
         part([&](const pic_data *q, const pic_data *e)
@@ -615,7 +679,8 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
     for(size_t m=0; m+NH<=H.size(); m+=NH)
     add(-fm,p->knox+fm,H[m],H[m+1],H[m+2],H[m+3]);
 
-    std::vector<char> low(ng), old;
+    std::vector<char> &low = tmp_low, old;
+    low.resize(ng);
     host_range(long(ng),[&](long s, long e)
     {
     for(long g=s; g<e; ++g)
@@ -657,8 +722,8 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
 
     spread(low,1);
 
-    deep.assign(size_t(p->knox)*p->knoy*p->knoz,0);
-    inner.assign(ng,0);
+    filled(deep,size_t(p->knox)*p->knoy*p->knoz,char(0));
+    filled(inner,size_t(ng),char(0));
 
     planes(p,[&](int i0, int i1)
     {
@@ -676,18 +741,7 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
     }
     });
 
-    // the kernel ends 2 mean spacings from the particle, which is up to half a cell off its centre
-    double rm=0.0, dm=1.0e30;
-    for(double r : crad)
-    rm = std::max(rm,r);
-    for(int ci=0; ci<p->knox; ++ci)
-    dm = std::min(dm,p->DXN[ci+marge]);
-    for(int cj=0; cj<p->knoy && d3; ++cj)
-    dm = std::min(dm,p->DYN[cj+marge]);
-    for(int ck=0; ck<p->knoz; ++ck)
-    dm = std::min(dm,p->DZN[ck+marge]);
-
-    spread(inner,rm<=2.4*dm ? 2 : 3);
+    spread(inner,kernel_reach(p));
 
     host_range(long(ng),[&](long s, long e)
     {
@@ -700,11 +754,11 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
 {
     pic_lap lap(pic_lap::SURFACE);
 
-    pgc->start4(p,a->phi,gcval_phi);
+    cfd_host_start4(p,pgc,a->phi,gcval_phi);
 
     // the signed distance in the band from the zero of h d(c) (pic_f_redist.cpp)
     redistance(p,a,sband);
-    pgc->start4(p,a->phi,gcval_phi);
+    cfd_host_start4(p,pgc,a->phi,gcval_phi);
 
     // the relaxation zones of the waves (B 98 2, B 99 1, 2): phi relaxed towards that of the waves,
     // as for the level set; the columns of the particles there follow it (pic_f::zone_stretch)
@@ -713,7 +767,7 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
     if(relaxzones && stage)
     {
     pflow->phi_relax(p,pgc,a->phi);
-    pgc->start4(p,a->phi,gcval_phi);
+    cfd_host_start4(p,pgc,a->phi,gcval_phi);
     }
 
     if(relaxzones && !stage)
@@ -724,7 +778,7 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
 
     zone_surface(p,a,pgc,etap,etar);
     pflow->phi_relax(p,pgc,a->phi);
-    pgc->start4(p,a->phi,gcval_phi);
+    cfd_host_start4(p,pgc,a->phi,gcval_phi);
     zone_surface(p,a,pgc,etar,etap);
     }
 
@@ -742,7 +796,7 @@ void pic_f::phi_rest(lexer *p, fdm *a, ghostcell *pgc, bool stage, bool first)
     {
     pic_lap lapr(pic_lap::REINI);
     preini->start(a,p,a->phi,pgc,pflow);
-    pgc->start4(p,a->phi,gcval_phi);
+    cfd_host_start4(p,pgc,a->phi,gcval_phi);
     }
     p->F48 = F48;
 

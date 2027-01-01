@@ -1,0 +1,16 @@
+{
+ "base": "sflow_2d_si11_tide_flat",
+ "ctrl_add": [
+  "A 227 0.55"
+ ],
+ "same_as": "sflow_2d_si11_tide_flat",
+ "description": "sflow_2d_si11_tide_flat with A 227 0.55: bitwise sflow_2d_si11_tide_flat, theta not given in a tide without waves is 0.55 (control_parse).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "tide"
+ ],
+ "architect": "Hans Bihs"
+}

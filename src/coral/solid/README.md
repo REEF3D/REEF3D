@@ -34,7 +34,8 @@ Morison loads.
 
 Unit test `Regression/unit/coral_breaking_solid_test.cpp`: a bar as a spring between bodies (period, amplitude, momentum), turning, weight, a blow in
 free space against finite elements alone, strength and crack energy of concrete, a column that breaks. Validation 153: a ship against the concrete
-column of a floater.
+column of a floater. Validation 156:
+drop-weight tests on reinforced concrete beams (Saatci and Vecchio).
 
 Unit test `Regression/unit/coral_fem_test.cpp`: cantilever, objectivity, plasticity, crack energy, contact, collapse, debris,
 reinforced column, threads and ranks.

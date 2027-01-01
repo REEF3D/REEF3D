@@ -58,7 +58,7 @@ Architect: Hans Bihs
 //  built (it belongs to RUN).  Without the environment a violation is printed once per member.
 
 #define LEXER_AMR_IO_D(X) X(Ui) X(Ua) X(Uo) X(Qi) X(Qo) X(Hi) X(Ho) \
-    X(fsfin) X(fsfout) X(fsfinval) X(fsfoutval)
+    X(fsfin) X(fsfout) X(fsfopen) X(fsfinval) X(fsfoutval)
 #define LEXER_AMR_RUN_D(X) X(phiin) X(phiout) X(pressgage) \
     X(wavetime) X(wts) X(wte) X(sedtime) X(sedsimtime) X(sedwavetime) \
     X(wT) X(wV) X(wH) X(wA) X(wL) X(wd) X(ww) X(wk) X(wC) X(wHs) X(wAs) X(wwp) X(ww_s) X(ww_e) X(wTp) X(wLp)

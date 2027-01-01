@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"vtp3D.h"
 #include<iostream>
 #include<fstream>
+#include<vector>
 
 class lexer;
 class fdm;
@@ -83,9 +84,26 @@ private:
     // the pressure on the surface (second point) from the cells in the fluid around the sample point (first);
     // false: no cell in the fluid there
     bool press_fluid(lexer*,fdm*,const double*,const double*,double&);
+    static bool press_cells(lexer*,fdm*,const int *c,double,double,double,const double*,double&);
     static double node_ls(lexer*,fdm*,int,int,int);         // the level set of the solid at a grid node
     static void face_section(lexer*,fdm*,const int *c,int d,int side,double *S);  // the solid part of a cell face
     void force_sum(lexer*,fdm*,double *F);      // this rank's pieces: Fx, Fy, Fz, area; Ax, Ay, Px, area times the lag of the level
+    // the pieces of the surface, their part that does not change (make_pieces, at the first force_sum)
+    struct stencil {int c[3]; double wa,wb,wc;};    // the first of the eight cells around a point and the weights
+    struct surface_piece
+    {
+        double A,dn;                // area, distance of the velocity point from the wall
+        double nv[3],xc[3];         // normal out of the solid, centroid
+        double h[3],xt[3];          // the cell of the piece: its widths, the centre of the tetrahedron
+        stencil vel[3],vel2[3];     // u, v, w one and two cells off the surface
+        stencil loc,x2;             // the points of the pressure and two cells off, at the cell centres
+        int cell[3];                // the cell with the point of the pressure
+    };
+    std::vector<surface_piece> piece;
+    std::vector<double> part;       // force and pressure of each
+    bool made = false;
+    void make_pieces(lexer*);
+    void piece_force(lexer*,fdm*,const surface_piece&,bool search,double *R);
     void wall_law_sum(lexer*,fdm*,double *F);   // B 10: the friction of the wall law on the solids in the box
     
     const amr_grid_lookup *amr = nullptr;
@@ -120,8 +138,6 @@ private:
     
     double xc,yc,zc;
     double nx,ny,nz;
-    double uval,vval,wval,pval,viscosity,density,phival;
-    double du,dv,dw;
     double at;
     
     ofstream fout;

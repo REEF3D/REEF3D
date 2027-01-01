@@ -72,7 +72,7 @@ void pic_f::redist_begin(lexer *p, fdm *a)
 
     // the particles that may move: deeper than a cell under the surface
     const size_t np = P.size();
-    rmobile.assign(np,0);
+    rmobile.resize(np);
     rx0.resize(3*np);
 
     each([&](size_t s, size_t e)
@@ -115,8 +115,22 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
     };
 
     const size_t np = P.size();
-    std::vector<double> Q, QV, dx(3*np);
+    std::vector<double> Q, QV, &dx = tmp_dx;
+    dx.resize(3*np);
     std::vector<int> head, next;
+
+    // on the device (N 60): the sums of the neighbours
+    std::vector<double> &fd = tmp_fd;
+    bool ondev = false;
+
+    if(H.empty())
+    {
+    fd.resize(3*np);
+    ondev = dev_pairs(p,fd,ns);
+    }
+
+    const bool lists = !ondev || dev_check();
+    std::vector<double> fh(ondev && lists ? 3*np : 0,0.0);
 
     // the neighbours: own, halo and the mirror images across the walls of the domain
     Q.clear();
@@ -168,6 +182,10 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         add(xs[a1],ys[a2],zs[a3],vol);
     };
 
+    int nq = 0;
+
+    if(lists)
+    {
     // the own particles first: Q[3 m] is particle m
     for(const auto &q : P)
     add(q.x,q.y,q.z,q.vol);
@@ -178,7 +196,7 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
     for(size_t m=0; m+NH<=H.size(); m+=NH)
     images(H[m],H[m+1],H[m+2],H[m+3],false);
 
-    const int nq = int(Q.size()/3);
+    nq = int(Q.size()/3);
     head.assign(size_t(nx)*ny*nz,-1);
     next.assign(nq,-1);
 
@@ -195,6 +213,7 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         const int b = at[n];
         next[n] = head[b];
         head[b] = n;
+    }
     }
 
     each([&](size_t s0, size_t e0)
@@ -219,6 +238,7 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         const double re2 = re*re;
         double f[3] = {0.0,0.0,0.0};
 
+        if(lists)
         for(int bi=std::max(ci-ns,-fm); bi<=std::min(ci+ns,p->knox+fm-1); ++bi)
         for(int bj=(d3 ? std::max(cj-ns,-fm) : 0); bj<=(d3 ? std::min(cj+ns,p->knoy+fm-1) : 0); ++bj)
         for(int bk=std::max(ck-ns,-fm); bk<=std::min(ck+ns,p->knoz+fm-1); ++bk)
@@ -241,6 +261,14 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
             f[0] += w*rx;
             f[1] += w*ry;
             f[2] += w*rz;
+        }
+
+        if(ondev)
+        for(int c=0; c<3; ++c)
+        {
+        if(lists)
+        fh[3*m+c] = f[c];
+        f[c] = fd[3*m+c];
         }
 
         // the solids (a->solid, a->topo) repel as the walls do: the mirror image of the particle
@@ -273,6 +301,11 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         dx[3*m+2] = d[2];
     }
     });
+
+    if(ondev && lists)
+    dev_say("repulsion",fd,fh);
+
+    dev_stale();
 
     // all at once; not into solids, bodies or out of the domain
     each([&](size_t s0, size_t e0)

@@ -216,8 +216,9 @@ void sflow_device::tu_diffusion(int E,int L,int W,int uhs,int vhs,int c0,int c1,
         if(town)
         {
             P.tud=1;
-            const int a[15]={E,L,SFA_DEP,W,SFA_FL,SFA_U,SFA_V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,SFA_KS2,TUA_GR,TUA_CN,TUA_NUT};
-            launch(TUK_ALG,a,15,ny+2,nx+2);
+            const int a[17]={E,L,SFA_DEP,W,SFA_FL,SFA_U,SFA_V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,SFA_KS2,TUA_GR,TUA_CN,TUA_NUT,
+                              SFA_EDX,SFA_EDY};
+            launch(TUK_ALG,a,17,ny+2,nx+2);
             P.tud=0;
         }
     }
@@ -287,14 +288,15 @@ void sflow_device::tu_step(int E,int L,int W)
 
     if(tum>=3)
     {
-        const int a[15]={E,L,SFA_DEP,W,SFA_FL,SFA_U,SFA_V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,SFA_KS2,TUA_GR,TUA_CN,TUA_NUT};
-        launch(TUK_ALG,a,15,ny+2,nx+2);
+        const int a[17]={E,L,SFA_DEP,W,SFA_FL,SFA_U,SFA_V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,SFA_KS2,TUA_GR,TUA_CN,TUA_NUT,
+                              SFA_EDX,SFA_EDY};
+        launch(TUK_ALG,a,17,ny+2,nx+2);
         return;
     }
 
-    {const int a[23]={E,L,SFA_DEP,W,SFA_FL,SFA_U,SFA_V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,SFA_KS2,TUA_GR,TUA_CN,TUA_NUT,
-                      TUA_K,TUA_E,TUA_KN,TUA_EN,TUA_PK,TUA_SS,TUA_US,TUA_CF};
-     launch(TUK_SRC,a,23,ny,nx);}
+    {const int a[25]={E,L,SFA_DEP,W,SFA_FL,SFA_U,SFA_V,SFA_RDX,SFA_RDY,SIA_DPX,SIA_DPY,SFA_KS2,TUA_GR,TUA_CN,TUA_NUT,
+                      TUA_K,TUA_E,TUA_KN,TUA_EN,TUA_PK,TUA_SS,TUA_US,TUA_CF,SFA_EDX,SFA_EDY};
+     launch(TUK_SRC,a,25,ny,nx);}
 
     //  k-eps: the second pass where the sinks are large over the step (rw in the kernel); not queued if they were far
     //  below that in the last step (scaled with the time steps)
@@ -306,9 +308,9 @@ void sflow_device::tu_step(int E,int L,int W)
     {
         const int f=(c==1) ? TUA_K : TUA_E, g=(c==1) ? TUA_E : TUA_K, fn=(c==1) ? TUA_KN : TUA_EN;
         P.dc=c;
-        const int a[24]={f,g,fn,SFA_U,SFA_V,TUA_NUT,TUA_RK,TUA_PK,TUA_US,TUA_CF,E,L,SFA_DEP,W,SFA_FL,SFA_RDX,SFA_RDY,SFA_MET,
-                         cu ? SIA_CG : TUA_DP,TUA_CN,TUA_RW,TUA_CO,TUA_DG,TUA_RH};
-        launch(TUK_ROW,a,24,ny,nx);
+        const int a[26]={f,g,fn,SFA_U,SFA_V,TUA_NUT,TUA_RK,TUA_PK,TUA_US,TUA_CF,E,L,SFA_DEP,W,SFA_FL,SFA_RDX,SFA_RDY,SFA_MET,
+                         cu ? SIA_CG : TUA_DP,TUA_CN,TUA_RW,TUA_CO,TUA_DG,TUA_RH,SFA_EDX,SFA_EDY};
+        launch(TUK_ROW,a,26,ny,nx);
         P.dc=0;
     };
 

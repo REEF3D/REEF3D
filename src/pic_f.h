@@ -35,6 +35,9 @@ Architect: Hans Bihs
 #include<vector>
 
 // one particle; plain doubles, sent between the ranks as they are
+struct pic_dev;
+struct cfd_host_par;
+
 struct pic_data
 {
     double x,y,z;   // position
@@ -114,6 +117,35 @@ private:
     void move(lexer*, fdm*, ghostcell*);
     void move_all(lexer*, fdm*);
     bool move_one(lexer*, fdm*, pic_data&);             // false: it left the domain
+    void g2p_one(lexer*, fdm*, pic_data&, double dtv, double far);
+    void volume_move_one(lexer*, fdm*, pic_data&);
+
+    // N 60 on one rank: the loops over the particles on the device (pic_f_device.cpp). false: nothing done, the host does it
+    bool dev_use(lexer*);
+    bool dev_open(lexer*);
+    bool dev_build(lexer*);
+    template<class REAL> void dev_place(lexer*, int c0, int c1);
+    template<class T> void dev_with(long off, T &&f);
+    void dev_near(lexer*, fdm*);
+    void dev_par(lexer*, cfd_host_par&);
+    bool dev_run(lexer*, int kernel, const cfd_host_par&);
+    void dev_stale();                                   // the particles have changed (positions, number or order)
+    void dev_free();
+    bool dev_check() const;
+    bool dev_faces(lexer*);
+    bool dev_g2p(lexer*, fdm*, double dtv);
+    bool dev_move(lexer*, fdm*);
+    bool dev_fraction(lexer*, std::vector<double> &sw, int reach);
+    bool dev_density(lexer*, std::vector<double> &r);
+    bool dev_shift(lexer*, fdm*);
+    bool dev_pairs(lexer*, std::vector<double> &f, int reach);
+    const std::vector<double>* dev_water(lexer*);
+    void dev_say(const char*, const std::vector<double>&, const std::vector<double>&);
+    void dev_say(const char*, const std::vector<pic_data>&, const std::vector<pic_data>&);
+    void dev_time(lexer*, long steps);
+    int kernel_reach(lexer*);
+    pic_dev *pd = nullptr;
+    long dev_steps = 0;
     std::vector<char> gone;
     void velocity(lexer*, fdm*, double, double, double, double&, double&, double&);
     bool blocked(lexer*, fdm*, double, double, double);
@@ -197,12 +229,14 @@ private:
     field& ext(int);
     field& old(int);
     void wall_values(lexer*, fdm*, std::vector<std::pair<int,double> >*);
+    void wall_mean(lexer*, fdm*, int, int, int, int, int, double&);
     bool ballistic(lexer*, fdm*, const pic_data&) const;
     std::vector<char> reach[3];           // F 81 2: 1: the faces that have the velocity of the water, in it and extended
     double ipol_water(lexer*, field&, int, double, double, double) const;
     bool drop_at_solid(lexer*, fdm*, const pic_data&, const places&, double&, double*);   // F 81 1: a drop at a solid, more than a cell away from the water
     void drop_stop(lexer*, fdm*, pic_data&);
     bool solid_distance(lexer*, fdm*, double, double, double, double&, double*, bool edges=false);
+    void solid_exact(lexer*, fdm*, ghostcell*);
 
     // the FLIP / PIC update of the particle velocities (pic_f_flip.cpp; F 81 1, 2)
     void g2p(lexer*, fdm*);
@@ -296,6 +330,20 @@ private:
         else
         rows(p,[&](int s, int e) { std::fill(v.begin()+s,v.begin()+e,val); });
     }
+    // n entries of val. The arrays a step needs are kept: new ones cost the time to get their pages from the system
+    template<class T> static void filled(std::vector<T> &v, size_t n, T val)
+    {
+        if(v.size()!=n)
+        v.assign(n,val);
+        else
+        host_range(long(n),[&](long s, long e) { std::fill(v.begin()+s,v.begin()+e,val); });
+    }
+    std::vector<double> tmp_sw, tmp_r2, tmp_r, tmp_fd, tmp_dx;
+    std::vector<int> tmp_count, tmp_keep, tmp_want;
+    std::vector<char> tmp_used, tmp_low;
+    double radmax = -1.0;               // the largest kernel radius, -1: not known
+    double largest_radius();
+
     template<class T> static void copy(lexer *p, const T *from, std::vector<T> &v)
     {
         v.resize(size_t(p->imax)*p->jmax*p->kmax);
@@ -406,6 +454,9 @@ private:
     field4 *plab=nullptr, *ppid=nullptr, *ppa=nullptr;   // F 41 2: the closed air pockets (pic_f_pocket.cpp)
     bool pid_shared=false;                              // ppid belongs to cfd_amr (pocket_share)
     bool insolid=true, intopo=true;       // a solid, a bed in the subdomain (pic_f::solids)
+    field *wsolid=nullptr;                // a->solid with the exact distance in the cells at the surface (pic_f::solid_exact)
+    unsigned long long wsum=0;
+    bool wdone=false;
     std::vector<char> kn1,kn2;            // scratch of pic_f::extend: the known faces
     std::vector<double> redc,redd;        // scratch of pic_f::redistance
     std::vector<double> ext0;             // and the values before it

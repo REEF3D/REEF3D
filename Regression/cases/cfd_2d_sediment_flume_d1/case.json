@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_sediment_flume",
+ "ctrl_add": [
+  "D 1 2"
+ ],
+ "np": 1,
+ "steps": 700,
+ "description": "cfd_2d_sediment_flume with cut cells (D 1 2), 700 steps: the bed at the outflow erodes and opens the cells there, the flux through the outflow faces takes their open fraction (solid_edge_aperture). Before, a cell open by 2 % took water in through 2 % of its inner face and let it out through all of the outer one: 1600 m/s after 600 steps.",
+ "tags": [
+  "2d",
+  "cfd",
+  "sediment",
+  "structure",
+  "inflow"
+ ],
+ "covers": [
+  "solid_edge_aperture: pjm_corr::rhs, poisson_pcorr, ioflow_f::Qout",
+  "D 1 2 with a moving bed (S 10 1)"
+ ]
+}

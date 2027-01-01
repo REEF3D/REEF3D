@@ -27,6 +27,8 @@ Architect: Hans Bihs
 #include"roughness.h"
 #include"wall_speed.h"
 #include"wall_cut.h"
+#include"host_threads.h"
+#include<vector>
 #include<math.h>
 
 // The friction on the solids with the wall law (B 10): the stress that the momentum equations take from the
@@ -37,7 +39,6 @@ Architect: Hans Bihs
 void force::wall_law_sum(lexer *p, fdm *a, double *F)
 {
     const double kappa = 0.4;
-    roughness rough(p);
     field *const vf[3] = {&a->u,&a->v,&a->w};
     const bool cut = wall_cut_active(p,a);
 
@@ -55,6 +56,7 @@ void force::wall_law_sum(lexer *p, fdm *a, double *F)
         // D 1 2: the walls in the cut cells (bcmom::wall_law_cut)
         if(cut)
         {
+            roughness rough(p);
             std::vector<cut_wall> L;
             wall_cut_list(p,a,c,L);
 
@@ -98,15 +100,20 @@ void force::wall_law_sum(lexer *p, fdm *a, double *F)
             }
         }
 
-        for(int m=0; m<count; ++m)
+        // (N 60 on one rank: in threads, i, j, k local; the sum in the order of the faces)
+        std::vector<double> tau(size_t(count),0.0);
+
+        host_par_if(count,64L*count,[&](int m0, int m1)
+        {
+        roughness rough(p);
+
+        for(int m=m0; m<m1; ++m)
         {
             const int cs = g[m][3];
             if(cs<=0 || cs==n1 || cs==n2)
             continue;
 
-            i = g[m][0];
-            j = g[m][1];
-            k = g[m][2];
+            const int i = g[m][0], j = g[m][1], k = g[m][2];
 
             const int di = (cs==4) - (cs==1), dj = (cs==2) - (cs==3), dk = (cs==6) - (cs==5);
 
@@ -150,7 +157,11 @@ void force::wall_law_sum(lexer *p, fdm *a, double *F)
             const double vt = (d!=1 || p->j_dir==1) ? wall_mean(*vf[d],c,d,i,j,k) : 0.0;
             const double ro = 0.5*(a->ro(i,j,k) + a->ro(i+ci,j+cj,k+ck));
 
-            F[c] += ro*wall_square(vel,vt)/(uplus*uplus)*area;
+            tau[m] = ro*wall_square(vel,vt)/(uplus*uplus)*area;
         }
+        });
+        
+        for(int m=0; m<count; ++m)
+        F[c] += tau[m];
     }
 }

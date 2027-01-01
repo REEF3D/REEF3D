@@ -79,17 +79,21 @@ std::string nhflow_device_mb::unsupported(lexer *p, nhflow_amr *amr)
     no(p->A550>0,"wave breaking (A 550)");
 
     // the open faces of the blocks: the in- and outflow (G 54) and the edges (B 522 methods 3-6) from the host
-    bool zones = false, waves = false;
+    bool waves = false;
+    std::string zones;
     if(amr!=nullptr)
     for(int id : amr->lev[0])
     if(ioflow_amr_block *io = amr->NP(id)->pio)
     {
-        zones = zones || io->has_zones();
-        waves = waves || io->pwave!=nullptr;
+        const std::string z1 = io->nhflow_device_zones(amr->NP(id)->pp,nullptr);
+        if(zones.empty())
+        zones = z1;
+        waves = waves || (io->pwave!=nullptr && !io->has_zones());
         for(const bc_zone &z : io->ezone)
         waves = waves || !z.sources.empty();
     }
-    no(zones,"the relaxation and beach zones of blocks (B 522 methods 1, 2)");
+    if(!zones.empty())
+    w.push_back(zones);
     no(waves,"waves at the open faces of blocks (B 524, B 90)");
 
 
@@ -101,6 +105,11 @@ std::string nhflow_device_mb::unsupported(lexer *p, nhflow_amr *amr)
 
 nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow, nhflow_amr *amr, std::string &err)
 {
+    // the waves of the zones of the blocks (a restart has not built them yet)
+    for(int id : amr->lev[0])
+    if(ioflow_amr_block *io = amr->NP(id)->pio)
+    io->zones_ready(amr->NP(id)->pp,pgc);
+
     err = unsupported(p,amr);
     if(!err.empty())
     return nullptr;
@@ -1483,6 +1492,9 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
     pp->amr_follow(*p);
     dev[n]->riv_dt = pp->dt;
     }
+
+    // the beaches of the blocks: the explicit step of the native grid (nhflow_amr::si_step)
+    nhflow_momentum_SI::beach_step_explicit(p,dev[0]->sd,pgc);
 
     // the state of t^n around the grids: the blocks and the ring, the patches coarse to fine (fill_stage), omega. Without
     // patches the end of the previous step has done it: the device is idle here and the host reads and writes the shared

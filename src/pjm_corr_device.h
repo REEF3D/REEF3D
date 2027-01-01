@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"cfd_device.h"
 #include<vector>
 #include<string>
+#include<functional>
 
 class lexer;
 class fdm;
@@ -68,6 +69,11 @@ using namespace std;
 // The single phase (F 41 1, F 81 1; pic_gfm.h): p = 0 at the free surface in the rows and in the corrections (pgr 3 of the
 // kernels), the cells in the air are not active, no level of the pressure is set.
 //
+// Floating bodies (X 10 1): the share of a face the direct forcing took to the velocity of the body is not corrected
+// (X 49 1, forcing_share.h). The faces with such a share are a few next to and in the body: the host changes their rows on
+// level 0 after the kernel (share_rows, as poisson_pcorr), and takes their velocity back by that share after the
+// correction (share_velocities, as pjm_corr::ucorr).
+//
 // The solve is one V-cycle per iteration with the residual minimised (reefmg_device::set_method), on levels down to one
 // column whose coarse rows keep the distance of a fixed pressure (set_sides); where it does not get on,
 // BiCGStab from the start. REEF3D_CFD_DEVICE_PSOLVE=0: BiCGStab on the levels of REEFMG, as on the CPU.
@@ -77,7 +83,7 @@ using namespace std;
 //
 // Not covered, the projection of the host runs (use() and masks() print the reason once): more than one
 // rank, 2D, the mesh refinement, periodic sides, another density than the two-phase one of the level set,
-// compressible air (W 30, W 32), the closed air pockets F 41 2, the single phase with floating bodies, X 49, closed faces in solids (D 32, D 1 2), a
+// compressible air (W 30, W 32), the closed air pockets F 41 2, the single phase with floating bodies, X 49 2, closed faces in solids (D 32, D 1 2), a
 // porous medium, patch outlets, CPM coupling, the three-phase slide.
 // REEF3D_CFD_DEVICE_PROJECTION=0: the projection of the host.
 // REEF3D_CFD_DEVICE_PCHECK=1: the host makes its matrix and right-hand side as well, and the largest
@@ -102,6 +108,14 @@ public:
     // where the level set the projection of this step sent is on the device r of the rank (from its start), -1: nowhere
     static long phi_at(lexer*, const cfd_device *r);
 
+    // The added mass of a floating body (X 14 11, sixdof_obj_cfd::added_mass_cfd) with the rows the projection of this
+    // step left on level 0: M P = -div(share x unit velocity), from the pressure of the last solve of the degree of freedom
+    // qn. unit(x,y,z,c): the unit velocity. P: the solution in the cells around the body, with ghost cells where these
+    // reach the sides. The iterations; -1: failed. takes_unit: is the projection of this step the one of the device
+    typedef std::function<double(double,double,double,int)> unit_vel;
+    static bool takes_unit(lexer*);
+    static int unit_solve(lexer*, fdm*, ghostcell*, int qn, const unit_vel&, field &P);
+
     // REEF3D_CFD_DEVICE_PCHECK=1: a->M and a->rhsvec of the host against level 0
     // rows() takes the velocities where the diffusion holds them on the device (not with the check)
     bool takes_held() const {return !failed && !chk;}
@@ -115,6 +129,19 @@ private:
     void off(lexer*, const char *why);
     int krylov(lexer*, double tol, int &bt, double &rel);
     bool volume_solve(lexer*, fdm*, field&, double tol);
+
+    // X 49: the faces with a share of the direct forcing and their open shares
+    std::vector<int> scell[3];
+    std::vector<double> sopen[3], sold, snew;
+    void shares(lexer*, fdm*);
+    void share_rows(lexer*, fdm*);
+    void share_velocities(bool after);
+
+    int unit_run(lexer*, fdm*, int qn, const unit_vel&, field &P);
+    std::vector<float> ukeep[6];          // the pressures of the last unit solves on level 0
+    int ubatch[6] = {4,4,4,4,4,4}, ubox[6] = {0,0,0,0,0,0};
+    long uiter = 0;
+    long solved = -1;                     // the step whose rows are on level 0
 
     static pjm_corr_device *self;
     long phicount = -1;

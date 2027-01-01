@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"increment.h"
 #include"density.h"
 #include"density_f.h"
+#include"density_df.h"
 #include"lexer.h"
 #include"fdm.h"
 #include<vector>
@@ -38,10 +39,10 @@ Architect: Hans Bihs
 // interface band, the interface width and the smoothed step. Here rx, ry, rz hold the density of
 // the face to x+, y+, z+ of every cell of the loop, three calls per cell.
 //
-// Only without the mesh refinement (G 1 0) and for density_f (the two-phase density from the level set): its roface is the same from both
-// cells of a face to the last bit (the mean of the two level sets, the larger of the spacings, the
-// mean of the two interface widths), so the values are those of the calls they replace. Any other
-// density: not filled, the calls stay.
+// Only for density_f and density_df, the same with floating bodies (the two-phase density from the level set): their
+// roface is the same from both cells of a face to the last bit (the mean of the two level sets, the larger of the
+// spacings, the mean of the two interface widths), so the values are those of the calls they replace. Any other
+// density: not filled, the calls stay. Mesh refinement (G 1): every grid has its own (pjm_corr).
 //
 // pjm_corr takes it before the matrix (ensure, then valid for the projection) and drops it after the
 // velocity correction; the level set does not change in between. current: the one of the projection that is running, for poisson_pcorr.
@@ -67,11 +68,17 @@ public:
             && memcmp(phimade.data(),a->phi.V,nc*sizeof(double))==0;
     }
 
+    // (N 60: floating bodies and the mesh refinement as before, the device takes the arrays as a sign)
+    static bool takes(const lexer *p, density *pd)
+    {
+        return dynamic_cast<density_f*>(pd)!=nullptr ? (p->G1==0 || p->N60==0) : (p->N60==0 && dynamic_cast<density_df*>(pd)!=nullptr);
+    }
+
     // the arrays for the level set a->phi holds now: those there are, or new ones; false if there
     // are none for this density or grid (the calls stay)
     bool ensure(lexer *p, fdm *a, density *pd)
     {
-        if(dynamic_cast<density_f*>(pd)==nullptr || p->G1>0)
+        if(!takes(p,pd))
         {
         madefor = nullptr;
         return false;
@@ -94,8 +101,7 @@ public:
         owner = nullptr;
         madefor = nullptr;
 
-        // the mesh refinement prepares several grids before it solves: the calls stay
-        if(dynamic_cast<density_f*>(pd)==nullptr || p->G1>0)
+        if(!takes(p,pd))
         return;
 
         const size_t nc = size_t(p->imax)*size_t(p->jmax)*size_t(p->kmax);

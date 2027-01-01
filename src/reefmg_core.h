@@ -450,6 +450,7 @@ public:
                                  const std::vector<double> &b) const;
 
 private:
+    friend class reefmg_composite;
 
     void line_gs(sc_level &L,int l,int sweeps,int dir);   // dir 0 fwd, 1 bwd, 2 symmetric
     template<class C> void line_gs_t(sc_level &L,int sweeps,int dir);
@@ -498,6 +499,7 @@ private:
     bool devfull=true;       // device_precondition: write the whole block of the right-hand side once (fine_activity)
     bool devclear=false;     // device_upload: clear the fine level on the device (fine_activity)
     int devgx,devgy;         // global fine extent
+    double devhx=1.0,devhy=1.0;   // its mean cell widths
     int devox,devoy;         // offset of this rank's block in it
     int devnlev;             // levels of the device hierarchy
     int devcycles,devsweeps; // see set_device_cycle()

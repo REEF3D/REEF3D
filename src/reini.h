@@ -39,6 +39,10 @@ public:
 
 
 	virtual void start(fdm*,lexer*,field&,ghostcell*,ioflow*)=0;
+
+	// the next start goes on with the reinitialisation of the last one (the patches of the mesh refinement
+	// run it one iteration at a time)
+	virtual void resume() {}
 };
 
 #endif

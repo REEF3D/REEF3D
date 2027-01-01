@@ -370,4 +370,5 @@ void pic_f::order(lexer *p)
     });
 
     P.swap(Q);
+    dev_stale();
 }

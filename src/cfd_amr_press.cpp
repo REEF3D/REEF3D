@@ -367,6 +367,21 @@ void cfd_amr::pr_setup()
         }
     }
 
+    auto runs = [](const vector<vector<int>> &Q, const vector<vector<int>> &R, vector<vector<cellrun>> &out)
+    {
+        out.assign(Q.size(),vector<cellrun>());
+        for(size_t g=0; g<Q.size(); ++g)
+        for(size_t n=0; n<Q[g].size(); ++n)
+        {
+            if(!out[g].empty() && out[g].back().q+out[g].back().n==Q[g][n] && out[g].back().r+out[g].back().n==R[g][n])
+            ++out[g].back().n;
+            else
+            out[g].push_back({Q[g][n],R[g][n],1});
+        }
+    };
+    runs(lq,lr,lrun);
+    runs(aq,ar,arun);
+
     // the local grid of level lv whose interior holds the global cell I (-1: level 0; G 40: the
     // shadow sh of the level-1 patch)
     int sh = -1;
@@ -2960,14 +2975,17 @@ void cfd_amr::pr_apply(int kx, int ky, int lmin)
         double *y = pvec(g,ky);
         const int sI = q->jmax*q->kmax;
         const int sJ = q->kmax;
-        const vector<int> &LQ = UQ(g), &LR = UR(g);
 
-        const double *Mp=M.p.data(), *Mn=M.n.data(), *Ms=M.s.data(), *Mw=M.w.data(), *Me=M.e.data(), *Mt=M.t.data(), *Mb=M.b.data();
-
-        for(size_t n=0; n<LQ.size(); ++n)
+        for(const cellrun &c : URUN(g))
         {
-            const int qq = LQ[n], r = LR[n];
-            y[qq] = Mp[r]*x[qq] + Mn[r]*x[qq+sI] + Ms[r]*x[qq-sI] + Mw[r]*x[qq+sJ] + Me[r]*x[qq-sJ] + Mt[r]*x[qq+1] + Mb[r]*x[qq-1];
+            const double *__restrict Mp=M.p.data()+c.r, *__restrict Mn=M.n.data()+c.r, *__restrict Ms=M.s.data()+c.r, *__restrict Mw=M.w.data()+c.r,
+                         *__restrict Me=M.e.data()+c.r, *__restrict Mt=M.t.data()+c.r, *__restrict Mb=M.b.data()+c.r;
+            const double *__restrict v = x+c.q;
+            double *__restrict w = y+c.q;
+
+            #pragma omp simd
+            for(int n=0; n<c.n; ++n)
+            w[n] = Mp[n]*v[n] + Mn[n]*v[n+sI] + Ms[n]*v[n-sI] + Mw[n]*v[n+sJ] + Me[n]*v[n-sJ] + Mt[n]*v[n+1] + Mb[n]*v[n-1];
         }
 
         if(prl<0)
@@ -3088,7 +3106,9 @@ void cfd_amr::pr_p(double beta, double om)
     {
         const double *vr = pvec(g,NR), *vv = pvec(g,NVV);
         double *vp = pvec(g,NPV);
-        for(int qq : UQ(g))
+        for(const cellrun &c : URUN(g))
+        #pragma omp simd
+        for(int qq=c.q; qq<c.q+c.n; ++qq)
         vp[qq] = vr[qq] + beta*(vp[qq] - om*vv[qq]);
     }
 }
@@ -3099,7 +3119,9 @@ void cfd_amr::pr_s(double alp)
     {
         const double *vr = pvec(g,NR), *vv = pvec(g,NVV);
         double *vs = pvec(g,NS);
-        for(int qq : UQ(g))
+        for(const cellrun &c : URUN(g))
+        #pragma omp simd
+        for(int qq=c.q; qq<c.q+c.n; ++qq)
         vs[qq] = vr[qq] - alp*vv[qq];
     }
 }
@@ -3110,7 +3132,9 @@ void cfd_amr::pr_x(double alp, double om)
     {
         const double *vph = pvec(g,NPH), *vsh = pvec(g,NSH), *vs = pvec(g,NS), *vt = pvec(g,NT);
         double *x = pvec(g,-1), *vr = pvec(g,NR);
-        for(int qq : UQ(g))
+        for(const cellrun &c : URUN(g))
+        #pragma omp simd
+        for(int qq=c.q; qq<c.q+c.n; ++qq)
         {
             x[qq] += alp*vph[qq] + om*vsh[qq];
             vr[qq] = vs[qq] - om*vt[qq];
@@ -3131,7 +3155,9 @@ void cfd_amr::pr_residual(int kr, int kz, int kt, int lmin)
         continue;
         const double *r = pvec(g,kr);
         double *t = pvec(g,kt);
-        for(int qq : lq[g+1])
+        for(const cellrun &c : lrun[g+1])
+        #pragma omp simd
+        for(int qq=c.q; qq<c.q+c.n; ++qq)
         t[qq] = r[qq] - t[qq];
     }
     vector<std::function<field&(int)>> cells, none;

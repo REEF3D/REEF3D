@@ -103,6 +103,7 @@ void force::triangulation(lexer *p,fdm* a, ghostcell *pgc, field& f)
     numvert = countM;
 
     free_arrays();      // a triangulation before (ini again)
+    made = false;
     
     numtri_mem = numtri;
     numvert_mem = numvert;

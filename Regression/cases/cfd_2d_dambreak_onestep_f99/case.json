@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_dambreak_onestep",
+ "np": 1,
+ "ctrl_add": [
+  "F 99 1"
+ ],
+ "description": "cfd_2d_dambreak_onestep (two phases) with the zero level held in the reinitialisation (F 99 1, off by itself without waves).",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "closed"
+ ],
+ "covers": [
+  "F 99 1 with two phases"
+ ]
+}

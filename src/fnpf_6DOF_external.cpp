@@ -141,6 +141,10 @@ void fnpf_6DOF::ext_connect(lexer *p, ghostcell *pgc)
         if(p->X310>0 && n1<nbody)
         cout<<"6DOF FNPF: the mooring X 310 is not used with external dynamics (mooring in the external model)"<<endl;
         
+        for(int nb=0; nb<nbody; ++nb)
+        if(!pext->one_way(nb))
+        fb_obj[nb]->external_unused(p,"FNPF");
+        
         if(anyfixed)
         cout<<"6DOF FNPF: X 11 fixes DOFs: their added mass is not computed, the external joints must hold them"<<endl;
     }
@@ -161,7 +165,7 @@ void fnpf_6DOF::ext_stage_nodes(lexer *p, int iter, double &cs, double &cn) cons
     {cs = c4[iter]; cn = n4[iter];}
 }
 
-void fnpf_6DOF::ext_loads(lexer *p, double t, bool provisional, bool withA)
+void fnpf_6DOF::ext_loads(lexer *p, fdm_fnpf *c, ghostcell *pgc, double t, bool provisional, bool withA)
 {
     std::vector<sixdof_external::vec6> F(nbody);
     std::vector<sixdof_external::mat6> A;
@@ -209,6 +213,14 @@ void fnpf_6DOF::ext_loads(lexer *p, double t, bool provisional, bool withA)
         }
     }
     
+    // the load models (ship module) with the velocity of FNPF; their added mass goes over with that of the hull, with the
+    // committed loads
+    sixdof_fluid_fnpf fluid(p,c,pgc);
+    
+    for(int nb=0; nb<nbody; ++nb)
+    if(!pext->one_way(nb))
+    fb_obj[nb]->external_load_models(p,t,&fluid,F[nb],A,nbody,!withA);
+    
     pext->fluid_loads(t,F,A,provisional);
 }
 
@@ -253,7 +265,7 @@ void fnpf_6DOF::motion_external(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter,
         for(int nb=0; nb<nbody; ++nb)
         force_acc[nb] = fb_obj[nb]->fnpf_acceleration();
         
-        ext_loads(p,t0,false,true);
+        ext_loads(p,c,pgc,t0,false,true);
         
         if(!pc && ext_twoway)
         {fnpf_prof::part pt_(fnpf_prof::bd_external); pext->advance(t0,t1);}
@@ -261,7 +273,7 @@ void fnpf_6DOF::motion_external(lexer *p, fdm_fnpf *c, ghostcell *pgc, int iter,
     
     if(iter==1 && pc && ext_twoway)
     {
-        ext_loads(p,t0 + cs*p->dt,true,false);
+        ext_loads(p,c,pgc,t0 + cs*p->dt,true,false);
         {fnpf_prof::part pt_(fnpf_prof::bd_external); pext->advance(t0,t1);}
     }
     

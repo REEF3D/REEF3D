@@ -2619,6 +2619,7 @@ void reefmg_core::device_setup(int maxlevel,int perx,int pery)
         for(int i=0;i<devgx;++i) Hx+=gx[i+1];
         for(int j=0;j<devgy;++j) Hy+=gy[j+1];
         Hx/=std::max(devgx,1); Hy/=std::max(devgy,1);
+        devhx=Hx; devhy=Hy;
 
         rmg_level_desc d0={devgx,devgy,nz,1,1,devkry? 1 : 0};
         d0.mf=devmf? devmfmode() : 0;

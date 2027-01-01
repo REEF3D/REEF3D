@@ -854,6 +854,22 @@ void driver::logic_cfd()
     removed_option(p,pgc,p->F81==1 && (p->D30<1 || p->D30>3 || p->W32>0),"F 81 1: the single phase (p = 0 at the free surface) needs the incompressible projection (D 30 1, 2, 3, no W 32).");
     removed_option(p,pgc,picfsf && p->F46>0,"F 81 1/2: the volume correction of the level set (F 46) does not apply to the free surface from the particles.");
 
+// F 99: the reinitialisation that holds the zero level, by itself with the single phase in waves without a
+// current, floating bodies or porous structures. The transport alone then gains water in breaking waves (the
+// reinitialisation used to take it away again): F 69 1 goes with it (validation PICFSF/52)
+    if(p->F99<0)
+    p->F99 = (p->F41==1 && p->F81==0 && p->F30>0 && (p->F40==3 || p->F40==23) && p->B90>0 && p->X10==0 && !(p->B200==1 || p->S10==2)
+             && p->B60==0 && p->B180==0
+             && p->B440==0 && p->B441==0 && p->B442==0) ? 1 : 0;
+    removed_option(p,pgc,p->F99>1,"F 99: the reinitialisation holds the zero level of the level set (1) or not (0).");
+    removed_option(p,pgc,p->F99>0 && (p->F30<=0 || p->F80>0 || p->F81>0 || p->F300>0 || !(p->F40==3 || p->F40==23)),"F 99 1: the reinitialisation that holds the zero level needs the level set (F 30) with F 40 3, without VOF (F 80), PIC (F 81) or multiphase (F 300).");
+    if(p->F99>0)
+    {
+    if(p->mpirank==0)
+    cout<<"F 99 1: the reinitialisation holds the zero level of the level set"<<(p->F49>0 ? ", on the CPU (F 49 0)" : "")<<endl;
+    p->F49 = 0;
+    }
+
 // F 69: the local volume correction of the level set (momentum_rk::levelset_volume_local). By itself in a closed
 // domain, where the water has to stay the same, with the single phase and with two phases (a violent dam break lost 13 to
 // 31 % of it). With open boundaries (in- and outflow, waves, patches B 440 to 442) they set the volume: there on request (a
@@ -866,7 +882,8 @@ void driver::logic_cfd()
     const bool porous = p->B200==1 || p->S10==2;
     const bool closed = pgc->globalisum(p->gcin_count+p->gcout_count)==0 && p->B60==0 && p->B90==0 && p->B180==0
                      && p->B440==0 && p->B441==0 && p->B442==0;
-    const bool on = closed && !porous && p->F30>0 && p->F80==0 && p->F81==0 && p->F300==0 && p->F46==0 && !(p->G1>0 && p->X10>1);
+    const bool waves = p->F99==1 && p->F41==1 && p->B90>0 && p->X10==0;   // F 99
+    const bool on = (closed || waves) && !porous && p->F30>0 && p->F80==0 && p->F81==0 && p->F300==0 && p->F46==0 && !(p->G1>0 && p->X10>1);
     if(p->F69>0 && !on && p->mpirank==0)
     cout<<"!!! F 69 1 with floating bodies and the mesh refinement (G 1) needs a closed domain and water only: F 69 0 instead"<<endl;
     p->F69 = on ? 1 : 0;

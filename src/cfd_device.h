@@ -113,6 +113,9 @@ public:
 
     virtual unsigned char* bytes()=0;
 
+    //  the block of numbers, host-visible: float with precision() 1, double with 2 (after a sync; not kept over a build)
+    virtual void* numbers() {return nullptr;}
+
     //  a kernel of cfk_kernel on all its work items
     virtual void launch(int kernel,const cfd_host_par &H)=0;
 

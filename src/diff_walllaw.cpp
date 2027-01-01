@@ -23,15 +23,26 @@ Architect: Hans Bihs
 #include"diff_walllaw.h"
 #include"lexer.h"
 #include"bc_noflux.h"
+#include"cell_index.h"
 #include"matrix_diag.h"
 
 diff_walllaw::diff_walllaw() : active(false)
 {
 }
 
-long long diff_walllaw::key(lexer *p, int ii, int jj, int kk, int cs) const
+bool diff_walllaw::cut(lexer *p)
 {
-    return ((long long)((ii-p->imin)*p->jmax + (jj-p->jmin))*p->kmax + (kk-p->kmin))*8 + cs;
+    return p->D1==2 && (p->solidread>0 || p->topoforcing>0) && (p->D22==1 || p->B10!=0);
+}
+
+void diff_walllaw::insert(lexer *p, int ii, int jj, int kk, int cs)
+{
+    unsigned char &m = mask[cell_index(p,ii,jj,kk)];
+
+    if(m==0)
+    cells.push_back(cell_index(p,ii,jj,kk));
+
+    m |= (unsigned char)(1<<(cs-1));
 }
 
 static inline bool walllaw_type(int bc)
@@ -41,11 +52,17 @@ static inline bool walllaw_type(int bc)
 
 void diff_walllaw::update(lexer *p, int c)
 {
-    S.clear();
+    for(int q : cells)
+    mask[q] = 0;
+
+    cells.clear();
     active = p->B10!=0 && (c!=1 || p->j_dir==1);
 
     if(!active)
     return;
+
+    if(mask.size()!=size_t(p->imax)*p->jmax*p->kmax)
+    mask.assign(size_t(p->imax)*p->jmax*p->kmax,0);
 
     int **gcb = c==0 ? p->gcb1 : (c==1 ? p->gcb2 : p->gcb3);
     const int gcb_count = c==0 ? p->gcb1_count : (c==1 ? p->gcb2_count : p->gcb3_count);
@@ -58,11 +75,11 @@ void diff_walllaw::update(lexer *p, int c)
 
     for(int q=0; q<gcb_count; ++q)
     if(gcb[q][3]>0 && walllaw_type(gcb[q][4]) && gcb[q][3]!=n1 && gcb[q][3]!=n2 && !bc_periodic_face(p,gcb[q][0],gcb[q][1],gcb[q][2],gcb[q][3]))
-    S.insert(key(p,gcb[q][0],gcb[q][1],gcb[q][2],gcb[q][3]));
+    insert(p,gcb[q][0],gcb[q][1],gcb[q][2],gcb[q][3]);
 
     for(int q=0; q<gcdf_count; ++q)
     if(gcdf[q][3]>0 && gcdf[q][3]!=n1 && gcdf[q][3]!=n2)
-    S.insert(key(p,gcdf[q][0],gcdf[q][1],gcdf[q][2],gcdf[q][3]));
+    insert(p,gcdf[q][0],gcdf[q][1],gcdf[q][2],gcdf[q][3]);
 }
 
 bool diff_walllaw::face(lexer *p, int ii, int jj, int kk, int cs) const
@@ -70,20 +87,21 @@ bool diff_walllaw::face(lexer *p, int ii, int jj, int kk, int cs) const
     if(!active)
     return false;
 
-    return S.count(key(p,ii,jj,kk,cs))>0;
+    return (mask[cell_index(p,ii,jj,kk)] & (1<<(cs-1)))!=0;
 }
 
 // zero gradient through the wall-law faces in the rows of the implicit diffusion matrix of component c
 // (rows in the order of ULOOP / VLOOP / WLOOP, as assembled): M.p += M.x, M.x = 0
 void diff_walllaw::rows(lexer *p, matrix_diag &M, int c)
 {
-    if(!active)
+    if(!active || cells.empty())
     return;
 
     int n=0;
 
     auto apply = [&]()
     {
+        if(mask[IJK]!=0)
         for(int cs=1; cs<=6; ++cs)
         {
             if((cs==2 || cs==3) && p->j_dir==0)

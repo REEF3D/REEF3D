@@ -400,12 +400,14 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
     // N 59 2, 3: the face density of the mass flux from the level set at the half step of its own
     // transport, (phi_start + phi)/2, where the level set has already been moved with the advecting
     // velocity of this update (cphi: the level set before that transport; N 40 5 with the level set
-    // kept before its last transport, the full step of N 40 6); otherwise the Godunov states of N 59 1
+    // kept before its last transport); in the full step of N 40 6 phi is that of the middle of the step
+    // already (cmid; its mean with phi_start would be the level set a quarter into the step). Otherwise
+    // the Godunov states of N 59 1
     const bool hls = cons && p->N59>=2 && cphi!=nullptr;
 
     auto phh = [&](int ii, int jj, int kk) -> double
     {
-        return 0.5*((*cphi)(ii,jj,kk) + a->phi(ii,jj,kk));
+        return cmid ? a->phi(ii,jj,kk) : 0.5*((*cphi)(ii,jj,kk) + a->phi(ii,jj,kk));
     };
 
     // the density on the upper face in direction d of the control volume (ii,jj,kk): in the direction

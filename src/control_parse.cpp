@@ -63,6 +63,12 @@ void control::parse(lexer* p)
     else if(B98==5 && A10==5)
     B98=3;
 
+    // SFLOW semi-implicit: theta where A 227 is not given. 0.55 lets rivers, tides and surge settle, but damps waves by
+    // about (theta - 1/2) w^2 dt per second, w = 2 pi/T: a wave of 2 s lost 9 % of its height over 15 m at 77 steps per
+    // period, 21 % at 33 steps. With generated waves (B 90, B 92 with a zone or an edge B 98): 0.5, no damping in time
+    if(A227<0.0)
+    A227 = (A10==2 && B90>0 && B92>0 && B98>=2) ? 0.5 : 0.55;
+
     // mean set-down and return current (B 537): FNPF, or NHFLOW / SFLOW with the beach relative to the
     // wave theory (B 532 1, B 99 3 / 4). The beaches of the other solvers absorb towards still water at
     // rest (Riemann edge, relaxation zones), so the return current has no outlet there; in NHFLOW with

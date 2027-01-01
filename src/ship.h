@@ -37,6 +37,9 @@ using namespace std;
 //  read from ship.dat in the case folder. Solver independent: the hull is the 6DOF surface
 //  triangulation, the state that of the rigid-body core; the propeller acts on the fluid
 //  through the actuator disk of the coupling (NHFLOW, CFD).
+//  With a hull that REEF3D::CORAL moves (fluid_body, X 10 1; FNPF, NHFLOW, CFD) the same loads go to CORAL with those of the
+//  fluid (sixdof_obj::external_load_models), beside its moorings, thrusters or sails. Friction, cross-flow drag, roll
+//  damping, propeller and rudder then belong either here or in coral.txt (hull_calm, roll_damping, dp, foil), not in both.
 //
 //  ship.dat (one keyword per line, # comments; all optional):
 //

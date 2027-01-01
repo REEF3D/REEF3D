@@ -232,6 +232,9 @@ public:
     //  side of the system of which f(0) is the residual; 0 elsewhere): the residual of the system below floor |b| (as
     //  N 44 of the host's solves).  0: tol alone (the default)
     void set_floor(float floor,int a=RMG_KT){kfloor=floor; kfarr=a;}
+    //  The next solve from the start value x0 (level 0, 0 in the cells that are not active): the right-hand side b becomes
+    //  b - A x0, a copy of b goes to RMG_KT for set_floor; the solution is x0 plus RMG_U. The device must be idle
+    void start_from(const std::function<void(float*)> &x0);
     //  krylov_gpu stops at the residual target (2-norm of the rows of level 0) as well, however small the residual of
     //  the start is (0: off); krylov_start: that of the start of the last krylov_gpu (after its wait)
     void set_target(float target){ktarget=target;}
@@ -258,6 +261,13 @@ public:
     //  of cells is halved. After the widths of the levels are set (RMG_HX, RMG_HY), before coarsen(). -1 (the
     //  default): neither. Not with the column data of N 27, not with the tiled smoothing
     void set_sides(int mask);
+
+    //  The composite solve of a refined grid (reefmg_composite): one device per refinement level.  join: the kernels of
+    //  this device are queued with those of m, in one order, sync() of either waits for both, and the scalars and the gate
+    //  of the Krylov solve (krylov_gpu's) are those of m.  aux: memory of the
+    //  device number id, visible to the host (allocated anew where bytes is larger than before; bytes 0: as it is)
+    virtual void join(reefmg_device *m)=0;
+    virtual void* aux(int id,long bytes)=0;
 
     //  level 0 lies at the byte offset off of the caller's buffer b (Metal: an MTLBuffer), the memory ext0 of the next
     //  build(): the device binds that buffer itself. Metal orders launches by the buffers they use: with a buffer
@@ -379,7 +389,17 @@ public:
     int tail_level(int nuse) const;
 
 protected:
+    friend class reefmg_composite;
+
     //  queued kernels, implemented by each device
+    //  y = A u (f < 0) or f - A u at the cells of level 0 where the bytes of aux im are not 0 (im < 0: RMG_ACT), else 0
+    virtual void k_apply_mask(int f,int u,int y,int im)=0;
+    //  array a of level 0 at the n columns of the list (rmg_gather) from array b of level 0 of s; the list in aux
+    //  il (places) and il+1 (weights), nm sources per column, mode 0 set, 1 add
+    virtual void k_gather(int a,reefmg_device *s,int b,int il,int n,int nm,int mode)=0;
+    //  the partial sums (RMG_KD) of s added to those of this device
+    virtual void k_kadd(reefmg_device *s)=0;
+    reefmg_device *mst=this;     //  join: the device with the scalars
     //  zero: first half-sweep from u = 0 (the other colour not read, set to 0)
     virtual void k_smooth(int l,int colour,int zero)=0;
     virtual void k_restrict(int l)=0;        // f(l+1) = R (f - A u)(l), u(l+1) = 0
@@ -419,6 +439,7 @@ protected:
     int kmethod=0;       //  set_method
     int sides=-1;        //  set_sides, and the shares of the first child per level
     std::vector<float> wlx, wly;
+    int edges=0;         //  rmg_tp::ed of level 0
     void queue_min(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,int q);
     float ktarget=0.0f;  //  set_target
     int kfarr=RMG_KT;

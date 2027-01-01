@@ -67,12 +67,15 @@ Architect: Hans Bihs
 //    0.08, 0.26, 0.44 m/s in the band at 10, 15, 18.8 s with 3 (the air out at the top, the band in),
 //    6-9 m/s of air with 1.  The water below the band keeps the hydrostatic pressure of the outflow
 //    level: the boundary still feeds or drains the domain as a reservoir.
+//  5  controlled outflow open for long waves (outflow_level.h, ioflow::fsfoutflow_open): the pressure of 3 with a level that
+//    gives way for the waves. With 4 the surface at the outflow stands lower than the level asked for in a fast flow
+//    (1.236 m for 1.25 m at 1.3 m/s, cells of 0.1 m; 1.250 m with 3), which 5 would double
 // 10  free stream: zero pressure in the liquid, the cell value in the gas, (1-H) p
 inline double outflow_pressure(lexer *p, fdm *a, int i, int j, int k)
 {
     const int marge = increment::marge;
 
-    if((p->B77==3 || p->B77==4) && (p->F50==2 || p->F50==3) && !(p->B90>0 && (p->B99==1 || p->B99==2)))
+    if((p->B77==3 || p->B77==4 || p->B77==5) && (p->F50==2 || p->F50==3) && !(p->B90>0 && (p->B99==1 || p->B99==2)))
     {
         const double z = (p->G502==1) ? p->ZSP[IJK] : p->ZP[KP];
         const double e = interface_width(p,a->phi,i,j,k);
@@ -86,7 +89,7 @@ inline double outflow_pressure(lexer *p, fdm *a, int i, int j, int k)
 
         const double p3 = fabs(p->W22)*(p->W3*phi + (p->W1 - p->W3)*I);
 
-        if(p->B77==3)
+        if(p->B77==3 || p->B77==5)
         return p3;
 
         // B 77 4: the water below the band, the pressure of the cell above it
