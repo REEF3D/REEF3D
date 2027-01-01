@@ -117,6 +117,7 @@
     </VirtualDirectory>
     <VirtualDirectory Name="Ghostcell">
       <File Name="ghostcell.h"/>
+      <File Name="gpu_filler.h"/>
       <File Name="reef3d_mpmd.h"/>
       <File Name="reefcouple.h"/>
       <File Name="gcsl_yskip.h"/>

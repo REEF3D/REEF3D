@@ -43,6 +43,7 @@ Architect: Hans Bihs
 
 #if REEF3D_FNPF_METAL
 
+#include "gpu_filler.h"
 #include "fnpf_device_kernels.h"
 
 #include <dlfcn.h>
@@ -398,6 +399,7 @@ FNK_KERNELS(FNK_NAME)
                 pool p;
                 msg<void>(enc,FNK_SEL("endEncoding"));
                 msg<void>(cb,FNK_SEL("commit"));
+                gpu_filler::launched(cb);
                 release(enc);
                 done.push_back(cb);
                 enc=nullptr;

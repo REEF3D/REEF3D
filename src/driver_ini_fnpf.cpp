@@ -40,6 +40,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include"6DOF_header.h"
 #include"waves_header.h"
 #include"fnpf_amr.h"
+#include"gpu_filler.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -75,6 +76,10 @@ void driver::driver_ini_fnpf()
 
     if(p->mpirank==0)
     cout<<"number of cells: "<<p->cellnumtot<<endl;
+
+    // Metal: launches in the gaps of the GPU keep its clock up
+    if(p->mpirank==0)
+    gpu_filler::enable();
     
     
     // maxcoor
