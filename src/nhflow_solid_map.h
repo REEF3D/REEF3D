@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"increment.h"
 #include<vector>
+#include<cstdlib>
 
 // The solid columns inside the grid (solid cells, S 10 ff. of DIVEMesh: piers, walls, breakwaters), known on every rank for
 // its own columns and the three ghost rows beyond its edges. The flags of the ghost rows (flagslice4: one row) and the wet
@@ -44,6 +45,27 @@ namespace nhflow_solid_map
 inline bool at(const lexer *p, int q)
 {
     return !p->solidcol.empty() && p->solidcol[q]==1;
+}
+
+// The ghost values in a solid come from the nearest water, in the middle of an odd number of cells from the side of the higher
+// index: does the ghost column g behind the wall take its value from the water column c (slice indices, same row)?
+// Outside of the grid and without solids: yes. A solid column of this rank whose nearest water belongs to the next rank
+// takes the water of this one: the exchange brings values for the ghost rows only
+inline bool nearest(const lexer *p, int c, int g)
+{
+    if(p->solidcol.empty() || p->solidcol[g]!=1)
+    return true;
+
+    const bool y = abs(g-c)<p->jmax;       // (the next row in x is jmax away)
+    const int lo = p->soliddist[4*size_t(g) + (y ? 2 : 0)], hi = p->soliddist[4*size_t(g) + (y ? 3 : 1)];
+
+    if(g>c ? lo<hi : hi<=lo)
+    return true;
+
+    const int i = g/p->jmax + p->imin, j = g%p->jmax + p->jmin;
+    const int n = y ? p->knoy : p->knox, q = y ? j : i, w = g>c ? q+hi : q-lo;     // w: the water on the other side
+
+    return i>=0 && i<p->knox && j>=0 && j<p->knoy && (w<0 || w>=n);
 }
 
 inline void build(lexer *p, ghostcell *pgc)
@@ -125,6 +147,59 @@ inline void build(lexer *p, ghostcell *pgc)
     }
 
     p->solidedge = pgc->globalimax(edge);
+
+    // the grid file leaves the rows with a solid at the rank edge out of the exchange lists of the slices (level, depth, wet
+    // flags); the lists of the 3D fields have all rows, in the same order on both sides
+    if(p->solidedge==1)
+    {
+        auto rows = [&](int **&sl, int &num, int **gc, int gcnum)
+        {
+            int m=0;
+            for(int n=0;n<gcnum;++n)
+            if(gc[n][2]==0)
+            ++m;
+
+            if(m==num)
+            return;
+
+            int **f;
+            p->Iarray(f,m,2);
+
+            m=0;
+            for(int n=0;n<gcnum;++n)
+            if(gc[n][2]==0)
+            {
+            f[m][0]=gc[n][0];
+            f[m][1]=gc[n][1];
+            ++m;
+            }
+
+            sl=f;      // (the list of the grid file stays allocated, a few rows, once per run)
+            num=m;
+        };
+
+        rows(p->gcslpara1,p->gcslpara1_count,p->gcpara1,p->gcpara1_count);
+        rows(p->gcslpara2,p->gcslpara2_count,p->gcpara2,p->gcpara2_count);
+        rows(p->gcslpara3,p->gcslpara3_count,p->gcpara3,p->gcpara3_count);
+        rows(p->gcslpara4,p->gcslpara4_count,p->gcpara4,p->gcpara4_count);
+    }
+
+    // the slices: the number of ghost cells behind the wall faces (gcbslice4, gcsl_depth) by the same rule; -1 none
+    for(int n=0; n<p->gcbsl4_count; ++n)
+    {
+    const int cs = p->gcbsl4[n][3];
+    const int di = cs==1 ? -1 : (cs==4 ? 1 : 0), dj = cs==3 ? -1 : (cs==2 ? 1 : 0);
+    const int c = (p->gcbsl4[n][0]-p->imin)*p->jmax + (p->gcbsl4[n][1]-p->jmin);
+
+        if(!at(p,c + di*p->jmax + dj))
+        continue;
+
+        int m=0;
+        while(m<3 && at(p,c + (m+1)*(di*p->jmax + dj)) && nearest(p,c,c + (m+1)*(di*p->jmax + dj)))
+        ++m;
+
+        p->gcbsl4[n][2] = m>0 ? m : -1;
+    }
 }
 }
 

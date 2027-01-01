@@ -297,7 +297,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii,jj+q,kk), g = C(ii,jj-1-q,kk);
-                if(p->flag4[g]>0) break;        // behind a thin solid: water of the other side
+                if(p->flag4[g]>0 || !nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,g/p->kmax)) break;        // behind a thin solid: water of the other side
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -311,7 +311,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii,jj-q,kk), g = C(ii,jj+1+q,kk);
-                if(p->flag4[g]>0) break;
+                if(p->flag4[g]>0 || !nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,g/p->kmax)) break;
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -332,7 +332,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii+q,jj,kk), g = C(ii-1-q,jj,kk);
-                if(p->flag4[g]>0) break;
+                if(p->flag4[g]>0 || !nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,g/p->kmax)) break;
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -345,7 +345,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii-q,jj,kk), g = C(ii+1+q,jj,kk);
-                if(p->flag4[g]>0) break;
+                if(p->flag4[g]>0 || !nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,g/p->kmax)) break;
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -373,11 +373,11 @@ void nhflow_curv::iwall_sym(lexer *p, double *f)
     if(p->flag4[C(ii,jj,kk)]>0)
     {
         if(p->flag4[C(ii-1,jj,kk)]<0 && iwall(p,0))
-        for(int q=0; q<3 && p->flag4[C(ii-1-q,jj,kk)]<=0; ++q)
+        for(int q=0; q<3 && p->flag4[C(ii-1-q,jj,kk)]<=0 && nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,C(ii-1-q,jj,kk)/p->kmax); ++q)
         f[C(ii-1-q,jj,kk)] = f[C(ii+q,jj,kk)];
 
         if(p->flag4[C(ii+1,jj,kk)]<0 && iwall(p,1))
-        for(int q=0; q<3 && p->flag4[C(ii+1+q,jj,kk)]<=0; ++q)
+        for(int q=0; q<3 && p->flag4[C(ii+1+q,jj,kk)]<=0 && nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,C(ii+1+q,jj,kk)/p->kmax); ++q)
         f[C(ii+1+q,jj,kk)] = f[C(ii-q,jj,kk)];
     }
 }
