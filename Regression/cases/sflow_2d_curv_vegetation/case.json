@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_curv_bend_np1",
+ "np": 1,
+ "steps": 60,
+ "ctrl_add": [
+  "A 239 1"
+ ],
+ "files": [
+  "vegetation.dat"
+ ],
+ "description": "sflow_2d_curv_bend_np1 (curvilinear grid, explicit step) with plants: submerged grass, reed, and a stand whose plants see the depth mean speed (waves).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "curvilinear",
+  "vegetation"
+ ],
+ "covers": [
+  "sflow_vegetation on curvilinear grids, the law for waves"
+ ],
+ "architect": "Hans Bihs"
+}

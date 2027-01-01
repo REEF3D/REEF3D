@@ -80,6 +80,7 @@ float pow(float,float);
 #define constant const
 #endif
 #define double double_is_not_in_metal
+typedef float half;
 using namespace metal;
 '''
 

@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_curv_vegetation",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_curv_vegetation",
+ "same_as_rtol": 1e-10,
+ "same_as_atol": 1e-09,
+ "description": "sflow_2d_curv_vegetation on the reference device in double precision (N 60 3): submerged grass, reed and the law for waves on a curvilinear grid; within 1e-10 of the CPU run (needs patch Metal GPU/SFLOW/0098).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "curvilinear",
+  "vegetation",
+  "device"
+ ],
+ "covers": [
+  "sfl_veg_cell, sfl_veg_face (sflow_device_kernels.h)"
+ ],
+ "architect": "Hans Bihs"
+}
