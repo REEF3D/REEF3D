@@ -241,9 +241,10 @@ Power for the measured thrust and speed, seven points without Princess Royal: -6
 | revolutions, largest | -4.5 % | -4.3 % | -4.3 % |
 
 * The error grows from 6 to 19 % in KT from 3 to 7 blades, as the chord at 0.7 R becomes shorter, 0.47 to 0.21 D; near zero thrust it is up to 55 %. The measured curves are plausible (for 3 and 5 blades they agree with DTMB 4119 and KP505 within 2 % near the
-  design point), and an independent vortex lattice gives these blades more circulation, not less. Two causes are left: the lift that the boundary layer takes away on sections with a flat face and a thick wedge at the end (CORAL has no loss of lift), or a
-  mistake in the tables of the blades, which were not compared with the paper.
-* **Which friction:** run both, the power differs by 3 to 10 %. The power of the B-series looks right with `trip 0` only because KT and KQ are both 10 to 12 % too high.
+  design point), and an independent vortex lattice gives these blades more circulation, not less. The tables of
+  the blades and the coefficients agree with the paper (565 numbers, none differs). Two causes are known: the blades were built without the thickness of the edges, which the paper asks for but does not give (10 % of the largest thickness would take 3 to 5 % off KT), and
+  the measured lift is that of models at Re 1e5 to 5e5, only the drag was corrected to 2e6; CORAL has no loss of lift in the boundary layer.
+* **Which friction:** run both, the power differs by 3 to 10 %. For the B-series `trip 0` is the fair one, its drag was corrected with the line of turbulent flow. The power of the B-series looks right with `trip 0` only because KT and KQ are both 10 to 12 % too high.
 * 40 x 20 panels change KT and KQ by 2.1 % at most, 0.7 % in the middle. The force of the vortex is on the body and in KT and KQ, **not in the sound**.
 * All numbers, targets and blades: `fnpf-coral/acoustics/validation/13_open_water`, its README section. Unit test `coral_prop_open_water_test`; of 19 planted errors it finds all.
 
