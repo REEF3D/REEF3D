@@ -641,10 +641,6 @@ void nhflow_momentum_SI::nh_load(lexer *p, ghostcell *pgc, const std::vector<dou
 void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std::vector<double> &x, std::vector<double> &y, bool zero, bool rows)
 {
     // F(x) with etaI and PHI of nh_load
-    const double dt = p->dt;
-    const int K = p->knoz, B = K+1;
-    const bool yd = (p->j_dir==1);
-
     // x = 0: phi = 0, the phi faces zero (nh_faces gives 0 on every face, and so the exchange)
     if(zero)
     {
@@ -664,8 +660,16 @@ void nhflow_momentum_SI::nh_eval(lexer *p, fdm_nhf *d, ghostcell *pgc, const std
 
     face_update(p,d,pgc);
 
-    if(!rows)
-    return;
+    if(rows)
+    nh_rows(p,d,pgc,x,y);
+}
+
+// the rows of F(x) from the discharges of the faces (nh_eval)
+void nhflow_momentum_SI::nh_rows(lexer *p, fdm_nhf *d, ghostcell *pgc, const std::vector<double> &x, std::vector<double> &y)
+{
+    const double dt = p->dt;
+    const int K = p->knoz, B = K+1;
+    const bool yd = (p->j_dir==1);
 
     int n=0;
     SLICELOOP4
@@ -2610,6 +2614,49 @@ void nhflow_momentum_SI::nh_mb_matvec_h(lexer *p, const double *x, double *y)
         s += a[kk]*ph[kk];
         y[q] += s;
     }
+}
+
+void nhflow_momentum_SI::nh_flux_lin(lexer *p, int dir, int fi, int fj, double *f)
+{
+    const int K = p->knoz;
+    const bool xf = dir==1;
+    const double *dL = (xf ? dQxL : dQyL).data(), *dR = (xf ? dQxR : dQyR).data();
+    const double *a0 = (xf ? pQxL0 : pQyL0).data(), *b0 = (xf ? pQxR0 : pQyR0).data();
+    const double *a1 = (xf ? pQxL1 : pQyL1).data(), *b1 = (xf ? pQxR1 : pQyR1).data();
+    const int ri = fi + (xf ? 1 : 0), rj = fj + (xf ? 0 : 1);
+    const double *PL = PHI + lso + fi*lsi + fj*lsj, *PR = PHI + lso + ri*lsi + rj*lsj;
+    const double eL = etaI(fi,fj), eR = etaI(ri,rj);
+
+    for(int m=0; m<K; ++m)
+    {
+    const int q = dqi(p,fi,fj,m);
+    f[m] = dL[q]*eL + dR[q]*eR + a0[q]*PL[m] + b0[q]*PR[m];
+        if(m<K-1)
+        f[m] += a1[q]*PL[m+1] + b1[q]*PR[m+1];
+    }
+}
+
+void nhflow_momentum_SI::nh_flux_row(lexer *p, int ii, int jj, double *r)
+{
+    i=ii;
+    j=jj;
+    const int K = p->knoz;
+    const double dt = p->dt, rs = 0.5*dt*dt;
+    const double H0 = nAct[IJ] ? nh_wl1(p,i,j) : 0.0;
+    double s = 0.0;
+
+    for(k=0;k<K;++k)
+    {
+    const double ds = p->DZN[KP];
+    const double D = ds*layer_div_p(p,mCx.data(),mCy.data());
+    s += theta*D;
+
+    // (the rows of nh_mb_assemble: in metres)
+    if(nAct[IJ])
+    r[1+k] += rs*D*2.0*H0*ds/dt;
+    }
+
+    r[0] += dt*s;
 }
 
 // the initial guess on the own columns of the box vector xb (as nh_solve_mg): eta^n and phi of the step before, both

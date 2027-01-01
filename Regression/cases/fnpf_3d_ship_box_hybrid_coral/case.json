@@ -1,0 +1,25 @@
+{
+ "description": "the ship of fnpf_3d_ship_box_hybrid (FNPF, head waves, six degrees of freedom, hybrid MMG, approach phase, propeller inflow sampled from the FNPF velocity, rudder) moved by REEF3D::CORAL (Z 40 1, fluid_body, no joint): the loads of ship.dat go to CORAL with those of the fluid, committed and provisional.",
+ "base": "fnpf_3d_ship_box_hybrid",
+ "ctrl_add": [
+  "Z 40 1"
+ ],
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "3d",
+  "fnpf",
+  "6dof",
+  "ship",
+  "mmg",
+  "waves",
+  "coral",
+  "mpi"
+ ],
+ "covers": [
+  "sixdof_obj::external_load_models",
+  "fnpf_6DOF::ext_loads with a ship module"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_curv.h"
+#include"ks_map.h"
 #include"reef3d_mpmd.h"
 #include"sflow_amr.h"
 #include"sflow_turbulence.h"
@@ -81,6 +82,17 @@ inline double mmod(double a, double b)
 
 // index of cell (i,j) in the lexer 2D arrays (wet, flagslice4)
 inline int lij(const lexer *q, int ii, int jj) { return (ii-q->imin)*q->jmax + (jj-q->jmin); }
+
+// bed roughness of a cell: B 50, with B 58 1 the map ./ks-map.dat at the cell centroid (ks_map.h)
+double ks_at(lexer *q, int ii, int jj)
+{
+    if(q->B58!=1)
+    return q->B50;
+
+    const double x = q->geo_curv==1 ? q->XC2D[lij(q,ii,jj)] : q->XP[ii+q->marge];
+    const double y = q->geo_curv==1 ? q->YC2D[lij(q,ii,jj)] : q->YP[jj+q->marge];
+    return ks_map::get(q).at(x,y,q->B50);
+}
 
 // switches the MPI exchange of the ghostcell class off while patch kernels run
 typedef reefamr_comms_off comms_off;
@@ -778,7 +790,7 @@ void sflow_amr::regrid_static(ghostcell *pgc)
             pb->topobed(ii,jj) = pb->bed(ii,jj);
             pb->solidbed(ii,jj) = pb->bed(ii,jj);
             pb->depth(ii,jj) = p->wd - pb->bed(ii,jj);
-            pb->ks(ii,jj) = p->B50;
+            pb->ks(ii,jj) = ks_at(pp,ii,jj);
             pb->cl(ii,jj) = 0.0;
         }
 
@@ -1952,7 +1964,7 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
             const double zb = swbed.empty() ? MAX(0.25*(z00 + z10 + z01 + z11),p->global_zmin) : swept_bed(c->blk,i,j);
             pb->bed(ii,jj) = pb->bed0(ii,jj) = pb->topobed(ii,jj) = pb->solidbed(ii,jj) = zb;
             pb->depth(ii,jj) = p->wd - pb->bed(ii,jj);
-            pb->ks(ii,jj) = p->B50;
+            pb->ks(ii,jj) = ks_at(pp,ii,jj);
             pb->cl(ii,jj) = 0.0;
         }
 

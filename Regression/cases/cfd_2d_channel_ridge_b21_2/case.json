@@ -1,0 +1,18 @@
+{
+ "description": "Periodic channel (0.1 m deep, symmetry plane on top, W 20 0.1, k-omega, wall law) over a ridge with slopes of 1:10 (two wedges S 61, one from the higher to the lower x) with the direct forcing B 21 2: the velocity normal to the solid removed as a vector. With B 21 1 every component was forced with |n_d| H on the slopes, a resistance that grows as the time step gets smaller.",
+ "solver": "cfd",
+ "np": 1,
+ "steps": 600,
+ "tags": [
+  "2d",
+  "cfd",
+  "periodic",
+  "singlephase",
+  "solid_forcing"
+ ],
+ "covers": [
+  "ghostcell::solid_forcing B 21 2 (solid_forcing_normal)",
+  "the forcing kept from the last call with B 21 2"
+ ],
+ "architect": "Hans Bihs"
+}

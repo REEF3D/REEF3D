@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_channel_ridge_b21_2",
+ "np": 2,
+ "steps": 600,
+ "description": "cfd_2d_channel_ridge_b21_2 on 2 ranks: the other components at the partition edge from the ghost cells set before the forcing.",
+ "tags": [
+  "2d",
+  "cfd",
+  "periodic",
+  "singlephase",
+  "solid_forcing",
+  "mpi"
+ ],
+ "covers": [
+  "solid_forcing_normal: ghost cells on all ranks or on none"
+ ]
+}

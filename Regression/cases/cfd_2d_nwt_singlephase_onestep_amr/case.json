@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_nwt_singlephase_onestep",
+ "np": 1,
+ "steps": 100,
+ "ctrl_add": [
+  "G 1 1",
+  "G 15 5.0 7.0 0.0 1.0 0.3 0.7"
+ ],
+ "description": "cfd_2d_nwt_singlephase_onestep with a refined box at the surface: F 99 1 on the patches, where the reinitialisation runs one iteration at a time.",
+ "tags": [
+  "2d",
+  "waves",
+  "levelset",
+  "singlephase",
+  "amr"
+ ],
+ "covers": [
+  "F 99 1 with G 1"
+ ]
+}

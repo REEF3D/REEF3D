@@ -1,0 +1,24 @@
+{
+ "description": "the propeller of the ship module (X 350, ship.dat: friction, KT/KQ, wake fraction, actuator disk in the water) on the barge of nhflow_3d_ship_box_propeller with X 15 11, moved by REEF3D::CORAL (Z 40 1, fluid_body, planar joint): the loads of ship.dat go to CORAL with those of the fluid. Without them the barge stays where it is. 2 ranks.",
+ "base": "nhflow_3d_ship_box_propeller",
+ "ctrl_add": [
+  "X 15 11",
+  "Z 40 1"
+ ],
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "6dof",
+  "ship",
+  "coral"
+ ],
+ "covers": [
+  "sixdof_obj::external_load_models",
+  "sixdof_nhflow::ext_loads with a ship module",
+  "actuator disk of a body that CORAL moves"
+ ],
+ "architect": "Hans Bihs"
+}

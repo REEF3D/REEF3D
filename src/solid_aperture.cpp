@@ -502,6 +502,42 @@ void edge_open(lexer *p, const std::vector<double> &sd, std::vector<edge_face> &
 }
 }
 
+// The cells of the subdomain at the surface of the solids (a face neighbour on the other side) whose a->solid is not
+// the distance to it: index and exact distance.  a->solid is the distance along the grid lines there, on a wall at 45
+// degrees 1.41 times that to the wall, while the cells farther away have the distance (reinitopo_RK3).
+// The exact distance is taken where it is that of a wall across the grid lines, between 1/sqrt(2) (3D: 1/sqrt(3)) of
+// a->solid and a->solid: not next to a joint between two solids, which is no surface of them
+void solid_wall_distance(lexer *p, fdm *a, std::vector<std::pair<int,double>> &val)
+{
+    val.clear();
+
+    std::vector<double> sd;
+    if(p->solidread==0 || !solid_distance(p,sd))
+    return;
+
+    const int sI = p->jmax*p->kmax, sJ = p->kmax;
+    const bool jd = p->j_dir==1;
+    const double low = (jd ? 0.5773 : 0.7071)*(1.0-1.0e-3);
+    const double *S = a->solid.V;
+
+    for(int i=0; i<p->knox; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        const int q = (i-p->imin)*sI + (j-p->jmin)*sJ + k-p->kmin;
+        const bool out = S[q]>=0.0;
+
+        if((S[q+sI]>=0.0)==out && (S[q-sI]>=0.0)==out && (S[q+1]>=0.0)==out && (S[q-1]>=0.0)==out
+        && (!jd || ((S[q+sJ]>=0.0)==out && (S[q-sJ]>=0.0)==out)))
+        continue;
+
+        const double f = fabs(S[q]), g = fabs(sd[q]);
+
+        if((sd[q]>=0.0)==out && g>=low*f && g<f-1.0e-6*p->DXM)
+        val.push_back(std::make_pair(q,sd[q]));
+    }
+}
+
 void solid_aperture_update(lexer *p, fdm *a, ghostcell *pgc)
 {
     if(p->D1!=2 || a->apx.V==nullptr)

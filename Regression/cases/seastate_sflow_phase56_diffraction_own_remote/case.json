@@ -1,0 +1,20 @@
+{
+ "base": "seastate_sflow_phase56_diffraction_own",
+ "ctrl_set": {
+  "A 750": "2"
+ },
+ "remote": {
+  "case": "seastate_remote_waves_phase56_diffraction_own",
+  "dir": "waves"
+ },
+ "description": "seastate_sflow_phase56_diffraction_own with the waves as their own model (A 750 2): it solves the diffraction (A 718 4) for the level of the host.",
+ "tags": [
+  "2d",
+  "sflow",
+  "seastate",
+  "mpmd"
+ ],
+ "covers": [
+  "seastate_remote_wave with A 718 4"
+ ]
+}

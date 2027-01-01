@@ -1,0 +1,21 @@
+{
+ "description": "the bow of a wedge (26 degrees, draft 7.5 cm) in a stream of 2.5 m/s, half of it with a symmetry plane: discharge inflow (B 60) in 3D with the cut cells of the solid (D 1 2) and a refined box around the bow (G 1 1, G 15), F 81 1. Validation PICFSF/53 on a coarse grid (needs PICFSF patch 0092)",
+ "np": 1,
+ "files": [
+  "solid.stl"
+ ],
+ "steps": 60,
+ "tags": [
+  "3d",
+  "inflow",
+  "pic",
+  "singlephase",
+  "solid",
+  "amr"
+ ],
+ "covers": [
+  "pic_f_amr with an inflow in 3D",
+  "pic_f::inflow_ghost next to a refined box"
+ ],
+ "architect": "Hans Bihs"
+}

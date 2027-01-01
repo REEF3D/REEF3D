@@ -53,6 +53,18 @@ void pic_f_amr::tables()
     const int nr = pamr->nranks, ngp = (int)pamr->GP.size();
     tab.assign(pamr->npat+1,gtable());
 
+    // B 60: the particles of the inflow are those of level 0, in its ghost cells, and count for the cells within GB of
+    // them. A patch there had no water behind its edge
+    if(g0->inflowsrc)
+    for(const auto &G : pamr->GP)
+    if(G.lo[0]<GB*pamr->ratio(G.lev,0))
+    {
+        if(pamr->myrank==0)
+        std::cout<<std::endl<<"!!! F 81: with an inflow (B 60) the refined patches of G 1 start at least "<<GB<<" cells of level 0 behind it"<<std::endl<<std::endl;
+
+        pgc0->final(true);
+    }
+
     sib.assign(pamr->maxlev+1,0);
     for(int id=0; id<pamr->npat; ++id)
     for(const r3fill &q : pamr->P[id]->fill)
@@ -592,7 +604,10 @@ void pic_f_amr::place(const pic_data &q0, int depth, std::vector<std::vector<pic
 
     int l, I[3];
 
-    if(!leaf(q.x,q.y,q.z,l,I))
+    // B 60: the particles of the inflow in its ghost cells stay on level 0, with the rank of the inflow cell next to them
+    const bool inflow = g0->inflowsrc && q.x<g0->xglo_s;
+
+    if(!leaf(inflow ? g0->xglo_s : q.x,q.y,q.z,l,I))
     return;
 
     if(depth<8 && l>0 && q.vol>2.0*volref(l,I))

@@ -11,7 +11,7 @@
  ],
  "np": 1,
  "steps": 200,
- "description": "The box of fnpf_2d_6dof_box held still with its deck 5 mm above still water in waves of 100 mm (I 30 1): the crests stand several layers higher than the deck. With X 27 the columns over a deck with freeboard stay body columns at any height of the water around it, and the deck carries no load.",
+ "description": "The box of fnpf_2d_6dof_box held still with its deck 5 mm above still water in waves of 100 mm (I 30 1): the crests stand several layers higher than the deck. With X 27 the columns over a deck with freeboard stay body columns at any height of the water around it, and the deck carries the weight of the water layer on it only.",
  "tags": [
   "2d",
   "fnpf",

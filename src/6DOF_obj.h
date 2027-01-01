@@ -97,6 +97,9 @@ public:
     bool ext_on_amr_ = false;
     Eigen::Vector3d ext_v_amr_ = Eigen::Vector3d::Zero(), ext_w_amr_ = Eigen::Vector3d::Zero();
     Eigen::Matrix<double,6,1> am_prev_amr_ = Eigen::Matrix<double,6,1>::Zero();     // am_prev_ of the predicted copy (G 7 1)
+    std::vector<double> lt_amr_;    // the last step of loads_in_time of the predicted copy
+    void lt_state(std::vector<double>&) const;
+    void lt_state_restore(const std::vector<double>&, size_t);
     
     // surface geometry: hull triangles and pose transformation (solver independent)
     sixdof_geometry geom;
@@ -148,6 +151,10 @@ public:
     // solver, the fluid loads and the added mass to it (6DOF_obj_external.cpp)
     void external_set_state(const Eigen::Vector3d&, const Eigen::Matrix3d&, const Eigen::Vector3d&, const Eigen::Vector3d&);
     void external_fluid_load(lexer*, Eigen::Matrix<double,6,1>&) const;
+    // the load models (ship module, X 350) in the loads F for the external solver, at the time t of the loads; A: the added
+    // mass blocks A[n6DOF*N + m] that go over with F (empty: none, a model with an added mass of its own makes them unless keep)
+    void external_load_models(lexer*, double t, sixdof_fluid*, Eigen::Matrix<double,6,1> &F, std::vector<Eigen::Matrix<double,6,6>> &A, int N, bool keep=false);
+    void external_unused(lexer*, const char*) const;
 
     // contacts with the particles of REEF3D::DEM (6DOF_obj_forces.cpp, see sixdof::contact_body)
     bool contact_body(sixdof::contact_hull&) const;
@@ -474,6 +481,7 @@ protected:
     Eigen::Matrix<double,6,1> lt_D_ = Eigen::Matrix<double,6,1>::Zero();
     Eigen::Vector3d lt_c_ = Eigen::Vector3d::Zero();
     Eigen::Matrix3d lt_R_ = Eigen::Matrix3d::Identity();
+    Eigen::Matrix<double,6,1> lt_dF_ = Eigen::Matrix<double,6,1>::Zero();   // what the last step was taken on by
     double lt_t_[2] = {0.0,0.0};
     int lt_n_ = 0;
     

@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_mb_open_faces",
+ "ctrl_add": [
+  "A 218 1",
+  "B 58 1"
+ ],
+ "files": [
+  "ks-map.dat"
+ ],
+ "tags": [
+  "2d",
+  "sflow",
+  "curvilinear",
+  "multiblock",
+  "river",
+  "roughness"
+ ],
+ "description": "sflow_2d_mb_open_faces with the bed roughness from a map (B 58 1, ks-map.dat: ks 0.0005 m on the left bank to 0.03 m on the right bank, rising along the river) and Manning friction (A 218 1): ks of the blocks 1.. and of the native grid from the raster at the cell centroid; before, SFLOW ignored B 58 and took B 50 everywhere.",
+ "covers": [
+  "sflow_f_ini / sflow_amr: ks of the native grid, the blocks and the patches from ks_map (B 58)"
+ ],
+ "architect": "Hans Bihs"
+}

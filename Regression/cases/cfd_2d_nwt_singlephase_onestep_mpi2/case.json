@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_nwt_singlephase_onestep",
+ "np": 2,
+ "steps": 150,
+ "same_as": "cfd_2d_nwt_singlephase_onestep",
+ "same_as_rtol": 0.0001,
+ "description": "cfd_2d_nwt_singlephase_onestep on 2 ranks: `same_as` the one-rank run within 1e-4 (the pressure solver depends on the decomposition).",
+ "tags": [
+  "2d",
+  "waves",
+  "levelset",
+  "singlephase",
+  "mpi"
+ ],
+ "covers": [
+  "F 99 1 across the ranks: the ghost cells of the level set before the reinitialisation"
+ ]
+}

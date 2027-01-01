@@ -178,6 +178,24 @@ Architect: Hans Bihs
 //    cfk_srow     one row: the largest aOUT of its columns
 //    cfk_sstate   the state from the rows: first 0 the start, 1 after cfk_scon, 2 cfk_sumax, 3 cfk_ssor, 4 cfk_sgrad
 //
+//  The particles of PIC (F 81 1; pic_f_device.cpp), in the order of the cells of the grid (without the margin), inside a cell in
+//  the order of the host. aX0: four numbers per particle, its place in the cell (0 to 1 in x, y, z) and its volume; aED: two,
+//  the column i knoy + j and k; aXI: twelve, u, v, w and their gradients; aYO: four, a displacement and 1 if the host has to
+//  do the particle (next to a solid, in the air away from the water, out of the grid). The first particle of a cell: aRF two
+//  numbers per column (n/4096, n%4096), aRX knoz+1 numbers per column to be added. The cells and faces collect from the
+//  particles around them, so the result is the same in every run. bFLAG: 1 for the cells next to a solid
+//    cfk_pmove    one particle: its velocity and gradients (g2p) from aU, aV, aW, and the displacement of a step of q1 seconds
+//                 (RK3 as pic_f::move_one); q0 the level set (aPHI) below which the host does it
+//    cfk_pshift   one particle: the displacement of the volume correction from aUC, aVC, aWC (at most q0), and in the first
+//                 three numbers of aXI the change of the velocity of the water between the two places
+//    cfk_pface    one face of component ipol: volume, momentum, lowest and highest velocity of the particles around it, into
+//                 four fields from aOUT (pic_f::p2g_sums)
+//    cfk_pfrac    one cell with bM 0: the sum of the kernel of the water fraction (radius squared aVI) over the
+//                 particles within n56 cells, with the mirror images across the walls (pic_f::phi_band)
+//    cfk_pdens    one cell: the volume of the particles with the trilinear weights (pic_f::volume_density)
+//    cfk_ppair    one particle with aYO + 3 > 0: the sum of the repulsion of the particles within n56 cells (images too), the
+//                 radius squared q0 aVI (pic_f::redist_iter)
+//
 //  The spacings come from the host in double, one array of differences of the
 //  positions and one of widths per direction, for the staggered and for the
 //  centred variable (godunov::pos, godunov::width): entry idx + mg holds
@@ -695,6 +713,10 @@ CFK_INL void cfk_grslope(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 
 CFK_INL sfr cfk_phh(CFK_TP P, const device sfr *F, int q)
 {
+    // hls 2: aPHN is the middle of the transport itself (the full step of N 40 6)
+    if(P.hls==2)
+    return F[P.aPHN + q];
+
     return P.hlf*(F[P.aCPH + q] + F[P.aPHN + q]);
 }
 
@@ -759,8 +781,8 @@ CFK_INL void cfk_gtermc(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const sfr w = F[P.aWX + i+P.mg];
     const sfr wl = F[P.aWX + i-1+P.mg];
     const sfr wr = F[P.aWX + i+1+P.mg];
-    const sfr m2 = v.b*((P.hls==1) ? cfk_hdens(P,F,0,i,j,k) : cfk_gstate(P,rf,F+P.aRX,F+P.aUC,F+P.aRTY,F+P.aRTZ,q,qe,w,wr,v.b));
-    const sfr m1 = v.a*((P.hls==1) ? cfk_hdens(P,F,0,i-1,j,k) : cfk_gstate(P,rf,F+P.aRX,F+P.aUC,F+P.aRTY,F+P.aRTZ,qw,q,wl,w,v.a));
+    const sfr m2 = v.b*((P.hls>0) ? cfk_hdens(P,F,0,i,j,k) : cfk_gstate(P,rf,F+P.aRX,F+P.aUC,F+P.aRTY,F+P.aRTZ,q,qe,w,wr,v.b));
+    const sfr m1 = v.a*((P.hls>0) ? cfk_hdens(P,F,0,i-1,j,k) : cfk_gstate(P,rf,F+P.aRX,F+P.aUC,F+P.aRTY,F+P.aRTZ,qw,q,wl,w,v.a));
     Dm += (m2-m1)/w;
     const sfr u2 = cfk_gstate(P,sf,F+P.aSX,F+P.aUC,F+P.aTY,F+P.aTZ,q,qe,w,wr,v.b);
     const sfr u1 = cfk_gstate(P,sf,F+P.aSX,F+P.aUC,F+P.aTY,F+P.aTZ,qw,q,wl,w,v.a);
@@ -778,8 +800,8 @@ CFK_INL void cfk_gtermc(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const sfr w = F[P.aWY + j+P.mg];
     const sfr wl = F[P.aWY + j-1+P.mg];
     const sfr wr = F[P.aWY + j+1+P.mg];
-    const sfr m2 = v.b*((P.hls==1) ? cfk_hdens(P,F,1,i,j,k) : cfk_gstate(P,rf,F+P.aRY,F+P.aVC,F+P.aRTX,F+P.aRTZ,q,qn,w,wr,v.b));
-    const sfr m1 = v.a*((P.hls==1) ? cfk_hdens(P,F,1,i,j-1,k) : cfk_gstate(P,rf,F+P.aRY,F+P.aVC,F+P.aRTX,F+P.aRTZ,qs,q,wl,w,v.a));
+    const sfr m2 = v.b*((P.hls>0) ? cfk_hdens(P,F,1,i,j,k) : cfk_gstate(P,rf,F+P.aRY,F+P.aVC,F+P.aRTX,F+P.aRTZ,q,qn,w,wr,v.b));
+    const sfr m1 = v.a*((P.hls>0) ? cfk_hdens(P,F,1,i,j-1,k) : cfk_gstate(P,rf,F+P.aRY,F+P.aVC,F+P.aRTX,F+P.aRTZ,qs,q,wl,w,v.a));
     Dm += (m2-m1)/w;
     const sfr u2 = cfk_gstate(P,sf,F+P.aSY,F+P.aVC,F+P.aTX,F+P.aTZ,q,qn,w,wr,v.b);
     const sfr u1 = cfk_gstate(P,sf,F+P.aSY,F+P.aVC,F+P.aTX,F+P.aTZ,qs,q,wl,w,v.a);
@@ -796,8 +818,8 @@ CFK_INL void cfk_gtermc(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const sfr w = F[P.aWZ + k+P.mg];
     const sfr wl = F[P.aWZ + k-1+P.mg];
     const sfr wr = F[P.aWZ + k+1+P.mg];
-    const sfr m2 = v.b*((P.hls==1) ? cfk_hdens(P,F,2,i,j,k) : cfk_gstate(P,rf,F+P.aRZ,F+P.aWC,F+P.aRTX,F+P.aRTY,q,qt,w,wr,v.b));
-    const sfr m1 = v.a*((P.hls==1) ? cfk_hdens(P,F,2,i,j,k-1) : cfk_gstate(P,rf,F+P.aRZ,F+P.aWC,F+P.aRTX,F+P.aRTY,qb,q,wl,w,v.a));
+    const sfr m2 = v.b*((P.hls>0) ? cfk_hdens(P,F,2,i,j,k) : cfk_gstate(P,rf,F+P.aRZ,F+P.aWC,F+P.aRTX,F+P.aRTY,q,qt,w,wr,v.b));
+    const sfr m1 = v.a*((P.hls>0) ? cfk_hdens(P,F,2,i,j,k-1) : cfk_gstate(P,rf,F+P.aRZ,F+P.aWC,F+P.aRTX,F+P.aRTY,qb,q,wl,w,v.a));
     Dm += (m2-m1)/w;
     const sfr u2 = cfk_gstate(P,sf,F+P.aSZ,F+P.aWC,F+P.aTX,F+P.aTY,q,qt,w,wr,v.b);
     const sfr u1 = cfk_gstate(P,sf,F+P.aSZ,F+P.aWC,F+P.aTX,F+P.aTY,qb,q,wl,w,v.a);
@@ -2426,12 +2448,501 @@ CFK_INL void cfk_sstate(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     if(P.first==4 && S[5]>0)
     S[6] = (m>S[1]) ? 0 : 1;
 }
+
+struct cfk_v3
+{
+    sfr x;
+    sfr y;
+    sfr z;
+};
+
+struct cfk_v4
+{
+    sfr v;
+    sfr x;
+    sfr y;
+    sfr z;
+};
+
+struct cfk_br
+{
+    int i;
+    sfr s;
+};
+
+struct cfk_at
+{
+    cfk_br x;
+    cfk_br y;
+    cfk_br z;
+};
+
+CFK_INL int cfk_pfirst(CFK_TP P, const device sfr *F, int c, int k)
+{
+    return int(F[P.aRF + 2*c])*4096 + int(F[P.aRF + 2*c+1]) + int(F[P.aRX + c*(P.knoz+1) + k]);
+}
+
+CFK_INL cfk_br cfk_pcen(CFK_TP P, const device sfr *F, int aN, int aP, int i, sfr q)
+{
+    cfk_br b;
+
+    if(q>=P.hlf)
+    {
+    b.i = i;
+    b.s = (q-P.hlf)*F[aN + i+P.mg]/F[aP + i+P.mg];
+    }
+    else
+    {
+    b.i = i-1;
+    b.s = 1 - (P.hlf-q)*F[aN + i+P.mg]/F[aP + i-1+P.mg];
+    }
+
+    return b;
+}
+
+CFK_INL cfk_br cfk_pstep(CFK_TP P, const device sfr *F, int aN, int n, int i, sfr q, sfr d)
+{
+    cfk_br b;
+    b.i = i;
+    b.s = q + d/F[aN + i+P.mg];
+
+    for(int m=0; m<4; ++m)
+    {
+        if(b.s>=1 && b.i<n+1)
+        {
+        b.s = (b.s-1)*F[aN + b.i+P.mg]/F[aN + b.i+1+P.mg];
+        b.i = b.i+1;
+        }
+        else
+        if(b.s<0 && b.i>-2)
+        {
+        b.s = 1 + b.s*F[aN + b.i+P.mg]/F[aN + b.i-1+P.mg];
+        b.i = b.i-1;
+        }
+    }
+
+    return b;
+}
+
+CFK_INL cfk_at cfk_pwalk(CFK_TP P, const device sfr *F, cfk_at a, sfr dx, sfr dy, sfr dz)
+{
+    cfk_at b;
+    b.x = cfk_pstep(P,F,P.aN0,P.knox,a.x.i,a.x.s,dx);
+    b.y = cfk_pstep(P,F,P.aN1,P.knoy,a.y.i,a.y.s,dy);
+    b.z = cfk_pstep(P,F,P.aN2,P.knoz,a.z.i,a.z.s,dz);
+    return b;
+}
+
+CFK_INL cfk_v4 cfk_pval(CFK_TP P, const device sfr *F, int aA, int c, cfk_at a)
+{
+    const cfk_br cx = cfk_pcen(P,F,P.aN0,P.aP0,a.x.i,a.x.s);
+    const cfk_br cy = cfk_pcen(P,F,P.aN1,P.aP1,a.y.i,a.y.s);
+    const cfk_br cz = cfk_pcen(P,F,P.aN2,P.aP2,a.z.i,a.z.s);
+    const int i0 = (c==0) ? a.x.i-1 : cx.i;
+    const int j0 = (c==1) ? a.y.i-1 : cy.i;
+    const int k0 = (c==2) ? a.z.i-1 : cz.i;
+    const sfr tx = (c==0) ? a.x.s : cx.s;
+    const sfr ty = (c==1) ? a.y.s : cy.s;
+    const sfr tz = (c==2) ? a.z.s : cz.s;
+    const sfr hx = (c==0) ? F[P.aN0 + a.x.i+P.mg] : F[P.aP0 + i0+P.mg];
+    const sfr hy = (c==1) ? F[P.aN1 + a.y.i+P.mg] : F[P.aP1 + j0+P.mg];
+    const sfr hz = (c==2) ? F[P.aN2 + a.z.i+P.mg] : F[P.aP2 + k0+P.mg];
+    const int g = aA + cfk_q(P,i0,j0,k0);
+
+    const sfr a000 = F[g];
+    const sfr a001 = F[g+1];
+    const sfr a010 = F[g+P.sj];
+    const sfr a011 = F[g+P.sj+1];
+    const sfr a100 = F[g+P.si];
+    const sfr a101 = F[g+P.si+1];
+    const sfr a110 = F[g+P.si+P.sj];
+    const sfr a111 = F[g+P.si+P.sj+1];
+
+    const sfr b00 = a000 + tz*(a001-a000);
+    const sfr b01 = a010 + tz*(a011-a010);
+    const sfr b10 = a100 + tz*(a101-a100);
+    const sfr b11 = a110 + tz*(a111-a110);
+    const sfr c0 = b00 + ty*(b01-b00);
+    const sfr c1 = b10 + ty*(b11-b10);
+    const sfr d0 = (a001-a000) + ty*((a011-a010)-(a001-a000));
+    const sfr d1 = (a101-a100) + ty*((a111-a110)-(a101-a100));
+
+    cfk_v4 r;
+    r.v = c0 + tx*(c1-c0);
+    r.x = (c1-c0)/hx;
+    r.y = ((b01-b00) + tx*((b11-b10)-(b01-b00)))/hy;
+    r.z = (d0 + tx*(d1-d0))/hz;
+    return r;
+}
+
+CFK_INL cfk_v3 cfk_pvec(CFK_TP P, const device sfr *F, int aA, int aB, int aC, cfk_at a)
+{
+    cfk_v3 r;
+    r.x = cfk_pval(P,F,aA,0,a).v;
+    r.y = cfk_pval(P,F,aB,1,a).v;
+    r.z = cfk_pval(P,F,aC,2,a).v;
+    return r;
+}
+
+CFK_INL cfk_at cfk_pplace(CFK_TP P, const device sfr *F, int n)
+{
+    const int c = int(F[P.aED + 2*n]);
+    cfk_at a;
+    a.x.i = c/P.knoy;
+    a.y.i = c%P.knoy;
+    a.z.i = int(F[P.aED + 2*n+1]);
+    a.x.s = F[P.aX0 + 4*n];
+    a.y.s = F[P.aX0 + 4*n+1];
+    a.z.s = F[P.aX0 + 4*n+2];
+    return a;
+}
+
+CFK_INL int cfk_pfree(CFK_TP P, const device cfk_u8 *B, cfk_at a)
+{
+    if(a.x.i<0 || a.x.i>=P.knox || a.y.i<0 || a.y.i>=P.knoy || a.z.i<0 || a.z.i>=P.knoz)
+    return 0;
+
+    if(a.x.s<0 || a.x.s>=1 || a.y.s<0 || a.y.s>=1 || a.z.s<0 || a.z.s>=1)
+    return 0;
+
+    return (B[P.bFLAG + (a.x.i*P.knoy + a.y.i)*P.knoz + a.z.i]==0) ? 1 : 0;
+}
+
+CFK_INL void cfk_pmove(CFK_TP P, int n, device sfr *F, const device cfk_u8 *B)
+{
+    const cfk_at a = cfk_pplace(P,F,n);
+    device sfr *d = F + P.aYO + 4*n;
+    device sfr *v = F + P.aXI + 12*n;
+
+    d[3] = 1;
+
+    if(cfk_pfree(P,B,a)==0 || cfk_pval(P,F,P.aPHI,3,a).v<P.q0)
+    return;
+
+    const cfk_v4 u = cfk_pval(P,F,P.aU,0,a);
+    const cfk_v4 q = cfk_pval(P,F,P.aV,1,a);
+    const cfk_v4 w = cfk_pval(P,F,P.aW,2,a);
+
+    v[0] = u.v;
+    v[1] = q.v;
+    v[2] = w.v;
+    v[3] = u.x;
+    v[4] = u.y;
+    v[5] = u.z;
+    v[6] = q.x;
+    v[7] = q.y;
+    v[8] = q.z;
+    v[9] = w.x;
+    v[10] = w.y;
+    v[11] = w.z;
+
+    const sfr h2 = P.q1*P.hlf;
+    const sfr h3 = P.q1*(P.hlf+P.quarter);
+    const cfk_v3 u2 = cfk_pvec(P,F,P.aU,P.aV,P.aW,cfk_pwalk(P,F,a,h2*u.v,h2*q.v,h2*w.v));
+    const cfk_v3 u3 = cfk_pvec(P,F,P.aU,P.aV,P.aW,cfk_pwalk(P,F,a,h3*u2.x,h3*u2.y,h3*u2.z));
+
+    d[0] = P.q1*(2*u.v + 3*u2.x + 4*u3.x)/9;
+    d[1] = P.q1*(2*q.v + 3*u2.y + 4*u3.y)/9;
+    d[2] = P.q1*(2*w.v + 3*u2.z + 4*u3.z)/9;
+    d[3] = (cfk_pfree(P,B,cfk_pwalk(P,F,a,d[0],d[1],d[2]))==1) ? 0 : 1;
+}
+
+CFK_INL void cfk_pshift(CFK_TP P, int n, device sfr *F, const device cfk_u8 *B)
+{
+    const cfk_at a = cfk_pplace(P,F,n);
+    device sfr *d = F + P.aYO + 4*n;
+    device sfr *v = F + P.aXI + 12*n;
+
+    d[0] = 0;
+    d[1] = 0;
+    d[2] = 0;
+    d[3] = 1;
+
+    if(cfk_pfree(P,B,a)==0)
+    return;
+
+    const cfk_v3 s = cfk_pvec(P,F,P.aUC,P.aVC,P.aWC,a);
+    const sfr l = cfk_sqrt(s.x*s.x + s.y*s.y + s.z*s.z);
+
+    v[0] = 0;
+    v[1] = 0;
+    v[2] = 0;
+
+    if(l<=0)
+    {
+    d[3] = 0;
+    return;
+    }
+
+    const sfr f = cfk_min(P.onep,P.q0/l);
+    const cfk_at b = cfk_pwalk(P,F,a,f*s.x,f*s.y,f*s.z);
+
+    if(cfk_pfree(P,B,b)==0)
+    return;
+
+    const cfk_v3 u0 = cfk_pvec(P,F,P.aU,P.aV,P.aW,a);
+    const cfk_v3 u1 = cfk_pvec(P,F,P.aU,P.aV,P.aW,b);
+
+    d[0] = f*s.x;
+    d[1] = f*s.y;
+    d[2] = f*s.z;
+    d[3] = 0;
+    v[0] = u1.x-u0.x;
+    v[1] = u1.y-u0.y;
+    v[2] = u1.z-u0.z;
+}
+
+CFK_INL void cfk_pface(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    const int k = g%P.nk + P.k0;
+    const int j = (g/P.nk)%P.nj + P.j0;
+    const int i = g/(P.nk*P.nj) + P.i0;
+    const int c = P.ipol;
+    const int nf = P.imax*P.si;
+    const int o = P.aOUT + cfk_q(P,i,j,k);
+
+    sfr sw = 0;
+    sfr sv = 0;
+    sfr lo = P.q1;
+    sfr hi = -P.q1;
+
+    for(int a=((c==0) ? 0 : -1); a<=1; ++a)
+    for(int b=((c==1) ? 0 : -1); b<=1; ++b)
+    for(int e=((c==2) ? 0 : -1); e<=1; ++e)
+    {
+        const int ii = i+a;
+        const int jj = j+b;
+        const int kk = k+e;
+
+        if(ii<0 || ii>=P.knox || jj<0 || jj>=P.knoy || kk<0 || kk>=P.knoz)
+        continue;
+
+        const int col = ii*P.knoy+jj;
+        const int n1 = cfk_pfirst(P,F,col,kk+1);
+
+        for(int n=cfk_pfirst(P,F,col,kk); n<n1; ++n)
+        {
+            const device sfr *x = F + P.aX0 + 4*n;
+            const cfk_br cx = cfk_pcen(P,F,P.aN0,P.aP0,ii,x[0]);
+            const cfk_br cy = cfk_pcen(P,F,P.aN1,P.aP1,jj,x[1]);
+            const cfk_br cz = cfk_pcen(P,F,P.aN2,P.aP2,kk,x[2]);
+            const sfr tx = (c==0) ? x[0] : cx.s;
+            const sfr ty = (c==1) ? x[1] : cy.s;
+            const sfr tz = (c==2) ? x[2] : cz.s;
+            const int px = i - ((c==0) ? ii-1 : cx.i);
+            const int py = j - ((c==1) ? jj-1 : cy.i);
+            const int pz = k - ((c==2) ? kk-1 : cz.i);
+
+            if(px<0 || px>1 || py<0 || py>1 || pz<0 || pz>1)
+            continue;
+
+            const sfr w = ((px==1) ? tx : 1-tx)*((py==1) ? ty : 1-ty)*((pz==1) ? tz : 1-tz);
+
+            if(w<=0)
+            continue;
+
+            const sfr hx = (c==0) ? F[P.aN0 + ii+P.mg] : F[P.aP0 + cx.i+P.mg];
+            const sfr hy = (c==1) ? F[P.aN1 + jj+P.mg] : F[P.aP1 + cy.i+P.mg];
+            const sfr hz = (c==2) ? F[P.aN2 + kk+P.mg] : F[P.aP2 + cz.i+P.mg];
+            const device sfr *v = F + P.aXI + 12*n;
+            const sfr m = x[3]*w;
+
+            sw = sw + m;
+            sv = sv + m*(v[c] + v[3+3*c]*(px-tx)*hx + v[4+3*c]*(py-ty)*hy + v[5+3*c]*(pz-tz)*hz);
+            lo = cfk_min(lo,v[c]);
+            hi = cfk_max(hi,v[c]);
+        }
+    }
+
+    F[o] = sw;
+    F[o + nf] = sv;
+    F[o + 2*nf] = lo;
+    F[o + 3*nf] = hi;
+}
+
+CFK_INL int cfk_pmir(int i, int n)
+{
+    return (i<0) ? -1-i : ((i>=n) ? 2*n-1-i : i);
+}
+
+CFK_INL sfr cfk_plow(CFK_TP P, const device sfr *F, int aN, int n, int i, int a, sfr x)
+{
+    sfr o = -x*F[aN + i+P.mg];
+
+    for(int m=0; m<a; ++m)
+    o = o + F[aN + cfk_pmir(i+m,n)+P.mg];
+
+    for(int m=-1; m>=a; --m)
+    o = o - F[aN + cfk_pmir(i+m,n)+P.mg];
+
+    return o;
+}
+
+CFK_INL void cfk_pfrac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    F[P.aOUT + g] = 0;
+
+    if(B[P.bM + g]==1)
+    return;
+
+    const int k = g%P.knoz;
+    const int j = (g/P.knoz)%P.knoy;
+    const int i = g/(P.knoz*P.knoy);
+    const int r = P.n56;
+    const sfr R2 = F[P.aVI + g];
+    sfr s = 0;
+
+    for(int a=-r; a<=r; ++a)
+    {
+        const int ii = cfk_pmir(i+a,P.knox);
+        const sfr ox = cfk_plow(P,F,P.aN0,P.knox,i,a,P.hlf);
+        const sfr wx = F[P.aN0 + ii+P.mg];
+
+        for(int b=-r; b<=r; ++b)
+        {
+            const int jj = cfk_pmir(j+b,P.knoy);
+            const sfr oy = cfk_plow(P,F,P.aN1,P.knoy,j,b,P.hlf);
+            const sfr wy = F[P.aN1 + jj+P.mg];
+
+            for(int e=-r; e<=r; ++e)
+            {
+                const int kk = cfk_pmir(k+e,P.knoz);
+                const int n0 = cfk_pfirst(P,F,ii*P.knoy+jj,kk);
+                const int n1 = cfk_pfirst(P,F,ii*P.knoy+jj,kk+1);
+
+                if(n1<=n0)
+                continue;
+
+                const sfr oz = cfk_plow(P,F,P.aN2,P.knoz,k,e,P.hlf);
+                const sfr wz = F[P.aN2 + kk+P.mg];
+
+                for(int n=n0; n<n1; ++n)
+                {
+                    const device sfr *x = F + P.aX0 + 4*n;
+                    const sfr dx = ox + ((ii==i+a) ? x[0] : 1-x[0])*wx;
+                    const sfr dy = oy + ((jj==j+b) ? x[1] : 1-x[1])*wy;
+                    const sfr dz = oz + ((kk==k+e) ? x[2] : 1-x[2])*wz;
+                    const sfr q = 1 - (dx*dx + dy*dy + dz*dz)/R2;
+
+                    s = s + ((q>0) ? x[3]*(q*q*q) : 0);
+                }
+            }
+        }
+    }
+
+    F[P.aOUT + g] = s;
+}
+
+CFK_INL void cfk_pdens(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    const int k = g%P.knoz;
+    const int j = (g/P.knoz)%P.knoy;
+    const int i = g/(P.knoz*P.knoy);
+    sfr s = 0;
+
+    for(int a=-1; a<=1; ++a)
+    for(int b=-1; b<=1; ++b)
+    for(int e=-1; e<=1; ++e)
+    {
+        const int ii = i+a;
+        const int jj = j+b;
+        const int kk = k+e;
+
+        if(ii<0 || ii>=P.knox || jj<0 || jj>=P.knoy || kk<0 || kk>=P.knoz)
+        continue;
+
+        const int n1 = cfk_pfirst(P,F,ii*P.knoy+jj,kk+1);
+
+        for(int n=cfk_pfirst(P,F,ii*P.knoy+jj,kk); n<n1; ++n)
+        {
+            const device sfr *x = F + P.aX0 + 4*n;
+            const cfk_br cx = cfk_pcen(P,F,P.aN0,P.aP0,ii,x[0]);
+            const cfk_br cy = cfk_pcen(P,F,P.aN1,P.aP1,jj,x[1]);
+            const cfk_br cz = cfk_pcen(P,F,P.aN2,P.aP2,kk,x[2]);
+            const sfr tx = (cx.i==i) ? 1-cx.s : ((cx.i+1==i) ? cx.s : 0);
+            const sfr ty = (cy.i==j) ? 1-cy.s : ((cy.i+1==j) ? cy.s : 0);
+            const sfr tz = (cz.i==k) ? 1-cz.s : ((cz.i+1==k) ? cz.s : 0);
+
+            s = s + x[3]*(tx*ty*tz);
+        }
+    }
+
+    F[P.aOUT + g] = s;
+}
+
+CFK_INL void cfk_ppair(CFK_TP P, int n, device sfr *F, const device cfk_u8 *B)
+{
+    const cfk_at p = cfk_pplace(P,F,n);
+    device sfr *d = F + P.aYO + 4*n;
+
+    d[0] = 0;
+    d[1] = 0;
+    d[2] = 0;
+
+    if(d[3]<=0)
+    return;
+
+    const int r = P.n56;
+    const sfr re2 = F[P.aVI + (p.x.i*P.knoy + p.y.i)*P.knoz + p.z.i]*P.q0;
+    sfr fx = 0;
+    sfr fy = 0;
+    sfr fz = 0;
+
+    for(int a=-r; a<=r; ++a)
+    {
+        const int ii = cfk_pmir(p.x.i+a,P.knox);
+        const sfr ox = cfk_plow(P,F,P.aN0,P.knox,p.x.i,a,p.x.s);
+        const sfr wx = F[P.aN0 + ii+P.mg];
+
+        for(int b=-r; b<=r; ++b)
+        {
+            const int jj = cfk_pmir(p.y.i+b,P.knoy);
+            const sfr oy = cfk_plow(P,F,P.aN1,P.knoy,p.y.i,b,p.y.s);
+            const sfr wy = F[P.aN1 + jj+P.mg];
+
+            for(int e=-r; e<=r; ++e)
+            {
+                const int kk = cfk_pmir(p.z.i+e,P.knoz);
+                const int n1 = cfk_pfirst(P,F,ii*P.knoy+jj,kk+1);
+                const sfr oz = cfk_plow(P,F,P.aN2,P.knoz,p.z.i,e,p.z.s);
+                const sfr wz = F[P.aN2 + kk+P.mg];
+                const int same = (ii==p.x.i+a && jj==p.y.i+b && kk==p.z.i+e) ? 1 : 0;
+
+                for(int m=cfk_pfirst(P,F,ii*P.knoy+jj,kk); m<n1; ++m)
+                {
+                    if(m==n && same==1)
+                    continue;
+
+                    const device sfr *x = F + P.aX0 + 4*m;
+                    const sfr dx = (a==0) ? (x[0]-p.x.s)*wx : ox + ((ii==p.x.i+a) ? x[0] : 1-x[0])*wx;
+                    const sfr dy = (b==0) ? (x[1]-p.y.s)*wy : oy + ((jj==p.y.i+b) ? x[1] : 1-x[1])*wy;
+                    const sfr dz = (e==0) ? (x[2]-p.z.s)*wz : oz + ((kk==p.z.i+e) ? x[2] : 1-x[2])*wz;
+                    const sfr r2 = dx*dx + dy*dy + dz*dz;
+
+                    if(r2>=re2 || r2<=0)
+                    continue;
+
+                    const sfr t = 1 - r2/re2;
+                    const sfr w = t*t*t/cfk_sqrt(r2);
+
+                    fx = fx + w*dx;
+                    fy = fy + w*dy;
+                    fz = fz + w*dz;
+                }
+            }
+        }
+    }
+
+    d[0] = fx;
+    d[1] = fy;
+    d[2] = fz;
+}
 )
 
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pout) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(krow) X(kwall) X(kjac) X(kdamp) X(kedv) X(kcopy) X(rsum) X(smark) X(slayer) X(scol) X(scon) X(sumax) X(ssor) X(sgrad) X(srow) X(sstate)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pout) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(krow) X(kwall) X(kjac) X(kdamp) X(kedv) X(kcopy) X(rsum) X(smark) X(slayer) X(scol) X(scon) X(sumax) X(ssor) X(sgrad) X(srow) X(sstate) X(pmove) X(pshift) X(pface) X(pfrac) X(pdens) X(ppair)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -2506,10 +3017,11 @@ template<class PAR,class REAL> void cfk_par_from(PAR &Q,const cfd_host_par &H)
 //  the work items of a launch
 inline long cfk_items(int kernel,const cfd_host_par &H)
 {
-    if(kernel==CFK_gslope || kernel==CFK_grho || kernel==CFK_grslope || kernel==CFK_smark)
+    if(kernel==CFK_gslope || kernel==CFK_grho || kernel==CFK_grslope || kernel==CFK_smark || kernel==CFK_pface)
     return long(H.ni)*H.nj*H.nk;
 
-    if(kernel==CFK_gface || kernel==CFK_gwall || kernel==CFK_force || kernel==CFK_kwall || kernel==CFK_kcopy || kernel==CFK_pout)
+    if(kernel==CFK_gface || kernel==CFK_gwall || kernel==CFK_force || kernel==CFK_kwall || kernel==CFK_kcopy || kernel==CFK_pout
+       || kernel==CFK_pmove || kernel==CFK_pshift || kernel==CFK_ppair)
     return long(H.ni);
 
     if(kernel==CFK_srow)
@@ -2562,6 +3074,12 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,cfk_u8 *B,long g0,long g1
     case CFK_sgrad: for(long g=g0;g<g1;++g) cfk_sgrad(P,int(g),F,B); break;                  \
     case CFK_srow: for(long g=g0;g<g1;++g) cfk_srow(P,int(g),F,B); break;                    \
     case CFK_sstate: for(long g=g0;g<g1;++g) cfk_sstate(P,int(g),F,B); break;                \
+    case CFK_pmove: for(long g=g0;g<g1;++g) cfk_pmove(P,int(g),F,B); break;                  \
+    case CFK_pshift: for(long g=g0;g<g1;++g) cfk_pshift(P,int(g),F,B); break;                \
+    case CFK_pface: for(long g=g0;g<g1;++g) cfk_pface(P,int(g),F,B); break;                  \
+    case CFK_pfrac: for(long g=g0;g<g1;++g) cfk_pfrac(P,int(g),F,B); break;                  \
+    case CFK_pdens: for(long g=g0;g<g1;++g) cfk_pdens(P,int(g),F,B); break;                  \
+    case CFK_ppair: for(long g=g0;g<g1;++g) cfk_ppair(P,int(g),F,B); break;                  \
     default: break;                                                                          \
     }                                                                                        \
 }

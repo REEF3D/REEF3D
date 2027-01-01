@@ -40,6 +40,7 @@ Architect: Hans Bihs
 #include<fstream>
 #include<functional>
 #include<limits>
+#include<set>
 #include<sstream>
 
 namespace coral
@@ -299,8 +300,11 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
     std::vector<double> cz;
     std::vector<Vec3> cu;
     double ramp = 0.0, nu = 1.35e-6;
+    int ncur = 0, nwater = 0;
     for(const item &it : items)
     {
+        if(it.t[0]=="current" && ++ncur > 1) it.fail("the current is given twice");
+        if(it.t[0]=="water" && ++nwater > 1) it.fail("the water is given twice");
         if(it.t[0]=="current")
         {
             cur = it.vec(1);
@@ -319,6 +323,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         if(it.t[0] != "pipe_ring") continue;
         const int i = it.find("members");
         if(i < 0) it.fail("'members <prefix> <n>' is required");
+        if(rings.count(it.word(1))) it.fail("the ring '" + it.word(1) + "' is defined twice");
         ring_t r;
         const int n = (int)it.num(i+2);
         for(int k=0; k<n; ++k)
@@ -439,6 +444,9 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         {
             const auto r = rings.find(it.word("attach"));
             if(r == rings.end()) it.fail("unknown collar '" + it.word("attach") + "'");
+            // a net that is not where its collar is hangs on it with long rigid arms
+            double pitch = 0.0, far = 0.0;
+            for(size_t k=1; k<r->second.x.size(); ++k) pitch = std::max(pitch, (r->second.x[k] - r->second.x[k-1]).norm());
             for(int i : row)
             {
                 int b = -1;
@@ -449,7 +457,11 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
                     if(e < d) {d = e; b = r->second.body[k];}
                 }
                 s.fix_node(m, p.node0 + i, b);
+                far = std::max(far, d);
             }
+            if(ctx.msg && far > std::max(pitch, 1.0) && !it.has("rigid"))
+                (*ctx.msg)<<"CORAL: warning: the top of "<<it.word(1)<<" lies up to "<<far<<" m away from "<<it.word("attach")
+                          <<", it hangs on it with rigid arms of this length"<<std::endl;
         }
         else if(it.has("body"))
         {
@@ -555,6 +567,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
                         w.filling = it.get("filling", 1.0);
                         if(!(w.filling > 0.0) || w.filling > 1.0) it.fail("filling must be > 0 and at most 1 with 'wall'");
                         if(it.has("pump")) {const int i = it.find("pump"); w.Q = it.num(i+1); w.t0 = it.num(i+2); w.t1 = it.num(i+3);}
+                        if(w.t1 < w.t0) it.fail("pump <Q> <t0> <t1>: t1 lies before t0");
                         if(it.has("leak")) it.fail("'leak' is not available with 'wall'");
                     }
                     c.walls.push_back(w);
@@ -565,6 +578,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
                     s.s->set_bag(p.part, it.need("head"), it.get("filling", 1.0));
                     double Q = 0.0, t0 = 0.0, t1 = 0.0;
                     if(it.has("pump")) {const int i = it.find("pump"); Q = it.num(i+1); t0 = it.num(i+2); t1 = it.num(i+3);}
+                    if(t1 < t0) it.fail("pump <Q> <t0> <t1>: t1 lies before t0");
                     s.s->set_bag_flow(Q, t0, t1, it.get("leak", 0.0));
                 }
             }
@@ -672,6 +686,10 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
             try {sys[k].s->add_rope(a.second, b.second, n, rope_type(it, it.word("type")), it.get("L", -1.0), it.word(1));
                  if(it.has("seabed")) sys[k].s->set_seabed(std::make_shared<seabed_plane>(it.need("seabed"), 0.0, 0.0));
                  sys[k].s->drape(sys[k].s->nparts() - 1);
+                 const double Lr = it.get("L", -1.0), gap = (sys[k].s->node_start(b.second) - sys[k].s->node_start(a.second)).norm();
+                 if(ctx.msg && Lr > 0.0 && gap > 1.2*Lr && !sys[k].s->node_free(a.second) && !sys[k].s->node_free(b.second))
+                     (*ctx.msg)<<"CORAL: warning: rope "<<it.word(1)<<" of "<<Lr<<" m starts between ends "<<gap<<" m apart, stretched by "
+                               <<std::lround(100.0*(gap/Lr - 1.0))<<" %"<<std::endl;
                  if(it.has("break_time")) sys[k].s->set_failure(sys[k].s->nparts() - 1, it.need("break_time"));}
             catch(const std::runtime_error &e) {const std::string w = e.what(); if(w.rfind("CORAL input", 0) == 0) throw; it.fail(w);}
             line_t l;
@@ -753,6 +771,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
             }
         }
     }
+    std::set<std::string> crowded, fouled;
     for(const item &it : items)
     {
         weight_props w;
@@ -813,6 +832,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         {
             const std::string n = it.word(1);
             if(!parts.count(n)) it.fail("unknown net '" + n + "'");
+            if(!fouled.insert(n).second) it.fail("the fouling of the net '" + n + "' is given twice");
             try
             {
                 biofouling b;
@@ -855,6 +875,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         {
             const auto q = parts.find(it.word(1));
             if(q == parts.end()) it.fail("unknown net '" + it.word(1) + "'");
+            if(!crowded.insert(it.word(1)).second) it.fail("the fish of the net '" + it.word(1) + "' are given twice");
             try {sys[q->second.sys].s->set_crowd(q->second.part, it.need("mass"), it.get("packed", 250.0), it.get("stiffness", 500.0));}
             catch(const std::runtime_error &e) {const std::string x = e.what(); if(x.rfind("CORAL input", 0) == 0) throw; it.fail(x);}
         }
@@ -862,9 +883,18 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
         {
             const int b = m.find_body(it.word("body"));
             if(b < 0) it.fail("unknown body '" + it.word("body") + "'");
-            m.add_load(std::make_unique<ballast_tank>(m, b, it.vec("at", m.body(b).x), it.need("mass"), it.get("t0", 0.0), it.get("t1", 0.0), it.word(1)));
+            const double t0 = it.get("t0", 0.0), t1 = it.get("t1", t0);
+            if(t1 < t0) it.fail("t1 lies before t0");
+            m.add_load(std::make_unique<ballast_tank>(m, b, it.vec("at", m.body(b).x), it.need("mass"), t0, t1, it.word(1)));
         }
     }
+
+    // two parts of one name would share their channels
+    std::set<std::string> named_parts;
+    for(const system_t &s : sys)
+        for(int k=0; k<s.s->nparts(); ++k)
+            if(!named_parts.insert(s.s->part_name(k)).second)
+                throw std::runtime_error("CORAL input: two nets, ropes or cloths are called '" + s.s->part_name(k) + "'");
 
     // the wakes: one shield for all nets with the same recovery length, so that pens lie in the wake of others
     std::map<double, std::shared_ptr<net_shield>> shields;
@@ -962,6 +992,7 @@ void build_farm(coral_case &c, const std::vector<input_item> &items, const farm_
             {
                 int part;
                 const net_system *s = net_of(it, it.word("net"), part);
+                if(!parts.at(it.word("net")).mesh.closed) it.fail("the net " + it.word("net") + " is open at the bottom: all feed would count as lost");
                 feeder_props p;
                 p.rate = it.need("rate");
                 p.sink = it.need("sink");

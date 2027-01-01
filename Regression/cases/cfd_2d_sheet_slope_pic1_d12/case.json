@@ -1,0 +1,19 @@
+{
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "d1_2",
+  "walllaw"
+ ],
+ "description": "A sheet of water two cells thick slides from rest down a wall of 1:3 through the grid (D 1 2, B 10 1, roughness 5 mm): the friction of the wall in the cut cells.",
+ "covers": [
+  "wall_cut: area, normal and open part of the wall in the cut cells",
+  "bcmom::wall_law_cut",
+  "gcdf_update: the closed faces as walls of the velocity components with D 1 2"
+ ],
+ "architect": "Hans Bihs"
+}

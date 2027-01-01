@@ -26,7 +26,12 @@ Architect: Hans Bihs
 #include"cell_index.h"
 #include"ghostcell.h"
 #include"levelset_solid_extend.h"
+#include"solid_aperture.h"
+#include"field4a.h"
+#include<utility>
+#include<vector>
 #include<algorithm>
+#include<atomic>
 #include<cmath>
 
 // Phase 0: the particles move with the CFD velocity of the new time level, frozen over the
@@ -50,84 +55,118 @@ void pic_f::move(lexer *p, fdm *a, ghostcell *pgc)
 // the same without the count over the ranks (the grids of the mesh refinement, pic_f_amr::start)
 void pic_f::move_all(lexer *p, fdm *a)
 {
-    const double dt = p->dt;
-    const double far = -2.0*p->DXM;
     lost = 0;
 
+    gone.resize(P.size());
+
+    std::vector<pic_data> Q;
+    if(dev_check())
+    Q = P;
+
+    if(!dev_move(p,a))
+    {
+    dev_stale();
+
+    each([&](size_t s, size_t e)
+    {
+        for(size_t n=s; n<e; ++n)
+        gone[n] = move_one(p,a,P[n]) ? 0 : 1;
+    });
+    }
+    else
+    if(dev_check())
+    {
+        for(auto &q : Q)
+        move_one(p,a,q);
+
+        dev_say("move",P,Q);
+    }
+
+    // the last one to the place of one that left the domain
     size_t n=0;
     while(n<P.size())
     {
-        pic_data &q = P[n];
-
-        const double x0=q.x, y0=q.y, z0=q.z;
-        double u1,v1,w1, u2,v2,w2, u3,v3,w3;
-        const places at = single ? locate(p,x0,y0,z0) : places();
-
-        // spray away from the water with its own velocity (pic_f::ballistic, g2p)
-        if(single ? value(p,a->phi,4,at)<far : (flipmode && ballistic(p,a,q)))
-        {
-        q.x = x0 + dt*q.u;
-        q.y = y0 + dt*q.v;
-        q.z = z0 + dt*q.w;
-        }
-        else
-        {
-        auto speed = [&](double x, double y, double z, double &up, double &vp, double &wp)
-        {
-            velocity(p,a,x,y,z,up,vp,wp);
-
-            if(porous)
-            {
-            const double por = pore(p,a,x,y,z);
-            up /= por;
-            vp /= por;
-            wp /= por;
-            }
-        };
-
-        // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
-        const bool xonly = beyond_waves(x0);
-
-        if(single && !porous)
-        value3(p,*uw,*vw,*ww,at,u1,v1,w1);
-        else
-        speed(x0,y0,z0,u1,v1,w1);
-
-        speed(x0+0.5*dt*u1, y0+0.5*dt*v1, z0+0.5*dt*w1, u2,v2,w2);
-        speed(x0+0.75*dt*u2, y0+0.75*dt*v2, z0+0.75*dt*w2, u3,v3,w3);
-
-        q.x = x0 + dt/9.0*(2.0*u1 + 3.0*u2 + 4.0*u3);
-        q.y = y0 + dt/9.0*(2.0*v1 + 3.0*v2 + 4.0*v3);
-        q.z = z0 + dt/9.0*(2.0*w1 + 3.0*w2 + 4.0*w3);
-
-            if(xonly)
-            {
-            q.x = x0 + dt*u1;
-            q.y = y0;
-            q.z = z0;
-            }
-        }
-
-        if(!domain(p,q.x,q.y,q.z))
+        if(gone[n])
         {
             ++lost;
             P[n] = P.back();
+            gone[n] = gone[P.size()-1];
             P.pop_back();
             continue;
         }
 
-        slide(p,a,q,x0,y0,z0);
-
-        // floating bodies (X 10): a body that moved onto the particle pushes it out
-        if(p->X10>0 || pic_dem_bodies(p))
-        push_out(p,a,q);
-
-        // the velocity at the new position (F 81 1, 2: the particles carry their own, pic_f::g2p)
-        if(!flipmode)
-        velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
-
         ++n;
     }
+}
+
+bool pic_f::move_one(lexer *p, fdm *a, pic_data &q)
+{
+    const double dt = p->dt;
+    const double far = -2.0*p->DXM;
+
+    const double x0=q.x, y0=q.y, z0=q.z;
+    double u1,v1,w1, u2,v2,w2, u3,v3,w3;
+    const places at = single ? locate(p,x0,y0,z0) : places();
+
+    // spray away from the water with its own velocity (pic_f::ballistic, g2p)
+    if(single ? value(p,a->phi,4,at)<far : (flipmode && ballistic(p,a,q)))
+    {
+    q.x = x0 + dt*q.u;
+    q.y = y0 + dt*q.v;
+    q.z = z0 + dt*q.w;
+    }
+    else
+    {
+    auto speed = [&](double x, double y, double z, double &up, double &vp, double &wp)
+    {
+        velocity(p,a,x,y,z,up,vp,wp);
+
+        if(porous)
+        {
+        const double por = pore(p,a,x,y,z);
+        up /= por;
+        vp /= por;
+        wp /= por;
+        }
+    };
+
+    // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
+    const bool xonly = beyond_waves(x0);
+
+    if(single && !porous)
+    value3(p,*uw,*vw,*ww,at,u1,v1,w1);
+    else
+    speed(x0,y0,z0,u1,v1,w1);
+
+    speed(x0+0.5*dt*u1, y0+0.5*dt*v1, z0+0.5*dt*w1, u2,v2,w2);
+    speed(x0+0.75*dt*u2, y0+0.75*dt*v2, z0+0.75*dt*w2, u3,v3,w3);
+
+    q.x = x0 + dt/9.0*(2.0*u1 + 3.0*u2 + 4.0*u3);
+    q.y = y0 + dt/9.0*(2.0*v1 + 3.0*v2 + 4.0*v3);
+    q.z = z0 + dt/9.0*(2.0*w1 + 3.0*w2 + 4.0*w3);
+
+        if(xonly)
+        {
+        q.x = x0 + dt*u1;
+        q.y = y0;
+        q.z = z0;
+        }
+    }
+
+    if(!domain(p,q.x,q.y,q.z))
+    return false;
+
+    slide(p,a,q,x0,y0,z0);
+
+    // floating bodies (X 10): a body that moved onto the particle pushes it out
+    if(p->X10>0 || pic_dem_bodies(p))
+    push_out(p,a,q);
+
+    // the velocity at the new position (F 81 1, 2: the particles carry their own, pic_f::g2p)
+    if(!flipmode)
+    velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
+
+    return true;
 }
 
 // F 81 1, 2 with F 76 1: the particles move with the stages of the SSP-RK3 step of the momentum
@@ -169,6 +208,8 @@ void pic_f::stage(lexer *p, fdm *a, ghostcell *pgc, int s, field &U, field &V, f
 
 void pic_f::stage_move(lexer *p, fdm *a, int s)
 {
+    dev_stale();
+
     const double dt = p->dt;
     const double c0 = s==1 ? 0.0 : (s==2 ? 0.75 : 1.0/3.0);   // weight of xn
 
@@ -304,7 +345,7 @@ bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, do
         if(p->toporead>0)
         v = ipol(p,a->topo,4,x,y,z);
         if(p->solidread>0)
-        v = std::min(v, ipol(p,a->solid,4,x,y,z));
+        v = std::min(v, ipol(p,wsolid!=nullptr ? *wsolid : static_cast<field&>(a->solid),4,x,y,z));
         return v;
     };
 
@@ -365,15 +406,50 @@ double pic_f::facedarcy(lexer *p, fdm *a, int c, int i, int j, int k) const
     return c==0 ? CPOR1*PORVAL1 : (c==1 ? CPOR2*PORVAL2 : CPOR3*PORVAL3);
 }
 
+// D 1 2: the particles with the exact distance to the solids of the grid file. In the cells at the surface a->solid is the
+// distance along the grid lines, farther away that to the wall: between the two the normal was off, by 12 degrees
+// at a wall of 45, and the velocity along the wall (pic_f::wall_values) with it. Without such cells (walls
+// along the grid, the mesh refinement with the exact distance on all levels) a->solid
+void pic_f::solid_exact(lexer *p, fdm *a, ghostcell *pgc)
+{
+    if(p->D1!=2 || p->solidread==0 || p->G1>0)
+    return;
+
+    solid_aperture_update(p,a,pgc);
+
+    // the solids as at the last call
+    if(wdone && wsum==a->ap_sum)
+    return;
+    wdone = true;
+    wsum = a->ap_sum;
+
+    std::vector<std::pair<int,double>> val;
+    solid_wall_distance(p,a,val);
+
+    delete wsolid;
+    wsolid = nullptr;
+
+    if(pgc->globalisum(int(val.size()>0))==0)
+    return;
+
+    wsolid = new field4a(p);
+    std::copy(a->solid.V,a->solid.V+p->imax*p->jmax*p->kmax,wsolid->V);
+
+    for(const auto &q : val)
+    wsolid->V[q.first] = q.second;
+
+    pgc->start4a(p,*wsolid,150);
+}
+
 // is there a solid or a bed in the subdomain at all: without them pic_f::blocked has nothing to look up
 // (at the start of every step, the bed may move)
 void pic_f::solids(lexer *p, fdm *a)
 {
     auto any = [&](const double *V, double lim)
     {
-        bool found = false;
-        rows(p,[&](int s, int e) { found = found || std::any_of(V+s,V+e,[lim](double v) { return v<lim; }); });
-        return found;
+        std::atomic<bool> found{false};
+        rows(p,[&](int s, int e) { if(!found && std::any_of(V+s,V+e,[lim](double v) { return v<lim; })) found = true; });
+        return found.load();
     };
     auto below = [&](const double *V) { return any(V,0.0); };
 
@@ -411,7 +487,7 @@ bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp, const pla
     if(p->flag4[(at.i-p->imin)*p->jmax*p->kmax + (at.j-p->jmin)*p->kmax + at.k-p->kmin]<0)
     return true;
 
-    if(insolid && value(p,a->solid,4,at)<0.0)
+    if(insolid && value(p,wsolid!=nullptr ? *wsolid : static_cast<field&>(a->solid),4,at)<0.0)
     return true;
 
     if(intopo && value(p,a->topo,4,at)<0.0)

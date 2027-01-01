@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_si_tl2_mb_wetdry",
+ "ctrl_set": {
+  "A 506": "1.0e-4"
+ },
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_tl2_mb_wetdry",
+ "same_as_rtol": 0.01,
+ "description": "nhflow_3d_si_tl2_mb_wetdry on the reference device in single precision (N 60 2): the coupled system of eta and the pressure of all blocks on the device.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "multiblock",
+  "wetdry",
+  "device"
+ ],
+ "architect": "Hans Bihs"
+}

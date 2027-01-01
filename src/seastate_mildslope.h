@@ -25,6 +25,8 @@ Architect: Hans Bihs
 #define SEASTATE_MILDSLOPE_H_
 
 #include<complex>
+#include<array>
+#include<cstddef>
 #include<vector>
 
 /*--------------------------------------------------------------------
@@ -72,6 +74,13 @@ loss        the loss rate w of the energy [1/s] per cell, e.g. the breaking
 h0          the depth outside of the box, in which the incident plane waves
             of unit amplitude run. Eight cells around the box lead over to
             it, then an absorbing layer (PML) takes the scattered waves
+low, high   the coast goes on beyond this side (low: y < 0): the profile of
+            its last cells, a beach, a reef or a breakwater, without an end.
+            Its waves are those of the one-dimensional equation with the
+            phase of the incident waves along the side; the two-dimensional
+            solution is the difference to them (background), that alone goes
+            into the absorbing layer. Else what ends at the side ends in
+            water of the depth h0 eight cells further on
 solve       frequency f [Hz], directions th [rad] (propagation, ccw from
             the first axis): per direction and cell |phi|^2 and the energy
             flux over that of a wave with this energy (jx,jy); 0 on land
@@ -84,13 +93,24 @@ relative residual of the last solve.
 No lexer or MPI dependency (unit test Regression/unit/seastate_mildslope_test.cpp).
 --------------------------------------------------------------------*/
 
+// the ranks that share a frequency: messages between them
+struct seastate_team
+{
+    virtual ~seastate_team() {}
+    virtual void send(const void *v, size_t bytes, int to) = 0;
+    virtual void recv(void *v, size_t bytes, int from) = 0;
+    virtual void sum(double *v, int n) = 0;
+    int size = 1, rank = 0;
+};
+
 class seastate_mildslope
 {
 public:
     typedef std::complex<double> cplx;
+    typedef std::complex<float> cplf;
 
     seastate_mildslope(int nx, int ny, double dx, const std::vector<double> &depth, double h0,
-                       const std::vector<double> &shape = std::vector<double>());
+                       const std::vector<double> &shape = std::vector<double>(), bool low = false, bool high = false);
 
     void walls(const std::vector<float> &bx, const std::vector<float> &by);
     void shore(double Hs) {hshore = Hs; Hsea.clear(); Asea.clear();}
@@ -101,25 +121,44 @@ public:
     void solve(double f, const std::vector<double> &th, std::vector<std::vector<float>> &K2,
                std::vector<std::vector<float>> &jx, std::vector<std::vector<float>> &jy);
 
+    // before the first solve: this frequency on several ranks, each a part of the cells; K2, jx, jy are then those of the part
+    void share(seastate_team *t) {team = t!=nullptr && t->size>1 ? t : nullptr;}
+
     double residual = 0.0;
     double seconds = 0.0;
     long unknowns = 0;
+    int doubles = 0;            // the last solve needed double precision
 
 private:
     struct front
     {
         int c0 = -1, c1 = -1;
+        int r[4] = {0,-1,0,-1};     // i0, i1, j0, j1 of the cells eliminated here
+        int owner = 0;
         std::vector<int> S, B;      // eliminated here, its neighbours above
-        std::vector<cplx> L;        // (|S|+|B|) x |S|, unit lower part, the inverse diagonal on the diagonal
+        std::vector<cplf> Lf;        // (|S|+|B|) x |S|, unit lower part, the inverse diagonal on the diagonal,
+        std::vector<cplx> Ld;       // in single or in double precision
+        std::vector<cplf> &factors(cplf) {return Lf;}
+        std::vector<cplx> &factors(cplx) {return Ld;}
+        const std::vector<cplf> &factors(cplf) const {return Lf;}
+        const std::vector<cplx> &factors(cplx) const {return Ld;}
     };
 
     void shoreline(const std::vector<double> &shape);
     int dissect(int i0, int i1, int j0, int j1);
-    void factor(int n, std::vector<cplx> &U);
-    void substitute(std::vector<cplx> &b, int nrhs) const;
-    void apply(const std::vector<cplx> &x, std::vector<cplx> &y, int nrhs) const;
+    template<class T> void factor(int n, std::vector<T> &U);
+    template<class T> void substitute(std::vector<T> &b, int nrhs) const;
+    template<class T> bool refine(const std::vector<cplx> &b, std::vector<cplx> &x, int nrhs);
+    void apply(const std::vector<cplx> &x, std::vector<cplx> &y, int nrhs, bool all = false) const;
+    void share(int n, int r0, int size);
+    template<class T> void up_recv(std::vector<T> &b, int nrhs, int n) const;
+    template<class T> void up_send(std::vector<T> &b, int nrhs) const;
+    template<class T> void up(std::vector<T> &b, int nrhs) const;
+    double outside(int i, int j) const;     // cells outside of the box, but not beyond a side where the coast goes on
+    std::vector<cplx> profile(int j, int nrhs, const std::vector<cplx> &b, const std::vector<cplx> &e) const;
 
     int nx, ny, m, ramp, pml, Nx, Ny;
+    bool low = false, high = false;
     double dx, h0, hshore = 0.0;
     std::vector<double> H;          // with the layer around the box
     std::vector<float> Hsea, Asea;  // Hs of the sea and the amplitude for the speed of the waves, with the layer
@@ -133,7 +172,13 @@ private:
     // the matrix: diagonal, coupling to i+1 and to j+1
     std::vector<cplx> D, Ax, Ay;
     std::vector<front> tree;
-    int root = -1;
+    int root = -2;                  // -2: no tree yet
+    seastate_team *team = nullptr;
+    std::vector<int> own;           // the fronts of this rank, in the order of the elimination
+    std::vector<std::array<int,4>> mine;    // its cells: i0, i1, j0, j1
+    int entry = -1, above = 0;      // the last one, and the rank of the front above it
+    std::vector<int> lev;           // of a cell: its front
+    std::vector<int> place;         // of a cell in the front that is worked on, -1
 };
 
 #endif

@@ -87,7 +87,7 @@ pic_f::pic_f(lexer *p, pic_f *b, reini *ppreini, ioflow *ppflow)
     staged = false;
     redist_clock = 0.0;
     relaxzones = false;     // the zones stay on level 0
-    inflowsrc = wavein = outflowsrc = false;
+    inflowsrc = wavein = outflowsrc = false;     // the inflow (B 60) as well: the patches keep away from it (tables)
     amr = patch = true;
 
     preini = ppreini;
@@ -131,8 +131,6 @@ const char* pic_f_amr::why(lexer *p)
     return "the patches on the ranks of their level-0 cells (G 40 0)";
     if(pic_dem_bodies(p))
     return "no resolved DEM bodies (E 11 2, 3)";
-    if(p->B60>0)
-    return "no inflow boundary (B 60); waves by the relaxation zones (B 98 2)";
     if(p->B90>0 && (p->B98>2 || p->B99>2))
     return "the waves by the relaxation zones (B 98 2, B 99 1, 2)";
     if(p->periodic3!=0)
@@ -535,6 +533,10 @@ void pic_f_amr::start(lexer *p, fdm *a, ghostcell *pgc)
         g0->reseed(p,a,pgc,true);
     }
 
+    // B 60: the new particles of the inflow, on level 0 (pic_f::start)
+    if(g0->inflowsrc)
+    g0->inflow_seed(p,a,pgc);
+
     volume();
 
     // N 40 5: the surface of the corrected particles (pic_f::start)
@@ -683,14 +685,17 @@ void pic_f_amr::sync(const vfield &v, bool wall)
         if(l>0)
         pamr->fill(l,fs);
 
-        level(l,[&](pic_f &f, lexer *p, fdm*, int g)
+        level(l,[&](pic_f &f, lexer *p, fdm *a, int g)
         {
             for(int c=0; c<3; ++c)
             if(c!=1 || p0->j_dir==1)
             bc(g,v(g,c),c);
 
             if(wall)
+            {
             f.wall_ghost(p);
+            f.inflow_ghost(p,a);
+            }
         });
     }
 }
@@ -800,6 +805,7 @@ void pic_f_amr::wall_velocity(int l)
     level(l,[&](pic_f &f, lexer *p, fdm *a, int g)
     {
         f.wall_ghost(p);
+        f.inflow_ghost(p,a);
 
         if(!solid_walls(p))
         return;
@@ -822,7 +828,11 @@ void pic_f_amr::wall_velocity(int l)
     if(l>0 && solid_walls(p0))
     siblings(l,[this](int g, int c) -> field& { return F(g).ext(c); });
 
-    level(l,[&](pic_f &f, lexer *p, fdm*, int) { f.wall_ghost(p); });
+    level(l,[&](pic_f &f, lexer *p, fdm *a, int)
+    {
+        f.wall_ghost(p);
+        f.inflow_ghost(p,a);
+    });
 }
 
 void pic_f_amr::restrict_phi()

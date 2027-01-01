@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"fnpf_bed_update.h"
 #include"fnpf_laplace_cds2.h"
 #include"reefmg_core.h"
+#include"reefmg_composite.h"
 #include"fnpf_amr_fill.h"
 #include"fnpf_body.h"
 #include"fnpf_6DOF.h"
@@ -258,6 +259,7 @@ fnpf_amr::~fnpf_amr()
 
     for(auto v : kv0)
     delete [] v;
+    delete comp;
     delete mg0;
 }
 

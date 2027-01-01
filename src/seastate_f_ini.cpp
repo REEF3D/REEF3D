@@ -414,9 +414,12 @@ void seastate_f::ini_common(lexer *p, ghostcell *pgc, bool coupled_)
     if(p->A718==3)
     transfer_ini(p,pgc);
 
-    // by SEASTATE itself (A 718 4): after the first solution (parameters)
+    // by SEASTATE itself (A 718 4): after the first solution, again when the depths or the sea have changed (parameters)
     if(p->A718==4)
+    {
     HsN = new slice4(p);
+    town = true;
+    }
 
     parameters(p,pgc);
 
@@ -708,8 +711,6 @@ void seastate_f::check_keys(lexer *p, ghostcell *pgc)
     msg = "A 799: the convergence test must be 0 (change per iteration) or 1 (estimated distance to the solution)";
     else if(p->A718<0 || p->A718>4)
     msg = "A 718: diffraction must be 0 (off), 1 (as SWAN, total energy), 2 (per frequency), 3 (from an FNPF transfer function, seastate-transfer.r3k) or 4 (by SEASTATE itself, from the mild-slope equation)";
-    else if(p->A718==4 && (coupled || p->A700!=2))
-    msg = "A 718 4: stationary runs (A 700 2) of SEASTATE alone for now";
     else if(p->A718==4 && g1>0)
     msg = "A 718 4: without mesh refinement (G 1) for now";
     else if(p->A718>=3 && g1>0 && p->A795>0.0)

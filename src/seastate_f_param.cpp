@@ -106,11 +106,10 @@ void seastate_f::parameters(lexer *p, ghostcell *pgc)
     hsmean = cells_active>0.0 ? pgc->globalsum(hssum)/cells_active : 0.0;
 
     // diffraction from an FNPF transfer function (A 718 3): the parameters in its box, Hs max and mean
-    if(p->A718==4 && ptrans==nullptr)
+    if(p->A718==4)
     {
-        if(p->count>0)
-        transfer_solve(p,pgc);
-        else
+    transfer_renew(p,pgc);
+        if(ptrans==nullptr)
         IMALOOP
         JMALOOP
         (*HsN)(i,j) = e->Hs(i,j);

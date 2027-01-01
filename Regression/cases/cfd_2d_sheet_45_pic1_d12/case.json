@@ -1,0 +1,19 @@
+{
+ "np": 1,
+ "steps": 60,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "d1_2"
+ ],
+ "description": "A sheet of water two cells thick slides from rest down a wall of 1:1 through the grid (D 1 2) without friction: g sin(45) t.",
+ "covers": [
+  "pic_f::solid_exact, solid_wall_distance: the exact distance at the wall",
+  "pic_f::wall_mean",
+  "diff_walllaw::shut: no shear stress at the edges of cut cells",
+  "pic_f::column_sum: thin layers on slopes"
+ ],
+ "architect": "Hans Bihs"
+}

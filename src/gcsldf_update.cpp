@@ -100,7 +100,9 @@ void ghostcell::gcsldf_update(lexer *p)
     }
     
     // -------------------------
-    // bed
+    // bed (from 0: with the entries of the free surface left in it the list had that many too many, and after a body took
+    // some away the last ones of before stayed in it)
+    count=0;
     k=0;
     SLICELOOP4
     if(p->DF[IJK]==1)

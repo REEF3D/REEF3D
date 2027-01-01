@@ -124,7 +124,7 @@ namespace coral
         double Cdt = 0.01;           // friction along the fabric
         double Ca = 0.0;             // added mass normal to it: rho Ca per area times this length [m]
         double sag = 0.0;
-        double T_break = 0.0;        // strength of the fabric [N/m]
+        double T_break = 0.0;        // strength of the fabric [N/m]: told when it is reached, the fabric keeps its load
         double slack = 0.0;          // strain over which slack fabric becomes taut (0: at once)
         double eta = 0.0;            // viscous membrane force eta dE/dt [N s/m], also in slack fabric
     };
@@ -353,6 +353,7 @@ namespace coral
             double haul_live = 0.0, L_min = 0.1, drag = 1.0;
             double fish = 0.0, packed = 0.0, K = 0.0, p = 0.0;           // crowd: mass, density, modulus, present pressure
             bool closed = false;
+            bool torn = false;         // told that the fabric has reached its strength
             double sign = 1.0;
             std::shared_ptr<const biofouling> foul;
             net_mesh mesh;             // with global node indices (volume)
@@ -479,6 +480,8 @@ namespace coral
             double head0 = 0.0, filling = 1.0;
             double Q = 0.0, t0 = 0.0, t1 = 0.0, leak = 0.0;
             double Vw = 0.0;           // water inside
+            double V0 = 0.0;           // at the start, what the inertia below is for
+            bool empty = false;        // told that it runs dry
             int c = -1;                // coordinate of the inner level (relative to its start)
             double z0 = 0.0;           // the level at the start
             double Aw = 0.0;           // waterplane area

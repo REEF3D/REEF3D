@@ -55,6 +55,7 @@ Author: Hans Bihs
 #include"nhflow_breaking.h"
 #include"fnpf_ice.h"
 #include"reefckpt.h"
+#include"cfd_pocket.h"
 #include"reefrun_ckpt.h"
 #include"fnpf_ckpt_fields.h"
 #include"nhflow_ckpt_fields.h"
@@ -176,6 +177,7 @@ reefrun_ckpt& driver::ckpt()
             if(fnpf_breaking *b = dynamic_cast<fnpf_breaking*>(ppfsg->fsf()))
             {
                 b->ckpt_fields(p,wd);
+                b->wd_ckpt_fields(p,wd,wi);
                 vector<double> bs;
                 b->ckpt_state(bs);
                 ck.rank_blob("fnpf_crests",bs);
@@ -307,6 +309,14 @@ reefrun_ckpt& driver::ckpt()
             ck.rank_blob("dem_rank",dr);
         }
 
+        // the closed air pockets (F 41 2)
+        if(p->A10==6 && p->F41==2)
+        {
+            vector<double> po;
+            cfd_pocket_ckpt_state(po);
+            ck.blob("cfd_pockets",po);
+        }
+
         // PIC (F 81): the counters, the particles of the rank
         if(p->A10==6 && p->F81>0 && ppic!=nullptr)
         {
@@ -351,7 +361,10 @@ reefrun_ckpt& driver::ckpt()
             if(ppfsg->body()!=nullptr)
             ppfsg->body()->ckpt_fields(rd,ri);
             if(fnpf_breaking *b = dynamic_cast<fnpf_breaking*>(ppfsg->fsf()))
-            b->ckpt_fields(p,rd);
+            {
+                b->ckpt_fields(p,rd);
+                b->wd_ckpt_fields(p,rd,ri);
+            }
             ppfsg->ckpt_fields([&](const char *n, char k, double *V){ rd(n,k,V); });
             ppfsg->ckpt_restore(ck.get_blob("fnpf_time"));
             }
@@ -567,6 +580,10 @@ reefrun_ckpt& driver::ckpt()
                 return false;
             }
         }
+
+        // the closed air pockets (F 41 2)
+        if(p->A10==6 && p->F41==2)
+        cfd_pocket_ckpt_restore(ck.get_blob("cfd_pockets"));
 
         // PIC (F 81): after the fields and the patches
         if(p->A10==6 && p->F81>0 && ppic!=nullptr)

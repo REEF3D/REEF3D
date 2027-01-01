@@ -102,6 +102,10 @@ public:
         double ft = 0.0, Gf = 0.0, fc = 0.0, Gc = 0.0;
         // erosion threshold for damage
         double derode = 0.99;
+        // concrete with 'aggregate <size m>': cracks close again under compression and pass on shear by the interlock
+        // of the grains (stress()), 0: off
+        double agg = 0.0;
+        bool rate = false;              // strength grows with the strain rate (concrete, bars; stress())
         // rigid: free bodies made only of rigid materials move as rigid bodies
         // (no stresses, no stiffness time step limit), e.g. floating debris
         bool rigid = false;
@@ -132,6 +136,11 @@ public:
         double Ep[6] = {0,0,0,0,0,0};   // plastic Green-Lagrange strain (xx yy zz xy yz zx)
         double es[3] = {0,0,0};         // plastic strain of the bars along x y z
         unsigned char sfail = 0;        // ruptured bars (bit per direction)
+        // first crack ('aggregate'): its normal and the plastic slip in its plane (tensor shear strain)
+        unsigned char crack = 0;
+        double nc[3] = {0,0,0}, slip[3] = {0,0,0};
+        // 'rate': smoothed strain rates in tension and compression; the increase of the strengths, kept once the damage starts
+        double rt = 0.0, rc = 0.0, gt = 1.0, gc = 1.0;
     };
 
     struct element
@@ -557,7 +566,7 @@ private:
     void build_gather();
     std::vector<double> fe_buf;                 // element nodal forces (24 per element)
     std::vector<unsigned char> fe_on;           // element contributes in this substep
-    static const int WLOG = 32;                 // dissipation increments per element and substep (8 points x 4)
+    static const int WLOG = 40;                 // dissipation increments per element and substep (8 points x 5)
     std::vector<double> wl_buf;
     std::vector<unsigned char> wl_n;
     std::vector<int> orphan;

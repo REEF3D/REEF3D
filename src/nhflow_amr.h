@@ -744,6 +744,14 @@ private:
     std::vector<int> sitr_cell, sitr_grid;
     bool sitr_mask = false;
     void si_solve(lexer*, ghostcell*);
+    // the groups of dry columns of the level-0 grids whose open faces lead only to each other (nh_islands over the blocks);
+    // pw: per grid (the native grid, then the blocks of this rank) and slice cell 0 dry, 1 wet; 2 for the cells of a group
+public:
+    int si_islands(std::vector<std::vector<char>> &pw, const std::function<bool(int ig, int dir, long q)> &open);
+private:
+    void si_nh_restrict();                          // the parts next to the patches
+    void si_nh_prolong(int l, const std::function<double*(int,int,int)>&);
+    void si_nh_match(const std::function<double*(int,int,int)>&);
     void si_nh_solve(lexer*, ghostcell*);  // A 520 > 0: the coupled eta-phi system over the level-0 grids (nhflow_amr_si.cpp)
     void si_hooks(bool);                  // the advection hooks of the grids (face matching with patches)
     void si_match_faces();                // q^E, q^n of the coarse faces next to the patches

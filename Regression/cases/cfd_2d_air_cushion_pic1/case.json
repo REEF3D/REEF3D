@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 148,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "closed"
+ ],
+ "description": "Water rises in the right arm of a U-tube against a ceiling with a lip of 2 cm, F 81 1 with F 41 2: the lip closes on 14 to 24 cells of air, fewer than the 25 of a pocket in open water. The air under the ceiling stays closed: up to 16 kPa on the ceiling, 9 kPa with 2.5 mm cells; as atmosphere 47 kPa within one step (needs PICFSF patch 0085).",
+ "covers": [
+  "cfd_pocket_core: air under a ceiling is a closed pocket down to 3 cells (9 in 3D)"
+ ],
+ "architect": "Hans Bihs"
+}

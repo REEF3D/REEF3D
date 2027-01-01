@@ -60,7 +60,7 @@ using namespace std;
 // solids and the bed as in diff_forced: the kernel has their level set at the velocity nodes (aPHI, first 1).
 //
 // Everything else is idiff2_FS (held here): the scalars, and, with the reason printed by
-// use(), the wall law (B 10) with D 22 2, D 24 > 0, a porous medium, the mesh refinement; a system that the sweeps do
+// use(), the wall law (B 10) with D 22 2 beside solids or a bed, D 24 > 0, a porous medium, the mesh refinement; a system that the sweeps do
 // not solve in SWEEPMAX sweeps goes to the solver of the host.
 class godunov_device;
 
@@ -130,7 +130,7 @@ public:
     // The wall law of the momentum in the predictor (cfk_gwall): the faces of component c, made by the caller for
     // the state walls_key; predict() applies them, and F of the host is not sent (nullptr in predict_send)
     // the state walls_key: the loops and the faces the list was made from
-    long walls_key(lexer*, int c) const;
+    long walls_key(lexer*, int c);
     bool walls_known(int c, long key) const {return wkey[c]==key;}
     bool walls_ok(int c) const {return wok[c];}
     bool walls_set(int c, long key, cfd_wall_list &L);
@@ -212,6 +212,13 @@ private:
     std::vector<unsigned char> mask[3], in[3];
     std::vector<int> sfl[3], sdf[3];      // the flags the byte was made from: made again when they change
     std::vector<int> pull[3], push[3];
+
+    // the direct-forcing faces of a floating body: a copy of the lists, the count of their changes; D 22 2 with the wall
+    // law: the cells with a face cut by it, the state of the lists they were found for
+    std::vector<int> sgcdf[3], wlcell[3];
+    long dfgen[3] = {0,0,0}, wlgen[3] = {-1,-1,-1};
+    long faces_gen(lexer*, int c);
+    void wall_faces(lexer*, int c);
 
     // D 22 2: the level set of the solids and the bed at the velocity nodes (diff_forced), what it was made from
     bool wphi = false;

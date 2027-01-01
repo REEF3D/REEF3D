@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_nwt_singlephase",
+ "np": 1,
+ "steps": 100,
+ "ctrl_add": [
+  "F 99 0"
+ ],
+ "description": "cfd_2d_nwt_singlephase with F 99 0: the reinitialisation without the hold and no volume correction, the results of cfd_2d_nwt_singlephase before F 99.",
+ "tags": [
+  "2d",
+  "waves",
+  "levelset",
+  "singlephase"
+ ],
+ "covers": [
+  "F 99 0"
+ ]
+}

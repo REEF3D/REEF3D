@@ -271,6 +271,7 @@ private:
     double relax_fac = 1.0;
     void relax_stage_factor(lexer*,double w=1.0);
     void beach_step(lexer*,double) override final;
+    bool relax_weight(lexer*,slice&) override final;
     double beach_fac = 1.0;
     bc_zone_set zones;      // generation and beach zones (B 96, B 107, B 108)
     
@@ -313,6 +314,7 @@ private:
 
         // per grid column in x (psi, a, k, kx: per component and column)
         std::vector<double> xx, hs, D, eb, H, fade, wn, wx;     // x, still water depth, depth, set-up, H, weights
+        std::vector<double> off;                        // 1 offshore of the breaking waves, 0 where they break
         std::vector<double> an;                         // weight of the current of the background, or none, offshore
         std::vector<double> vc;                         // current along the coast the waves are carried on
         std::vector<double> r2, b2, ky, psi;            // second harmonic, k_y, phase
@@ -324,6 +326,7 @@ private:
         std::vector<double> r, ph, st;                  // energy and phase from the strip, its sums
         std::vector<double> mw, mm, lv, sb;             // mean flow of the strip: sums, mean, level; background
         std::vector<double> hw, hh, hn;                 // harmonics of the strip: sums, mean, time
+        std::vector<double> eg;                         // irregular waves in the edge cell and behind the edge
     };
     std::vector<lateral_side> lat;
     wave_irr lat_ir;                // the components of B 92: frequency, amplitude, wave number, phase
@@ -356,6 +359,8 @@ private:
     void nhflow_lateral_targets(lexer*, fdm_nhf*, ghostcell*);
     double nhflow_lateral_relax(lexer*, lowpass&, int, int, double, double, int, double, int, int, int);
     void nhflow_lateral_filter(lowpass&, int);
+    void nhflow_lateral_ghost(lexer*, fdm_nhf*, lateral_side&);
+    const double* nhflow_lateral_ghost(lexer*, int) const;
     std::vector<int> nhflow_lateral_rows(lexer*, const lateral_side&);
     void nhflow_lateral_par(int, const std::function<void(int,int)>&);
 	

@@ -105,10 +105,16 @@ public:
     //  the entries off .. off+n-1 into base where in is not 0 (the cells of a loop), in one pass
     virtual void get_where(long off,const unsigned char *in,long n,double *base)=0;
 
+    //  the largest of 0 and the entries off .. off+n-1 where in is not 0 (as get_where: after everything launched)
+    virtual double largest_where(long off,const unsigned char *in,long n)=0;
+
     //  the sum of n numbers from off, in double
     virtual double sum(long off,long n)=0;
 
     virtual unsigned char* bytes()=0;
+
+    //  the block of numbers, host-visible: float with precision() 1, double with 2 (after a sync; not kept over a build)
+    virtual void* numbers() {return nullptr;}
 
     //  a kernel of cfk_kernel on all its work items
     virtual void launch(int kernel,const cfd_host_par &H)=0;

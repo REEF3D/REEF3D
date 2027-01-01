@@ -1,0 +1,33 @@
+{
+ "base": "sflow_2d_si_subgrid_river_n60_3_ckpt",
+ "np": 1,
+ "steps": 50,
+ "same_as": "sflow_2d_si_subgrid_river_n60_3_ckpt",
+ "chain": [
+  {
+   "case": "sflow_2d_si_subgrid_river_n60_3_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_Log",
+    "REEF3D_SFLOW_WSF"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "25"
+ },
+ "description": "the restart of sflow_2d_si_subgrid_river_n60_3_ckpt at step 25 (I 45 25); regression.py ranks: bitwise (needs patch Metal GPU/SFLOW/0095).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "structures",
+  "checkpoint",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::save, restore, kept"
+ ],
+ "architect": "Hans Bihs"
+}

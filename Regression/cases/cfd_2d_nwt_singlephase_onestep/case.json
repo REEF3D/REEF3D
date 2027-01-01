@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_nwt_singlephase",
+ "np": 1,
+ "steps": 150,
+ "ctrl_set": {
+  "N 40": "5"
+ },
+ "description": "cfd_2d_nwt_singlephase with the one-step scheme (N 40 5): in waves the reinitialisation holds the zero level (F 99 1) and the local volume correction (F 69 1) is on, both by themselves.",
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "levelset",
+  "singlephase"
+ ],
+ "covers": [
+  "reinidisc_f::lval with F 99 1 (HCR-2)",
+  "the defaults of F 99 and F 69 with F 41 1 and B 90 1"
+ ]
+}

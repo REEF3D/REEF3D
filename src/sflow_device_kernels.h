@@ -209,6 +209,7 @@ struct sfl_par
     int tup;             // ... the second pass of the k-eps model
     int bri;             // the explicit step: a free outfall at the outflow side of B 60 (F 50 2/3; sflow_HLL: brink_flux)
     int nux, nuxpad;     // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step (stu_nuf)
+    int ewt, ewpad;      // cells at an edge whose given level lies above their bed (SFA_EWT): 1 the explicit, 2 the semi-implicit step
     sfr nbf, nbpad;      // the semi-implicit step: the weights of the beach to this power (sflow_momentum_SI::beach_factor)
 };
 
@@ -373,6 +374,14 @@ SFL_INL int sfl_code(const device sfl_u8 *wet, const device sfl_u8 *fl, int q, i
 //  floats), un: normal velocity, mn: normal momentum, mt: tangential
 //  momentum, dep: still water depth.  c: the WENO coefficients of the faces
 //  of the row direction (cs entries per coefficient, face n at n+3)
+//  the kind of the cell o of an edge: that of the side (k), or on a side with several of them (9) that of the cell, held
+//  with its first number (ed, sfl_edge_x) as 4 kind + that number: 0 a wall, 1 an open edge of B 520, 2 the inflow and 3 the
+//  outflow of B 60, 4 a patch outlet and 5 a patch inlet (B 440-442)
+SFL_INL int sfl_kind(int k, const device sfr *ed, int o)
+{
+    return k==9 ? int(0.25f*ed[o]) : k;
+}
+
 SFL_INL void sfl_face(const sfl_par P, int q, int st, int n, int nn, int olo, int ohi, const device sfr *c, int cs,
                       const device sfr *e, const device sfr *l, const device sfr *un,
                       const device sfr *mn, const device sfr *mt,
@@ -577,11 +586,12 @@ SFL_INL void sfl_xface(const sfl_par P, int j, int gi,
                        const device sfr *UH, const device sfr *VH,
                        const device sfr *dep, const device sfl_u8 *wet, const device sfr *cx,
                        device sfr *FE, device sfr *FU, device sfr *FV, const device sfl_u8 *fl, const device sfr *dwx,
-                       const device sfr *sp, const device sfr *V, const device sfr *met, const device sfr *lid)
+                       const device sfr *sp, const device sfr *V, const device sfr *met, const device sfr *lid, const device sfr *ed)
 {
     const int i = gi - 1;
+    const int klo = i<0 ? sfl_kind(P.oxm,ed,j) : 0, khi = i==P.nx-1 ? sfl_kind(P.oxp,ed,5*P.ny+j) : 0;
 
-    sfl_face(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,P.oxm,P.oxp,cx,P.nx+6,eta,el,U,UH,VH,dep,wet,fl,dwx,FE,FU,FV,sp,V,met,0,lid);
+    sfl_face(P,sfl_q(i,j,P.nj),P.nj,i,P.nx,klo,khi,cx,P.nx+6,eta,el,U,UH,VH,dep,wet,fl,dwx,FE,FU,FV,sp,V,met,0,lid);
 }
 
 SFL_INL void sfl_yface(const sfl_par P, int gj, int i,
@@ -589,11 +599,12 @@ SFL_INL void sfl_yface(const sfl_par P, int gj, int i,
                        const device sfr *UH, const device sfr *VH,
                        const device sfr *dep, const device sfl_u8 *wet, const device sfr *cy,
                        device sfr *FE, device sfr *FU, device sfr *FV, const device sfl_u8 *fl, const device sfr *dwy,
-                       const device sfr *sp, const device sfr *U, const device sfr *met, const device sfr *lid)
+                       const device sfr *sp, const device sfr *U, const device sfr *met, const device sfr *lid, const device sfr *ed)
 {
     const int j = gj - 1;
+    const int klo = j<0 ? sfl_kind(P.oym,ed,i) : 0, khi = j==P.ny-1 ? sfl_kind(P.oyp,ed,5*P.nx+i) : 0;
 
-    sfl_face(P,sfl_q(i,j,P.nj),1,j,P.ny,P.oym,P.oyp,cy,P.nj,eta,el,V,VH,UH,dep,wet,fl,dwy,FE,FV,FU,sp,U,met,3,lid);
+    sfl_face(P,sfl_q(i,j,P.nj),1,j,P.ny,klo,khi,cy,P.nj,eta,el,V,VH,UH,dep,wet,fl,dwy,FE,FV,FU,sp,U,met,3,lid);
 }
 
 //  sflow_eta::positivity_limit: the outflow of a cell is at most its water
@@ -665,7 +676,7 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
 //  the stage output as they are
 SFL_INL void sfl_wetdry_a(const sfl_par P, int j, int i,
                           const device sfr *eta, const device sfr *el, const device sfr *dep,
-                          const device sfl_u8 *wet, device sfl_u8 *T, const device sfl_u8 *fl)
+                          const device sfl_u8 *wet, device sfl_u8 *T, const device sfl_u8 *fl, const device sfl_u8 *ew)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -686,7 +697,11 @@ SFL_INL void sfl_wetdry_a(const sfl_par P, int j, int i,
     const int t2 = int(wet[q])==0 ? (ge | gw | gn | gs) : (h<=lim ? 0 : 1);
     const int t1 = h<lim ? 0 : 1;
 
-    T[q] = sfl_u8(int(fl[q])==0 ? 0 : (P.a243==2 ? t2 : (P.a243==1 ? t1 : 1)));
+    //  a level at the edge above the bed of the cell: the water comes from outside.  Semi-implicit step: wet by its own
+    //  depth; explicit step: from the higher level beyond the edge, as from a wet neighbour (sflow_eta::wetdry, edgewet)
+    const int te = (P.ewt!=0 && P.a243>0 && int(ew[q])==1 && (P.ewt==1 || h>=lim)) ? 1 : 0;
+
+    T[q] = sfl_u8(int(fl[q])==0 ? 0 : (te==1 ? 1 : (P.a243==2 ? t2 : (P.a243==1 ? t1 : 1))));
 }
 
 //  second sweep: a wet cell without a wet neighbour in x and in y is dry
@@ -694,7 +709,8 @@ SFL_INL void sfl_wetdry_a(const sfl_par P, int j, int i,
 //  level wdc above its bed, exact in two floats
 SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
                           device sfr *eta, device sfr *el, const device sfr *dep,
-                          const device sfl_u8 *wet, const device sfl_u8 *T, device sfl_u8 *wetn, const device sfl_u8 *fl)
+                          const device sfl_u8 *wet, const device sfl_u8 *T, device sfl_u8 *wetn, const device sfl_u8 *fl,
+                          const device sfl_u8 *ew)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -719,7 +735,10 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
 
     const int t = int(T[q]);
 
-    wetn[q] = sfl_u8((int(fl[q])==0 || (P.a243>0 && (isox & isoy)!=0)) ? 0 : t);
+    //  (not at an edge that floods the cell)
+    const int te = (P.ewt!=0 && int(ew[q])==1) ? 1 : 0;
+
+    wetn[q] = sfl_u8((int(fl[q])==0 || (P.a243>0 && te==0 && (isox & isoy)!=0)) ? 0 : t);
 
     //  the film
     const int dried = P.a243==2 ? ((int(wet[q])==1 && h<=lim) ? 1 : 0)
@@ -938,13 +957,15 @@ SFL_INL void sfl_edge_x(const sfl_par P, int j, int s,
 
     for(int side=0; side<2; ++side)
     {
-        const int open = side==0 ? P.oxm : P.oxp;
+        const int sk = side==0 ? P.oxm : P.oxp;
         const int bc = side==0 ? sfl_q(0,j,P.nj) : sfl_q(P.nx-1,j,P.nj);
         const int g = side==0 ? sfl_q(-1-s,j,P.nj) : sfl_q(P.nx+s,j,P.nj);
         const int c = side==0 ? sfl_q(s,j,P.nj) : sfl_q(P.nx-1-s,j,P.nj);
         const int o = 5*side*ny + j;
+        const int open = sfl_kind(sk,ed,o);
+        const sfr ow = sk==9 ? ed[o] - sfr(4*open) : ed[o];
 
-        const int own = (open!=0 && ed[o]>0.5f && (ed[o]<1.5f || int(wet[bc])==1)) ? 1 : 0;
+        const int own = (open!=0 && ow>0.5f && (ow<1.5f || int(wet[bc])==1)) ? 1 : 0;
 
         //  the level
         if(P.pass!=2 && (open!=0 || P.pass==0))
@@ -963,11 +984,14 @@ SFL_INL void sfl_edge_x(const sfl_par P, int j, int s,
 
             const sfr h = sfl_wl(eta[g],el[g],dep[g]);
             //  a wall mirrors, an inflow side of B 98 2 continues the edge cell (P.gsw 16 x-, 32 x+); the outflow side
-            //  of B 60 (open 3) continues it without a velocity into the grid (outflow_clip)
+            //  of B 60 (open 3) continues it without a velocity into the grid (outflow_clip), a patch outlet (4) as it is
             const int neu = (P.gsw & (side==0 ? 16 : 32))!=0 ? 1 : 0;
             const sfr uo = side==0 ? sfl_min(U[bc],0.0f) : sfl_max(U[bc],0.0f);
-            sfr ug = open==3 ? uo : (open!=0 ? ed[o+3*ny] : (neu==1 ? U[bc] : -U[c]));
-            sfr vg = open==3 ? V[bc] : (open!=0 ? ed[o+4*ny] : (neu==1 ? V[bc] : V[c]));
+            //  a cell at the film beside a patch with a water level (sflow_momentum_func::film_edge)
+            const int film = (P.ewt==1 && open==4 && own==1 && sfl_wl(eta[bc],el[bc],dep[bc])<=P.a244) ? 1 : 0;
+            const sfr up = film==1 ? uh[bc]/P.a244 : U[bc], vp = film==1 ? vh[bc]/P.a244 : V[bc];
+            sfr ug = open==3 ? uo : (open==4 ? up : open!=0 ? ed[o+3*ny] : (neu==1 ? U[bc] : -U[c]));
+            sfr vg = open==3 ? V[bc] : (open==4 ? vp : open!=0 ? ed[o+4*ny] : (neu==1 ? V[bc] : V[c]));
 
             //  curvilinear grid: a wall mirrors along the normal of its face (sflow_curv::wall_mirror), the outflow
             //  side clips the inflow along the outward normal (outflow_clip)
@@ -1009,13 +1033,15 @@ SFL_INL void sfl_edge_y(const sfl_par P, int s, int i,
 
     for(int side=0; side<2; ++side)
     {
-        const int open = side==0 ? P.oym : P.oyp;
+        const int sk = side==0 ? P.oym : P.oyp;
         const int bc = side==0 ? sfl_q(i,0,P.nj) : sfl_q(i,P.ny-1,P.nj);
         const int g = side==0 ? sfl_q(i,-1-s,P.nj) : sfl_q(i,P.ny+s,P.nj);
         const int c = side==0 ? sfl_q(i,s,P.nj) : sfl_q(i,P.ny-1-s,P.nj);
         const int o = 5*side*nx + i;
+        const int open = sfl_kind(sk,ed,o);
+        const sfr ow = sk==9 ? ed[o] - sfr(4*open) : ed[o];
 
-        const int own = (open!=0 && ed[o]>0.5f && (ed[o]<1.5f || int(wet[bc])==1)) ? 1 : 0;
+        const int own = (open!=0 && ow>0.5f && (ow<1.5f || int(wet[bc])==1)) ? 1 : 0;
 
         if(P.pass!=2 && (open!=0 || P.pass==0))
         {
@@ -1034,8 +1060,10 @@ SFL_INL void sfl_edge_y(const sfl_par P, int s, int i,
             const sfr h = sfl_wl(eta[g],el[g],dep[g]);
             const int neu = (P.gsw & (side==0 ? 64 : 128))!=0 ? 1 : 0;
             const sfr vo = side==0 ? sfl_min(V[bc],0.0f) : sfl_max(V[bc],0.0f);
-            sfr ug = open==3 ? U[bc] : (open!=0 ? ed[o+3*nx] : (neu==1 ? U[bc] : U[c]));
-            sfr vg = open==3 ? vo : (open!=0 ? ed[o+4*nx] : (neu==1 ? V[bc] : -V[c]));
+            const int film = (P.ewt==1 && open==4 && own==1 && sfl_wl(eta[bc],el[bc],dep[bc])<=P.a244) ? 1 : 0;
+            const sfr up = film==1 ? uh[bc]/P.a244 : U[bc], vp = film==1 ? vh[bc]/P.a244 : V[bc];
+            sfr ug = open==3 ? U[bc] : (open==4 ? up : open!=0 ? ed[o+3*nx] : (neu==1 ? U[bc] : U[c]));
+            sfr vg = open==3 ? vo : (open==4 ? vp : open!=0 ? ed[o+4*nx] : (neu==1 ? V[bc] : -V[c]));
 
             //  curvilinear grid: as sfl_edge_x with the j-faces
             if(P.curv!=0 && (open==0 || open==3))
@@ -1184,7 +1212,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_xface(P,j,gi,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13],f[14],f[15],f[16]);           \
+        sfl_xface(P,j,gi,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13],f[14],f[15],f[16],f[17]);     \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_YFACE)                                                                                        \
@@ -1192,7 +1220,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int gj=0;gj<P.ny+1;++gj)                                                                          \
-        sfl_yface(P,gj,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13],f[14],f[15],f[16]);           \
+        sfl_yface(P,gj,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13],f[14],f[15],f[16],f[17]);     \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_LIMIT)                                                                                        \
@@ -1216,7 +1244,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_wetdry_a(P,j,i,f[0],f[1],f[2],b[3],b[4],b[5]);                                                    \
+        sfl_wetdry_a(P,j,i,f[0],f[1],f[2],b[3],b[4],b[5],b[6]);                                               \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_WETDRY_B)                                                                                     \
@@ -1224,7 +1252,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_wetdry_b(P,j,i,f[0],f[1],f[2],b[3],b[4],b[5],b[6]);                                               \
+        sfl_wetdry_b(P,j,i,f[0],f[1],f[2],b[3],b[4],b[5],b[6],b[7]);                                          \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_MOM)                                                                                          \

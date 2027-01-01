@@ -25,6 +25,8 @@ Authors: Hans Bihs, Tobias Martin
 
 #include"6DOF_obj.h"
 #include"amr_grid_lookup.h"
+#include<functional>
+#include<vector>
 
 class reinidisc_f;
 class solver;
@@ -71,6 +73,11 @@ public:
     // X 14 11: the added mass of the hull on the grid, after the projection of the step with its matrix
     // (6DOF_obj_cfd_addedmass.cpp)
     void added_mass_cfd(lexer*, fdm*, ghostcell*, solver*);
+    // ... with a solve of its own (cfd_amr::body_added_mass: over all grids of the mesh refinement)
+    typedef std::function<double(double,double,double,int)> am_unit;    // the unit motion: velocity c at (x,y,z)
+    typedef std::function<int(int,const am_unit&)> am_solve;
+    typedef std::function<field&(int,fdm*)> am_pres;
+    void added_mass_run(lexer*, fdm*, ghostcell*, const am_solve&, const am_pres&);
     
     // lateral line (X 194): pressure and velocity relative to the hull at the probes, printed with
     // the body output
@@ -128,17 +135,20 @@ public:
     // pressure of the finest level (cfd_amr::sync_loads: begin, the loads again, end)
     void amr_sync_begin();
     void amr_sync_end();
-    void amr_sync_zero() { amr_sync_.setZero(); }
+    void amr_sync_zero() { lt_F_ -= amr_sync_; amr_sync_.setZero(); }
 
 private:
     
     // G 7 1: the loads of the pressure of the last synchronisation; the loads before the one that is made
     Eigen::Matrix<double,6,1> amr_sync_ = Eigen::Matrix<double,6,1>::Zero();
     Eigen::Matrix<double,6,1> amr_sync_before_ = Eigen::Matrix<double,6,1>::Zero();
+    Eigen::Matrix<double,6,1> amr_sync_last_ = Eigen::Matrix<double,6,1>::Zero();
 
     // X 14 11: the loads of the pressure of a unit acceleration, the face velocities of the unit motion, the
     // pressures of the last solves and the log
-    void added_mass_loads(lexer*, fdm*, ghostcell*, field&, int, double*);
+    int added_mass_solve(lexer*, fdm*, ghostcell*, solver*, int, const am_unit&);
+    void added_mass_loads(lexer*, fdm*, ghostcell*, const am_pres&, int, double*);
+    void amr_loads_mine(lexer*, std::vector<char>&);
     field1 *am_u_ = nullptr;
     field2 *am_v_ = nullptr;
     field3 *am_w_ = nullptr;

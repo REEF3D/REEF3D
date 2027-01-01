@@ -171,10 +171,13 @@ void timeint::build_jacobian(model &m, double t1, double h, const VecX &u, const
     {
         if(tang)
             res(u, r0);
+        // a perturbed acceleration moves a body by beta h^2 times it: below steps of 1 ms that would be lost in the round-off of
+        // its position (singular Jacobian with joints), so the perturbation grows
+        const double small = !initial && h > 0.0 && h < 1.0e-3 ? 1.0e-6/(h*h) : 1.0;
         fd_jacobian(m, T_, tang ? r0 : r,
             [&](int col, double e) {up(col) = u(col) + e;},
             [&](VecX &rr) {res(up, rr);},
-            [&](int col) {return set_.fd_eps*std::max(1.0, std::fabs(u(col)));},
+            [&](int col) {return set_.fd_eps*small*std::max(1.0, std::fabs(u(col)));},
             false, tang);
         if(keep)
         {

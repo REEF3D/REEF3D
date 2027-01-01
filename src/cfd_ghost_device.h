@@ -78,6 +78,9 @@ private:
 class field;
 void cfd_host_start4(lexer *p, ghostcell *pgc, field &f, int gcv);
 
+// the same for ghostcell::start1, 2, 3 (c 0, 1, 2) and start4 (c 3)
+void cfd_host_start(lexer *p, ghostcell *pgc, field &f, int gcv, int c);
+
 // a->WL of ioflow_f and iowave::waterlevel_update from the level set, by columns (in the same threads)
 void cfd_waterlevel(lexer*, fdm*);
 

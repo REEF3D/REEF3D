@@ -159,6 +159,8 @@ std::string iowave::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
         w->bg_beach.push_back(bgb);
     }
 
+    w->stage = p->B98==2;
+
     w->us = u_switch;
     w->vs = v_switch;
     w->ws = w_switch;

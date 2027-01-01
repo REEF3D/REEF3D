@@ -342,21 +342,33 @@ void pic_f::order(lexer *p)
     const int n = p->knox*p->knoy*p->knoz;
     std::vector<int> first(size_t(n)+1,0), at(P.size());
 
-    for(size_t m=0; m<P.size(); ++m)
+    each([&](size_t s, size_t e)
+    {
+    for(size_t m=s; m<e; ++m)
     {
         const int ci = std::min(std::max(cell(p->XN,p->knox,P[m].x),0),p->knox-1);
         const int cj = std::min(std::max(cell(p->YN,p->knoy,P[m].y),0),p->knoy-1);
         const int ck = std::min(std::max(cell(p->ZN,p->knoz,P[m].z),0),p->knoz-1);
         at[m] = lid(p,ci,cj,ck);
-        ++first[at[m]+1];
     }
+    });
+
+    for(int l : at)
+    ++first[l+1];
 
     for(int l=0; l<n; ++l)
     first[l+1] += first[l];
 
     std::vector<pic_data> Q(P.size());
-    for(size_t m=0; m<P.size(); ++m)
-    Q[first[at[m]]++] = P[m];
+    for(int &l : at)
+    l = first[l]++;
+
+    each([&](size_t s, size_t e)
+    {
+    for(size_t m=s; m<e; ++m)
+    Q[at[m]] = P[m];
+    });
 
     P.swap(Q);
+    dev_stale();
 }

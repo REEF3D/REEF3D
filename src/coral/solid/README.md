@@ -9,7 +9,8 @@ through `reef3d/coral_fem_link`. Slender and thin structures belong to `structur
   integration of its own (central differences, lumped mass, sub-steps in the step of the fluid) instead of `core/coral_timeint`
   * `coral_fem_solid`: set-up, time loop, rigid bodies; `_read`: keywords of `fem.dat`; `_mesh`: hexahedra from boxes and
     closed STL surfaces; `_element`: hex8 with full or one-point integration, elastic, J2 plasticity, concrete with
-    reinforcement; `_contact`: ground, walls, fragments and debris; `_dist`: the solid shared by the ranks; `_tools`: material
+    reinforcement, on request (`aggregate <size>`, `rate` of the material) with the interlock of the grains in its cracks and strengths
+    that grow with the strain rate; `_contact`: ground, walls, fragments and debris; `_dist`: the solid shared by the ranks; `_tools`: material
     presets, settling, natural frequencies, checks; `_print`: VTU
   * OpenMP threads when the build has them, the same result with any number of threads and ranks
 * `coral_solid_part.h/.cpp`: an elastic solid as a part of a CORAL model (`solid` in `coral.txt`: tower section, joint, padeye, bracket,
@@ -34,7 +35,8 @@ Morison loads.
 
 Unit test `Regression/unit/coral_breaking_solid_test.cpp`: a bar as a spring between bodies (period, amplitude, momentum), turning, weight, a blow in
 free space against finite elements alone, strength and crack energy of concrete, a column that breaks. Validation 153: a ship against the concrete
-column of a floater.
+column of a floater. Validation 156:
+drop-weight tests on reinforced concrete beams (Saatci and Vecchio).
 
 Unit test `Regression/unit/coral_fem_test.cpp`: cantilever, objectivity, plasticity, crack energy, contact, collapse, debris,
 reinforced column, threads and ranks.

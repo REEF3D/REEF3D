@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_tl2_mb_zones_irr",
+ "ctrl_set": {},
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_si_tl2_mb_zones_irr",
+ "same_as_rtol": 0.001,
+ "description": "nhflow_3d_si_tl2_mb_zones_irr on the reference device in double precision (N 60 3): the coupled system of eta and the pressure of all blocks on the device.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "multiblock",
+  "waves",
+  "relaxation_zones",
+  "device"
+ ],
+ "architect": "Hans Bihs"
+}

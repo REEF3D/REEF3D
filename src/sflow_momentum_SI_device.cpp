@@ -137,6 +137,9 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     bc_setup(p,b,pgc);
     dev_strips = false;
 
+    // the cells the level of an edge floods
+    pdev->set_edgewet(b->edgewet);
+
     // to the device: a wall where bc_setup left none
     std::vector<double> E[5];
 

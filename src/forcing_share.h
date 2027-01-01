@@ -39,7 +39,7 @@ Architect: Hans Bihs
 //
 // X 46 and X 49: 1 the 6DOF bodies, 2 the bodies and the solids and the bed (the solids not tested yet).
 // Not set in the control file: on (1) for bodies with the one-step scheme N 40 5 and the loads X 60 1
-// (one body; not with X 198 or the mesh refinement G 1),
+// (one body, with the mesh refinement G 1 one with a free degree of freedom; not with X 198),
 // together with the loads from probe points off the hull (X 42 1.5, X 34 2) and the stabilised coupling
 // X 197 1 (driver_logic_cfd); X 49 0 keeps the open projection.
 //
@@ -165,13 +165,25 @@ inline double forcing_share_face(lexer *p, fdm *a, int i0, int j0, int k0, int d
     return MAX(0.0,MIN(1.0,w));
 }
 
-// X 49: the open share 1-w of a face in the projection; below the limit the face is closed (a
-// coefficient of that size only costs the condition of the matrix)
+// X 49: the share a body takes of a face.  A share of 0.999 and more is a whole one, the shares below are stretched to it:
+// the face closes without a jump, in the forcing and in the projection alike.  Before, the projection took such a face for
+// closed and the forcing left it up to 0.001 of the predicted velocity, which holds the pressure of the last step.  Under a
+// long keel with one layer of cells to the bed that is no small leak: 80 such faces changed the added mass of the hull from 51
+// to 87 kg within one step, and as the projection did not know of it the loads grew 1.6 times per step to 14000 N (barge of
+// 0.8 kg almost aground, 0.01 m cells; validation CFD Direct Forcing/17)
+inline double forcing_share_whole(lexer *p, double w)
+{
+    return (p->X49>0) ? MIN(1.0,w/(1.0-1.0e-3)) : w;
+}
+
+// X 49: the open share 1-w of a face in the projection; below the limit the face is closed (rounding)
+const double forcing_open_limit = 1.0e-6;
+
 inline double forcing_open_face(lexer *p, fdm *a, int i0, int j0, int k0, int d)
 {
     const double o = 1.0 - forcing_share_face(p,a,i0,j0,k0,d,p->X49==2);
 
-    return o<1.0e-3 ? 0.0 : o;
+    return o<forcing_open_limit ? 0.0 : o;
 }
 
 // the face between cell (i0,j0,k0) and cell (i0+di,j0+dj,k0+dk)

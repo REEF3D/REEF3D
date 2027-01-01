@@ -1722,6 +1722,8 @@ void control::ctrlrecv()
     ii++;
     F69 = ictrl[ii];
     ii++;
+    F99 = ictrl[ii];
+    ii++;
     F42 = dctrl[dd];
     dd++;
     F43 = dctrl[dd];

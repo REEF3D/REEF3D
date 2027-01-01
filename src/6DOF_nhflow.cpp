@@ -78,7 +78,7 @@ void sixdof_nhflow::start_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter,
     ext_ship_connect(p,d,pgc);
 
     if(!ext_checked)
-    ext_connect(p,pgc);
+    ext_connect(p,d,pgc);
     
     if(amr_predict && (p->X10==1 || p->X10==2))
     {
@@ -433,12 +433,12 @@ void sixdof_nhflow::reforce_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, int ite
     {
         if(ext_twoway && iter==0 && pext->predictor())
         {
-            ext_loads(p,p->simtime + ext_node(p,0)*p->dt,true);
+            ext_loads(p,d,pgc,p->simtime + ext_node(p,0)*p->dt,true);
             pext->advance(p->simtime,p->simtime + p->dt);
         }
         
         if(finalize)
-        ext_loads(p,p->simtime + p->dt,false);
+        ext_loads(p,d,pgc,p->simtime + p->dt,false);
     }
 }
 
@@ -542,7 +542,7 @@ void sixdof_nhflow::advance_stage(lexer *p, fdm_nhf *d, ghostcell *pgc, int iter
     return;
     
     if(!ext_checked)
-    ext_connect(p,pgc);
+    ext_connect(p,d,pgc);
     
     const int last = (p->A510==2) ? 1 : 2;
     

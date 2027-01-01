@@ -79,17 +79,21 @@ std::string nhflow_device_mb::unsupported(lexer *p, nhflow_amr *amr)
     no(p->A550>0,"wave breaking (A 550)");
 
     // the open faces of the blocks: the in- and outflow (G 54) and the edges (B 522 methods 3-6) from the host
-    bool zones = false, waves = false;
+    bool waves = false;
+    std::string zones;
     if(amr!=nullptr)
     for(int id : amr->lev[0])
     if(ioflow_amr_block *io = amr->NP(id)->pio)
     {
-        zones = zones || io->has_zones();
-        waves = waves || io->pwave!=nullptr;
+        const std::string z1 = io->nhflow_device_zones(amr->NP(id)->pp,nullptr);
+        if(zones.empty())
+        zones = z1;
+        waves = waves || (io->pwave!=nullptr && !io->has_zones());
         for(const bc_zone &z : io->ezone)
         waves = waves || !z.sources.empty();
     }
-    no(zones,"the relaxation and beach zones of blocks (B 522 methods 1, 2)");
+    if(!zones.empty())
+    w.push_back(zones);
     no(waves,"waves at the open faces of blocks (B 524, B 90)");
 
 
@@ -101,6 +105,11 @@ std::string nhflow_device_mb::unsupported(lexer *p, nhflow_amr *amr)
 
 nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow, nhflow_amr *amr, std::string &err)
 {
+    // the waves of the zones of the blocks (a restart has not built them yet)
+    for(int id : amr->lev[0])
+    if(ioflow_amr_block *io = amr->NP(id)->pio)
+    io->zones_ready(amr->NP(id)->pp,pgc);
+
     err = unsupported(p,amr);
     if(!err.empty())
     return nullptr;
@@ -152,6 +161,11 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         const int g = m->gid[n];
         ioflow *pf = (g<0) ? pflow : amr->NP(g)->pflow;
 
+        if(n<int(m->cbox.size()))
+        for(int q=0; q<4; ++q)
+        m->ar->cbox[q] = m->cbox[n][q];
+        m->ar->cnlev = m->cnlev;
+
         if(g<0)
         return new nhflow_device(m->lx[n],m->fd[n],pgc,pflow,e,nullptr,m->ar);
 
@@ -169,6 +183,12 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
 
     m->ar = new nhf_arena;
     m->ar->be = m->be;
+
+    if(p->A520>0 && !m->c_boxes(p,err))
+    {
+    delete m;
+    return nullptr;
+    }
 
     // pass 1: the sizes of the grids
     m->ar->sizing = true;
@@ -283,9 +303,48 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         }
     }
 
+    // the coupled system of eta and the pressure: the columns around the grids
+    long kxC = 0;
+    if(p->A520>0)
+    {
+        std::vector<std::vector<long>> src(ng);
+        for(int n=0; n<ng; ++n)
+        src[n].assign(size_t(m->lx[n]->imax)*m->lx[n]->jmax,-1);
+        for(long e=0; e<m->nfill; ++e)
+        if(L[8*e]>=0)
+        src[L[8*e+4]][L[8*e+5]] = e;
+
+        for(int n=0; n<ng; ++n)
+        {
+            lexer *q = m->lx[n];
+            for(int i=0; i<q->knox; ++i)
+            for(int j=0; j<q->knoy; ++j)
+            {
+                const long s = long(i-q->imin)*q->jmax + (j-q->jmin);
+                if(q->flagslice4[s]<=0 || amr->rsi_own(m->gid[n],i,j))
+                continue;
+                const long e = src[n][s];
+                cring c;
+                c.sn = e>=0 ? L[8*e] : -1;
+                c.sq = e>=0 ? L[8*e+1] : 0;
+                c.sc = e>=0 ? L[8*e+2] : 0;
+                c.dn = n;
+                c.dq = s;
+                c.dc = (i-q->imin)*long(q->jmax)*q->kmax + long(j-q->jmin)*q->kmax - q->kmin;
+                m->cr.push_back(c);
+            }
+        }
+
+        // (per level at most the columns next to the edges of the grids)
+        long ne = 0;
+        for(const auto &b : m->cbox)
+        ne += 2L*(b[2]+b[3]);
+        kxC = 4*ne*m->cnlev + (2L*nhflow_device::cm+8+m->cnlev)*ng + 16;
+    }
+
     // pass 2: the memory of all grids and the fills, the devices
     {
-    const long nI = m->ar->nI + long(L.size()) + ntab + long(LV.size()+LO.size()+LM.size()+LR.size()) + 16 + kxI;
+    const long nI = m->ar->nI + long(L.size()) + ntab + long(LV.size()+LO.size()+LM.size()+LR.size()) + 16 + kxI + kxC;
     std::string e;
 
     if(!m->be->alloc(m->ar->nF+16+long(LW.size())+kxF,m->ar->nB+64+kxB,nI,m->ar->F,m->ar->B,m->ar->I,e))
@@ -404,11 +463,11 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
 
         const int sa[S_N] = {NA_E0,NA_WL,NA_U,NA_V,NA_W,NA_UH0,NA_VH0,NA_WH0,NA_P,NA_OMF,NA_SUD,NA_SVD,NB_WET,NB_DEEP,
                              NB_FS4,NA_DEP,NA_DET,NA_FXU,NA_FXV,NA_FXW,NA_FYU,NA_FYV,NA_FYW,
-                             NA_SQXE,NA_SQYE,NA_SQXNS,NA_SQYNS,NA_SGX0,NA_SGY0,NA_SQX,NA_SQY,NA_STX,NA_STY,NA_SQXS,NA_SQYS,NA_SETI,
+                             NA_SQXE,NA_SQYE,NA_SQXNS,NA_SQYNS,NA_SGX0,NA_SGY0,NA_SQX,NA_SQY,NA_STX,NA_STY,NA_SQXS,NA_SQYS,NA_SETI,NA_CDE,NA_CPH,
                              NA_TRC0,NA_TRC1,NA_TRCX0,NA_TRCX1};
         const int sk[S_N] = {0,0,1,1,1,1,1,1,2,2,1,1,3,3,
                              3,0,0,1,1,1,1,1,1,
-                             0,0,0,0,0,0,1,1,1,1,0,0,0,
+                             0,0,0,0,0,0,1,1,1,1,0,0,0,0,1,
                              1,1,1,1};
 
         for(int n=0; n<ng; ++n)
@@ -429,8 +488,8 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
             m->hasP = false;
             continue;
             }
-            // the tracers: only with A 600, the second with two of them
-            if(s>=S_TC0)
+            // the coupled system: only with A 520 > 0; the tracers: only with A 600, the second with two of them
+            if(s>=S_CDE)
             continue;
             err = "slot "+std::to_string(s)+" of grid "+std::to_string(n)+" without memory";
             delete m;
@@ -476,6 +535,12 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
             const uintptr_t at = (uintptr_t)(m->ar->B + m->ar->nB + 64);
             m->kB0 = m->ar->nB + 64 + long((page - long(at%uintptr_t(page)))%page);
             std::memset(m->ar->B + m->kB0,0,size_t(m->klay0));
+        }
+
+        if(m->dev[0]->cnh)
+        {
+        m->cL = ((o+3)/4)*4 + kxI;
+        m->c_attach();
         }
     }
 
@@ -959,6 +1024,12 @@ void nhflow_device_mb::solve(lexer *p, ghostcell *pgc)
     std::string err;
 
     // the whole solve on the GPU (gsolve); the host's solve if it fails
+    if(gstate==0 && kmg!=nullptr && kinb)
+    {
+    be->sync(err);
+    gfirst();
+    }
+
     if(gstate==1)
     {
         const double tg = mb_now();
@@ -1028,7 +1099,263 @@ void nhflow_device_mb::solve(lexer *p, ghostcell *pgc)
     ssolve_t += mb_now()-t0;
 }
 
-// nhflow_amr::si_step on one rank without patches (si_lv false), hydrostatic: the parts of the step on every grid, the fills
+// ---- the coupled system of eta and the pressure of all level-0 grids
+
+// the own columns of every grid (reefamr::rsi_own): the box of the solver, the levels of the multigrid
+bool nhflow_device_mb::c_boxes(lexer *p, std::string &err)
+{
+    for(size_t n=0; n<lx.size(); ++n)
+    {
+        lexer *q = lx[n];
+        int i0=q->knox, i1=-1, j0=q->knoy, j1=-1;
+
+        for(int i=0; i<q->knox; ++i)
+        for(int j=0; j<q->knoy; ++j)
+        if(amr->rsi_own(gid[n],i,j))
+        {
+        i0 = std::min(i0,i); i1 = std::max(i1,i);
+        j0 = std::min(j0,j); j1 = std::max(j1,j);
+        }
+
+        bool ok = i1>=i0 && j1>=j0;
+
+        // every fluid column of the box is an own one
+        for(int i=i0; i<=i1 && ok; ++i)
+        for(int j=j0; j<=j1 && ok; ++j)
+        ok = amr->rsi_own(gid[n],i,j) || q->flagslice4[(i-q->imin)*q->jmax + (j-q->jmin)]<=0;
+
+        if(!ok)
+        {
+        err = "the own columns of grid "+std::to_string(n)+" are not one box (A 520 > 0)";
+        return false;
+        }
+
+        cbox.push_back({i0,j0,i1-i0+1,j1-j0+1});
+        cnlev = std::max(cnlev,nhflow_device::nh_nlevels(q,cbox.back().data()));
+    }
+
+    return true;
+}
+
+// the lists: per level the columns around the grids and the columns they stand for, the starts of the vectors and of the
+// scalars of every grid.  A coarse column around a grid stands for the coarse column with the first of its fine ones
+void nhflow_device_mb::c_attach()
+{
+    int *I = ar->I;
+    const int ng = int(dev.size());
+    const int KB = lx[0]->knoz+1;
+    long e = 0;
+    cl.clear();
+
+    for(int l=0; l<cnlev; ++l)
+    {
+        const long e0 = e;
+        std::vector<std::vector<char>> done(ng);
+        std::vector<std::array<int,2>> f(ng,std::array<int,2>{1,1});
+
+        for(int n=0; n<ng; ++n)
+        {
+            done[n].assign(size_t(dev[n]->cl[l].nx+2)*(dev[n]->cl[l].ny+2),0);
+            for(int m=0; m<l; ++m)
+            {
+            f[n][0] *= dev[n]->cl[m].rx;
+            f[n][1] *= dev[n]->cl[m].ry;
+            }
+        }
+
+        // the place of an own column, or of one next to the box, on level l
+        auto at = [&](int n, long s) -> int
+        {
+            lexer *q = lx[n];
+            const int i = int(s/q->jmax) + q->imin - cbox[n][0], j = int(s%q->jmax) + q->jmin - cbox[n][1];
+            const int nx = dev[n]->cl[l].nx, ny = dev[n]->cl[l].ny;
+            const int a = i<0 ? i : (i>=cbox[n][2] ? nx + i-cbox[n][2] : i/f[n][0]);
+            const int b = j<0 ? j : (j>=cbox[n][3] ? ny + j-cbox[n][3] : j/f[n][1]);
+            const bool ax = a>=0 && a<nx, by = b>=0 && b<ny;
+            if((!ax && !by) || a<-1 || b<-1 || a>nx || b>ny)
+            return -1;
+            return (a+1)*(ny+2) + b+1;
+        };
+
+        for(const cring &c : cr)
+        {
+            if(c.sn<0)
+            continue;
+            const int d = at(c.dn,c.dq), s = at(c.sn,c.sq);
+            if(d<0 || s<0 || done[c.dn][d])
+            continue;
+            done[c.dn][d] = 1;
+            int *q = I + cL + 4*e;
+            q[0] = c.sn;
+            q[1] = s*KB;
+            q[2] = c.dn;
+            q[3] = d*KB;
+            ++e;
+        }
+
+        cl.push_back({e0,e-e0});
+
+        // the colours of the half sweeps: a column around a grid has that of the column it stands for, grid by grid from the
+        // faces of those done (a face that disagrees stays: the half sweep there takes the value before)
+        std::vector<int> par(ng,-1);
+        for(int s0=0; s0<ng; ++s0)
+        {
+            if(par[s0]<0)
+            par[s0] = 0;
+
+            for(bool more=true; more;)
+            {
+                more = false;
+                for(long m=e0; m<e; ++m)
+                {
+                    const int *q = I + cL + 4*m;
+                    auto col = [&](int n, int s){ const int w = dev[n]->cl[l].ny+2; return ((s/KB)/w + (s/KB)%w)&1; };
+                    const int c = col(q[0],q[1])^col(q[2],q[3]);
+
+                    if(par[q[0]]>=0 && par[q[2]]<0)
+                    { par[q[2]] = par[q[0]]^c; more = true; }
+                    else if(par[q[2]]>=0 && par[q[0]]<0)
+                    { par[q[0]] = par[q[2]]^c; more = true; }
+                }
+            }
+        }
+
+        for(int n=0; n<ng; ++n)
+        dev[n]->cl[l].par = par[n];
+    }
+
+    // the starts: b, x, V, Z (cvec -2 ..), the scalars, x of the coarse levels
+    cT = cL + 4*e;
+    const int nv = 2*nhflow_device::cm+3;
+
+    for(int v=0; v<=nv+cnlev; ++v)
+    for(int n=0; n<ng; ++n)
+    I[cT + long(v)*ng + n] = int(dev[n]->offF[NA_CMG] + (v<nv ? dev[n]->cvec(v-2) : (v==nv ? dev[n]->csc : dev[n]->cl[v-nv-1].x)));
+
+    for(int n=0; n<ng; ++n)
+    {
+    lexer *q = lx[n];
+    dev[n]->cown.assign(dev[n]->NS,0);
+    for(int i=0; i<q->knox; ++i)
+    for(int j=0; j<q->knoy; ++j)
+    if(amr->rsi_own(gid[n],i,j))
+    dev[n]->cown[long(i-q->imin)*q->jmax + (j-q->jmin)] = 1;
+    }
+}
+
+void nhflow_device_mb::nh_solve()
+{
+    const int ng = int(dev.size());
+    nhf_team T;
+    T.g = dev;
+    T.p = lx;
+    T.each = [this](const std::function<void(nhflow_device&,lexer*)> &f){ grids([&](int n){ f(*dev[n],lx[n]); }); };
+
+    T.fill = [this,ng](int l, int v)
+    {
+        nhf_host_par K = *dev[0]->H0;
+        K.n = int(cl[l][1]);
+        K.a[0] = int(cL + 4*cl[l][0]);
+        K.a[1] = int(cT + long(l==0 ? v+2 : 2*nhflow_device::cm+4+l)*ng);
+        K.ti[6] = lx[0]->knoz+1;
+        dev[0]->run(NHK_cfill,K);
+    };
+
+    T.state = [this](){ fill({S_CDE,S_ETI,S_CPH}); };
+
+    T.gsum = [this,ng](int slot, int n, int form)
+    {
+        if(ng<2)
+        return;
+        nhf_host_par K = *dev[0]->H0;
+        K.n = n;
+        K.form = form;
+        K.a[1] = int(cT + long(2*nhflow_device::cm+3)*ng);
+        K.a[2] = ng;
+        K.ti[8] = slot;
+        dev[0]->run(NHK_cgs,K);
+    };
+
+    const bool dp = dev[0]->bits==64;
+    T.islands = [this,dp](){ if(dp) c_islands<double>(); else c_islands<float>(); };
+    T.around = [this,dp](int what){ if(dp) c_around<double>(what); else c_around<float>(what); };
+
+    nhflow_device::nh_team_solve(T,0);
+}
+
+// the host, between the passes of the wetting and drying: what 0 the wet pattern (and the columns that changed) of the
+// columns around the grids from the columns they stand for, 1 the hydrostatic columns (their phi 0)
+template<class R> void nhflow_device_mb::c_around(int what)
+{
+    R *F = (R*)ar->F;
+
+    for(const cring &c : cr)
+    {
+        if(c.sn<0)
+        continue;
+
+        nhflow_device *s = dev[c.sn], *d = dev[c.dn];
+
+        if(what==0)
+        {
+        F[d->offF[NA_CPW]+c.dq] = F[s->offF[NA_CPW]+c.sq];
+        if(d->csw.size()==size_t(d->NS) && s->csw.size()==size_t(s->NS))
+        d->csw[c.dq] = s->csw[c.sq];
+        continue;
+        }
+
+        R &a = F[d->offF[NA_CAC]+c.dq];
+        const R b = F[s->offF[NA_CAC]+c.sq];
+
+        if(a>R(0.5) && !(b>R(0.5)))
+        for(int m=0; m<lx[c.dn]->knoz; ++m)
+        F[d->offF[NA_CPH]+c.dc+m] = R(0);
+
+        a = b;
+    }
+}
+
+// the groups of dry columns whose open faces lead only to each other, over all grids (nhflow_amr::si_islands)
+template<class R> void nhflow_device_mb::c_islands()
+{
+    R *F = (R*)ar->F;
+    const int ng = int(dev.size());
+    std::vector<std::vector<char>> pw(ng);
+    long ndry = 0;
+
+    for(int n=0; n<ng; ++n)
+    {
+        nhflow_device *x = dev[n];
+        const R *w = F + x->offF[NA_CPW];
+        const unsigned char *fs = ar->B + x->offB[NB_FS4];
+        pw[n].assign(x->NS,1);
+        for(long q=0; q<x->NS; ++q)
+        if(fs[q]>0 && x->cown[q] && w[q]<R(0.5))
+        {
+        pw[n][q] = 0;
+        ++ndry;
+        }
+    }
+
+    if(ndry==0)
+    return;
+
+    amr->si_islands(pw,[&](int n, int dir, long q)
+    { return F[dev[n]->offF[dir==1 ? NA_SHX : NA_SHY]+q]>R(0); });
+
+    for(int n=0; n<ng; ++n)
+    {
+        nhflow_device *x = dev[n];
+        R *w = F + x->offF[NA_CPW];
+        for(long q=0; q<x->NS; ++q)
+        if(pw[n][q]!=1)
+        w[q] = pw[n][q]==2 ? R(1.0e-6) : R(0);
+    }
+
+    c_around<R>(0);
+}
+
+// nhflow_amr::si_step on one rank without patches (si_lv false): the parts of the step on every grid, the fills
 // between them
 // the V-cycles of reefamr::rsi_ras on the REEFMG devices of the grids: the rows of a grid into its level 0 when they
 // changed (as nhflow_device::si_rmgsolve: active everywhere, the hierarchy coarsened again), the residual of its own rows,
@@ -1166,6 +1493,9 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
     dev[n]->riv_dt = pp->dt;
     }
 
+    // the beaches of the blocks: the explicit step of the native grid (nhflow_amr::si_step)
+    nhflow_momentum_SI::beach_step_explicit(p,dev[0]->sd,pgc);
+
     // the state of t^n around the grids: the blocks and the ring, the patches coarse to fine (fill_stage), omega. Without
     // patches the end of the previous step has done it: the device is idle here and the host reads and writes the shared
     // memory without a wait (the check mode pushes the CPU's state: filled false)
@@ -1191,6 +1521,10 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 
         if(pass>0)
         grids([&](int n){ dev[n]->si_corrector(lx[n]); });
+
+        // the second-order time levels: omega of the transport of the estimate around the grids
+        if(pass>0 && dev[0]->stl)
+        fill({S_OMF});
 
         const int ns = dev[0]->si_stages();
 
@@ -1250,6 +1584,13 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
         }
         else
         grids([&](int n){ dev[n]->si_assemble(lx[n]); });
+
+        // the last pass with the non-hydrostatic pressure: eta^{n+1} and phi of all grids from the coupled system
+        if(pass>0 && dev[0]->cnh)
+        {
+        nh_solve();
+        continue;
+        }
 
         solve(p,pgc);
 
@@ -1667,6 +2008,8 @@ void nhflow_device_mb::si_pull(lexer *p)
 {
     for(size_t n=0; n<dev.size(); ++n)
     dev[n]->si_pull(lx[n]);
+
+    gwpat(false);
 }
 
 bool nhflow_device_mb::reduce(double *mx, bool &dry, double &wlmin)
@@ -1839,6 +2182,8 @@ std::string nhflow_device_mb::info() const
     s<<", "<<nvc<<" preconditioner steps on the REEFMG devices of the grids (the V-cycles of all grids, "<<1000.0*tvc/double(nvc)<<" ms each, the rows "<<nvcrows<<" times)";
     if(nhbc>0)
     s<<", "<<nhbc<<" boundary updates of the open faces of blocks on the host, "<<1000.0*thbc/double(nhbc)<<" ms each";
+    if(dev[0]->cnh)
+    s<<"\nNHFLOW device: "<<dev[0]->nh_info()<<", "<<cr.size()<<" columns around the grids";
     if(npt>0)
     s<<"; refined patches: "<<npt<<" on "<<maxlev<<" level"<<(maxlev>1 ? "s" : "")<<", "<<nlf<<" cells around them, "<<lvm.n<<" coarse faces next to them";
     return s.str();

@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_channel_ridge_b21_2",
+ "ctrl_set": {
+  "D 1": "2"
+ },
+ "np": 1,
+ "steps": 600,
+ "description": "cfd_2d_channel_ridge_b21_2 with cut cells (D 1 2) and the wall law in them (wall_cut): no friction of the solid at the symmetry plane on top, the open fraction of the faces on the edge of the domain is that of the level set (before: 0 from the ghost cells of a velocity, taken for a wall).",
+ "tags": [
+  "2d",
+  "cfd",
+  "periodic",
+  "singlephase",
+  "solid_forcing"
+ ],
+ "covers": [
+  "solid_aperture_update: faces on the edges of the domain",
+  "wall_cut_list"
+ ]
+}

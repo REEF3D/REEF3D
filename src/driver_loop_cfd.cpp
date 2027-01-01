@@ -154,6 +154,7 @@ void driver::loop_cfd(fdm* a)
         reefcouple::recv->feedback(p,pgc,p6dof,a);
         
         pflow->wavegen_precalc(p,pgc);
+        pflow->fsfoutflow_open(p,a,pgc);
         pflow->fsfoutflow(p,a->phi);     // the water level at the outflow (F 62, F 64)
         cfd_step_clock::lap(cfd_step_clock::WAVEGEN);
 

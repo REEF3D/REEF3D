@@ -692,6 +692,67 @@ void nhflow_device_mb::gwet(lexer *p, int pass, std::vector<int> &chg)
     }
 }
 
+// the lists before the first solve, so that it runs on the GPU as all others (a restart goes on as the uninterrupted run):
+// the own cells of the level-0 grids in the order of reefamr::rsi_solve, their places in level 0 active
+void nhflow_device_mb::gfirst()
+{
+    std::vector<std::vector<int>> own(dev.size());
+    std::vector<reefamr::rsi_kgrid> G;
+    unsigned char *A = (unsigned char*)kmg->arr(0,RMG_ACT);
+
+    for(const kgrid &k : kg)
+    {
+        lexer *q = lx[k.n];
+        int n = 0;
+
+        for(int i=0; i<q->knox; ++i)
+        for(int j=0; j<q->knoy; ++j)
+        {
+            if(q->flagslice4[(i-q->imin)*q->jmax + (j-q->jmin)]<=0)
+            continue;
+
+            if(amr->rsi_own(gid[k.n],i,j))
+            {
+            own[k.n].push_back(i);
+            own[k.n].push_back(j);
+            own[k.n].push_back(n);
+            A[kq(k.x0+i,ky0+j)] = 1;
+            }
+
+            ++n;
+        }
+
+        G.push_back(reefamr::rsi_kgrid{gid[k.n],q,nullptr,&own[k.n],nullptr,nullptr});
+    }
+
+    glists(G);
+}
+
+// the wet pattern from which the next solve starts, into the CPU objects for a checkpoint, and back after a restart
+// (true: a pattern was there)
+bool nhflow_device_mb::gwpat(bool back)
+{
+    if(gstate!=1 || (!back && gsolves==0))
+    return false;
+
+    bool any = false;
+
+    float *w = (float*)ar->F + gW;
+    const int *e = ar->I + gI;
+
+    for(long k=0; k<gn; ++k)
+    {
+    double &v = sm[e[4*k]]->psi->wd_state()[e[4*k+1]];
+    if(back)
+    w[k] = float(v);
+    else
+    v = double(w[k]);
+    any = any || w[k]>0.0f;
+    }
+
+    return any;
+}
+
 // the solve
 bool nhflow_device_mb::gsolve(lexer *p)
 {
@@ -709,7 +770,19 @@ bool nhflow_device_mb::gsolve(lexer *p)
 
 
     // the first pass from the final pattern of the solve before (si_eta2D::wd_warm), else all wet
-    bool gwarm = gsolves>0;
+    // (the first solve after a restart: the pattern of the checkpoint)
+    bool back = gsolves==0 && p->A537==1;
+    for(size_t n=0; n<dev.size(); ++n)
+    if(!gown[n].empty())
+    {
+    back = back && sm[n]->psi->wd_back;
+    sm[n]->psi->wd_back = false;
+    }
+
+    if(back)
+    back = gwpat(true);
+
+    bool gwarm = gsolves>0 || back;
     for(size_t n=0; n<dev.size(); ++n)
     if(!gown[n].empty() && !sm[n]->psi->wd_warm)
     gwarm = false;

@@ -88,6 +88,12 @@ class field;
 // The limit of 25 cells holds for PIC as well: with 9 the pieces of a breaking pocket gave 15 kPa, with 4 80 kPa,
 // and the run-up of the waves behind it was the same (PICFSF/validation/49).
 //
+// PIC, air under a ceiling: a component with a solid above at least a quarter of its cells is a pocket down to 3 (2D)
+// or 9 (3D) cells. In open water a bubble below the limit can count as atmosphere; under a deck or a parapet the last
+// layer of air then vanished, and the water met the ceiling within one step with a pressure that grew with 1/dt: a
+// cushion of 24 cells, 47 kPa on 1 cm cells and 300 kPa on 2.5 mm, against 9 kPa with the air resolved and 16 kPa
+// with it kept on 1 cm (PICFSF/validation/51).
+//
 // The volume of a component for the labelling: the cells in the air with the fraction 1/2 - phi/h
 // (at most 1), and the cells in the water next to them with the same fraction, h the mean spacing.
 //
@@ -128,6 +134,11 @@ struct cfd_pocket_edge
 // once per step before the momentum (driver_loop_cfd): level 0 alone or all grids of the mesh
 // refinement (cfd_amr::pocket_grids)
 void cfd_pocket_update(lexer*, fdm*, ghostcell*, momentum*, cfd_amr*);
+
+// checkpoints (P 48, I 45) and the steps that are repeated (N 66): the pockets of the last labelling and the step that followed it; the pocket
+// of the cells is a field of the grid
+void cfd_pocket_ckpt_state(std::vector<double>&);
+void cfd_pocket_ckpt_restore(const std::vector<double>&);
 
 // one grid (level 0) with its fields lab, pid, pa: the level set without mesh refinement, PIC
 void cfd_pocket_single(lexer*, fdm*, ghostcell*, field &lab, field &pid, field &pa);

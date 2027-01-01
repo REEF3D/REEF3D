@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_edge_film",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "description": "sflow_2d_edge_film on the reference device in double precision (N 60 3). No comparison with the CPU run: whether a cell of the interior at the film moves is decided by round-off on the CPU, the front starts 0.15 s apart and the number of steps differs (needs patch Metal GPU/SFLOW/0093).",
+ "tags": [
+  "2d",
+  "sflow",
+  "explicit",
+  "patch",
+  "wetting_drying",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::set_edgewet, sfl_wetdry_a, sfl_wetdry_b: dry cells at an edge with a given water level"
+ ],
+ "architect": "Hans Bihs"
+}

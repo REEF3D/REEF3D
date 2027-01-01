@@ -22,6 +22,11 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   step's end are committed; CORAL's artificial added mass (`fluid_body ... added_mass`) keeps light
   bodies stable; the same with X 13 and with the subcycling of the mesh refinement (G 7 1: every finest
   step is a CORAL step, the coarser levels take predicted poses)
+* the ship module of ctrl.txt (`X 350 1`, `ship.dat`: friction, cross-flow drag, roll damping, propeller with its actuator disk in the
+  water of NHFLOW and CFD, MMG rudder, zig-zag and autopilot, MMG hull forces, approach phase) on a two-way body (`X 10 1`; FNPF, NHFLOW, CFD): its loads go
+  over with those of the fluid, at the same state and time, the added mass of the MMG model with the added mass (`sixdof_obj::external_load_models`).
+  With forcings of NHFLOW other than `X 15 11` and in CFD that added mass is then the only one: `fluid_body ... added_mass` is not used beside `mmg_added_mass`.
+  Give a load once: in `ship.dat` or in `coral.txt` (`hull_calm`, `roll_damping`, `dp`, `foil`). Not with the ship waves (`X 10 3`)
 * CFD (several bodies, X 20) integrates its loads at the start of each stage like FNPF, without added
   mass: the loads of the first stage are committed, those of the second (at the predicted pose; 8/15 dt
   for the low-storage RK3 the bodies get) provisional; one-way and two-way, strips of `fluid_member`
@@ -62,7 +67,7 @@ The link between CORAL and REEF3D. The only folder that includes REEF3D headers 
   critical under the hull and the ship's waves come out too high (validation 66); a deep hull at speed belongs to NHFLOW
 * ships of the NHFLOW ship waves (`X 10 3`, `X 20` ships; `6DOF_nhflow_external.cpp`): each ship with a `fluid_body` moves with
   CORAL in surge, sway and yaw, the others keep their prescribed motion; her hull is a pressure on the resolved water (X 400 2 or
-  10), her loads (wave resistance, sway force, yaw moment, propeller and rudder come from CORAL) are integrated at the end of
+  10), her loads (wave resistance, sway force, yaw moment; propeller and rudder come from CORAL, not from `X 350`) are integrated at the end of
   the step with the mean of the pressure of its start and end. Explicit schemes (A 510 2, 3); semi-implicit only one-way or
   prescribed. No checkpoints
 * flexible strips of CFD (`Z 10 1`, `Z 11`, `Z 12`, `Y 2`): `coral_strips.h/.cpp` behind the small interface `src/fsi_interface.h`

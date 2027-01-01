@@ -220,6 +220,7 @@ void cfd_amr_6dof::start_cfd(lexer *p, fdm *a, ghostcell *pgc, int iter, field &
 
     pgc->solid_forcing_flag_update(p,a);
     pgc->gcdf_update(p,a);
+    pgc->flags_made = a;
 }
 
 // several bodies: a body that has not moved more than G 42 cells since its last cast on this grid
@@ -250,6 +251,7 @@ void cfd_amr_6dof::start_bodies(lexer *p, fdm *a, ghostcell *pgc, int iter, fiel
     
     pgc->solid_forcing_flag_update(p,a);
     pgc->gcdf_update(p,a);
+    pgc->flags_made = a;
 }
 
 // true if a vertex of body nb is further than tol from its triangles at the last cast (tol < 0:

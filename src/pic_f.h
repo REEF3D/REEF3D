@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"pic.h"
 #include"increment.h"
 #include"lexer.h"
+#include"host_threads.h"
 #include<algorithm>
 #include<cstdint>
 #include<fstream>
@@ -34,6 +35,9 @@ Architect: Hans Bihs
 #include<vector>
 
 // one particle; plain doubles, sent between the ranks as they are
+struct pic_dev;
+struct cfd_host_par;
+
 struct pic_data
 {
     double x,y,z;   // position
@@ -112,6 +116,37 @@ private:
     // motion (pic_f_move.cpp)
     void move(lexer*, fdm*, ghostcell*);
     void move_all(lexer*, fdm*);
+    bool move_one(lexer*, fdm*, pic_data&);             // false: it left the domain
+    void g2p_one(lexer*, fdm*, pic_data&, double dtv, double far);
+    void volume_move_one(lexer*, fdm*, pic_data&);
+
+    // N 60 on one rank: the loops over the particles on the device (pic_f_device.cpp). false: nothing done, the host does it
+    bool dev_use(lexer*);
+    bool dev_open(lexer*);
+    bool dev_build(lexer*);
+    template<class REAL> void dev_place(lexer*, int c0, int c1);
+    template<class T> void dev_with(long off, T &&f);
+    void dev_near(lexer*, fdm*);
+    void dev_par(lexer*, cfd_host_par&);
+    bool dev_run(lexer*, int kernel, const cfd_host_par&);
+    void dev_stale();                                   // the particles have changed (positions, number or order)
+    void dev_free();
+    bool dev_check() const;
+    bool dev_faces(lexer*);
+    bool dev_g2p(lexer*, fdm*, double dtv);
+    bool dev_move(lexer*, fdm*);
+    bool dev_fraction(lexer*, std::vector<double> &sw, int reach);
+    bool dev_density(lexer*, std::vector<double> &r);
+    bool dev_shift(lexer*, fdm*);
+    bool dev_pairs(lexer*, std::vector<double> &f, int reach);
+    const std::vector<double>* dev_water(lexer*);
+    void dev_say(const char*, const std::vector<double>&, const std::vector<double>&);
+    void dev_say(const char*, const std::vector<pic_data>&, const std::vector<pic_data>&);
+    void dev_time(lexer*, long steps);
+    int kernel_reach(lexer*);
+    pic_dev *pd = nullptr;
+    long dev_steps = 0;
+    std::vector<char> gone;
     void velocity(lexer*, fdm*, double, double, double, double&, double&, double&);
     bool blocked(lexer*, fdm*, double, double, double);
     bool blocked(lexer*, fdm*, double, double, double, const places&);   // with the place of the position (pic_f::locate)
@@ -194,12 +229,14 @@ private:
     field& ext(int);
     field& old(int);
     void wall_values(lexer*, fdm*, std::vector<std::pair<int,double> >*);
+    void wall_mean(lexer*, fdm*, int, int, int, int, int, double&);
     bool ballistic(lexer*, fdm*, const pic_data&) const;
     std::vector<char> reach[3];           // F 81 2: 1: the faces that have the velocity of the water, in it and extended
     double ipol_water(lexer*, field&, int, double, double, double) const;
     bool drop_at_solid(lexer*, fdm*, const pic_data&, const places&, double&, double*);   // F 81 1: a drop at a solid, more than a cell away from the water
     void drop_stop(lexer*, fdm*, pic_data&);
     bool solid_distance(lexer*, fdm*, double, double, double, double&, double*, bool edges=false);
+    void solid_exact(lexer*, fdm*, ghostcell*);
 
     // the FLIP / PIC update of the particle velocities (pic_f_flip.cpp; F 81 1, 2)
     void g2p(lexer*, fdm*);
@@ -280,7 +317,7 @@ private:
     template<class F> static void rows(lexer *p, F f)
     {
         if(p->j_dir==1)
-        f(0,p->imax*p->jmax*p->kmax);
+        host_range(long(p->imax)*p->jmax*p->kmax,[&](long s, long e) { f(int(s),int(e)); });
         else
         for(int i=0; i<p->imax; ++i)
         f((i*p->jmax-p->jmin)*p->kmax,(i*p->jmax-p->jmin+1)*p->kmax);
@@ -293,6 +330,20 @@ private:
         else
         rows(p,[&](int s, int e) { std::fill(v.begin()+s,v.begin()+e,val); });
     }
+    // n entries of val. The arrays a step needs are kept: new ones cost the time to get their pages from the system
+    template<class T> static void filled(std::vector<T> &v, size_t n, T val)
+    {
+        if(v.size()!=n)
+        v.assign(n,val);
+        else
+        host_range(long(n),[&](long s, long e) { std::fill(v.begin()+s,v.begin()+e,val); });
+    }
+    std::vector<double> tmp_sw, tmp_r2, tmp_r, tmp_fd, tmp_dx;
+    std::vector<int> tmp_count, tmp_keep, tmp_want;
+    std::vector<char> tmp_used, tmp_low;
+    double radmax = -1.0;               // the largest kernel radius, -1: not known
+    double largest_radius();
+
     template<class T> static void copy(lexer *p, const T *from, std::vector<T> &v)
     {
         v.resize(size_t(p->imax)*p->jmax*p->kmax);
@@ -300,6 +351,69 @@ private:
     }
 
     std::vector<pic_data> P;
+
+    // N 60 on one rank: the loops over the particles in the threads of the host (host_threads.h; else as they are). each:
+    // f(first, last) for parts of the particles, which write to nothing but themselves.
+    // slabs: sums of the particles at cells or faces. The cells ilo ... ihi-1 along x in slabs, f(lo, hi, part) for each: it
+    // calls part(g) with g(q) for the particles whose cell may lie within reach of the slab, in their order, and adds only to
+    // the cells of the slab: every cell gets the same terms in the same order, the sums are bitwise those of one core.
+    // image: the distance from the walls of the domain within which a particle has a mirror image beyond them.
+    // (one: with and without threads the same machine code, so that they round in the same way)
+    template<class F, class T> __attribute__((noinline)) static void one(F &f, T s, T e) { f(s,e); }
+    template<class F> void each(F f) { host_range(long(P.size()),[&](long s, long e) { one(f,size_t(s),size_t(e)); }); }
+
+    template<class F> void slabs(lexer *p, int ilo, int ihi, int reach, double image, F f) const
+    {
+        const long np = long(P.size()), grain = 4096;
+        const int nc = p->knox;
+        const int ns = host_par_on() && np>=131072 ? std::min(32,nc/std::max(8,3*reach)) : 1;
+
+        if(ns<2)
+        {
+            f(ilo,ihi,[&](const std::function<void(const pic_data*,const pic_data*)> &g) { g(P.data(),P.data()+np); });
+            return;
+        }
+
+        // the extent of the parts of the particles, which are nearly in the order of the cells (pic_f::order)
+        const long nb = (np+grain-1)/grain;
+        std::vector<double> x0(nb), x1(nb);
+
+        host_range(np,[&](long s, long e)
+        {
+            for(long b=s/grain; b*grain<e; ++b)
+            {
+            double lo=1.0e30, hi=-1.0e30;
+            for(long n=b*grain; n<std::min(np,(b+1)*grain); ++n)
+            {
+            lo = std::min(lo,P[n].x);
+            hi = std::max(hi,P[n].x);
+            }
+            x0[b] = lo;
+            x1[b] = hi;
+            }
+        });
+
+        host_par(32,[&](int s0, int s1)
+        {
+            for(int s=s0; s<std::min(s1,ns); ++s)
+            {
+                const int c0 = int(long(nc)*s/ns), c1 = int(long(nc)*(s+1)/ns);
+                const double a = s==0 ? -1.0e30 : p->XN[c0-reach+marge], b = s==ns-1 ? 1.0e30 : p->XN[c1+reach+marge];
+                auto in = [&](double lo, double hi) { return hi>=a && lo<=b; };
+
+                f(s==0 ? ilo : c0, s==ns-1 ? ihi : c1, [&](const std::function<void(const pic_data*,const pic_data*)> &g)
+                {
+                    for(long q=0; q<nb; ++q)
+                    if(in(x0[q],x1[q]) || (image>0.0 && ((x0[q]-xglo_s<image && in(2.0*xglo_s-x1[q],2.0*xglo_s-x0[q]))
+                                                      || (xglo_e-x1[q]<image && in(2.0*xglo_e-x1[q],2.0*xglo_e-x0[q])))))
+                    g(P.data()+q*grain,P.data()+std::min(np,(q+1)*grain));
+                });
+            }
+        });
+    }
+
+    // the planes of the grid, f(first, last) along x
+    template<class F> static void planes(lexer *p, F f) { host_par_if(p->knox,long(p->knox)*p->knoy*p->knoz,[&](int s, int e) { one(f,s,e); }); }
 
     // the mesh refinement (pic_f_amr.cpp): the particles of the other grids around this one, in place of the
     // halo; a patch: the faces around it are known where the coarser level has them (ext_known)
@@ -340,6 +454,9 @@ private:
     field4 *plab=nullptr, *ppid=nullptr, *ppa=nullptr;   // F 41 2: the closed air pockets (pic_f_pocket.cpp)
     bool pid_shared=false;                              // ppid belongs to cfd_amr (pocket_share)
     bool insolid=true, intopo=true;       // a solid, a bed in the subdomain (pic_f::solids)
+    field *wsolid=nullptr;                // a->solid with the exact distance in the cells at the surface (pic_f::solid_exact)
+    unsigned long long wsum=0;
+    bool wdone=false;
     std::vector<char> kn1,kn2;            // scratch of pic_f::extend: the known faces
     std::vector<double> redc,redd;        // scratch of pic_f::redistance
     std::vector<double> ext0;             // and the values before it

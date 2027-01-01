@@ -37,6 +37,41 @@ Architect: Hans Bihs
 
 NHF_DEVICE_SOURCE_MB(
 
+//  the coupled system of eta and the pressure of several grids (nhflow_device_nh.cpp): the columns around the grids of a vector
+//  of the solver from the columns they stand for; a: [0] the list (4 numbers: the grid and the place of the source, of the
+//  target), [1] the start of the vector per grid; ti[6] the unknowns of a column
+NHF_INL void nhk_cfill(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *e = I + P.a[0] + 4*g;
+    const device int *t = I + P.a[1];
+    device sfr *y = F + t[e[2]] + e[3];
+    const device sfr *x = F + t[e[0]] + e[1];
+
+    for(int r=0; r<P.ti[6]; ++r)
+    y[r] = x[r];
+}
+
+//  the scalars slot (ti[8]) + g of all grids: their sum, the largest (form 1, g 1), into every grid; a: [1] the start of the
+//  scalars per grid, [2] the grids
+NHF_INL void nhk_cgs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *t = I + P.a[1];
+    const int q = P.ti[8]+g;
+    sfr s = 0.0f;
+
+    for(int n=0; n<P.a[2]; ++n)
+    {
+    const sfr v = F[t[n]+q];
+    if(P.form==1 && g==1)
+    s = v<=s ? s : v;
+    else
+    s += v;
+    }
+
+    for(int n=0; n<P.a[2]; ++n)
+    F[t[n]+q] = s;
+}
+
 NHF_INL void nhk_mbfill(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const device int *e = I + P.a[0] + 8*g;

@@ -39,6 +39,7 @@ public:
 	reini_RK3(lexer* p,int);
 	virtual ~reini_RK3();
 	void start(fdm*,lexer*,field&,ghostcell*,ioflow*) override final;
+	void resume() override final {going=true;}
 
 	int *sizeM;
 	field4 frk1,frk2,dt;
@@ -48,6 +49,8 @@ private:
 	reinidisc *prdisc;
     class reinidisc_f *prdisc_band;     // prdisc, for the narrow band (F 48)
     std::vector<unsigned char> band, bandt;
+    std::vector<double> ls0;            // F 99: the level set before the reinitialisation
+    bool going = false;                 // resume(): that of the first iteration is kept
 
     // the cells ahead of a front on cells longer than high keep their value (reini_RK3.cpp)
     static constexpr double LONG_CELL = 1.5;

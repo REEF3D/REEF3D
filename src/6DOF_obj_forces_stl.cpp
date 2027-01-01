@@ -29,6 +29,29 @@ Architect: Hans Bihs
 #include<vector>
 #include <math.h>
 
+// the triangles of this rank: in its level-0 box (mine empty); with the placement of the CFD patches (G 40) the rank of
+// the finest grid at the triangle
+void sixdof_obj_cfd::amr_loads_mine(lexer *p, std::vector<char> &mine)
+{
+    mine.clear();
+    
+    if(amr_loads==nullptr || !amr_loads->placed())
+    return;
+    
+    std::vector<double> cx(tricount), cy(tricount), cz(tricount);
+    std::vector<int> fl(tricount);
+    
+    for(int n=0; n<tricount; ++n)
+    {
+        cx[n] = (tri_x[n][0]+tri_x[n][1]+tri_x[n][2])/3.0;
+        cy[n] = (tri_y[n][0]+tri_y[n][1]+tri_y[n][2])/3.0;
+        cz[n] = (tri_z[n][0]+tri_z[n][1]+tri_z[n][2])/3.0;
+        fl[n] = (cx[n]>=p->originx && cx[n]<p->endx && cy[n]>=p->originy && cy[n]<p->endy && cz[n]>=p->originz && cz[n]<p->endz) ? 1 : 0;
+    }
+    
+    amr_cfd_mine(amr_loads,tricount,cx.data(),cy.data(),cz.data(),fl.data(),mine);
+}
+
 void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, field& vvel, field& wvel, int iter, bool finalize)
 {
 	double x0,x1,x2,y0,y1,y2,z0,z1,z2;
@@ -87,23 +110,9 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
         x34_time_ = p->simtime;
     }
 
-    // the triangles of this rank: in its level-0 box; with the placement of the CFD patches (G 40)
-    // the rank of the finest grid at the triangle
+    // the triangles of this rank
     std::vector<char> mine;
-    if(amr_loads!=nullptr && amr_loads->placed())
-    {
-        std::vector<double> cx(tricount), cy(tricount), cz(tricount);
-        std::vector<int> fl(tricount);
-        for(int n=0; n<tricount; ++n)
-        {
-            cx[n] = (tri_x[n][0]+tri_x[n][1]+tri_x[n][2])/3.0;
-            cy[n] = (tri_y[n][0]+tri_y[n][1]+tri_y[n][2])/3.0;
-            cz[n] = (tri_z[n][0]+tri_z[n][1]+tri_z[n][2])/3.0;
-            fl[n] = (cx[n]>=p->originx && cx[n]<p->endx && cy[n]>=p->originy && cy[n]<p->endy && cz[n]>=p->originz && cz[n]<p->endz) ? 1 : 0;
-        }
-        amr_cfd_mine(amr_loads,tricount,cx.data(),cy.data(),cz.data(),fl.data(),mine);
-    }
-
+    amr_loads_mine(p,mine);
 
     for (int n = 0; n < tricount; ++n)
     {     

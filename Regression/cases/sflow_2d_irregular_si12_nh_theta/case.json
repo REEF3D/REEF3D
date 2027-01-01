@@ -1,0 +1,16 @@
+{
+ "base": "sflow_2d_irregular_si12_nh",
+ "ctrl_add": [
+  "A 227 0.5"
+ ],
+ "same_as": "sflow_2d_irregular_si12_nh",
+ "description": "sflow_2d_irregular_si12_nh with A 227 0.5: bitwise sflow_2d_irregular_si12_nh, theta not given in a run with generated waves is 0.5 (control_parse).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "waves"
+ ],
+ "architect": "Hans Bihs"
+}

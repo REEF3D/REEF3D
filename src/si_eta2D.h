@@ -86,6 +86,8 @@ public:
     // nhflow_amr_si.cpp): the rows M, rhsvec of the system (build), the wet pattern pw (wd_start, the
     // reaction and right-hand side of the pattern wd_rows, the new pattern wd_update: local changes)
     void build(lexer*, slice &ax, slice &ay, slice &rhs, slice &eta, slice &r);
+    // row n without a coupling and with the solution 0 (a cell around a block that its V-cycle leaves out, reefamr::rsi_setup)
+    void decouple(int n) { M.p[n]=1.0; M.n[n]=M.s[n]=M.w[n]=M.e[n]=0.0; rhsvec.V[n]=0.0; }
     void wd_start(lexer*);
     //  wd_warm: every solve starts the wetting and drying iteration from the final pattern of the solve before
     //  (wd_have: there is one), not from all wet; the second pass then comes only where the shoreline moved.

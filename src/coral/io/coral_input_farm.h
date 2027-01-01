@@ -68,6 +68,7 @@ Architect: Hans Bihs
 //   rope_type <name> d <d> mass <kg/m> EA <N> [k2] [beta] [D <drag diameter>] [Cd <c>] [Cdt <c>] [Ca <c>] [break <N>]
 //        [contact <radius>] [compression] [EI <N m^2>]
 //   cloth_type <name> Et <N/m> mass <kg/m^2> [nu] [rho] [beta] [Cd] [Cdt] [Ca <m>] [sag] [break <N/m>]
+//        (break: its strength, told once when it is reached; the fabric keeps its load)
 //   net <name> type <net type> <shape> [attach <ring> | attach body <b> | attach ground |
 //        attach frame <member prefix> [tol <r>]] [in <system>]
 //        [rigid] [no_wake] [wake_recovery <L>]     (L: length over which the wake fades behind the net; default 4 widths of the net)
@@ -164,6 +165,9 @@ namespace coral
 
     // the farm keywords of the first group written out
     input_lines expand_farm(const input_lines&);
+    // every word of these lines is a key or a value of the right kind, else an error with the line and the word
+    // (coral_input_farm_check.cpp; expand_farm begins with it)
+    void check_farm(const input_lines&);
 
     // the keywords handled by build_farm, and those of them whose second word is a name
     const std::set<std::string> &farm_keywords();

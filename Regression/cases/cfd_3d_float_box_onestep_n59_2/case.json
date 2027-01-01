@@ -1,0 +1,7 @@
+{
+ "description": "a box (0.8 x 0.6 x 0.26 m, half the density of water) let go 0.06 m above its place in still water, free in surge, heave and pitch, with the wall law of the momentum: one-step scheme N 40 5, N 59 2, N 63 3 with the closed projection of the body (X 49 1) and the added mass on the grid (X 14 11)",
+ "np": 1,
+ "steps": 60,
+ "tags": ["3d", "6dof", "floating", "onestep", "projection"],
+ "covers": ["6DOF X 14 11 and X 49 1 with N 59 2", "bcmom B 10 at a moving body"]
+}

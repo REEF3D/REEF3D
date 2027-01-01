@@ -43,6 +43,9 @@ Architect: Hans Bihs
 // The row at the surface (B 60) is a sub-cell of which only the part f is water: its particles come at 1/f of the
 // spacing. As a whole row or none it rounded the depth to the rows (49 mm in cells of 5 mm: 50 mm, 2 % too much water).
 // A part below 1/6 is left out, its spacing is longer than the three layers.
+//
+// With the mesh refinement (G 1, pic_f_amr) the inflow is that of level 0; its particles are split where they come into a
+// patch. The patches start at least 4 cells of level 0 behind it (pic_f_amr::tables).
 
 void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
 {
@@ -142,6 +145,9 @@ void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
                     q.x = x;
                     q.y = y;
                     q.z = z;
+                    q.xn[0] = x;
+                    q.xn[1] = y;
+                    q.xn[2] = z;
                     q.vol = cellvolume(p,i0-1,cj,ck)/double(npc);
                     q.id = -1.0 - ((double(p->count)*gin + gidx)*double(4*nl*npd) + double(m));
                     velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);

@@ -96,7 +96,7 @@ namespace
             writer(out, line)<<"member"<<idx(prefix, k)<<"p1"<<x[k]<<"p2"<<x[(k+1)%n]<<"n"<<1<<"section"<<sec<<"beta"<<beta;
     }
 
-    void collar(input_lines &out, const item &it, bool sinker, bool wind)
+    void collar(input_lines &out, const item &it, bool sinker, bool wind, double rho_w)
     {
         const std::string name = it.word(1);
         const Vec3 c = it.need_vec("center");
@@ -109,7 +109,7 @@ namespace
         double extra = it.get("extra", 0.0);
         const double Di = D - 2.0*t;
         // a flooded sinker tube carries its water
-        if(sinker && !it.has("dry")) extra += 1025.0*0.25*M_PI*Di*Di;
+        if(sinker && !it.has("dry")) extra += rho_w*0.25*M_PI*Di*Di;
         const int pipes = sinker ? 1 : (int)it.get("pipes", 2);
         if(pipes < 1 || pipes > 2) it.fail("pipes: 1 or 2");
         const double s = pipes==2 ? it.get("spacing", 2.0*D) : 0.0;
@@ -224,7 +224,7 @@ namespace
         item s = it;
         s.t = {"collar", n + ".stand", "center", num(x(0)), num(x(1)), num(x(2)), "R", num(R), "n", num(k), "pipe", num(D), num(t), "pipes", "1", "brackets",
                num(k/2), "bracket", num(0.5*D), num(0.5*t), "handrail", num(H), num(0.5*D), num(0.5*t)};
-        collar(out, s, false, wind);
+        collar(out, s, false, wind, 0.0);
         writer(out, it.line)<<"net"<<n<<"type"<<it.word("type")<<"circular"<<x(0)<<x(1)<<"R"<<c->need("R")<<"R_bottom"<<R<<"top"<<x(2) + h<<"depth"<<h - H
                             <<"n"<<nb<<(int)it.get("n", 4)<<"attach"<<c->word(1) + ".rail"<<"no_wake";
         writer(out, it.line)<<"tie"<<n<<"ring"<<n + ".stand.rail";
@@ -504,6 +504,7 @@ namespace
 
 input_lines expand_farm(const input_lines &in)
 {
+    check_farm(in);
     static const std::set<std::string> macros = {"collar", "sinker_tube", "jump_net", "bird_net", "mooring_grid", "barge", "longline", "seaweed"};
     bool any = false;
     for(const auto &l : in) any = any || (!l.second.empty() && macros.count(l.second[0]));
@@ -530,8 +531,8 @@ input_lines expand_farm(const input_lines &in)
         item it{l.first, l.second};
         it.first = 2;
         const std::string &k = it.t[0];
-        if(k=="collar") collar(out, it, false, wind);
-        else if(k=="sinker_tube") collar(out, it, true, false);
+        if(k=="collar") collar(out, it, false, wind, rho);
+        else if(k=="sinker_tube") collar(out, it, true, false, rho);
         else if(k=="jump_net") jump_net(out, it, collars);
         else if(k=="bird_net") bird_net(out, it, collars, wind);
         else if(k=="mooring_grid") mooring_grid(out, it, collars, types, current.t.empty() ? nullptr : &current);

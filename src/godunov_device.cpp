@@ -44,13 +44,14 @@ godunov_device::~godunov_device()
     delete cpu;
 }
 
-void godunov_device::consistent_set(field *phi, double dtu)
+void godunov_device::consistent_set(field *phi, double dtu, bool mid)
 {
     cphi = phi;
     cdt = dtu;
+    cmid = mid;
 
     if(cpu!=nullptr)
-    cpu->consistent_set(phi,dtu);
+    cpu->consistent_set(phi,dtu,mid);
 }
 
 void godunov_device::hold(bool on)
@@ -136,7 +137,7 @@ void godunov_device::build(lexer *p)
         cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU"<<endl;
         failed = true;
         cpu = new godunov(p);
-        cpu->consistent_set(cphi,cdt);
+        cpu->consistent_set(cphi,cdt,cmid);
         return;
     }
 
@@ -228,6 +229,13 @@ void godunov_device::fetch(lexer *p, fdm *a, int ipol)
     if(!result_kept())
     return;
 
+    // still: there is nothing to add
+    if(nil)
+    {
+    kept = false;
+    return;
+    }
+
     const bool tm = cfd_device_clock::on();
     const double t0 = tm ? cfd_device_clock::now() : 0.0;
 
@@ -240,7 +248,7 @@ void godunov_device::fetch(lexer *p, fdm *a, int ipol)
         failed = true;
         kept = false;
         cpu = new godunov(p);
-        cpu->consistent_set(cphi,cdt);
+        cpu->consistent_set(cphi,cdt,cmid);
         if(kf!=nullptr)
         cpu->start(p,a,*kf,ipol,*kU,*kV,*kW);
         return;
@@ -267,6 +275,61 @@ void godunov_device::fetch(lexer *p, fdm *a, int ipol)
     clock.get += cfd_device_clock::now()-t0;
 }
 
+void godunov_device::loop_bytes(lexer *p, int ipol)
+{
+    // the bytes of the loop: written when its flags have changed (a moving body, the bed)
+    const int *flag = (ipol==1) ? p->flag1 : ((ipol==2) ? p->flag2 : ((ipol==3) ? p->flag3 : p->flag4));
+    std::vector<int> &sf = sfl[ipol-1];
+
+    if(!cfd_flags_same(sf,flag,size_t(ncell),sfgen[ipol-1]))
+    {
+    sf.assign(flag,flag+ncell);
+    unsigned char *fb = dev->bytes() + bF[ipol-1];
+    for(long n=0; n<ncell; ++n)
+    fb[n] = flag[n]>0 ? 1 : 0;
+    }
+}
+
+void godunov_device::still(lexer *p, field &f, int ipol, field &U, field &V, field &W)
+{
+    if(!keepres || !holding || ipol<1 || ipol>3 || p->j_dir==0)
+    return;
+
+    kept = false;
+
+    if(dev==nullptr && !failed)
+    build(p);
+
+    if(failed)
+    return;
+
+    // the transported field is one of the velocities: arrays() has it there
+    if(f.V!=(ipol==1 ? U.V : (ipol==2 ? V.V : W.V)))
+    return;
+
+    plex = p;
+
+    if(!(held && hU==U.V && hV==V.V && hW==W.V))
+    {
+    dev->put(oU,U.V,ncell);
+    dev->put(oV,V.V,ncell);
+    dev->put(oW,W.V,ncell);
+    held = true;
+    hU = U.V; hV = V.V; hW = W.V;
+    }
+
+    loop_bytes(p,ipol);
+
+    if(!nil)
+    {
+    buf.assign(size_t(ncell),0.0);
+    dev->put(oOUT,buf.data(),ncell);
+    nil = true;
+    }
+
+    kept = true;
+}
+
 void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, field &W)
 {
     if(ipol==2 && p->j_dir==0)
@@ -275,7 +338,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     if(ipol<1 || ipol>4)
     return;
 
-    kept = false;
+    kept = nil = false;
 
     if(dev==nullptr && !failed)
     build(p);
@@ -333,17 +396,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     hU = U.V; hV = V.V; hW = W.V;
     }
 
-    // the bytes of the loop: written when its flags have changed (a moving body, the bed)
-    const int *flag = (ipol==1) ? p->flag1 : ((ipol==2) ? p->flag2 : ((ipol==3) ? p->flag3 : p->flag4));
-    std::vector<int> &sf = sfl[ipol-1];
-
-    if(!cfd_flags_same(sf,flag,size_t(ncell),sfgen[ipol-1]))
-    {
-    sf.assign(flag,flag+ncell);
-    unsigned char *fb = dev->bytes() + bF[ipol-1];
-    for(long n=0; n<ncell; ++n)
-    fb[n] = flag[n]>0 ? 1 : 0;
-    }
+    loop_bytes(p,ipol);
 
     cfd_host_par H;
     H.imin=p->imin; H.jmin=p->jmin; H.kmin=p->kmin;
@@ -374,7 +427,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
 
     if(cons)
     {
-    H.hls=hls ? 1 : 0;
+    H.hls=hls ? (cmid ? 2 : 1) : 0;
     H.aRF=int(oR);           H.aRX=int(oR+ncell);    H.aRY=int(oR+2*ncell);  H.aRZ=int(oR+3*ncell);
     H.aRTX=int(oR+4*ncell);  H.aRTY=int(oR+5*ncell); H.aRTZ=int(oR+6*ncell);
     H.aPHN=int(lPHI);
@@ -415,7 +468,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
         cout<<"N 60: "<<err<<" - the Godunov convection runs on the CPU from here on"<<endl;
         failed = true;
         cpu = new godunov(p);
-        cpu->consistent_set(cphi,cdt);
+        cpu->consistent_set(cphi,cdt,cmid);
         cpu->start(p,a,f,ipol,U,V,W);
         return;
     }

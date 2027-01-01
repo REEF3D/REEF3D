@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_si_nh_zone_faces",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_si_nh_zone_faces",
+ "same_as_rtol": 0.001,
+ "description": "nhflow_3d_si_nh_zone_faces on the reference device in double precision (N 60 3).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "iowave"
+ ],
+ "covers": [
+  "nhk_srzf with the zone weight"
+ ],
+ "architect": "Hans Bihs"
+}

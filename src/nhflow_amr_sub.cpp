@@ -766,7 +766,7 @@ void nhflow_amr::sub_level(lexer *p, ghostcell *pgc, int l, int k, double t, dou
             const double dts = p->dt;
             p->simtime = t;
             p->dt = dt;
-            b6->amr_body_loads(p,pgc,s,ns);
+            b6->amr_body_loads(p,d0,pgc,s,ns);
             p->simtime = ts;
             p->dt = dts;
         }

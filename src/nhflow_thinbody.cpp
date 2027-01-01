@@ -585,6 +585,11 @@ void nhflow_thinbody::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *
         return den>1.0e-20 ? (a*fabs(b) + fabs(a)*b)/den : 0.0;
     };
     
+    // the slope of the velocity normal to a blocked face in the cell next to it: from the wall velocity at the face, half a cell
+    // away (0 at the other ends: no water there). Without it the state at the open face was the value of the cell, and the
+    // jump there times the speed of long waves damped the sloshing in a bag
+    auto wallslope = [&](double blocked, double du, double dx) {return slopes && blocked>0.5 ? du/(0.5*dx) : 0.0;};
+    
     // advected quantity: U, V or W
     const double *Q = ipol==1 ? d->U : (ipol==2 ? d->V : d->W);
     
@@ -639,11 +644,17 @@ void nhflow_thinbody::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *
                     const bool om = bx[Im1JK]<0.5 && p->flag4[Im1JK]>0 && p->wet[Im1J]==1;
                     const bool op = bx[Ip1JK]<0.5 && p->flag4[Ip2JK]>0 && p->wet[Ip2J]==1;
                     const double dc = (Ub-Ua)/p->DXP[IP];
-                    const double UL = Ua + 0.5*p->DXN[IP]*(om ? vl(dc,(Ua-d->U[Im1JK])/p->DXP[IM1]) : 0.0);
-                    const double UR = Ub - 0.5*p->DXN[IP1]*(op ? vl((d->U[Ip2JK]-Ub)/p->DXP[IP1],dc) : 0.0);
+                    const double UL = Ua + 0.5*p->DXN[IP]*vl(dc, om ? (Ua-d->U[Im1JK])/p->DXP[IM1] : wallslope(bx[Im1JK],Ua-ux[Im1JK],p->DXN[IP]));
+                    const double UR = Ub - 0.5*p->DXN[IP1]*vl(op ? (d->U[Ip2JK]-Ub)/p->DXP[IP1] : wallslope(bx[Ip1JK],ux[Ip1JK]-Ub,p->DXN[IP1]),dc);
                     const double c = sqrt(g*MAX(Da,Db)) + MAX(fabs(UL),fabs(UR));
                     
-                    Fx[IJK] = 0.5*(Da*UL + Db*UR) - 0.5*c*(eb - ea);
+                    // the level at the face from both sides, as the velocities: with the levels of the cells themselves the
+                    // dissipation was a viscosity c dx/2 of the level
+                    const double de = (eb-ea)/p->DXP[IP];
+                    const double hL = ea + 0.5*p->DXN[IP]*(slopes && om && low[Im1JK]<0.5 ? vl(de,(ea-d->eta(i-1,j))/p->DXP[IM1]) : 0.0);
+                    const double hR = eb - 0.5*p->DXN[IP1]*(slopes && op && low[Ip2JK]<0.5 ? vl((d->eta(i+2,j)-eb)/p->DXP[IP1],de) : 0.0);
+                    
+                    Fx[IJK] = 0.5*(Da*UL + Db*UR) - 0.5*c*(hR - hL);
                 }
                 continue;
             }
@@ -674,9 +685,10 @@ void nhflow_thinbody::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *
             
             auto states = [&](const double *F, double &fl, double &fr)
             {
+                const bool nrm = F==d->U;
                 const double dc = (F[Ip1JK]-F[IJK])/p->DXP[IP];
-                const double sa = om ? vl(dc,(F[IJK]-F[Im1JK])/p->DXP[IM1]) : 0.0;
-                const double sb = op ? vl((F[Ip2JK]-F[Ip1JK])/p->DXP[IP1],dc) : 0.0;
+                const double sa = vl(dc, om ? (F[IJK]-F[Im1JK])/p->DXP[IM1] : (nrm ? wallslope(bx[Im1JK],F[IJK]-ux[Im1JK],p->DXN[IP]) : 0.0));
+                const double sb = vl(op ? (F[Ip2JK]-F[Ip1JK])/p->DXP[IP1] : (nrm ? wallslope(bx[Ip1JK],ux[Ip1JK]-F[Ip1JK],p->DXN[IP1]) : 0.0),dc);
                 fl = F[IJK]   + 0.5*p->DXN[IP]*sa;
                 fr = F[Ip1JK] - 0.5*p->DXN[IP1]*sb;
             };
@@ -743,11 +755,15 @@ void nhflow_thinbody::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *
                     const bool om = by[IJm1K]<0.5 && p->flag4[IJm1K]>0 && p->wet[IJm1]==1;
                     const bool op = by[IJp1K]<0.5 && p->flag4[IJp2K]>0 && p->wet[IJp2]==1;
                     const double dc = (Vb-Va)/p->DYP[JP];
-                    const double VL = Va + 0.5*p->DYN[JP]*(om ? vl(dc,(Va-d->V[IJm1K])/p->DYP[JM1]) : 0.0);
-                    const double VR = Vb - 0.5*p->DYN[JP1]*(op ? vl((d->V[IJp2K]-Vb)/p->DYP[JP1],dc) : 0.0);
+                    const double VL = Va + 0.5*p->DYN[JP]*vl(dc, om ? (Va-d->V[IJm1K])/p->DYP[JM1] : wallslope(by[IJm1K],Va-uy[IJm1K],p->DYN[JP]));
+                    const double VR = Vb - 0.5*p->DYN[JP1]*vl(op ? (d->V[IJp2K]-Vb)/p->DYP[JP1] : wallslope(by[IJp1K],uy[IJp1K]-Vb,p->DYN[JP1]),dc);
                     const double c = sqrt(g*MAX(Da,Db)) + MAX(fabs(VL),fabs(VR));
                     
-                    Fy[IJK] = 0.5*(Da*VL + Db*VR) - 0.5*c*(eb - ea);
+                    const double de = (eb-ea)/p->DYP[JP];
+                    const double hL = ea + 0.5*p->DYN[JP]*(slopes && om && low[IJm1K]<0.5 ? vl(de,(ea-d->eta(i,j-1))/p->DYP[JM1]) : 0.0);
+                    const double hR = eb - 0.5*p->DYN[JP1]*(slopes && op && low[IJp2K]<0.5 ? vl((d->eta(i,j+2)-eb)/p->DYP[JP1],de) : 0.0);
+                    
+                    Fy[IJK] = 0.5*(Da*VL + Db*VR) - 0.5*c*(hR - hL);
                 }
                 continue;
             }
@@ -777,9 +793,10 @@ void nhflow_thinbody::flux_hook(lexer *p, fdm_nhf *d, int id, int ipol, double *
             
             auto states = [&](const double *F, double &fl, double &fr)
             {
+                const bool nrm = F==d->V;
                 const double dc = (F[IJp1K]-F[IJK])/p->DYP[JP];
-                const double sa = om ? vl(dc,(F[IJK]-F[IJm1K])/p->DYP[JM1]) : 0.0;
-                const double sb = op ? vl((F[IJp2K]-F[IJp1K])/p->DYP[JP1],dc) : 0.0;
+                const double sa = vl(dc, om ? (F[IJK]-F[IJm1K])/p->DYP[JM1] : (nrm ? wallslope(by[IJm1K],F[IJK]-uy[IJm1K],p->DYN[JP]) : 0.0));
+                const double sb = vl(op ? (F[IJp2K]-F[IJp1K])/p->DYP[JP1] : (nrm ? wallslope(by[IJp1K],uy[IJp1K]-F[IJp1K],p->DYN[JP1]) : 0.0),dc);
                 fl = F[IJK]   + 0.5*p->DYN[JP]*sa;
                 fr = F[IJp1K] - 0.5*p->DYN[JP1]*sb;
             };

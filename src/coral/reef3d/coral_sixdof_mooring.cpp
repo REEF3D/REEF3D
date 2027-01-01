@@ -34,6 +34,35 @@ Architect: Hans Bihs
 #include"runlog.h"
 #include<cmath>
 #include<iostream>
+#include<stdexcept>
+#include<string>
+
+namespace
+{
+    // all ranks come here with the same message
+    [[noreturn]] void stop(lexer *p, ghostcell *pgc, int line, const std::string &what)
+    {
+        if(p->mpirank == 0)
+            std::cout<<std::endl<<"!!! X 310, mooring line "<<line + 1<<": "<<what<<" !!!"<<std::endl<<std::endl;
+        pgc->final(true);
+        exit(1);
+    }
+
+    // the numbers of X 311 or X 312 of a line: what is wrong with them, empty if nothing is
+    std::string wrong(lexer *p, int k)
+    {
+        auto positive = [](double x) {return std::isfinite(x) && x > 0.0;};
+        for(double x : {p->X311_xs[k], p->X311_ys[k], p->X311_zs[k], p->X311_xe[k], p->X311_ye[k], p->X311_ze[k]})
+            if(!std::isfinite(x)) return "its ends must be finite numbers";
+        if((p->X314 > 0 && !(p->X314_T[k] >= 0.0)) || (p->X315 > 0 && !(p->X315_t[k] >= 0.0))) return "X 314 and X 315 must not be negative (0: no failure)";
+        if(p->X310 == 4)
+            return !positive(p->X312_k[k]) || !(p->X312_T0[k] >= 0.0) ? "X 312: the stiffness must be > 0, the pretension not negative" : "";
+        if(!positive(p->X311_w[k]) || !positive(p->X311_EA[k]) || !positive(p->X311_l[k])) return "X 311: mass, EA and length must be > 0";
+        if(!positive(p->X311_rho_c[k]) || p->X311_rho_c[k] <= p->W1) return "X 311: the line must be denser than the water (its density comes after its mass)";
+        if(p->X310 == 3 && !positive(p->X311_d[k])) return "X 311: the diameter must be > 0";
+        return "";
+    }
+}
 
 coral_sixdof_mooring::coral_sixdof_mooring(int number) : line(number) {}
 
@@ -46,8 +75,11 @@ void coral_sixdof_mooring::create(lexer *p, ghostcell *pgc, std::vector<coral_si
     pgc->bcast_int(&p->mooring_count, 1);
     for(int i=0; i<p->mooring_count; ++i)
     {
+        const std::string w = wrong(p, i);
+        if(!w.empty()) stop(p, pgc, i, w);
         v.push_back(new coral_sixdof_mooring(i));
-        v.back()->initialize(p, pgc);
+        try {v.back()->initialize(p, pgc);}
+        catch(const std::exception &e) {stop(p, pgc, i, e.what());}
     }
 }
 
@@ -75,6 +107,7 @@ void coral_sixdof_mooring::initialize(lexer *p, ghostcell*)
         w_ = m*g*(rc - rho)/rc;
         n_ = std::max(2, (int)p->X311_H[line]);
         solve(p, 0.0);
+        if(told_) throw std::runtime_error("no catenary between its ends at the start");
 
         if(type_ == 3)
         {
@@ -111,6 +144,8 @@ void coral_sixdof_mooring::initialize(lexer *p, ghostcell*)
             nodes_.push_back(b);
             s.set_seabed(std::make_shared<coral::seabed_plane>(xa_(2) - zs_, 0.0, 0.0));
             rope_->start(p->simtime, true);
+            if(!rope_->rested() && p->mpirank == 0)
+                std::cout<<"mooring line "<<line<<": its shape at rest was not found, it starts on the catenary"<<std::endl;
         }
     }
     solve(p, 0.0);
@@ -207,7 +242,8 @@ void coral_sixdof_mooring::start(lexer *p, ghostcell *pgc, coral_fluid_sampler *
         count_ = p->count;
     }
     xf_ = Eigen::Vector3d(p->X311_xe[line], p->X311_ye[line], p->X311_ze[line]);
-    solve(p, p->dt);
+    try {solve(p, p->dt);}
+    catch(const std::exception &e) {stop(p, pgc, line, e.what());}
 }
 
 void coral_sixdof_mooring::mooringForces(double &X, double &Y, double &Z)
@@ -324,10 +360,10 @@ void coral_sixdof_mooring::ckpt_state(std::vector<double> &v) const
     }
 }
 
-void coral_sixdof_mooring::ckpt_restore(const std::vector<double> &v, size_t &k)
+bool coral_sixdof_mooring::ckpt_restore(const std::vector<double> &v, size_t &k)
 {
     if(k + 16 > v.size())
-        return;
+        return false;
     for(Eigen::Vector3d *a : {&xf_, &Fa_, &Ff_}) {*a = Eigen::Vector3d(v[k], v[k+1], v[k+2]); k += 3;}
     T_ = v[k++];
     Ta_ = v[k++];
@@ -336,6 +372,6 @@ void coral_sixdof_mooring::ckpt_restore(const std::vector<double> &v, size_t &k)
     broken_ = v[k++] > 0.5;
     ++k;
     count_ = (int)v[k++];
-    if(rope_)
-        rope_->load_state(v, k);
+    // the state of a dynamic line and only that
+    return (!rope_ || rope_->load_state(v, k)) && k == v.size();
 }

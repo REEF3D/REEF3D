@@ -181,6 +181,8 @@ void pic_f::ckpt_state(lexer *p, std::vector<double> &g, std::vector<double> &r)
 
 bool pic_f::ckpt_restore(lexer *p, fdm *a, ghostcell *pgc, const std::vector<double> &g, const std::vector<std::vector<double> > &r, bool same)
 {
+    dev_stale();
+
     size_t k = 0;
     int bad = ckpt_counters_restore(p,g,k) ? 0 : 1;
 

@@ -724,14 +724,18 @@ Architect: Hans Bihs
 //   breaking_solid <name> file <fem.dat> interface <body>|ground <x0> <x1> <y0> <y1> <z0> <z1> [interface ...] [tolerance <e>] [max_runs <n>]
 //        (a solid that cracks, yields and breaks, and the bodies that strike it; coral/solid/coral_breaking_solid.h. The file is that of
 //        REEF3D's solid (Z 30), in the coordinates of this input: lattice, material (concrete C30, steel S355, ...), rebar, box, stl, remove,
-//        element, damping, contact, ground, ... without fix. Interfaces as for 'solid'. What strikes the solid gets a piece of the mesh too
+//        element, damping, contact, ground, ... without fix. For a blow on concrete without stirrups: 'material concrete C30 aggregate 0.016 rate' (cracks
+//        close again and pass on shear by the interlock of the grains, of the given largest size [m]; strengths that grow with the strain
+//        rate). With stirrups the plain material was closer to tests, and under slow loads members without stirrups come out
+//        too strong with it. Interfaces as for 'solid'. What strikes the solid gets a piece of the mesh too
 //        (a second box or STL surface beside it, 0.8 elements or more away) with an interface to its body: all nodes of it in the box
 //        make a rigid block of that shape, those at its back only one that crushes. Give the body what it weighs besides. The solid has small
 //        steps of its own (the time step of the model should follow the impact: 1/50 of it or less) and is run again within a step until the
 //        forces are right within tolerance (0.001), at most max_runs (4) times. No water on it, no buoyancy of fragments. Channels
 //        <name>_<body>_Fx .. _Mz (of the solid on the body, mean over the last step, global, about its centre, with the contact and the weight of what is tied to it),
 //        <name>_damage (largest, 0 - 1), _eroded and _fragments (parts of the mass that failed or broke off), _dissipated [J], _svm_max, _runs
-//        (of the solid in the last step); surface with displacement, stress and damage in the VTP output)
+//        (of the solid in the last step), and for every 'monitor <point> <x> <y> <z>' of the file <name>_<point>_ux _uy _uz (displacement of the
+//        nearest node since the reference, global); surface with displacement, stress and damage in the VTP output)
 //   solid_water <name> solid <solid> [Ca <Ca>] [Cd <Cd>] [D <D>] [axis x|y|z] [strips <n>] [flooded] [no_waves] [no_stretching]
 //        [dry <x0> <x1> <y0> <y1> <z0> <z1>] ...
 //        (the water's pressure on the surface of an elastic solid, coral/solid/coral_solid_water.h: hydrostatic and of the undisturbed
@@ -769,6 +773,8 @@ Architect: Hans Bihs
 //        out (more accurate). CFD reacts within a step with about the full added mass: a 1.5 kg box in waves
 //        (added mass about 4 kg) needed about once its added mass in heave and pitch (half of it was
 //        unstable), a 0.3 kg box (added mass 0.37 kg) was stable from zero to once (validation 10).
+//        A ship module of ctrl.txt (X 350 1, ship.dat: propeller, rudder, friction, MMG) acts on a two-way body as well, its loads come with
+//        those of the fluid; give a load once, there or here (hull_calm, roll_damping, dp, foil).
 //        one_way: REEF3D keeps its body fixed (X 11 0) or prescribed, only its loads act on the CORAL body,
 //        at the REEF3D CoG, which may be any CORAL body (FNPF, NHFLOW and CFD); excitation: without the load of
 //        the start (still water), e.g. with the hydrostatics and radiation of a hydro database)

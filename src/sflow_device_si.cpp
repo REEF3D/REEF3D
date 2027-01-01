@@ -1033,12 +1033,12 @@ void sflow_device::si_stage_f(int s)
     const int UHs=us[s], VHs=vs[s];
     const int UHo=(s==srk-1) ? SFA_UH1 : us[s+1], VHo=(s==srk-1) ? SFA_VH1 : vs[s+1];
 
-    {const int a[20]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX,
-                      VHs,SFA_VH0,SFA_MET,SIA_CG};
-     launch(SIK_XFLUXR,a,20,ny,nx+1);}
-    {const int a[20]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY,
-                      UHs,SFA_UH0,SFA_MET,SIA_CG};
-     launch(SIK_YFLUXR,a,20,ny+1,nx);}
+    {const int a[21]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX,
+                      VHs,SFA_VH0,SFA_MET,SIA_CG,SFA_EDX};
+     launch(SIK_XFLUXR,a,21,ny,nx+1);}
+    {const int a[21]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY,
+                      UHs,SFA_UH0,SFA_MET,SIA_CG,SFA_EDY};
+     launch(SIK_YFLUXR,a,21,ny+1,nx);}
     jump_exchange();
     if(idiff)
     diffusion(p,E,L,W,UHs,VHs);
@@ -1242,8 +1242,8 @@ void sflow_device::si_end()
     {const int a[4]={SIA_STF,SIA_STV,SIA_QX,SIA_QY}; launch(SIK_STRUC_Q,a,4,P.nst,1);}
 
     P.nofilm=1;
-    {const int a[6]={En,Ln,SFA_DEP,W,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
-    {const int a[7]={En,Ln,SFA_DEP,W,SFA_TMP,Wn,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
+    {const int a[7]={En,Ln,SFA_DEP,W,SFA_TMP,SFA_FL,SFA_EWT}; launch(SFK_WETDRY_A,a,7);}
+    {const int a[8]={En,Ln,SFA_DEP,W,SFA_TMP,Wn,SFA_FL,SFA_EWT}; launch(SFK_WETDRY_B,a,8);}
     P.nofilm=0;
 
     //  ... the flags of the output, their persistence (A 248) with eta^{n+1} and eta^n
@@ -1310,8 +1310,8 @@ void sflow_device::si_sweep()
     if(nout>0)
     {const int a[6]={SIA_OL,En,Ln,Wn,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,a,6,nout,1);}
     P.nofilm=1;
-    {const int a[6]={En,Ln,SFA_DEP,Wn,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
-    {const int a[7]={En,Ln,SFA_DEP,Wn,SFA_TMP,W,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
+    {const int a[7]={En,Ln,SFA_DEP,Wn,SFA_TMP,SFA_FL,SFA_EWT}; launch(SFK_WETDRY_A,a,7);}
+    {const int a[8]={En,Ln,SFA_DEP,Wn,SFA_TMP,W,SFA_FL,SFA_EWT}; launch(SFK_WETDRY_B,a,8);}
     P.nofilm=0;
     if(nout>0)
     {const int a[4]={SIA_OL,En,Ln,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}

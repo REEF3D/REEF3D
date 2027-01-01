@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #define SOLID_APERTURE_H_
 
 #include<utility>
+#include<vector>
 
 class lexer;
 class fdm;
@@ -68,6 +69,9 @@ class field;
 const double solid_aperture_min = 0.01;
 
 void solid_aperture_update(lexer*, fdm*, ghostcell*);
+
+// the exact distance to the solids in the cells at their surface where a->solid is not (index, distance)
+void solid_wall_distance(lexer*, fdm*, std::vector<std::pair<int,double>>&);
 
 // the pressure of the cells with all faces closed, from the fluid (forces, probes, print)
 void solid_press_extend(lexer*, fdm*, ghostcell*, field&, int);

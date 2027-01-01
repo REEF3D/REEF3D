@@ -59,6 +59,8 @@ namespace coral
         void move(const std::vector<Vec3> &x);
         // from the accepted state to t + h (sub-steps where Newton does not converge); throws if that fails
         void advance(double h);
+        // the shape at rest was found (start with static_shape)
+        bool rested() const {return rested_;}
         void accept();
         double time() const {return t_;}            // of the accepted state
 
@@ -83,7 +85,7 @@ namespace coral
         std::vector<Vec3> F_;
         double t_ = 0.0, h_ = 0.0;
         std::vector<double> kept_;
-        bool stepped_ = false;
+        bool stepped_ = false, rested_ = true;
     };
 }
 

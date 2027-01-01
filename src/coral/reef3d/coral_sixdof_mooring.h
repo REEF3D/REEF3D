@@ -64,7 +64,7 @@ public:
     void output(lexer*, int num, double t, const Eigen::Vector3d &xf);
     // checkpoints (P 48, I 45): the state of the line, whether it is broken
     void ckpt_state(std::vector<double>&) const;
-    void ckpt_restore(const std::vector<double>&, size_t&);
+    bool ckpt_restore(const std::vector<double>&, size_t&);
 
 private:
     void solve(lexer*, double dt);

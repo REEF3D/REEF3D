@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"pic_f.h"
 #include"cell_index.h"
+#include"cfd_ghost_device.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -68,6 +69,7 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
     pic_lap lap(pic_lap::TOFACES);
 
     solids(p,a);
+    solid_exact(p,a,pgc);
     order(p);
 
     if(!flipmode)
@@ -92,11 +94,11 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
         });
 
         if(c==0)
-        pgc->start1(p,f,10);
+        cfd_host_start(p,pgc,f,10,0);
         if(c==1)
-        pgc->start2(p,f,11);
+        cfd_host_start(p,pgc,f,11,1);
         if(c==2)
-        pgc->start3(p,f,12);
+        cfd_host_start(p,pgc,f,12,2);
     }
 
     // the velocity of the start of the step, extended into the air, for the FLIP update
@@ -114,11 +116,11 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
         excess_begin(p,a,c);
 
         if(c==0)
-        pgc->start1(p,*uw,10);
+        cfd_host_start(p,pgc,*uw,10,0);
         if(c==1)
-        pgc->start2(p,*vw,11);
+        cfd_host_start(p,pgc,*vw,11,1);
         if(c==2)
-        pgc->start3(p,*ww,12);
+        cfd_host_start(p,pgc,*ww,12,2);
     }
 
     wall_velocity(p,a,pgc);
@@ -152,10 +154,13 @@ void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
     }
 
     // APIC (F 77 1): the velocity of the particle plus its gradient times the distance to the face
-    // weighted with the volume of the particle
-    auto scatter = [&](double x, double y, double z, double vol, const double *vel, const double *grad)
+    // weighted with the volume of the particle; to the faces lo ... hi-1 along x
+    auto scatter = [&](int lo, int hi, double x, double y, double z, double vol, const double *vel, const double *grad) __attribute__((noinline))
     {
         const places q = locate(p,x,y,z);
+
+        if(std::max(q.in,q.ic)+1<lo || std::min(q.in,q.ic)>=hi)
+        return;
 
         for(int c=0; c<3; ++c)
         {
@@ -174,6 +179,7 @@ void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
         double *SW = gsw[c].data(), *SV = gsv[c].data(), *LO = glo[c].data(), *HI = ghi[c].data();
 
             for(int ia=0; ia<2; ++ia)
+            if(i0+ia>=lo && i0+ia<hi)
             for(int ib=0; ib<ny; ++ib)
             for(int ic=0; ic<2; ++ic)
             {
@@ -196,11 +202,53 @@ void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
         }
     };
 
-    for(const auto &q : P)
-    scatter(q.x,q.y,q.z,q.vol,&q.u,q.b);
+    // on the device (N 60)
+    if(H.empty() && dev_faces(p))
+    {
+        if(!dev_check())
+        return;
+
+        std::vector<double> d[12];
+        for(int c=0; c<3; ++c)
+        {
+        d[4*c].swap(gsw[c]);
+        d[4*c+1].swap(gsv[c]);
+        d[4*c+2].swap(glo[c]);
+        d[4*c+3].swap(ghi[c]);
+        clear(p,gsw[c],0.0);
+        clear(p,gsv[c],0.0);
+        clear(p,glo[c],1.0e20);
+        clear(p,ghi[c],-1.0e20);
+        }
+
+        for(const pic_data &q : P)
+        scatter(-fmarg,p->knox+fmarg,q.x,q.y,q.z,q.vol,&q.u,q.b);
+
+        const char *what[4] = {"volume at the faces","momentum at the faces","lowest velocity","highest velocity"};
+        for(int c=0; c<3; ++c)
+        {
+        const std::vector<double> *h[4] = {&gsw[c],&gsv[c],&glo[c],&ghi[c]};
+        for(int n=0; n<4; ++n)
+        dev_say(what[n],d[4*c+n],*h[n]);
+        gsw[c].swap(d[4*c]);
+        gsv[c].swap(d[4*c+1]);
+        glo[c].swap(d[4*c+2]);
+        ghi[c].swap(d[4*c+3]);
+        }
+        return;
+    }
+
+    slabs(p,-fmarg,p->knox+fmarg,2,0.0,[&](int lo, int hi, auto part)
+    {
+        part([&](const pic_data *q, const pic_data *e)
+        {
+            for(; q<e; ++q)
+            scatter(lo,hi,q->x,q->y,q->z,q->vol,&q->u,q->b);
+        });
+    });
 
     for(size_t m=0; m+NH+12<=H.size(); m+=NH+12)
-    scatter(H[m],H[m+1],H[m+2],H[m+3],&H[m+NH],&H[m+NH+3]);
+    scatter(-fmarg,p->knox+fmarg,H[m],H[m+1],H[m+2],H[m+3],&H[m+NH],&H[m+NH+3]);
 }
 
 // component c of the velocity of the faces from the particles (conv: the velocity before)
@@ -233,7 +281,9 @@ void pic_f::p2g(lexer *p, fdm *a, int c, const std::vector<double> &H)
     copy(p,sw.data(),fmass[c]);
 
     // (a patch of the mesh refinement: with the faces at its low edge, which lie in the margin)
-    for(int i=(patch ? -di : 0); i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=(patch && i0==0 ? -di : i0); i<i1; ++i)
     for(int j=(patch ? -dj : 0); j<p->knoy; ++j)
     for(int k=(patch ? -dk : 0); k<p->knoz; ++k)
     {
@@ -281,6 +331,7 @@ void pic_f::p2g(lexer *p, fdm *a, int c, const std::vector<double> &H)
         clip[c][g] = sv[g] - sw[g]*f(i,j,k);
         }
     }
+    });
 }
 
 // the difference of the velocity of the particles to the extended one in the first layer around the water
@@ -291,7 +342,9 @@ void pic_f::excess_begin(lexer *p, fdm *a, int c)
 
     clear(p,excess[c],0.0);
 
-    for(int i=0; i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     {
@@ -303,6 +356,7 @@ void pic_f::excess_begin(lexer *p, fdm *a, int c)
         excess[c][g] = f.V[g] - e.V[g];
         e.V[g] = f.V[g];
     }
+    });
 }
 
 // the convection of the particles in the stages of the SSP step (pic.h)
@@ -324,6 +378,8 @@ void pic_f::stage_convection(lexer *p, int c, double w, field &f)
 // behind the dam (0.2 m of water into 0.05 m, 8 and 2 cells) 3.6 % of the momentum were missing, 1.5 % into 0.1 m.
 // Of the faces at the surface (next to the air and in it) the difference
 //     sum (theta V d - m d)
+// (d without the part of the body force along the component, W 20 and the motion of the tank B 181, B 191: it acts on the
+// water of the particles, m; with it the water of a channel on a tilted bed went 26 % too fast at a depth of 1.6 cells)
 // goes back to its column of faces, at the surface (column_weight); not in the relaxation zones, around floating
 // bodies, at the faces of the direct forcing (D 1 1) and in columns of less than half a cell of water
 void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
@@ -374,7 +430,9 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
         std::vector<double> dc;
         column_share(col,dc,p->gknox,p->gknoy,c,0.2*std::fabs(p->W22)*p->dt,per[0],per[1]);
 
-        for(int i=0; i<p->knox; ++i)
+        planes(p,[&](int i0, int i1)
+        {
+        for(int i=i0; i<i1; ++i)
         for(int j=0; j<p->knoy; ++j)
         {
             const double d = dc[size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j)];
@@ -384,11 +442,12 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
             if(flag[cell_index(p,i,j,k)]>0)
             e.V[cell_index(p,i,j,k)] += d*column_weight(p,a,i,j,k,di,dj);
         }
+        });
 
         if(c==0)
-        pgc->start1(p,e,10);
+        cfd_host_start(p,pgc,e,10,0);
         if(c==1)
-        pgc->start2(p,e,11);
+        cfd_host_start(p,pgc,e,11,1);
     }
 
     wall_ghost(p);
@@ -513,8 +572,45 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
     const int *flag = c==0 ? p->flag1 : p->flag2;
     const int di = c==0, dj = c==1;
 
-    for(int i=(patch ? -di : 0); i<p->knox; ++i)
+    // the body force over the step (momentum_rk::isource, jsource)
+    const double dg = (c==0 ? a->gi + p->W29_x : a->gj + p->W29_y)*(dtvelocity>0.0 ? dtvelocity : p->dt);
+
+    // D 1 2: the closed part of the column of faces in cells, the height of the wall
+    const bool walls = p->D1==2 && solid_walls(p);
+    auto wall = [&](int i, int j)
+    {
+        double h = 0.0;
+        for(int k=0; k<p->knoz; ++k)
+        h += 1.0 - solid_face_aperture(p,a,i,j,k,di,dj,0);
+        return h;
+    };
+
+    auto part = [&](int i0, int i1)
+    {
+    for(int i=(patch && i0==0 ? -di : i0); i<i1; ++i)
     for(int j=(patch ? -dj : 0); j<p->knoy; ++j)
+    {
+    // a thin layer on a sloping wall: the part of the wall in the pressure force is that of the pressure in the cell
+    // centres, and with the surface and the wall in the same cells theta times the open part is not the water of the
+    // face. All of the water of a layer that slides down has the acceleration d, m d is its force. The difference
+    // held a layer of one cell back, on 1:3 it was 17 % too slow.
+    // Nothing up to 1.5 cells of water, all from 2.5 (a step or a vertical wall next to the column: as before)
+    double thin = 1.0;
+
+    if(walls)
+    {
+        const double dh = std::fabs(wall(i+di,j+dj) - wall(i-di,j-dj));
+
+        if(dh>1.0e-6 && dh<3.0)
+        {
+            double h = 0.0;
+            for(int k=0; k<p->knoz; ++k)
+            h += fmass[c][cell_index(p,i,j,k)]/cellvolume(p,i,j,k);
+
+            thin = std::max(0.0,std::min(1.0,h-1.5));
+        }
+    }
+
     for(int k=0; k<p->knoz; ++k)
     {
         const int n = cell_index(p,i,j,k);
@@ -534,7 +630,7 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
         {
             const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k);
             const bool w0 = f0>=wet, w1 = f1>=wet;
-            const double d = e.V[n] - o.V[n];
+            const double d = e.V[n] - o.V[n] - dg;
 
             if(!w0 && !w1)
             s = -m*d;
@@ -550,8 +646,16 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
             }
         }
 
-        add(i,j,k,s+(clip[c].empty() ? 0.0 : clip[c][n]),m+mb,(m+mb)*column_weight(p,a,i,j,k,di,dj),out);
+        add(i,j,k,thin*s+(clip[c].empty() ? 0.0 : clip[c][n]),m+mb,(m+mb)*column_weight(p,a,i,j,k,di,dj),out);
     }
+    }
+    };
+
+    // (add writes to the column of the face only; with the mesh refinement to those of level 0, of several planes)
+    if(amr)
+    one(part,0,p->knox);
+    else
+    planes(p,part);
 }
 
 // after the momentum step, before the particles move: the FLIP / PIC update of their velocity
@@ -564,92 +668,115 @@ void pic_f::g2p(lexer *p, fdm *a)
 
     const double far = -2.0*p->DXM;
 
-    for(auto &q : P)
+    // on the device (N 60), with the displacements for pic_f::move
+    std::vector<pic_data> Q;
+    if(dev_check())
+    Q = P;
+
+    if(dev_g2p(p,a,dtv))
     {
-        const places at = locate(p,q.x,q.y,q.z);
-
-        // single phase (F 81 1): a particle more than 2 cells away from the water (spray, a drop) is
-        // beyond the velocities extended into the air (3 layers, 0 beyond, pic_f::air_velocity): it
-        // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
-        if(single ? value(p,a->phi,4,at)<far : ballistic(p,a,q))
+        if(dev_check())
         {
-        q.u += dtv*p->W20;
-        q.v = p->j_dir==1 ? q.v + dtv*p->W21 : 0.0;
-        q.w += dtv*p->W22;
-        drop_stop(p,a,q);
-
-            for(int m=0; m<9; ++m)
-            q.b[m] = 0.0;
-
-        continue;
+        P.swap(Q);
+        each([&](size_t s, size_t e) { for(size_t n=s; n<e; ++n) g2p_one(p,a,P[n],dtv,far); });
+        P.swap(Q);
+        dev_say("faces to particles",P,Q);
         }
+        return;
+    }
 
-        double un,vn,wn;
-        if(single)
-        value3(p,*uw,*vw,*ww,at,un,vn,wn);
-        else
-        velocity(p,a,q.x,q.y,q.z,un,vn,wn);
+    each([&](size_t s, size_t e)
+    {
+    for(size_t n=s; n<e; ++n)
+    g2p_one(p,a,P[n],dtv,far);
+    });
+}
 
-        // F 77 1: APIC, the velocity of the water at the particle and its gradients
-        const double c = p->F77==1 ? 0.0 : p->F82;
+void pic_f::g2p_one(lexer *p, fdm *a, pic_data &q, double dtv, double far)
+{
+    const places at = locate(p,q.x,q.y,q.z);
 
-        const double du = c>0.0 ? un - value(p,*uo,1,at) : 0.0;
-        const double dv = (c>0.0 && p->j_dir==1) ? vn - value(p,*vo,2,at) : 0.0;
-        const double dw = c>0.0 ? wn - value(p,*wo,3,at) : 0.0;
+    // single phase (F 81 1): a particle more than 2 cells away from the water (spray, a drop) is
+    // beyond the velocities extended into the air (3 layers, 0 beyond, pic_f::air_velocity): it
+    // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
+    if(single ? value(p,a->phi,4,at)<far : ballistic(p,a,q))
+    {
+    q.u += dtv*a->gi;
+    q.v = p->j_dir==1 ? q.v + dtv*a->gj : 0.0;
+    q.w += dtv*a->gk;
+    drop_stop(p,a,q);
 
-        q.u = c*(q.u + du) + (1.0-c)*un;
-        q.v = p->j_dir==1 ? c*(q.v + dv) + (1.0-c)*vn : 0.0;
-        q.w = c*(q.w + dw) + (1.0-c)*wn;
+        for(int m=0; m<9; ++m)
+        q.b[m] = 0.0;
 
-        if(apic)
-        affine(p,q,at);
+    return;
+    }
 
-        // a drop at a solid: no gradient (from its own velocity on the open faces and that extended to the closed ones),
-        // and no velocity into the wall
-        double fd, nd[3];
+    double un,vn,wn;
+    if(single)
+    value3(p,*uw,*vw,*ww,at,un,vn,wn);
+    else
+    velocity(p,a,q.x,q.y,q.z,un,vn,wn);
 
-        if(drop_at_solid(p,a,q,at,fd,nd))
+    // F 77 1: APIC, the velocity of the water at the particle and its gradients
+    const double c = p->F77==1 ? 0.0 : p->F82;
+
+    const double du = c>0.0 ? un - value(p,*uo,1,at) : 0.0;
+    const double dv = (c>0.0 && p->j_dir==1) ? vn - value(p,*vo,2,at) : 0.0;
+    const double dw = c>0.0 ? wn - value(p,*wo,3,at) : 0.0;
+
+    q.u = c*(q.u + du) + (1.0-c)*un;
+    q.v = p->j_dir==1 ? c*(q.v + dv) + (1.0-c)*vn : 0.0;
+    q.w = c*(q.w + dw) + (1.0-c)*wn;
+
+    if(apic)
+    affine(p,q,at);
+
+    // a drop at a solid: no gradient (from its own velocity on the open faces and that extended to the closed ones),
+    // and no velocity into the wall
+    double fd, nd[3];
+
+    if(drop_at_solid(p,a,q,at,fd,nd))
+    {
+        for(int m=0; m<9; ++m)
+        q.b[m] = 0.0;
+
+        if(fd<0.5*p->DXM)
         {
-            for(int m=0; m<9; ++m)
-            q.b[m] = 0.0;
+        const double vn = std::min(0.0, q.u*nd[0] + q.v*nd[1] + q.w*nd[2]);
 
-            if(fd<0.5*p->DXM)
-            {
-            const double vn = std::min(0.0, q.u*nd[0] + q.v*nd[1] + q.w*nd[2]);
-
-            q.u -= vn*nd[0];
-            q.v -= vn*nd[1];
-            q.w -= vn*nd[2];
-            }
+        q.u -= vn*nd[0];
+        q.v -= vn*nd[1];
+        q.w -= vn*nd[2];
         }
+    }
 
-        // a thin film on a wall, without a cell in the water over it: no pressure holds it there, and
-        // its velocity into the wall grew with gravity from step to step (2.5 m/s at the dry beach
-        // after 3 s, the time step with it). It is stopped at the wall
-        if(single && solid_walls(p))
+    // a thin film on a wall, without a cell in the water over it: no pressure holds it there, and
+    // its velocity into the wall grew with gravity from step to step (2.5 m/s at the dry beach
+    // after 3 s, the time step with it). It is stopped at the wall
+    if(single && solid_walls(p))
+    {
+        const int ci = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
+        const int cj = p->j_dir==1 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0;
+        const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
+        double f, nn[3];
+
+        if(!pic_gfm_water(p,a,ci,cj,ck) && !pic_gfm_water(p,a,ci,cj,ck+1)
+           && solid_distance(p,a,q.x,q.y,q.z,f,nn) && f<0.5*p->DXM)
         {
-            const int ci = std::min(std::max(cell(p->XN,p->knox,q.x),0),p->knox-1);
-            const int cj = p->j_dir==1 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),p->knoy-1) : 0;
-            const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),p->knoz-1);
-            double f, nn[3];
+        const double vn = std::min(0.0, q.u*nn[0] + q.v*nn[1] + q.w*nn[2]);
 
-            if(!pic_gfm_water(p,a,ci,cj,ck) && !pic_gfm_water(p,a,ci,cj,ck+1)
-               && solid_distance(p,a,q.x,q.y,q.z,f,nn) && f<0.5*p->DXM)
+        q.u -= vn*nn[0];
+        q.v -= vn*nn[1];
+        q.w -= vn*nn[2];
+
+            for(int m=0; m<3; ++m)
             {
-            const double vn = std::min(0.0, q.u*nn[0] + q.v*nn[1] + q.w*nn[2]);
+            const double bn = nn[0]*q.b[m] + nn[1]*q.b[3+m] + nn[2]*q.b[6+m];
 
-            q.u -= vn*nn[0];
-            q.v -= vn*nn[1];
-            q.w -= vn*nn[2];
-
-                for(int m=0; m<3; ++m)
-                {
-                const double bn = nn[0]*q.b[m] + nn[1]*q.b[3+m] + nn[2]*q.b[6+m];
-
-                q.b[m] -= bn*nn[0];
-                q.b[3+m] -= bn*nn[1];
-                q.b[6+m] -= bn*nn[2];
-                }
+            q.b[m] -= bn*nn[0];
+            q.b[3+m] -= bn*nn[1];
+            q.b[6+m] -= bn*nn[2];
             }
         }
     }

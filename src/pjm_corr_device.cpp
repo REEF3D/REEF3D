@@ -32,9 +32,11 @@ Architect: Hans Bihs
 #include"fdm.h"
 #include"ghostcell.h"
 #include"density_f.h"
+#include"density_df.h"
 #include"bc_noflux.h"
 #include"pic_gfm.h"
 #include"solid_closed.h"
+#include"forcing_share.h"
 #include"CPM.h"
 #include"rheology_cfd_3phase.h"
 #include<climits>
@@ -97,7 +99,8 @@ bool pjm_corr_device::use(lexer *p, density *pd)
     why = "the mesh refinement (G 1)";
     else if(p->periodic1>0 || p->periodic2>0 || p->periodic3>0)
     why = "periodic sides";
-    else if(dynamic_cast<density_f*>(pd)==nullptr)
+    // (with floating bodies, X 10 1: density_df, the same density of the level set)
+    else if(dynamic_cast<density_f*>(pd)==nullptr && dynamic_cast<density_df*>(pd)==nullptr)
     why = "another density than the two-phase density of the level set";
     else if(p->W30>0 || p->W32>0)
     why = "compressible air (W 30, W 32)";
@@ -105,8 +108,8 @@ bool pjm_corr_device::use(lexer *p, density *pd)
     why = "the pressure of closed air pockets (F 41 2)";
     else if(gfm_single(p) && p->X10>0)
     why = "the single phase (F 41 1, F 81 1) with floating bodies";
-    else if(p->X49>0)
-    why = "the share of the direct forcing in the faces (X 49)";
+    else if(p->X49>1)
+    why = "the share of the direct forcing of the solids in the faces (X 49 2)";
     else if(solid_walls(p))
     why = "closed faces in solids and the bed (D 32, D 1 2)";
     else if(CPM::coupled!=nullptr)
@@ -308,6 +311,12 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
         return false;
     }
 
+    // the small levels in one launch (reefmg_device::k_tail) from 150 columns of a colour on, as the NHFLOW device: that
+    // launch runs on one core of the GPU, and with the default of 2048 it took 27 % of the solve, more than the level
+    // above it with four times the cells (Metal GPU/CFD/validation/27). REEFMG_DEVICE_TAIL wins
+    if(getenv("REEFMG_DEVICE_TAIL")==nullptr)
+    rmg->set_tail_columns(150);
+
     nlev = int(rdesc.size());
 
     for(int l=0; l<nlev; ++l)
@@ -372,7 +381,7 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
     const int cs[6] = {4,1,2,3,6,5};
 
     // outflow_pressure.h gives another value than the pressure of the cell
-    const bool pfix = ((p->B77==1 || p->B77==3 || p->B77==4) && (p->F50==2 || p->F50==3) && !(p->B90>0 && (p->B99==1 || p->B99==2)))
+    const bool pfix = ((p->B77==1 || p->B77==3 || p->B77==4 || p->B77==5) && (p->F50==2 || p->F50==3) && !(p->B90>0 && (p->B99==1 || p->B99==2)))
                       || p->B77==10;
 
     unsigned char *M = fx + bM;
@@ -735,6 +744,12 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
         return false;
     }
 
+    if(p->X49>0)
+    {
+    shares(p,a);
+    share_rows(p,a);
+    }
+
     if(tm)
     {
     const double t3 = cfd_device_clock::now();
@@ -745,6 +760,134 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     }
 
     return true;
+}
+
+// X 49: the faces of the loops of u, v, w that the bodies forced, with their open shares (forcing_share.h)
+void pjm_corr_device::shares(lexer *p, fdm *a)
+{
+    const double *W[3] = {a->fbw1.V, a->fbw2.V, a->fbw3.V};
+
+    for(int d=0; d<3; ++d)
+    {
+        scell[d].clear();
+        sopen[d].clear();
+
+        for(i=0; i<p->knox; ++i)
+        for(j=0; j<p->knoy; ++j)
+        {
+            const double *c = W[d] + (long(i-p->imin)*p->jmax + j-p->jmin)*p->kmax - p->kmin;
+
+            for(k=0; k<p->knoz; ++k)
+            if(c[k]>0.0 && in[d+1][IJK])
+            {
+                const double o = forcing_open_face(p,a,i,j,k,d);
+
+                if(o<1.0)
+                {
+                scell[d].push_back(IJK);
+                sopen[d].push_back(o);
+                }
+            }
+        }
+    }
+}
+
+// the coefficients of these faces times the open share in the rows of both cells; a cell without an open face to a cell
+// of the domain: the row 1 x = 0, the boundary faces dropped (poisson_pcorr)
+void pjm_corr_device::share_rows(lexer *p, fdm *a)
+{
+    float *G = (float*)fx;
+    unsigned char *A = fx + rA;
+    const long sj = p->kmax, si = long(p->jmax)*p->kmax;
+    const long st[3] = {si,sj,1};
+
+    auto row = [&](long q)
+    {
+        const long ii = q/si + p->imin, jj = (q/sj)%p->jmax + p->jmin, kk = q%p->kmax + p->kmin;
+        return kk*rsk + (ii+1)*rsi + ((ii+jj)&1)*rhh + ((jj+1)>>1);
+    };
+
+    // (the rows of the kernel: the diagonal, x+, x-, y+, y-, z+, z-)
+    for(int d=0; d<3; ++d)
+    for(size_t m=0; m<scell[d].size(); ++m)
+    {
+        const double o = sopen[d][m];
+        const long q[2] = {scell[d][m], scell[d][m]+st[d]};
+
+        for(int s=0; s<2; ++s)
+        {
+            const long r = row(q[s]);
+            float &c = G[rP + (2*d+1+s)*rD + r];
+
+            G[rP + r] = float(double(G[rP + r]) + (1.0-o)*double(c));
+            c = float(o*double(c));
+        }
+    }
+
+    for(int d=0; d<3; ++d)
+    for(size_t m=0; m<scell[d].size(); ++m)
+    if(sopen[d][m]==0.0)
+    for(int s=0; s<2; ++s)
+    {
+        const long q = scell[d][m] + s*st[d];
+        const long r = row(q);
+        const long nb[6] = {q+si,q-si,q+sj,q-sj,q+1,q-1};
+        bool open = false;
+
+        for(int e=0; e<6; ++e)
+        open = open || (p->flag4[nb[e]]>0 && G[rP + (e+1)*rD + r]!=0.0f);
+
+        if(open || p->flag4[q]<=0)
+        continue;
+
+        G[rP + r] = 1.0f;
+        for(int e=1; e<7; ++e)
+        G[rP + e*rD + r] = 0.0f;
+        G[rF + r] = 0.0f;
+        A[r] = 0;
+    }
+}
+
+// the velocity of these faces before the kernel of the correction, and after it the open share of what it did
+void pjm_corr_device::share_velocities(bool after)
+{
+    cfd_device *r = abs ? dev->root() : dev;
+    const long at[3] = {abs ? hd->held_at(0) : oU, abs ? hd->held_at(1) : oV, abs ? hd->held_at(2) : oW};
+
+    // (one array of the grid for the three components, one after the other: the old values are kept in lists)
+    snew.resize(size_t(ncell));
+
+    if(!after)
+    sold.clear();
+
+    size_t o0 = 0;
+
+    for(int d=0; d<3; ++d)
+    {
+        const std::vector<int> &c = scell[d];
+
+        if(c.empty())
+        continue;
+
+        r->get_list(at[d],c.data(),long(c.size()),snew.data());
+
+        if(!after)
+        for(const int q : c)
+        sold.push_back(snew[size_t(q)]);
+
+        else
+        {
+        for(size_t m=0; m<c.size(); ++m)
+        {
+        const double b = sold[o0+m];
+        double &x = snew[size_t(c[m])];
+        x = b + sopen[d][m]*(x-b);
+        }
+        o0 += c.size();
+
+        r->put_list(at[d],c.data(),long(c.size()),snew.data());
+        }
+    }
 }
 
 void pjm_corr_device::compare(lexer *p, fdm *a)
@@ -779,6 +922,157 @@ void pjm_corr_device::compare(lexer *p, fdm *a)
         cout<<" "<<nm[m]<<" "<<dmax[m]<<" / "<<vmax[m];
         cout<<"; "<<nact<<" of "<<n<<" rows active"<<endl;
     }
+}
+
+bool pjm_corr_device::takes_unit(lexer *p)
+{
+    return self!=nullptr && !self->failed && self->rmg!=nullptr && self->solved==p->count && p->X49==1;
+}
+
+int pjm_corr_device::unit_solve(lexer *p, fdm *a, ghostcell *pgc, int qn, const unit_vel &unit, field &P)
+{
+    const int it = self->unit_run(p,a,qn,unit,P);
+
+    if(self->ubox[0]<4 || self->ubox[1]>p->knox-4 || self->ubox[2]<4 || self->ubox[3]>p->knoy-4 || self->ubox[4]<4 || self->ubox[5]>p->knoz-4)
+    pgc->start4(p,P,40);
+
+    return it;
+}
+
+int pjm_corr_device::unit_run(lexer *p, fdm *a, int qn, const unit_vel &unit, field &P)
+{
+    float *G = (float*)fx;
+    const unsigned char *A = fx + rA;
+    const long sj = p->kmax, si = long(p->jmax)*p->kmax;
+    const long nr = rsk*p->knoz;
+    std::string err;
+
+    // (A stands on both sides of the equations of motion: 1e-4 and 1e-5 give the same motion of a box in heave)
+    const double utol = MAX(1.0e-4,ptol);
+
+    if(!rmg->sync(err) || !dev->sync(err))
+    return -1;
+
+    auto row = [&](long ii, long jj, long kk) {return kk*rsk + (ii+1)*rsi + ((ii+jj)&1)*rhh + ((jj+1)>>1);};
+
+    // the right-hand side: the divergence of the shares of the faces times the unit velocity
+    host_range(nr,[&](long q0, long q1){std::fill(G+rF+q0,G+rF+q1,0.0f);});
+
+    int *b = ubox;
+    b[0] = b[2] = b[4] = INT_MAX;
+    b[1] = b[3] = b[5] = 0;
+
+    for(int d=0; d<3; ++d)
+    for(size_t m=0; m<scell[d].size(); ++m)
+    {
+        const long q = scell[d][m];
+        i = int(q/si) + p->imin;
+        j = int((q/sj)%p->jmax) + p->jmin;
+        k = int(q%p->kmax) + p->kmin;
+
+        const double x = (d==0) ? p->pos1_x() : ((d==1) ? p->pos2_x() : p->pos3_x());
+        const double y = (d==0) ? p->pos1_y() : ((d==1) ? p->pos2_y() : p->pos3_y());
+        const double z = (d==0) ? p->pos1_z() : ((d==1) ? p->pos2_z() : p->pos3_z());
+        const double f = (1.0-sopen[d][m])*unit(x,y,z,d);
+        const double h0 = (d==0) ? p->DXN[IP] : ((d==1) ? p->DYN[JP] : p->DZN[KP]);
+        const double h1 = (d==0) ? p->DXN[IP1] : ((d==1) ? p->DYN[JP1] : p->DZN[KP1]);
+
+        G[rF + row(i,j,k)] -= float(f/h0);
+        G[rF + row(i+(d==0),j+(d==1),k+(d==2))] += float(f/h1);
+
+        b[0] = MIN(b[0],i); b[1] = MAX(b[1],i+2);
+        b[2] = MIN(b[2],j); b[3] = MAX(b[3],j+2);
+        b[4] = MIN(b[4],k); b[5] = MAX(b[5],k+2);
+    }
+
+    // the hull is not in the grid
+    if(b[1]==0)
+    {
+    for(int e=0; e<6; ++e)
+    b[e] = 0;
+    return 0;
+    }
+
+    // inside the body the row is 1 x = 0; the norm of the right-hand side
+    double bn = 0.0;
+    for(i=b[0]; i<MIN(b[1],p->knox); ++i)
+    for(j=b[2]; j<MIN(b[3],p->knoy); ++j)
+    for(k=b[4]; k<MIN(b[5],p->knoz); ++k)
+    {
+        const long r = row(i,j,k);
+        if(A[r]==0)
+        G[rF + r] = 0.0f;
+        bn += double(G[rF + r])*double(G[rF + r]);
+    }
+    bn = sqrt(bn);
+
+    const int kno[3] = {p->knox,p->knoy,p->knoz};
+    for(int d=0; d<3; ++d)
+    {
+    b[2*d] = MAX(b[2*d]-6,0);
+    b[2*d+1] = MIN(b[2*d+1]+6,kno[d]);
+    }
+
+    if(!(bn>0.0))
+    return 0;
+
+    // from the last pressure
+    std::vector<float> &K = ukeep[qn];
+    const bool from = (long(K.size())==nr);
+
+    if(from)
+    rmg->start_from([&](float *y)
+    {
+        host_range(nr,[&](long q0, long q1)
+        {
+            for(long r=q0; r<q1; ++r)
+            y[r] = A[r]!=0 ? K[size_t(r)] : 0.0f;
+        });
+    });
+    else
+    K.assign(size_t(nr),0.0f);
+
+    rmg->set_batch(ubatch[qn]);
+    rmg->set_method(minres ? 1 : 0);
+    if(from)
+    rmg->set_floor(float(utol));
+
+    double rel = 1.0;
+    const int it = rmg->krylov_gpu(nlev,sweeps,sweeps,0,minres ? 2 : 16,1,from ? 0.0 : utol,20,rel);
+
+    rmg->set_floor(0.0f);
+    ubatch[qn] = rmg->batch();
+
+    if(!rmg->sync(err))
+    return -1;
+
+    const double rn = rel*rmg->krylov_start();
+    uiter += it;
+
+    if(!(rn<=1.0e-3*bn))
+    {
+    K.clear();
+    return -1;
+    }
+
+    const float *U = G + rU;
+    host_range(nr,[&](long q0, long q1)
+    {
+        for(long r=q0; r<q1; ++r)
+        K[size_t(r)] = A[r]!=0 ? K[size_t(r)] + U[r] : 0.0f;
+    });
+
+    for(i=b[0]; i<b[1]; ++i)
+    for(j=b[2]; j<b[3]; ++j)
+    for(k=b[4]; k<b[5]; ++k)
+    P(i,j,k) = double(K[size_t(row(i,j,k))]);
+
+    static bool said = false;
+    if(p->mpirank==0 && !said)
+    cout<<"N 60 "<<p->N60<<": the added mass of the floating body (X 14 11) with the solve of the projection on the device"<<endl;
+    said = true;
+
+    return it;
 }
 
 // the coarse levels and the solve of what lies on level 0
@@ -934,11 +1228,16 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
 
     iter = it;
     relres = rel;
+    solved = p->count;
 
     const double t1 = tm ? cfd_device_clock::now() : 0.0;
 
     cfd_host_par H;
     par(p,H,alpha);
+
+    if(p->X49>0)
+    share_velocities(false);
+
     (abs ? dev->root() : dev)->launch_fixed(CFK_pvel,H);
 
     if(!dev->sync(err))
@@ -947,6 +1246,9 @@ bool pjm_corr_device::solve(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v
         off(p,err.c_str());
         return false;
     }
+
+    if(p->X49>0)
+    share_velocities(true);
 
     const double t2 = tm ? cfd_device_clock::now() : 0.0;
 

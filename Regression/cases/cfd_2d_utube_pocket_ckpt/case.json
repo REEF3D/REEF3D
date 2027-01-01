@@ -1,0 +1,21 @@
+{
+ "base": "cfd_2d_utube_pocket",
+ "np": 1,
+ "steps": 60,
+ "ctrl_set": {
+  "P 48": "20",
+  "P 49": "0"
+ },
+ "description": "cfd_2d_utube_pocket with a checkpoint every 20 steps: the uninterrupted run of cfd_2d_utube_pocket_restart.",
+ "tags": [
+  "2d",
+  "levelset",
+  "singlephase",
+  "closed",
+  "checkpoint"
+ ],
+ "covers": [
+  "cfd_pocket_ckpt_state"
+ ],
+ "architect": "Hans Bihs"
+}

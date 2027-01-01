@@ -82,6 +82,7 @@ struct reefamr::rsi_g
     vector<int> leaf;           // the leaf cells among them
     vector<int> kind;           // per cell (lij): -2 no row, -1 covered, row n of a leaf cell
     vector<int> rowof;          // per cell (lij): row of an own cell, -1 none
+    vector<int> fold;           // rows of the cells around a block with a folded metric (rsi_setup): not in its V-cycle
     int nrow = 0;
     vector<slice*> v;
     // level 0: the V-cycle of the grid (restricted additive Schwarz)
@@ -501,6 +502,43 @@ void reefamr::rsi_setup()
         }
 
         c->nrow = n;
+
+        // The cells around a block of a curvilinear multi-block grid are rows of its V-cycle (the overlap of the
+        // additive Schwarz).  Where more than two blocks meet along an edge, neighbouring cells around the block stand
+        // for cells of different blocks: their quadrilaterals fold (area <= 0) or their centres lie on top of each
+        // other or in the wrong order along the normal of the face between them.  The distance of the centres is then
+        // the lower limit of fdn (1e-12 m), the face coefficient 1e15, and one such row among 2e5 makes the V-cycle of
+        // the block amplify the residual (German Bight, 19 blocks: the eta solve stayed at the limit N 46 with levels
+        // of 1e12 m).  These rows are taken out of the V-cycle: no coupling, no correction.  The rows of the system
+        // itself (own cells) do not change
+        if(c->lev==0 && g>=0 && q->geo_curv==1)
+        {
+            auto bad_face = [&](int dir, int a, int b)
+            {
+                const int m = lij(q,a,b), o = dir==1 ? lij(q,a+1,b) : lij(q,a,b+1);
+                const double sx = dir==1 ? q->SX1[m] : q->SX2[m];
+                const double sy2 = dir==1 ? q->SY1[m] : q->SY2[m];
+
+                // the centre distance along the normal times the face length against the mean area of the two cells
+                // (1 on a rectangular grid)
+                return (q->XC2D[o]-q->XC2D[m])*sx + (q->YC2D[o]-q->YC2D[m])*sy2 <= 0.05*(fabs(q->AREA2D[m]) + fabs(q->AREA2D[o]));
+            };
+
+            auto in = [&](int a, int b) { return a>=0 && b>=0 && a<q->knox && b<q->knoy && q->flagslice4[lij(q,a,b)]>0; };
+
+            int r=0;
+            for(int ii=0; ii<q->knox; ++ii)
+            for(int jj=0; jj<q->knoy; ++jj)
+            if(in(ii,jj))
+            {
+                if(!rsi_own(g,ii,jj))
+                if(q->AREA2D[lij(q,ii,jj)]<=0.0
+                || (in(ii+1,jj) && bad_face(1,ii,jj)) || (in(ii-1,jj) && bad_face(1,ii-1,jj))
+                || (in(ii,jj+1) && bad_face(2,ii,jj)) || (in(ii,jj-1) && bad_face(2,ii,jj-1)))
+                c->fold.push_back(r);
+            ++r;
+            }
+        }
 
         for(int v=0; v<VNV; ++v)
         {
@@ -1844,6 +1882,10 @@ void reefamr::rsi_solve(lexer *p, ghostcell *pgc, int itmax, rsi_result &res)
             e->wd_rows(q,*c->R.rhsW,*c->R.depth,*c->R.bdiag);
 
             e->build(q,*c->R.ax,*c->R.ay,e->wd_rhs(),*c->R.etaI,e->wd_react());
+
+            // the cells around a block with a folded metric: not in its V-cycle (rsi_setup)
+            for(int n : c->fold)
+            e->decouple(n);
 
             const vec2D &b = e->rhsv();
             const vector<int> &w = c->own;

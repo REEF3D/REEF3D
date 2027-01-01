@@ -1,0 +1,25 @@
+{
+ "description": "rigid closed cage of coral.txt on a CORAL body that moves in surge on springs, in regular waves: water, cage and the water inside solved together in every stage (the set-up of CORAL validation 158 on a coarse grid).",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "coral",
+  "bag",
+  "wall",
+  "waves",
+  "mooring",
+  "mpi"
+ ],
+ "covers": [
+  "coral_cage_wall on a body (attach body)",
+  "nhflow_thinbody::flux_hook (slopes at the wall)",
+  "iterations with CORAL"
+ ],
+ "architect": "Hans Bihs"
+}

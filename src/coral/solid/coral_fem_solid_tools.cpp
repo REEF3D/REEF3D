@@ -464,13 +464,13 @@ void fem_solid::update_utilisation()
                 S = mt.lambda*Ee.trace()*I + 2.0*mt.mu*Ee;
             }
             else
-            if(mt.type==MAT_CONCRETE && mt.reinforced())
+            if(mt.type==MAT_CONCRETE && (mt.reinforced() || mt.agg>0.0))
             {
                 // reinforced concrete: unilateral damage as in stress()
                 const Mat3 S0 = mt.lambda*E.trace()*I + 2.0*mt.mu*E;
                 double dt = 0.0, dc = 0.0;
-                if(mt.ft>0.0) {const double e0 = mt.ft/mt.E; dt = damage_exp(st.kt,e0,0.5*e0 + mt.Gf/(mt.ft*G.h));}
-                if(mt.fc>0.0) {const double e0 = mt.fc/mt.E; dc = damage_exp(st.kc,e0,0.5*e0 + mt.Gc/(mt.fc*G.h));}
+                if(mt.ft>0.0) {const double e0 = mt.ft/mt.E; dt = damage_exp(st.kt,st.gt*e0,(st.gt-0.5)*e0 + mt.Gf/(mt.ft*G.h));}
+                if(mt.fc>0.0) {const double e0 = mt.fc/mt.E; dc = damage_exp(st.kc,st.gc*e0,(st.gc-0.5)*e0 + mt.Gc/(mt.fc*G.h));}
                 Eigen::SelfAdjointEigenSolver<Mat3> ev;
                 ev.computeDirect(S0,Eigen::ComputeEigenvectors);
                 S.setZero();

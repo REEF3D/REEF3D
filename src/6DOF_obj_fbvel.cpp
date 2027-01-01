@@ -74,9 +74,10 @@ void sixdof_obj::maxvel(lexer *p, ghostcell *pgc)
     // ranks hold). Previously evaluated over every cell of the domain, so a rotating body got a
     // lever arm up to the domain size, which inflated ufbmax and cut the time step; that value
     // was also rank-local.
-	p->ufbmax = fabs(p->ufbi);
-    p->vfbmax = fabs(p->vfbi); 
-    p->wfbmax = fabs(p->wfbi);
+    // (u_fb: a prescribed degree of freedom has no momentum, p->ufbi is 0 there)
+    p->ufbmax = MAX(fabs(p->ufbi),fabs(u_fb(0)));
+    p->vfbmax = MAX(fabs(p->vfbi),fabs(u_fb(1)));
+    p->wfbmax = MAX(fabs(p->wfbi),fabs(u_fb(2)));
     
     double uvel,vvel,wvel,rx,ry,rz;
 

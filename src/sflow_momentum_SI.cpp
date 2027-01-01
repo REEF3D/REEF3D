@@ -21,6 +21,8 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_momentum_SI.h"
+#include"outflow_level.h"
+#include"gcsl_side.h"
 #include"reefmg2D.h"
 #include"slide2D.h"
 #include"sflow_drywall.h"
@@ -1883,6 +1885,38 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
     const int outflow_open = (p->B99>=3 || p->B60>=1) ? 1 : 0;
     const int open_side[5] = {0,p->open_xm,p->open_yp,p->open_ym,p->open_xp};
 
+    // B 77 5 (outflow_level.h): the faces of the outflow radiate, implicit in eta^{n+1}, with the invariant that enters of the
+    // given level (etaB) and the discharge W 10. du: the velocity of W 10 at the given level less the mean of the section,
+    // so that the profile across the section stays
+    bool radout = false;
+    double radlev = 0.0, raddu = 0.0;
+
+    if(::outflow_open(p))
+    {
+    outflow_section S;
+    radlev = outflow_level(p,p->F62);
+
+        for(int q=0; q<p->gcslout_count; ++q)
+        {
+        i = p->gcslout[q][0];
+        j = p->gcslout[q][1];
+        const gcsl_side sd(p->gcslout[q][3]);
+
+            if(p->wet[IJ]==1 && WL0(i,j)>p->A244)
+            {
+            const double dl = p->geo_curv==1 ? p->LEN1[IJ] : (sd.xdir() ? p->DYN[JP] : p->DXN[IP]);
+            const double un = p->geo_curv==1 ? (b->U(i,j)*p->SX1[IJ] + b->V(i,j)*p->SY1[IJ])/dl : b->U(i,j)*sd.di + b->V(i,j)*sd.dj;
+            S.add(dl,b->bed(i,j),WL0(i,j),dl*WL0(i,j)*un);
+            }
+        }
+
+    S.sum(pgc);
+    radout = S.wet(radlev,p->A244);
+
+        if(radout)
+        raddu = S.velocity(p,radlev) - S.velocity();
+    }
+
     GCSL4LOOP
     {
     bc_face f;
@@ -1980,6 +2014,11 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         if(fall)
         f.type = bc_riemann;
 
+        const bool rad = radout && f.type==bc_level && f.out && !patch_bc(bc) && open_side[f.cs]!=1;
+
+        if(rad)
+        f.type = bc_riemann;
+
         // B 98 4: generating-absorbing inflow (Flather with the wave of the ghost cell, sflow_momentum_SI::si_begin)
         const bool wgen = !(open_side[f.cs]==1 && method[f.cs]>0) && (bc==1 || bc==6) && inflow_open==1 && p->B98==4 && p->B90>0;
 
@@ -1993,9 +2032,9 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         // interior and ghost state of t^n
         const double hi = WL0(i,j);
         const double etai = eta0(i,j);
-        const double ung = f.s*unorm(f.gi,f.gj);
-        const double hg = MAX((patch_bc(bc) ? etaB(f.gi,f.gj) : b->eta(f.gi,f.gj)) + b->depth(f.gi,f.gj), 0.0);
         const double uni = f.s*unorm(i,j);
+        const double ung = rad ? uni - raddu : f.s*unorm(f.gi,f.gj);
+        const double hg = rad ? radlev - b->bed(i,j) : MAX((patch_bc(bc) ? etaB(f.gi,f.gj) : b->eta(f.gi,f.gj)) + b->depth(f.gi,f.gj), 0.0);
 
         f.qin = 0.0;
         f.A = 0.0;
@@ -2014,7 +2053,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
             f.type = bc_level;
         }
 
-        const bool flood = f.type==bc_level && p->N60==0 && etaB(f.gi,f.gj) - (b->sg!=nullptr ? b->sg->face_bot(xf ? 1 : 2,f.fi,f.fj) : -b->depth(i,j)) > p->A244;
+        const bool flood = f.type==bc_level && etaB(f.gi,f.gj) - (b->sg!=nullptr ? b->sg->face_bot(xf ? 1 : 2,f.fi,f.fj) : -b->depth(i,j)) > p->A244;
 
         if(flood)
         b->edgewet.push_back(IJ);
@@ -4157,7 +4196,10 @@ void sflow_momentum_SI::sub_stokes(lexer *p, fdm2D *b, ghostcell *pgc)
 void sflow_momentum_SI::sub_faces(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // the velocities of the faces of the end of the step: the discharge over the area it was computed with; open boundary
-    // faces; over a structure (A 238 1) the water keeps the velocity of the cell it comes from
+    // faces; over a structure (A 238 1) the water keeps the velocity it has in the cell it comes from: its discharge over the
+    // section below the level of that cell.  (It was b->U of that cell, which cell_update_sub forms with the area discharge
+    // over velocity of this face: a small or, as the flow turned, a reversed velocity made that area huge or negative, the
+    // cell before a weir reached 1e3 m/s)
     // Films (A 232): the last water of a cell that falls dry can leave through a face of less than a millimetre; its velocity
     // is at most that of the head between the cells (sqrt(2 g d eta)) or the one it had, as nothing else can speed it up
     auto film = [&](double u, double v, int a, int c)
@@ -4204,11 +4246,17 @@ void sflow_momentum_SI::sub_faces(lexer *p, fdm2D *b, ghostcell *pgc)
     {
         SLICELOOP1
         if(b->struc->side(i,j,2))
-        fxU(i,j) = qx(i,j)>=0.0 ? b->U(i,j) : b->U(i+1,j);
+        {
+        const double A = b->sg->area(1,i,j,qx(i,j)>=0.0 ? b->eta(i,j) : b->eta(i+1,j));
+        fxU(i,j) = A>p->A244 ? qx(i,j)/A : 0.0;
+        }
 
         SLICELOOP2
         if(b->struc->side(i,j,4))
-        fyU(i,j) = qy(i,j)>=0.0 ? b->V(i,j) : b->V(i,j+1);
+        {
+        const double A = b->sg->area(2,i,j,qy(i,j)>=0.0 ? b->eta(i,j) : b->eta(i,j+1));
+        fyU(i,j) = A>p->A244 ? qy(i,j)/A : 0.0;
+        }
     }
 
     exchange1(p,pgc,fxU);

@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_sheet_slope_pic1_d12",
+ "np": 2,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "d1_2",
+  "walllaw",
+  "mpi"
+ ],
+ "description": "cfd_2d_sheet_slope_pic1_d12 on 2 ranks: the part of the wall stress for the next face across the subdomain boundary.",
+ "covers": [
+  "wall_cut_list: the faces around the subdomain"
+ ],
+ "architect": "Hans Bihs"
+}

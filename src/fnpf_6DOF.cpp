@@ -430,6 +430,13 @@ void fnpf_6DOF::psi_report(lexer *p, ghostcell *pgc)
             <<(am_count==p->count ? " (with the added mass)" : "")
             <<", iterations "<<psi_iter<<" (max "<<psi_itmax<<"); loads "<<setprecision(4)<<t[0]
             <<" s in total (psi solves "<<t[1]<<" s, body band "<<t[2]<<" s)"<<endl;
+
+        for(int nb=0; nb<nbody && p->X27>0; ++nb)
+        {
+            const double v = fb_obj[nb]->deck_volume();
+            if(p->mpirank==0 && v>0.0)
+            cout<<"6DOF: water on the deck of body "<<nb+1<<": "<<setprecision(4)<<v<<" m3"<<endl;
+        }
     }
 
     psi_solves = 0;
@@ -489,6 +496,15 @@ void fnpf_6DOF::body_velocities(fnpf_6DOF_grid &G, ghostcell *pgc)
     const int size = p->imax*p->jmax*(p->kmax+2);
     const int sI = p->jmax*p->kmaxF;
     const int sJ = p->kmaxF;
+    
+    // a restart: the body nodes come from the checkpoint, the columns are still those of the starting position
+    if(!G.hullknown)
+    {
+    if(G.l0)
+    pgc->gcparax7(p,c->FBF,7);
+    
+    hull_columns(G);
+    }
     
     hull_velocities(G);
     
@@ -615,6 +631,80 @@ void fnpf_6DOF::body_velocities(fnpf_6DOF_grid &G, ghostcell *pgc)
         
         if(filled==0)
         break;
+    }
+}
+
+// The columns near the hull (hull_velocities) and the node boxes of the bodies, from the body nodes
+void fnpf_6DOF::hull_columns(fnpf_6DOF_grid &G)
+{
+    lexer *p = G.p;
+    fdm_fnpf *c = G.c;
+    
+    G.hullknown = true;
+    G.hullcol.clear();
+    {
+        const int nx = p->knox+4, ny = (p->j_dir==1) ? p->knoy+4 : 1, oy = (p->j_dir==1) ? 2 : 0;
+        const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
+        vector<char> &hc = G.hullmark;
+        hc.assign(size_t(nx)*ny,0);
+        
+        vector<int> &bb = G.bodybox;
+        bool known = true;
+        bb.resize(4*size_t(nbody));
+        for(int nb=0; nb<nbody; ++nb)
+        {
+        bb[4*nb] = bb[4*nb+2] = 1<<30;
+        bb[4*nb+1] = bb[4*nb+3] = -1;
+        }
+        
+        for(int a=0; a<nx; ++a)
+        for(int b=0; b<ny; ++b)
+        {
+            const double *const F = c->FBF + (a-2-p->imin)*sI + (b-oy-p->jmin)*sJ - p->kmin;
+            for(int kk=0; kk<=p->knoz; ++kk)
+            if(F[kk]!=0.0)
+            {
+                hc[size_t(a)*ny+b] = 1;
+                
+                if(a<2 || a>=p->knox+2 || b<oy || b>=p->knoy+oy)
+                break;
+                
+                // the bodies in the column (interior columns): their node boxes
+                for(int m=kk; m<=p->knoz; ++m)
+                if(F[m]!=0.0)
+                {
+                    const int nb = int(fabs(F[m])+0.5)-1;
+                    
+                    if(nb<0 || nb>=nbody)
+                    {
+                    known = false;
+                    continue;
+                    }
+                    
+                    int *const x = &bb[4*size_t(nb)];
+                    x[0] = MIN(x[0],a-2); x[1] = MAX(x[1],a-2);
+                    x[2] = MIN(x[2],b-oy); x[3] = MAX(x[3],b-oy);
+                }
+                break;
+            }
+        }
+        
+        if(!known)
+        bb.clear();
+        
+        SLICELOOP4
+        {
+            bool near = false;
+            for(int a=MAX(i-2,-2); a<=MIN(i+2,p->knox+1) && !near; ++a)
+            for(int b=MAX(j-oy,-oy); b<=MIN(j+oy,p->knoy-1+oy) && !near; ++b)
+            near = hc[size_t(a+2)*ny+b+oy]!=0;
+            
+            if(near)
+            {
+            G.hullcol.push_back(i);
+            G.hullcol.push_back(j);
+            }
+        }
     }
 }
 
@@ -979,6 +1069,11 @@ void fnpf_6DOF::forces(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnp
     
     for(int nb=0; nb<nbody; ++nb)
     fb_obj[nb]->momentum_first(iter==0);
+    
+    // X 27: the water on the decks over the last step
+    if(iter==0 && p->X27>0)
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->deck_step(p,c,pgc,psi0);
     
     // the device's band (zero_face): the body nodes of the current geometry are in the columns of mask 0
     zero_face(g0,1);
@@ -1516,7 +1611,7 @@ void fnpf_6DOF::deck_warning(lexer *p, ghostcell *pgc)
         if(p->mpirank==0)
         cout<<"6DOF FNPF: WARNING t = "<<p->simtime<<" s: water over the deck of body "<<nb+1<<" ("<<h[nb]<<" m). With X 27 off "
             <<"the columns over the deck open with this thin sheet of water, the loads can jump and turn the body over; "
-            <<"X 27 1 keeps them closed (no water on the deck). A body that is meant to go under water: leave X 27 off"<<endl;
+            <<"X 27 1 keeps them closed (the water on the deck is then a layer of its own). A body that is meant to go under water: leave X 27 off"<<endl;
         
         fb_obj[nb]->deck_water = -1.0;
         ++deck_warned;
@@ -1581,72 +1676,7 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     pgc->gcparax7(p,c->FBF,7);
     pgc->gcsl_start4(p,foot,50);
     
-    // the columns near the hull (hull_velocities)
-    G.hullcol.clear();
-    {
-        const int nx = p->knox+4, ny = (p->j_dir==1) ? p->knoy+4 : 1, oy = (p->j_dir==1) ? 2 : 0;
-        const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
-        vector<char> &hc = G.hullmark;
-        hc.assign(size_t(nx)*ny,0);
-        
-        vector<int> &bb = G.bodybox;
-        bool known = true;
-        bb.resize(4*size_t(nbody));
-        for(int nb=0; nb<nbody; ++nb)
-        {
-        bb[4*nb] = bb[4*nb+2] = 1<<30;
-        bb[4*nb+1] = bb[4*nb+3] = -1;
-        }
-        
-        for(int a=0; a<nx; ++a)
-        for(int b=0; b<ny; ++b)
-        {
-            const double *const F = c->FBF + (a-2-p->imin)*sI + (b-oy-p->jmin)*sJ - p->kmin;
-            for(int kk=0; kk<=p->knoz; ++kk)
-            if(F[kk]!=0.0)
-            {
-                hc[size_t(a)*ny+b] = 1;
-                
-                if(a<2 || a>=p->knox+2 || b<oy || b>=p->knoy+oy)
-                break;
-                
-                // the bodies in the column (interior columns): their node boxes
-                for(int m=kk; m<=p->knoz; ++m)
-                if(F[m]!=0.0)
-                {
-                    const int nb = int(fabs(F[m])+0.5)-1;
-                    
-                    if(nb<0 || nb>=nbody)
-                    {
-                    known = false;
-                    continue;
-                    }
-                    
-                    int *const x = &bb[4*size_t(nb)];
-                    x[0] = MIN(x[0],a-2); x[1] = MAX(x[1],a-2);
-                    x[2] = MIN(x[2],b-oy); x[3] = MAX(x[3],b-oy);
-                }
-                break;
-            }
-        }
-        
-        if(!known)
-        bb.clear();
-        
-        SLICELOOP4
-        {
-            bool near = false;
-            for(int a=MAX(i-2,-2); a<=MIN(i+2,p->knox+1) && !near; ++a)
-            for(int b=MAX(j-oy,-oy); b<=MIN(j+oy,p->knoy-1+oy) && !near; ++b)
-            near = hc[size_t(a+2)*ny+b+oy]!=0;
-            
-            if(near)
-            {
-            G.hullcol.push_back(i);
-            G.hullcol.push_back(j);
-            }
-        }
-    }
+    hull_columns(G);
     
     int count=0;
     SLICELOOP4
@@ -2619,7 +2649,7 @@ void fnpf_6DOF::solve_psi_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *pso
     
     {
     fnpf_psi_tol tol(p);
-    amr->lap_solve_psi(p,c,pgc,psolv,pf,&fs[0],&Ds[0]);
+    amr->lap_solve_psi(p,c,pgc,psolv,pf,&fs[0],&Ds[0],slot,ts);
     }
     psi_count(p->solveriter);
     
@@ -2964,6 +2994,11 @@ void fnpf_6DOF::forces_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv,
     
     for(int nb=0; nb<nbody; ++nb)
     fb_obj[nb]->momentum_first(iter==0);
+    
+    // X 27: the water on the decks over the last step
+    if(iter==0 && p->X27>0)
+    for(int nb=0; nb<nbody; ++nb)
+    fb_obj[nb]->deck_step(p,c,pgc,psi0);
     
     face(-2,-1);
     solve_psi_amr(p,c,pgc,psolv,pf,-1,true,psi_slot(-1,iter,false));
