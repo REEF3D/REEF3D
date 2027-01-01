@@ -518,12 +518,36 @@ inline void hll_sweep_y(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, DQ dq_in,
 // (jump n_s*(D_R - D_L), por_surf_x/y), so the tangential momentum moves with the same volume flux
 // as the water: F(phi H) = F_D * phi/n^2 with the face porosity n.
 // ---------------------------------------------------------------------------
+
+// NHF_SRC_WREL (nhflow_srchull.h): the faces between a held cell of the source hull and a free cell carry the tangential velocity
+// of the free cell. The flags of the held cells, nullptr: not used
+static const double* held_cells()
+{
+    return (nhflow_srchull::wrel() && !nhflow_srchull::held.empty()) ? nhflow_srchull::held.data() : nullptr;
+}
+
+// the same for the faces between the layers (U and V; Fb, Ft: velocity below and above the face)
+static void held_zflux(lexer *p, fdm_nhf *d, const double *Fb, const double *Ft)
+{
+    const double *hd = held_cells();
+    
+    if(hd==nullptr)
+    return;
+    
+    int i,j,k;
+    
+    WLOOP
+    if(k<p->knoz-1 && (hd[IJK]>0.5)!=(hd[IJKp1]>0.5))
+    d->Fz[IJK] = d->omegaF[FIJKp1]*(hd[IJK]>0.5 ? Ft[IJK] : Fb[IJK]);
+}
+
 namespace
 {
 template<class FL, class FR, class PHL, class PHR>
 inline void hllc_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, PHL phl, PHR phr, const double *fb=nullptr, bool mirror=false)
 {
     int i,j,k;
+    const double *hd = held_cells();
     
     // Source hull with the wall in the fluxes (NHF_SRC_WALL=5, NHF_SRC_WALLP bits 2 and 4): at a closed face the flux of
     // the layer that the water level takes (nhflow_bodyflux::continuity_flux) with the tangential velocity of the water
@@ -568,6 +592,9 @@ inline void hllc_sweep_x(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, PHL phl,
         // HLL mass flux of the layer, the same as the continuity flux (aij_E: jump n_s*(D_R - D_L))
         const double FD = (SR*d->UHs[IJK] - SL*d->UHn[IJK] + SR*SL*nhflow_face::por_surf_x(p,d,i,j)*(d->Dn(i,j) - d->Ds(i,j)))/denom;
         
+        if(hd!=nullptr && (hd[IJK]>0.5)!=(hd[Ip1JK]>0.5))
+        F[IJK] = FD*(hd[IJK]>0.5 ? phr(i,j,k) : phl(i,j,k));
+        else
         F[IJK] = FD>=0.0 ? FD*phl(i,j,k) : FD*phr(i,j,k);
         }
     }
@@ -577,6 +604,7 @@ template<class FL, class FR, class PHL, class PHR>
 inline void hllc_sweep_y(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, PHL phl, PHR phr, const double *fb=nullptr, bool mirror=false)
 {
     int i,j,k;
+    const double *hd = held_cells();
     
     const double *ac = (fb!=nullptr && mirror && nhflow_bodyflux::srcwall(d,2) && nhflow_bodyflux::srcwall(d,4) && !nhflow_srchull::fcy.empty()) 
                        ? nhflow_srchull::fcy.data() : nullptr;
@@ -617,6 +645,9 @@ inline void hllc_sweep_y(lexer *p, fdm_nhf *d, double *F, FL fl, FR fr, PHL phl,
         // HLL mass flux of the layer, the same as the continuity flux (aij_E: jump n_s*(D_R - D_L))
         const double FD = (SR*d->VHe[IJK] - SL*d->VHw[IJK] + SR*SL*nhflow_face::por_surf_y(p,d,i,j)*(d->Dw(i,j) - d->De(i,j)))/denom;
         
+        if(hd!=nullptr && (hd[IJK]>0.5)!=(hd[IJp1K]>0.5))
+        F[IJK] = FD*(hd[IJK]>0.5 ? phr(i,j,k) : phl(i,j,k));
+        else
         F[IJK] = FD>=0.0 ? FD*phl(i,j,k) : FD*phr(i,j,k);
         }
     }
@@ -746,6 +777,7 @@ void nhflow_HLL::aij_U(lexer *&p,fdm_nhf *&d, int ipol, slice &WL)
     
     nhflow_face::zflux(p,d,WL,d->U,d->Ub,d->Ut);
     body_zflux(p,d,fbm,d->Ub,d->Ut);
+    held_zflux(p,d,d->Ub,d->Ut);
     
     pgc->start1V(p,d->Fx,10);
     pgc->start2V(p,d->Fy,10);
@@ -838,6 +870,7 @@ void nhflow_HLL::aij_V(lexer *&p, fdm_nhf *&d, int ipol, slice &WL)
     
     nhflow_face::zflux(p,d,WL,d->V,d->Vb,d->Vt);
     body_zflux(p,d,fbm,d->Vb,d->Vt);
+    held_zflux(p,d,d->Vb,d->Vt);
     
     pgc->start1V(p,d->Fx,11);
     pgc->start2V(p,d->Fy,11);

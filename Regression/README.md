@@ -2520,6 +2520,8 @@ calls, linked before `-lmvec`, is needed.
 | `nhflow_2d_srchull_waves` (+ `_tank`) | 1 | 2D wave tank with a current on a background (B 523) and a B 520 beach, fixed source hull; NHF_BEACH_CONS and NHF_GEN_FLOAT |
 | `nhflow_3d_srchull_wigley` (+ `_free`, `_hyb`, `_cor`) | 2 | Wigley hull (dx L/40) at Fn 0.40, fixed; heave and pitch free; NHF_LOAD_HYB; NHF_LOAD_COR (Coriolis part of the wall gradient in the layer) |
 | `nhflow_2d_srchull_heave_pheld2`, `nhflow_3d_srchull_wigley_pheld2` | 1, 2 | NHF_SRC_PHELD=2 (calm water): the pressure of the nodes between held cells follows the pressure around them; needs A 520 2 |
+| `nhflow_2d_srchull_heave_wrel`, `nhflow_2d_srchull_shallow_wrel`, `nhflow_3d_srchull_wigley_wrel` | 1, 1, 2 | NHF_SRC_WREL=1 (zero speed): a wall cell that the moving hull sets free, and the faces between held and free cells, take the tangential velocity of the water outside; cylinder in a stream; a whole layer set free under a flat bottom and the Wigley hull, both in forced heave without a stream with NHF_SRC_WALLC=2, NHF_SRC_WALLM=3 and NHF_SRC_GB=1 |
+| `nhflow_3d_si_tl2_mb_zones_irr_b105` (+ `_n60_2`) | 1 | `nhflow_3d_si_tl2_mb_zones_irr` with the irregular waves at 20 deg (B 105), CPU and device |
 | `nhflow_3d_srchull_wigley_bl1`, `_bl1_opts`, `_bl2`, `_bl3` | 2 | the displacement body of the ship boundary layer: NHF_BL=1/2/3 and every NHF_BL_* option |
 
 Tag `quick` selects a subset that runs in a few minutes. Adding a case: copy a directory, edit,

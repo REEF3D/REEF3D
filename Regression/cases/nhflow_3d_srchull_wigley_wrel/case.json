@@ -1,0 +1,26 @@
+{
+ "base": "nhflow_3d_srchull_wigley",
+ "description": "Wigley hull of nhflow_3d_srchull_wigley without a stream, heave forced from 6DOF_motion.dat (60 mm up in 0.25 s) on two ranks, with the zero-speed recipe: NHF_SRC_WALLC=2, NHF_SRC_WALLM=3, NHF_SRC_GB=1 and NHF_SRC_WREL=1: cells set free at a curved hull, the faces between held and free cells in x and y and over the rank edge.",
+ "steps": 30,
+ "files": [
+  "6DOF_motion.dat"
+ ],
+ "ctrl_set": {
+  "W 10": "0.0",
+  "X 11": "0 0 2 0 0 0"
+ },
+ "env": {
+  "NHF_SRC": "0.0",
+  "NHF_SRC_WALLC": "2",
+  "NHF_SRC_WALLM": "3",
+  "NHF_SRC_GB": "1",
+  "NHF_SRC_WREL": "1"
+ },
+ "covers": [
+  "NHF_SRC_WREL in 3D on two ranks"
+ ],
+ "architect": "Ahmet Soydan",
+ "ctrl_add": [
+  "X 240 1"
+ ]
+}

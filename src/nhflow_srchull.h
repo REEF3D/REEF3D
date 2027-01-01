@@ -137,6 +137,21 @@ Author: Ahmet Soydan
 //                              2: with 1: under a keel (|n_z| > 0.5) the held layer on the water carries (u_p - u_b)_t in the
 //                                 part of its height below the hull surface (-0.5 to 0.5) instead of E
 //                              (nhflow_bodyflux::wallmass_part, wallmass_rhs, wallmass_flux)
+//      NHF_SRC_WREL = 1        (1 Jan 2027, default 0) with NHF_SRC_WALL=4 and NHF_SRC_PHELD: a wall cell that the moving hull sets
+//                              free, and the faces between held and free cells, take the tangential velocity of the water
+//                              outside. Why: a held wall cell at the hull surface has 1 - chi = about half of it. When the hull
+//                              moves on and sets the cell free, it starts with that half, while the mass balance has counted
+//                              the whole (NHF_SRC_WALLM=3): a pressure kick, of a whole layer at once where a flat keel passes
+//                              the centre of the layer. The kicks take energy from the motion, and the damping grows with the
+//                              amplitude (tanker in heave, h/T 1.2, 2 mm with layers of 14 mm: 8 to 14 % above panel theory,
+//                              with this 1 to 6 %; 2D section with 5 mm: +41 -> +18 %, the rest is not explained).
+//                              (a) in the step in which it is set free the cell is set to the tangential velocity of its probe
+//                              point, the normal part stays (6DOF_obj_forcing_nhflow.cpp); (b) the convection of the tangential
+//                              momentum through a face between a held and a free cell takes the velocity of the free cell,
+//                              in x and y with A 511 2 only (nhflow_HLL.cpp).
+//                              Tested at zero speed in forced heave with NHF_SRC_WALLC=2, NHF_SRC_WALLM=3 and NHF_SRC_GB=1 only:
+//                              not in a stream, not in waves, not with a free hull. After a restart the cells set free in the
+//                              first step are not seen
 //      NHF_SRC_WALL = 5        (4 Dec 2026, experiment) the slip wall of 4 inside the pressure projection: the held cells (core and
 //                              wall cells) take no pressure correction, their faces are closed in the Poisson matrix and carry
 //                              a prescribed velocity in the divergence (the body-flux terms of X 15 11, nhflow_bodyflux.h, with
@@ -266,6 +281,7 @@ namespace nhflow_srchull
     // (below -10: not under a keel), sb: weight of the keel part
     extern std::vector<double> sw1, sw2, sm1, sm2, sl1, sl2, sr1, sr2, sh, sb;
     int wallm();                        // NHF_SRC_WALLM (0 without NHF_SRC_WALL=4 and NHF_SRC_PHELD=1)
+    bool wrel();                        // NHF_SRC_WREL (off without NHF_SRC_WALL=4 and NHF_SRC_PHELD)
 
     // momentum budget of the hull representation (REEF3D_srchull.dat): x and z momentum that the level reset of the pierced
     // columns (X 13 1, nhflow_fsf_body) gave to the water in its last stage [kg m/s] of this rank, and alpha dt of that stage

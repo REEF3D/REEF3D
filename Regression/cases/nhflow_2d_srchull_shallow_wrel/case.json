@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_2d_srchull_shallow_wallc2",
+ "description": "the box of nhflow_2d_srchull_shallow_wallc2 25 mm deeper (X 182), its flat bottom 5 mm below the centre of the second layer, heave forced from 6DOF_motion.dat (10 mm up and back in 0.2 s): the whole layer under the bottom is set free and held again, with the zero-speed recipe NHF_SRC_WALLC=2, NHF_SRC_WALLM=3, NHF_SRC_GB=1 and NHF_SRC_WREL=1.",
+ "files": [
+  "6DOF_motion.dat"
+ ],
+ "ctrl_set": {
+  "X 23": "5.0 0.025 4.025"
+ },
+ "ctrl_add": [
+  "X 182 0.0 0.0 -0.025"
+ ],
+ "env": {
+  "NHF_SRC_WALLM": "3",
+  "NHF_SRC_GB": "1",
+  "NHF_SRC_WREL": "1"
+ },
+ "covers": [
+  "NHF_SRC_WREL with NHF_SRC_WALLC=2, NHF_SRC_WALLM=3 (a layer set free under a flat keel)"
+ ],
+ "architect": "Ahmet Soydan"
+}

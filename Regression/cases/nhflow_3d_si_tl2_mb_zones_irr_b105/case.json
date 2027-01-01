@@ -1,0 +1,11 @@
+{
+ "base": "nhflow_3d_si_tl2_mb_zones_irr",
+ "ctrl_add": [
+  "B 105 20.0 0.0 0.0"
+ ],
+ "description": "nhflow_3d_si_tl2_mb_zones_irr with the irregular waves at 20 deg to the x axis (B 105): the phase of every component of the zones along the wave direction.",
+ "covers": [
+  "irregular waves with B 105 in the zones of the blocks"
+ ],
+ "architect": "Ahmet Soydan"
+}

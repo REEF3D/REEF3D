@@ -107,6 +107,13 @@ namespace nhflow_srchull
         return m;
     }
 
+    bool wrel()
+    {
+        static const bool w = pheld() && getenv("NHF_SRC_WALL")!=nullptr && atoi(getenv("NHF_SRC_WALL"))==4
+                              && getenv("NHF_SRC_WREL")!=nullptr && atoi(getenv("NHF_SRC_WREL"))>0;
+        return w;
+    }
+
     double qv()
     {
         static const double t = getenv("NHF_SRC_QV")!=nullptr ? atof(getenv("NHF_SRC_QV")) : 0.0;

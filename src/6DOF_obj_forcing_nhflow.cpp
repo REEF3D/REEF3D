@@ -1349,6 +1349,13 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
             return wdf!=nullptr;
         };
         
+        // NHF_SRC_WREL: the step in which the hull set a held cell free (nhflow_srchull.h)
+        static const bool wrel = nhflow_srchull::wrel();
+        static std::vector<int> RELC;
+        
+        if(wrel && int(RELC.size())!=nn)
+        RELC.assign(nn,-10);
+        
         LOOP
         {
             if(tforce)
@@ -1371,6 +1378,40 @@ void sixdof_obj_nhflow::forcing_kernel_nhflow(lexer *p, fdm_nhf *d, ghostcell *p
                 // NHF_SRC_THIN: x and z in the centre cells of the rows without a core
                 const double chit = (tfmode==2 && !THW.empty()) ? MAX(chi,THW[IJK]) : chi;
 
+                // NHF_SRC_WREL: a cell that was held and is not any more (hd still as the last stage left it) gets the tangential
+                // velocity of its probe point, in all stages of this step
+                if(wrel && fbv<=walld && p->wet[IJ]==1)
+                {
+                    if(hd[IJK]>0.5)
+                    RELC[IJK] = p->count;
+                    
+                    if(RELC[IJK]==p->count)
+                    {
+                        const int kp = MIN(k+1,p->knoz-1);
+                        const int km = MAX(k-1,0);
+                        const double dfs = (kp>km) ? (d->FB[IDX(i,j,kp)] - d->FB[IDX(i,j,km)])/(p->ZP[kp+marge] - p->ZP[km+marge]) : 0.0;
+                        double nx = (d->FB[Ip1JK] - d->FB[Im1JK])/(p->DXP[IP] + p->DXP[IM1]) + 0.5*(p->sigx[FIJK]+p->sigx[FIJKp1])*dfs;
+                        double ny = (p->j_dir==0) ? 0.0 : (d->FB[IJp1K] - d->FB[IJm1K])/(p->DYP[JP] + p->DYP[JM1]) + 0.5*(p->sigy[FIJK]+p->sigy[FIJKp1])*dfs;
+                        double nz = dfs/WL(i,j);
+                        const double na = sqrt(nx*nx + ny*ny + nz*nz);
+                        const double dp = mprobe2*((p->j_dir==0) ? p->DXN[IP] : 0.5*(p->DXN[IP] + p->DYN[JP]));
+                        double up=0.0, vp=0.0, wp=0.0;
+                        
+                        if(na>0.7)
+                        {
+                            nx /= na; ny /= na; nz /= na;
+                            
+                            if(wprobe(p->XP[IP] + (fbv+dp)*nx, p->YP[JP] + (fbv+dp)*ny, wzc(i,j,k) + (fbv+dp)*nz, dp, up, vp, wp))
+                            {
+                                const double pn = (up-U[IJK])*nx + (vp-V[IJK])*ny + (wp-W[IJK])*nz;
+                                FX[IJK] += (up - U[IJK] - pn*nx)/(alpha[iter]*p->dt);
+                                FY[IJK] += (p->j_dir==1) ? (vp - V[IJK] - pn*ny)/(alpha[iter]*p->dt) : 0.0;
+                                FZ[IJK] += (wp - W[IJK] - pn*nz)/(alpha[iter]*p->dt);
+                            }
+                        }
+                    }
+                }
+                
                 // NHF_SRC_PHELD: the core is held in all components (the wall cells with a complete target below)
                 if(pheld)
                 hd[IJK] = (chi>=1.0 && p->wet[IJ]==1) ? 1.0 : 0.0;

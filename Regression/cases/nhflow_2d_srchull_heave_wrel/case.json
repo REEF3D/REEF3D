@@ -1,0 +1,12 @@
+{
+ "base": "nhflow_2d_srchull_heave_wallm3",
+ "description": "nhflow_2d_srchull_heave_wallm3 with NHF_SRC_WREL=1: a wall cell that the moving hull sets free, and the faces between held and free cells, take the tangential velocity of the water outside.",
+ "env": {
+  "NHF_SRC_WREL": "1"
+ },
+ "covers": [
+  "sixdof_obj_nhflow NHF_SRC_WREL (cells set free)",
+  "nhflow_HLL NHF_SRC_WREL (faces between held and free cells)"
+ ],
+ "architect": "Ahmet Soydan"
+}
