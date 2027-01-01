@@ -194,7 +194,7 @@ void nhflow_forcing::forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof
     // a porous floating body (X 16) is fluid for the solver, not a solid
     if(floating_flag==1 && p->X16==0)
     LOOP
-    if(d->FB[IJK]<0.0)
+    if(d->FB[IJK]<0.0 && !(d->openship && open_faces_solid(p,i,j)))
     p->DF[IJK]=-2;
     
     pgc->startintV(p,p->DF,1);

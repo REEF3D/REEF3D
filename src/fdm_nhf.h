@@ -111,6 +111,17 @@ public:
     bool openfix = false;       // the same fluxes with the fixed solids over the whole depth (nhflow_forcing_open.cpp): velocity 0,
     double *LSFIX = nullptr;    //   and the distance of the columns to them (> 0 water)
     slice4 *DRYLIM = nullptr;   //   and the part of the outflow that a cut column can give
+    bool openship = false;      // both, a floating body (X 15 11) beside fixed solids with open faces (nhflow_bodyflux_fixed.h):
+    double *QMB = nullptr;      //   open parts of the columns, x and y faces that the fixed solids leave (one value per column, made once),
+    double *QMX = nullptr;
+    double *QMY = nullptr;
+    int *QNEAR = nullptr;       //   the columns near the fixed solids,
+    double *HMB = nullptr;      //   open part of the cells that the hull leaves, without the fixed solids,
+    double *HSX = nullptr;      //   share of the hull in the closed part of the x and y faces and of the cells,
+    double *HSY = nullptr;
+    double *HSZ = nullptr;
+    int *HNEAR = nullptr;       //   the columns near the hull,
+    double *LSALL = nullptr;    //   the smaller one of the distances to the fixed solids and to the hull
     double *FBDU = nullptr;     //   change of the cell velocities by the forcing of the stage, x and y,
     double *FBDV = nullptr;
     double *RKX = nullptr;      //   velocity of a face less the mean of its two cells, as the stages before left it, x and y

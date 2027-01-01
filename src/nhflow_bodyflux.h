@@ -147,10 +147,29 @@ namespace nhflow_bodyflux
     // the level set of the body
     inline const double* level_set(const fdm_nhf *d)
     {
-        return d->openfix ? d->LSFIX : d->FB;
+        return d->openship ? d->LSALL : (d->openfix ? d->LSFIX : d->FB);
     }
     
-    // the conservative form of the pressure force (nhflow_pjm_cons.h) beside a fixed solid: not in the columns near it
+    // a column of a fixed solid without water, beside a floating body (d->openship)
+    inline bool fixed_column(const fdm_nhf *d, int q)
+    {
+        return d->openship && d->QMB[q]<=bopen;
+    }
+    
+    // open part of the cells that the hull leaves (X 15 11), without the fixed solids
+    inline const double* hull_open(const fdm_nhf *d)
+    {
+        return d->openship ? d->HMB : d->MBZ;
+    }
+    
+    // the conservative form of the pressure force (nhflow_pjm_cons.h): without a body, and with fixed solids alone; with a
+    // floating body nowhere, as without the fixed solids
+    inline bool cons_on(const fdm_nhf *d)
+    {
+        return d->MBETA==nullptr || (d->openfix && !d->openship);
+    }
+    
+    // ... beside a fixed solid: not in the columns near it
     inline bool cons(const fdm_nhf *d, int q)
     {
         return !d->openfix || d->FBNEAR[q]==0;
@@ -231,7 +250,8 @@ namespace nhflow_bodyflux
         struct {const char *n; double **a; double v;} cells[] = {{"MBETA",&d->MBETA,1.0},{"MCHI",&d->MCHI,0.0},{"MRCX",&d->MRCX,0.0},
             {"MRCY",&d->MRCY,0.0},{"MBX",&d->MBX,1.0},{"MBY",&d->MBY,1.0},{"MBZ",&d->MBZ,1.0},{"MRGX",&d->MRGX,0.0},{"MRGY",&d->MRGY,0.0},
             {"RBX",&d->RBX,0.0},{"RBY",&d->RBY,0.0},{"RKX",&d->RKX,0.0},{"RKY",&d->RKY,0.0},{"RNX",&d->RNX,0.0},{"RNY",&d->RNY,0.0},
-            {"FBUX",&d->FBUX,0.0},{"FBUY",&d->FBUY,0.0},{"FBWZ",&d->FBWZ,0.0},{"FBDU",&d->FBDU,0.0},{"FBDV",&d->FBDV,0.0},{"ETAH",&d->ETAH,0.0}};
+            {"FBUX",&d->FBUX,0.0},{"FBUY",&d->FBUY,0.0},{"FBWZ",&d->FBWZ,0.0},{"FBDU",&d->FBDU,0.0},{"FBDV",&d->FBDV,0.0},{"ETAH",&d->ETAH,0.0},
+            {"HMB",&d->HMB,1.0},{"LSALL",&d->LSALL,0.0}};
         
         for(auto &c : cells)
         {
@@ -478,7 +498,8 @@ namespace nhflow_bodyflux
         k = p->knoz-1;
         const double b = d->MBZ[IJK];
         
-            if(b<1.0 && b>bopen && p->wet[IJ]==1)
+            // (not the columns that only a hull covers in part)
+            if(b<1.0 && b>bopen && p->wet[IJ]==1 && (!d->openship || d->QMB[IJ]<1.0))
             {
             double Q=0.0;
             
@@ -543,10 +564,23 @@ namespace nhflow_bodyflux
         // Beside a fixed solid over the whole depth (d->openfix) the cut columns have a water surface as all others: the term as
         // everywhere else, on the open part of the face. Without it round-off grew in the columns with little water until the
         // water levels on the two sides of a pile differed by 5 % of the wave (A 520 2)
+        // With a floating body beside it (d->openship): this term at the faces and columns that the fixed solid cuts, that of the hull at
+        // all others near the hull, none where the hull is in the top cell
         const double bopn = d->openfix ? bopen : 1.0;
         
         auto open = [&](int ii, int jj)
-        {return d->MBETA[(ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + p->knoz-1-p->kmin]>=bopn;};
+        {
+            const int q = (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + p->knoz-1-p->kmin;
+            return d->MBETA[q]>=bopn && (!d->openship || d->HMB[q]>=1.0);
+        };
+        
+        auto share = [&](const double *MB, const double *QM, int q, int q0, int q1, double D, double dx)
+        {
+            if(d->openship ? (QM[q0]<1.0 || d->QMB[q0]<1.0 || d->QMB[q1]<1.0 || (d->HNEAR[q0]==0 && d->HNEAR[q1]==0)) : d->openfix)
+            return MB[q];
+            
+            return deepw(D,dx);
+        };
         
         ULOOP
         if((d->FBNEAR[IJ]==1 || d->FBNEAR[Ip1J]==1) && open(i,j) && open(i+1,j))
@@ -555,7 +589,7 @@ namespace nhflow_bodyflux
             const double SR = d->Sn[IJK];
             
             if(SL<0.0 && SR>0.0)
-            d->FEx[IJK] += (d->openfix ? d->MBX[IJK] : deepw(0.5*(d->Ds(i,j) + d->Dn(i,j)),p->DXP[IP]))*SR*SL/(SR-SL)*(d->Dn(i,j) - d->Ds(i,j));
+            d->FEx[IJK] += share(d->MBX,d->QMX,IJK,IJ,Ip1J,0.5*(d->Ds(i,j) + d->Dn(i,j)),p->DXP[IP])*SR*SL/(SR-SL)*(d->Dn(i,j) - d->Ds(i,j));
         }
         
         if(p->j_dir==1)
@@ -566,7 +600,7 @@ namespace nhflow_bodyflux
             const double SR = d->Sw[IJK];
             
             if(SL<0.0 && SR>0.0)
-            d->FEy[IJK] += (d->openfix ? d->MBY[IJK] : deepw(0.5*(d->De(i,j) + d->Dw(i,j)),p->DYP[JP]))*SR*SL/(SR-SL)*(d->Dw(i,j) - d->De(i,j));
+            d->FEy[IJK] += share(d->MBY,d->QMY,IJK,IJ,IJp1,0.5*(d->De(i,j) + d->Dw(i,j)),p->DYP[JP])*SR*SL/(SR-SL)*(d->Dw(i,j) - d->De(i,j));
         }
     }
 }

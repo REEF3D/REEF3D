@@ -36,14 +36,17 @@ Architect: Hans Bihs
 // columns with less than half of their water follow the open water next to them for the rest (as in the semi-implicit step:
 // their explicit terms are those of a much smaller cell).
 //
-// One Cartesian grid. As before (whole cells) for solids that cover a part of the depth, with other bodies, VRANS, mesh
+// One Cartesian grid. With a floating body of X 15 11 (X 10 1, 2) both in the same arrays: nhflow_bodyflux_fixed.h.
+// As before (whole cells) for solids that cover a part of the depth, with other bodies, VRANS, mesh
 // refinement, blocks, and with the fourth-order projection (A 508 1), the implicit cross terms (A 529 1) and no slip (A 517 0).
 // The log says why. Environment NHCUT=0: off.
 // ---------------------------------------------------------------------------
 
 #include"nhflow_forcing.h"
 #include"nhflow_bodyflux.h"
+#include"nhflow_bodyflux_fixed.h"
 #include"nhflow_solid_columns.h"
+#include"coral/reef3d/coral_reef3d.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -86,9 +89,16 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(p->A517==0)
     return off("no slip A 517 0 in the explicit schemes");
 
-    if(floating_flag==1 || dlm_flag==1 || p->X10>0 || p->X13>0 || p->X330>0 || p->Z30>0 || p->Z40>0 || p->A599==1
-    || d->thinbody!=nullptr || d->MBETA!=nullptr)
+    // a floating body with the same fluxes (X 15 11) goes together with them
+    if((floating_flag==1 || p->X10>0) && !((p->X10==1 || p->X10==2) && p->X15==11 && p->X16==0 && p->X13<2))
+    return off("6DOF body without X 15 11");
+
+    if(dlm_flag==1 || (p->X10==0 && p->X13>0) || p->X330>0 || p->Z30>0 || p->A599==1 || d->thinbody!=nullptr || d->MBETA!=nullptr)
     return off("other bodies or structures");
+
+    // (REEF3D::CORAL alone puts nothing into the cells)
+    if(p->Z40>0 && coral_reef3d::text_has_walls(pgc->mpi_comm))
+    return off("bags or skirts of coral.txt");
 
     if(p->B200>0)
     return off("porous structures B 200");
@@ -226,13 +236,17 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         pgc->gcsl_start4Vint(p,d->FBNEAR,1);
     }
 
+    // a floating body (X 15 11) beside them
+    if(p->X10>0)
+    nhflow_bodyflux::keep_fixed(p,d,B,bmin);
+
     double A=0.0;
     SLICELOOP4
     A += (1.0-B(i,j))*p->DXN[IP]*p->DYN[JP];
     A = pgc->globalsum(A);
 
     if(p->mpirank==0)
-    cout<<"NHFLOW: open cell faces at fixed solids, plan area of the solids "<<setprecision(6)<<A<<" m^2"<<endl;
+    cout<<"NHFLOW: open cell faces at fixed solids, plan area of the solids "<<setprecision(6)<<A<<" m^2"<<(d->openship ? ", together with the floating body (X 15 11)" : "")<<endl;
 }
 
 bool nhflow_forcing::open_faces_solid(lexer *p, int ii, int jj)

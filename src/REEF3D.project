@@ -630,6 +630,7 @@
         <VirtualDirectory Name="Forcing">
           <File Name="nhflow_forcing.h"/>
           <File Name="nhflow_bodyflux.h"/>
+          <File Name="nhflow_bodyflux_fixed.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Turbulence">
           <VirtualDirectory Name="Kepsilon">

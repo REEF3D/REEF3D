@@ -311,7 +311,7 @@ void nhflow_pjm_corr::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, doubl
 void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *PCORR, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && nhflow_bodyflux::cons_on(d) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // cut faces (X 15 10): the horizontal pressure force of the cells as finite volumes (nhflow_cut_gx, sigma faces
     // included), the correction of a cut cell per its water (nhflow_thinbody::ik), as nhflow_pjm
@@ -348,7 +348,7 @@ void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double 
 void nhflow_pjm_corr::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double *PCORR, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && nhflow_bodyflux::cons_on(d) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
     
     if(p->j_dir==1)
@@ -388,7 +388,7 @@ void nhflow_pjm_corr::wcorr(lexer* p, fdm_nhf *d, slice &WL, double *WH, double 
 void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && nhflow_bodyflux::cons_on(d) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // curvilinear grid: g eta sum(d_face S_face)/A (nhflow_curv.h)
     if(p->geo_curv==1)
@@ -436,7 +436,7 @@ void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
 void nhflow_pjm_corr::vpgrad(lexer*p, fdm_nhf *d, slice &WL)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && nhflow_bodyflux::cons_on(d) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     if(p->geo_curv==1)
     LOOP
