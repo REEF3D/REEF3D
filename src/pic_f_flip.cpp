@@ -68,6 +68,7 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
     pic_lap lap(pic_lap::TOFACES);
 
     solids(p,a);
+    solid_exact(p,a,pgc);
     order(p);
 
     if(!flipmode)

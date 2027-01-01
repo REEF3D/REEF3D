@@ -26,6 +26,10 @@ Architect: Hans Bihs
 #include"cell_index.h"
 #include"ghostcell.h"
 #include"levelset_solid_extend.h"
+#include"solid_aperture.h"
+#include"field4a.h"
+#include<utility>
+#include<vector>
 #include<algorithm>
 #include<atomic>
 #include<cmath>
@@ -341,7 +345,7 @@ bool pic_f::solid_distance(lexer *p, fdm *a, double xp, double yp, double zp, do
         if(p->toporead>0)
         v = ipol(p,a->topo,4,x,y,z);
         if(p->solidread>0)
-        v = std::min(v, ipol(p,a->solid,4,x,y,z));
+        v = std::min(v, ipol(p,wsolid!=nullptr ? *wsolid : static_cast<field&>(a->solid),4,x,y,z));
         return v;
     };
 
@@ -402,6 +406,41 @@ double pic_f::facedarcy(lexer *p, fdm *a, int c, int i, int j, int k) const
     return c==0 ? CPOR1*PORVAL1 : (c==1 ? CPOR2*PORVAL2 : CPOR3*PORVAL3);
 }
 
+// D 1 2: the particles with the exact distance to the solids of the grid file. In the cells at the surface a->solid is the
+// distance along the grid lines, farther away that to the wall: between the two the normal was off, by 12 degrees
+// at a wall of 45, and the velocity along the wall (pic_f::wall_values) with it. Without such cells (walls
+// along the grid, the mesh refinement with the exact distance on all levels) a->solid
+void pic_f::solid_exact(lexer *p, fdm *a, ghostcell *pgc)
+{
+    if(p->D1!=2 || p->solidread==0 || p->G1>0)
+    return;
+
+    solid_aperture_update(p,a,pgc);
+
+    // the solids as at the last call
+    if(wdone && wsum==a->ap_sum)
+    return;
+    wdone = true;
+    wsum = a->ap_sum;
+
+    std::vector<std::pair<int,double>> val;
+    solid_wall_distance(p,a,val);
+
+    delete wsolid;
+    wsolid = nullptr;
+
+    if(pgc->globalisum(int(val.size()>0))==0)
+    return;
+
+    wsolid = new field4a(p);
+    std::copy(a->solid.V,a->solid.V+p->imax*p->jmax*p->kmax,wsolid->V);
+
+    for(const auto &q : val)
+    wsolid->V[q.first] = q.second;
+
+    pgc->start4a(p,*wsolid,150);
+}
+
 // is there a solid or a bed in the subdomain at all: without them pic_f::blocked has nothing to look up
 // (at the start of every step, the bed may move)
 void pic_f::solids(lexer *p, fdm *a)
@@ -448,7 +487,7 @@ bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp, const pla
     if(p->flag4[(at.i-p->imin)*p->jmax*p->kmax + (at.j-p->jmin)*p->kmax + at.k-p->kmin]<0)
     return true;
 
-    if(insolid && value(p,a->solid,4,at)<0.0)
+    if(insolid && value(p,wsolid!=nullptr ? *wsolid : static_cast<field&>(a->solid),4,at)<0.0)
     return true;
 
     if(intopo && value(p,a->topo,4,at)<0.0)

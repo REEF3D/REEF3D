@@ -101,6 +101,62 @@ void pic_f::wall_velocity(lexer *p, fdm *a, ghostcell *pgc)
     inflow_ghost(p,a);
 }
 
+// component m of the velocity at the closed face (i,j,k) of component c: the mean of the four faces of m around it. Those
+// closed and not next to an open face at the water lie deeper in the solid and have no velocity of the water (layers 2, 3 of
+// the extension), but one of the four is such a face at every wall across the grid. With it the part taken out as the normal
+// one was off by up to a tenth of the velocity along the wall. The particles at the wall took this over in every step,
+// with the same sign in all cells of a wall at 45 degrees: a sheet of 2 cells went down it 15 % too slow to 22 % too fast.
+// In its place the value that makes the four linear: at 45 degrees v is then the mean of the two at the same distance
+void pic_f::wall_mean(lexer *p, fdm *a, int i, int j, int k, int c, int m, double &v)
+{
+    const field &e = ext(m);
+    const int C[3] = {c==0, c==1, c==2}, M[3] = {m==0, m==1, m==2};
+    const double wet = PIC_GFM_WET*p->DXM;
+
+    // the face of component m of cell (x,y,z) is in the water
+    auto open = [&](int x, int y, int z)
+    {
+        return !solid_face_closed(p,a,x,y,z,M[0],M[1],M[2])
+            && (a->phi(x,y,z)>=wet || a->phi(x+M[0],y+M[1],z+M[2])>=wet);
+    };
+
+    double val[2][2];
+    bool use[2][2];
+    int cnt=0;
+
+    // the cells on both sides of the face, their faces at the low and the high side in m
+    for(int q=0; q<2; ++q)
+    for(int r=0; r<2; ++r)
+    {
+        const int x = i+q*C[0]-(1-r)*M[0], y = j+q*C[1]-(1-r)*M[1], z = k+q*C[2]-(1-r)*M[2];
+
+        val[q][r] = e.V[cell_index(p,x,y,z)];
+        use[q][r] = !solid_face_closed(p,a,x,y,z,M[0],M[1],M[2])
+                 || open(x-1,y,z) || open(x+1,y,z) || open(x,y,z-1) || open(x,y,z+1)
+                 || (p->j_dir==1 && (open(x,y-1,z) || open(x,y+1,z)));
+        cnt += use[q][r];
+    }
+
+    if(cnt==0 || cnt==4)
+    return;
+
+    const double w1 = c==0 ? 0.5*p->DXN[i+marge]/p->DXP[i+marge]
+                   : (c==1 ? 0.5*p->DYN[j+marge]/p->DYP[j+marge] : 0.5*p->DZN[k+marge]/p->DZP[k+marge]);
+    const double w[2] = {0.5*(1.0-w1), 0.5*w1};
+
+    double sum=0.0, sw=0.0;
+
+    for(int q=0; q<2; ++q)
+    for(int r=0; r<2; ++r)
+    if(use[q][r] || cnt==3)
+    {
+        sum += w[q]*(use[q][r] ? val[q][r] : val[1-q][r] + val[q][1-r] - val[1-q][1-r]);
+        sw += w[q];
+    }
+
+    v = sum/sw;
+}
+
 // the velocities along the wall at the closed faces: index and value per component.
 // Next to a cell in the air the water may leave the wall, as no pressure holds it there (pic_f::wall_release): only
 // the velocity into the wall is taken out. The particles in the upper half cell of a jet take a part of their velocity
@@ -135,6 +191,10 @@ void pic_f::wall_values(lexer *p, fdm *a, std::vector<std::pair<int,double>> *va
 
             double v[3];
             velocity(p,a,X[0],X[1],X[2],v[0],v[1],v[2]);
+
+            for(int m=0; m<3; ++m)
+            if(m!=c && (m!=1 || p->j_dir==1))
+            wall_mean(p,a,i,j,k,c,m,v[m]);
 
             double vn = v[0]*n[0] + v[1]*n[1] + v[2]*n[2];
 

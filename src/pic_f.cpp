@@ -244,6 +244,7 @@ pic_f::~pic_f()
     pic_gfm_air_field(nullptr,ppa);
 
     delete plab;
+    delete wsolid;
     if(!pid_shared)
     delete ppid;
     delete ppa;
@@ -255,6 +256,7 @@ pic_f::~pic_f()
 void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
 {
     solids(p,a);
+    solid_exact(p,a,pgc);
     seed(p,a,pgc);
 
     waves_ini(p);
