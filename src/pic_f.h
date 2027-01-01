@@ -143,7 +143,7 @@ private:
     void dev_say(const char*, const std::vector<double>&, const std::vector<double>&);
     void dev_say(const char*, const std::vector<pic_data>&, const std::vector<pic_data>&);
     void dev_time(lexer*, long steps);
-    int kernel_reach(lexer*) const;
+    int kernel_reach(lexer*);
     pic_dev *pd = nullptr;
     long dev_steps = 0;
     std::vector<char> gone;
@@ -330,6 +330,20 @@ private:
         else
         rows(p,[&](int s, int e) { std::fill(v.begin()+s,v.begin()+e,val); });
     }
+    // n entries of val. The arrays a step needs are kept: new ones cost the time to get their pages from the system
+    template<class T> static void filled(std::vector<T> &v, size_t n, T val)
+    {
+        if(v.size()!=n)
+        v.assign(n,val);
+        else
+        host_range(long(n),[&](long s, long e) { std::fill(v.begin()+s,v.begin()+e,val); });
+    }
+    std::vector<double> tmp_sw, tmp_r2, tmp_r, tmp_fd, tmp_dx;
+    std::vector<int> tmp_count, tmp_keep, tmp_want;
+    std::vector<char> tmp_used, tmp_low;
+    double radmax = -1.0;               // the largest kernel radius, -1: not known
+    double largest_radius();
+
     template<class T> static void copy(lexer *p, const T *from, std::vector<T> &v)
     {
         v.resize(size_t(p->imax)*p->jmax*p->kmax);

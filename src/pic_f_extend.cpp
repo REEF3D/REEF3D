@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"pic_f.h"
 #include"cell_index.h"
+#include"cfd_ghost_device.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -90,11 +91,11 @@ void pic_f::wall_velocity(lexer *p, fdm *a, ghostcell *pgc)
         e.V[q.first] = q.second;
 
         if(c==0)
-        pgc->start1(p,e,10);
+        cfd_host_start(p,pgc,e,10,0);
         if(c==1)
-        pgc->start2(p,e,11);
+        cfd_host_start(p,pgc,e,11,1);
         if(c==2)
-        pgc->start3(p,e,12);
+        cfd_host_start(p,pgc,e,12,2);
     }
 
     wall_ghost(p);
@@ -343,11 +344,11 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         }
 
         if(c==0)
-        pgc->start1(p,dst,10);
+        cfd_host_start(p,pgc,dst,10,0);
         if(c==1)
-        pgc->start2(p,dst,11);
+        cfd_host_start(p,pgc,dst,11,1);
         if(c==2)
-        pgc->start3(p,dst,12);
+        cfd_host_start(p,pgc,dst,12,2);
     }
 
     if(!zero && &dst==&ext(c))
@@ -387,11 +388,11 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         ext_rest(p,dst,c);
 
         if(c==0)
-        pgc->start1(p,dst,10);
+        cfd_host_start(p,pgc,dst,10,0);
         if(c==1)
-        pgc->start2(p,dst,11);
+        cfd_host_start(p,pgc,dst,11,1);
         if(c==2)
-        pgc->start3(p,dst,12);
+        cfd_host_start(p,pgc,dst,12,2);
     }
 }
 

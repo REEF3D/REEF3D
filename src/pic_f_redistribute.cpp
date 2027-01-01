@@ -72,7 +72,7 @@ void pic_f::redist_begin(lexer *p, fdm *a)
 
     // the particles that may move: deeper than a cell under the surface
     const size_t np = P.size();
-    rmobile.assign(np,0);
+    rmobile.resize(np);
     rx0.resize(3*np);
 
     each([&](size_t s, size_t e)
@@ -115,11 +115,12 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
     };
 
     const size_t np = P.size();
-    std::vector<double> Q, QV, dx(3*np);
+    std::vector<double> Q, QV, &dx = tmp_dx;
+    dx.resize(3*np);
     std::vector<int> head, next;
 
     // on the device (N 60): the sums of the neighbours
-    std::vector<double> fd;
+    std::vector<double> &fd = tmp_fd;
     bool ondev = false;
 
     if(H.empty())

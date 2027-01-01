@@ -62,6 +62,9 @@ struct pic_dev
     bool near = false;              // the cells next to solids are marked
     std::vector<int> at, list, idx; // k of a particle; the particles by columns; the particle at a place of the device
     std::vector<long> col;          // the first particle of a column
+    std::vector<double> pos;        // dev_build: the place in the cell and the volume, in the precision of the device
+    std::vector<double> vol;        // the volume in double: four of eight particles are half of a cell in pic_f::phi_deep, no digit less
+    std::vector<int> in, num;       // dev_build: the column of a particle, the particles of each part in the columns
     std::vector<double> vc;         // the water of the particles per cell
 
     // REEF3D_CFD_DEVICE_TIME=1
@@ -227,16 +230,15 @@ bool pic_f::dev_open(lexer *p)
 template<class REAL> void pic_f::dev_place(lexer *p, int c0, int c1)
 {
     REAL *F = static_cast<REAL*>(pd->dev->numbers());
+    const REAL *from = reinterpret_cast<const REAL*>(pd->pos.data());
     const int nz = p->knoz;
     std::vector<int> at(nz+1);
 
     for(int c=c0; c<c1; ++c)
     {
-        const int i = c/p->knoy, j = c%p->knoy;
         const long n0 = pd->col[c], n1 = pd->col[c+1];
         REAL *S = F+pd->oS+2*long(c), *O = F+pd->oO+long(c)*(nz+1);
         double *w = &pd->vc[long(c)*nz];
-        const double xn = p->XN[i+marge], yn = p->YN[j+marge], dx = p->DXN[i+marge], dy = p->DYN[j+marge];
 
         std::fill(at.begin(),at.end(),0);
         std::fill(w,w+nz,0.0);
@@ -257,15 +259,15 @@ template<class REAL> void pic_f::dev_place(lexer *p, int c0, int c1)
         {
             const int n = pd->list[l], k = pd->at[n];
             const long m = n0+at[k]++;
-            const pic_data &q = P[n];
+            const REAL *q = from+4*size_t(n);
             REAL *X = F+pd->oX+4*m, *C = F+pd->oC+2*m;
 
             pd->idx[m] = n;
-            w[k] += q.vol;
-            X[0] = REAL((q.x-xn)/dx);
-            X[1] = REAL((q.y-yn)/dy);
-            X[2] = REAL((q.z-p->ZN[k+marge])/p->DZN[k+marge]);
-            X[3] = REAL(q.vol);
+            w[k] += pd->vol[n];
+            X[0] = q[0];
+            X[1] = q[1];
+            X[2] = q[2];
+            X[3] = q[3];
             C[0] = REAL(c);
             C[1] = REAL(k);
         }
@@ -289,7 +291,9 @@ bool pic_f::dev_build(lexer *p)
     const long np = long(P.size()), ncol = long(p->knox)*p->knoy;
     const int nt = host_par_on() && np>=131072 ? 48 : 1;    // parts of the threads
     std::atomic<bool> bad{false};
-    std::vector<int> in(np), num(nt*ncol,0);
+    std::vector<int> &in = pd->in, &num = pd->num;
+    in.resize(np);
+    filled(num,size_t(nt*ncol),0);
 
     pd->at.resize(np);
     pd->idx.resize(np);
@@ -297,29 +301,51 @@ bool pic_f::dev_build(lexer *p)
     pd->col.resize(ncol+1);
     pd->vc.resize(pd->nc);
 
-    // the column and k of each particle, the particles of each part in the columns
-    host_par(nt,[&](int t0, int t1)
+    // the column and k of each particle and what the kernels get of it, the particles of each part in the columns. The
+    // particles themselves are read here only: they are long, and the memory sets the time
+    const bool single_dev = pd->dev->precision()!=2;
+    pd->vol.resize(np);
+    pd->pos.resize(single_dev ? 2*size_t(np) : 4*size_t(np));
+
+    auto read = [&](auto *to)
     {
-        for(int q=t0; q<t1; ++q)
-        {
-        int *h = &num[q*ncol];
+        typedef typename std::remove_pointer<decltype(to)>::type REAL;
 
-        for(long n=np*q/nt; n<np*(q+1)/nt; ++n)
+        host_par(nt,[&](int t0, int t1)
         {
-            const int i = cellat(p,0,P[n].x), j = cellat(p,1,P[n].y), k = cellat(p,2,P[n].z);
-
-            if(i<0 || i>=p->knox || j<0 || j>=p->knoy || k<0 || k>=p->knoz)
+            for(int q=t0; q<t1; ++q)
             {
-            bad = true;
-            break;
-            }
+            int *h = &num[q*ncol];
 
-            in[n] = i*p->knoy+j;
-            pd->at[n] = k;
-            ++h[in[n]];
-        }
-        }
-    });
+            for(long n=np*q/nt; n<np*(q+1)/nt; ++n)
+            {
+                const pic_data &r = P[n];
+                const int i = cellat(p,0,r.x), j = cellat(p,1,r.y), k = cellat(p,2,r.z);
+
+                if(i<0 || i>=p->knox || j<0 || j>=p->knoy || k<0 || k>=p->knoz)
+                {
+                bad = true;
+                break;
+                }
+
+                in[n] = i*p->knoy+j;
+                pd->at[n] = k;
+                ++h[in[n]];
+
+                to[4*n] = REAL((r.x-p->XN[i+marge])/p->DXN[i+marge]);
+                to[4*n+1] = REAL((r.y-p->YN[j+marge])/p->DYN[j+marge]);
+                to[4*n+2] = REAL((r.z-p->ZN[k+marge])/p->DZN[k+marge]);
+                to[4*n+3] = REAL(r.vol);
+                pd->vol[n] = r.vol;
+            }
+            }
+        });
+    };
+
+    if(single_dev)
+    read(reinterpret_cast<float*>(pd->pos.data()));
+    else
+    read(pd->pos.data());
 
     // a particle beyond the grid: the host
     if(bad)

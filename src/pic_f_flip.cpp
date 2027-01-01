@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"pic_f.h"
 #include"cell_index.h"
+#include"cfd_ghost_device.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -93,11 +94,11 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
         });
 
         if(c==0)
-        pgc->start1(p,f,10);
+        cfd_host_start(p,pgc,f,10,0);
         if(c==1)
-        pgc->start2(p,f,11);
+        cfd_host_start(p,pgc,f,11,1);
         if(c==2)
-        pgc->start3(p,f,12);
+        cfd_host_start(p,pgc,f,12,2);
     }
 
     // the velocity of the start of the step, extended into the air, for the FLIP update
@@ -115,11 +116,11 @@ void pic_f::step_begin(lexer *p, fdm *a, ghostcell *pgc)
         excess_begin(p,a,c);
 
         if(c==0)
-        pgc->start1(p,*uw,10);
+        cfd_host_start(p,pgc,*uw,10,0);
         if(c==1)
-        pgc->start2(p,*vw,11);
+        cfd_host_start(p,pgc,*vw,11,1);
         if(c==2)
-        pgc->start3(p,*ww,12);
+        cfd_host_start(p,pgc,*ww,12,2);
     }
 
     wall_velocity(p,a,pgc);
@@ -444,9 +445,9 @@ void pic_f::column_momentum(lexer *p, fdm *a, ghostcell *pgc)
         });
 
         if(c==0)
-        pgc->start1(p,e,10);
+        cfd_host_start(p,pgc,e,10,0);
         if(c==1)
-        pgc->start2(p,e,11);
+        cfd_host_start(p,pgc,e,11,1);
     }
 
     wall_ghost(p);

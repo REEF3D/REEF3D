@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"pic_gfm.h"
 #include"pjm_corr_device.h"
 #include"solid_closed.h"
+#include"cfd_ghost_device.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -116,7 +117,7 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
     if(vnorm.empty() || p->X10>0 || pic_dem_bodies(p))
     volume_support(p,a);
 
-    r.assign(vnorm.size(),0.0);
+    filled(r,vnorm.size(),0.0);
     const bool d3 = p->j_dir==1;
 
     // (to the cells lo ... hi-1 along x)
@@ -198,7 +199,7 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     if(!flipmode)
     return;
 
-    std::vector<double> r;
+    std::vector<double> &r = tmp_r;
     volume_density(p,a,pgc,r);
 
     // the matrix of the pressure in the water, with the density of the water everywhere
@@ -207,7 +208,7 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     LOOP
     q(i,j,k) = 0.0;
 
-    pgc->start4(p,q,40);
+    cfd_host_start4(p,pgc,q,40);
 
     const double N44 = p->N44;
     const double tol = std::max(N44,1.0e-3);
@@ -247,7 +248,7 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     p->solveriter = iter;
     }
 
-    pgc->start4(p,q,40);
+    cfd_host_start4(p,pgc,q,40);
 
     pic_lap laps(pic_lap::SHIFT);
 
