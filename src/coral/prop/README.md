@@ -268,7 +268,9 @@ Power for the measured thrust and speed, seven points without Princess Royal: -6
   the blades and the coefficients agree with the paper (565 numbers, none differs). Two causes are known: the blades were built without the thickness of the edges, which the paper asks for but does not give (10 % of the largest thickness would take 3 to 5 % off KT), and
   the measured lift is that of models at Re 1e5 to 5e5, only the drag was corrected to 2e6. The largest part is the loss of lift in the boundary layer, next table.
 * **Which friction:** run both, the power differs by 3 to 10 %. For the B-series `trip 0` is the fair one, its drag was corrected with the line of turbulent flow. The power of the B-series looks right with `trip 0` only because KT and KQ are both 10 to 12 % too high.
-* 40 x 20 panels change KT and KQ by 2.1 % at most, 0.7 % in the middle. The force of the vortex is on the body and in KT and KQ, **not in the sound**.
+* **28 panels along the chord are too few for flat-faced blades** (validation 13b, found on 2027-01-01). The circulation of the B-series is then 12 to 15 % below that with 112 panels, mostly because the trailing edge has equal pressures at the centres of the last two panels and not at the edge (Morino's condition goes to the same value, faster).
+  With 56 x 14 panels KT of the 21 is +22.5 % for +13.7, with the loss of lift +9.8 % for +1.5; power changes by 0.6 % or less. It still rises with more (three propellers with the loss of lift, 80 panels: +8 to +22 %, 112: +10 to +24 %). Use 80 or more there, 56 x 14 for modern blades (KP505, DTMB 4119: within 1 % with 28, E779A 3 %, of the circulation).
+* 40 x 20 panels change KT and KQ by 2.1 % at most, 0.7 % in the middle; chord and span partly cancel in that check. The force of the vortex is on the body and in KT and KQ, **not in the sound**.
 * All numbers, targets and blades: `fnpf-coral/acoustics/validation/13_open_water`, its README section. Unit test `coral_prop_open_water_test`; of 19 planted errors it finds all.
 
 **With the loss of lift** (`performance trip 0 lift_loss`, validation 15; targets written before, but none of these propellers is blind any more):
@@ -281,10 +283,13 @@ Power for the measured thrust and speed, seven points without Princess Royal: -6
 | KQ at 0.75 J0 | +3.9 (+8.3) % | +9.9 (+15.4) % | **-0.6 (-6.0) %** |
 | power for a given thrust and speed | -9.1 (-14.3) % | -2.2 (-7.6) % | **-2.0 (-7.8) %** |
 | five modern propellers near the design point, size of the error of KT / KQ | 3.9 / 3.6 % | 4.7 / 4.3 % | **7.6 / 4.3 %** |
+| **56 x 14 panels**, KP505 with the hub of a tank test: B-series, KT at 0.75 J0 | +22.5 (+33.6) % | +21.2 (+32.6) % | **+9.8 (+17.9) %** |
+| power for a given thrust and speed | -8.5 (-14.2) % | -2.6 (-8.7) % | **-2.5 (-9.0) %** |
+| five modern propellers, KT / KQ | 3.5 / 3.3 % | 3.9 / 4.4 % | **6.2 / 3.6 %** |
 
 KT / 10 KQ [%] of the five with it: E779A -5 / 0 to +3 (J 0.7 to 0.9), PPTC -9 / -5, -12 / -5, -17 / -6 (J 1.0, 1.2, 1.4), KP505 -6 / -3, -8 / -3, -15 / -5 (J 0.6 to 0.8), Princess Royal +5 / +11, +3 / +8, DTMB 4119 -1 / +2.
 
-* **The B-series: most of the excess was this.** The error no longer grows from 5 to 18 % with the number of blades, it goes from -4 (3) over +2 (5) and +4 (6) to +6 % (7).
+* **The B-series: most of the excess with 28 x 14 panels was this; about half of it with 56 x 14** (last three rows: part of the good result above came from too few panels). The error no longer grows from 5 to 18 % with the number of blades, it goes from -4 (3) over +2 (5) and +4 (6) to +6 % (7).
 * **KP505 and PPTC were too low before, and every loss of lift makes that worse.** Why they were: above, and validation 16. These two cannot decide whether the loss is right, tests of KP505 differ by as much. At the root of PPTC, sections of more than 0.2 of the chord in thickness, 6 to 8 degrees are lost: no measured section was that thick.
 * The loss computed for models is smaller than that of measured sections (above). With all of it the B-series would probably be too low too, by some 5 %.
 * **Which words:** sections with a flat face, like the B-series: `performance trip 0 lift_loss`. Modern sections: `performance`, with and without `trip 0`. The difference between the two is a fair measure of how unsure the result is.
