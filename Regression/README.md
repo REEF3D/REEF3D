@@ -384,6 +384,11 @@ VTU/state print keys (`P 20/30/40/41/42`), so runs are short and output stays sm
 | `cfd_2d_nwt_singlephase_onestep_mpi2` | 2 | `cfd_2d_nwt_singlephase_onestep` on 2 ranks, `same_as` the one-rank run within 1e-4 |
 | `cfd_2d_nwt_singlephase_onestep_amr` | 1 | ... with a refined box at the surface (G 1 1) |
 | `cfd_2d_dambreak_onestep_f99` | 1 | `cfd_2d_dambreak_onestep` with F 99 1 (two phases) |
+| `cfd_2d_dambreak_wet_bed_onestep` | 1 | dam break onto shallow water, N 40 5: the momentum of the bore back to its columns (N 70 1, by itself) |
+| `cfd_2d_dambreak_wet_bed_onestep_mpi2` | 2 | ... on 2 ranks, `same_as` the one-rank run within 1e-2 |
+| `cfd_2d_dambreak_wet_bed_onestep_amr` | 1 | ... with a refined box (G 1 1) |
+| `cfd_3d_dambreak_wet_bed_onestep` | 1 | ... along y, 3D |
+| `cfd_2d_dambreak_onestep_n70` | 1 | `cfd_2d_dambreak_onestep` with N 70 1 (the CPU cases the device N 60 is compared with have N 70 0) |
 | `cfd_2d_nwt_onestep_f48` | 1 | `cfd_2d_nwt_onestep` with N 63 3 and F 48 6: the mask of the transport from the first stage, kept for the three stages |
 | `cfd_2d_dambreak_onestep_f48` | 1 | `cfd_2d_dambreak_onestep_n63_rk3` with F 48 6: the free surface moving fast, cells entering and leaving the band |
 | `cfd_2d_dambreak_mpi2_f48` | 2 | `cfd_2d_dambreak_mpi2` with F 48 6: the mask across the partition edge |

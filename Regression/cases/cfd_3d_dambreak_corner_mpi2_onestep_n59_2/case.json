@@ -1,6 +1,7 @@
 {
  "base": "cfd_3d_dambreak_corner_mpi2_onestep",
  "ctrl_add": [
+  "N 70 0",
   "N 59 2",
   "N 63 3"
  ],

@@ -1,0 +1,24 @@
+{
+ "base": "cfd_2d_dambreak_wet_bed_onestep",
+ "np": 2,
+ "steps": 300,
+ "control_set": {
+  "M 10": "2"
+ },
+ "ctrl_set": {
+  "M 10": "2"
+ },
+ "same_as": "cfd_2d_dambreak_wet_bed_onestep",
+ "same_as_rtol": 0.01,
+ "description": "cfd_2d_dambreak_wet_bed_onestep on 2 ranks: `same_as` the one-rank run within 1e-2 (the pressure solver and the level set of the start depend on the decomposition, without N 70 as well).",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "closed",
+  "mpi"
+ ],
+ "covers": [
+  "column_return: the columns over the ranks"
+ ]
+}
