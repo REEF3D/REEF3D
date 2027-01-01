@@ -22,6 +22,8 @@ models beside them (`acoustic_broadband`): the leading edges in turbulence, the 
   give, the force of a strip or its share of a measured source level; `turbulence_noise`: Amiet's theory of a leading edge in turbulence; `trailing_noise`: his theory of a trailing edge below a turbulent boundary layer, with an empirical spectrum of the wall pressure; `cavitation_noise`: Brown's formula for sheet
   cavitation, empirical; `vortex_noise`: Bosschers' hump of the cavity in the vortex from the tip, empirical and not confirmed; `strip_sound`: from the strips of turning blades
   to an observer, the same for every mechanism. The equations are in the header.
+* `coral_acoustic_scatter.h/.cpp`: what a rigid body in the water (the hull of a ship) adds to the tones of sources near it, by boundary elements per frequency:
+  `scatter_body`, `sound_harmonics` (from the kernel's panels, step by step), `sound_scatter`. The equations are in the header. In the CORAL input: `acoustic_hull`.
 
 ## Use
 
@@ -38,6 +40,12 @@ models beside them (`acoustic_broadband`): the leading edges in turbulence, the 
     const std::vector<double> S = strip_sound(g, medium, strips, x, v, t0, t1, edges);     // Pa^2/Hz in every cell between the edges
     const cavitation_noise c(4, 7.9, 1.6);                       // blades, diameter [m], n [1/s]; the strips with their 'swept'
     const trailing_noise e;                                      // the strips with the boundary layers of their two sides, 'layer'
+
+    const auto hull = std::make_shared<scatter_body>(polygons, true);        // below the water surface z = 0
+    sound_harmonics h(hull, 1500.0, U, blade_frequency, 2, steps);           // U: of the water relative to the hull; 2 harmonics; equal steps in a revolution
+    for(...) h.step(t, sources);                                 // y, and q, F of strength(kind, panel, U, c0, rho0), as the kernel has them
+    const sound_scatter s(hull, h.wave_number(1));
+    const auto p = s.at(h, 1, observers);                        // to be added to P of the tones without the hull: p(t) = Re(P e^{iwt})
 
 * **Broadband sound is added as mean squares** per band to the tones and to other mechanisms, never as levels, never into a signal in time.
 * **The turbulence is the user's.** Nothing in CORAL computes it: the panel method has none. The power goes with w^2: twice the intensity is 6 dB.
@@ -112,6 +120,35 @@ Tones by a second method, without time: a series of spherical waves for a turnin
 amplitude and phase, BPF / 2 BPF: forces 9e-5 / 1.5e-3 at Mach 0.02 and 0.3, order 4; volumes 3e-4 / 1.7e-3 at Mach 0.02, 3e-3 / 1e-2 (0.09 dB) at Mach 0.3, **order 2**:
 the third derivative of the distance comes from five source times. The series against Gutin's formula: 7.5e-9. 8 deliberate errors were each found. The loads of a
 propeller with panels: `fnpf-coral/acoustics/validation/04_tones`.
+
+### A rigid body beside the sources: `sound_scatter` (`Regression/unit/coral_scatter_test.cpp`)
+
+Error of the level where it is within 20 dB of the largest one, against the exact series of spherical waves:
+
+| case | error |
+|---|---|
+| half sphere in the water surface beside a point source, ka 1 / 2 / 4.49 / 5, 12 panels per wave length | 0.05 / 0.04 / 0.06 / 0.26 dB |
+| the same with triangles, ka 2 | 0.04 dB |
+| sphere in water without end, ka 1 / pi / 4.49: at the last two the plain equation has no unique answer | 0.06 / 0.07 / 0.08 dB |
+| half sphere, ka 0.05 and 0.3, source 0.3 radii away: a hull at the blade rate | 0.004 dB |
+| five blades that turn beside the half sphere, two harmonics, from the steps in time | 0.05 dB; 1.5 % of what the sphere adds |
+| energy that arrives far away over that which the source gives, four bodies | 0.005 dB or less |
+| ship moves / water moves | 1e-14 |
+
+* **Steady loads.** The load of a blade that is steady turning with it is many times what sounds, and the body must not take its passing for a sound. Loads 50 times the unsteady ones, 0.05 radii
+  from the half sphere: error of the blade rate 2.8, 0.8, 0.5, 0.3 % with 8, 12, 16, 24 panels on a quarter of a circle. Panels with a constant pressure gave 50 %, and twice the blade rate 40 dB too loud.
+* **A body that blades turn close to must be round there, with panels at equal angles about the shaft.** A steady load that turns beside a round body makes no sound at the blade rate, and with
+  equal angles the errors of the panels cancel too. The roots of the KCS's blades (r < 0.3 R) with the hull gave 114 dB beside a boss that the mesh closes with a wedge, 107 and 102 dB beside a round
+  hub with 24 and 32 uneven panels around, 87 and 85 dB with equal angles; the whole propeller without the hull has 106 dB. `io/README.md` has the KCS.
+* **Term with the derivative** (Burton and Miller's, against frequencies without a unique answer): without it the error at ka 4.507 is 2.0 dB, with it 0.08 dB.
+* **Gradient of the pressure on a panel.** It counts in the sum at the observers: without it twice the blade rate of the turning blades is wrong by a factor 14 / 0.95 / 0.04 with 8 / 12 / 16 panels, with
+  it 2.4 / 0.07 / 0.02. In the matrix it is neither better nor worse: without it the spheres have half the error, the energy at the KCS a slightly larger one (0.10 for 0.07 dB). It is in both.
+* **Force close to the body** (ka 0.3, 16 panels on a quarter of a circle), error over the largest pressure: 0.3 % one panel away, 1.3 % at a quarter of a panel, 7 % at 0.02.
+* **Observers close to the body** (half sphere, source 0.4 radii away, ka 0.3 and 2, 8 and 16 panels on a quarter of a circle): 0.06 dB or less from half a panel (its diagonal) on, 0.15 dB at a quarter.
+* **Size:** 32 n^2 bytes for n panels (the matrix and its factors), for each frequency anew.
+* **Planted errors:** 57, the unit test finds 51. The other six change nothing that can be seen: two are the variants of the last two points, one is a second guard of the same thing, one writes values
+  that nobody reads, two are smaller than the error of the panels.
+* **Not in it:** a hull that gives way or shakes, and broadband sound. Never add the pressures on the hull (`io/coral_hull_pressure`) as loading noise: they are the same thing.
 
 ### Broadband sound: a leading edge in turbulence
 

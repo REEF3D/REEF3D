@@ -84,7 +84,15 @@ Author: Ahmet Soydan
 //        (the sound of all propellers at the observers, Ffowcs Williams and Hawkings' thickness, loading and cavity noise in unbounded water;
 //        surface: with the mirror image in a free surface at z = 0; from: of the tones, default two revolutions after the start; every: the
 //        files also during the run; sampling: of the signals at the observers, default the steps of the propeller, at least 8 times the highest
-//        frequency that these resolve; files: coral_sound.h. The hull does not scatter the sound)
+//        frequency that these resolve; files: coral_sound.h. The hull throws no sound back without acoustic_hull)
+//   acoustic_hull <mesh> [at <x y z>] [scale <1>] [moving <body>]
+//        (after the line acoustics: the tones of all propellers and rudders with what the hull of the ship throws back and keeps from passing; at the blade rate it raised the sound of
+//        the KCS with a cavity by 9 dB, because it keeps the water surface away from the propeller. The mesh as for hull_propeller, where it is at t = 0, but round where the roots
+//        of the blades pass it: the hub as the end of the boss, panels at equal angles about the shaft; with 'surface' the part below the water, else a closed body; moving: it goes on
+//        with the velocity that the body has in the input, as the observers, which must go with it. Rigid; the harmonics of the blade rate that the steps resolve, no broadband sound.
+//        12 panels per wave length, and panels near the propeller not larger than the distance to it.
+//        Files sound_hull.dat, sound_hull_directivity.dat; all others stay without the hull. Method: coral/acoustic/coral_acoustic_scatter.h, accuracy: coral/acoustic/README.md.
+//        32 n^2 bytes for n panels)
 //   acoustic_permeable <name> propeller <P> [radius <1.4>] [from <x>] [to <1>] [caps <4>] [spacing <0.1>] [core <0.1>] [points <n>]
 //        (after the lines acoustics and propeller: a closed cylinder around the propeller, for a check of the sound of the blades and for what
 //        that leaves out, the quadrupoles around them, and in a wake field also errors of the model: coral/prop/README.md. Lengths over the

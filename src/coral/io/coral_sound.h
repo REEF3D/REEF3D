@@ -58,6 +58,10 @@ Author: Ahmet Soydan
 //                          then what is there is numerical. If the same propeller has 'turbulence' by Amiet's strips as well, both are shown, but
 //                          the total takes the panels as far as they go and the strips above, never both. The random signal is in
 //                          sound_<observer>.dat too, and a little of it in the tones: the density times 1/(time of the tones)
+//   sound_hull.dat         with a hull that throws the sound back (set_hull, coral/acoustic/coral_acoustic_scatter.h): per observer, propeller and harmonic the sound without it (that of
+//                          sound_tones.dat), what the hull adds, and both together; sound_hull_directivity.dat: levels without and with it on the arcs. The hull is rigid. In
+//                          no other file: they are all without it. Only for observers that go with the ship, outside of the hull. The hull hears the revolutions after the
+//                          time 'from', the observers those that have arrived: the same once all repeats itself every revolution
 // After a restart the sound begins anew (the state of the kernel is not in a checkpoint), in files with the time of the restart:
 // sound_tones_t<time>.dat; a checkpoint writes the files of the run so far.
 // The parts are added as pressures, never as levels.
@@ -67,6 +71,7 @@ Author: Ahmet Soydan
 
 #include"coral/acoustic/coral_acoustic_broadband.h"
 #include"coral/acoustic/coral_acoustic_kernel.h"
+#include"coral/acoustic/coral_acoustic_scatter.h"
 #include"coral/acoustic/coral_acoustic_spectrum.h"
 #include"coral/core/coral_types.h"
 #include"coral/prop/coral_prop_load.h"
@@ -104,8 +109,11 @@ namespace coral
         // a body beside the propeller with forces at its blade rate (a rudder, io/coral_slipstream.h), after all propellers: a source of its own in all files, with the loading alone,
         // in the sum of its propeller's rate. To be called after every step of the propeller with the forces on the water as points; always as many of them
         std::function<void(double t, const std::vector<prop_volume>&)> add_body(const std::string &name, prop_load&);
+        // a rigid body that throws the sound of all sources back, before the first step: panels where they are at t = 0, with a constant velocity
+        void set_hull(std::shared_ptr<const scatter_body>, const Vec3 &v=Vec3::Zero());
         // a broadband mechanism on the blades, before add_propeller; files up to the frequency to [Hz]
         void add_broadband(const prop_load&, std::shared_ptr<const section_noise>, double to);
+        const sound_settings &settings() const {return s_;}
         int permeables() const {return (int)per_.size();}
         int observers() const {return (int)obs_.size();}        // with the points of arcs
         int propellers() const {return (int)src_.size();}       // with the bodies beside them
@@ -144,6 +152,13 @@ namespace coral
             double from = 0.0, last = -std::numeric_limits<double>::infinity();
             Vec3 U = Vec3::Zero();
             std::unique_ptr<fwh_kernel> k;
+            // on the hull; and at the observers what is in the hull, with the opposite sign: the root of a blade in the boss of the ship, the top of a rudder. The kernel hears it
+            std::unique_ptr<sound_harmonics> at_hull, hidden;
+            double hides = 0.0;                                 // the part of its panels, mean over the steps fed
+            long fed = 0;
+            int close = 0;                                      // panels of its blades that are closer to the hull than the size of a panel there, at the first step fed
+            Vec3 hub = Vec3::Zero();                            // relative to the hull when it was fed first
+            double drift = 0.0;                                 // the largest distance from there since
             // broadband: the mechanisms, and the strips at every keep-th step from the first one that is kept
             std::vector<std::shared_ptr<const section_noise>> model;
             std::vector<sound_strips> strips;
@@ -153,6 +168,8 @@ namespace coral
         struct tone_sum {int o, i; double t0, t1; std::vector<sound_tone> c;};         // of propeller i (or all) at o, in that time
         void step(source&, double t, const std::vector<prop_surface>&);
         void open(source&, double t);                           // observers and times, after its surfaces
+        void feed_hull(source&, double t, const std::vector<fwh_panel>&) const;
+        bool hears_hull(int o) const;                           // goes with the hull and is not in it
         void keep_strips(source&, double t);
         sound_medium medium(const source&) const;
         static bool has(const source&, const std::string &mechanism);
@@ -165,6 +182,7 @@ namespace coral
         long whole(long n, double t0, double from, const source&) const;
         std::vector<sound_tone> tones(const std::vector<double> &p, double t0, double from, const source&, int nh) const;
         void write_directivity(const std::string &dir, std::ostream *msg);
+        void write_hull(const std::string &dir, const std::vector<tone_sum>&, std::ostream *msg);
         void write_permeable(const std::string &dir, std::ostream *msg);
         void write_broadband(const std::string &dir, const std::vector<tone_sum>&, std::ostream *msg);
 
@@ -175,6 +193,8 @@ namespace coral
         std::vector<arc> arc_;
         std::vector<std::unique_ptr<source>> src_, per_;
         std::vector<fwh_panel> buf_;
+        std::shared_ptr<const scatter_body> hull_;
+        Vec3 hull_v_ = Vec3::Zero();
         std::vector<std::pair<const prop_load*, std::shared_ptr<const section_noise>>> broad_;
         double to_ = 0.0;                                       // [Hz], of the broadband sound
     };

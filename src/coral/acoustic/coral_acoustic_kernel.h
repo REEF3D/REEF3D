@@ -88,6 +88,10 @@ namespace coral
 
     enum class fwh_surface {impermeable, permeable, transpiration, volume, quadrupole};
 
+    // what a panel gives to the sound: q = rho0 Un dS [kg/s] and F = L dS [N]; U: velocity of the water at rest. Not for quadrupoles; of a volume the force alone
+    struct fwh_strength {double q = 0.0; Vec3 F = Vec3::Zero();};
+    fwh_strength strength(fwh_surface kind, const fwh_panel&, const Vec3 &U, double c0, double rho0);
+
     class fwh_kernel
     {
     public:

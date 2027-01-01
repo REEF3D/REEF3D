@@ -1004,6 +1004,7 @@
           <File Name="coral/aero/coral_airfoil.h"/>
           <File Name="coral/acoustic/coral_acoustic_broadband.h"/>
           <File Name="coral/acoustic/coral_acoustic_kernel.h"/>
+          <File Name="coral/acoustic/coral_acoustic_scatter.h"/>
           <File Name="coral/acoustic/coral_acoustic_spectrum.h"/>
           <File Name="coral/aero/coral_bem.h"/>
           <File Name="coral/aero/coral_rotor.h"/>
@@ -2969,6 +2970,7 @@
           <File Name="coral/aero/coral_airfoil.cpp"/>
           <File Name="coral/acoustic/coral_acoustic_broadband.cpp"/>
           <File Name="coral/acoustic/coral_acoustic_kernel.cpp"/>
+          <File Name="coral/acoustic/coral_acoustic_scatter.cpp"/>
           <File Name="coral/acoustic/coral_acoustic_spectrum.cpp"/>
           <File Name="coral/aero/coral_bem.cpp"/>
           <File Name="coral/aero/coral_rotor.cpp"/>

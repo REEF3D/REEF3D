@@ -33,6 +33,24 @@ Author: Ahmet Soydan
 namespace coral
 {
 
+fwh_strength strength(fwh_surface kind, const fwh_panel &q, const Vec3 &U, double c0, double rho0)
+{
+    if(kind == fwh_surface::volume) return {0.0, q.p*q.dS*q.n};
+    const double vn = (q.v - U).dot(q.n);
+    const bool body = kind != fwh_surface::transpiration;
+    double Un = body ? vn : 0.0;
+    Vec3 F = body ? Vec3(q.p*q.n) : Vec3::Zero();
+    if(kind != fwh_surface::impermeable)
+    {
+        const double rho = rho0 + q.p/(c0*c0);
+        const Vec3 u = q.u - U;
+        const double w = u.dot(q.n) - vn;
+        Un += rho/rho0*w;
+        F += rho*w*u;
+    }
+    return {rho0*Un*q.dS, F*q.dS};
+}
+
 fwh_kernel::fwh_kernel(double c0, double rho0, double dto) : c0_(c0), rho0_(rho0), dto_(dto)
 {
     if(!(c0 > 0.0) || !(rho0 > 0.0) || !(dto > 0.0))
@@ -131,20 +149,9 @@ void fwh_kernel::step(double tau, const std::vector<fwh_panel> &panels)
                 a[9] = 0.0;
                 continue;
             }
-            const double vn = v.dot(q.n);
-            const bool body = kind_[s] != fwh_surface::transpiration;
-            double Un = body ? vn : 0.0;
-            Vec3 F = body ? Vec3(q.p*q.n) : Vec3::Zero();
-            if(kind_[s] != fwh_surface::impermeable)
-            {
-                const double rho = rho0_ + q.p/(c0_*c0_);
-                const Vec3 u = q.u - U_;
-                const double w = u.dot(q.n) - vn;
-                Un += rho/rho0_*w;
-                F += rho*w*u;
-            }
-            for(int c = 0; c < 3; ++c) {a[c] = y(c); a[3 + c] = v(c); a[7 + c] = F(c)*q.dS;}
-            a[6] = rho0_*Un*q.dS;
+            const fwh_strength g = strength(kind_[s], q, U_, c0_, rho0_);
+            for(int c = 0; c < 3; ++c) {a[c] = y(c); a[3 + c] = v(c); a[7 + c] = g.F(c);}
+            a[6] = g.q;
         }
     }
     ++nstep_;

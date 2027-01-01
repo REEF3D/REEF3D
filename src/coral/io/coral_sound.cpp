@@ -23,6 +23,7 @@ Author: Ahmet Soydan
 
 #include"coral/io/coral_sound.h"
 #include"coral/acoustic/coral_acoustic_spectrum.h"
+#include"coral/core/coral_parallel.h"
 #include<algorithm>
 #include<cmath>
 #include<cstdio>
@@ -58,6 +59,16 @@ void sound_output::add_arc(const std::string &name, const Vec3 &x, double radius
     if(c.at.empty()) throw std::runtime_error("the arc '" + name + "' is above the free surface");
     arc_.push_back(std::move(c));
 }
+
+void sound_output::set_hull(std::shared_ptr<const scatter_body> b, const Vec3 &v)
+{
+    if(hull_) throw std::runtime_error("one hull for the sound");
+    if(b->surface() != s_.surface) throw std::runtime_error("the hull and the sound: both with a free surface or both without");
+    hull_ = std::move(b);
+    hull_v_ = v;
+}
+
+bool sound_output::hears_hull(int o) const {return (obs_[o].v - hull_v_).norm() < 1e-6*s_.c0 && !hull_->inside(obs_[o].x);}
 
 namespace
 {
@@ -145,6 +156,7 @@ std::function<void(double t, const std::vector<prop_volume>&)> sound_output::add
         std::vector<fwh_panel> b(x.size());
         for(size_t i = 0; i < x.size(); ++i) b[i] = as_panel(x[i]);
         s->k->step(t, b);
+        feed_hull(*s, t, b);
     };
 }
 
@@ -184,6 +196,51 @@ void sound_output::open(source &s, double t)
     s.k->set_medium_velocity(s.U);
     s.from = std::isnan(s_.from) ? t + 2.0*s.p->flow().geometry().blades/s.f : s_.from;
     if(s_.every > 0.0 && next_ == 0.0) next_ = t + s_.every;
+    if(!hull_ || s.number >= 0) return;
+    // the disc of the propeller is not in the hull
+    const double R = s.p->flow().geometry().tip_radius();
+    if(!s.body)
+        for(int i = 0; i < 12; ++i)
+            if(hull_->inside(s.p->there(R*Vec3(0.0, std::cos(M_PI*i/6.0), std::sin(M_PI*i/6.0))) - hull_v_*t)) throw std::runtime_error("the hull for the sound reaches into the disc of the propeller '" + s.name + "'");
+    const int steps = s.p->settings().flow.steps;
+    std::vector<sound_harmonics::point> x;
+    for(const observer &o : obs_) x.push_back({o.x, Vec3::UnitX()});
+    s.at_hull = std::make_unique<sound_harmonics>(hull_, s_.c0, s.U - hull_v_, s.f, s.nh, steps);
+    s.hidden = std::make_unique<sound_harmonics>(x, s_.c0, s.U - hull_v_, s_.surface, s.f, s.nh, steps);
+}
+
+void sound_output::feed_hull(source &s, double t, const std::vector<fwh_panel> &p) const
+{
+    if(!s.at_hull || t < s.from - 1e-6*dt_) return;
+    // the blades, then the cavity on them; not the same cavity as volumes. Not the hub: it is a part of the boss, which cuts through its surface, and the pressure on what is left of
+    // it alone would sound as loud as the blades. A boss that goes on as the hub is a part of the body
+    const size_t blades = p.size() - (s.body ? 0 : s.cavity.size() + (s.cavity.empty() ? 0 : s.p->cavities().size())), n = blades + s.cavity.size();
+    const size_t sector = s.body ? n : s.p->flow().flow().panels(), blade = s.body ? n : sector - s.p->flow().hub_shape().panels();
+    std::vector<sound_harmonics::source> q(n), out, in;
+    std::vector<char> hides(n);
+    parallel_for((int)n, [&](int i)
+    {
+        if((size_t)i < blades && i%sector >= blade) {hides[i] = 2; return;}
+        const fwh_strength g = strength(s.body ? fwh_surface::volume : i < blades ? fwh_surface::impermeable : fwh_surface::transpiration, p[i], s.U, s_.c0, s_.rho);
+        q[i] = {p[i].y - hull_v_*t, g.q, g.F};
+        hides[i] = hull_->inside(q[i].y);
+    });
+    for(size_t i = 0; i < n; ++i)
+        if(hides[i] == 1) in.push_back({q[i].y, -q[i].q, -q[i].F});
+        else if(!hides[i]) out.push_back(q[i]);
+    s.at_hull->step(t, out);
+    s.hidden->step(t, in);
+    const Vec3 hub = s.p->there(Vec3::Zero()) - hull_v_*t;
+    if(!s.fed)
+    {
+        s.hub = hub;
+        if(!s.body)
+            for(size_t i = 0; i < blades; ++i)
+                for(int j = 0; !hides[i] && j < hull_->size(); ++j)
+                    if((hull_->at(j).c - q[i].y).norm() < hull_->at(j).size) {++s.close; break;}
+    }
+    s.drift = std::max(s.drift, (hub - s.hub).norm());
+    s.hides += ((double)in.size()/(in.size() + out.size()) - s.hides)/++s.fed;
 }
 
 void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
@@ -233,6 +290,7 @@ void sound_output::step(source &s, double t, const std::vector<prop_surface> &x)
         for(const prop_volume &v : s.p->cavities()) buf_.push_back(as_panel(v));
     }
     s.k->step(t, buf_);
+    feed_hull(s, t, buf_);
 }
 
 void sound_output::keep_strips(source &s, double t)
@@ -503,6 +561,7 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
     std::fclose(f);
     if(msg) *msg << "sound: " << file << ", sound_<observer>" << label_ << ".dat" << std::endl;
     if(!arc_.empty()) write_directivity(dir, msg);
+    if(hull_) write_hull(dir, sums, msg);
     if(!per_.empty()) write_permeable(dir, msg);
     if(!broad_.empty() || computed() > 0.0) write_broadband(dir, sums, msg);
 }
@@ -795,6 +854,154 @@ void sound_output::write_directivity(const std::string &dir, std::ostream *msg)
         }
     std::fclose(f);
     if(msg) *msg << "sound: " << file << std::endl;
+}
+
+void sound_output::write_hull(const std::string &dir, const std::vector<tone_sum> &sums, std::ostream *msg)
+{
+    const bool sum = one_rate();
+    int most = 1;
+    for(const auto &s : src_) most = std::max(most, s->nh);
+    // [propeller, last: all][harmonic][observer]
+    std::vector<std::vector<std::vector<std::complex<double>>>> from(propellers() + sum);
+    for(int i = 0; i < propellers(); ++i)
+        for(int h = 1; h <= src_[i]->nh; ++h) from[i].push_back({});
+    // one solver per frequency for all sources of that rate
+    for(int i = 0; i < propellers(); ++i)
+    {
+        const sound_harmonics *in = src_[i]->at_hull.get();
+        if(!in || in->turns() < 1)
+        {
+            if(msg) *msg << "sound: less than a revolution of " << src_[i]->name << " after t = " << src_[i]->from << " s, no sound from the hull" << std::endl;
+            return;
+        }
+    }
+    std::vector<char> hears(obs_.size());
+    parallel_for(observers(), [&](int o) {hears[o] = hears_hull(o);});
+    std::vector<Vec3> x;
+    for(const observer &o : obs_) x.push_back(o.x);
+    for(int i = 0; i < propellers(); ++i)
+        for(int h = 1; h <= src_[i]->nh; ++h)
+        {
+            if(!from[i][h - 1].empty()) continue;
+            const double k = src_[i]->at_hull->wave_number(h);
+            const sound_scatter solver(hull_, k);
+            for(int q = i; q < propellers(); ++q)
+            {
+                const sound_harmonics &in = *src_[q]->at_hull;
+                if(h > src_[q]->nh || std::fabs(in.wave_number(h) - k) > 1e-9*k) continue;
+                const std::vector<std::complex<double>> back = solver.at(in, h, x);
+                const sound_vector hidden = src_[q]->hidden->pressure(h);
+                std::vector<std::complex<double>> &a = from[q][h - 1];
+                a.assign(obs_.size(), 0.0);
+                for(int o = 0; o < observers(); ++o) if(hears[o]) a[o] = in.stream(h, obs_[o].x)*(back[o] + hidden(o));
+            }
+        }
+    if(sum)
+    {
+        int nh = most;
+        for(const auto &s : src_) nh = std::min(nh, s->nh);
+        for(int h = 0; h < nh; ++h)
+        {
+            from.back().push_back(from[0][h]);
+            for(int i = 1; i < propellers(); ++i) for(int o = 0; o < observers(); ++o) from.back()[h][o] += from[i][h][o];
+        }
+    }
+    double top = 0.0;
+    for(const auto &s : src_) top = std::max(top, s->nh*s->f);
+    const double per_wave = s_.c0/(top*hull_->longest()), deg = 180.0/M_PI;
+    char note[300];
+    std::snprintf(note, sizeof(note), "%d panels, the largest %.3g m: %.3g per wave length at the highest frequency, %.4g Hz%s", hull_->size(), hull_->longest(), per_wave, top, per_wave < 12.0 ? " (WARNING: 12 are needed for 0.5 dB)" : "");
+    const std::string file = dir + "/sound_hull" + label_ + ".dat", file2 = dir + "/sound_hull_directivity" + label_ + ".dat";
+    FILE *f = std::fopen(file.c_str(), "w");
+    if(!f) throw std::runtime_error("cannot write " + file);
+    std::fprintf(f, "# REEF3D::CORAL tones of propellers with the sound that the rigid hull throws back: %s\n"
+                    "# p = amplitude cos(2 pi f t + phase), level re %g Pa; without: as in sound_tones%s.dat; the pressures are added, not the levels\n"
+                    "# observer propeller harmonic f[Hz] without[Pa] phase[deg] hull[Pa] phase[deg] with[Pa] phase[deg] level[dB] change[dB]\n", note, s_.pref, label_.c_str());
+    for(const tone_sum &a : sums)
+    {
+        const std::string name = a.i == propellers() ? "all" : src_[a.i]->name;
+        if(!hears[a.o])
+        {
+            if(msg) *msg << "sound: " << obs_[a.o].name << ((obs_[a.o].v - hull_v_).norm() < 1e-6*s_.c0 ? " is inside the hull" : " does not go with the ship") << ", no sound from the hull there" << std::endl;
+            continue;
+        }
+        double before = 0.0, after = 0.0;
+        for(int h = 1; h <= (int)a.c.size(); ++h)
+        {
+            const sound_tone &p = a.c[h - 1];
+            sound_tone q, w = p;
+            q.f = p.f;
+            q.a = from[a.i][h - 1][a.o].real();
+            q.b = -from[a.i][h - 1][a.o].imag();
+            w.a += q.a;
+            w.b += q.b;
+            before += p.mean_square();
+            after += w.mean_square();
+            std::fprintf(f, "%s %s %d %.6g %.6e %.2f %.6e %.2f %.6e %.2f %.3f %+.3f\n", obs_[a.o].name.c_str(), name.c_str(), h, p.f, p.amplitude(), deg*p.phase(), q.amplitude(), deg*q.phase(),
+                         w.amplitude(), deg*w.phase(), sound_level(w.mean_square(), s_.pref), sound_level(w.mean_square(), 1.0) - sound_level(p.mean_square(), 1.0));
+        }
+        char l[200];
+        std::snprintf(l, sizeof(l), "sound: %s: with the hull %.1f dB from %s, %+.1f dB", obs_[a.o].name.c_str(), sound_level(after, s_.pref), name.c_str(), sound_level(after, 1.0) - sound_level(before, 1.0));
+        if(msg) *msg << l << std::endl;
+    }
+    std::fclose(f);
+    if(msg)
+    {
+        for(const auto &s : src_)
+            if(s->hides > 0.01) *msg << "sound: " << (int)std::lround(100.0*s->hides) << " % of the panels of " << s->name << " are inside the hull and not heard with it" << std::endl;
+        for(const auto &s : src_)
+            if(s->close) *msg << "sound: " << s->close << " panels of the blades of " << s->name << " are closer to the hull than the size of its panels: it has to be round there and its panels at equal angles"
+                                 " about the shaft, or the steady load sounds at the blade rate (coral/io/README.md)" << std::endl;
+        for(const auto &s : src_)
+            if(!s->body && s->drift > 0.02*s->p->flow().geometry().tip_radius())
+                *msg << "sound: WARNING: " << s->name << " moved by " << s->drift << " m relative to the hull, which keeps its velocity: the sound from the hull is wrong" << std::endl;
+        *msg << "sound: hull, " << note << "\nsound: " << file << std::endl;
+    }
+    if(arc_.empty()) return;
+    f = std::fopen(file2.c_str(), "w");
+    if(!f) throw std::runtime_error("cannot write " + file2);
+    std::fprintf(f, "# REEF3D::CORAL directivity of the tones of propellers with the sound that the rigid hull throws back: %s\n"
+                    "# levels [dB re %g Pa] over all harmonics without the hull (as in sound_directivity%s.dat) and with it, then of every harmonic without and with it; -inf: not resolved\n"
+                    "# arc propeller angle[deg] without with", note, s_.pref, label_.c_str());
+    for(int h = 1; h <= most; ++h) std::fprintf(f, " without_%d with_%d", h, h);
+    std::fprintf(f, "\n");
+    for(const arc &c : arc_)
+        for(int i = 0; i < propellers() + sum; ++i)
+        {
+            const bool all = i == propellers();
+            double start = src_[all ? 0 : i]->from;
+            if(all) for(const auto &q : src_) start = std::max(start, q->from);
+            const int nh = (int)from[i].size();
+            for(const auto &[o, angle] : c.at)
+            {
+                double t0, before = 0.0, after = 0.0;
+                std::vector<double> p, L;
+                if(!hears[o] || !signal(o, all ? -1 : i, -1, t0, p)) continue;
+                const std::vector<sound_tone> a = tones(p, t0, start, *src_[all ? 0 : i], nh);
+                if(a.empty()) continue;
+                for(int h = 1; h <= most; ++h)
+                {
+                    double x = 0.0, y = 0.0;
+                    if(h <= nh)
+                    {
+                        sound_tone w = a[h];
+                        w.a += from[i][h - 1][o].real();
+                        w.b -= from[i][h - 1][o].imag();
+                        x = a[h].mean_square();
+                        y = w.mean_square();
+                    }
+                    before += x;
+                    after += y;
+                    L.push_back(sound_level(x, s_.pref));
+                    L.push_back(sound_level(y, s_.pref));
+                }
+                std::fprintf(f, "%s %s %.6g %.3f %.3f", c.name.c_str(), all ? "all" : src_[i]->name.c_str(), angle, sound_level(before, s_.pref), sound_level(after, s_.pref));
+                for(double x : L) std::fprintf(f, " %.3f", x);
+                std::fprintf(f, "\n");
+            }
+        }
+    std::fclose(f);
+    if(msg) *msg << "sound: " << file2 << std::endl;
 }
 
 void sound_output::write_permeable(const std::string &dir, std::ostream *msg)

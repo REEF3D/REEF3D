@@ -40,7 +40,7 @@ namespace coral
 
 const std::set<std::string> &prop_keywords()
 {
-    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_arc", "acoustic_permeable", "acoustic_broadband", "slipstream", "hull_propeller", "self_propulsion", "hull_pressure"};
+    static const std::set<std::string> k = {"propeller", "propeller_open_water", "acoustics", "acoustic_observer", "acoustic_arc", "acoustic_hull", "acoustic_permeable", "acoustic_broadband", "slipstream", "hull_propeller", "self_propulsion", "hull_pressure"};
     return k;
 }
 
@@ -329,6 +329,29 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
             it.finish();
             if(check_only) return;                      // no propellers then
             sound->add_permeable(it.word(1), propeller_named(m, it, of), s);
+        }
+        else if(k=="acoustic_hull")
+        {
+            if(!sound) it.fail("a line 'acoustics' is needed before it");
+            const std::string file = in_folder(it.word(1), dir);
+            const double scale = it.get("scale", 1.0);
+            const Vec3 at = it.vec("at", Vec3::Zero());
+            Vec3 v = Vec3::Zero();
+            if(it.has("moving")) v = m.body(body_named(m, it, it.word("moving"))).v;
+            if(!(scale > 0.0)) it.fail("scale > 0");
+            it.finish();
+            if(check_only) return;
+            panel_mesh hull;
+            hull.append(panel_mesh::read(file), 0, scale, 0.0, at);
+            std::vector<std::vector<Vec3>> q;
+            for(const panel &p : hull.p)
+            {
+                // a lid of the mesh, for the motions in waves, is not the hull
+                bool lid = sound->settings().surface;
+                for(int i = 0; i < p.nv; ++i) lid = lid && std::fabs(p.v[i].z()) < 1e-6*p.size;
+                if(!lid) q.emplace_back(p.v, p.v + p.nv);
+            }
+            sound->set_hull(std::make_shared<scatter_body>(q, sound->settings().surface), v);
         }
         else if(k=="slipstream") add_slipstream(m, it, rho, check_only);
         else if(k=="hull_propeller") add_hull(m, it, rho, dir, check_only);
