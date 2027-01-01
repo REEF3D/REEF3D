@@ -652,7 +652,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_TLWD] = stl ? 4*NS : 0;
     // the relaxation zones of the step
     // (A 505 1 on a Cartesian grid only)
-    szon = (stl && nz>0) ? (p->A505==1 && p->geo_curv!=1 ? 2 : 1) : 0;
+    szon = (sion && nz>0) ? (p->A505==1 && p->geo_curv!=1 ? 2 : 1) : 0;
     szf = -1.0;
     szg = zw.rg;
     szb = zw.rb;

@@ -81,8 +81,6 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     no(p->A560>0 && mb,"a turbulence model (A 560) on blocks or patches");
     no(p->A560>0 && p->A627_c>0.0,"the floor of the eddy viscosity of a turbulence model (A 627)");
     no(p->A519!=0 && p->A519!=1,"the wall friction A 519 2");
-    no((p->B98==2 || p->B99==1 || p->B99==2) && (p->G1>0 || nhflow_momentum_SI::blockform()),
-       "relaxation zones in the semi-implicit step on refined patches");
     no(p->A620>0 && p->A600==0,"the density (A 620) without tracers (A 600)");
     no(p->A623>0 && p->A600==0,"the stratified mixing (A 623) without tracers (A 600)");
     no(p->A550>0,"wave breaking (A 550)");

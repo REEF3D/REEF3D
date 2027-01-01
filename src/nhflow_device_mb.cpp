@@ -70,6 +70,7 @@ std::string nhflow_device_mb::unsupported(lexer *p, nhflow_amr *amr)
     no(amr->shore,"patches over dry and shallow cells (G 30 1)");
     no(amr->hb || !amr->zones.empty(),"the refinement zones of bodies");
     no(p->A600>0,"tracers (A 600) with refined patches");
+    no(p->A505==1 && (p->B98==2 || p->B99==1 || p->B99==2),"the relaxation zones in the step (A 505 1) with refined patches");
     no(amr->sy==0,"refined patches on a grid with one cell in y");
     }
     no(p->G7==1,"subcycling (G 7 1)");
