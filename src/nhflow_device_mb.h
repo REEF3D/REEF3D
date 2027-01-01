@@ -43,7 +43,9 @@ struct nhf_arena;
 struct nhflow_stage_obj;
 
 //  NHFLOW on a device (N 60) on the multi-block grid (G 50 1 with the blocks of DIVEMesh R 20 1) and with refined patches
-//  (G 1, static boxes G 10): the hydrostatic semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank.  Every grid
+//  (G 1, static boxes G 10): the semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank, on the blocks with the
+//  second-order time levels, the non-hydrostatic pressure (A 520 > 0: one coupled system of eta and phi for all blocks,
+//  nhflow_device::nh_team_solve) and the relaxation and beach zones of the blocks (B 522 methods 1, 2).  Every grid
 //  (the native grid, the blocks 1.., the patches of the levels 1..) has its own nhflow_device, all in one memory (nhf_arena),
 //  so that the cells around the blocks and the ring of the native grid take the values of the cells they stand for on the
 //  device (nhk_mbfill), and the patches their cells around them, the coarse faces next to them and the covered cells

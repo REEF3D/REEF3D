@@ -532,6 +532,10 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
         pp->amr_follow(*p);
     }
 
+    // the beaches of the blocks: the explicit step of the native grid, also where that has no waves and no zones itself
+    // (nhflow_momentum_SI::beach_weights)
+    nhflow_momentum_SI::beach_step_explicit(p,d,pgc);
+
     // A 560: the turbulence of the patches and the old time level of the blocks (level 0 and the blocks have made
     // their step before the momentum, turb_composite0)
     turb_step(p,pgc);

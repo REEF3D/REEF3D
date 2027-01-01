@@ -84,6 +84,10 @@ public:
     void P_relax(lexer*,ghostcell*,double*) override;
     void WL_relax(lexer*,ghostcell*,slice&,slice&) override;
     void turb_relax_nhflow(lexer*,fdm_nhf*,ghostcell*,double*) override;
+    void zones_ready(lexer *p,ghostcell *pgc) {if(!rzone.empty() && gen_waves) wave_on(p,pgc);}
+    // the zones for the device (N 60, nhflow_device_waves.h), as iowave::nhflow_device_zones
+    std::string nhflow_device_zones(lexer*,nhflow_device_waves*) override;
+    void nhflow_device_zones_time(lexer*,double t,double &phase,double &ramp,int &on) override;
 
     // SFLOW relaxation and beach zones (B 522 methods 1, 2), as iowave_sflow_relax.cpp: eta, the depth-averaged
     // velocities (the waves averaged over B 160 + 1 levels), the non-hydrostatic pressure

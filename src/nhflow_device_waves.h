@@ -45,6 +45,10 @@ struct nhflow_device_waves
     //  k x of the column (the cached coordinate of the wave, iowave::xgen) in [0, 2 pi)
     std::vector<double> kx;
 
+    //  B 95 acts on the zones: the targets at the stage, the factors to the power dt/B 95 (wavegen_stage_nhflow; on the
+    //  native grid with B 98 2, on a block with the waves of the zones)
+    bool stage=false;
+
     //  the switches of the targets (iowave u_switch .. h_switch)
     int us=1, vs=1, ws=1, hs=1;
 
