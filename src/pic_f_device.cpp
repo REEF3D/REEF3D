@@ -77,6 +77,7 @@ struct pic_dev
     std::vector<int> in, at, list, num;     // dev_sort: column and k of a particle; the particles by columns; those of each part
 
     // REEF3D_CFD_DEVICE_TIME=1
+    double tk[CFK_N]={};
     double tbuild=0.0, tsend=0.0, tkern=0.0, tread=0.0;
     long nbuild=0, nhost=0;
 
@@ -410,11 +411,14 @@ bool pic_f::dev_regroup(lexer *p, cfd_host_par H, long add)
     H.ni=int(pd->np);
     H.first = add>0 ? 1 : 0;
 
+    double u = t;
     pd->dev->launch(CFK_pleave,H);
     pd->dev->launch(CFK_pcount,H);
 
     if(!pd->dev->sync(err))
     return dev_broken(p,err);
+
+    u = tick(pd->tk[CFK_pcount],u);
 
     pd->col.resize(ncol+1);
     long sum = 0;
@@ -442,6 +446,8 @@ bool pic_f::dev_regroup(lexer *p, cfd_host_par H, long add)
     if(!pd->dev->sync(err))
     return dev_broken(p,err);
 
+    tick(pd->tk[CFK_pcopy],u);
+
     pd->cur = b;
     pd->np = sum;
     pd->devok = true;
@@ -462,6 +468,9 @@ template<class T> bool pic_f::dev_carry(lexer *p, cfd_host_par H, long long &lef
 
     if(!pd->dev->sync(err))
     return dev_broken(p,err);
+
+    double u = t;
+    tick(pd->tk[CFK_pgo],u);
 
     unsigned char *go = pd->dev->bytes()+pd->bGO;
     const long np = pd->np;
@@ -871,6 +880,7 @@ bool pic_f::dev_run(lexer *p, int kernel, const cfd_host_par &H)
     if(!pd->dev->sync(err))
     return dev_broken(p,err);
 
+    tick(pd->tk[kernel],t);
     tick(pd->tkern,t);
     return true;
 }
@@ -1450,6 +1460,21 @@ void pic_f::dev_time(lexer *p, long steps)
     const double s = double(steps);
     std::cout<<"PIC time on the device: per step sort "<<pd->tbuild/s<<" ("<<double(pd->nbuild)/s<<" times) + send "<<pd->tsend/s
              <<" + kernels "<<pd->tkern/s<<" + read "<<pd->tread/s<<" s; particles left to the host "<<double(pd->nhost)/s<<std::endl;
+
+    const char *name[CFK_N] = {
+#define CFK_NAME(n) #n,
+    CFK_KERNELS(CFK_NAME)
+#undef CFK_NAME
+    };
+
+    std::cout<<"PIC kernels: per step";
+    for(int k=0; k<CFK_N; ++k)
+    if(pd->tk[k]>0.0)
+    {
+    std::cout<<" "<<name[k]<<" "<<pd->tk[k]/s;
+    pd->tk[k] = 0.0;
+    }
+    std::cout<<" s"<<std::endl;
 
     pd->tbuild = pd->tsend = pd->tkern = pd->tread = 0.0;
     pd->nbuild = pd->nhost = 0;
