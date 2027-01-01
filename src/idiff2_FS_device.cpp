@@ -405,6 +405,23 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
             }
         }
 
+        // the direct forcing of a body that moves: the cells in and next to it, with room for a hull that goes under
+        if(p->mpi_size==1 && p->X10>0 && p->solidread==0 && p->toporead==0)
+        {
+            long nf = 0;
+
+            LOOP
+            if(a->fb(i,j,k)<2.0*MAX3(p->DXN[IP],p->DYN[JP],p->DZN[KP]))
+            ++nf;
+
+            for(int d=0; d<3; ++d)
+            {
+            capf[d] = nf + nf/2 + 4096;
+            fm[d].b = nb; nb += 4*capf[d];
+            fm[d].t = o;  o += 3*capf[d];
+            }
+        }
+
         // the direct forcing of solids and the bed: the cells within their band (Hsolidface: X 41)
         if(p->mpi_size==1 && (p->solidread>0 || p->toporead>0))
         {
@@ -1140,6 +1157,97 @@ bool idiff2_FS_device::force(lexer *p, fdm *a, const std::vector<int>* const l[3
         said = true;
     }
 
+    force_run(p,a,false);
+
+    return true;
+}
+
+bool idiff2_FS_device::force_body(lexer *p, fdm *a, const std::vector<int>* const l[3], const std::vector<double>* const w[3], const std::vector<double>* const ub[3])
+{
+    if(dev==nullptr || failed || !device_ghosts())
+    return false;
+
+    for(int c=0; c<3; ++c)
+    if(long(l[c]->size())>capf[c])
+    {
+        static bool said = false;
+        if(!said && p->mpirank==0)
+        cout<<"N 60 "<<p->N60<<": the direct forcing of the body on the host (more cells than at the start)"<<endl;
+        said = true;
+
+        return false;
+    }
+
+    fgen = -1;
+
+    for(int c=0; c<3; ++c)
+    {
+        const std::vector<int> &q = *l[c];
+        fm[c].n = long(q.size());
+
+        if(fm[c].n==0)
+        continue;
+
+        dev->put(fm[c].t,w[c]->data(),fm[c].n);
+        dev->put(fm[c].t+2*capf[c],ub[c]->data(),fm[c].n);
+
+        unsigned char *b = dev->bytes() + fm[c].b;
+        host_range(fm[c].n,[&](long m0, long m1)
+        {
+            for(long m=m0; m<m1; ++m)
+            for(int r=0; r<4; ++r)
+            b[4*m+r] = (unsigned char)((q[size_t(m)]>>(8*r))&255);
+        });
+    }
+
+    static bool said = false;
+    if(!said && p->mpirank==0)
+    cout<<"N 60 "<<p->N60<<": the direct forcing of the body on the device, "<<fm[0].n<<" + "<<fm[1].n<<" + "<<fm[2].n<<" cells"<<endl;
+    said = true;
+
+    force_run(p,a,true);
+
+    return true;
+}
+
+void idiff2_FS_device::held_list(const std::vector<int> &l, field &u, field &v, field &w)
+{
+    field *f[3] = {&u,&v,&w};
+
+    if(l.empty())
+    return;
+
+    // (with their ghost cells, which the solve leaves to who needs them)
+    for(int c=0; c<3; ++c)
+    if(hgc[c])
+    ghost_launch(hp,c,0,hoff[c]);
+
+    // as flush(): only what the solve and the ghost kernel make, a face on a wall is that of the host
+    std::vector<int> t;
+
+    for(int c=0; c<3; ++c)
+    {
+        const unsigned char *ok = hgc[c] ? back[c].data() : in[c].data();
+        t.clear();
+
+        for(const int q : l)
+        if(ok[q])
+        t.push_back(q);
+
+        if(!t.empty())
+        dev->get_list(hoff[c],t.data(),long(t.size()),f[c]->V);
+    }
+
+    if(device_ghosts() && (hp->Y40==1 || hp->Y40==3))
+    {
+    hpgc->dgcpol(hp,u,hp->dgc1,hp->dgc1_count);
+    hpgc->dgcpol(hp,v,hp->dgc2,hp->dgc2_count);
+    hpgc->dgcpol(hp,w,hp->dgc3,hp->dgc3_count);
+    }
+}
+
+void idiff2_FS_device::force_run(lexer *p, fdm *a, bool body)
+{
     const long db = dev->view_base();
 
     for(int c=0; c<3; ++c)
@@ -1147,6 +1255,8 @@ bool idiff2_FS_device::force(lexer *p, fdm *a, const std::vector<int>* const l[3
     {
         cfd_host_par H;
         H.pi=PI;
+        H.first=body ? 1 : 0;
+        H.aF=int(db+fm[c].t+(body ? 2*capf[c] : 0));
         H.ni=int(fm[c].n);
         H.aU=int(db+hoff[c]);
         H.aX0=int(db+fm[c].t);
@@ -1159,8 +1269,6 @@ bool idiff2_FS_device::force(lexer *p, fdm *a, const std::vector<int>* const l[3
     }
 
     fforced = a;
-
-    return true;
 }
 
 // the largest force |w u|/dt of force() for the time step, as momentum_forcing_start takes it on the host

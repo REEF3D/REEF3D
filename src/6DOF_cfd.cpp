@@ -100,6 +100,9 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
 {
     sixdof_prof::scope ps_(sixdof_prof::other);
     
+    const bool box = boxed(p,a);
+
+    if(!box)
     setup(p,a,pgc);
     
     // external dynamics (REEF3D::CORAL): the bodies are connected before their first stage
@@ -143,8 +146,20 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
         
         fb_obj[nb]->amr_own = (fbown!=nullptr) ? fbown->V : nullptr;
         
+        if(!box)
+        {
         fb_obj[nb]->update_forcing(p,a,pgc,uvel,vvel,wvel,fx,fy,fz,iter);
-        
+        fb_obj[nb]->box_forced(p);
+        }
+
+        else
+        {
+            fb_obj[nb]->forcing_box(p,a,pgc);
+
+            if(!list_only)
+            fb_obj[nb]->forcing_fields(p,uvel,vvel,wvel,fx,fy,fz,iter);
+        }
+
         if(finalize)
         fb_obj[nb]->deform_step_end();
         
@@ -184,7 +199,8 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
     for (int nb=0; nb<number6DOF;++nb)
     fb_obj[nb]->actuator_forcing(p,a,pgc,fx,fy,fz);
     
-    // ghostcell update
+    // ghostcell update (in a box: momentum_forcing does it where a flag has changed)
+    if(!box)
     pgc->gcdf_update(p,a);
 }
 

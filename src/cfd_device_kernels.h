@@ -141,7 +141,8 @@ Architect: Hans Bihs
 //                 component along the wall, -1 none); |U| from u and the mean of the other component over its four
 //                 points around u, the three velocities at aF, aV, aW
 //    cfk_force    one cell of a list (four bytes per cell at bM): the direct forcing of a solid that does not move,
-//                 r = w u and u -= r in the field aU with the weights from aX0; r into the list aYO
+//                 r = w u and u -= r in the field aU with the weights from aX0; r into the list aYO; first 1: of a body
+//                 that moves, r = w (u - ub) with its velocities ub from aF
 //
 //  The k-omega model of the one-step scheme (komega_IM1 with T 12 5: komega_device.h). bM: four bytes per cell in
 //  blocks of the size of a field (bit 0-5 of the first: the face x-, x+, y-, y+, z-, z+ without a gradient, bit 6 a
@@ -1585,7 +1586,10 @@ CFK_INL void cfk_force(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int o = P.bM + 4*g;
     const int q = P.aU + B[o] + 256*(B[o+1] + 256*(B[o+2] + 256*B[o+3]));
-    const sfr r = F[P.aX0 + g]*F[q];
+    sfr r = F[P.aX0 + g]*F[q];
+
+    if(P.first==1)
+    r = F[P.aX0 + g]*(F[q] - F[P.aF + g]);
 
     F[P.aYO + g] = r;
     F[q] = F[q] - r;

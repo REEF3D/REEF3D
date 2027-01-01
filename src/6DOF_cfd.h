@@ -71,6 +71,12 @@ public:
     void jsource2D(lexer*,fdm2D*,ghostcell*) override final;
 
 
+    // N 60 on one rank, one body, no solids and no bed: the body works in a box around the hull (6DOF_obj_cfd_box.cpp).
+    // list_only: start_cfd leaves the forcing of the stage in the list of the body (object(0)->forcing_cells ...) and
+    // reads the velocities in the cells of forcing_shell() only; else it goes into fx, fy, fz
+    bool boxed(lexer *p, fdm *a) const {return number6DOF==1 && pext==nullptr && !amr_predict && fb_obj[0]->box_ready(p,a);}
+    bool list_only = false;
+
     // the bodies, for the CFD mesh refinement (cfd_amr)
     int objects() const {return number6DOF;}
     sixdof_obj_cfd* object(int nb) {return fb_obj[nb];}

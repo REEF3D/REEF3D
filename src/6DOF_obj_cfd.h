@@ -122,6 +122,19 @@ public:
     // added to the forcing terms fx, fy, fz of the stage (water part of the cells outside the body)
     void actuator_forcing(lexer*, fdm*, ghostcell*, field&, field&, field&);
     
+    // N 60 on one rank, no solids and no bed: the body in a box of cells around the hull (6DOF_obj_cfd_box.cpp). ready: the
+    // fields of the whole grid have been made once. The forcing of the stage: the faces, the weights w, the velocities of
+    // the body ub, u += w (ub - u); shell: the cells whose velocities the loads read
+    bool box_on(lexer*) const;
+    bool box_ready(lexer*, fdm*) const;
+    void box_forced(lexer *p) {if(box_state==1) box_state = 2;}
+    void forcing_box(lexer*, fdm*, ghostcell*);
+    void forcing_fields(lexer*, field&, field&, field&, field&, field&, field&, int iter);
+    const std::vector<int>& forcing_cells(int d) const {return flist_[d];}
+    const std::vector<double>& forcing_weights(int d) const {return fwgt_[d];}
+    const std::vector<double>& forcing_velocities(int d) const {return fvel_[d];}
+    const std::vector<int>& forcing_shell() const {return shell_;}
+
     using sixdof_obj::print_vtp;
 
     // mesh refinement (cfd_amr, 6DOF_obj_cfd_amr.cpp): the level set of the body on the grid of a
@@ -195,6 +208,20 @@ private:
     vector<double> fbc_tri, fbc_v;
     const fdm *fbc_a = nullptr;
     
+    void box_place(lexer*, int*, int*);
+    bool box_sides(lexer*, const int*) const;
+    void box_begin(lexer*, fdm*);
+    void box_shell(lexer*, fdm*);
+    void cast_box(lexer*, fdm*, ghostcell*);
+    void reini_box(lexer*, fdm*, ghostcell*);
+    int box_b[6] = {0,0,0,0,0,0}, box_h[6] = {0,0,0,0,0,0};     // band and hull now
+    int box_w[6] = {0,0,0,0,0,0};                               // the hull now and before: the cells to write
+    int box_state = 0;                                          // 1: the cast of the whole grid is made, 2: its forcing too
+    const fdm *box_a = nullptr;
+    std::vector<int> rcell_, shell_, flist_[3];
+    std::vector<double> rval_, fwgt_[3], fvel_[3];
+    std::vector<unsigned char> mark_;
+
     fieldint5 cutl,cutr,fbio;
     reinidisc *prdisc;
     field4a f, frk1, L, dt;

@@ -785,7 +785,7 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
 
         quiet_pre = forcing_state(p,a,pgc,p6dof,pfsi);
 
-        if(quiet_pre!=QUIET && !(quiet_pre==STATIC && fon))
+        if(quiet_pre!=QUIET && !((quiet_pre==STATIC || quiet_pre==BODY) && fon))
         hd = nullptr;
     }
 

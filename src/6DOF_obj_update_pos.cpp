@@ -51,10 +51,21 @@ void sixdof_obj_cfd::update_trimesh_3D(lexer *p, fdm *a, ghostcell *pgc, bool fi
     // the triangles as at the last cast on this grid (a fixed body, or a body at rest): the level set
     // of that cast. The ray cast and the reinitialisation of a fixed hull took more than half of the
     // run time at every stage (a fixed cage in a current); the level set is the same to the bit.
+    const bool boxed = box_ready(p,a);
+
     if(fb_unchanged(p,a,pgc))
     {
+        // (in a box: nobody else writes fb)
+        if(!boxed)
         std::copy(fbc_v.begin(),fbc_v.end(),a->fb.V);
         return;
+    }
+
+    if(boxed)
+    {
+    cast_box(p,a,pgc);
+    fb_store(p,a);
+    return;
     }
 
     // Update floating level set function
@@ -64,6 +75,9 @@ void sixdof_obj_cfd::update_trimesh_3D(lexer *p, fdm *a, ghostcell *pgc, bool fi
     pgc->start4a(p,a->fb,50);
     
     fb_store(p,a);
+
+    if(box_on(p))
+    box_begin(p,a);
 }
 
 // true on all ranks if the triangles of the body are those of the last cast on the grid of a (bitwise),
@@ -114,6 +128,8 @@ void sixdof_obj_cfd::fb_store(lexer *p, fdm *a)
         fbc_tri[c++] = t[q][e];
     }
     
+    // (in a box the field itself is kept)
+    if(!box_ready(p,a))
     fbc_v.assign(a->fb.V, a->fb.V + p->imax*p->jmax*p->kmax);
     fbc_a = a;
 }

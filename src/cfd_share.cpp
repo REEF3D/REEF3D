@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include<cmath>
 #include<cstdlib>
 #include<iostream>
+#include<algorithm>
 
 namespace
 {
@@ -173,4 +174,65 @@ void cfd_share::compare(const char *name, const double *V, cfd_device *root, lon
     std::cout<<"N 60 SHARE CHECK FAILED: the "<<name<<" on the device is not that of the host in "<<bad<<" entries, the first "
              <<first<<", the largest difference "<<worst<<" (step "<<step<<")"<<std::endl;
     }
+}
+
+namespace
+{
+const double *box_fb = nullptr;     // the level set the boxes belong to
+bool box_good = false, box_hull = false;
+int box_c[6] = {0,0,0,0,0,0}, box_h[6] = {0,0,0,0,0,0};
+
+bool box_empty(const int *b)
+{
+    return b[1]<=b[0] || b[3]<=b[2] || b[5]<=b[4];
+}
+}
+
+void cfd_body_box::moved(const double *fb, const int *c, const int *now)
+{
+    if(fb!=box_fb)
+    drop();
+
+    box_fb = fb;
+    const bool none = box_empty(box_c);
+
+    for(int d=0; d<3; ++d)
+    {
+        box_c[2*d]   = none ? c[2*d]   : std::min(box_c[2*d],c[2*d]);
+        box_c[2*d+1] = none ? c[2*d+1] : std::max(box_c[2*d+1],c[2*d+1]);
+    }
+
+    std::copy(now,now+6,box_h);
+    box_hull = true;
+}
+
+void cfd_body_box::done()
+{
+    box_good = box_fb!=nullptr;
+    std::fill(box_c,box_c+6,0);
+}
+
+void cfd_body_box::drop()
+{
+    box_fb = nullptr;
+    box_good = box_hull = false;
+    std::fill(box_c,box_c+6,0);
+}
+
+bool cfd_body_box::changed(const double *fb, int *b)
+{
+    if(!box_good || fb!=box_fb)
+    return false;
+
+    std::copy(box_c,box_c+6,b);
+    return true;
+}
+
+bool cfd_body_box::hull(const double *fb, int *b)
+{
+    if(!box_hull || fb!=box_fb)
+    return false;
+
+    std::copy(box_h,box_h+6,b);
+    return true;
 }

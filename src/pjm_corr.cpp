@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"forcing_share.h"
 #include"solid_aperture.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"cfd_ghost_device.h"
 #include"fdm.h" 
 #include"ghostcell.h"
@@ -324,7 +325,15 @@ static void body_press_extend(lexer *p, fdm *a, ghostcell *pgc, int gcval)
     const bool single = gfm_single(p);
 
     std::vector<std::array<int,3>> cell;
-    LOOP
+    int b[6] = {0,p->knox,0,p->knoy,0,p->knoz};
+    // (N 60: only around the hull)
+    if(p->N60>0 && p->mpi_size==1 && p->amr_patch==0)
+    cfd_body_box::hull(a->fb.V,b);
+
+    for(i=b[0]; i<b[1]; ++i)
+    for(j=b[2]; j<b[3]; ++j)
+    for(k=b[4]; k<b[5]; ++k)
+    PCHECK
     if(a->fb(i,j,k)<0.0 && (!single || pic_gfm_water(p,a,i,j,k)))
     cell.push_back({i,j,k});
 

@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"lexer.h"
+#include"host_threads.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"reinidisc_f.h"
@@ -201,10 +202,10 @@ double reinidisc_f::hold_term(lexer *p, const double *F, const double *H) const
 // L of the cell i,j,k; 0 where fixed_interface keeps the cell.
 // The values are bitwise those of the former disc with ddweno_nug::ddwenox/y/z; the cell is worked out
 // on local variables (dir5 above, weno5_nug of weno_nug_func.h).
-double reinidisc_f::lval(lexer *p, fdm *a, field &f)
+// (i, j, k: the arguments, not the indices of increment)
+inline __attribute__((always_inline)) double reinidisc_f::lval_at(lexer *p, const double *F, int i, int j, int k) const
 {
     const long sI = (long)p->jmax*p->kmax, sJ = p->kmax;
-    const double *const F = f.V + (IJK);
 
     if(fixed_interface)
     if(!((F[0]>=0.0 && F[sI]>=0.0 && F[-sI]>=0.0 && F[sJ]>=0.0 && F[-sJ]>=0.0 && F[1]>=0.0 && F[-1]>=0.0)
@@ -237,6 +238,26 @@ double reinidisc_f::lval(lexer *p, fdm *a, field &f)
     L += hold_term(p,F,held + (IJK));
 
     return L;
+}
+
+double reinidisc_f::lval(lexer *p, fdm *a, field &f)
+{
+    return lval_at(p,f.V + (IJK),i,j,k);
+}
+
+void reinidisc_f::start_list(lexer *p, const field &f, const std::vector<int> &cell, std::vector<double> &L) const
+{
+    const int sj = p->kmax, si = p->jmax*p->kmax;
+    L.resize(cell.size());
+
+    host_range(long(cell.size()),[&](long m0, long m1)
+    {
+        for(long m=m0; m<m1; ++m)
+        {
+            const int q = cell[size_t(m)];
+            L[size_t(m)] = lval_at(p,f.V+q,q/si+p->imin,(q/sj)%p->jmax+p->jmin,q%sj+p->kmin);
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------------------------

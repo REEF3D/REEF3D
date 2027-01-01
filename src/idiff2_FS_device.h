@@ -163,6 +163,10 @@ public:
     // cells again. The largest force goes to p->fbmax (and a->maxF, G, H in the first steps) with flush().
     // false: nothing done (the ghost cells are those of the host, or there is no room)
     bool force(lexer*, fdm*, const std::vector<int>* const l[3], const double* const w[3], long gen);
+    // ... of a body that moves: u += w (ub - u) in the cells l, w and ub in the order of the list
+    bool force_body(lexer*, fdm*, const std::vector<int>* const l[3], const std::vector<double>* const w[3], const std::vector<double>* const ub[3]);
+    // the held velocities in the cells l to their fields
+    void held_list(const std::vector<int> &l, field&, field&, field&);
     void held_ghost(lexer*, int c);
     // for work on the held velocities after the projection (cfd_singlephase_device), with device_ghosts(): the ghost
     // cells as the host has them after a projection (gcv 10, 11, 12); is a cell one flush() brings to the host; the cells
@@ -289,6 +293,7 @@ private:
     long capf[3] = {0,0,0}, fgen = -1, nbyte = 0;
     fdm *fforced = nullptr;                        // the largest force of the held velocities is still on the device
     void force_max();
+    void force_run(lexer*, fdm*, bool body);
 
     // the wall law
     ghost_place wm[3];
