@@ -1,0 +1,20 @@
+{
+  "solver": "nhflow",
+  "time": 60.0,
+  "np": 1,
+  "description": "Semi-implicit NHFLOW (A 510 11). A lagoon closed by walls two cells thick inside a basin with open tidal edges on all four sides (B 520 methods 3, 4, 5): the walls face the same way as the edges and must stay closed (open_edge.h). The volume of the lagoon (half of it 1 m higher at the start) is constant, the water outside does not see it.",
+  "tags": [
+    "quick",
+    "3d",
+    "nhflow",
+    "si",
+    "tide",
+    "iowave",
+    "bc_zone",
+    "solid"
+  ],
+  "covers": [
+    "walls of solids inside open edges B 520",
+    "nhflow_momentum_SI bc_setup"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+ "np": 1,
+ "steps": 200,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "d1_2"
+ ],
+ "description": "Three lumps of water fall through a wind of 30 m/s (A 570 2, A 571) above a pool with a wall: they come apart into drops, the wind takes the drops along (F 81 1).",
+ "covers": [
+  "pic_air: drag, breakup, wind profile, the air taken along",
+  "pic_f::tear, pic_f::lump: the pieces of water in the air",
+  "pic_air::keep: density and viscosity of the air, before the single phase gives them the values of the water"
+ ],
+ "architect": "Hans Bihs",
+ "check_rtol": 0.0001
+}
