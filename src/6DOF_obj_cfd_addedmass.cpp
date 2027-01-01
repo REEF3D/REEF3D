@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"output_folder.h"
 #include"reefckpt.h"
 #include"pic_gfm.h"
+#include"pjm_corr_device.h"
 #include<sys/stat.h>
 
 // X 14 11: the added mass of the hull on the grid (CFD, as NHFLOW X 15 11, 6DOF_obj_nhflow_addedmass.cpp)
@@ -210,6 +211,20 @@ void sixdof_obj_cfd::added_mass_run(lexer *p, fdm *a, ghostcell *pgc, const am_s
 // the pressure of the unit acceleration (velocity unit(x,y,z,c) of the hull) on the grid without refinement, am_p_[qn]
 int sixdof_obj_cfd::added_mass_solve(lexer *p, fdm *a, ghostcell *pgc, solver *psolv, int qn, const am_unit &unit)
 {
+    // N 60: the projection of this step was made on the device, its matrix is there (a->M was not filled)
+    if(p->N60>0 && pjm_corr_device::takes_unit(p))
+    {
+        if(am_p_[qn]==nullptr)
+        {
+        am_p_[qn] = new field4(p);
+        
+        LOOP
+        (*am_p_[qn])(i,j,k) = 0.0;
+        }
+        
+        return pjm_corr_device::unit_solve(p,a,pgc,qn,unit,*am_p_[qn]);
+    }
+    
     if(am_u_==nullptr)
     {
     am_u_ = new field1(p);

@@ -173,6 +173,13 @@ void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pg
 	cout<<"piter: "<<p->solveriter<<"  ptime: "<<setprecision(3)<<ptime<<endl;
 }
 
+static void body_press_extend(lexer*, fdm*, ghostcell*, int);
+
+static bool body_press_on(const lexer *p)
+{
+    return p->X10>0 && p->X198==0 && (p->X49>0 || p->N40==5 || p->N40==6);
+}
+
 // The projection on the device (pjm_corr_device.h): the host sets the ghost cells of the velocities
 // before, and the reference of the pressure with its ghost cells after. false: nothing is changed but
 // the ghost cells of the velocities, and the projection of the host runs
@@ -255,6 +262,10 @@ bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, fi
     if(!gfm_single(p))
     reference_start(p,a,pgc);
     cfd_host_start4(p,pgc,a->press,gcval_press);
+
+    // (the pressure inside the floating bodies, as in amr_finish)
+    if(body_press_on(p))
+    body_press_extend(p,a,pgc,gcval_press);
     prj_lap(PT_PRESS);
 
     return true;
@@ -391,7 +402,7 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
     // (not with X 198: the bodies take their motion from the predicted velocity inside the hull, and the pressure there
     // is part of it.  Not with the stages of N 40 2, 3, 4 and the open projection: the light box stopped with them all the
     // same, later, and a swimming fish was 7 % slower, further from X 198 2)
-    if(p->X10>0 && p->X198==0 && (p->X49>0 || p->N40==5 || p->N40==6))
+    if(body_press_on(p))
     body_press_extend(p,a,pgc,gcval_press);
 
     prj_lap(PT_PRESS);

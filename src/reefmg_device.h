@@ -232,6 +232,9 @@ public:
     //  side of the system of which f(0) is the residual; 0 elsewhere): the residual of the system below floor |b| (as
     //  N 44 of the host's solves).  0: tol alone (the default)
     void set_floor(float floor,int a=RMG_KT){kfloor=floor; kfarr=a;}
+    //  The next solve from the start value x0 (level 0, 0 in the cells that are not active): the right-hand side b becomes
+    //  b - A x0, a copy of b goes to RMG_KT for set_floor; the solution is x0 plus RMG_U. The device must be idle
+    void start_from(const std::function<void(float*)> &x0);
     //  krylov_gpu stops at the residual target (2-norm of the rows of level 0) as well, however small the residual of
     //  the start is (0: off); krylov_start: that of the start of the last krylov_gpu (after its wait)
     void set_target(float target){ktarget=target;}

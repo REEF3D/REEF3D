@@ -536,6 +536,16 @@ void reefmg_device::queue_min(int nuse,int pre,int post,int sweepstyle,int coars
     k_kred(RMG_KOP_MR,0,0.0f,0.0f,false);
 }
 
+void reefmg_device::start_from(const std::function<void(float*)> &x0)
+{
+    using namespace rmg_kern;
+    x0((float*)arr(0,RMG_KY));
+    kgate=-1;
+    k_axpy3(0,RMG_KT,0.0f,RMG_F,1.0f,RMG_F,0.0f);
+    k_apply(0,-1,RMG_KY,RMG_KV);
+    k_axpy3(0,RMG_F,1.0f,RMG_KV,-1.0f,RMG_KV,0.0f);
+}
+
 int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
                               double tol,int maxit,double &relres)
 {
