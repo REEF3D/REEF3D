@@ -250,14 +250,21 @@ void reinidisc_f::start_list(lexer *p, const field &f, const std::vector<int> &c
     const int sj = p->kmax, si = p->jmax*p->kmax;
     L.resize(cell.size());
 
-    host_range(long(cell.size()),[&](long m0, long m1)
+    // (a cell is some 30 ns of work: in threads from a few thousand cells on)
+    const long n = long(cell.size()), grain = 512;
+    auto part = [&](int q0, int q1)
     {
-        for(long m=m0; m<m1; ++m)
+        for(long m=q0*grain; m<MIN(n,q1*grain); ++m)
         {
             const int q = cell[size_t(m)];
             L[size_t(m)] = lval_at(p,f.V+q,q/si+p->imin,(q/sj)%p->jmax+p->jmin,q%sj+p->kmin);
         }
-    });
+    };
+
+    if(host_par_on() && n>=2048)
+    host_par(int((n+grain-1)/grain),part);
+    else
+    part(0,int((n+grain-1)/grain));
 }
 
 // ---------------------------------------------------------------------------------------------

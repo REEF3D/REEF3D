@@ -69,6 +69,22 @@ void box_union(const int *b, const int *c, int *u)
     }
 }
 
+// f(0,n) in threads from less work on than host_par_if, which is for plain copies: a cell costs more here
+template<class F> void box_par(int n, long work, F &&f)
+{
+    if(host_par_on() && work>=16384)
+    host_par(n,f);
+    else
+    f(0,n);
+}
+
+// m0 .. m1 of a list, in parts of 512
+template<class F> void box_list(long n, F &&f)
+{
+    const long grain = 512;
+    box_par(int((n+grain-1)/grain),16*n,[&](int q0, int q1){f(long(q0)*grain,MIN(n,long(q1)*grain));});
+}
+
 // f(q,i,j,k) for the cells of the box in threads, i, j, k local
 template<class F> void box_loop(lexer *p, const int *b, F &&f)
 {
@@ -76,7 +92,7 @@ template<class F> void box_loop(lexer *p, const int *b, F &&f)
     if(ni<=0 || nj<=0 || nk<=0)
     return;
 
-    host_par_if(ni,long(ni)*nj*nk,[&](int i0, int i1)
+    box_par(ni,long(ni)*nj*nk,[&](int i0, int i1)
     {
         for(int i=b[0]+i0; i<b[0]+i1; ++i)
         for(int j=b[2]; j<b[3]; ++j)
@@ -196,7 +212,7 @@ void sixdof_obj_cfd::box_shell(lexer *p, fdm *a)
     const int ni = r[1]-r[0];
     std::vector<std::vector<int>> part(static_cast<size_t>(ni));
 
-    host_par_if(ni,long(ni)*(r[3]-r[2])*(r[5]-r[4]),[&](int i0, int i1)
+    box_par(ni,long(ni)*(r[3]-r[2])*(r[5]-r[4]),[&](int i0, int i1)
     {
         for(int i=r[0]+i0; i<r[0]+i1; ++i)
         for(int j=r[2]; j<r[3]; ++j)
@@ -239,6 +255,7 @@ void sixdof_obj_cfd::cast_box(lexer *p, fdm *a, ghostcell *pgc)
     g.js = band[2]; g.je = band[3];
     g.ks = band[4]; g.ke = band[5];
 
+    // (in slabs across the rays: a slab writes its own cells only)
     if(!box_none(band))
     for(int it=0; it<2; ++it)
     {
@@ -248,10 +265,26 @@ void sixdof_obj_cfd::cast_box(lexer *p, fdm *a, ghostcell *pgc)
         for(int d=0; d<3; ++d)
         if(d!=1 || p->j_dir==1)
         {
-            if(it==0)
-            georay.cart_io(p,d,tri_x,tri_y,tri_z,tstart[qn],tend[qn],g,io,cutl.V,cutr.V);
-            else
-            georay.cart_dist(p,d,tri_x,tri_y,tri_z,tstart[qn],tend[qn],g,io,fb);
+            // the longer of the two other directions
+            int c = (d==0) ? 1 : 0;
+            const int c2 = (d==2) ? 1 : 2;
+            if(band[2*c2+1]-band[2*c2] > band[2*c+1]-band[2*c])
+            c = c2;
+
+            const int n = band[2*c+1]-band[2*c];
+
+            box_par(n,long(tend[qn]-tstart[qn])*16,[&](int m0, int m1)
+            {
+                geo_cart h = g;
+                int *lo[3] = {&h.is,&h.js,&h.ks}, *hi[3] = {&h.ie,&h.je,&h.ke};
+                *lo[c] = band[2*c] + m0;
+                *hi[c] = band[2*c] + m1;
+
+                if(it==0)
+                georay.cart_io(p,d,tri_x,tri_y,tri_z,tstart[qn],tend[qn],h,io,cutl.V,cutr.V);
+                else
+                georay.cart_dist(p,d,tri_x,tri_y,tri_z,tstart[qn],tend[qn],h,io,fb);
+            });
         }
     }
 
@@ -317,7 +350,7 @@ void sixdof_obj_cfd::reini_box(lexer *p, fdm *a, ghostcell *pgc)
     part.resize(size_t(ni));
 
     // the surface, spread along k and j
-    host_par_if(ni,nb,[&](int i0, int i1)
+    box_par(ni,nb,[&](int i0, int i1)
     {
         std::vector<unsigned char> t(static_cast<size_t>(nj)*nk);
 
@@ -349,7 +382,7 @@ void sixdof_obj_cfd::reini_box(lexer *p, fdm *a, ghostcell *pgc)
     });
 
     // ... and along i
-    host_par_if(ni,nb,[&](int i0, int i1)
+    box_par(ni,nb,[&](int i0, int i1)
     {
         std::vector<unsigned char> t(static_cast<size_t>(nk));
 
@@ -398,7 +431,7 @@ void sixdof_obj_cfd::reini_box(lexer *p, fdm *a, ghostcell *pgc)
     {
         prd->start_list(p,a->fb,rcell_,rval_);
 
-        host_range(nc,[&](long m0, long m1)
+        box_list(nc,[&](long m0, long m1)
         {
             for(long m=m0; m<m1; ++m)
             {
@@ -412,7 +445,7 @@ void sixdof_obj_cfd::reini_box(lexer *p, fdm *a, ghostcell *pgc)
 
         prd->start_list(p,frk1,rcell_,rval_);
 
-        host_range(nc,[&](long m0, long m1)
+        box_list(nc,[&](long m0, long m1)
         {
             for(long m=m0; m<m1; ++m)
             {
@@ -475,7 +508,7 @@ void sixdof_obj_cfd::forcing_box(lexer *p, fdm *a, ghostcell *pgc)
         std::vector<std::vector<int>> pl(static_cast<size_t>(ni));
         std::vector<std::vector<double>> pw(static_cast<size_t>(ni)), pu(static_cast<size_t>(ni));
 
-        host_par_if(ni,8L*ni*(b[3]-b[2])*(b[5]-b[4]),[&](int i0, int i1)
+        box_par(ni,8L*ni*(b[3]-b[2])*(b[5]-b[4]),[&](int i0, int i1)
         {
             for(int i=b[0]+i0; i<b[0]+i1; ++i)
             for(int j=b[2]; j<b[3]; ++j)
