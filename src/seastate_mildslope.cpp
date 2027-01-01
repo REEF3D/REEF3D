@@ -91,8 +91,8 @@ namespace
 }
 
 seastate_mildslope::seastate_mildslope(int nx_, int ny_, double dx_, const std::vector<double> &depth, double h0_,
-                                       const std::vector<double> &shape, bool low_, bool high_)
-    : nx(nx_), ny(ny_), ramp(8), pml(12), low(low_), high(high_), dx(dx_), h0(h0_)
+                                       const std::vector<double> &shape, bool low_, bool high_, int ramp_)
+    : nx(nx_), ny(ny_), ramp(ramp_), pml(12), low(low_), high(high_), dx(dx_), h0(h0_)
 {
     m = ramp+pml;
     Nx = nx+2*m;
@@ -264,6 +264,26 @@ void seastate_mildslope::loss(const std::vector<float> &w, double Cb)
     }
 }
 
+// the current and the direction of the waves per cell of the box; outside of it over to the current of the incident waves
+void seastate_mildslope::current(const std::vector<float> &U, const std::vector<float> &V, const std::vector<float> &dir, double U0, double V0, double dir0)
+{
+    cu0[0] = U0;
+    cu0[1] = V0;
+    cu0[2] = dir0;
+    Uc.assign(H.size(),0.0f);
+    Vc = Tc = Uc;
+    for(int i=0; i<Nx; ++i)
+    for(int j=0; j<Ny; ++j)
+    {
+    const size_t c = size_t(i)*Ny+j, b = size_t(std::min(std::max(i-m,0),nx-1))*ny + std::min(std::max(j-m,0),ny-1);
+    double w = std::min(std::max(outside(i,j)/ramp,0.0),1.0);
+    w = w*w*(3.0-2.0*w);
+    Uc[c] = float((1.0-w)*U[b]+w*U0);
+    Vc[c] = float((1.0-w)*V[b]+w*V0);
+    Tc[c] = float(std::atan2((1.0-w)*std::sin(dir[b])+w*std::sin(dir0),(1.0-w)*std::cos(dir[b])+w*std::cos(dir0)));
+    }
+}
+
 // the region i0..i1, j0..j1 of the cells: halves and the line of cells between them
 int seastate_mildslope::dissect(int i0, int i1, int j0, int j1)
 {
@@ -377,8 +397,10 @@ void seastate_mildslope::share(int n, int r0, int size)
 }
 
 // the front n: the matrix of S and the Schur complements of the two halves, S eliminated; U: the complement of B
+// With a current the matrix is not symmetric: the same with a second one, its transpose, L D R^T
 template<class T> void seastate_mildslope::factor(int n, std::vector<T> &U)
 {
+    const int sy = Uc.empty() ? 1 : 2;
     std::vector<T> U0, U1;
     const int c0 = tree[n].c0, c1 = tree[n].c1;
     for(int h=0; h<2; ++h)
@@ -391,7 +413,7 @@ template<class T> void seastate_mildslope::factor(int n, std::vector<T> &U)
         factor(k,V);
         else
         {
-        V.resize(tree[k].B.size()*tree[k].B.size());
+        V.resize(tree[k].B.size()*tree[k].B.size()*sy);
         team->recv(V.data(),V.size()*sizeof(T),tree[k].owner);
         }
     }
@@ -404,28 +426,37 @@ template<class T> void seastate_mildslope::factor(int n, std::vector<T> &U)
     for(int s=0; s<nb; ++s)
     place[q.B[s]] = ns+s;
 
-    Eigen::Matrix<T,Eigen::Dynamic,Eigen::Dynamic> F = Eigen::Matrix<T,Eigen::Dynamic,Eigen::Dynamic>::Zero(nt,nt);
+    typedef Eigen::Matrix<T,Eigen::Dynamic,Eigen::Dynamic> matT;
+    matT FF[2];
+    for(int v=0; v<sy; ++v)
+    FF[v] = matT::Zero(nt,nt);
 
-    for(int s=0; s<ns; ++s)
+    for(int v=0; v<sy; ++v)
     {
-    const int c = q.S[s], i = c/Ny, j = c%Ny;
-    F(s,s) += T(D[c]);
+    matT &F = FF[v];
+    // the entry of the next cell in the column of this one, and of the last one in the column of this one
+    const std::vector<cplx> &nx1 = sy==2 && v==0 ? Bx : Ax, &ny1 = sy==2 && v==0 ? By : Ay, &nx0 = v==0 ? Ax : Bx, &ny0 = v==0 ? Ay : By;
+        for(int s=0; s<ns; ++s)
+        {
+        const int c = q.S[s], i = c/Ny, j = c%Ny;
+        F(s,s) += T(D[c]);
 
-    auto put = [&](int d, cplx v)
-    {
-        const int r = v==cplx(0.0,0.0) ? -1 : place[d];
-        // a pair inside S comes twice: once from each cell
-        if(r>s)
-        F(r,s) += T(v);
-    };
-    if(i+1<Nx)
-    put(c+Ny,Ax[c]);
-    if(i>0)
-    put(c-Ny,Ax[c-Ny]);
-    if(j+1<Ny)
-    put(c+1,Ay[c]);
-    if(j>0)
-    put(c-1,Ay[c-1]);
+        auto put = [&](int d, cplx v)
+        {
+            const int r = v==cplx(0.0,0.0) ? -1 : place[d];
+            // a pair inside S comes twice: once from each cell
+            if(r>s)
+            F(r,s) += T(v);
+        };
+        if(i+1<Nx)
+        put(c+Ny,nx1[c]);
+        if(i>0)
+        put(c-Ny,nx0[c-Ny]);
+        if(j+1<Ny)
+        put(c+1,ny1[c]);
+        if(j>0)
+        put(c-1,ny0[c-1]);
+        }
     }
 
     for(int h=0; h<2; ++h)
@@ -449,14 +480,17 @@ template<class T> void seastate_mildslope::factor(int n, std::vector<T> &U)
         for(size_t w=u; w+1<run.size(); ++w)
         {
         const int a0 = run[w], na = run[w+1]-a0;
+        const bool col = r[a0]>=r[run[u]];
+            for(int v=0; v<sy; ++v)
             for(int b=run[u]; b<run[u+1]; ++b)
             {
             const int s = w==u ? b-a0 : 0;
-            Eigen::Map<const Eigen::Matrix<T,Eigen::Dynamic,1>> v(&V[size_t(b)*nk+a0+s],na-s);
-                if(r[a0]>=r[run[u]])
-                F.col(r[b]).segment(r[a0]+s,na-s) += v;
+            Eigen::Map<const Eigen::Matrix<T,Eigen::Dynamic,1>> x(&V[(size_t(v)*nk+b)*nk+a0+s],na-s);
+                // below the diagonal; turned over it is the entry of the other matrix
+                if(col)
+                FF[v].col(r[b]).segment(r[a0]+s,na-s) += x;
                 else
-                F.row(r[b]).segment(r[a0]+s,na-s) += v.transpose();
+                FF[sy-1-v].row(r[b]).segment(r[a0]+s,na-s) += x.transpose();
             }
         }
     V = std::vector<T>();
@@ -467,8 +501,9 @@ template<class T> void seastate_mildslope::factor(int n, std::vector<T> &U)
     for(int s=0; s<nb; ++s)
     place[q.B[s]] = -1;
 
-    // LDL^T of the first ns columns in blocks
+    // LDL^T of the first ns columns in blocks. F, G: the matrix and its transpose, without a current the same
     const int bs = 48;
+    matT &F = FF[0], &G = FF[sy-1];
     for(int k=0; k<ns; k+=bs)
     {
     const int kb = std::min(bs,ns-k), rest = nt-k-kb;
@@ -479,39 +514,52 @@ template<class T> void seastate_mildslope::factor(int n, std::vector<T> &U)
             // the rest of the diagonal block
             for(int e=c+1; e<k+kb; ++e)
             {
-            const T f = F(e,c)*d;
+            const T f = G(e,c)*d, g = F(e,c)*d;
             F.col(e).segment(e,k+kb-e).noalias() -= f*F.col(c).segment(e,k+kb-e);
+            if(sy==2)
+            G.col(e).segment(e,k+kb-e).noalias() -= g*G.col(c).segment(e,k+kb-e);
             }
-        F.col(c).segment(c+1,k+kb-c-1) *= d;
-        F(c,c) = d;
+            for(int v=0; v<sy; ++v)
+            {
+            FF[v].col(c).segment(c+1,k+kb-c-1) *= d;
+            FF[v](c,c) = d;
+            }
         }
 
         if(rest>0)
         {
-        auto P = F.block(k+kb,k,rest,kb);
-        // P <- P L^-T : W = L D, then L = W D^-1
-        F.block(k,k,kb,kb).template triangularView<Eigen::UnitLower>().transpose().template solveInPlace<Eigen::OnTheRight>(P);
-        Eigen::Matrix<T,Eigen::Dynamic,Eigen::Dynamic> W = P;
-        for(int c=0; c<kb; ++c)
-        P.col(c) *= F(k+c,k+c);
+        matT W[2];
+            for(int v=0; v<sy; ++v)
+            {
+            auto P = FF[v].block(k+kb,k,rest,kb);
+            // P <- P R^-T : W = L D, then L = W D^-1
+            FF[sy-1-v].block(k,k,kb,kb).template triangularView<Eigen::UnitLower>().transpose().template solveInPlace<Eigen::OnTheRight>(P);
+            W[v] = P;
+                for(int c=0; c<kb; ++c)
+                P.col(c) *= F(k+c,k+c);
+            }
             // the lower triangle of the rest
             const int tb = 96;
+            for(int v=0; v<sy; ++v)
             for(int c=0; c<rest; c+=tb)
             {
             const int cb = std::min(tb,rest-c);
-            F.block(k+kb+c,k+kb+c,rest-c,cb).noalias() -= P.block(c,0,rest-c,kb)*W.block(c,0,cb,kb).transpose();
+            FF[v].block(k+kb+c,k+kb+c,rest-c,cb).noalias() -= FF[v].block(k+kb+c,k,rest-c,kb)*W[sy-1-v].block(c,0,cb,kb).transpose();
             }
         }
     }
 
     std::vector<T> &L = q.factors(T());
-    L.resize(size_t(nt)*ns);
+    L.resize(size_t(nt)*ns*sy);
+    U.resize(size_t(nb)*nb*sy);
+    for(int v=0; v<sy; ++v)
+    {
     for(int c=0; c<ns; ++c)
-    std::copy(F.col(c).data(),F.col(c).data()+nt,&L[size_t(c)*nt]);
+    std::copy(FF[v].col(c).data(),FF[v].col(c).data()+nt,&L[(size_t(v)*ns+c)*nt]);
 
-    U.resize(size_t(nb)*nb);
     for(int c=0; c<nb; ++c)
-    std::copy(F.col(ns+c).data()+ns,F.col(ns+c).data()+nt,&U[size_t(c)*nb]);
+    std::copy(FF[v].col(ns+c).data()+ns,FF[v].col(ns+c).data()+nt,&U[(size_t(v)*nb+c)*nb]);
+    }
 }
 
 // b[cell][right-hand side]; the fronts lie in the order of the elimination
@@ -578,7 +626,7 @@ template<class T> void seastate_mildslope::substitute(std::vector<T> &b, int nr)
         down(q);
         continue;
         }
-    Eigen::Map<const matT> L(q.factors(T()).data(),nt,ns);
+    Eigen::Map<const matT> L(q.factors(T()).data()+(Uc.empty() ? 0 : size_t(nt)*ns),nt,ns);
     matT X(ns,nr);
         for(int s=0; s<ns; ++s)
         for(int r=0; r<nr; ++r)
@@ -645,6 +693,7 @@ template<class T> void seastate_mildslope::up(std::vector<T> &b, int nr) const
 void seastate_mildslope::apply(const std::vector<cplx> &x, std::vector<cplx> &y, int nr, bool all) const
 {
     y.assign(x.size(),cplx(0.0,0.0));
+    const std::vector<cplx> &rx = Uc.empty() ? Ax : Bx, &ry = Uc.empty() ? Ay : By;
 
     if(team!=nullptr)
     {
@@ -662,14 +711,15 @@ void seastate_mildslope::apply(const std::vector<cplx> &x, std::vector<cplx> &y,
                 if((u==0 && i+1>=Nx) || (u==1 && i<1) || (u==2 && j+1>=Ny) || (u==3 && j<1))
                 continue;
             const size_t n = u==0 ? c+Ny : (u==1 ? c-Ny : (u==2 ? c+1 : c-1));
-            const cplx v = u==0 ? Ax[c] : (u==1 ? Ax[n] : (u==2 ? Ay[c] : Ay[n]));
+            const cplx v = u==0 ? Ax[c] : (u==1 ? rx[n] : (u==2 ? Ay[c] : ry[n]));
                 if(v==cplx(0.0,0.0) || (!all && lev[n]<lev[c]))
                 continue;
                 for(int r=0; r<nr; ++r)
                 y[c*nr+r] += v*x[n*nr+r];
+            const cplx w = u==0 ? rx[c] : (u==1 ? Ax[n] : (u==2 ? ry[c] : Ay[n]));
                 if(!all && lev[n]>lev[c])
                 for(int r=0; r<nr; ++r)
-                y[n*nr+r] += v*x[c*nr+r];
+                y[n*nr+r] += w*x[c*nr+r];
             }
         }
         return;
@@ -687,13 +737,13 @@ void seastate_mildslope::apply(const std::vector<cplx> &x, std::vector<cplx> &y,
         for(int r=0; r<nr; ++r)
         {
         y[c*nr+r] += Ax[c]*x[(c+Ny)*nr+r];
-        y[(c+Ny)*nr+r] += Ax[c]*x[c*nr+r];
+        y[(c+Ny)*nr+r] += rx[c]*x[c*nr+r];
         }
         if(j+1<Ny && Ay[c]!=cplx(0.0,0.0))
         for(int r=0; r<nr; ++r)
         {
         y[c*nr+r] += Ay[c]*x[(c+1)*nr+r];
-        y[(c+1)*nr+r] += Ay[c]*x[c*nr+r];
+        y[(c+1)*nr+r] += ry[c]*x[c*nr+r];
         }
     }
 }
@@ -703,15 +753,16 @@ void seastate_mildslope::apply(const std::vector<cplx> &x, std::vector<cplx> &y,
 std::vector<seastate_mildslope::cplx> seastate_mildslope::profile(int j, int nr, const std::vector<cplx> &b, const std::vector<cplx> &e) const
 {
     const cplx zero(0.0,0.0);
+    const std::vector<cplx> &rx = Uc.empty() ? Ax : Bx, &ry = Uc.empty() ? Ay : By;
     std::vector<cplx> u(size_t(Nx)*nr,zero), l(Nx), d(Nx), r(Nx), q(Nx), v(Nx);
     for(int n=0; n<nr; ++n)
     {
         for(int i=0; i<Nx; ++i)
         {
         const size_t c = size_t(i)*Ny+j;
-        l[i] = i>0 && wet[c] ? Ax[c-Ny] : zero;
+        l[i] = i>0 && wet[c] ? rx[c-Ny] : zero;
         r[i] = wet[c] ? Ax[c] : zero;
-        d[i] = wet[c] ? D[c]+Ay[c]*e[n]+Ay[c-1]/e[n] : cplx(1.0,0.0);
+        d[i] = wet[c] ? D[c]+Ay[c]*e[n]+ry[c-1]/e[n] : cplx(1.0,0.0);
         q[i] = zero;
         v[i] = wet[c] ? b[c*nr+n] : zero;
         }
@@ -839,7 +890,8 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     }
 
     // of the incident waves
-    const double k0 = seastate_wavenumber(om,h0), a0 = ccg(om,k0,h0)/flux(k0,dx), s0 = scheme(k0,dx);
+    double k0 = seastate_wavenumber(om,h0), a0 = ccg(om,k0,h0)/flux(k0,dx), s0 = scheme(k0,dx);
+    const bool cur = !Uc.empty();
 
     std::vector<double> k(nc,0.0), a(nc,0.0), s2(nc,0.0);
     // the change of k by the height of the waves, by depth and A/h. In a sea of many waves the others change the speed of one
@@ -855,6 +907,52 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
         const double h = th0*std::exp(p*dth), kl = seastate_wavenumber(om,h);
         tab.push_back(q==0 ? 1.0 : finite_amplitude(om,kl,h,q*dta*h)/kl);
         }
+    // with a current: from the linear wave number k at rest and the ratio am of the wave number of high waves to it, the
+    // intrinsic frequency, the phase A = sigma U/(c cg) and k = |kw + A|, the length kw of the waves with the current; the
+    // current taken, less where it would stop the waves, or where the cells do not hold them, and there the loss rate w
+    struct flow {double sig, ax, ay, kw, u, v, w;};
+    auto carried = [&](double h, double am, double u, double v, double t, double &k, double &a)
+    {
+        const double c = std::cos(t), s = std::sin(t), un = u*c+v*s, kl = k;
+        flow o{om,0.0,0.0,0.0,0.0,0.0,0.0};
+        auto take = [&](double p)
+        {
+            double q = kl, cg = 0.0;
+            if(!seastate_on_current(om,h,p*un,q,cg))
+            return false;
+        const double sig = om-q*p*un, cc = sig/q*cg/am;
+        const double ax = sig*p*u/cc, ay = sig*p*v/cc, kn = std::hypot(am*q*c+ax,am*q*s+ay);
+            if(kn*dx>0.5*pi && p>0.0)
+            return false;
+        o = {sig,ax,ay,am*q,p*u,p*v,0.5*sig*(1.0-p)};
+        k = kn;
+        a = cc/flux(kn,dx);
+        return true;
+        };
+        if(!take(1.0))
+        {
+        double lo = 0.0, hi = 1.0;
+        take(0.0);
+            for(int it=0; it<8; ++it)
+            {
+            const double p = 0.5*(lo+hi);
+            (take(p) ? lo : hi) = p;
+            }
+        }
+        return o;
+    };
+    flow in0{om,0.0,0.0,k0,0.0,0.0,0.0};
+    std::vector<flow> fl;
+    if(cur)
+    {
+    in0 = carried(h0,1.0,cu0[0],cu0[1],cu0[2],k0,a0);
+    s0 = scheme(k0,dx);
+    fl.assign(nc,flow{om,0.0,0.0,0.0,0.0,0.0,0.0});
+    }
+    const cplx px0 = std::exp(I*(in0.ax*dx)), py0 = std::exp(I*(in0.ay*dx));
+    // the phase from the cell c to its neighbour n in the direction di,dj
+    auto link = [&](size_t c, size_t n, int di, int dj) {return std::exp(I*(0.5*dx*(di*(fl[c].ax+fl[n].ax)+dj*(fl[c].ay+fl[n].ay))));};
+
     // the cells of this rank, and the lines of the profiles at the sides
     std::vector<std::array<int,4>> part = mine;
         if(team!=nullptr && low)
@@ -868,7 +966,7 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     {
     const double h = std::max(H[c],hc);
     const double A = Asea.empty() ? 0.0 : std::min(double(Asea[c]),0.4*h);
-        if(h==h0 && A==0.0)
+        if(h==h0 && A==0.0 && !cur)
         {
         k[c] = k0;
         a[c] = a0;
@@ -882,6 +980,14 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
         const double u = std::min(std::max(std::log(h/th0)/dth,0.0),nth-1.001), v = std::min(A/h/dta,nta-1.001);
         const int p = int(u), q = int(v);
         k[c] *= (1.0-u+p)*((1.0-v+q)*tab[p*nta+q]+(v-q)*tab[p*nta+q+1])+(u-p)*((1.0-v+q)*tab[(p+1)*nta+q]+(v-q)*tab[(p+1)*nta+q+1]);
+        }
+        if(cur)
+        {
+        const double am = k[c]/kl;
+        k[c] = kl;
+        fl[c] = carried(h,am,Uc[c],Vc[c],Tc[c],k[c],a[c]);
+        s2[c] = scheme(k[c],dx);
+        continue;
         }
     // the height changes the phase alone, the energy flux stays that of linear waves, as in SEASTATE
     a[c] = ccg(om,kl,h)*(kl/k[c])/flux(k[c],dx);
@@ -909,10 +1015,11 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     st[r] = std::sin(th[r]);
     // the length with which the scheme carries a wave in this direction: only then the scattered waves cancel the incident
     // ones in a shadow many wave lengths behind the structure
-    double q = k0;
+    const double an = in0.ax*ct[r]+in0.ay*st[r];
+    double q = cur ? std::sqrt(k0*k0-in0.ax*in0.ax-in0.ay*in0.ay+an*an)-an : k0;
         for(int it=0; it<20; ++it)
         {
-        const double u = 0.5*q*dx*ct[r], v = 0.5*q*dx*st[r];
+        const double u = 0.5*dx*(q*ct[r]+in0.ax), v = 0.5*dx*(q*st[r]+in0.ay);
         const double e = 4.0*(std::pow(std::sin(u),2.0)+std::pow(std::sin(v),2.0))/(dx*dx)-s0;
         const double g = 2.0*(ct[r]*std::sin(2.0*u)+st[r]*std::sin(2.0*v))/dx;
         q -= e/g;
@@ -982,6 +1089,8 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     D.assign(nc,zero);
     Ax.assign(nc,zero);
     Ay.assign(nc,zero);
+    Bx.assign(cur ? nc : 0,zero);
+    By = Bx;
     std::vector<cplx> b(nc*nr,zero);
 
     // the scattered waves: the operator on them = minus the operator on the incident waves, less that of the depth h0
@@ -1011,12 +1120,15 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
         double w = W.empty() ? 0.0 : double(W[c]);
         if(cfr>0.0)
         {
-        const double q = om/std::sinh(std::min(k[c]*H[c],30.0));
+        const double q = cur ? fl[c].sig/std::sinh(std::min(fl[c].kw*H[c],30.0)) : om/std::sinh(std::min(k[c]*H[c],30.0));
         w += cfr/(grav*grav)*q*q;
         }
+        // what the current stops breaks there
+        if(cur)
+        w += fl[c].w;
         if(w>0.0)
         {
-        const cplx q = I*(om*w*double(vol[c])*dx*dx);
+        const cplx q = I*((cur ? fl[c].sig : om)*w*double(vol[c])*dx*dx);
         D[c] += q;
             for(int r=0; r<nr; ++r)
             b[c*nr+r] -= q*inc(i,j,r);
@@ -1041,6 +1153,19 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
             const double af = open*2.0*a[c]*a[n]/(a[c]+a[n]);
             const cplx v = af*tang/norm;
             D[c] -= v;
+                if(cur)
+                {
+                const cplx ph = link(c,n,di,dj), p0 = q==0 ? px0 : (q==1 ? std::conj(px0) : (q==2 ? py0 : std::conj(py0)));
+                const size_t t = q==0 || q==2 ? c : n;
+                std::vector<cplx> &to = q<2 ? (q==0 ? Ax : Bx) : (q==2 ? Ay : By), &fro = q<2 ? (q==0 ? Bx : Ax) : (q==2 ? By : Ay);
+                to[t] = v*ph;
+                fro[t] = v*std::conj(ph);
+                const cplx f = af*ph-a0*p0;
+                    if(af!=a0 || ph!=p0)
+                    for(int r=0; r<nr; ++r)
+                    b[c*nr+r] -= (f*inc(i+di,j+dj,r)-(af-a0)*inc(i,j,r))*tang;
+                continue;
+                }
             if(q==0)
             Ax[c] = v;
             if(q==2)
@@ -1058,8 +1183,9 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
         const double R = w>=0.0f ? double(w) : (cut ? 1.0 : land(i,j,di,dj));
         const cplx g = I*k[c]*((1.0-R)/(1.0+R))*open*dx*a[c];
         D[c] += g*tang;
+        const cplx p0 = q==0 ? px0 : (q==1 ? std::conj(px0) : (q==2 ? py0 : std::conj(py0)));
             for(int r=0; r<nr; ++r)
-            b[c*nr+r] -= (g*inc(i,j,r) - a0*(inc(i+di,j+dj,r)-inc(i,j,r)))*tang;
+            b[c*nr+r] -= (g*inc(i,j,r) - a0*((cur ? p0*inc(i+di,j+dj,r) : inc(i+di,j+dj,r))-inc(i,j,r)))*tang;
         }
 
         // the shoreline in the cell: its length and normal close the open parts of the faces
@@ -1162,6 +1288,17 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
                     continue;
                 std::vector<cplf> &g = u<2 ? gx : gy;
                 const float s = u==0 || u==2 ? 1.0f : -1.0f;
+                    if(cur)
+                    {
+                    const cplx ph = link(c,n,u==0 ? 1 : (u==1 ? -1 : 0),u==2 ? 1 : (u==3 ? -1 : 0));
+                        for(int r=0; r<nr; ++r)
+                        {
+                        g[c*nr+r] += s*cplf(ph*x[n*nr+r]);
+                        if(lev[n]>lev[c])
+                        g[n*nr+r] -= s*cplf(std::conj(ph)*x[c*nr+r]);
+                        }
+                    continue;
+                    }
                     for(int r=0; r<nr; ++r)
                     g[c*nr+r] += s*cplf(x[n*nr+r]);
                     if(lev[n]>lev[c])
@@ -1181,6 +1318,41 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
         if(!wet[c])
         continue;
     const double kd = k[c]*flux(k[c],dx);
+        // with a current: the energy of the surface elevation, sigma phi/g, of the waves as they are here, and the direction of
+        // their wave number: for one wave of any direction t the length is that of |k t + A| = k[c]
+        if(cur)
+        {
+        const flow &w = fl[c];
+        const double f0 = 2.0*dx*flux(k[c],dx), f1 = dx*flux(k0,dx);
+        cplx ph[4];
+            for(int u=0; u<4; ++u)
+            {
+            const int di = u==0 ? 1 : (u==1 ? -1 : 0), dj = u==2 ? 1 : (u==3 ? -1 : 0);
+            const size_t n = size_t(i+di)*Ny+(j+dj);
+            ph[u] = wet[n] ? link(c,n,di,dj) : zero;
+            }
+            for(int r=0; r<nr; ++r)
+            {
+            auto at = [&](int u, int v, const cplx &q) {const size_t n = size_t(u)*Ny+v; return q==zero ? zero : q*(team==nullptr ? x[n*nr+r]+inc(u,v,r) : inc(u,v,r));};
+            const cplx p = x[c*nr+r]+inc(i,j,r);
+            cplx gp = at(i+1,j,ph[0])-at(i-1,j,ph[1]), gq = at(i,j+1,ph[2])-at(i,j-1,ph[3]);
+                if(team!=nullptr)
+                {
+                gp += cplx(gx[c*nr+r]);
+                gq += cplx(gy[c*nr+r]);
+                }
+            gp /= f0;
+            gq /= f0;
+            const double e = std::norm(p), s0 = om+in0.u*(in0.ax-std::sin((k0*ct[r]+in0.ax)*dx)/f1)+in0.v*(in0.ay-std::sin((k0*st[r]+in0.ay)*dx)/f1);
+            const double kx = (std::conj(p)*gp).imag()-w.ax*e, ky = (std::conj(p)*gq).imag()-w.ay*e, kk = std::max(std::hypot(kx,ky),1.0e-30);
+            const double an = (w.ax*kx+w.ay*ky)/kk, kn = std::sqrt(std::max(k[c]*k[c]-w.ax*w.ax-w.ay*w.ay+an*an,0.0))-an;
+            const double g = std::max(std::max(e*std::max(kn,0.1*w.kw),kk),1.0e-12*w.kw);
+            K2[r][o] = float(std::norm((om+w.u*w.ax+w.v*w.ay)*p+I*(w.u*gp+w.v*gq))/(s0*s0));
+            jx[r][o] = float(kx/g);
+            jy[r][o] = float(ky/g);
+            }
+        continue;
+        }
         for(int r=0; r<nr; ++r)
         {
         auto phi = [&](int u, int v) {const size_t n = size_t(u)*Ny+v; return wet[n] ? x[n*nr+r]+inc(u,v,r) : zero;};

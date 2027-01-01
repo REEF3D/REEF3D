@@ -70,7 +70,8 @@ Diffraction from an FNPF transfer function (A 718 3, seastate_transfer)
                  Without the current because K does not know it: with it
                  the refraction of the waves towards a rip current would
                  cancel in E/G, only the breaking there would remain, and
-                 the waves would drive the rip instead of slowing it
+                 the waves would drive the rip instead of slowing it. K of
+                 A 718 4 knows the current, and the companion has it too
                  The loss of the surroundings (loss_...) for the
                  cells in the shadow follows
   wake           Phase 48: the corrected waves carried on around the box, a
