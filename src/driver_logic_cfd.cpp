@@ -44,6 +44,7 @@ Architect: Hans Bihs
 #include"vrans_header.h"
 #include"waves_header.h"
 #include"pic_f.h"
+#include"pic_air.h"
 #include"pic_f_amr.h"
 #include"pic_void.h"
 #include"pic_gfm.h"
@@ -931,6 +932,8 @@ void driver::logic_cfd()
         removed_option(p,pgc,p->F67<0 || p->F67>2,"F 67: the layers of the band free of divergence of the single phase are 0, 1 or 2.");
         removed_option(p,pgc,p->F67>0 && p->F41!=1,"F 67 works with F 41 1 (the closed air pockets of F 41 2 not yet).");
 
+        pic_air::keep(p);
+
         // the air takes the density and viscosity of the water: the faces of the water at the surface
         // have the density of the water (the smoothed Heaviside of density_f would give them less)
         p->W3 = p->W1;
@@ -957,6 +960,7 @@ void driver::logic_cfd()
     // water at the surface was too light in the waves
     if(p->F81==1)
     {
+    pic_air::keep(p);
     p->W3 = p->W1;
     p->W4 = p->W2;
     }

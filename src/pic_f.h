@@ -46,6 +46,7 @@ struct pic_data
     double b[9] = {0,0,0,0,0,0,0,0,0};   // APIC (F 77 1, 2): the gradients of u, v, w at the particle
     double xn[3] = {0,0,0};               // F 76 1: the position at the start of the time step
     double vol = 0.0;                     // the water it stands for (2D: area): the cell of its seeding / F 83^dim
+    double d = 0.0;                       // with the wind (pic_air): diameter of the drops it stands for in the air, < 0 at rest on a wall, 0 in the water
 };
 
 class field;
@@ -56,6 +57,7 @@ class field4;
 class reini;
 class ioflow;
 class heat;
+class pic_air;
 class concentration;
 class fluid_update;
 class poisson;
@@ -80,6 +82,7 @@ private:
 class pic_f : public pic, public increment
 {
     friend class pic_f_amr;   // the particles on all grids of the mesh refinement (pic_f_amr.h)
+    friend class pic_air;     // the drops in the air (pic_air.h)
 
 public:
     // the columns of faces of column_momentum (pic_f_flip.cpp), for momentum_rk::column_return as well
@@ -236,7 +239,7 @@ private:
     std::vector<char> reach[3];           // F 81 2: 1: the faces that have the velocity of the water, in it and extended
     double ipol_water(lexer*, field&, int, double, double, double) const;
     bool drop_at_solid(lexer*, fdm*, const pic_data&, const places&, double&, double*);   // F 81 1: a drop at a solid, more than a cell away from the water
-    void drop_stop(lexer*, fdm*, pic_data&);
+    bool drop_stop(lexer*, fdm*, pic_data&);
     bool solid_distance(lexer*, fdm*, double, double, double, double&, double*, bool edges=false);
     void solid_exact(lexer*, fdm*, ghostcell*);
 
@@ -456,6 +459,12 @@ private:
     field4 *plab=nullptr, *ppid=nullptr, *ppa=nullptr;   // F 41 2: the closed air pockets (pic_f_pocket.cpp)
     bool pid_shared=false;                              // ppid belongs to cfd_amr (pocket_share)
     bool insolid=true, intopo=true;       // a solid, a bed in the subdomain (pic_f::solids)
+    bool inair=false;                     // the drops in the air with drag and wind (pic_air, A 570)
+    pic_air *wind=nullptr;                // with the refinement: that of the first grid, for all
+    void air_drag(lexer*, ghostcell*, const std::vector<pic_f*>&);
+    void air_ini(lexer*, ghostcell*);
+    void tear(lexer*, fdm*, const pic_air&, double);   // pieces of water in the air come apart
+    double lump(lexer*, fdm*, int, int, int) const;
     field *wsolid=nullptr;                // a->solid with the exact distance in the cells at the surface (pic_f::solid_exact)
     unsigned long long wsum=0;
     bool wdone=false;
@@ -482,7 +491,7 @@ private:
     std::ofstream logout;
 
     // values per particle in the gathered output: x y z u v w id rank
-    static const int NG = 8;
+    static const int NG = 9;
     static const int NF = sizeof(pic_data)/sizeof(double);
     static const int NH = 4;   // values per particle of the halo without velocities (pic_f::halo): x y z vol
 };

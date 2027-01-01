@@ -109,7 +109,7 @@ bool pic_f::move_one(lexer *p, fdm *a, pic_data &q)
     const places at = single ? locate(p,x0,y0,z0) : places();
 
     // spray away from the water with its own velocity (pic_f::ballistic, g2p)
-    if(single ? value(p,a->phi,4,at)<far : (flipmode && ballistic(p,a,q)))
+    if(single ? (q.d>0.0 || value(p,a->phi,4,at)<far) : (flipmode && ballistic(p,a,q)))
     {
     q.x = x0 + dt*q.u;
     q.y = y0 + dt*q.v;

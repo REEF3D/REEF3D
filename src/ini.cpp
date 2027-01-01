@@ -348,7 +348,7 @@ void control::ini_default()
     A563=0.0;      // double QCR coefficient C_cr1 (0: off, Spalart 2000: 0.3)
     A559=0;        // int NHFLOW EARSM (Wallin & Johansson 2000) with k-omega (A 560 2/22): 0 off, 1 on
     
-    A570=0;      // int wind model
+    A570=0;      // int wind model (CFD with F 81 1: drag and breakup of the drops in the air, pic_air)
     A571_u=0.0;  // double wind velocity
     A571_dir=0.0;  // double wind direction
     A572=0;      // int wind forcing area

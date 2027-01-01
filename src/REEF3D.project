@@ -1220,6 +1220,7 @@
       <VirtualDirectory Name="PIC">
         <File Name="pic.h"/>
         <File Name="pic_void.h"/>
+        <File Name="pic_air.h"/>
         <File Name="pic_f.h"/>
         <File Name="pic_f_amr.h"/>
         <File Name="pic_gfm.h"/>
@@ -3182,6 +3183,7 @@
         <File Name="nhflow_particle_f_move.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="PIC">
+        <File Name="pic_air.cpp"/>
         <File Name="pic_f.cpp"/>
         <File Name="pic_f_seed.cpp"/>
         <File Name="pic_f_move.cpp"/>

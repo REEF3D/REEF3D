@@ -699,18 +699,32 @@ void pic_f::g2p_one(lexer *p, fdm *a, pic_data &q, double dtv, double far)
     // single phase (F 81 1): a particle more than 2 cells away from the water (spray, a drop) is
     // beyond the velocities extended into the air (3 layers, 0 beyond, pic_f::air_velocity): it
     // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
-    if(single ? value(p,a->phi,4,at)<far : ballistic(p,a,q))
+    if(single ? (q.d>0.0 || value(p,a->phi,4,at)<far) : ballistic(p,a,q))
     {
     q.u += dtv*a->gi;
     q.v = p->j_dir==1 ? q.v + dtv*a->gj : 0.0;
     q.w += dtv*a->gk;
-    drop_stop(p,a,q);
+    const bool rest = drop_stop(p,a,q);
+
+        // the drops for pic_air: one lump of the water of the particle when it leaves the water
+        if(inair)
+        {
+        q.d = std::fabs(q.d);
+
+        if(q.d==0.0)
+        q.d = p->j_dir==1 ? std::cbrt(6.0*q.vol/PI) : std::sqrt(4.0*q.vol/PI);
+
+        if(rest)
+        q.d = -q.d;
+        }
 
         for(int m=0; m<9; ++m)
         q.b[m] = 0.0;
 
     return;
     }
+
+    q.d = 0.0;
 
     double un,vn,wn;
     if(single)
@@ -796,9 +810,10 @@ bool pic_f::drop_at_solid(lexer *p, fdm *a, const pic_data &q, const places &at,
 // floating body stays there: no velocity into it. Its position is held outside (pic_f::domain, slide, push_out), but
 // its velocity grew with gravity from step to step, and the time step went down with it (a drop left on the crest of
 // a low structure after the overtopping: 11 m/s after 1.2 s, 14 times smaller steps)
-void pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
+bool pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
 {
     const double h = 0.5*p->DXM;
+    bool rest = q.z-zglo_s<h;
 
     if(q.z-zglo_s<h)
     q.w = std::max(q.w,0.0);
@@ -819,7 +834,10 @@ void pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
     // (with the direct forcing of the solids, D 1 1, as with the cut cells, D 1 2: pic_f::slide holds the drop
     // outside of both)
     if(solid_distance(p,a,q.x,q.y,q.z,f,nn) && f<h)
+    {
     stop(nn);
+    rest = true;
+    }
 
     if((p->X10>0 || pic_dem_bodies(p)) && ipol(p,a->fb,4,q.x,q.y,q.z)<h)
     {
@@ -835,15 +853,18 @@ void pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
         nn[1] /= l;
         nn[2] /= l;
         stop(nn);
+        rest = true;
         }
     }
+
+    return rest;
 }
 
 // F 81 1: a particle more than 2 cells away from the water
 bool pic_f::ballistic(lexer *p, fdm *a, const pic_data &q) const
 {
     if(single)
-    return ipol(p,a->phi,4,q.x,q.y,q.z) < -2.0*p->DXM;
+    return q.d>0.0 || ipol(p,a->phi,4,q.x,q.y,q.z) < -2.0*p->DXM;
 
     // F 81 2: a drop too small for a face in the water, and away from the velocity of the water extended into the
     // air. With the velocity of the grid there, that of the air, it came back to the water with the speed of the air

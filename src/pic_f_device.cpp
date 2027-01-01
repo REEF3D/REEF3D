@@ -586,7 +586,8 @@ bool pic_f::dev_faces(lexer *p)
 // faces to particles, and the displacements of the step (pic_f::g2p, move_all)
 bool pic_f::dev_g2p(lexer *p, fdm *a, double dtv)
 {
-    if(!dev_use(p) || !dev_build(p))
+    // (the drops of pic_air on their own within the water: on the host)
+    if(inair || !dev_use(p) || !dev_build(p))
     return false;
 
     dev_near(p,a);

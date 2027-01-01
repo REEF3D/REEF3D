@@ -125,7 +125,7 @@ void pic_f::gather(lexer *p, ghostcell *pgc, std::vector<double> &all)
 
     for(const auto &q : P)
     {
-        const double row[NG] = {q.x,q.y,q.z, q.u,q.v,q.w, q.id, double(p->mpirank)};
+        const double row[NG] = {q.x,q.y,q.z, q.u,q.v,q.w, q.id, double(p->mpirank), std::fabs(q.d)};
         mine.insert(mine.end(),row,row+NG);
     }
 
@@ -158,7 +158,12 @@ bool pic_f::print_lagoon(lexer *p, const std::vector<double> &all)
         if(p->plog)
         run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p->plog->id()) + "}";
 
-        const std::vector<lagoon_particles::field> fields = {{"velocity",3,false}, {"id",1,true}, {"rank",1,true}};
+        std::vector<lagoon_particles::field> fields = {{"velocity",3,false}, {"id",1,true}, {"rank",1,true}};
+
+        // the drops in the air (pic_air)
+        if(inair)
+        fields.push_back({"diameter",1,false});
+
         writer = new lagoon_particles("./REEF3D_CFD.lagoon", "CFD", "cfd_pic", "particles",
                                       "REEF3D_CFD_PIC", run, fields);
     }
@@ -168,6 +173,7 @@ bool pic_f::print_lagoon(lexer *p, const std::vector<double> &all)
 
     const size_t n = all.size()/NG;
     std::vector<float> xyz(3*n), vel(3*n);
+    std::vector<float> diam(n);
     std::vector<int32_t> id(n), rank(n);
 
     for(size_t q=0; q<n; ++q)
@@ -180,7 +186,11 @@ bool pic_f::print_lagoon(lexer *p, const std::vector<double> &all)
         }
         id[q] = int32_t(int64_t(r[6]));
         rank[q] = int32_t(r[7]);
+        diam[q] = float(r[8]);
     }
+
+    if(inair)
+    return writer->output(p->simtime, printcount, n, xyz.data(), {vel.data(), id.data(), rank.data(), diam.data()});
 
     return writer->output(p->simtime, printcount, n, xyz.data(), {vel.data(), id.data(), rank.data()});
 }
@@ -216,6 +226,11 @@ void pic_f::print_vtp(lexer *p, const std::vector<double> &all)
     offset+=sint;
     result<<"<DataArray type=\"Int32\" Name=\"rank\" format=\"appended\" offset=\""<<offset<<"\"/>\n";
     offset+=sint;
+    if(inair)
+    {
+    result<<"<DataArray type=\"Float32\" Name=\"diameter\" format=\"appended\" offset=\""<<offset<<"\"/>\n";
+    offset+=sint;
+    }
     result<<"</PointData>\n";
 
     result<<"<Verts>\n";
@@ -242,6 +257,12 @@ void pic_f::print_vtp(lexer *p, const std::vector<double> &all)
 
     wsize(sint);
     for(uint32_t q=0; q<np; ++q) wi(int32_t(all[q*NG+7]));
+
+    if(inair)
+    {
+    wsize(sint);
+    for(uint32_t q=0; q<np; ++q) wf(all[q*NG+8]);
+    }
 
     wsize(sint);
     for(uint32_t q=0; q<np; ++q) wi(int32_t(q));
