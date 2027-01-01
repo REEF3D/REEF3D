@@ -1417,6 +1417,10 @@ void cfd_amr::pr_weights()
             ++F.ns;
         };
 
+        // (the direct forcing of the solids and the bed)
+        const bool on_wall = p0->D1!=2 && p0->G505==0 && ((p0->solidread>0 && ac->solid(F.ci[0],F.ci[1],F.ci[2])<1.0e-9)
+                                                       || (p0->topoforcing>0 && ac->topo(F.ci[0],F.ci[1],F.ci[2])<1.0e-9));
+
         for(int t=0; t<3; ++t)
         {
             if(F.tdel[t]==0.0)
@@ -1463,6 +1467,14 @@ void cfd_amr::pr_weights()
                     (sd<0 ? qm : qp) = -1;
                 }
             }
+            // A coarse cell with its centre in a wall or on it: its own pressure, without slopes.  Where the surface of a wall
+            // runs through the centres of the coarse cells, the fine cells on one side of it are water.  The forcing takes the
+            // velocity out of the coarse cell in every step and the projection puts it back, its pressure is not that of the
+            // water next to it (8900 Pa between cells with 600 Pa): with the slopes the difference came into the velocities of
+            // the fine faces.  In the culverts of a lock the velocity at the edge of the patches grew from 0.3 to 1.0 m/s
+            // within 1.7 s, in a smaller lock an air jet at the wall (validation CFD Direct Forcing/18)
+            if(on_wall)
+            qm = qp = -1;
             double phs = phf;
             if(p0->G8==1)
             {
