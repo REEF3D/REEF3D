@@ -504,7 +504,7 @@ private:
     std::ofstream logout;
 
     // values per particle in the gathered output: x y z u v w id rank
-    static const int NG = 9;
+    static const int NG = 10;
     static const int NF = sizeof(pic_data)/sizeof(double);
     static const int NH = 4;   // values per particle of the halo without velocities (pic_f::halo): x y z vol
 };
