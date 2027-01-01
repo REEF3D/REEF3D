@@ -39,6 +39,7 @@ Author: Hans Bihs
 #include<memory>
 #include<vector>
 
+class fnpf_fsf_rows;
 class lexer;
 class ghostcell;
 class fnpf_ice;
@@ -109,6 +110,10 @@ public:
     // FNPF ice floes (A 380), nullptr when off; read by the dynamic FSBC
     fnpf_ice *ice = nullptr;
 
+    // RK3 with fnpf_laplace_planes and without wetting and drying: the loops of the free surface over whole rows
+    // (fnpf_fsf_rows.h); nullptr otherwise
+    fnpf_fsf_rows *rows = nullptr;
+    
     // pressure on the free surface per column [Pa] ([IJ] as the slices), lidp + lidt*lidq, nullptr when off; read by the
     // dynamic FSBC: the shells of REEF3D::CORAL on the water (coral.txt fluid_sheet, coral/reef3d/coral_sheet_fnpf.h),
     // the losses at the skirts of pontoons (skirt_loss ... reaction, coral/reef3d/coral_skirt_fnpf.h; without lidw).

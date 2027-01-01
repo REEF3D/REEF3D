@@ -348,6 +348,88 @@ double fnpf_timestep::cutoff_step(lexer *p, double wl)
     return rk_limit(p)/(rate+1.0e-20);
 }
 
+// log10 of n positive numbers, without a call per number (SIMD), to 1e-15
+static inline void log10_row(const double *__restrict__ x, double *__restrict__ y, int n)
+{
+    for(int m=0;m<n;++m)
+    {
+        unsigned long long b;
+        __builtin_memcpy(&b,&x[m],8);
+        // x = 2^e z, z in [1/sqrt 2, sqrt 2)
+        const unsigned long long t = b - 0x3FE6A09E667F3BCDULL;
+        const long long e = (long long)t >> 52;
+        const unsigned long long zb = b - (unsigned long long)(e << 52);
+        double z;
+        __builtin_memcpy(&z,&zb,8);
+        const double s = (z-1.0)/(z+1.0), s2 = s*s;
+        const double p_ = 1.0+s2*(1.0/3.0+s2*(1.0/5.0+s2*(1.0/7.0+s2*(1.0/9.0+s2*(1.0/11.0+s2*(1.0/13.0+s2*(1.0/15.0+s2*(1.0/17.0+s2*(1.0/19.0+s2/21.0)))))))));
+        y[m] = (double(e)*0.69314718055994530942 + 2.0*s*p_)*0.43429448190325182765;
+    }
+}
+
+// the smallest cutoff_step of a row i, every column wet
+double fnpf_timestep::cutoff_row(lexer *p, fdm_fnpf *c, int ii)
+{
+    if(dtn_ok==0)
+    dtn_table_ini(p);
+
+    const int ny=p->knoy;
+    const double g = fabs(p->W22)>0.0 ? fabs(p->W22) : 9.81;
+    const double kx = symbol_x(p,ii), du = PI*p->umax/p->DXN[ii+p->marge];
+    
+    if(rw.size()!=size_t(4)*ny)
+    {
+        rw.assign(size_t(4)*ny,0.0);
+        for(int m=0;m<ny;++m)
+        rw[m] = symbol_y(p,m);
+    }
+    const double *__restrict__ ky = &rw[0];
+    double *__restrict__ h = &rw[ny], *__restrict__ q = &rw[2*ny], *__restrict__ lq = &rw[3*ny];
+    const double *__restrict__ wl = &c->WL(ii,0);
+
+    for(int m=0;m<ny;++m)
+    {
+        h[m] = MAX(wl[m],1.0e-10);
+        q[m] = sqrt(kx+ky[m])*h[m];
+    }
+    log10_row(q,lq,ny);
+
+    const double *tb = tab_g.data();
+    const int nt = int(tab_g.size());
+    const double rd = 1.0/tab_dlq;
+    double w2=0.0;
+    bool same=true;
+    for(int m=1;m<ny;++m)
+    if(p->DYN[m+p->marge]!=p->DYN[p->marge]) same=false;
+    
+    // the largest omega^2 = g D/h; the Doppler shift in y differs between the columns on a stretched grid only
+    double rate=0.0;
+    for(int m=0;m<ny;++m)
+    {
+        double gq;
+        if(lq[m]>tab_lqmin && lq[m]<tab_lqmax)
+        {
+            const double r0 = (lq[m]-tab_lqmin)*rd;
+            int n = int(r0);
+            n = MIN(n,nt-2);
+            const double r = (lq[m]-tab_lq[n])*rd;
+            gq = (1.0-r)*tb[n] + r*tb[n+1];
+        }
+        else
+        gq = dtn_lookup(q[m]);
+        
+        const double o2 = g*MAX(gq,0.0)/h[m];
+        if(same)
+        w2 = MAX(w2,o2);
+        else
+        rate = MAX(rate,sqrt(o2)+PI*p->vmax/p->DYN[m+p->marge]);
+    }
+    if(same)
+    rate = sqrt(w2)+PI*p->vmax/p->DYN[p->marge];
+
+    return rk_limit(p)/(rate+du+1.0e-20);
+}
+
 double fnpf_timestep::symbol_x(lexer *p, int i)
 {
     // A 320 2: the fourth-order horizontal stencil has 4/3 of the cds2 symbol at the cut-off mode
@@ -469,7 +551,14 @@ void fnpf_timestep::start(fdm_fnpf *c, lexer *p,ghostcell *pgc)
 	cout<<"viscmax: "<<p->viscmax<<endl;
     
 
-    if(!(dev && cells))
+    // over whole rows where every column is water (fnpf_fsf_rows.h)
+    const bool byrow = (c->rows!=nullptr && rule(p)>=2 && p->j_dir==1 && p->knoy>1);
+    
+    if(byrow)
+    for(i=0;i<p->knox;++i)
+    cu = MIN(cu, cutoff_row(p,c,i));
+    
+    if(!(dev && cells) && !byrow)
     SLICELOOP4
     {
     if(p->j_dir==1 && p->knoy>1)

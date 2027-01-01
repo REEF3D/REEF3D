@@ -34,16 +34,20 @@ Architect: Hans Bihs
 //   d->FBNEAR        the columns near the solid; the scheme is unchanged beyond them
 // Cells: solid columns (open part below nhflow_solid_cutmin) at rest, DF -1. In the cut columns no velocity through the wall;
 // columns with less than half of their water follow the open water next to them for the rest (as in the semi-implicit step:
-// their explicit terms are those of a much smaller cell). A 517 0: no slip, the cut columns at rest.
+// their explicit terms are those of a much smaller cell).
 //
-// One Cartesian grid. As before (whole cells) for solids that cover a part of the depth, with other bodies, VRANS, mesh
-// refinement, blocks, and with the fourth-order projection (A 508 1) and the implicit cross terms (A 529 1).
-// Environment NHCUT=0: off.
+// One grid, Cartesian or curvilinear (G 50 without blocks). With a floating body of X 15 11 (X 10 1, 2; Cartesian grid) both in
+// the same arrays: nhflow_bodyflux_fixed.h. As before (whole cells) for solids that cover a part of the depth, with other
+// bodies, VRANS, mesh refinement, blocks, and with the fourth-order projection (A 508 1), the implicit cross terms (A 529 1)
+// and no slip (A 517 0).
+// The log says why. Environment NHCUT=0: off.
 // ---------------------------------------------------------------------------
 
 #include"nhflow_forcing.h"
 #include"nhflow_bodyflux.h"
+#include"nhflow_bodyflux_fixed.h"
 #include"nhflow_solid_columns.h"
+#include"coral/reef3d/coral_reef3d.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"ghostcell.h"
@@ -57,14 +61,45 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     const char *env = getenv("NHCUT");
 
-    if(d->openfix || (env!=nullptr && atoi(env)==0))
+    if(d->openfix || solid_flag!=1 || (p->A510!=2 && p->A510!=3) || amr_grid || p->amr_patch!=0)
     return;
 
-    if(solid_flag!=1 || (p->A510!=2 && p->A510!=3) || p->A534==1 || (p->A520!=1 && p->A520!=2) || p->A508==1 || p->A529==1
-    || floating_flag==1 || dlm_flag==1 || amr_grid || p->amr_patch!=0 || p->X10>0 || p->X13>0 || p->X330>0 || p->Z30>0 || p->Z40>0
-    || p->B200>0 || p->A599==1 || p->G1>0 || p->geo_mb>0 || p->geo_curv==1 || p->j_dir==0 || p->knoz<1 || d->thinbody!=nullptr
-    || d->MBETA!=nullptr)
-    return;
+    // whole cells instead, and why (once: at the first stage, the last try)
+    auto off = [&](const char *why)
+    {
+        if(openlate && p->mpirank==0)
+        cout<<"NHFLOW: no open cell faces at the fixed solids ("<<why<<"), whole cells"<<endl;
+    };
+
+    if(env!=nullptr && atoi(env)==0)
+    return off("NHCUT=0");
+
+    if(p->j_dir==0 || p->knoz<1)
+    return off("2D");
+
+    if(p->geo_mb>0 || p->G1>0)
+    return off("blocks or mesh refinement");
+
+    if(p->A534==1 || (p->A520!=1 && p->A520!=2) || p->A508==1 || p->A529==1)
+    return off("A 534 1, A 508 1, A 529 1 or not A 520 1, 2");
+
+    // the cut columns at rest, their faces open for the fluxes: the velocities grew without limit after 20 to 35 s
+    if(p->A517==0)
+    return off("no slip A 517 0 in the explicit schemes");
+
+    // a floating body with the same fluxes (X 15 11) goes together with them
+    if((floating_flag==1 || p->X10>0) && !((p->X10==1 || p->X10==2) && p->X15==11 && p->X16==0 && p->X13<2))
+    return off("6DOF body without X 15 11");
+
+    if(dlm_flag==1 || (p->X10==0 && p->X13>0) || p->X330>0 || p->Z30>0 || p->A599==1 || d->thinbody!=nullptr || d->MBETA!=nullptr)
+    return off("other bodies or structures");
+
+    // (REEF3D::CORAL alone puts nothing into the cells)
+    if(p->Z40>0 && coral_reef3d::text_has_walls(pgc->mpi_comm))
+    return off("bags or skirts of coral.txt");
+
+    if(p->B200>0)
+    return off("porous structures B 200");
 
     openS = std::make_shared<slice4>(p);
     openB = std::make_shared<slice4>(p);
@@ -79,8 +114,18 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         }
     };
 
-    if(!nhflow_solid_columns(p,d,pgc,S))
-    return;
+    // the dry columns
+    std::vector<double> Sd;
+    int ndry=0;
+
+    SLICELOOP4
+    ndry += p->wet[IJ]==0 ? 1 : 0;
+
+    if(pgc->globalisum(ndry)>0)
+    column_distance(p,d,pgc,Sd);
+
+    if(!nhflow_solid_columns(p,d,pgc,S,Sd))
+    return off("a solid covers a part of the water depth");
 
     exch(S);
 
@@ -101,7 +146,7 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     const double c[4] = {corner(i-1,j-1),corner(i,j-1),corner(i,j),corner(i-1,j)};
     B(i,j) = nhflow_solid_open2(c);
 
-        if(B(i,j)<nhflow_solid_cutmin)
+        if(B(i,j)<nhflow_solid_cutmin || nhflow_solid_thin(p,S,i,j))
         B(i,j) = 0.0;
 
         if(B(i,j)<1.0)
@@ -109,7 +154,7 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
     if(pgc->globalisum(nc)==0)
-    return;
+    return off("they take no part of a column: outside of the water or much thinner than a cell");
 
     exch(B);
 
@@ -199,13 +244,17 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
         pgc->gcsl_start4Vint(p,d->FBNEAR,1);
     }
 
+    // a floating body (X 15 11) beside them
+    if(p->X10>0)
+    nhflow_bodyflux::keep_fixed(p,d,B,bmin);
+
     double A=0.0;
     SLICELOOP4
-    A += (1.0-B(i,j))*p->DXN[IP]*p->DYN[JP];
+    A += (1.0-B(i,j))*p->cellarea(i,j);
     A = pgc->globalsum(A);
 
     if(p->mpirank==0)
-    cout<<"NHFLOW: open cell faces at fixed solids, plan area of the solids "<<setprecision(6)<<A<<" m^2"<<endl;
+    cout<<"NHFLOW: open cell faces at fixed solids, plan area of the solids "<<setprecision(6)<<A<<" m^2"<<(d->openship ? ", together with the floating body (X 15 11)" : "")<<endl;
 }
 
 bool nhflow_forcing::open_faces_solid(lexer *p, int ii, int jj)
@@ -235,13 +284,20 @@ void nhflow_forcing::open_faces_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, do
 
     double un=0.0, vn=0.0, wn=0.0;      // the velocity after the forcing
 
-        if(b>0.0 && p->A517!=0)
+        if(b>0.0)
         {
-        double nx = (S(i+1,j)-S(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
-        double ny = (S(i,j+1)-S(i,j-1))/(p->DYP[JP]+p->DYP[JM1]);
-        const double nn = sqrt(nx*nx+ny*ny);
-        nx = nn>1.0e-10 ? nx/nn : 0.0;
-        ny = nn>1.0e-10 ? ny/nn : 0.0;
+        // n1, n2: along the grid lines, nx, ny: in x and y (not the same on a curvilinear grid)
+        double n1,n2;
+        nhflow_solid_normal(p,S,i,j,n1,n2);
+        double nx=n1, ny=n2;
+
+            if(p->geo_curv==1)
+            {
+            p->geo_grad(i,j,S(i+1,j),S(i-1,j),S(i,j+1),S(i,j-1),nx,ny);
+            const double nn = sqrt(nx*nx+ny*ny);
+            nx = nn>1.0e-10 ? nx/nn : 0.0;
+            ny = nn>1.0e-10 ? ny/nn : 0.0;
+            }
 
         double uw = nx*U[IJK] + ny*V[IJK];
         un = U[IJK] - uw*nx;
@@ -250,9 +306,9 @@ void nhflow_forcing::open_faces_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, do
 
             if(b<cutlink)
             {
-            const int si = nx>0.0 ? 1 : -1, sj = ny>0.0 ? 1 : -1;
+            const int si = n1>0.0 ? 1 : -1, sj = n2>0.0 ? 1 : -1;
             const int di[3] = {si,0,si}, dj[3] = {0,sj,sj};
-            const double w[3] = {nx*nx, ny*ny, 2.0*fabs(nx*ny)};
+            const double w[3] = {n1*n1, n2*n2, 2.0*fabs(n1*n2)};
             double sw=0.0, s[3]={0.0,0.0,0.0};
 
                 for(int q=0;q<3;++q)

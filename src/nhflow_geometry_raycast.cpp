@@ -135,6 +135,49 @@ void nhflow_geometry::ray_cast(lexer *p, fdm_nhf *d, ghostcell *pgc, double *LS)
 	pgc->start5V(p,LS,1); 
 }
 
+// The ray cast with a water depth of two cells and more in every column; the largest distance inside of a solid, the smallest
+// outside (the end of a solid at the bed is nearer than its wall in the lowest layer)
+void nhflow_geometry::column_distance(lexer *p, fdm_nhf *d, ghostcell *pgc, std::vector<double> &S)
+{
+    const size_t n2 = size_t(p->imax)*p->jmax, n4 = n2*p->kmax, n7 = n2*p->kmaxF;
+
+    const std::vector<double> sp(p->ZSP,p->ZSP+n4), sn(p->ZSN,p->ZSN+n7);
+    const std::vector<int> sw(p->wet,p->wet+n2);
+    std::vector<double> LS(n2*(p->kmax+2),0.0);
+
+    auto depth = [&]()
+    {
+    return MAX(d->WL(i,j), 2.0*(p->geo_curv==1 ? p->geo_width(i,j) : 0.5*(p->DXN[IP]+p->DYN[JP])));
+    };
+
+    LOOP
+    p->ZSP[IJK] = d->bed(i,j) + p->ZP[KP]*depth();
+
+    FLOOP
+    p->ZSN[FIJK] = d->bed(i,j) + p->ZN[KP]*depth();
+
+    SLICELOOP4
+    p->wet[IJ] = 1;
+
+    ray_cast(p,d,pgc,LS.data());
+
+    S.assign(n2,0.0);
+
+    SLICELOOP4
+    {
+    double mn=1.0e20;
+
+        for(k=0;k<p->knoz;++k)
+        mn = MIN(mn,LS[IJK]);
+
+    S[IJ] = mn;
+    }
+
+    std::copy(sp.begin(),sp.end(),p->ZSP);
+    std::copy(sn.begin(),sn.end(),p->ZSN);
+    std::copy(sw.begin(),sw.end(),p->wet);
+}
+
 void nhflow_geometry::entity_box(int n, double *b) const
 {
     b[0]=b[2]=1.0e20;

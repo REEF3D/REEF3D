@@ -635,6 +635,53 @@ void reefamr::level_rects(int l, const vector<unsigned char> &Ml, int t0i, int t
     }
 }
 
+// rects 3: the same for the cells [cx0,cx1] x [cy0,cy1] (block b) of this rank, with the patches that are there.  A front
+// that moves adds a few tiles at a time; rectangles made anew from the whole map then nearly all change, and every patch is
+// built again.  The rectangle of a patch stays as long as all its tiles are marked and it has a certain size (KEEP tiles),
+// the other tiles are divided anew, the largest rectangle first: the small pieces at the front grow together as it moves on.
+// The layout thus depends on the one before; a restart on the same ranks takes the rectangles of the checkpoint
+void reefamr::keep_rects(int l, const vector<unsigned char> &Ml, int cx0, int cx1, int cy0, int cy1, int b,
+                         const vector<reefamr_patch*> &oldP, bool initial, bool restoring, vector<std::array<int,4>> &done)
+{
+    const int T = tile, gty = gtny[l];
+    const int KEEP = (sy==0) ? 4 : 16;
+
+    vector<unsigned char> R = Ml;
+    vector<std::array<int,4>> held, rest;
+
+    auto hold = [&](int I0, int I1, int J0, int J1, int nmin)
+    {
+        const std::array<int,4> q = {I0/T,I1/T,J0/T,J1/T};
+        if(I0<cx0 || I1>cx1 || J0<cy0 || J1>cy1 || (q[1]-q[0]+1)*(q[3]-q[2]+1)<nmin)
+        return;
+        for(int a=q[0]; a<=q[1]; ++a)
+        for(int d=q[2]; d<=q[3]; ++d)
+        if(!R[(size_t)a*gty+d])
+        return;
+        for(int a=q[0]; a<=q[1]; ++a)
+        for(int d=q[2]; d<=q[3]; ++d)
+        R[(size_t)a*gty+d] = 0;
+        held.push_back(q);
+    };
+
+    if(restoring)
+    {
+        if(keep_ranks)
+        for(const reefamr_gpatch &g : GPckpt)
+        if(g.lev==l && g.rank==p0->mpirank)
+        hold(g.I0,g.I1,g.J0,g.J1,1);
+    }
+    else
+    if(!initial)
+    for(const reefamr_patch *c : oldP)
+    if(c->lev==l && c->blk==b)
+    hold(c->I0,c->I1,c->J0,c->J1,KEEP);
+
+    tile_rects(R,gty,cx0/T,cx1/T,cy0/T,cy1/T,1,rest);
+    done = held;
+    done.insert(done.end(),rest.begin(),rest.end());
+}
+
 void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
 {
     // restart (I 45): the regrid to the layout of the checkpoint restores the hierarchy only; the
@@ -955,6 +1002,8 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
         }
     }
 
+    regrid_change(pgc);
+
     // ---- rects 2: the rectangles of every level merged where that saves cells, the tile maps grown by them
     if(body_on)
     {
@@ -992,6 +1041,9 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
         auto merge = [&](int cx0, int cx1, int cy0, int cy1, int b)
         {
             vector<std::array<int,4>> done;
+            if(par.rects==3 && !body_on)
+            keep_rects(l,M[l],cx0,cx1,cy0,cy1,b,oldP,initial,restoring,done);
+            else
             level_rects(l,M[l],cx0/T,cx1/T,cy0/T,cy1/T,done);
 
             for(auto &o : done)

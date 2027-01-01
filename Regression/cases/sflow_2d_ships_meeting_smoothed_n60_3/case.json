@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_ships_meeting_smoothed",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_ships_meeting_smoothed",
+ "same_as_rtol": 1e-06,
+ "description": "sflow_2d_ships_meeting_smoothed on the reference device in double precision: the windows hold the smoothed hull of a ship that turns.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "device"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -65,12 +65,18 @@ private:
     static nhflow_device_runner* create_mb(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_func*,nhflow_timestep*,ioflow*,
                                           regression_dump*,nhflow_amr*);
     bool fields_due(lexer*) const;
+    //  the adaptive refinement (G 1 with G 2 > 0) after the step of the device: the regrid on the host, with new patches new
+    //  devices of all grids
+    void follow(lexer*,fdm_nhf*,ghostcell*);
     void check_step(lexer*,fdm_nhf*,ghostcell*,nhflow_momentum_func*,nhflow_stage_obj&);
     void summary(lexer*);
 
     nhflow_device *dev = nullptr;
     nhflow_device_mb *mb = nullptr;   // the multi-block grid (G 50 1): the devices of all grids (dev: the native grid)
+    nhflow_amr *amr = nullptr;        // ... and their refined patches
+    ioflow *pflow = nullptr;
     nhflow_momentum_func *pmom = nullptr;
+    nhflow_timestep *ptime = nullptr;
     regression_dump *preg = nullptr;
     int check = 0;
     bool turb = false;           // the device steps the turbulence model
@@ -79,6 +85,8 @@ private:
     long fulls = 0;
     double tstep = 0.0, twait = 0.0, tpull = 0.0;
     double tstart = 0.0;
+    long regrids = 0;            // the regrids with new patches, the time of all of them: the fields, the patches, the devices
+    double trg = 0.0, trg1 = 0.0, trg2 = 0.0;
     bool done = false;
 };
 

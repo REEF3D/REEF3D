@@ -63,6 +63,8 @@ public:
 
 private:
     double cutoff_step(lexer*, double wl);                 // cell i,j: the stability step of the cut-off mode at N 47 1
+    double cutoff_row(lexer*, fdm_fnpf*, int i);           // the smallest of row i, every column wet
+    std::vector<double> rw;                                // work rows of cutoff_row, first the symbols in y
     static double dtn_discrete(lexer*, double q);          // dimensionless discrete DtN g(q) = H D, q = kH
     static double dtn_lookup(double q);
     static int sz_weights(lexer*, double*);                // weights of the free-surface sz stencil (A311)

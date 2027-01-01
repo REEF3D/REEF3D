@@ -60,7 +60,7 @@ void control::ini_default()
     A233=0;      // int SFLOW semi-implicit, hydrostatic eta system: 0 BiCGStab with one V(1,1) cycle as preconditioner, started from eta^n; 1 V(2,2) cycles (BiCGStab where they stall), started from the level extrapolated from the last two steps
     A234=1;      // int SFLOW semi-implicit with the non-hydrostatic pressure (A 220 2/3), coupled eta-P solve: the preconditioner (its matrices and multigrid levels) is set up again after at most this many steps; 1 every step. Earlier when the non-hydrostatic cells change, the time step changes by more than a quarter, a cell dries, or the solve needs two iterations more than with the new preconditioner
     A231=-1.0;   // double SFLOW semi-implicit: mass flux dissipation for transcritical flow, 0 off, -1 automatic: 1 with the hydrostatic step, 0 with the non-hydrostatic pressure (A 220 2/3)
-    A236=1;      // int SFLOW semi-implicit, RK predictors (A 210 12/13), hydrostatic: 1 in fast flow (Froude number above 0.5, full from 1) the later stages advect with the state of the stage time (discharge, depth and velocity with the acceleration of gravity and bed friction at t^n), flow Courant number there at most 0.8 (A 210 13) or 0.5 (A 210 12; A 210 11 too, also with A 220 2/3); 2 also in slow flow where the step resolves the gravity waves (gravity wave Courant number of the cell up to 1, fading to 2); 0 off (q^n and H^n in all stages)
+    A236=1;      // int SFLOW semi-implicit, RK predictors (A 210 12/13), hydrostatic: 1 in fast flow (Froude number above 0.5, full from 1) the later stages advect with the state of the stage time (discharge, depth and velocity with the acceleration of gravity and bed friction at t^n), flow Courant number there at most 0.8 (A 210 13) or 0.5 (A 210 12; A 210 11 too, also with A 220 2/3); 2 also in slow flow where the step resolves the gravity waves (gravity wave Courant number of the cell up to 1, fading to 2); 0 off (q^n and H^n in all stages); 1, 2 also with A 210 11: theta of the gravity term larger than A 227 in a current, by the Froude number, so that short waves do not grow (sflow_momentum_SI.h)
     A237=0;      // int SFLOW semi-implicit, hydrostatic: 1 subgrid bathymetry, the bed inside the cells and along the faces from subgrid-topo.asc (sflow_subgrid.h); 0 off
     A238=0;      // int SFLOW semi-implicit, hydrostatic: 1 hydraulic structures from structures.dat: weirs, gates, bridges, breaches, culverts, pumps (sflow_structures.h); 0 off
     A239=0;      // int SFLOW, NHFLOW: 1 vegetation from vegetation.dat, the drag of rigid plants (vegetation_map.h, vegetation_law.h); 0 off
@@ -799,7 +799,7 @@ void control::ini_default()
     D23=2;            // int time accuracy of the implicit momentum diffusion (D 20 2): 1 first order, 2 second order
 	D30=1;			// int pressure scheme
     D1=1;           // int CFD: the static solids (S) and the bed: 1 direct forcing, 2 cut cells (impermeable walls of the pressure projection with the open fractions of the cell faces, solid_aperture.h); the moving bodies: direct forcing with both
-    D32=0;          // int CFD: the faces of the projection closed inside the direct-forcing solids and the bed (solid_closed.h): 0 off (the projection solves through the solids), 1 where both cell centres lie in the solid, 2 where one of them does (thin solids of 1 cell)
+    D32=-1;         // int CFD: the faces of the projection closed inside the direct-forcing solids and the bed (solid_closed.h): 0 off (the projection solves through the solids), 1 where both cell centres lie in the solid, 2 where one of them does (thin solids of 1 cell); -1, not given: 2 with the free surface from the particles (F 81 1, 2) and D 1 0, 1, else 0 (control_parse.cpp)
 
     // Free Surface
 	F30=3;			    // int level set scheme
@@ -1062,7 +1062,7 @@ void control::ini_default()
     // Numerics
 	N10=1;		// int linear poisson solver: 1 REEFMG; hypre (10-39) only in builds with make HYPRE=1
 	N11=11;         // int precondioner
-    N12=0;         //  int REEFMG solver mode
+    N12=0;         //  int REEFMG solver mode: 0 default, FNPF RK3 in 3D on the CPU (plain water) the solver without stored rows in single precision (reefmg_planes; with N 16 0 and 1); 1, 2: reefmg.cpp; any other value: the stored rows, as 0 elsewhere
     N13=0;         //  int REEFMG max number of coarse levels, 0: automatic
     N14=32;         //  int REEFMG V-cycle precision: 32 single, otherwise double
     N18=1;         //   int permuting axes for hypre
@@ -1097,7 +1097,7 @@ void control::ini_default()
     N65=0;          // int CFD N 40 5, 6 with N 57: 1 the momentum of the air beyond the band of N 57 semi-Lagrangian (stable at any Courant number), the air out of the time step but for the reach of the departure point (2 cells); 0 the Godunov convection
     N66=0.0;        // double CFD with the adaptive time step (N 48): a step is repeated with half the time step when the time step the criterion gives after it is below the one it was taken with divided by N66 (the velocities jumped within the step: an impact), or when the velocities after it are above N 61, at most three times per step; the state of the start of every step is kept in memory for it (what a checkpoint holds, one pass over all arrays per step); not with floating bodies, sediment, DEM, PIC, FSI or the runtime coupling; 0 off; 2 for a run; -k the test: every k. step is taken back and done again with the same time step, the run is the run without N 66 bit for bit (step_repeat.h)
     N67=0;          // int CFD N 40 5: the face density of the pressure gradient p(n) in the momentum step, 0 that of the current level set, 1 that of the level set of the last projection (before its last transport)
-    N70=-1;         // int CFD N 40 5 with N 59 1, 2, 3 (the level set of two phases, the momentum with the mass flux): 1 the horizontal momentum that is lost where the level set moves the water differently from the mass flux goes back to its column of water, at the surface (momentum_column.cpp): the front of a breaking wave or a bore lost it, the bore was 5 % too slow and the breaker had hardly any set-up. 0 not. Not on the device (N 60): the Godunov convection then runs on the CPU. Default -1: 1 with N 40 5, N 59 > 0 and N 60 0, else 0
+    N70=-1;         // int CFD N 40 5 with N 59 1, 2, 3 (the level set of two phases, the momentum with the mass flux): 1 the horizontal momentum that is lost where the level set moves the water differently from the mass flux goes back to its column of water, at the surface, evenly over the depth where the water hangs over (momentum_column.cpp): the front of a breaking wave or a bore lost it, the bore was 5 % too slow and the breaker had hardly any set-up. 0 not. Not on the device (N 60): the Godunov convection then runs on the CPU. Default -1: 1 with N 40 5, N 59 > 0 and N 60 0, else 0
     N52=0.0;        // double FNPF time step accuracy cap: shortest relevant wave period T_min [s], 0 off
     N53=40.0;       // double FNPF time step accuracy cap: time steps per T_min, dt <= N52/N53
     N54=0.0;        // double CFD time step: 0 the acceleration term with gravity; > 0 gravity out of the acceleration term (the projection balances it) and the gravity-wave limit omega_max dt <= N54
@@ -1944,7 +1944,7 @@ void control::ini_default()
     X401_cb=16.0;   // sflow external pressure term cb
     X401_a=16.0;    // sflow external pressure term a
     X410=0;         // int etaval for draft
-    X411=2;         // int STL draft (X 400 10): 2 the volume of the hull on the cell over its area (quadratic B-spline weights): the displacement does not depend on the position on the grid, no waves from passing the grid lines (Cartesian grids; else as 0); 0 at the cell centre; 1 at the cell centre, continued outside the hull outline over the smoothing width X 41: no pressure jump at the hull side
+    X411=2;         // int STL draft (X 400 10): 2 the volume of the hull on the cell over its area (quadratic B-spline weights): the displacement does not depend on the position on the grid, no waves from passing the grid lines (Cartesian grids; else as 0); 3 the same, smoothed with the depth of the hull as the short waves feel it: right wave drag and lower ship waves (SFLOW with X 402 1, also curvilinear grids; else as 2); 0 at the cell centre; 1 at the cell centre, continued outside the hull outline over the smoothing width X 41: no pressure jump at the hull side
     X402=1;         // int sflow pressure patch (X 10 3): 1 well-balanced, the pressure head is part of the HLL hydrostatic flux; 2 the same with the hull rigid on the water (6DOF_sflow_rigid.cpp; explicit step, or semi-implicit with A 220 0); 3 as 2 with the cross flow below the hull (6DOF_sflow_cross.cpp); 0 cell-centred source (before)
     X500=0;         // int PTO: 0 off, 1 explicit, 2 linearly implicit coupling
     X501=0;         // int PTO joint attachment point given

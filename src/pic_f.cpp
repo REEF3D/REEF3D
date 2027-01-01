@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pic_f.h"
+#include"outflow_pressure.h"
 #include"pic_air.h"
 #include"reefckpt.h"
 #include"pic_gfm.h"
@@ -162,6 +163,9 @@ pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, h
     wavein = surface && p->B60==0 && p->B90>0 && (p->B98==3 || p->B98==4);
     inflowsrc = surface && (p->B60>0 || wavein);
     outflowsrc = surface && p->B90>0 && (p->B99==3 || p->B99==4 || p->B99==5);
+    // and of an open end at a fixed water level, where the water goes out and in: a reservoir (pic_f_waves.cpp)
+    levelend = surface && outflow_reservoir(p) && pgc->globalisum(p->gcout_count)>0;
+    outflowsrc = outflowsrc || levelend;
     preini = ppreini;
     ppois = pppois;
     psolv = ppsolv;

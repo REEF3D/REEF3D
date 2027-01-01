@@ -57,6 +57,8 @@ private:
 	double dvdsig(lexer*, fdm_fnpf*, ghostcell*);
 	double dudxi(lexer*, fdm_fnpf*, ghostcell*);
 	double dvdxi(lexer*, fdm_fnpf*, ghostcell*);
+    double dudeta(lexer*, fdm_fnpf*, ghostcell*);
+    double dvdksi(lexer*, fdm_fnpf*, ghostcell*);
 	
     // force ale variabes
     double Fx1,Fy1,Fx,Fy,xc,yc,rc,cd,cm,etan,ax1,ay1,ax2,ay2,ax3,ay3,dudsig_,dvdsig_,ax,ay;

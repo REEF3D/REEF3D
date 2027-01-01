@@ -523,7 +523,7 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
     {
         gsi(-1)->step_single(p,d,pgc,S0);
         if(maxlev>=1)
-        regrid_step(p,pgc);
+        si_regrid_step(p,pgc);
         return;
     }
 
@@ -803,15 +803,105 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
     cout<<endl;
     }
 
-    // the refinement follows the flags; the cells around the patches at the end of the step (the output)
     if(maxlev>=1)
+    si_regrid_step(p,pgc);
+}
+
+// the refinement follows the flags; the cells around the patches at the end of the step (the output)
+void nhflow_amr::si_regrid_step(lexer *p, ghostcell *pgc)
+{
+    if(regrid_hold)
+    return;
+
+    const int id = layout_id;
+    si_fresh = false;
+    si_lv = true;                   // (the fills around the patches, also of the first ones)
+    regrid_step(p,pgc);
+
+    // (the step on a device, the patches as they were: it has the cells around them)
+    if(dev_state && id==layout_id)
+    return;
+
+    if(si_fresh)
+    si_new_faces(pgc);
+
+    // (the wet pattern of a patch without a solve, for a checkpoint and for a device: all wet)
+    if(id!=layout_id)
+    for(auto q : P)
     {
-        regrid_step(p,pgc);
-        if(patches_total>0)
-        fill_out(pgc);
-        if(nblk>0)
-        fill_level0(pgc,-1);
+        nhflow_momentum_SI *m = static_cast<nhflow_momentum_SI*>(NP(q)->pmom);
+        if(m==nullptr || m->psi==nullptr)
+        continue;
+        double *w = m->psi->wd_state();
+        const size_t n = (size_t)q->pp->imax*q->pp->jmax;
+        if(std::all_of(w,w+n,[](double v){ return v==0.0; }))
+        std::fill(w,w+n,1.0);
     }
+
+    if(patches_total>0)
+    fill_out(pgc);
+    if(nblk>0)
+    fill_level0(pgc,-1);
+}
+
+// the regrid at the end of a step that a device has made (nhflow_device_runner)
+bool nhflow_amr::device_regrid(lexer *p, ghostcell *pgc, const std::function<void(bool)> &state)
+{
+    if(!regrid_due(p))
+    return false;
+
+    sipgc = pgc;
+    rsipgc = pgc;
+
+    for(auto q : P)
+    {
+        q->pp->dt = p->dt;
+        q->pp->dt_old = p->dt_old;
+        q->pp->simtime = p->simtime;
+        q->pp->count = p->count;
+    }
+
+    const int id = layout_id;
+    dev_state = state;
+    si_regrid_step(p,pgc);
+    dev_state = nullptr;
+
+    return layout_id!=id;
+}
+
+// the depth of the step before of the faces that a new patch has from the coarser grid: the depth of t^{n+1} (as si_begin of
+// the next step makes it, with the cells around the patches) less the change of the coarse faces over the step
+void nhflow_amr::si_new_faces(ghostcell *pgc)
+{
+    if(nblk>0)
+    fill_level0(pgc,-1);
+    for(int l=1; l<=maxlev; ++l)
+    fill_stage(pgc,l,-1);
+    si_fillF(pgc);
+
+    for(int l=1; l<=maxlev; ++l)
+    for(int id : lev[l])
+    if(id<int(si_hxd.size()) && !si_hxd[id].empty())
+    {
+        lexer *pp = P[id]->pp;
+        nhflow_momentum_SI *m = gsi(id);
+        pscope ps(pgc,gfd(id),d0);
+        m->face_depth(pp,gfd(id),pgc);
+
+        for(int e=0; e<2; ++e)
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        {
+            double &o = (e==0 ? m->nHxo : m->nHyo)[lij(pp,ii,jj)];
+            if(o>-1.5)
+            continue;
+            const double h = e==0 ? m->Hx(ii,jj) : m->Hy(ii,jj);
+            o = h>0.0 ? h - (e==0 ? si_hxd : si_hyd)[id][lij(pp,ii,jj)] : 0.0;
+        }
+    }
+
+    si_hxd.clear();
+    si_hyd.clear();
 }
 
 
@@ -1021,7 +1111,7 @@ void nhflow_amr::longrun_grids(nhflow_longrun *lr)
 // passes. Not yet: the non-orthogonal iteration of nhco (one solve per step), the lagged preconditioner of nh_solve_mg
 // (rebuilt every step).
 //
-// Patches (G 1, fixed: G 2 0): the unknowns are those of the leaf columns of all grids, the native grid, the blocks and
+// Patches (G 1, fixed or adaptive): the unknowns are those of the leaf columns of all grids, the native grid, the blocks and
 // the patches of every level, as in the eta system (rsi_solve). A covered column holds the mean of its children
 // (rsi_restrict, si_nh_restrict), the columns around a patch those of a patch of the same level or the values
 // interpolated from the coarser level. A coarse face next to a patch carries the discharge of its two fine faces in every
@@ -1171,6 +1261,539 @@ int nhflow_amr::si_islands(std::vector<std::vector<char>> &pw, const std::functi
     }
 
     return nisl;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The adaptive refinement (G 2 > 0) with the non-hydrostatic pressure: the state the semi-implicit step carries from one step
+// to the next, besides the water level and the momentum (nhflow_amr::regrid_state): the face discharges Q^{n+1} and the transport
+// of the step, the discharges of phi (the estimate of the next step), phi, omega and the levels of the step before (the second
+// order in time, the initial guess). A patch that stays keeps its own; a new one takes the state of an old patch of its level where
+// one was, else that of the coarser grid:
+//  - phi linear with limited slopes, the changes over the step before constant in the coarse cell
+//  - the discharges per width on the faces of the coarse cell linear along the face (the mean is that of the coarse face), on the
+//    faces inside so that the four fine cells have the divergence of the coarse one (Toth & Roe 2002, J. Comput. Phys. 180)
+// Without it a new patch began with the discharges of its cell velocities, without phi and with first-order time levels.
+// Before a regrid the covered faces of the coarser grids take the mean of their fine faces: cells that are uncovered go on
+// with them.
+// ---------------------------------------------------------------------------------------------------------------------
+bool nhflow_amr::si_regrids()
+{
+    return p0->A534==1 && p0->A520>0 && mom0!=nullptr && gsi(-1)->nh && gsi(-1)->qini;
+}
+
+void nhflow_amr::si_regrid_cover(ghostcell *pgc)
+{
+    const int K = p0->knoz;
+    const int nf = 3*K;                     // Q, T, NQ of a face
+
+    for(int l=maxlev; l>=1; --l)
+    block_up(l,4*nf+2*(K+1)+1,7560+l,
+             [&](reefamr_patch *q, int id, int kb, double *v)
+             {
+                 lexer *pp = q->pp;
+                 nhflow_momentum_SI *m = gsi(id);
+                 fdm_nhf *dd = gfd(id);
+                 const int nby = q->ny>>sy;
+                 const int i0 = EXT+2*(kb/nby), j0 = EY+ychild(kb%nby);
+                 const double *X[3] = {m->Qx,m->Tx,m->NQx}, *Y[3] = {m->Qy,m->Ty,m->NQy};
+
+                 for(int e=0; e<3; ++e)
+                 for(int k=0; k<K; ++k)
+                 {
+                 const int o = e*K+k;
+                 auto x = [&](int a){ return sy==1 ? 0.5*(X[e][cidx(pp,a,j0,k)] + X[e][cidx(pp,a,j0+1,k)]) : X[e][cidx(pp,a,j0,k)]; };
+                 auto y = [&](int b){ return 0.5*(Y[e][cidx(pp,i0,b,k)] + Y[e][cidx(pp,i0+1,b,k)]); };
+                 v[o] = x(i0-1);
+                 v[nf+o] = x(i0+1);
+                 v[2*nf+o] = sy==1 ? y(j0-1) : 0.0;
+                 v[3*nf+o] = sy==1 ? y(j0+1) : 0.0;
+                 }
+
+                 double w[4] = {0.5,0.5,0.0,0.0};
+                 if(sy==1)
+                 w[0] = w[1] = w[2] = w[3] = 0.25;
+                 if(pp->geo_curv==1)
+                 cw4(pp,i0,j0,w);
+
+                 for(int k=0; k<=K; ++k)
+                 for(int e=0; e<2; ++e)
+                 {
+                 const double *f = e==0 ? dd->omegaF : m->nOmP.data();
+                 double r = w[0]*f[fidx(pp,i0,j0,k)] + w[1]*f[fidx(pp,i0+1,j0,k)];
+                 if(sy==1)
+                 r += w[2]*f[fidx(pp,i0,j0+1,k)] + w[3]*f[fidx(pp,i0+1,j0+1,k)];
+                 v[4*nf+e*(K+1)+k] = r;
+                 }
+
+                 // (a patch without a step, built before the checkpoint is read: nothing)
+                 v[4*nf+2*(K+1)] = m->qini ? 1.0 : 0.0;
+             },
+             [&](const reefamr_block &B, int key, const double *v)
+             {
+                 if(v[4*nf+2*(K+1)]<0.5)
+                 return;
+
+                 lexer *q = glex(B.g);
+                 nhflow_momentum_SI *m = gsi(B.g);
+                 fdm_nhf *dd = gfd(B.g);
+                 double *X[3] = {m->Qx,m->Tx,m->NQx}, *Y[3] = {m->Qy,m->Ty,m->NQy};
+                 double s[4] = {0.0,0.0,0.0,0.0};
+
+                 for(int k=0; k<K; ++k)
+                 {
+                 for(int e=0; e<3; ++e)
+                 {
+                 const int o = e*K+k;
+                 X[e][cidx(q,B.ic-1,B.jc,k)] = v[o];
+                 X[e][cidx(q,B.ic,B.jc,k)] = v[nf+o];
+                     if(sy==1)
+                     {
+                     Y[e][cidx(q,B.ic,B.jc-1,k)] = v[2*nf+o];
+                     Y[e][cidx(q,B.ic,B.jc,k)] = v[3*nf+o];
+                     }
+                 }
+                 for(int f=0; f<4; ++f)
+                 s[f] += q->DZN[k+marge]*v[f*nf+k];
+                 }
+
+                 m->qx(B.ic-1,B.jc) = s[0];
+                 m->qx(B.ic,B.jc) = s[1];
+                 if(sy==1)
+                 {
+                 m->qy(B.ic,B.jc-1) = s[2];
+                 m->qy(B.ic,B.jc) = s[3];
+                 }
+
+                 if(!std::isnan(v[4*nf+K+1]))
+                 for(int k=0; k<=K; ++k)
+                 {
+                 dd->omegaF[fidx(q,B.ic,B.jc,k)] = v[4*nf+k];
+                 m->nOmP[fidx(q,B.ic,B.jc,k)] = v[4*nf+K+1+k];
+                 }
+             });
+}
+
+void nhflow_amr::si_regrid_state(ghostcell *pgc, int l, vector<reefamr_patch*> &oldP)
+{
+    const int K = p0->knoz;
+    const int nf = 3*K+1;                   // a face: Q, T, NQ of the layers, the change of the depth
+    const int nc = 4*(K+1);                 // a cell: phi and its change, omega and its change (K+1 each; the last of phi: eta, WL)
+
+    auto any = [](reefamr_patch *q) { return q->fresh; };
+
+    // the arrays of the step before of the new patches and of the grids below them
+    auto sized = [&](int g)
+    {
+        nhflow_momentum_SI *m = gsi(g);
+        const size_t ns = m->nWLo.size();
+        if(m->nEtaP.size()!=ns || m->nPhiP.size()!=m->nh_NC)
+        {
+        lexer *q = glex(g);
+        m->nEtaP.assign(ns,0.0);
+        m->nPhiP.assign(m->PHI,m->PHI+m->nh_NC);
+        for(int ii=q->imin; ii<q->imin+q->imax; ++ii)
+        for(int jj=q->jmin; jj<q->jmin+q->jmax; ++jj)
+        m->nEtaP[lij(q,ii,jj)] = gfd(g)->eta(ii,jj);
+        }
+        if(std::isnan(m->nOmP[0]))
+        m->nOmP.assign(gfd(g)->omegaF,gfd(g)->omegaF+m->nOmP.size());
+    };
+
+    si_fresh = true;
+    si_hxd.resize(P.size());
+    si_hyd.resize(P.size());
+
+    sized(-1);
+    for(size_t g=0; g<P.size(); ++g)
+    if(P[g]->lev<l)
+    sized(int(g));
+
+    for(int id : lev[l])
+    if(P[id]->fresh)
+    {
+        nhflow_momentum_SI *m = gsi(id);
+        std::copy(gfd(id)->omegaF,gfd(id)->omegaF+m->nOmP.size(),m->nOmP.begin());
+        sized(id);
+        si_hxd[id].assign(m->nHxo.size(),0.0);
+        si_hyd[id].assign(m->nHyo.size(),0.0);
+    }
+
+    // ---- from the coarser grid
+    block_down_if(l,4*nc+4*2*nf,7570+l,any,
+                  [&](const reefamr_block &B, int key, double *v)
+                  {
+                      const int ic = B.ic, jc = B.jc;
+                      lexer *q = glex(B.g);
+                      nhflow_momentum_SI *m = gsi(B.g);
+                      fdm_nhf *dd = gfd(B.g);
+
+                      // a neighbour whose values this grid holds (the halo of the native grid as well)
+                      auto ok = [&](int a, int b)
+                      {
+                          if(q->flagslice4[lij(q,a,b)]<=0 || q->wet[lij(q,a,b)]!=1)
+                          return false;
+                          if(B.g<0 && (a<0 || b<0 || a>=q->knox || b>=q->knoy))
+                          return true;
+                          return rsi_own(B.g,a,b);
+                      };
+                      auto lim = [](double a, double b) { return a*b<=0.0 ? 0.0 : (fabs(a)<fabs(b) ? a : b); };
+
+                      const bool ex = ok(ic+1,jc) && ok(ic-1,jc);
+                      const bool ey = sy==1 && ok(ic,jc+1) && ok(ic,jc-1);
+
+                      // the change of the water level over the step before
+                      auto dwl = [&](int a, int b)
+                      {
+                          const double wo = m->nWLo[lij(q,a,b)];
+                          return wo>0.0 ? dd->WL(a,b) - wo : 0.0;
+                      };
+
+                      for(int a=0; a<2; ++a)
+                      for(int b=0; b<=sy; ++b)
+                      {
+                          double *c = v + (2*a+b)*nc;
+                          const double ox = a==0 ? -0.25 : 0.25, oy = b==0 ? -0.25 : 0.25;
+
+                          for(int k=0; k<K; ++k)
+                          {
+                          const double f = m->PHI[cidx(q,ic,jc,k)];
+                          double r = f;
+                          if(ex)
+                          r += ox*0.5*(m->PHI[cidx(q,ic+1,jc,k)] - m->PHI[cidx(q,ic-1,jc,k)]);
+                          if(ey)
+                          r += oy*0.5*(m->PHI[cidx(q,ic,jc+1,k)] - m->PHI[cidx(q,ic,jc-1,k)]);
+                          c[k] = r;
+                          c[K+1+k] = f - m->nPhiP[cidx(q,ic,jc,k)];
+                          }
+                          c[K] = dd->eta(ic,jc) - m->nEtaP[lij(q,ic,jc)];
+                          c[2*K+1] = dwl(ic,jc);
+
+                          for(int k=0; k<=K; ++k)
+                          {
+                          c[2*(K+1)+k] = dd->omegaF[fidx(q,ic,jc,k)];
+                          c[3*(K+1)+k] = dd->omegaF[fidx(q,ic,jc,k)] - m->nOmP[fidx(q,ic,jc,k)];
+                          }
+                      }
+
+                      // the faces -x, +x, -y, +y, two halves each
+                      const double *X[3] = {m->Qx,m->Tx,m->NQx}, *Y[3] = {m->Qy,m->Ty,m->NQy};
+                      for(int s=0; s<4; ++s)
+                      {
+                          const bool xf = s<2;
+                          const int fi = s==0 ? ic-1 : ic, fj = s==2 ? jc-1 : jc;
+                          const bool sl = xf ? (ey && ok(fi,fj+1) && ok(fi,fj-1) && ok(fi+1,fj+1) && ok(fi+1,fj-1))
+                                             : (ex && ok(fi+1,fj) && ok(fi-1,fj) && ok(fi+1,fj+1) && ok(fi-1,fj+1));
+
+                          for(int h=0; h<2; ++h)
+                          {
+                              double *u = v + 4*nc + (2*s+h)*nf;
+                              const double o = h==0 ? -0.25 : 0.25;
+                              if(!xf && sy==0)
+                              {
+                              std::fill(u,u+nf,0.0);
+                              continue;
+                              }
+
+                              for(int e=0; e<3; ++e)
+                              for(int k=0; k<K; ++k)
+                              {
+                              const double *F = xf ? X[e] : Y[e];
+                              const double f = F[cidx(q,fi,fj,k)];
+                              u[e*K+k] = f;
+                              if(sl)
+                              u[e*K+k] += o*lim(0.5*(xf ? F[cidx(q,fi,fj+1,k)] - F[cidx(q,fi,fj-1,k)] : F[cidx(q,fi+1,fj,k)] - F[cidx(q,fi-1,fj,k)]),
+                                                2.0*(xf ? F[cidx(q,fi,fj+1,k)] - F[cidx(q,fi,fj-1,k)] : F[cidx(q,fi+1,fj,k)] - F[cidx(q,fi-1,fj,k)]));
+                              }
+
+                              const int ri = fi + (xf ? 1 : 0), rj = fj + (xf ? 0 : 1);
+                              u[3*K] = (ok(fi,fj) && ok(ri,rj)) ? 0.5*(dwl(fi,fj) + dwl(ri,rj)) : 0.0;
+                          }
+                      }
+                  },
+                  [&](reefamr_patch *q, int id, int kb, const double *v)
+                  {
+                      if(!q->fresh)
+                      return;
+                      lexer *pp = q->pp;
+                      nhflow_momentum_SI *m = gsi(id);
+                      fdm_nhf *dd = gfd(id);
+                      const int nby = q->ny>>sy;
+                      const int i0 = EXT+2*(kb/nby), j0 = EY+ychild(kb%nby);
+
+                      for(int a=0; a<2; ++a)
+                      for(int b=0; b<=sy; ++b)
+                      {
+                          const double *c = v + (2*a+b)*nc;
+                          const int ii = i0+a, jj = j0+b;
+                          for(int k=0; k<K; ++k)
+                          {
+                          m->PHI[cidx(pp,ii,jj,k)] = c[k];
+                          m->nPhiP[cidx(pp,ii,jj,k)] = c[k] - c[K+1+k];
+                          }
+                          m->nEtaP[lij(pp,ii,jj)] = dd->eta(ii,jj) - c[K];
+                          m->nWLo[lij(pp,ii,jj)] = MAX(dd->WL(ii,jj) - c[2*K+1],pp->A544);
+                          for(int k=0; k<=K; ++k)
+                          {
+                          dd->omegaF[fidx(pp,ii,jj,k)] = c[2*(K+1)+k];
+                          m->nOmP[fidx(pp,ii,jj,k)] = c[2*(K+1)+k] - c[3*(K+1)+k];
+                          }
+                      }
+
+                      double *X[3] = {m->Qx,m->Tx,m->NQx}, *Y[3] = {m->Qy,m->Ty,m->NQy};
+                      for(int s=0; s<4; ++s)
+                      for(int h=0; h<2; ++h)
+                      {
+                          const bool xf = s<2;
+                          if(xf ? (h>sy) : (sy==0))
+                          continue;
+                          const double *u = v + 4*nc + (2*s+h)*nf;
+                          const int fi = s==0 ? i0-1 : (s==1 ? i0+1 : i0+h);
+                          const int fj = xf ? j0+h : (s==2 ? j0-1 : j0+1);
+                          for(int e=0; e<3; ++e)
+                          for(int k=0; k<K; ++k)
+                          (xf ? X[e] : Y[e])[cidx(pp,fi,fj,k)] = u[e*K+k];
+                          (xf ? m->nHxo : m->nHyo)[lij(pp,fi,fj)] = -2.0;
+                          (xf ? si_hxd : si_hyd)[id][lij(pp,fi,fj)] = u[3*K];
+                      }
+                  });
+
+    // ---- from an old patch of the level; the cells it had
+    std::vector<std::vector<char>> had(P.size());
+    for(int id : lev[l])
+    if(P[id]->fresh)
+    had[id].assign((size_t)P[id]->pp->imax*P[id]->pp->jmax,0);
+
+    const int nfo = 3*K+1;                  // ... the depth of the face in the step before
+    old_run(l,nc+4*nfo,7580+l,oldP,
+            [&](reefamr_patch *o, int io, int jo, double *v)
+            {
+                lexer *q = o->pp;
+                fdm_nhf *dd = NP(o)->d;
+                nhflow_momentum_SI *m = static_cast<nhflow_momentum_SI*>(NP(o)->pmom);
+                const bool he = m->nEtaP.size()==m->nWLo.size();
+                for(int k=0; k<K; ++k)
+                {
+                v[k] = m->PHI[cidx(q,io,jo,k)];
+                v[K+1+k] = he ? m->nPhiP[cidx(q,io,jo,k)] : v[k];
+                }
+                v[K] = he ? m->nEtaP[lij(q,io,jo)] : dd->eta(io,jo);
+                v[2*K+1] = m->nWLo[lij(q,io,jo)];
+                const bool hw = !std::isnan(m->nOmP[0]);
+                for(int k=0; k<=K; ++k)
+                {
+                v[2*(K+1)+k] = dd->omegaF[fidx(q,io,jo,k)];
+                v[3*(K+1)+k] = hw ? m->nOmP[fidx(q,io,jo,k)] : v[2*(K+1)+k];
+                }
+
+                const double *X[3] = {m->Qx,m->Tx,m->NQx}, *Y[3] = {m->Qy,m->Ty,m->NQy};
+                for(int s=0; s<4; ++s)
+                {
+                    const bool xf = s<2;
+                    const int fi = s==0 ? io-1 : io, fj = s==2 ? jo-1 : jo;
+                    double *u = v + nc + s*nfo;
+                    for(int e=0; e<3; ++e)
+                    for(int k=0; k<K; ++k)
+                    u[e*K+k] = (xf ? X[e] : Y[e])[cidx(q,fi,fj,k)];
+                    u[3*K] = (xf ? m->nHxo : m->nHyo)[lij(q,fi,fj)];
+                }
+            },
+            [&](reefamr_patch *q, int id, int ii, int jj, const double *v)
+            {
+                lexer *pp = q->pp;
+                fdm_nhf *dd = gfd(id);
+                nhflow_momentum_SI *m = gsi(id);
+                had[id][lij(pp,ii,jj)] = 1;
+                for(int k=0; k<K; ++k)
+                {
+                m->PHI[cidx(pp,ii,jj,k)] = v[k];
+                m->nPhiP[cidx(pp,ii,jj,k)] = v[K+1+k];
+                }
+                m->nEtaP[lij(pp,ii,jj)] = v[K];
+                m->nWLo[lij(pp,ii,jj)] = v[2*K+1];
+                for(int k=0; k<=K; ++k)
+                {
+                dd->omegaF[fidx(pp,ii,jj,k)] = v[2*(K+1)+k];
+                m->nOmP[fidx(pp,ii,jj,k)] = v[3*(K+1)+k];
+                }
+
+                double *X[3] = {m->Qx,m->Tx,m->NQx}, *Y[3] = {m->Qy,m->Ty,m->NQy};
+                for(int s=0; s<(sy==1 ? 4 : 2); ++s)
+                {
+                    const bool xf = s<2;
+                    const int fi = s==0 ? ii-1 : ii, fj = s==2 ? jj-1 : jj;
+                    const double *u = v + nc + s*nfo;
+                    for(int e=0; e<3; ++e)
+                    for(int k=0; k<K; ++k)
+                    (xf ? X[e] : Y[e])[cidx(pp,fi,fj,k)] = u[e*K+k];
+                    (xf ? m->nHxo : m->nHyo)[lij(pp,fi,fj)] = u[3*K];
+                }
+            });
+
+    // ---- a face between two patches of the level has one value: that of the patch that held the state before. (With two, one
+    // from the old fine faces and one from the coarse face, the volume changes.)  The cells around a patch: the change of the
+    // water level and omega over the step before from the cell they stand for or from the coarse cell
+    const int nr = 1+4*nfo;
+    std::vector<std::vector<int>> rim(P.size());
+    std::vector<std::vector<double>> rimv(P.size());
+    fill_run(l,nr+K+3,7590+l,
+             [&](const reefamr_fill &f, double *v)
+             {
+                 std::fill(v,v+nr+K+3,0.0);
+                 if(f.kind!=0 && f.kind!=1)
+                 return;
+
+                 lexer *q = glex(f.g);
+                 nhflow_momentum_SI *m = gsi(f.g);
+                 const double wo = m->nWLo[lij(q,f.si,f.sj)];
+                 v[nr] = 1.0;
+                 v[nr+1] = wo>0.0 ? gfd(f.g)->WL(f.si,f.sj) - wo : 0.0;
+                 for(int k=0; k<=K; ++k)
+                 v[nr+2+k] = std::isnan(m->nOmP[0]) ? 0.0 : gfd(f.g)->omegaF[fidx(q,f.si,f.sj,k)] - m->nOmP[fidx(q,f.si,f.sj,k)];
+
+                 if(f.kind!=0 || f.g<0 || P[f.g]->lev!=l)
+                 return;
+
+                 v[0] = (!P[f.g]->fresh || had[f.g][lij(q,f.si,f.sj)]) ? 1.0 : 0.0;
+                 const double *X[3] = {m->Qx,m->Tx,m->NQx}, *Y[3] = {m->Qy,m->Ty,m->NQy};
+                 for(int s=0; s<4; ++s)
+                 {
+                     const bool xf = s<2;
+                     const int fi = s==0 ? f.si-1 : f.si, fj = s==2 ? f.sj-1 : f.sj;
+                     double *u = v + 1 + s*nfo;
+                     for(int e=0; e<3; ++e)
+                     for(int k=0; k<K; ++k)
+                     u[e*K+k] = (xf ? X[e] : Y[e])[cidx(q,fi,fj,k)];
+                     u[3*K] = (xf ? m->nHxo : m->nHyo)[lij(q,fi,fj)];
+                 }
+             },
+             [&](reefamr_patch *q, int id, const reefamr_fill &f, const double *w)
+             {
+                 // (also of a patch that stays: a cell may stand for a new one now; the same for any number of ranks)
+                 if(w[nr]>0.5)
+                 {
+                 rim[id].push_back(f.di);
+                 rim[id].push_back(f.dj);
+                 rimv[id].insert(rimv[id].end(),w+nr+1,w+nr+K+3);
+                 }
+
+                 if(!q->fresh || w[0]<0.5)
+                 return;
+
+                 lexer *pp = q->pp;
+                 nhflow_momentum_SI *m = gsi(id);
+
+                 double *X[3] = {m->Qx,m->Tx,m->NQx}, *Y[3] = {m->Qy,m->Ty,m->NQy};
+                 const int di[4] = {-1,1,0,0}, dj[4] = {0,0,-1,1};
+                 for(int s=0; s<4; ++s)
+                 {
+                     const bool xf = s<2;
+                     const int a = f.di+di[s], b = f.dj+dj[s];
+                     if(a<EXT || a>=EXT+q->nx || b<EY || b>=EY+q->ny || had[id][lij(pp,a,b)])
+                     continue;
+                     const int fi = s==0 ? f.di-1 : f.di, fj = s==2 ? f.dj-1 : f.dj;
+                     const double *u = w + 1 + s*nfo;
+                     for(int e=0; e<3; ++e)
+                     for(int k=0; k<K; ++k)
+                     (xf ? X[e] : Y[e])[cidx(pp,fi,fj,k)] = u[e*K+k];
+                     (xf ? m->nHxo : m->nHyo)[lij(pp,fi,fj)] = u[3*K];
+                 }
+             });
+
+    // ---- the faces inside the coarse cells, the layer sums, the level of the next step
+    for(int id : lev[l])
+    if(P[id]->fresh)
+    {
+        reefamr_patch *q = P[id];
+        lexer *pp = q->pp;
+        nhflow_momentum_SI *m = gsi(id);
+        fdm_nhf *dd = gfd(id);
+        const bool cv = pp->geo_curv==1;
+
+        // (fluxes through the faces; with one cell in y the mean)
+        auto lx = [&](int a, int b) { return cv ? pp->LEN1[lij(pp,a,b)] : pp->DYN[b+marge]; };
+        auto ly = [&](int a, int b) { return cv ? pp->LEN2[lij(pp,a,b)] : pp->DXN[a+marge]; };
+
+        double *X[3] = {m->Qx,m->Tx,m->NQx}, *Y[3] = {m->Qy,m->Ty,m->NQy};
+
+        for(int i0=EXT; i0<EXT+q->nx; i0+=2)
+        for(int j0=EY; j0<EY+q->ny; j0+=(sy==1 ? 2 : 1))
+        {
+            if(had[id][lij(pp,i0,j0)])
+            continue;
+
+            for(int e=0; e<3; ++e)
+            for(int k=0; k<K; ++k)
+            {
+                double *x = X[e], *y = Y[e];
+
+                if(sy==0)
+                {
+                x[cidx(pp,i0,j0,k)] = 0.5*(x[cidx(pp,i0-1,j0,k)] + x[cidx(pp,i0+1,j0,k)]);
+                continue;
+                }
+
+                auto FX = [&](int a, int b) { return x[cidx(pp,a,b,k)]*lx(a,b); };
+                auto FY = [&](int a, int b) { return y[cidx(pp,a,b,k)]*ly(a,b); };
+                const double cx = 0.25*(FY(i0+1,j0+1) - FY(i0,j0+1) - FY(i0+1,j0-1) + FY(i0,j0-1));
+                const double cy = 0.25*(FX(i0+1,j0+1) - FX(i0-1,j0+1) - FX(i0+1,j0) + FX(i0-1,j0));
+                for(int b=0; b<2; ++b)
+                x[cidx(pp,i0,j0+b,k)] = (0.5*(FX(i0-1,j0+b) + FX(i0+1,j0+b)) + cx)/lx(i0,j0+b);
+                for(int a=0; a<2; ++a)
+                y[cidx(pp,i0+a,j0,k)] = (0.5*(FY(i0+a,j0-1) + FY(i0+a,j0+1)) + cy)/ly(i0+a,j0);
+            }
+
+            for(int b=0; b<=sy; ++b)
+            {
+            m->nHxo[lij(pp,i0,j0+b)] = -2.0;
+            si_hxd[id][lij(pp,i0,j0+b)] = 0.5*(si_hxd[id][lij(pp,i0-1,j0+b)] + si_hxd[id][lij(pp,i0+1,j0+b)]);
+            }
+            if(sy==1)
+            for(int a=0; a<2; ++a)
+            {
+            m->nHyo[lij(pp,i0+a,j0)] = -2.0;
+            si_hyd[id][lij(pp,i0+a,j0)] = 0.5*(si_hyd[id][lij(pp,i0+a,j0-1)] + si_hyd[id][lij(pp,i0+a,j0+1)]);
+            }
+        }
+
+        for(int ii=EXT-1; ii<EXT+q->nx; ++ii)
+        for(int jj=EY-sy; jj<EY+q->ny; ++jj)
+        {
+            double a = 0.0, b = 0.0;
+            for(int k=0; k<K; ++k)
+            {
+            a += pp->DZN[k+marge]*m->Qx[cidx(pp,ii,jj,k)];
+            b += pp->DZN[k+marge]*m->Qy[cidx(pp,ii,jj,k)];
+            }
+            m->qx(ii,jj) = a;
+            m->qy(ii,jj) = b;
+        }
+
+        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
+        m->WLk(ii,jj) = dd->WL(ii,jj);
+
+        // (phi of the step before in the layout of the solver: the device starts from it)
+        m->lset(pp,m->PHIo,m->nPhiP.data());
+
+        m->qini = true;
+    }
+
+    // (the water level and omega around the patches as at the start of a step)
+    si_fillF(pgc);
+
+    for(int id : lev[l])
+    for(size_t e=0; e<rim[id].size(); e+=2)
+    {
+        lexer *pp = P[id]->pp;
+        nhflow_momentum_SI *m = gsi(id);
+        if(std::isnan(m->nOmP[0]))
+        continue;
+        const int a = rim[id][e], b = rim[id][e+1];
+        const double *u = &rimv[id][e/2*(K+2)];
+        m->nWLo[lij(pp,a,b)] = MAX(gfd(id)->WL(a,b) - u[0],pp->A544);
+        for(int k=0; k<=K; ++k)
+        m->nOmP[fidx(pp,a,b,k)] = gfd(id)->omegaF[fidx(pp,a,b,k)] - u[1+k];
+    }
 }
 
 // PHI of the covered columns: the mean of their children (with their areas), finest level first
@@ -1427,6 +2050,24 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
         if(lv)
         si_nh_restrict();
         si_fill3(pgc,1,7690,[&](int g, int c) -> double* { return gsi(g)->PHI; });
+
+        // a hydrostatic column has no phi (nh_faces relies on it, the product takes none of it): also one around a patch,
+        // interpolated from non-hydrostatic ones further on. With it the rows of the state and the product differed in the
+        // columns next to the patch, and the solution of the system did not satisfy the rows (shallow water at the edge of a
+        // patch, 12 mm in the constraint rows; the levels there 0.2 mm off)
+        if(lv)
+        each([&](nhmb_grid &c)
+        {
+            nhflow_momentum_SI *m = c.m;
+            for(int n=0; n<c.N; ++n)
+            {
+                const int ii = c.cix[n], jj = c.ciy[n];
+                const size_t qb = (size_t)ii*c.ny + jj;
+                if(!c.own[qb] && !c.cov[qb] && !m->nAct[(size_t)(ii-c.q->imin)*c.q->jmax + (jj-c.q->jmin)])
+                for(int k=0; k<K; ++k)
+                m->PHI[m->lso + ii*m->lsi + jj*m->lsj + k] = 0.0;
+            }
+        });
     };
 
     // the residual F(x) of every grid with the cells around it filled (x in SLICELOOP4 order, c.xr)

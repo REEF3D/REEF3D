@@ -11,7 +11,9 @@
 // in-line vibration (lock-in, the in-line vibration at twice the frequency, the mean drag, a cable that its floater carries
 // along, restart), fatigue from tension and
 // curvature (a cantilever in a current that turns: the damage of N equal cycles in closed form, the place around the
-// cross-section, tension alone, restart, the table and the sum over sea states, the keywords), stick and slip of the armour (a bending bench: the
+// cross-section, tension alone, restart, the table and the sum over sea states, the keywords), single armour wires that slide
+// in the cable (closed forms: an even bend, a short one, a wire that sticks or has no friction, the pressure of the layers; in
+// the fatigue, restart, the keywords), stick and slip of the armour (a bending bench: the
 // closed form of a layer of helical wires, loops and their energy, restart, sections, a bench that turns, bending that goes
 // around, the limit over the tension, its stress in the fatigue, the keywords), a tether on the junction of a cable's sections
 // (a beam over a middle support with a bend stiffener on both sides of it against beam theory, the same as lines that meet
@@ -526,6 +528,157 @@ static void test_fatigue()
     }
 }
 
+// single armour wires that slide in the cable (mooring/coral_armour_wires.h, cable_fatigue ... layer ... mu)
+static void test_wires()
+{
+    std::cout<<"armour wires that slide"<<std::endl;
+    const double deg = M_PI/180.0, E = armour_wires::E, A = 0.25*M_PI*0.0042*0.0042;
+    const armour_layer out{74, 0.0042, 0.052, 10.0*deg}, in{68, 0.0042, 0.0475, -10.0*deg};
+    const double turn = 2.0*M_PI*out.r/std::tan(out.lay), ca = std::cos(out.lay), sa = std::sin(out.lay);
+    const std::vector<double> zero{0.0, 0.0};
+    // a pressure alone and hardly any friction coefficient: a limit q that does not depend on the force of the wire
+    const double mu0 = 1.0e-5, p0 = 1.0e4/mu0, q0 = 1.0e4*4.0*M_PI*out.r/out.n;
+    {
+        armour_wires w;
+        w.open({out}, mu0, p0, 0.0, {0.0, 6.0*turn});
+        for(int k=0; k<=50; ++k) w.step({0.2*k/50, 0.2*k/50}, zero, zero);
+        double top = 0.0;
+        for(int i=w.elements()/4; i<3*w.elements()/4; ++i) top = std::max(top, std::fabs(w.friction_stress(0, i)));
+        top += q0*0.5*(w.place(1) - w.place(0))/ca/A;            // from the middle of an element to the peak at its end
+        const double c = w.even_bend_stress(0, 0.0);
+        check(std::fabs(top/c - 1.0) < 0.01 && std::fabs(c/(q0*M_PI*out.r/(2.0*sa)/A) - 1.0) < 1.0e-12 && w.not_converged() == 0,
+              fmt("an even bend, the wire slides: %.3f MPa, closed form (a quarter of a turn) %.3f", top/1.0e6, c/1.0e6));
+    }
+    {
+        armour_wires w;
+        w.open({out}, mu0, 1.0e5*p0, 0.0, {0.0, 6.0*turn});
+        w.step(zero, zero, zero);
+        w.step({0.01, 0.01}, zero, zero);
+        double top = 0.0;
+        for(int j=0; j<w.wires(); ++j)
+            for(int i=w.elements()/3; i<2*w.elements()/3; ++i) top = std::max(top, std::fabs(w.friction_stress(j, i)));
+        check(std::fabs(top/(E*out.r*ca*ca*0.01) - 1.0) < 0.04, fmt("the wire sticks: %.1f MPa, a plane section %.1f", top/1.0e6, E*out.r*ca*ca*0.01/1.0e6));
+    }
+    {
+        // a bend over a short length in a long cable pulls the wire in from both sides: sqrt(dL q E A)
+        const double L = 24.0*turn, m = 12.0*turn, h = turn/armour_wires::per_turn;
+        const std::vector<double> s{0.0, m - h, m - h, m + h, m + h, L};
+        armour_wires w;
+        w.open({out}, mu0, p0, 0.0, s);
+        const std::vector<double> z6(6, 0.0);
+        double f = 0.0;
+        w.step(z6, z6, z6);
+        for(int k=1; k<=40; ++k) w.step({0.0, 0.0, 0.05*k/40, 0.05*k/40, 0.0, 0.0}, z6, z6);
+        for(int i=0; i<w.elements(); ++i) f = std::max(f, std::fabs(w.friction_stress(0, i)*A));
+        double dL = 0.0;
+        for(int i=0; i<w.elements(); ++i) dL += std::fabs(w.bend(0, i))*out.r*ca*ca*(w.place(1) - w.place(0))/ca;
+        const double c = std::sqrt(dL*q0*E*A);
+        check(std::fabs(f/c - 1.0) < 0.04, fmt("a short bend in a long cable: %.0f N, closed form %.0f", f, c));
+    }
+    {
+        // a long cable, bent strongly to and fro with bends of many lengths: every step finds its solution
+        const int n = 361;
+        std::vector<double> s(n), cu(n), cw(n);
+        for(int i=0; i<n; ++i) s[i] = i;
+        armour_wires w;
+        w.open({out, in}, 0.24, 0.0, 489.0, s);
+        for(int k=0; k<=20; ++k)
+        {
+            for(int i=0; i<n; ++i)
+            {
+                cu[i] = 0.15*std::sin(0.37*i + 0.11*k)*std::cos(0.05*i) + 0.05*std::sin(1.3*i - 0.3*k);
+                cw[i] = 0.10*std::cos(0.21*i - 0.13*k);
+            }
+            w.step(cu, cw, std::vector<double>(n, 7.0e3 + 4.0e3*std::sin(0.2*k)));
+        }
+        check(w.not_converged() == 0, fmt("a long cable bent strongly along %.0f m: solved at every step (%.0f elements)", s.back(), (double)w.elements()));
+    }
+    {
+        // without friction a wire that is held at both ends takes the mean strain along it
+        armour_wires w;
+        w.open({out}, 0.0, 0.0, 489.0, {0.0, 1.25*turn});
+        w.step(zero, zero, {2.0e4, 2.0e4});
+        w.step({0.02, 0.02}, zero, {2.0e4, 2.0e4});
+        const double c = E*out.r*ca*ca*0.02/(2.5*M_PI);
+        check(std::fabs(std::fabs(w.friction_stress(0, 10))/c - 1.0) < 0.01, fmt("no friction, held at both ends: %.2f MPa, closed form %.2f", std::fabs(w.friction_stress(0, 10))/1.0e6, c/1.0e6));
+    }
+    {
+        // the pressure of two layers from the tension
+        armour_wires w;
+        const double T = 1.5e4, F = 489.0*T*A, po = F*sa*sa/out.r, pi = F*sa*sa/in.r;
+        w.open({out, in}, 0.24, 0.0, 489.0, {0.0, 10.0});
+        check(std::fabs(w.even_bend_stress(0, T)/(0.24*po*M_PI*out.r/(2.0*sa)/A) - 1.0) < 1.0e-12
+              && std::fabs(w.even_bend_stress(1, T)/(0.24*(pi + 2.0*po*out.n/in.n)*M_PI*in.r/(2.0*sa)/A) - 1.0) < 1.0e-12 && w.even_bend_stress(0, -T) == 0.0,
+              fmt("the friction of two layers from the tension: %.2f and %.2f MPa in an even bend", w.even_bend_stress(0, T)/1.0e6, w.even_bend_stress(1, T)/1.0e6));
+    }
+    cable_component wi;
+    wi.lines = "umb"; wi.name = "armour"; wi.kT = 489.0; wi.layers = {out, in};
+    wi.sn.a = std::pow(10.0, 14.917); wi.sn.m = 4.0; wi.sn.ref = 1.0e6;
+    const double U = hanging::U;
+    {
+        // in the fatigue: the cantilever back and forth, without friction and with the bending of the wire itself made large
+        hanging c;
+        cable_fatigue f, g;
+        cable_component a = wi, b = wi;
+        a.kC = 1.0e11;
+        b.name = "friction"; b.mu = 0.3; b.pressure = 2.0e4;
+        const std::string f1 = "coral_cable_fatigue_w1.dat", f2 = "coral_cable_fatigue_w2.dat";
+        f.open(f1, c.m, {a, b}, 4.0, 600.0, 0.0);
+        g.open(f2, c.m, {a, b}, 4.0, 600.0, 0.0);
+        bool ok = true;
+        const int N = 12;
+        double k0 = 0.0;
+        for(int i=0; i<=2*N; ++i)
+        {
+            ok = c.current(Vec3(i%2 ? -U : U, 0.0, 0.0)) && ok;
+            k0 = c.s->line_curvature(0)[0];
+            f.sample(c.m, i);
+            g.sample(c.m, i);
+            if(i == 2 || i == N)
+            {
+                // restarted from a checkpoint, before the counting begins and in it
+                std::vector<double> v;
+                cable_fatigue h;
+                g.save_state(v);
+                h.open(f2, c.m, {a, b}, 4.0, 600.0, 0.0);
+                size_t k = 0;
+                ok = h.load_state(v, k) && k == v.size() && ok;
+                g = std::move(h);
+            }
+        }
+        const auto r = f.results(), q = g.results();
+        ok = ok && r.size() == 42 && r[0].component == "armour" && r[21].component == "friction" && r[0].wires && r[0].rate.size() == 32;
+        const double n = (2*N - 4)/2, R = 2.0*a.kC*k0/1.0e6, D = n*std::pow(R, 4.0)/wi.sn.a;
+        check(ok && r[0].damage/D > 0.9 && r[0].damage/D < 1.05, fmt("a cantilever back and forth, no friction: damage %.3e, the wire's own bending alone %.3e", r[0].damage, D));
+        const double Dw = n*std::pow(E*0.0042*k0/1.0e6, 4.0)/wi.sn.a;
+        check(ok && r[21].damage > 5.0*Dw, fmt("with friction %.0f times the damage of the wire's own bending", r[21].damage/Dw));
+        bool same = q.size() == r.size();
+        for(size_t i=0; same && i<r.size(); ++i) same = q[i].damage == r[i].damage && q[i].sig_std == r[i].sig_std && q[i].rate == r[i].rate;
+        check(same, "restart before and in the counting: the same bit for bit");
+        f.write();
+        const auto x = sum_cable_damage({{f1, 0.5}, {f1, 0.5}});
+        int m = 21;
+        for(int i=21; i<42 && ok; ++i) if(r[i].damage > r[m].damage) m = i;
+        check(ok && x.size() == 2 && std::fabs(x[0].life/r[0].life - 1.0) < 1.0e-4 && std::fabs(x[0].theta - r[0].theta) < 0.01
+              && std::fabs(x[1].life/r[m].life - 1.0) < 1.0e-4 && std::fabs(x[1].theta - r[m].theta) < 0.01 && x[1].s == r[m].s,
+              "the table and the sum over sea states");
+        std::remove(f1.c_str());
+        std::remove(f2.c_str());
+    }
+    {
+        auto err = [](const std::string &l)
+        {
+            try {coral_case q; q.read_string(std::string(lazy_wave) + "\ncable_fatigue umb armour " + l + " log_a 14.917 m 4 m2 5 N_knee 1e6\n");}
+            catch(const std::exception &e) {return std::string(e.what());}
+            return std::string();
+        };
+        const std::string l = "layer 74 0.0042 0.052 10 layer 68 0.0042 0.0475 -10 ";
+        check(err(l + "mu 0.24 kT 489").empty() && err(l + "mu 0.24 pressure 2e4 kT 489 kC 4.3e8").empty(), "keywords layer, mu, pressure");
+        check(!err(l + "kT 489").empty() && !err("mu 0.24 kT 489 kC 5e8").empty() && !err("layer 74 0.0042 0.052 mu 0.24 kT 489").empty() && !err("layer 74 0.0042 0.052 0 mu 0.24 kT 489").empty()
+              && !err(l + "mu 0.24 kT 489 kM 2.5e4").empty(), "layers without mu, mu without layers, no lay angle, kM refused");
+    }
+}
+
 // a specimen of cable (1 m, ten segments, or two sections of half of it) in a bending bench: its ends clamped to two bodies that
 // are led along the arc of the curvature k (a vector across the cable) while the whole bench turns with Q
 struct bench
@@ -965,6 +1118,7 @@ int main()
     test_phases();
     test_coupled();
     test_fatigue();
+    test_wires();
     test_armour();
     test_tether();
     test_monopile();

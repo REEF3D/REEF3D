@@ -139,7 +139,15 @@ void sixdof_obj_nhflow::added_mass_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, 
             VBA[IJK] = v[1];
             }
             
-            const double kap = 1.0 - d->MBZ[IJK];
+            // (the closed part of a face that belongs to a fixed solid stays at rest)
+            if(d->openship)
+            {
+            WBA[IJK] *= d->HSZ[IJK];
+            UBA[IJK] *= d->HSX[IJK];
+            VBA[IJK] *= d->HSY[IJK];
+            }
+            
+            const double kap = 1.0 - nhflow_bodyflux::hull_open(d)[IJK];
             
             if(kap<=1.0e-3)
             continue;

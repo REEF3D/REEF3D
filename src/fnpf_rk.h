@@ -57,6 +57,9 @@ public:
 
 protected:
     // kinematic FSBC -> ek, dynamic FSBC with eta -> fk; then the patches' tendencies and the body stage s
+    // r = x over the columns
+    void stage_copy(lexer*, fdm_fnpf*, slice &r, slice &x);
+    
     void stage_tendency(lexer*, fdm_fnpf*, ghostcell*, solver*, slice &eta, slice &ek, slice &fk, int s);
     void lid_short(lexer*, fdm_fnpf*, ghostcell*, slice&, slice&);
 

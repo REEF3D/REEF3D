@@ -53,6 +53,12 @@ Architect: Hans Bihs
 //        curvature, m the friction moment of the armour, EI_stick of the line), rain flow at every step,
 //        Miner with N = 10^a R^-m (range R in MPa; slope m2 above N_knee). Several components (conductor, armour)
 //        by several statements (io/coral_cable_fatigue.h)
+//   cable_fatigue <line> <component> layer <wires> <d> <r> <lay angle [deg]> [layer ...] mu <mu> [pressure <Pa>]
+//        kT <Pa/N> [kC <Pa m>] log_a <a> m <m> [m2 <m2> N_knee <N>]
+//        the same for single round steel wires of the armour that slide in the cable with the friction coefficient mu, also
+//        where the bend changes along it and with the wires held at both ends of the line (mooring/coral_armour_wires.h):
+//        the layers from the outside in, r to the middle of the wires, the sign of the lay angle their hand. What presses
+//        the wires together comes from the tension; pressure: what is there without it. kC (E d/2): the wire's own bending
 //   cable_fatigue_output [file <file>] [from <t>] [every <s>]
 //        its table (cable_fatigue.dat): counted from t = from (the start), written anew every s (600) and at the end; kept
 //        in checkpoints

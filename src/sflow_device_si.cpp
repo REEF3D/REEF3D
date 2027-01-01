@@ -171,6 +171,7 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     //  the predictor: one step (A 210 11) or SSP-RK2/3 (A 210 12/13) with the stage state of fast flow (A 236)
     srk=(p->A210==1) ? 1 : ((p->A210==2) ? 2 : 3);
     P.fast=(srk>1 && p->A236>=1) ? p->A236 : 0;
+    P.thg=sflow_momentum_SI::thg_on(p) ? (srk==1 ? 1 : 2) : 0;
 
     //  sflow_timestep_SI: factor of the advective limit (in fast flow the limit of the stage state), gravity wave
     //  Courant number or the cap in seconds
@@ -927,9 +928,9 @@ void sflow_device::si_begin(lexer *p)
     {const int a[21]={E,L,SFA_DEP,W,SFA_U,SFA_VH0,SIA_KS,SIA_QY,SIA_HYO,SIA_QYO,SIA_HY,SIA_ALY,SIA_MFY,SIA_QYA,SIA_QYN,SIA_SEY,SFA_FL,
                       SFA_V,SFA_UH0,SFA_MET,SIA_QYD};
      launch(SIK_YFACE_A,a,21,ny+1,nx);}
-    {const int a[21]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
-                      SIA_WLQ,SIA_FWC,SIA_DWC,SFA_FL,SFA_MET};
-     launch(SIK_CELL_A,a,21,ny,nx);}
+    {const int a[22]={E,L,SFA_DEP,W,SFA_U,SFA_V,SFA_UH0,SFA_VH0,SFA_KS2,SIA_WLO,SFA_ETA2,SFA_KL,SIA_HOC,SIA_BCA,SFA_RDX,SFA_RDY,
+                      SIA_WLQ,SIA_FWC,SIA_DWC,SFA_FL,SFA_MET,SIA_THG};
+     launch(SIK_CELL_A,a,22,ny,nx);}
 
     //  hydraulic structures (A 238 1): the faces they close, the pier loss of the open bridges
     if(sth!=nullptr)
@@ -1084,12 +1085,12 @@ void sflow_device::si_assemble()
 
     P.stc=P.fts=0.0;
 
-    {const int a[24]={E,L,SFA_EL2,SIA_HOC,SFA_UH1,SIA_HX,SIA_ALX,SFA_FEX,SIA_CX0,SIA_QXE,SIA_AX,SIA_AXS,SFA_RDY,SIA_DPX,SIA_SEX,SIA_SPS,
-                      SFA_VH1,SFA_MET,SIA_CG,SIA_QXN,SFA_DEP,SIA_BCA,SFA_RDX,SFA_FL};
-     launch(SIK_XASM,a,24,ny,nx+1);}
-    {const int a[24]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY,SIA_SPS,
-                      SFA_UH1,SFA_MET,SIA_CG,SIA_QYN,SFA_DEP,SIA_BCA,SFA_RDY,SFA_FL};
-     launch(SIK_YASM,a,24,ny+1,nx);}
+    {const int a[25]={E,L,SFA_EL2,SIA_HOC,SFA_UH1,SIA_HX,SIA_ALX,SFA_FEX,SIA_CX0,SIA_QXE,SIA_AX,SIA_AXS,SFA_RDY,SIA_DPX,SIA_SEX,SIA_SPS,
+                      SFA_VH1,SFA_MET,SIA_CG,SIA_QXN,SFA_DEP,SIA_BCA,SFA_RDX,SFA_FL,SIA_THG};
+     launch(SIK_XASM,a,25,ny,nx+1);}
+    {const int a[25]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY,SIA_SPS,
+                      SFA_UH1,SFA_MET,SIA_CG,SIA_QYN,SFA_DEP,SIA_BCA,SFA_RDY,SFA_FL,SIA_THG};
+     launch(SIK_YASM,a,25,ny+1,nx);}
     {const int a[17]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY,SFA_MET,
                       (P.wvf&2)!=0 ? SIA_WVS : SFA_FC};
      launch(SIK_RHS,a,17,ny,nx);}
@@ -1290,18 +1291,19 @@ void sflow_device::si_end()
         if(P.nh!=0)
         {const int a[15]={E,L,SIA_D,SFA_DEP,Wn,SIA_HX,SIA_HY,SIA_SEX,SIA_SEY,SFA_FL,SFA_MET,NHA_QNX,NHA_QNY,NHA_DNX,NHA_DNY};
          launch(NHK_CVEC,a,15,ny,nx);}
+        //  (no buffer left: the hydrostatic step has theta of the gravity term in the place of the increment)
         {const int a[30]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SFA_UH1,SFA_VH1,SFA_UH2,SFA_VH2,SIA_HX,SIA_HY,SIA_MFX,SIA_MFY,SFA_FEX,SFA_FEY,SFA_ETA2,SFA_KL,
-                          SFA_UH0,SFA_VH0,SFA_U,SFA_V,SIA_SEX,SIA_SEY,SFA_FL,SFA_MET,SIA_CG,NHA_DNX,NHA_DNY};
+                          SFA_UH0,SFA_VH0,SFA_U,SFA_V,SIA_SEX,SIA_SEY,SFA_FL,SFA_MET,SIA_CG,P.nh!=0 ? NHA_DNX : SIA_THG,NHA_DNY};
          launch(SIK_CMOM,a,30,ny,nx);}
     }
     else
     {
-        {const int a[25]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
-                          NHA_QNX,NHA_DNX,SIA_DWC,SFA_FL,SIA_SPS};
-         launch(SIK_XMOM,a,25,ny,nx);}
-        {const int a[25]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY,
-                          NHA_QNY,NHA_DNY,SIA_DWC,SFA_FL,SIA_SPS};
-         launch(SIK_YMOM,a,25,ny,nx);}
+        {const int a[26]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_UH1,SFA_UH2,SIA_HX,SIA_MFX,SFA_FEX,SIA_CX0,SFA_ETA2,SFA_KL,SFA_UH0,SFA_U,SIA_DPX,SIA_SEX,
+                          NHA_QNX,NHA_DNX,SIA_DWC,SFA_FL,SIA_SPS,SIA_THG};
+         launch(SIK_XMOM,a,26,ny,nx);}
+        {const int a[26]={E,L,SIA_D,SFA_DEP,En,Ln,Wn,SIA_HOC,SFA_VH1,SFA_VH2,SIA_HY,SIA_MFY,SFA_FEY,SIA_CY0,SFA_ETA2,SFA_KL,SFA_VH0,SFA_V,SIA_DPY,SIA_SEY,
+                          NHA_QNY,NHA_DNY,SIA_DWC,SFA_FL,SIA_SPS,SIA_THG};
+         launch(SIK_YMOM,a,26,ny,nx);}
     }
 
     //  non-hydrostatic pressure: W H of t^{n+1} (nh_cell), P of the hydrostatic cells zero

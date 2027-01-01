@@ -78,6 +78,10 @@ struct geo_cart
 
     double psi;     // ray offset against rays through edges and vertices
     double ext;     // ray extension beyond the global domain
+
+    const int *list=nullptr;    // the triangles list[ts] .. list[te-1] in place of ts .. te-1
+    const int *foot[3]={nullptr,nullptr,nullptr};   // the cells under triangle n in the directions, foot[d][2n], foot[d][2n+1]
+                                                    // (footprint of a box that holds this one), else looked up
 };
 
 struct geo_ray
@@ -123,6 +127,10 @@ public:
     // hits[(i-i0)*(j1-j0+1)+j-j0]: a box that holds every column under the triangles gives the same hits
     void column_hits(lexer*, double **tri_x, double **tri_y, double **tri_z, int ts, int te,
                      double dxm, vector<vector<double> > &hits, const int *box=nullptr);
+
+    // the cells is .. ie-1 in direction d whose rays a triangle can meet (cart_io, cart_dist)
+    void footprint(lexer *p, int d, const double *tri, const geo_cart &g, int &is, int &ie)
+    {bracket(p,d,MIN3(tri[0],tri[1],tri[2]),MAX3(tri[0],tri[1],tri[2]),g,is,ie);}
 
 private:
     // cell index search, Cartesian

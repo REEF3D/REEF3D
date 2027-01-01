@@ -239,11 +239,14 @@ void human_coupling::vtp(const std::string &name, double t, size_t N, const floa
 // -----------------------------------------------------------------------------------------------------------------
 // checkpoints: the state of every person, the same on all ranks
 // -----------------------------------------------------------------------------------------------------------------
+// (the first number: how many persons, and which layout their state has; raised with every change of a pack())
+static const double ckpt_layout = 27.0e6;
+
 void human_coupling::ckpt_state(lexer *p, ghostcell *pgc, std::vector<double> &v)
 {
     v.clear();
     if(!started) return;
-    v.push_back(double(P.size()));
+    v.push_back(ckpt_layout+double(P.size()));
     for(double x : {tmap,tprint,tlog,double(count)}) v.push_back(x);
     // the map of the water as it was read last
     v.push_back(double(map.zs.size()));
@@ -274,7 +277,7 @@ void human_coupling::ckpt_state(lexer *p, ghostcell *pgc, std::vector<double> &v
 bool human_coupling::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double> &v)
 {
     restored = v;
-    return v.empty() || std::lround(v[0])==long(P.size());
+    return v.empty() || std::llround(v[0]-ckpt_layout)==(long long)(P.size());
 }
 
 void human_coupling::ckpt_apply(lexer *p)

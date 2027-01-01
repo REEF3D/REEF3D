@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"cell_index.h"
 #include<algorithm>
 #include<cmath>
 
@@ -37,6 +38,9 @@ Architect: Hans Bihs
 // (With the water that has left kept there and new particles behind the last one of each row, as for the
 // steady inflow B 60, the ghost cells were a third too full after some waves and the first three cells of the
 // domain a third too empty; the waves lost 13 % of their height.)
+// An open end at x-max with a fixed water level (F 62 with B 77 1, 3, 4) and no discharge (B 60) is a reservoir: the same
+// rows, up to that level. Without them the water went out there and none came in: the upper water of a ship lock fell by
+// 18 mm in 8 s although nothing was drawn from it (validation PICFSF/67).
 // A row has particles where phi is water. Its particles have ids below ROWID, those that came in one of their own.
 
 namespace
@@ -58,6 +62,29 @@ void pic_f::waves_ini(lexer *p)
     awaend[p->gcb4[n][1]*p->knoz + p->gcb4[n][2]] = 1;
 }
 
+// no water of a row there: in the bed or, at the reservoir, in a solid
+bool pic_f::dry_row(lexer *p, fdm *a, double x, double y, double z)
+{
+    return ipol(p,a->topo,4,x,y,z)<0.0 || (levelend && insolid && ipol(p,a->solid,4,std::min(x,xglo_e-0.5*p->DXM),y,z)<0.0);
+}
+
+// the water of the reservoir at rest comes in no faster than its head allows, |u| = sqrt(2 (p_r - p)/rho) with the
+// pressures of the reservoir and of the cell at the boundary at that height (F 81 1; with F 81 2 the pressure at the surface
+// is that of two fluids, and the limit made it unstable). The velocity of the boundary face is copied from inside: without the limit
+// the water came in with what the water before it had and gained more
+double pic_f::reservoir_speed(lexer *p, fdm *a, double y, double z, double u) const
+{
+    if(u>=0.0 || !single)
+    return u;
+
+    const int ci = p->knox-1;
+    const int cj = p->j_dir==1 ? std::min(std::max(cell(p->YN,p->knoy,y),0),p->knoy-1) : 0;
+    const int ck = std::min(std::max(cell(p->ZN,p->knoz,z),0),p->knoz-1);
+    const double head = fabs(p->W22)*(p->fsfout - p->ZP[ck+marge]) - a->press.V[cell_index(p,ci,cj,ck)]/p->W1;
+
+    return std::max(u,-std::sqrt(2.0*std::max(head,0.0)));
+}
+
 // the open end at x-max: an outflow, or the active absorption
 bool pic_f::openend(lexer *p, int cj, int ck) const
 {
@@ -76,6 +103,12 @@ void pic_f::wave_rows(lexer *p, fdm *a, ghostcell *pgc)
 
     if(wavein && xloc_s==xglo_s)
     mine += wave_rows_side(p,a,0);
+
+    // the reservoir: the water behind the boundary up to its level
+    if(levelend && xloc_e==xglo_e)
+    for(int n=0; n<p->gcout_count; ++n)
+    for(int q=1; q<=3; ++q)
+    a->phi.V[cell_index(p,p->gcout[n][0]+q,p->gcout[n][1],p->gcout[n][2])] = p->fsfout - p->ZP[p->gcout[n][2]+marge];
 
     if(outflowsrc && xloc_e==xglo_e)
     mine += wave_rows_side(p,a,1);
@@ -169,7 +202,7 @@ long long pic_f::wave_rows_side(lexer *p, fdm *a, int side)
             {
                 const double x = xb + sg*d;
 
-                if(ipol(p,a->phi,4,x,y,z)<=0.0 || ipol(p,a->topo,4,x,y,z)<0.0)
+                if(ipol(p,a->phi,4,x,y,z)<=0.0 || dry_row(p,a,x,y,z))
                 continue;
 
                 pic_data q;
@@ -181,6 +214,8 @@ long long pic_f::wave_rows_side(lexer *p, fdm *a, int side)
                 velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
                 if(apic)
                 affine(p,q,locate(p,q.x,q.y,q.z));
+                if(levelend)
+                q.u = reservoir_speed(p,a,y,z,q.u);
                 P.push_back(q);
             }
         }

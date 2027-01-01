@@ -1730,7 +1730,8 @@ NHF_INL void nhk_clfr(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 }
 
 //  the change of eta of the cells around the patches of a level: that of the cell they stand for, or eta^{n+1} linear from the
-//  coarser grid (reefamr::rsi_interp) less their eta^n.  a: [0] the list of nhk_lvfill, [4] the table of the grids
+//  coarser grid (reefamr::rsi_interp) less their eta^n.  A hydrostatic one has no phi, also where it was interpolated from
+//  non-hydrostatic ones (the fill of nhflow_amr::si_nh_solve).  a: [0] the list of nhk_lvfill, [4] the table of the grids
 NHF_INL void nhk_clfe(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const device int *e = I + P.a[0] + 16*g;
@@ -1776,6 +1777,10 @@ NHF_INL void nhk_clfe(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
     F[td[17]+e[13]] = de;
     F[td[19]+e[13]] = F[td[20]+e[13]] + de;
+
+    if(!(F[td[8]+e[13]]>0.5f))
+    for(int k=0; k<P.knoz; ++k)
+    F[td[18]+e[14]+k] = 0.0f;
 }
 
 //  ------------------------------------------------------------------------------ the eta system of the refined grids alone

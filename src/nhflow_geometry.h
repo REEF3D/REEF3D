@@ -43,6 +43,8 @@ public:
 	virtual ~nhflow_geometry();
     
     void ray_cast(lexer*, fdm_nhf*, ghostcell*, double*);
+    // the distance of every column to the solids, whatever its water: for the dry ones (nhflow_solid_columns.h)
+    void column_distance(lexer*, fdm_nhf*, ghostcell*, std::vector<double>&);
     
     void objects_create_forcing(lexer*, ghostcell*);
     void objects_create_vrans(lexer*, ghostcell*);

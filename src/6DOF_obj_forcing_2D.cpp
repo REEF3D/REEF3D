@@ -66,7 +66,7 @@ void sixdof_obj_2D::updateForcing_stl(lexer *p, ghostcell *pgc, slice &press, sl
     // Calculate pressure field for stl geometry based on draft
     double H,etaval,fbval;
     double dfdx,dfdy,dnorm,nx,xc,yc;
-    const bool volume = volume_draft(p);
+    const bool volume = whole_draft(p);
 
     // SFLOW on a device: the cells the pressure can reach (window_hull), zero in the others
     int i0 = 0, i1 = p->knox, j0 = 0, j1 = p->knoy;
@@ -128,11 +128,23 @@ void sixdof_obj_2D::updateForcing_stl(lexer *p, ghostcell *pgc, slice &press, sl
     }
     
     wgcsl(p,pgc,press);
+
+    // the friction (A 218 1): the pressure before the smoothing
+    if(shape_on(p) && draft0)
+    {
+        if(!shape)
+        shape = std::make_unique<slice4>(p);
+
+        SLICELOOP4
+        (*shape)(i,j) = -fabs(p->W22)*p->W1*(*draft0)(i,j)*ramp_draft(p);
+
+        pgc->gcsl_start4(p,*shape,50);
+    }
 }
 
 void sixdof_obj_2D::weight_press(lexer *p, ghostcell *pgc, slice &f)
 {
-    const bool volume = volume_draft(p);
+    const bool volume = whole_draft(p);
 
     SLICELOOP4
     f(i,j) = -(volume ? 1.0 : Hsolidface_2D(p,0,0))*fabs(p->W22)*p->W1*draft(i,j);

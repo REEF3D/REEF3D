@@ -37,8 +37,43 @@ Architect: Hans Bihs
 #include"slice.h"
 #include"increment.h"
 #include<cmath>
+#include<vector>
 
-inline bool nhflow_solid_columns(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &S)
+// the mean width of a column, and the distance between the centres of its two neighbours along the grid line in x (dir 1) or
+// y (dir 2); curvilinear grid (G 50): physical
+inline double nhflow_solid_width(lexer *p, int a, int b)
+{
+    const int m = increment::marge;
+    return p->geo_curv==1 ? p->geo_width(a,b) : 0.5*(p->DXN[a+m]+p->DYN[b+m]);
+}
+
+inline double nhflow_solid_span(lexer *p, int dir, int a, int b)
+{
+    const int m = increment::marge;
+
+    if(p->geo_curv==1)
+    {
+    const int q = (a-p->imin)*p->jmax + (b-p->jmin), s = dir==1 ? p->jmax : 1;
+    const double dx = p->XC2D[q+s]-p->XC2D[q-s], dy = p->YC2D[q+s]-p->YC2D[q-s];
+    return sqrt(dx*dx+dy*dy);
+    }
+
+    return dir==1 ? p->DXP[a+m]+p->DXP[a+m-1] : p->DYP[b+m]+p->DYP[b+m-1];
+}
+
+// the normal of the wall in column (a,b), towards the water, along the two grid lines
+inline void nhflow_solid_normal(lexer *p, slice &S, int a, int b, double &n1, double &n2)
+{
+    n1 = (S(a+1,b)-S(a-1,b))/nhflow_solid_span(p,1,a,b);
+    n2 = (S(a,b+1)-S(a,b-1))/nhflow_solid_span(p,2,a,b);
+    const double nn = sqrt(n1*n1+n2*n2);
+    n1 = nn>1.0e-10 ? n1/nn : 0.0;
+    n2 = nn>1.0e-10 ? n2/nn : 0.0;
+}
+
+// Dry columns have no layers to measure the distance in (nhflow_geometry::ray_cast: no solid there). They take it from Sd
+// (nhflow_geometry::column_distance), so that a pier on dry ground is the same pier when the water arrives.
+inline bool nhflow_solid_columns(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &S, const std::vector<double> &Sd)
 {
     const int marge = increment::marge;
     int i,j,k;
@@ -46,6 +81,12 @@ inline bool nhflow_solid_columns(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &S)
 
     SLICELOOP4
     {
+        if(p->wet[IJ]==0 && !Sd.empty())
+        {
+        S(i,j) = Sd[IJ];
+        continue;
+        }
+
     double s=0.0, mn=1.0e20, mx=-1.0e20;
 
         for(k=0;k<p->knoz;++k)
@@ -56,7 +97,7 @@ inline bool nhflow_solid_columns(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &S)
         mx = MAX(mx,f);
         }
 
-    const double dx = 0.5*(p->DXN[IP]+p->DYN[JP]);
+    const double dx = nhflow_solid_width(p,i,j);
     S(i,j) = mn<0.0 && mx<=0.0 ? mn : s;
 
         // water above or below a solid in one column, or a distance that runs with the depth next to a solid
@@ -88,10 +129,32 @@ inline bool nhflow_solid_columns(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &S)
 // wall and its chord in a cell (h^2/12), so that the plan area of a pile is that of the circle, not of the polygon in it
 inline double nhflow_solid_column_wall(lexer *p, slice &S, int a, int b)
 {
-    const int m = increment::marge;
-    const double dx = 0.5*(p->DXN[a+m]+p->DYN[b+m]);
+    const double dx = nhflow_solid_width(p,a,b);
     const double c = (1.0/8.0 + 1.0/12.0)*((S(a+1,b)-2.0*S(a,b)+S(a-1,b)) + (S(a,b+1)-2.0*S(a,b)+S(a,b-1)));
     return S(a,b) - MAX(MIN(c,0.1*dx),-0.1*dx);
+}
+
+// A column with its centre in the solid that has no solid column behind it: the solid is about one and a half cells thick or
+// less there (a slab, a thin pier, the nose of a pier). The corners of the columns, a mean of four distances, do not see such
+// a wall: of a wall one cell thick half the width was open, and in 6 of 7 positions on the grid water went through it. And
+// where two cut columns stand back to back, the explicit scheme took the difference of their levels for a slope of the water:
+// one ran dry and was filled up again in every step (basins with 0.6 and 0.4 m of water, wall one cell thick, 5 s: 5.1 m3
+// became of 4.0 m3). These columns are solid as with whole cells
+inline bool nhflow_solid_thin(lexer *p, slice &S, int a, int b)
+{
+    const double dx = nhflow_solid_width(p,a,b);
+
+    if(S(a,b)>1.0e-6*dx)
+    return false;
+
+    double nx,ny;
+    nhflow_solid_normal(p,S,a,b,nx,ny);
+
+    // the distance one cell farther into the solid
+    const int ia = nx>0.0 ? a-1 : a+1, jb = ny>0.0 ? b-1 : b+1;
+    const double u = fabs(nx), v = fabs(ny);
+
+    return (1.0-u)*(1.0-v)*S(a,b) + u*(1.0-v)*S(ia,b) + (1.0-u)*v*S(a,jb) + u*v*S(ia,jb) > -0.5*dx;
 }
 
 // columns with less open part than this are solid, faces with less than the second are closed

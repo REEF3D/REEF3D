@@ -1,0 +1,9 @@
+{
+ "base": "nhflow_3d_quay_ship_x15_11",
+ "np": 2,
+ "steps": 60,
+ "description": "nhflow_3d_quay_ship_x15_11 on 2 ranks.",
+ "tags": ["3d", "nhflow", "6dof", "ship", "solid", "mpi"],
+ "covers": ["nhflow_bodyflux::add_fixed, fixed_fill across ranks"],
+ "architect": "Hans Bihs"
+}

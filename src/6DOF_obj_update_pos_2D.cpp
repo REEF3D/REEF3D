@@ -167,6 +167,11 @@ void sixdof_obj_2D::ship_window(lexer *p)
 
     const int m = 16 + 9*MAX(p->G541,1) + int(ceil(p->X41));
 
+    // the smoothed pressure of the hull (6DOF_obj_soft_draft.cpp) reaches further: two cells around its grid (the weights)
+    double sx0=xs, sx1=xe, sy0=ys, sy1=ye;
+    if(soft_on)
+    soft_box(sx0,sx1,sy0,sy1);
+
     // switched on: every cell far from the hull (the level set at its cut-off of 10 cells, no draft), the window then
     // computes the cells around it (also the first reinitialisation, 2 x length / dx iterations, at the start)
     wgfull = wfirst;
@@ -193,10 +198,10 @@ void sixdof_obj_2D::ship_window(lexer *p)
 
     const int o0 = wi0, o1 = wi1, o2 = wj0, o3 = wj1;
 
-    wi0 = MAX(p->posc_i(xs) - m, 0);
-    wi1 = MIN(p->posc_i(xe) + m + 1, p->knox);
-    wj0 = MAX(p->posc_j(ys) - m, 0);
-    wj1 = MIN(p->posc_j(ye) + m + 1, p->knoy);
+    wi0 = MAX(MIN(p->posc_i(xs) - m, p->posc_i(sx0) - 2), 0);
+    wi1 = MIN(MAX(p->posc_i(xe) + m, p->posc_i(sx1) + 2) + 1, p->knox);
+    wj0 = MAX(MIN(p->posc_j(ys) - m, p->posc_j(sy0) - 2), 0);
+    wj1 = MIN(MAX(p->posc_j(ye) + m, p->posc_j(sy1) + 2) + 1, p->knoy);
 
     if(tricount==0 || wi1<=wi0 || wj1<=wj0)
     wi0 = wi1 = wj0 = wj1 = 0;
@@ -204,8 +209,8 @@ void sixdof_obj_2D::ship_window(lexer *p)
     // window_hull: the outline (X 41 cells) and a few more
     const int mh = 6 + int(ceil(p->X41));
     const bool any = wi1>wi0;
-    const int hn[4] = {any ? MAX(p->posc_i(xs) - mh,0) : 0, any ? MIN(p->posc_i(xe) + mh + 1,p->knox) : 0,
-                       any ? MAX(p->posc_j(ys) - mh,0) : 0, any ? MIN(p->posc_j(ye) + mh + 1,p->knoy) : 0};
+    const int hn[4] = {any ? MAX(MIN(p->posc_i(xs) - mh,p->posc_i(sx0) - 2),0) : 0, any ? MIN(MAX(p->posc_i(xe) + mh,p->posc_i(sx1) + 2) + 1,p->knox) : 0,
+                       any ? MAX(MIN(p->posc_j(ys) - mh,p->posc_j(sy0) - 2),0) : 0, any ? MIN(MAX(p->posc_j(ye) + mh,p->posc_j(sy1) + 2) + 1,p->knoy) : 0};
 
     for(int q=0; q<4; ++q)
     {

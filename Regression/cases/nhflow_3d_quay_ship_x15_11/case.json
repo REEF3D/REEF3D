@@ -1,0 +1,9 @@
+{
+ "description": "a barge (X 15 11, 6 x 1.5 m, 1 m draught) under way at 0.8 m/s, free in sway, heave and roll, 0.6 m from a quay (fixed solid A 581, half a cell off the grid lines): the open parts of the hull and of the fixed solid in the same faces and cells (d->openship, nhflow_bodyflux_fixed.h), the loads with the columns of the quay filled, the force on the quay (P 81).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 60,
+ "tags": ["3d", "nhflow", "6dof", "ship", "solid"],
+ "covers": ["nhflow_bodyflux::keep_fixed, add_fixed, fixed_fill", "nhflow_forcing::open_faces_ini with X 15 11", "nhflow_fsf_body beside a fixed solid"],
+ "architect": "Hans Bihs"
+}

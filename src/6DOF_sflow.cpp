@@ -36,6 +36,9 @@ sixdof_sflow::sixdof_sflow(lexer *p, ghostcell *pgc) : press(p), press_n(p), pre
     // (X 400 2); prescribed motions from 6DOF_motion.dat, 6DOF_motion-1.dat, ... (X 240), the DOF of single ships with X 111
     number6DOF = p->X10==3 ? MAX(p->X20,1) : 1;
 
+    if(p->X411==3 && p->X10==3 && p->mpirank==0 && !sixdof_obj::soft_draft(p))
+    cout<<"6DOF SFLOW: X 411 3 (the hull smoothed with its depth) only with an STL hull (X 400 10) and X 402 1: as X 411 2"<<endl;
+
     if(p->X20>1 && (p->X10!=3 || p->X400==3))
     {
         if(p->mpirank==0)
@@ -298,6 +301,22 @@ void sixdof_sflow::hull_sum(lexer *p, ghostcell *pgc)
         }
     }
 
+    if(sixdof_obj_2D::shape_on(p))
+    {
+        if(!shape)
+        shape = std::make_unique<slice4>(p);
+
+        SLICELOOP4
+        {
+        double v = 0.0;
+        for(int nb=0; nb<number6DOF; ++nb)
+        v += fb_obj[nb]->hull_shape()(i,j);
+        (*shape)(i,j) = v;
+        }
+
+        pgc->gcsl_start4(p,*shape,50);
+    }
+
     if(win)
     for(int nb=0; nb<number6DOF; ++nb)
     fb_obj[nb]->wgcsl(p,pgc,press);
@@ -388,7 +407,10 @@ void sixdof_sflow::hull_boxes(lexer *p)
 
     if(number6DOF>1)
     for(int nb=0; nb<number6DOF; ++nb)
+    {
     fb_obj[nb]->set_boxes(hbox);
+    fb_obj[nb]->set_ships(fb_obj);
+    }
 }
 
 // checkpoints (P 48, I 45)

@@ -35,6 +35,7 @@ Architect: Hans Bihs
 #include"vec2D.h"
 #include"slice.h"
 #include"nhflow_tracer_SI.h"
+#include"si_eta2D.h"
 #include<chrono>
 #include<algorithm>
 #include<sstream>
@@ -62,10 +63,10 @@ std::string nhflow_device_mb::unsupported(lexer *p, nhflow_amr *amr)
     no(p->A534!=1,"the explicit step on blocks or patches (the device has the semi-implicit step A 510 12/13 there)");
     no(p->mpi_size>1,"several ranks on blocks or patches");
 
-    // the refined patches: static boxes (G 10, G 2 0) as nhflow_amr::si_step runs them on one rank
+    // the refined patches: static boxes (G 10) or the adaptive refinement (G 2 > 0) as nhflow_amr::si_step runs them on
+    // one rank
     if(amr!=nullptr && p->G1>0)
     {
-    no(amr->regrid_int>0 || amr->adaptive,"regridding of the patches (G 2 > 0, the adaptive refinement)");
     no(amr->vr==2,"the vertical refinement of the patches");
     no(amr->shore,"patches over dry and shallow cells (G 30 1)");
     no(amr->hb || !amr->zones.empty(),"the refinement zones of bodies");
@@ -104,7 +105,67 @@ std::string nhflow_device_mb::unsupported(lexer *p, nhflow_amr *amr)
     return s;
 }
 
-nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow, nhflow_amr *amr, std::string &err)
+// the counters of the devices before a regrid (the summary at the end of the run, the iterations queued ahead)
+void nhflow_device_mb::counters(const nhflow_device_mb &o, long launches)
+{
+    rec.batches = o.rec.batches;
+    ssolves = o.ssolves;
+    ssolve_t = o.ssolve_t;
+    nvc = o.nvc;
+    nvcrows = o.nvcrows;
+    tvc = o.tvc;
+    nhbc = o.nhbc;
+    thbc = o.thbc;
+    std::memcpy(khist,o.khist,sizeof(khist));
+    std::memcpy(khn,o.khn,sizeof(khn));
+    ksolves = o.ksolves;
+    kits = o.kits;
+    kfail = o.kfail;
+    kt = o.kt;
+    kworst = o.kworst;
+    std::memcpy(ktp,o.ktp,sizeof(ktp));
+    kits1 = o.kits1;
+    kn1 = o.kn1;
+    gwdhost = o.gwdhost;
+    gsolves = o.gsolves;
+    gits = o.gits;
+    gpasses = o.gpasses;
+    gfail = o.gfail;
+    gt = o.gt;
+    std::memcpy(gtp,o.gtp,sizeof(gtp));
+    esolves = o.esolves;
+    eits = o.eits;
+    epasses = o.epasses;
+    efail = o.efail;
+    et = o.et;
+    eworst = o.eworst;
+
+    nhflow_device *a = dev[0];
+    const nhflow_device *b = o.dev[0];
+    if(b!=nullptr)
+    {
+    a->nlaunch = b->nlaunch;
+    a->nsync = b->nsync;
+    a->twait = b->twait;
+    a->ctime = b->ctime;
+    a->cworst = b->cworst;
+    a->csolves = b->csolves;
+    a->cpasses = b->cpasses;
+    a->siters_nh = b->siters_nh;
+    a->creb = b->creb;
+    a->cnconv = b->cnconv;
+    a->ev.creb = b->ev.creb;
+    std::memcpy(a->clast,b->clast,sizeof(a->clast));
+    std::memcpy(a->ev.clast,b->ev.clast,sizeof(a->ev.clast));
+    }
+
+    // (the launches of the grids that are gone)
+    nl0 = 0;
+    nl0 = launches - nlaunch_all();
+}
+
+nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pflow, nhflow_amr *amr, std::string &err,
+                                           nhflow_device_mb *old)
 {
     // the waves of the zones of the blocks (a restart has not built them yet)
     for(int id : amr->lev[0])
@@ -126,6 +187,7 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     m->sm.push_back(amr->gsi(-1));
 
     m->glev.push_back(0);
+    m->uid.push_back(0);
 
     for(int id : amr->lev[0])
     {
@@ -135,6 +197,7 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     m->fd.push_back(c->d);
     m->sm.push_back(amr->gsi(id));
     m->glev.push_back(0);
+    m->uid.push_back(c->uid);
     }
 
     // the refined patches, coarse to fine (nhflow_amr::si_step runs them with si_lv: G 1 and patches)
@@ -151,6 +214,7 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     m->fd.push_back(c->d);
     m->sm.push_back(amr->gsi(id));
     m->glev.push_back(l);
+    m->uid.push_back(c->uid);
     }
     }
 
@@ -168,6 +232,7 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         m->ar->cnlev = m->glev[n]>0 ? -1 : m->cnlev;
         m->ar->clv = m->maxlev>0;
         m->ar->ceta = m->lve;
+        m->ar->key = m->uid[n];
 
         if(g<0)
         return new nhflow_device(m->lx[n],m->fd[n],pgc,pflow,e,nullptr,m->ar);
@@ -176,6 +241,26 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         return new nhflow_device(m->lx[n],m->fd[n],pgc,pf,e,nullptr,m->ar);
     };
 
+    // (after a regrid the backend with its kernels as it is; the devices before give their memory back with the new one)
+    if(old!=nullptr)
+    {
+        m->be = old->be;
+        m->be->pre = nullptr;
+        old->rec.on = false;
+        old->be = nullptr;
+
+        // (the REEFMG devices, whose level 0 lies in the memory of the backend, before that goes)
+        std::string e;
+        m->be->sync(e);
+        delete old->kmg;
+        old->kmg = nullptr;
+        for(nhflow_device *x : old->dev)
+        {
+        delete x->srmg;
+        x->srmg = nullptr;
+        }
+    }
+    else
     m->be = nhflow_device::make_backend(p,err);
 
     if(m->be==nullptr)
@@ -184,6 +269,12 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     return nullptr;
     }
 
+    if(old!=nullptr)
+    {
+    m->ar = old->ar;
+    old->ar = nullptr;
+    }
+    else
     m->ar = new nhf_arena;
     m->ar->be = m->be;
 
@@ -211,10 +302,35 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         err.clear();
     }
 
+    // after a regrid: the devices of the grids that stay, with their place in the memory, if the solvers are as before
+    const bool adapt = p->G1>0 && amr->regrid_int>0;
+    const long old_launches = old!=nullptr ? old->nlaunch_all() : 0;
+    std::vector<int> from(ng,-1);
+    bool keep = old!=nullptr && old->slots.size()==old->dev.size() && old->cnlev==m->cnlev && old->lve==m->lve && old->lv_on()==m->lv_on()
+                && m->cbox.size()==(old->cbox.empty() ? 0 : size_t(ng));
+    for(int n=0; n<ng && old!=nullptr; ++n)
+    for(size_t k=0; k<old->uid.size(); ++k)
+    if(old->uid[k]==m->uid[n] && (old->cbox.empty() || m->cbox.empty() || old->cbox[k]==m->cbox[n]))
+    from[n] = int(k);
+
     // pass 1: the sizes of the grids
+    std::vector<std::array<long,3>> size(ng);
     m->ar->sizing = true;
+    m->ar->nF = m->ar->nB = m->ar->nI = 0;
     for(int n=0; n<ng; ++n)
     {
+        if(keep && from[n]>=0)
+        {
+        const slot &o = old->slots[from[n]];
+        for(int t=0; t<3; ++t)
+        size[n][t] = o.e[t]-o.a[t];
+        m->ar->nF += size[n][0];
+        m->ar->nB += size[n][1];
+        m->ar->nI += size[n][2];
+        continue;
+        }
+
+        const long o[3] = {m->ar->nF,m->ar->nB,m->ar->nI};
         std::string e;
         nhflow_device *x = make(n,e);
         const bool sized = (e=="the sizes of the arena");
@@ -226,6 +342,12 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         delete m;
         return nullptr;
         }
+
+        // (with the room of the alignment)
+        size[n] = {((m->ar->nF-o[0]+3)/4)*4,((m->ar->nB-o[1]+15)/16)*16,((m->ar->nI-o[2]+3)/4)*4};
+        m->ar->nF = o[0] + size[n][0];
+        m->ar->nB = o[1] + size[n][1];
+        m->ar->nI = o[2] + size[n][2];
     }
 
     // the fills: the cells around the blocks, the ring of the native grid
@@ -390,31 +512,123 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         }
     }
 
-    // pass 2: the memory of all grids and the fills, the devices
+    // pass 2: the memory of all grids, behind it that of the lists; the devices.  With the adaptive refinement room for more
+    // patches and longer lists, so that a regrid finds its place in the memory: the grids that stay keep theirs
     {
-    const long nI = m->ar->nI + long(L.size()) + ntab + long(LV.size()+LO.size()+LM.size()+LR.size()) + 16 + kxI + kxC;
-    std::string e;
+    const long lists[3] = {16+long(LW.size())+kxF, 64+kxB, long(L.size()) + ntab + long(LV.size()+LO.size()+LM.size()+LR.size()) + 16 + kxI + kxC};
+    nhf_arena &A = *m->ar;
+    m->slots.assign(ng,slot());
 
-    if(!m->be->alloc(m->ar->nF+16+long(LW.size())+kxF,m->ar->nB+64+kxB,nI,m->ar->F,m->ar->B,m->ar->I,e))
+    if(keep)
     {
-    err = "the memory of the grids: "+e;
-    delete m;
-    return nullptr;
+        const long g[3] = {A.gF,A.gB,A.gI}, c[3] = {A.cF,A.cB,A.cI};
+
+        for(int t=0; t<3 && keep; ++t)
+        {
+            // the places taken, then the first gap for every new grid
+            std::vector<std::array<long,2>> used;
+            for(int n=0; n<ng; ++n)
+            if(from[n]>=0)
+            {
+            m->slots[n].a[t] = old->slots[from[n]].a[t];
+            m->slots[n].e[t] = old->slots[from[n]].e[t];
+            used.push_back({m->slots[n].a[t],m->slots[n].e[t]});
+            }
+            std::sort(used.begin(),used.end());
+
+            for(int n=0; n<ng && keep; ++n)
+            if(from[n]<0)
+            {
+                long at = 0;
+                size_t q = 0;
+                while(q<used.size() && used[q][0]-at<size[n][t])
+                at = used[q++][1];
+                keep = at+size[n][t]<=g[t];
+                m->slots[n].a[t] = at;
+                m->slots[n].e[t] = at+size[n][t];
+                used.insert(used.begin()+q,{at,at+size[n][t]});
+            }
+
+            keep = keep && lists[t]<=c[t]-g[t];
+        }
+    }
+
+    std::string e;
+    m->be->sync(e);
+
+    if(!keep)
+    {
+        long o[3] = {0,0,0}, pa[3] = {0,0,0};
+        for(int n=0; n<ng; ++n)
+        for(int t=0; t<3; ++t)
+        {
+        m->slots[n].a[t] = o[t];
+        m->slots[n].e[t] = o[t] += size[n][t];
+        if(m->glev[n]>0)
+        pa[t] += size[n][t];
+        }
+
+        // (the patches once more, at least a tenth of the level-0 grids; a byte part in pages for the solve of the host)
+        for(int t=0; t<3 && adapt; ++t)
+        o[t] += ((std::max(pa[t],(o[t]-pa[t])/10)+4095)/4096)*4096;
+
+        A.gF = o[0];
+        A.gB = o[1];
+        A.gI = o[2];
+        A.cF = A.gF + (adapt ? 2 : 1)*lists[0];
+        A.cB = A.gB + lists[1];
+        A.cI = A.gI + (adapt ? 2 : 1)*lists[2];
+
+        if(!m->be->alloc(A.cF,A.cB,A.cI,A.F,A.B,A.I,e))
+        {
+        err = "the memory of the grids: "+e;
+        delete m;
+        return nullptr;
+        }
+    }
+
+    else
+    {
+        // the memory of the new grids and of the lists as new
+        const int nb = m->be->bits()/8;
+        for(int n=0; n<ng; ++n)
+        if(from[n]<0)
+        {
+        const slot &q = m->slots[n];
+        std::memset((char*)A.F + nb*q.a[0],0,size_t(nb*(q.e[0]-q.a[0])));
+        std::memset(A.B + q.a[1],0,size_t(q.e[1]-q.a[1]));
+        std::memset(A.I + q.a[2],0,sizeof(int)*size_t(q.e[2]-q.a[2]));
+        }
+        std::memset((char*)A.F + nb*A.gF,0,size_t(nb*lists[0]));
+        std::memset(A.B + A.gB,0,size_t(lists[1]));
+        std::memset(A.I + A.gI,0,sizeof(int)*size_t(lists[2]));
     }
     }
 
     m->ar->sizing = false;
-    const long sF = m->ar->nF, sB = m->ar->nB, sI = m->ar->nI;
-    m->ar->nF = m->ar->nB = m->ar->nI = 0;
 
     for(int n=0; n<ng; ++n)
     {
         std::string e;
-        nhflow_device *x = make(n,e);
+        nhflow_device *x;
+        const bool kept = keep && from[n]>=0;
 
-        if(x==nullptr || !x->ok())
+        if(kept)
         {
-        err = "grid "+std::to_string(n)+": "+e;
+        x = old->dev[from[n]];
+        old->dev[from[n]] = nullptr;
+        }
+        else
+        {
+        m->ar->nF = m->slots[n].a[0];
+        m->ar->nB = m->slots[n].a[1];
+        m->ar->nI = m->slots[n].a[2];
+        x = make(n,e);
+        }
+
+        if(x==nullptr || !x->ok() || (!kept && (m->ar->nF>m->slots[n].e[0] || m->ar->nB>m->slots[n].e[1] || m->ar->nI>m->slots[n].e[2])))
+        {
+        err = "grid "+std::to_string(n)+": "+(e.empty() ? std::string("more memory than the sizing pass found") : e);
         delete x;
         delete m;
         return nullptr;
@@ -465,7 +679,10 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         }
 
         // the step of the grid: its CPU object
-        bool ok;
+        bool ok = true;
+        if(kept)
+        ;
+        else
         if(m->gid[n]<0)
         ok = x->si_attach(m->lx[n],m->fd[n],pgc,m->sm[n],e);
         else
@@ -492,13 +709,13 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         }
     }
 
-    // pass 2 must fit the sizes of pass 1
-    if(m->ar->nF>sF || m->ar->nB>sB || m->ar->nI>sI)
-    {
-    err = "the grids need more memory than the sizing pass found";
-    delete m;
-    return nullptr;
-    }
+    // (the lists behind the grids; the lists of the boundary routines only of the grids that always stay)
+    m->ar->nF = m->ar->gF;
+    m->ar->nB = m->ar->gB;
+    m->ar->nI = m->ar->gI;
+    for(int n=0; n<ng; ++n)
+    if(m->glev[n]>0 || !adapt)
+    m->ar->probes.erase(m->uid[n]);
 
     // the lists of the fills and the table of the offsets per grid and slot, then the kind of the slots
     {
@@ -640,6 +857,17 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
 
     // the tracers of all grids
     m->tr_setup();
+
+    if(old!=nullptr)
+    {
+        m->counters(*old,old_launches);
+
+        // (the first solve starts from the wet pattern of the one before, which the regrid had from the device: as after a
+        // restart)
+        for(nhflow_momentum_SI *q : m->sm)
+        if(q!=nullptr && q->psi!=nullptr)
+        q->psi->wd_back = true;
+    }
 
     // the smallest cell of all grids (the cap of the time step without A 536)
     {
@@ -1590,7 +1818,7 @@ bool nhflow_device_mb::vcycles(std::vector<reefamr::rsi_vjob> &jobs)
 
 long nhflow_device_mb::nlaunch_all() const
 {
-    long n = 0;
+    long n = nl0;
     for(const nhflow_device *x : dev)
     n += x->launches();
     return n;
@@ -2143,6 +2371,19 @@ void nhflow_device_mb::pull(lexer *p, bool all)
     }
 }
 
+// (without the pressure and the derived fields of the outputs)
+void nhflow_device_mb::pull_regrid(lexer *p)
+{
+    for(size_t n=0; n<dev.size(); ++n)
+    {
+    dev[n]->nopress = true;
+    dev[n]->pull(lx[n],fd[n],true);
+    dev[n]->nopress = false;
+    }
+
+    si_pull(p);
+}
+
 // the state of the semi-implicit step of all grids to their CPU objects (the checkpoints)
 void nhflow_device_mb::si_pull(lexer *p)
 {
@@ -2177,6 +2418,11 @@ bool nhflow_device_mb::reduce(double *mx, bool &dry, double &wlmin)
     }
 
     return fin;
+}
+
+void nhflow_device_mb::reduce_queue(lexer *p)
+{
+    grids([&](int n){ dev[n]->si_reduce(lx[n]); });
 }
 
 void nhflow_device_mb::maxima(double &um, double &vm, double &wm, double &hm, double &cadv, double &cvis)

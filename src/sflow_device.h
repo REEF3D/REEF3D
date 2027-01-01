@@ -106,6 +106,7 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_D, SIA_PP, SIA_AP,                           // increment of the level, direction, A p
                    SIA_UHA, SIA_VHA, SIA_UHB, SIA_VHB,              // stages of the SSP-RK predictors (A 210 12/13)
                    SIA_ACU, SIA_ACV, SIA_FWC, SIA_WLQ,              // acceleration of t^n, weight of fast flow, depth at t^{n+1}
+                   SIA_THG,                         // theta of the gravity term
                    SIA_DPX, SIA_DPY,                // distance of the cell centres
                    SIA_SEX, SIA_SEY,                // the edges of the step, 14 numbers per cell of an edge
                    SIA_RED,                         // results of sis_reduce
@@ -236,6 +237,7 @@ struct sfl_host_par
     int tu=0, tud=0, tup=0;     // turbulence (A 260; sflow_device_turb.cpp)
     int bri=0;                  // the explicit step: a free outfall at the outflow side of B 60
     int ewt=0;                  // cells at an edge with a given level above their bed (set_edgewet)
+    int thg=0;                  // theta of the gravity term in fast flow: 1 A 210 11, 2 A 210 12/13 (sflow_momentum_SI::fast_theta)
     int nux=0;                  // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step
     double nbf=1.0;             // the semi-implicit step: the weights of the beach to this power
     double sgq=1.0e-12, sge=1.0e-8;   // subgrid bathymetry (A 237 1; sflow_device_sub.cpp)
@@ -273,7 +275,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.rig=H.rig; Q.brl=H.brl;
     Q.adis=REAL(H.adis); Q.adpad=REAL(0.0);
     Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.bri=H.bri; Q.nux=H.nux;
-    Q.ewt=H.ewt; Q.ewpad=0;
+    Q.ewt=H.ewt; Q.thg=H.thg;
     Q.nbf=REAL(H.nbf); Q.nbpad=REAL(0.0);
     Q.sgq=REAL(H.sgq); Q.sge=REAL(H.sge); Q.vg=H.vg; Q.vgpad=0;
 }

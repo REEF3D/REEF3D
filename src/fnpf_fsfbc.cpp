@@ -35,6 +35,7 @@ Author: Hans Bihs
 
 #include "wind_f.h"
 #include "fnpf_ice.h"
+#include "fnpf_fsf_rows.h"
 #include "wind_v.h"
 
 using namespace std;
@@ -91,6 +92,18 @@ fnpf_fsfbc::~fnpf_fsfbc()
 
 void fnpf_fsfbc::fsfdisc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &Fifsf)
 {
+    if(c->rows!=nullptr && c->lidp==nullptr && c->rows->weno(p))
+    {
+        c->rows->depth(p,c,eta);
+        pgc->gcsl_start4(p,c->WL,50);
+
+        c->rows->fsfdisc(p,c,eta,Fifsf);
+
+        pgc->gcsl_start4(p,c->Ex,1);
+        pgc->gcsl_start4(p,c->Ey,1);
+        return;
+    }
+
     SLICELOOP4
     c->WL(i,j) = MAX(0.0, eta(i,j) + p->wd - c->bed(i,j));
 
@@ -265,6 +278,13 @@ void fnpf_fsfbc::fsfdisc_ini(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, 
 
 void fnpf_fsfbc::fsfwvel(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &Fifsf)
 {
+    // after a solve of fnpf_laplace_planes: dFi/dsigma is there
+    if(c->rows!=nullptr)
+    {
+        c->rows->wvel(p,c);
+        return;
+    }
+
     // fi
     std::visit([&](auto &conv)
     {
@@ -282,6 +302,12 @@ void fnpf_fsfbc::fsfwvel(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slic
 
 void fnpf_fsfbc::kfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 {
+    if(c->rows!=nullptr && p->A314==2)
+    {
+        c->rows->kinematic(p,c,c->K.V);
+        return;
+    }
+
     if(p->A314==1)
     {
         SLICELOOP4
@@ -302,7 +328,9 @@ void fnpf_fsfbc::dfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta)
     if(c->ice!=nullptr)
     c->ice->store_etat(p,c,c->K);
     
-    if(p->A314==1)
+    if(c->rows!=nullptr && p->A314==2)
+    c->rows->dynamic(p,c,eta.V,c->K.V);
+    else if(p->A314==1)
     {
         SLICELOOP4
         c->K(i,j) =   - fabs(p->W22)*eta(i,j);
@@ -329,6 +357,10 @@ void fnpf_fsfbc::dfsfbc(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta)
 
 void fnpf_fsfbc::wetdry(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &Fifsf)
 {
+    // every column is wet and stays so
+    if(c->rows!=nullptr)
+    return;
+
     SLICELOOP4
     p->wet[IJ]=1;
 

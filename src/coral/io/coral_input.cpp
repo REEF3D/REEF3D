@@ -337,12 +337,34 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(k=="cable_fatigue")
         {
             if(it.t.size() < 3)
-                it.fail("cable_fatigue <line> <component> kT <Pa/N> kC <Pa m> [kM <Pa/(N m)>] log_a <a> m <m> [m2 <m2> N_knee <N>] [points <n>]");
+                it.fail("cable_fatigue <line> <component> kT <Pa/N> kC <Pa m> [kM <Pa/(N m)>] log_a <a> m <m> [m2 <m2> N_knee <N>] [points <n>], or for single armour wires layer <wires> <d> <r> <lay angle> [layer ...] mu <mu> [pressure <p>] kT <Pa/N> [kC <Pa m>] log_a ...");
             cable_component c;
             c.lines = it.t[1];
             c.name = it.t[2];
+            // single armour wires: layer <wires> <d> <r> <lay angle [deg]>, from the outside in
+            for(int i=3; i<(int)it.t.size(); ++i)
+                if(it.t[i]=="layer")
+                {
+                    if(i + 4 >= (int)it.t.size()) it.fail("cable_fatigue: layer <wires> <d> <r> <lay angle [deg]>");
+                    armour_layer l;
+                    l.n = (int)it.num(i+1);
+                    l.d = it.num(i+2);
+                    l.r = it.num(i+3);
+                    l.lay = it.num(i+4)*M_PI/180.0;
+                    if(l.n < 1 || !(l.d > 0.0) || !(l.r > l.d) || !(std::fabs(l.lay) > 0.01) || !(std::fabs(l.lay) < 1.2))
+                        it.fail("cable_fatigue: a layer needs wires, their diameter, a larger radius and a lay angle of 1 to 68 deg");
+                    c.layers.push_back(l);
+                }
             c.kT = it.need("kT");
-            c.kC = it.need("kC");
+            c.kC = c.layers.empty() ? it.need("kC") : it.get("kC", 0.0);
+            if(!c.layers.empty())
+            {
+                c.mu = it.need("mu");
+                c.pressure = it.get("pressure", 0.0);
+                if(c.mu < 0.0 || c.pressure < 0.0) it.fail("cable_fatigue: mu and pressure must not be negative");
+                if(it.has("kM") || it.has("points")) it.fail("cable_fatigue: with layers the friction is that of the wires (mu), without kM and points");
+            }
+            else if(it.has("mu") || it.has("pressure")) it.fail("cable_fatigue: mu and pressure need the layers of the armour (layer ...)");
             c.kM = it.get("kM", 0.0);
             c.sn.a = std::pow(10.0, it.need("log_a"));
             c.sn.m = it.need("m");

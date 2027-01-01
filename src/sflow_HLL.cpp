@@ -728,7 +728,8 @@ void sflow_HLL::flux_bc(lexer *p, fdm2D *b, int ipol)
     const double un = os*(sd.xdir() ? b->U(ci,cj) : b->V(ci,cj));
     double q=0.0, hb=0.0, ub=0.0;
     
-        if(h>p->A244)
+        // (a cell with just the film of A 244 gives no water: h has the round-off of the level and the bed)
+        if(h>p->A244*(1.0 + 1.0e-6))
         {
         const double ue = MAX(un,0.0);
         

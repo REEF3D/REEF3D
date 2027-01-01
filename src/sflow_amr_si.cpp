@@ -937,7 +937,7 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
 
     else
     {
-    rsi_solve(p,pgc,p->A229==1 ? 20 : 1,r);
+    rsi_solve(p,pgc,hydro_sflow::wdpass(p),r);
 
         // X 402 2/3: the position of the rigid hull on the new water level, over the leaf cells of all grids, once more
         // (sflow_momentum_SI::step_single)
@@ -958,7 +958,7 @@ void sflow_amr::si_step(lexer *p, fdm2D *b, ghostcell *pgc)
             gsi(g)->hull_level(glex(g),g<0 ? b0 : SP(g)->b);
 
         si_all(pgc,[&](int g, lexer *q, fdm2D *bb, sflow_momentum_SI *m) { m->si_rhs(q,bb,pgc); });
-        rsi_solve(p,pgc,p->A229==1 ? 20 : 1,r);
+        rsi_solve(p,pgc,hydro_sflow::wdpass(p),r);
         }
     }
 

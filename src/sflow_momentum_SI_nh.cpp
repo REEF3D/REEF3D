@@ -97,6 +97,7 @@ Author: Hans Bihs
 
 #include"sflow_momentum_SI_nh.h"
 #include"sflow_curv.h"
+#include"hydro_sflow.h"
 
 void sflow_momentum_SI::nh_ini(lexer *p)
 {
@@ -986,7 +987,7 @@ void sflow_momentum_SI::nh_solve(lexer *p, fdm2D *b, ghostcell *pgc)
     nh_wd_iter = 0;
     nh_wd_dry = 0;
 
-    for(int wdit=0; wdit<(p->A229==1 ? 20 : 1); ++wdit)
+    for(int wdit=0; wdit<hydro_sflow::wdpass(p); ++wdit)
     {
     ++nh_wd_iter;
 

@@ -23,6 +23,7 @@ Architect: Hans Bihs
 #ifndef OUTFLOW_PRESSURE_H_
 #define OUTFLOW_PRESSURE_H_
 
+#include<algorithm>
 #include<cmath>
 #include"lexer.h"
 #include"fdm.h"
@@ -70,10 +71,25 @@ Architect: Hans Bihs
 //  5  controlled outflow open for long waves (outflow_level.h, ioflow::fsfoutflow_open): the pressure of 3 with a level that
 //    gives way for the waves. With 4 the surface at the outflow stands lower than the level asked for in a fast flow
 //    (1.236 m for 1.25 m at 1.3 m/s, cells of 0.1 m; 1.250 m with 3), which 5 would double
+// With the particles (F 81 1, 2), no discharge (B 60) and no waves (B 90) the end is a reservoir (pic_f_waves.cpp, outflow_reservoir)
+//    and 1, 3, 4 give u^2/2 less where the water comes in: what it costs to bring it from rest to that speed.  F 81 1 has no air:
+//    4 is 3 there, the pressure is given up to the surface.  Without the two and the limit of the speed (pic_f::reservoir_speed)
+//    a tank of 2 m filling from 0.30 m to 0.38 m, 2D, 40 mm, had 3 m/s in at the surface and 1.5 m/s out at the bottom after 2.5 s,
+//    the shear at the boundary fed itself, and the water stood up to 0.85 m deep; with them 0.50 m at most, then around
+//    0.38 m, as with the level set (validation PICFSF/67)
 // 10  free stream: zero pressure in the liquid, the cell value in the gas, (1-H) p
+inline bool outflow_reservoir(lexer *p)
+{
+    return (p->F81==1 || p->F81==2) && p->B60==0 && p->B90==0 && p->periodic1==0 && p->F62>-1.0e19 && (p->F50==2 || p->F50==3)
+        && (p->B77==1 || p->B77==3 || p->B77==4);
+}
+
 inline double outflow_pressure(lexer *p, fdm *a, int i, int j, int k)
 {
     const int marge = increment::marge;
+    const bool reservoir = outflow_reservoir(p);
+    const double uin = reservoir ? std::min(a->u(i,j,k),0.0) : 0.0;
+    const double head = 0.5*p->W1*uin*uin;
 
     if((p->B77==3 || p->B77==4 || p->B77==5) && (p->F50==2 || p->F50==3) && !(p->B90>0 && (p->B99==1 || p->B99==2)))
     {
@@ -87,9 +103,9 @@ inline double outflow_pressure(lexer *p, fdm *a, int i, int j, int k)
         else if(phi>-e)
         I = 0.5*(phi + e) + (phi*phi - e*e)/(4.0*e) - (e/(2.0*PI*PI))*(cos(PI*phi/e) + 1.0);
 
-        const double p3 = fabs(p->W22)*(p->W3*phi + (p->W1 - p->W3)*I);
+        const double p3 = fabs(p->W22)*(p->W3*phi + (p->W1 - p->W3)*I) - head;
 
-        if(p->B77==3 || p->B77==5)
+        if(p->B77==3 || p->B77==5 || (reservoir && p->F81==1))
         return p3;
 
         // B 77 4: the water below the band, the pressure of the cell above it
@@ -102,7 +118,7 @@ inline double outflow_pressure(lexer *p, fdm *a, int i, int j, int k)
     {
     double z = (p->G502==1) ? p->ZSP[IJK] : p->ZP[KP];
 
-    return (p->fsfout - z)*a->ro(i,j,k)*fabs(p->W22);
+    return (p->fsfout - z)*a->ro(i,j,k)*fabs(p->W22) - head;
     }
 
     if(p->B77==10)

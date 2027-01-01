@@ -1,0 +1,22 @@
+{
+ "description": "FNPF RK3 with the stage solves without stored rows (fnpf_laplace_planes, reefmg_planes: the default of a plain 3D water on the CPU): a bed that slopes in x and y, short-crested irregular waves, adaptive time step, blocks of odd sizes on 3 ranks. The gauges are those of fnpf_3d_planes_n12_3, the run with the stored rows, to 1e-8 m.",
+ "solver": "fnpf",
+ "np": 3,
+ "steps": 60,
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "reefmg",
+  "mpi"
+ ],
+ "covers": [
+  "reefmg_planes: V-cycles and GCR in single precision over planes, halos of blocks with an odd size, the gathered coarsest level",
+  "fnpf_laplace_planes: assembly, start values (A 321), surface and bed nodes made in the solve",
+  "fnpf_fsf_rows: the free-surface loops over rows"
+ ],
+ "architect": "Hans Bihs",
+ "same_as": "fnpf_3d_planes_n12_3",
+ "same_as_rtol": 1e-06
+}

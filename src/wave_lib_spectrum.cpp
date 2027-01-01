@@ -660,6 +660,36 @@ void wave_lib_spectrum::amplitudes_irregular(lexer *p)
             Ai[n] = sqrt(2.0*Sn[n]*dw[n]);
         }
     }
+
+    // B 84 1 without B 87: the components cover the band from 0.05 (below the peak) to 0.1 (above) of the maximum of the
+    // spectrum (irregular_parameters). The energy outside of it was missing: Hs 7 % below the input for gamma 3.3, 4 % for
+    // PM. It goes to the components of the band: their energy is that of the input Hs, m0 = Hs^2/16, with a spectrum file
+    // (B 85 10) that of the whole file. A band given with B 87 stays as it is
+    if(p->B84==1 && p->B87==0 && p->B85!=11 && p->B85!=12)
+    {
+        double m0 = p->wHs*p->wHs/16.0, mc = 0.0;
+
+        if(p->B85==10)
+        {
+            const int N = 20000;
+            const double w0 = 0.05*wp, dww = 20.0*wp/double(N);
+
+            m0 = 0.0;
+            for(int n=0;n<=N;++n)
+            m0 += wave_spectrum(p,w0+double(n)*dww)*dww;
+        }
+
+        for(int n=0;n<p->wN;++n)
+        mc += 0.5*Ai[n]*Ai[n];
+
+        const double scale = (m0>0.0 && mc>0.0) ? sqrt(m0/mc) : 1.0;
+
+        for(int n=0;n<p->wN;++n)
+        Ai[n] *= scale;
+
+        if(p->mpirank==0)
+        cout<<"wave components scaled by "<<scale<<" to Hs "<<4.0*sqrt(m0)<<" m"<<endl;
+    }
 }
 
 void wave_lib_spectrum::amplitudes_focused(lexer *p)

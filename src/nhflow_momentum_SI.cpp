@@ -553,9 +553,7 @@ void nhflow_momentum_SI::check(lexer *p)
     {
         // (one curvilinear grid, G 50 2: nhflow_momentum_SI_nhcurv.cpp; the level-0 grids of a multi-block grid, G 50 1:
         // nhflow_amr::si_nh_solve)
-        // (the refined grids G 1 with fixed patches: the same system over the leaf columns of all grids)
-        if(p->G1>0 && p->G2>0)
-        msg("the non-hydrostatic pressure (A 520 > 0) with adaptive refinement (G 1 with G 2 > 0) is");
+        // (the refined grids G 1, fixed and adaptive patches: the same system over the leaf columns of all grids)
 
         if(elm_mode(p)>0)
         msg("the non-hydrostatic pressure (A 520 > 0) with the semi-Lagrangian advection (A 549 1) is");

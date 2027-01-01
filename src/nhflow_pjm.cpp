@@ -167,7 +167,7 @@ void nhflow_pjm::amr_finish(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, dou
 void nhflow_pjm::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *P, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && nhflow_bodyflux::cons_on(d) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // cut faces (X 15 10): the horizontal pressure force of the cells as finite volumes (nhflow_cut_gx)
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
@@ -198,7 +198,7 @@ void nhflow_pjm::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double *P, d
 void nhflow_pjm::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double *P, double alpha)
 {
     const bool ho = nhflow_pjm_ho::active(p,d);
-    const bool cons = p->geo_curv==0 && (d->MBETA==nullptr || d->openfix) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
+    const bool cons = p->geo_curv==0 && nhflow_bodyflux::cons_on(d) && d->thinbody==nullptr;   // nhflow_pjm_cons.h
     
     // cut faces (X 15 10): the horizontal pressure force of the cells as finite volumes (nhflow_cut_gx)
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;
@@ -283,7 +283,7 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
         
         // curvilinear grid: the horizontal divergence by the chain rule (nhflow_curv.h)
         if(p->geo_curv==1)
-        d->rhsvec.V[n] =      -  (nhflow_curv::divh_level(p,d,U,V,i,j,k)
+        d->rhsvec.V[n] =      -  ((bf && nhflow_bodyflux::near(p,d,i,j) ? nhflow_bodyflux::divh_faces(p,U,V,i,j,k) : nhflow_curv::divh_level(p,d,U,V,i,j,k))
                                 + p->sigx[FIJK]*dUdz
                                 + p->sigy[FIJK]*dVdz
                                 + dWdz)/(alpha*p->dt);

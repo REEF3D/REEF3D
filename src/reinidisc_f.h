@@ -51,6 +51,7 @@ public:
 	// F 99: the zero level of f (the field before the reinitialisation, with its ghost cells) is held in
 	// lval: the forcing HCR-2 (Hartmann et al. 2010); nullptr: not
 	void hold(const double *f) {held=f;}
+	double tie_slope() const {return tie;}
 	// L of the cells of a list (their numbers in the field), in threads (host_threads.h)
 	void start_list(lexer*, const field &f, const std::vector<int> &cell, std::vector<double> &L) const;
 	

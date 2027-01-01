@@ -189,6 +189,13 @@ void control::parse(lexer* p)
     if(N70<0)
     N70 = (N40==5 && twophase && N59>0 && N60==0) ? 1 : 0;
 
+    // D 32 not given: closed solids and bed with the free surface from the particles (F 81 1, 2). The particles in the half cell at a
+    // wall take up to half of their velocity from the face behind it. With closed walls that is the velocity along the wall
+    // (pic_f::wall_velocity), with the open ones (D 32 0) the 0 of the forcing: in the culverts of a lock, 2 cells wide and high,
+    // the grid had 0.84 m/s and the particles 0.62 m/s, and the chamber filled 27 % too slowly (validation PICFSF/67)
+    if(D32<0)
+    D32 = (A10==6 && F30>0 && (F81==1 || F81==2) && D1!=2) ? 2 : 0;
+
     // F 91, F 92 not given: VOF PLIC with the conservative momentum (N 40 33) needs the density of the faces from the
     // reconstructed interface and a low threshold for its velocity, for the same reason (the same breaker: 14.5 m with F 91 0.1,
     // F 92 2, 13.0 m with 0.01, 3)

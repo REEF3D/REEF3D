@@ -209,6 +209,8 @@ reefrun_ckpt& driver::ckpt()
             {
                 nhflow_bodyflux::ckpt_fields(p,d,[&](const char *n, char k, double *V){ wd(n,k,V); },[](const char*){ return false; },false);
                 wi("FBNEAR",'S',d->FBNEAR);
+                if(d->openship)
+                wi("HNEAR",'S',d->HNEAR);
             }
             if(pnhfamr!=nullptr)
             pnhfamr->ckpt_write(ck);
@@ -504,6 +506,8 @@ reefrun_ckpt& driver::ckpt()
             if(d->FBNEAR==nullptr && ck.has("FBNEAR"))
             p->Iarray(d->FBNEAR,p->imax*p->jmax);
             ri("FBNEAR",'S',d->FBNEAR);
+            if(d->openship && ck.has("HNEAR"))
+            ri("HNEAR",'S',d->HNEAR);
             if(d->MBX!=nullptr)
             d->MPROJ = 1;
         }

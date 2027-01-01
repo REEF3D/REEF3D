@@ -49,6 +49,7 @@ Architect: Hans Bihs
 
 #if REEF3D_SFLOW_METAL
 
+#include "gpu_filler.h"
 #include "sflow_device_si_kernels.h"
 
 #include <dlfcn.h>
@@ -264,10 +265,10 @@ kernel void k_sis_cell_a(constant sfl_par &P [[buffer(0)]],
                   const device float *rdx [[buffer(15)]], const device float *rdy [[buffer(16)]],
                   device float *wlq [[buffer(17)]], device float *fwc [[buffer(18)]],
                   const device uchar *dwc [[buffer(19)]], const device uchar *fl [[buffer(20)]],
-                  const device float *met [[buffer(21)]],
+                  const device float *met [[buffer(21)]], device float *thg [[buffer(22)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_cell_a(P,int(g.x),int(g.y),eta,el,dep,wet,U,V,uh,vh,ks2,wlo,wlh,alc,hoc,bca,rdx,rdy,wlq,fwc,dwc,fl,met);
+    sis_cell_a(P,int(g.x),int(g.y),eta,el,dep,wet,U,V,uh,vh,ks2,wlo,wlh,alc,hoc,bca,rdx,rdy,wlq,fwc,dwc,fl,met,thg);
 }
 
 kernel void k_sis_xflux(constant sfl_par &P [[buffer(0)]],
@@ -336,9 +337,10 @@ kernel void k_sis_xasm(constant sfl_par &P [[buffer(0)]],
                   const device float *cg [[buffer(19)]], const device float *qxn [[buffer(20)]],
                   const device float *dep [[buffer(21)]], const device uchar *bca [[buffer(22)]],
                   const device float *rdx [[buffer(23)]], const device uchar *fl [[buffer(24)]],
+                  const device float *thg [[buffer(25)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_xasm(P,int(g.x),int(g.y),eta,el,deta,hoc,uhp,hx,alx,gx0,cx0,qxe,ax,axs,rdy,dpx,ed,sps,vhp,met,cg,qxn,dep,bca,rdx,fl);
+    sis_xasm(P,int(g.x),int(g.y),eta,el,deta,hoc,uhp,hx,alx,gx0,cx0,qxe,ax,axs,rdy,dpx,ed,sps,vhp,met,cg,qxn,dep,bca,rdx,fl,thg);
 }
 
 kernel void k_sis_yasm(constant sfl_par &P [[buffer(0)]],
@@ -354,9 +356,10 @@ kernel void k_sis_yasm(constant sfl_par &P [[buffer(0)]],
                   const device float *cg [[buffer(19)]], const device float *qyn [[buffer(20)]],
                   const device float *dep [[buffer(21)]], const device uchar *bca [[buffer(22)]],
                   const device float *rdy [[buffer(23)]], const device uchar *fl [[buffer(24)]],
+                  const device float *thg [[buffer(25)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_yasm(P,int(g.x),int(g.y),eta,el,deta,hoc,vhp,hy,aly,gy0,cy0,qye,ay,ays,rdx,dpy,ed,sps,uhp,met,cg,qyn,dep,bca,rdy,fl);
+    sis_yasm(P,int(g.x),int(g.y),eta,el,deta,hoc,vhp,hy,aly,gy0,cy0,qye,ay,ays,rdx,dpy,ed,sps,uhp,met,cg,qyn,dep,bca,rdy,fl,thg);
 }
 
 kernel void k_sis_rhs(constant sfl_par &P [[buffer(0)]],
@@ -423,10 +426,10 @@ kernel void k_sis_xmom(constant sfl_par &P [[buffer(0)]],
                   const device float *dpx [[buffer(19)]], const device float *edx [[buffer(20)]],
                   const device float *qxnh [[buffer(21)]], device float *dnx [[buffer(22)]],
                   const device uchar *dwc [[buffer(23)]], const device uchar *fl [[buffer(24)]],
-                  const device float *sps [[buffer(25)]],
+                  const device float *sps [[buffer(25)]], const device float *thg [[buffer(26)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_xmom(P,int(g.x),int(g.y),eta,el,d,dep,etan,eln,wetn,hoc,uhp,fsx,hx,mfx,gx0,cx0,wlh,alc,uh,U,dpx,edx,qxnh,dnx,dwc,fl,sps);
+    sis_xmom(P,int(g.x),int(g.y),eta,el,d,dep,etan,eln,wetn,hoc,uhp,fsx,hx,mfx,gx0,cx0,wlh,alc,uh,U,dpx,edx,qxnh,dnx,dwc,fl,sps,thg);
 }
 
 kernel void k_sis_ymom(constant sfl_par &P [[buffer(0)]],
@@ -442,10 +445,10 @@ kernel void k_sis_ymom(constant sfl_par &P [[buffer(0)]],
                   const device float *dpy [[buffer(19)]], const device float *edy [[buffer(20)]],
                   const device float *qynh [[buffer(21)]], device float *dny [[buffer(22)]],
                   const device uchar *dwc [[buffer(23)]], const device uchar *fl [[buffer(24)]],
-                  const device float *sps [[buffer(25)]],
+                  const device float *sps [[buffer(25)]], const device float *thg [[buffer(26)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_ymom(P,int(g.x),int(g.y),eta,el,d,dep,etan,eln,wetn,hoc,vhp,fsy,hy,mfy,gy0,cy0,wlh,alc,vh,V,dpy,edy,qynh,dny,dwc,fl,sps);
+    sis_ymom(P,int(g.x),int(g.y),eta,el,d,dep,etan,eln,wetn,hoc,vhp,fsy,hy,mfy,gy0,cy0,wlh,alc,vh,V,dpy,edy,qynh,dny,dwc,fl,sps,thg);
 }
 
 kernel void k_sis_cmom(constant sfl_par &P [[buffer(0)]],
@@ -2689,6 +2692,7 @@ kernel void k_sgs_cell(constant sfl_par &P [[buffer(0)]],
                 pool p;
                 msg<void>(enc,SFL_SEL("endEncoding"));
                 msg<void>(cb,SFL_SEL("commit"));
+                gpu_filler::launched(cb);
                 release(enc);
                 done.push_back(cb);
                 enc=nullptr;

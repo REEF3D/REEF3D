@@ -2410,6 +2410,10 @@ void nhflow_momentum_SI::nh_mb_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(nhco && hoT!=1)
     nh_curv_phi_corr(p,d,pgc);
 
+    // phi of the step before for the initial guess (nh_mb_guess): the residuals load their own state into PHI, and the
+    // solve started from phi = 0
+    nPhiG.assign(PHI,PHI+lN);
+
     nPw.assign((size_t)p->imax*p->jmax,1.0);
     nh_wdpass = false;
     nh_warm = false;
@@ -2680,14 +2684,14 @@ void nhflow_momentum_SI::nh_mb_guess(lexer *p, std::vector<double> &xb, const st
     const size_t q = ((size_t)i*ny + j)*B;
     xb[q] = eta0(i,j);
         for(k=0;k<K;++k)
-        xb[q+1+k] = nAct[IJ] ? PHI[PIJK] : 0.0;
+        xb[q+1+k] = nAct[IJ] ? nPhiG[PIJK] : 0.0;
 
         if(hist)
         {
         xb[q] += r*(eta0(i,j) - nEtaP[IJ]);
             for(k=0;k<K;++k)
             if(nAct[IJ])
-            xb[q+1+k] += r*(PHI[PIJK] - nPhiP[IJK]);
+            xb[q+1+k] += r*(nPhiG[PIJK] - nPhiP[IJK]);
         }
     }
 
@@ -2698,7 +2702,7 @@ void nhflow_momentum_SI::nh_mb_guess(lexer *p, std::vector<double> &xb, const st
     {
     nEtaP[IJ] = eta0(i,j);
         for(k=0;k<K;++k)
-        nPhiP[IJK] = PHI[PIJK];
+        nPhiP[IJK] = nPhiG[PIJK];
     }
 }
 

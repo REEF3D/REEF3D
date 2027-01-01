@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include"nhflow_hullbody.h"
 #include"nhflow_thinbody.h"
 #include"6DOF_prof.h"
+#include"nhflow_bodyflux_fixed.h"
 
 void sixdof_obj_nhflow::hydrodynamic_forces_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, bool finalize)
 {
@@ -213,6 +214,10 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     
     const double Lmax = 2.0;
     std::vector<std::array<double,9>> part;
+    
+    // the columns inside a fixed solid (open faces, nhflow_forcing_open.cpp) hold no water and no pressure, and the samples two
+    // cells off the hull reach them where the gap is narrow: for the loads they take the values of the water next to them
+    nhflow_bodyflux::fixed_fill fill(p,d,WL,load_P!=nullptr ? load_P : d->P,load_P==nullptr);
     
     loads_halo(p,d,pgc,WL);
     
@@ -537,6 +542,8 @@ void sixdof_obj_nhflow::force_calc_stl(lexer* p, fdm_nhf *d, ghostcell *pgc, sli
     }
 	}
     
+	fill.restore();
+    
 	// Communication with other processors
     A = pgc->globalsum(A);
     
@@ -780,7 +787,7 @@ double sixdof_obj_nhflow::cell_depth_nhflow(lexer *pl, fdm_nhf *dl, slice &WLl, 
     if(dl->MBETA==nullptr)
     return so;
     
-    const double kap = 1.0 - dl->MBETA[q];
+    const double kap = 1.0 - (dl->openship ? dl->HMB[q] : dl->MBETA[q]);
     const double L = MIN(MAX((kap - 0.35)/0.35, 0.0), 1.0);
     
     if(L<=0.0)
