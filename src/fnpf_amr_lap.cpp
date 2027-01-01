@@ -969,11 +969,15 @@ struct lap_space
 
 // assembled rows of all grids -> solution in ltgt: right-hand side, BiCGStab (initial guess:
 // the values in ltgt), then the covered columns, the columns around the patches and the halo
-void fnpf_amr::lap_core(lexer *p, ghostcell *pgc)
+void fnpf_amr::lap_core(lexer *p, ghostcell *pgc, bool start)
 {
     const double ts = MPI_Wtime();
     lap_prepare(pgc);
     lap_tsetup(MPI_Wtime()-ts);
+
+    // (with the unknowns of this layout and of the bodies as they are now: after lap_prepare)
+    if(start)
+    start_values(p,sv_kind,sv_time);
 
     // right-hand side into NS
     for(int g=-1; g<(int)P.size(); ++g)
@@ -1109,12 +1113,10 @@ void fnpf_amr::lap_picard(lexer *p, fdm_fnpf *c, ghostcell *pgc, fnpf_fsf *pf, A
             }
         }
 
-        if(qo==0)
-        start_values(p,sv_kind,sv_time);
-        else
+        if(qo>0)
         sv_form = -1;
 
-        lap_core(p,pgc);
+        lap_core(p,pgc,qo==0);
 
         if(nouter>1)
         {

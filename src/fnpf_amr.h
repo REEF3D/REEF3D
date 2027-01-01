@@ -374,7 +374,7 @@ private:
     // composite Laplace (fnpf_amr_lap.cpp)
     double* lvec(int, int);         // grid, vector (-1: the target of the solve, ltgt)
     vector<double*> ltgt;           // [g+1]: unknowns of the current solve (Fi or psi)
-    void lap_core(lexer*, ghostcell*);
+    void lap_core(lexer*, ghostcell*, bool start=false);     // start: with the start values of sv_kind
     template<class ASM> void lap_picard(lexer*, fdm_fnpf*, ghostcell*, fnpf_fsf*, ASM);   // A 324: Picard on the cross-derivatives
     vector<vector<double>> pold;    // A 324: the iterate before the solve, per grid
     bool lap_mix = false;           // A 328 1 (N 10 1): the cross-derivatives in the rows (lap_apply)
