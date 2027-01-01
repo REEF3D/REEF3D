@@ -561,6 +561,20 @@ double pic_f::column_weight(lexer *p, fdm *a, int i, int j, int k, int di, int d
     return std::max(0.0,std::min(1.0,1.0 - 0.5*(a->phi(i,j,k)+a->phi(i+di,j+dj,k))/(4.0*p->DXM)));
 }
 
+// a rotating tank (B 191: q 0, B 192: q 1): the acceleration of the rotation, as in ioflow_gravity, along the floor and
+// up; s and z the distance from the axis, v the velocity across
+inline double tank_s(const lexer *p, int q, double s, double z, double v)
+{
+    const double *r = p->tank_rot[q];
+    return r[2]*z + r[1]*r[1]*s + 2.0*r[1]*v;
+}
+
+inline double tank_z(const lexer *p, int q, double s, double z, double v)
+{
+    const double *r = p->tank_rot[q];
+    return -r[2]*s + r[1]*r[1]*z - 2.0*r[1]*v;
+}
+
 // per face of component c (i, j, k): its part of the difference, its water, that times column_weight; out: next to a
 // floating body, its column is left out
 void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int,int,double,double,double,bool)> &add)
@@ -630,7 +644,12 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
         {
             const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k);
             const bool w0 = f0>=wet, w1 = f1>=wet;
-            const double d = e.V[n] - o.V[n] - dg;
+            // in a rotating tank also without the acceleration of the rotation
+            const double rt = c==0 ? (p->B192==1 ? tank_s(p,1,p->XN[i+1+marge]-p->B192_3,p->ZP[k+marge]-p->B192_4,
+                                                          0.25*(a->w(i,j,k)+a->w(i+1,j,k)+a->w(i,j,k-1)+a->w(i+1,j,k-1))) : 0.0)
+                                   : (p->B191==1 ? tank_s(p,0,p->YN[j+1+marge]-p->B191_3,p->ZP[k+marge]-p->B191_4,
+                                                          0.25*(a->w(i,j,k)+a->w(i,j+1,k)+a->w(i,j,k-1)+a->w(i,j+1,k-1))) : 0.0);
+            const double d = e.V[n] - o.V[n] - dg - rt*(dtvelocity>0.0 ? dtvelocity : p->dt);
 
             if(!w0 && !w1)
             s = -m*d;
@@ -702,9 +721,10 @@ void pic_f::g2p_one(lexer *p, fdm *a, pic_data &q, double dtv, double far)
     // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
     if(single ? (q.d>0.0 || value(p,a->phi,4,at)<far) : ballistic(p,a,q))
     {
-    q.u += dtv*a->gi;
-    q.v = p->j_dir==1 ? q.v + dtv*a->gj : 0.0;
-    q.w += dtv*a->gk;
+    const double qu = q.u, qv = q.v, qw = q.w;
+    q.u += dtv*(a->gi + tank_s(p,1,q.x-p->B192_3,q.z-p->B192_4,qw));
+    q.v = p->j_dir==1 ? q.v + dtv*(a->gj + tank_s(p,0,q.y-p->B191_3,q.z-p->B191_4,qw)) : 0.0;
+    q.w += dtv*(a->gk + tank_z(p,1,q.x-p->B192_3,q.z-p->B192_4,qu) + tank_z(p,0,q.y-p->B191_3,q.z-p->B191_4,qv));
     const bool rest = drop_stop(p,a,q);
 
         // the drops for pic_air: one lump of the water of the particle when it leaves the water
