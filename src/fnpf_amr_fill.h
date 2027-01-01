@@ -323,6 +323,23 @@ inline void fnpf_amr::restrict_col(SEL sel)
                          nw += wc[2*a+b];
                          }
                      }
+                     // (the 4x4 stencil of rc4 for the whole column, the sums in the same order)
+                     if(hi && fz==1 && sy==1 && nw!=0.0)
+                     {
+                         const double w[4] = {-1.0/16.0, 9.0/16.0, 9.0/16.0, -1.0/16.0};
+                         const double *const s0 = src + fidx(pp,i0,j0,0);
+                         double *const __restrict r = v;
+                         for(int K=0; K<=knc; ++K)
+                         r[K] = 0.0;
+                         for(int a=0; a<4; ++a)
+                         {
+                             const double *const __restrict c0 = s0+(a-1)*sI-sJ, *const __restrict c1 = c0+sJ;
+                             const double *const __restrict c2 = c1+sJ, *const __restrict c3 = c2+sJ;
+                             for(int K=0; K<=knc; ++K)
+                             r[K] += w[a]*((((0.0 + w[0]*c0[K]) + w[1]*c1[K]) + w[2]*c2[K]) + w[3]*c3[K]);
+                         }
+                         return;
+                     }
                      for(int K=0; K<=knc; ++K)
                      {
                          const int kf = fz*K;

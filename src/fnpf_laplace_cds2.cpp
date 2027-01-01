@@ -192,6 +192,9 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
     mf.on = false;
     const bool mfon = mf_setup(p,c,mix);
     
+    // mesh refinement with the solves on a device: the regular columns without their rows (fnpf_laplace_cds2_col.cpp)
+    const bool colon = col_setup(p,c,mix);
+    
     if(nouter>1 && int(fold.size())!=p->imax*p->jmax*(p->kmax+2))
     fold.resize(p->imax*p->jmax*(p->kmax+2));
     
@@ -278,6 +281,9 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
         ++n;
         continue;
         }
+        
+        if(colon && col_regular(p,c,f,size_t(cl),n))
+        continue;
 
         k=0;
         const int c0 = FIJK;
@@ -754,7 +760,7 @@ void fnpf_laplace_cds2::start(lexer* p, fdm_fnpf *c, ghostcell *pgc, solver *pso
     if(bandonly)
     n = colrow.back();
     
-    if(mfon)
+    if(mfon || colon)
     mf.on = true;
     
     // A 320 2: fourth-order horizontal derivatives (RK3 / RK4 stage solves; not with mesh refinement (also not

@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include"reefmg_composite.h"
 #include"reefamr_krylov.h"
 #include"fnpf_prof.h"
+#include"fnpf_laplace_cds2.h"
 #include<cmath>
 #include<cstdlib>
 #include<iostream>
@@ -38,16 +39,18 @@ Architect: Hans Bihs
 //  reference device).
 //
 //  The solve is a defect correction: the residual of all leaf rows is formed here in double with the exact rows
-//  (lap_apply: the sigma cross-derivatives of A 328 1 and the couplings of the Robin rows of A 310 5 included), the device
+//  (comp_residual: the sigma cross-derivatives of A 328 1 and the couplings of the Robin rows of A 310 5 included), the device
 //  solves for the correction in single precision (reefmg_composite), until |r| <= N 44 |b|.  So the solution is the same
 //  as that of the CPU within N 44.  The ranks write their rows and residuals into the memory of the device and read the
 //  correction there.  On the CPU as before: 2D grids, refined sigma layers (G 6 1), periodic sides, the solves of the
 //  levels one by one with subcycling (G 7 1) and the window solves of X 36.
+//
+//  The regular columns (wet with wet neighbours, no wall, inflow or hull next to them: nearly all) have no stored rows here:
+//  the assembly leaves some twenty numbers per column (matrix_diag::fnpf_columns, fnpf_laplace_cds2_col.cpp), from which the
+//  residual and the coefficients of the device are formed; a solve that has to go on on the CPU stores the rows after all.
 
 namespace
 {
-enum { NVV=REEFAMR_NVV, NS=REEFAMR_NS };
-
 // the reduction of a solve on the device: about what the residual in single precision can follow, so that most solves take
 // two of them (basin of 4 m and 8 m cells, buoy: 4 and 3 FAC sweeps per solve, 8 and 4 with 1e-5)
 const double DTOL = 2.0e-4;
@@ -121,21 +124,49 @@ void fnpf_amr::comp_setup()
     comp_layout = layout_id;
 }
 
+// The rows of the regular columns (matrix_diag::fnpf_columns) are not stored for a solve on the device: the assembly
+// leaves their numbers and the right-hand side, comp_rows and comp_residual take them from there
+void fnpf_amr::col_mode(ghostcell *pgc, bool on)
+{
+    if(on)
+    {
+        // (a new layout: its unknowns and the device before the assembly)
+        if(comp_kind()==0 || wlo!=0 || wtop()!=maxlev || skip!=nullptr || lap_nol0 || lap_edge)
+        on = false;
+        else
+        {
+            lap_setup(pgc);
+            on = comp_now();
+        }
+    }
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    gfd(g)->M.mf.amr = on;
+}
+
+void fnpf_amr::comp_store()
+{
+    for(int g=-1; g<(int)P.size(); ++g)
+    fnpf_laplace_cds2::col_store(glex(g),gfd(g));
+}
+
 // the rows, the unknowns (activity) and the leaf unknowns of all grids
 void fnpf_amr::comp_rows(ghostcell *pgc)
 {
+    typedef matrix_diag::fnpf_columns F;
     const int K = p0->knoz;
     const bool hasbody = (body!=nullptr);
     bool changed = compnew;
 
-    comp_map.resize(P.size()+1);
-    comp_lq.resize(P.size()+1);
+    cg.resize(P.size()+1);
 
-    vector<int> o;
+    vector<int> o, rj, ij;
+    vector<double> line;
 
     for(int g=-1; g<(int)P.size(); ++g)
     {
         lexer *q = glex(g);
+        compgrid &G = cg[g+1];
         const int l = (g<0) ? 0 : P[g]->lev;
         const int n = (g<0) ? -1 : comp_id[g];
         const int nx = (g<0) ? p0->knox : P[g]->nx, ny = (g<0) ? p0->knoy : P[g]->ny;
@@ -149,26 +180,129 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
         C[m] = comp->array(l,RMG_P+m);
 
         const matrix_diag &M = gfd(g)->M;
+        const F &mf = M.mf;
         const double *D[7] = {M.p.data(),M.n.data(),M.s.data(),M.w.data(),M.e.data(),M.t.data(),M.b.data()};
         const vector<int> &row = (g<0) ? rowmap0 : FP(g)->row;
+        const size_t ncol = size_t(q->knox)*size_t(q->knoy);
 
-        // (fixed rows of a resolved body: lap_prepare)
+        if(compnew || G.hz.size()!=ncol)
+        G.hz.assign(ncol,0);
+
+        // (fixed rows of a resolved body: lap_leaves)
         auto fixed = [&](int r)
         {
             return M.p[r]==1.0 && M.n[r]==0.0 && M.s[r]==0.0 && M.w[r]==0.0 && M.e[r]==0.0 && M.t[r]==0.0 && M.b[r]==0.0;
         };
 
         o.resize(ny);
+        line.resize(size_t(10)*ny);
 
         for(int ii=0; ii<nx; ++ii)
         {
+            const size_t ic0 = size_t(i0+ii)*size_t(q->knoy) + size_t(j0);
+            rj.clear();
+            ij.clear();
+
             for(int jj=0; jj<ny; ++jj)
-            o[jj] = comp->place(n,ii,jj);
+            {
+                o[jj] = comp->place(n,ii,jj);
+                (mf.on && mf.reg[ic0+jj] ? rj : ij).push_back(jj);
+            }
+
+            // the regular columns of this line: diagonal and vertical couplings from the numbers of the column, the
+            // horizontal ones above the bed row once (they are those of the grid)
+            if(!rj.empty())
+            {
+                const int nr = (int)rj.size();
+                double *const __restrict cg_ = line.data(), *const __restrict cd = cg_+nr, *const __restrict ce = cd+nr;
+                double *const __restrict ca = ce+nr, *const __restrict cb = ca+nr, *const __restrict ch = cb+nr;
+                float *const __restrict vp = (float*)(ch+nr), *const __restrict vt = vp+nr, *const __restrict vb = vt+nr;
+
+                for(int m=0; m<nr; ++m)
+                {
+                    const double *cc = &mf.col[(ic0+rj[m])*F::NC];
+                    cg_[m] = cc[F::g]; cd[m] = cc[F::d]; ce[m] = cc[F::e];
+                    ca[m] = cc[F::a]; cb[m] = cc[F::b]; ch[m] = cc[F::hxy];
+                }
+
+                for(int m=0; m<nr; ++m)
+                {
+                    const double *cc = &mf.col[(ic0+rj[m])*F::NC];
+                    const int d = o[rj[m]];
+                    C[0][d] = float(cc[F::p0]); C[1][d] = float(cc[F::n0]); C[2][d] = float(cc[F::s0]); C[3][d] = float(cc[F::w0]);
+                    C[4][d] = float(cc[F::e0]); C[5][d] = float(cc[F::t0]); C[6][d] = 0.0f;
+                }
+
+                for(int kk=1; kk<K; ++kk)
+                {
+                    const double s = mf.lay[kk], lA = mf.lay[K+kk], lB = mf.lay[2*K+kk], lC = mf.lay[3*K+kk];
+
+                    for(int m=0; m<nr; ++m)
+                    {
+                        const double s2 = cg_[m] + s*(cd[m] + s*ce[m]);
+                        const double X = (ca[m] + s*cb[m])*lC;
+                        vp[m] = float(ch[m] + s2*lA + s2*lB);
+                        vt[m] = float(-(s2*lA + X));
+                        vb[m] = float(-(s2*lB - X));
+                    }
+
+                    if(kk==K-1)
+                    for(int m=0; m<nr; ++m)
+                    {
+                        const double *cc = &mf.col[(ic0+rj[m])*F::NC];
+                        const double s2 = cg_[m] + s*(cd[m] + s*ce[m]);
+                        const double X = (ca[m] + s*cb[m])*lC;
+                        vp[m] = float(ch[m] + s2*lA + s2*lB + cc[F::r1]);
+                        vt[m] = 0.0f;
+                        vb[m] = float(-(s2*lB - X) + cc[F::r2]);
+                    }
+
+                    const int k0 = kk*sk;
+                    float *const __restrict P0 = C[0]+k0, *const __restrict T0 = C[5]+k0, *const __restrict B0 = C[6]+k0;
+                    const int *const __restrict jr = rj.data(), *const __restrict oj = o.data();
+                    for(int m=0; m<nr; ++m)
+                    P0[oj[jr[m]]] = vp[m];
+                    for(int m=0; m<nr; ++m)
+                    T0[oj[jr[m]]] = vt[m];
+                    for(int m=0; m<nr; ++m)
+                    B0[oj[jr[m]]] = vb[m];
+                }
+
+                for(int m=0; m<nr; ++m)
+                if(G.hz[ic0+rj[m]]==0)
+                {
+                    const double *cc = &mf.col[(ic0+rj[m])*F::NC];
+                    const int d0 = o[rj[m]];
+
+                    for(int kk=0; kk<K; ++kk)
+                    {
+                        const int d = d0 + kk*sk;
+                        if(kk>0)
+                        {
+                            C[1][d] = float(cc[F::mn]); C[2][d] = float(cc[F::ms]);
+                            C[3][d] = float(cc[F::mw]); C[4][d] = float(cc[F::me]);
+                        }
+                        if(act[d]!=1)
+                        {
+                            act[d] = 1;
+                            changed = true;
+                        }
+                    }
+                    G.hz[ic0+rj[m]] = 1;
+                }
+            }
+
+            // the other columns: their rows
+            if(ij.empty())
+            continue;
 
             const int *rw = row.data() + fidx(q,i0+ii,j0,0);
 
+            for(int jj : ij)
+            G.hz[ic0+jj] = 0;
+
             for(int kk=0; kk<K; ++kk)
-            for(int jj=0; jj<ny; ++jj)
+            for(int jj : ij)
             {
                 const int d = o[jj] + kk*sk;
                 const int r = rw[jj*sJ+kk];
@@ -203,14 +337,15 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
             C[6][d] += float(X.v);
         }
 
-        // the leaf unknowns and their places
-        const vector<int> &lq = lg[g+1].lq;
-        if(compnew || comp_lq[g+1]!=lq)
+        // the leaf unknowns and their places: the columns with an unknown in every layer, the others node by node
+        const lgrid &L = lg[g+1];
+        if(compnew || G.stamp!=L.stamp)
         {
             changed = true;
-            comp_lq[g+1] = lq;
-            vector<int> &mp = comp_map[g+1];
-            mp.resize(lq.size());
+            G.stamp = L.stamp;
+            G.col.clear();
+            G.m.clear();
+            G.d.clear();
 
             for(int ii=0; ii<nx; ++ii)
             for(int jj=0; jj<ny; ++jj)
@@ -220,14 +355,29 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
                 lf[d+kk*sk] = 0;
             }
 
-            for(size_t m=0; m<lq.size(); ++m)
+            size_t m = 0;
+            for(const lgrid::column &c : L.col)
             {
-                const int c = lq[m] - fidx(q,q->imin,q->jmin,0);
-                const int ii = c/(q->jmax*q->kmaxF) + q->imin - i0;
-                const int jj = (c/q->kmaxF)%q->jmax + q->jmin - j0;
-                const int kk = c%q->kmaxF;
-                mp[m] = comp->place(n,ii,jj) + kk*sk;
-                lf[mp[m]] = 1;
+                const size_t m0 = m;
+                while(m<L.lq.size() && L.lq[m]>=c.q && L.lq[m]<c.q+K)
+                ++m;
+
+                const int d = comp->place(n,c.ic/q->knoy-i0,c.ic%q->knoy-j0);
+                const bool full = (m-m0==size_t(K) && L.lr[m-1]-L.lr[m0]==K-1);
+
+                if(full)
+                G.col.push_back({c.ic,c.q,L.lr[m0],d});
+
+                for(size_t a=m0; a<m; ++a)
+                {
+                    const int e = d + (L.lq[a]-c.q)*sk;
+                    lf[e] = 1;
+                    if(!full)
+                    {
+                        G.m.push_back((int)a);
+                        G.d.push_back(e);
+                    }
+                }
             }
         }
     }
@@ -236,42 +386,212 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
     compnew = false;
 }
 
-// b in NS, A x in NVV, x in ltgt; the iterations of the device, |b|, |r|, |r0|^2.  false: not to the tolerance
-bool fnpf_amr::comp_solve(double tol, int maxit, int &it, double &bn, double &rn, double &r0)
+// the residual b - A x of all leaf unknowns with the exact rows in double, times sc into the memory of
+// the device: the sum of its squares over all ranks, b2: that of b.  The halos and the columns around the patches of x
+// are filled first
+double fnpf_amr::comp_residual(double sc, double *b2)
 {
-    const int ng = (int)P.size();
+    typedef matrix_diag::fnpf_columns F;
+    const int K = p0->knoz;
+    const int NB = 32;
+    double s[2] = {0.0,0.0};
+    vector<double> R(size_t(NB)*K);
+
+    lap_sync(-1);
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        lexer *q = glex(g);
+        compgrid &G = cg[g+1];
+        const lgrid &L = lg[g+1];
+        const matrix_diag &M = gfd(g)->M;
+        const F &mf = M.mf;
+        const double *const rhs = gfd(g)->rhsvec.V.data();
+        const double *const x = ltgt[g+1];
+        const int l = (g<0) ? 0 : P[g]->lev;
+        float *const f = comp->array(l,RMG_F);
+        const int sk = comp->stride(l);
+        const int sI = q->jmax*q->kmaxF;
+        const int sJ = q->kmaxF;
+        const double *const Mp=M.p.data(), *const Mn=M.n.data(), *const Ms=M.s.data(), *const Mw=M.w.data(), *const Me=M.e.data(), *const Mt=M.t.data(), *const Mb=M.b.data();
+        const bool cross = (lap_mix && M.nt.size()==M.p.size());
+
+        // A 310 5: the in-column couplings of the Robin rows, by columns
+        const bool xc = !M.xcol.empty();
+        if(xc)
+        {
+            G.x0.assign(size_t(q->knox)*size_t(q->knoy),-1);
+            for(size_t a=M.xcol.size(); a-->0; )
+            G.x0[size_t(M.xcol[a].i)*size_t(q->knoy)+size_t(M.xcol[a].j)] = (int)a;
+        }
+
+        // the couplings of the row k of column ic (x at k = 0: xk)
+        auto robin = [&](int ic, int k, const double *xk)
+        {
+            double v = 0.0;
+            const int a0 = G.x0[ic];
+            if(a0>=0)
+            for(size_t a=a0; a<M.xcol.size() && M.xcol[a].i==M.xcol[a0].i && M.xcol[a].j==M.xcol[a0].j; ++a)
+            if(M.xcol[a].k==k)
+            v += M.xcol[a].v*xk[M.xcol[a].kc];
+            return v;
+        };
+
+        // the row r of node qq
+        auto product = [&](int qq, int r)
+        {
+            double y = Mp[r]*x[qq] + Mn[r]*x[qq+sI] + Ms[r]*x[qq-sI] + Mw[r]*x[qq+sJ] + Me[r]*x[qq-sJ] + Mt[r]*x[qq+1] + Mb[r]*x[qq-1];
+            if(cross)
+            y += M.nt[r]*x[qq+sI+1] + M.nb[r]*x[qq+sI-1] + M.st[r]*x[qq-sI+1] + M.sb[r]*x[qq-sI-1]
+               + M.wt[r]*x[qq+sJ+1] + M.wb[r]*x[qq+sJ-1] + M.et[r]*x[qq-sJ+1] + M.eb[r]*x[qq-sJ-1];
+            return y;
+        };
+
+        double sr=0.0, sb=0.0;
+        const int nc = (int)G.col.size();
+        const double *const __restrict ls = mf.lay.data();
+
+        for(int c0=0; c0<nc; c0+=NB)
+        {
+            const int m1 = MIN(NB,nc-c0);
+
+            for(int m=0; m<m1; ++m)
+            {
+                const compgrid::column &c = G.col[c0+m];
+                const double *const __restrict xp = x+c.q;
+                const double *const __restrict xn = xp+sI, *const __restrict xs = xp-sI, *const __restrict xw = xp+sJ, *const __restrict xe = xp-sJ;
+                const double *const __restrict b = rhs+c.r;
+                double *const __restrict r = &R[size_t(m)*K];
+
+                if(mf.on && mf.reg[c.ic])
+                {
+                    const double *const cc = &mf.col[size_t(c.ic)*F::NC];
+                    const double mn=cc[F::mn], ms=cc[F::ms], mw=cc[F::mw], me=cc[F::me], hxy=cc[F::hxy];
+                    const double vg=cc[F::g], vd=cc[F::d], ve=cc[F::e], va=cc[F::a], vb=cc[F::b];
+
+                    for(int k=1; k<K-1; ++k)
+                    {
+                        const double s2 = vg + ls[k]*(vd + ls[k]*ve);
+                        const double X = (va + ls[k]*vb)*ls[3*K+k];
+                        const double hz = (mn*xn[k] + ms*xs[k]) + (mw*xw[k] + me*xe[k]);
+                        const double vz = s2*(ls[K+k]*(xp[k]-xp[k+1]) + ls[2*K+k]*(xp[k]-xp[k-1])) - X*(xp[k+1]-xp[k-1]);
+                        r[k] = b[k] - ((hxy*xp[k] + hz) + vz);
+                    }
+
+                    r[0] = b[0] - (cc[F::p0]*xp[0] + cc[F::n0]*xn[0] + cc[F::s0]*xs[0] + cc[F::w0]*xw[0] + cc[F::e0]*xe[0] + cc[F::t0]*xp[1]);
+
+                    const int k = K-1;
+                    const double s2 = vg + ls[k]*(vd + ls[k]*ve);
+                    const double X = (va + ls[k]*vb)*ls[3*K+k];
+                    const double hz = (mn*xn[k] + ms*xs[k]) + (mw*xw[k] + me*xe[k]);
+                    const double vz = s2*(ls[K+k]*xp[k] + ls[2*K+k]*(xp[k]-xp[k-1])) + X*xp[k-1];
+                    r[k] = b[k] - ((hxy*xp[k] + hz) + vz + (cc[F::r1]*xp[k] + cc[F::r2]*xp[k-1]));
+                }
+                else
+                for(int k=0; k<K; ++k)
+                r[k] = b[k] - product(c.q+k,c.r+k);
+
+                if(xc)
+                r[K-1] -= robin(c.ic,K-1,xp);
+
+                double tr=0.0, tb=0.0;
+                for(int k=0; k<K; ++k)
+                {
+                    tr += r[k]*r[k];
+                    tb += b[k]*b[k];
+                }
+                sr += tr;
+                sb += tb;
+            }
+
+            for(int k=0; k<K; ++k)
+            {
+                float *const fk = f+k*sk;
+                for(int m=0; m<m1; ++m)
+                fk[G.col[c0+m].d] = float(sc*R[size_t(m)*K+k]);
+            }
+        }
+
+        for(size_t m=0; m<G.m.size(); ++m)
+        {
+            const int qq = L.lq[G.m[m]], rr = L.lr[G.m[m]];
+            double y = product(qq,rr);
+            if(xc)
+            {
+                const int c = qq - fidx(q,q->imin,q->jmin,0);
+                const int k = c%q->kmaxF;
+                const int ic = (c/(q->jmax*q->kmaxF)+q->imin)*q->knoy + (c/q->kmaxF)%q->jmax + q->jmin;
+                y += robin(ic,k,x+qq-k);
+            }
+            const double r = rhs[rr] - y;
+            f[G.d[m]] = float(sc*r);
+            sr += r*r;
+            sb += rhs[rr]*rhs[rr];
+        }
+
+        s[0] += sr;
+        s[1] += sb;
+    }
+
+    pgc0->globalsum(s,2);
+    *b2 = s[1];
+    return s[0];
+}
+
+// x += s times the correction of the device
+void fnpf_amr::comp_correct(double s)
+{
+    const int K = p0->knoz;
+    const int NB = 32;
+    vector<double> U(size_t(NB)*K);
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        const compgrid &G = cg[g+1];
+        const int l = (g<0) ? 0 : P[g]->lev;
+        const float *const u = comp->array(l,RMG_U);
+        const int sk = comp->stride(l);
+        double *const x = ltgt[g+1];
+        const int nc = (int)G.col.size();
+
+        for(int c0=0; c0<nc; c0+=NB)
+        {
+            const int m1 = MIN(NB,nc-c0);
+
+            for(int k=0; k<K; ++k)
+            {
+                const float *const uk = u+k*sk;
+                for(int m=0; m<m1; ++m)
+                U[size_t(m)*K+k] = uk[G.col[c0+m].d];
+            }
+
+            for(int m=0; m<m1; ++m)
+            {
+                double *const __restrict xp = x+G.col[c0+m].q;
+                const double *const __restrict up = &U[size_t(m)*K];
+                for(int k=0; k<K; ++k)
+                xp[k] += s*up[k];
+            }
+        }
+
+        for(size_t m=0; m<G.m.size(); ++m)
+        x[lg[g+1].lq[G.m[m]]] += s*u[G.d[m]];
+    }
+}
+
+// x in ltgt (the start value), the rows and right-hand sides of the assembly; the iterations of the device, |b|, |r|, |r0|^2.
+// tol < 0: -tol times the residual of the start value (the tolerance then in tol).  false: not to the tolerance
+bool fnpf_amr::comp_solve(double &tol, int maxit, int &it, double &bn, double &rn, double &r0)
+{
     const int kind = (lap_kind==1) ? 1 : 0;
     it = 0;
 
-    // the residual into the memory of the device, times sc, and its norm (first: that of b too)
     const double sc = comp_scale[kind];
-    auto residual = [&](bool first)
-    {
-        double s[2] = {0.0,0.0};
-        for(int g=-1; g<ng; ++g)
-        {
-            const double *b = lvec(g,NS), *ax = lvec(g,NVV);
-            const vector<int> &lq = lg[g+1].lq, &mp = comp_map[g+1];
-            float *f = comp->array(g<0 ? 0 : P[g]->lev,RMG_F);
-            double sr=0.0, sb=0.0;
-            for(size_t m=0; m<lq.size(); ++m)
-            {
-                const double bq = b[lq[m]], rq = bq-ax[lq[m]];
-                f[mp[m]] = float(sc*rq);
-                sr += rq*rq;
-                sb += bq*bq;
-            }
-            s[0] += sr;
-            s[1] += sb;
-        }
-        pgc0->globalsum(s,2);
-        if(first)
-        bn = sqrt(s[1]);
-        return sqrt(s[0]);
-    };
-
-    rn = residual(true);
-    r0 = rn*rn;
+    double ts = MPI_Wtime(), b2;
+    r0 = comp_residual(sc,&b2);
+    tm[3] += MPI_Wtime()-ts;
+    bn = sqrt(b2);
+    rn = sqrt(r0);
 
     if(!(bn>0.0))
     return true;
@@ -290,6 +610,9 @@ bool fnpf_amr::comp_solve(double tol, int maxit, int &it, double &bn, double &rn
         return ok;
     }
 
+    if(tol<0.0)
+    tol = -tol*rn/bn;
+
     int slow = 0;
 
     while(rn>tol*bn)
@@ -297,7 +620,7 @@ bool fnpf_amr::comp_solve(double tol, int maxit, int &it, double &bn, double &rn
         if(it>=maxit || slow>1 || !std::isfinite(rn))
         return false;
 
-        double ts = MPI_Wtime();
+        ts = MPI_Wtime();
         double rel;
         const int n = comp->solve(MAX(0.3*tol*bn/rn,DTOL),maxit-it,rel,(rn>1.0e-2*DTOL*bn) ? 0 : 1);
         it += MAX(n,1);
@@ -309,22 +632,12 @@ bool fnpf_amr::comp_solve(double tol, int maxit, int &it, double &bn, double &rn
             return false;
         }
 
-        const double si = 1.0/sc;
-        for(int g=-1; g<ng; ++g)
-        {
-            double *x = ltgt[g+1];
-            const vector<int> &lq = lg[g+1].lq, &mp = comp_map[g+1];
-            const float *u = comp->array(g<0 ? 0 : P[g]->lev,RMG_U);
-            for(size_t m=0; m<lq.size(); ++m)
-            x[lq[m]] += si*u[mp[m]];
-        }
+        comp_correct(1.0/sc);
         tm[2] += MPI_Wtime()-ts;
 
         ts = MPI_Wtime();
-        lap_apply(-1,NVV);
+        const double r1 = sqrt(comp_residual(sc,&b2));
         tm[3] += MPI_Wtime()-ts;
-
-        const double r1 = residual(false);
         if(!(r1<0.5*rn))
         ++slow;
         rn = r1;

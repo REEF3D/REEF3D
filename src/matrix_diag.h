@@ -85,6 +85,14 @@ public:
         //  regular columns were read by nobody; the next assembly leaves them out (rows k = 0 .. nz-1;
         //  the bed row goes into col as before)
         bool norows = false;
+        //  Mesh refinement with the solves on a device (fnpf_laplace_cds2_col.cpp): amr set by fnpf_amr for one assembly;
+        //  the rows of the regular columns (reg) are then not stored, r1 and r2 are added to the diagonal and the k-1
+        //  coupling of the top row (the Robin rows of A 310 5)
+        bool amr = false;
+        std::vector<char> need;                 // per column: 1 rows, but no right-hand side (under a finer patch), 2 nothing (around a patch)
+        std::vector<char> geo;                  // regular by its flags (cleared with a new layout)
+        std::vector<char> hull;                 // a hull in the column or next to it
+        long hullgeo = -1;                      // ... at this geometry of the bodies (fdm_fnpf::bodygeo)
     };
     fnpf_columns mf;
 };

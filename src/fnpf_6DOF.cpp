@@ -1724,6 +1724,8 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
     exchange_face(G,pgc);
     
     waterline_speed(G,pgc);
+    
+    ++c->bodygeo;
 }
 
 // The velocity of the surface ahead of the waterline of the bodies: the water that the hull meets. By stations along the

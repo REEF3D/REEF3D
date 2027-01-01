@@ -62,12 +62,18 @@ public:
     // assembly, as start() does between its own solves
     void picard_bc(lexer*, fdm_fnpf*, ghostcell*, double*, fnpf_fsf*);
     
+    // mesh refinement with the solves on a device (fnpf_laplace_cds2_col.cpp): the stored rows of the regular columns
+    // after an assembly without them (matrix_diag::fnpf_columns::amr)
+    static void col_store(lexer*, fdm_fnpf*);
+    
 private:
     fnpf_bed_update *pbed;
     
     // N 27: matrix_diag::fnpf_columns of this assembly (see there)
     bool mf_setup(lexer*, fdm_fnpf*, bool mix);
     bool mf_told = false;
+    bool col_setup(lexer*, fdm_fnpf*, bool mix);
+    bool col_regular(lexer*, fdm_fnpf*, const double *f, size_t ic, int &n);
     
     double ab,denom;
     double starttime,endtime;
