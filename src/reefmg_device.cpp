@@ -969,9 +969,17 @@ namespace
 
         void* aux(int id,long bytes) override
         {
+            if(id<(int)auxp.size() && auxp[id]) return auxp[id];
             if(id>=(int)auxm.size()) auxm.resize(id+1);
             if((long)auxm[id].size()<bytes) auxm[id].assign((size_t)bytes,0);
             return auxm[id].data();
+        }
+
+        bool aux_use(int id,void *p,long) override
+        {
+            if(id>=(int)auxp.size()) auxp.resize(id+1,nullptr);
+            auxp[id]=(char*)p;
+            return true;
         }
 
         long memory_bytes() const override
@@ -982,6 +990,7 @@ namespace
     protected:
         //  the arrays of the kernels: f and u of level 0 through amap()
         float* F(int l,int a){return (float*)arr(l,amap(l,a));}
+        char* X(int id,long o){return (char*)aux(id,0)+o;}
         rmg_kern::rmg_h* H(int l,int a){return (rmg_kern::rmg_h*)arr(l,a);}
         unsigned char* A(int l){return (unsigned char*)arr(l,RMG_ACT);}
 
@@ -1150,6 +1159,50 @@ namespace
             rmg_kern::rmg_gather(G,t,k,F(0,a),S->F(0,b),(const int*)aux(il,0),(const float*)aux(il+1,0));
         }
 
+        void k_dx_gather(int id,const rmg_dxlay &D,reefmg_device *s,const rmg_dxlay &S,int il,int n,int nm) override
+        {
+            reefmg_device_ref *G0=static_cast<reefmg_device_ref*>(s);
+            const rmg_kern::rmg_gp G={n,nm,0,(int)lay[0].sk,(int)G0->lay[0].sk};
+            for(int k=0;k<desc[0].nz;++k)
+            for(int t=0;t<n;++t)
+            rmg_kern::rmg_dx_gather(G,t,k,(rmg_kern::rmg_df*)X(id,D.x),(const rmg_kern::rmg_df*)G0->X(id,S.x),
+                                    (const int*)aux(il,0),(const float*)aux(il+1,0));
+        }
+
+        void k_dx_resid(int id,const rmg_dxlay &D,float sc) override
+        {
+            const rmg_kern::rmg_lp P=lp(0);
+            for(int r=0;r<2*P.nx;++r)
+            for(int m=0;m<P.hh;++m)
+            rmg_kern::rmg_dx_resid(P,sc,m,r,(const rmg_kern::rmg_df*)X(id,D.b),(const rmg_kern::rmg_df*)X(id,D.x),F(0,RMG_F),
+                                   (const unsigned char*)X(id,D.cls),(const float*)X(id,D.mc),(const float*)X(id,D.mcl),
+                                   (const float*)X(id,D.ml),(const float*)X(id,D.mll));
+        }
+
+        void k_dx_rows(int id,const rmg_dxlay &D,int ir,long oi,long oc,int n,int w,int cap,float sc) override
+        {
+            const rmg_kern::rmg_dxr G={n,w,cap,sc};
+            for(int t=0;t<n;++t)
+            rmg_kern::rmg_dx_rows(G,t,(const int*)X(ir,oi),(const rmg_kern::rmg_df*)X(ir,oc),(const rmg_kern::rmg_df*)X(id,D.b),
+                                  (const rmg_kern::rmg_df*)X(id,D.x),F(0,RMG_F));
+        }
+
+        void k_dx_add(int id,const rmg_dxlay &D,float s,int im) override
+        {
+            const int N=(int)(lay[0].sk*desc[0].nz);
+            for(int t=0;t<N;++t)
+            rmg_kern::rmg_dx_add(t,s,(rmg_kern::rmg_df*)X(id,D.x),F(0,RMG_U),(const unsigned char*)aux(im,0));
+        }
+
+        void k_dx_coef(int id,const rmg_dxlay &D,int full) override
+        {
+            const rmg_kern::rmg_lp P=lp(0);
+            for(int r=0;r<2*P.nx;++r)
+            for(int m=0;m<P.hh;++m)
+            rmg_kern::rmg_dx_coef(P,full,m,r,(const unsigned char*)X(id,D.cls),(const float*)X(id,D.mc),(const float*)X(id,D.ml),
+                                  F(0,RMG_P),F(0,RMG_N),F(0,RMG_S),F(0,RMG_W),F(0,RMG_E),F(0,RMG_T),F(0,RMG_B));
+        }
+
         void k_axpy3(int l,int w,float c0,int a,float c1,int b,float c2) override
         {
             if(gated()) return;
@@ -1301,6 +1354,7 @@ namespace
 
         std::vector<char*> base;
         std::vector<std::vector<char> > auxm;   // aux()
+        std::vector<char*> auxp;                // aux_use()
         char *own0=0, *block=0;
         long blockbytes=0;
     };

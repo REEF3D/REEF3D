@@ -440,6 +440,8 @@ private:
         vector<int> m, d;           // the other leaf unknowns: entry of lgrid::lq, place in comp
         vector<char> hz;            // per column: the coefficients that do not change in time are on the device
         vector<int> x0;             // per column: the first of its couplings xcol, -1 none
+        vector<char> nb;            // per column: its numbers that do not change in time are on the device
+        bool rb = false;            // the last rows had couplings xcol
     };
     vector<compgrid> cg;            // [g+1]
     long lap_stamp = 0;
@@ -451,6 +453,16 @@ private:
     void comp_rows(ghostcell*);
     double comp_residual(double sc, double *b2);
     void comp_correct(double s);
+    // the outer iteration on the device as well (reefmg_composite::solve_outer)
+    bool compout = false;           // this layout; checked against comp_residual in its first solve
+    int compchk = 0;                // solves of this layout so far
+    bool comp_cols = false;         // the last comp_rows wrote the numbers of the regular columns and the list of rows
+    bool comp_told = false;
+    void comp_xcol(int g);
+    void comp_list();
+    double comp_write();
+    void comp_read();
+    void comp_count();
     void comp_store();              // the stored rows after all
     bool comp_solve(double &tol, int maxit, int &it, double &bn, double &rn, double &r0);
     reefamr_xzlu xz0;               // a 2D grid: the exact level-0 solve instead of the V-cycle

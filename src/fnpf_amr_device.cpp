@@ -111,13 +111,18 @@ void fnpf_amr::comp_setup()
     comp = new reefmg_composite;
 
     string err;
-    compon = comp->setup(mg0,p0->knoz,R,err);
+    // (the residual on the device too, unless REEF3D_FNPF_AMR_OUTER=0)
+    const char *eo = getenv("REEF3D_FNPF_AMR_OUTER");
+    // (not with the coastline in the patches: the interpolation around them follows the wet cells)
+    compon = comp->setup(mg0,p0->knoz,R,err,!wd && !(eo!=nullptr && eo[0]=='0'));
+    compout = compon && comp->outer();
+    compchk = 0;
 
     if(p0->mpirank==0 && comp_layout<0)
     {
         if(compon)
         cout<<"FNPF AMR: the Laplace solves of all grids on the device (N 16 "<<p0->N16<<"): "<<comp->info()
-            <<"; the residual in double on the CPU ranks"<<endl;
+            <<(compout ? "; the residual in double-float there too" : "; the residual in double on the CPU ranks")<<endl;
         else
         cout<<"FNPF AMR: the Laplace solves stay on the CPU ("<<err<<")"<<endl;
     }
@@ -156,9 +161,44 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
     typedef matrix_diag::fnpf_columns F;
     const int K = p0->knoz;
     const bool hasbody = (body!=nullptr);
-    bool changed = compnew;
+    bool changed = compnew, full = compnew;
 
     cg.resize(P.size()+1);
+
+    // the outer iteration on the device: the operator of 7 points, with couplings of the Robin rows down to k-3
+    bool out = compout && !lap_mix && K>=4;
+    for(int g=-1; g<(int)P.size() && out; ++g)
+    {
+        const matrix_diag &M = gfd(g)->M;
+        out = M.mf.on;
+        for(const matrix_diag::colcoupling &X : M.xcol)
+        out = out && X.k==K-1 && X.kc>=K-4;
+    }
+    out = (pgc->globalimin(out ? 1 : 0)==1);
+
+    if(out!=comp_cols)
+    {
+        for(compgrid &G : cg)
+        {
+            G.hz.clear();
+            G.nb.clear();
+        }
+        comp_cols = out;
+        full = true;
+    }
+
+    if(out && p0->mpirank==0)
+    for(int l=0; l<=maxlev; ++l)
+    {
+        // (the layers are those of all grids)
+        float *ml = comp->dx_ml(l), *mll = comp->dx_mll(l);
+        for(int m=0; m<4*K; ++m)
+        {
+            const double v = c0->M.mf.lay[m];
+            ml[m] = float(v);
+            mll[m] = float(v-double(ml[m]));
+        }
+    }
 
     vector<int> o, rj, ij;
     vector<double> line;
@@ -186,7 +226,12 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
         const size_t ncol = size_t(q->knox)*size_t(q->knoy);
 
         if(compnew || G.hz.size()!=ncol)
-        G.hz.assign(ncol,0);
+        {
+            G.hz.assign(ncol,0);
+            G.nb.assign(ncol,0);
+        }
+        float *const mc = out ? comp->dx_mc(l) : nullptr, *const mcl = out ? comp->dx_mcl(l) : nullptr;
+        unsigned char *const cls = out ? comp->dx_cls(l) : nullptr;
 
         // (fixed rows of a resolved body: lap_leaves)
         auto fixed = [&](int r)
@@ -211,6 +256,61 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
 
             // the regular columns of this line: diagonal and vertical couplings from the numbers of the column, the
             // horizontal ones above the bed row once (they are those of the grid)
+            if(!rj.empty() && out)
+            {
+                // the device makes them from the numbers of the column (k_dx_coef)
+                const int nr = (int)rj.size();
+                const int *const __restrict jr = rj.data(), *const __restrict oj = o.data();
+
+                for(int c=int(F::g); c<=int(F::r2); ++c)
+                {
+                    const double *const __restrict v0 = &mf.col[ic0*F::NC+c];
+                    float *const __restrict hi = mc+size_t(c)*sk, *const __restrict lo = mcl+size_t(c)*sk;
+                    for(int m=0; m<nr; ++m)
+                    {
+                        const double v = v0[size_t(jr[m])*F::NC];
+                        const float h = float(v);
+                        hi[oj[jr[m]]] = h;
+                        lo[oj[jr[m]]] = float(v-double(h));
+                    }
+                }
+
+                for(int m=0; m<nr; ++m)
+                {
+                    const size_t ic = ic0+rj[m];
+                    const int d0 = o[rj[m]];
+                    cls[d0] = 1;
+
+                    if(G.rb || G.nb[ic]==0)
+                    for(int c=int(F::r3); c<=int(F::r4); ++c)
+                    mc[size_t(c)*sk+d0] = mcl[size_t(c)*sk+d0] = 0.0f;
+
+                    if(G.nb[ic]==0)
+                    {
+                        const double *cc = &mf.col[ic*F::NC];
+                        for(int c=int(F::mn); c<=int(F::hxy); ++c)
+                        {
+                            const float h = float(cc[c]);
+                            mc[size_t(c)*sk+d0] = h;
+                            mcl[size_t(c)*sk+d0] = float(cc[c]-double(h));
+                        }
+                        G.nb[ic] = 1;
+                    }
+
+                    if(G.hz[ic]==0)
+                    {
+                        full = true;
+                        for(int kk=0; kk<K; ++kk)
+                        if(act[d0+kk*sk]!=1)
+                        {
+                            act[d0+kk*sk] = 1;
+                            changed = true;
+                        }
+                        G.hz[ic] = 1;
+                    }
+                }
+            }
+            else
             if(!rj.empty())
             {
                 const int nr = (int)rj.size();
@@ -299,7 +399,11 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
             const int *rw = row.data() + fidx(q,i0+ii,j0,0);
 
             for(int jj : ij)
-            G.hz[ic0+jj] = 0;
+            {
+                G.hz[ic0+jj] = 0;
+                if(out)
+                cls[o[jj]] = 0;
+            }
 
             for(int kk=0; kk<K; ++kk)
             for(int jj : ij)
@@ -326,6 +430,8 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
             }
         }
 
+        G.rb = !M.xcol.empty();
+
         // A 310 5: the in-column couplings added to that of k-1, as in lap_prepare
         for(const matrix_diag::colcoupling &X : M.xcol)
         {
@@ -333,6 +439,14 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
             if(ii<0 || ii>=nx || jj<0 || jj>=ny)
             continue;
             const int d = comp->place(n,ii,jj) + X.k*sk;
+            if(out && mf.reg[size_t(X.i)*size_t(q->knoy)+size_t(X.j)])
+            {
+                // (the couplings to k-2 and k-3: planes 18 and 19, k_dx_coef adds them)
+                const size_t c = size_t((X.kc==K-3) ? int(F::r3) : int(F::r4))*sk + d-X.k*sk;
+                mc[c] = float(X.v);
+                mcl[c] = float(X.v-double(mc[c]));
+                continue;
+            }
             if(act[d])
             C[6][d] += float(X.v);
         }
@@ -380,10 +494,220 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
                 }
             }
         }
+
+        if(out)
+        for(const compgrid::column &c : G.col)
+        if(mf.reg[c.ic])
+        cls[c.d] |= 2;
     }
 
-    comp->coarsen(changed);
+    if(out)
+    comp_list();
+
+    comp->coarsen(changed,out ? (full ? 2 : 1) : 0);
     compnew = false;
+}
+
+// the couplings xcol of a grid by columns
+void fnpf_amr::comp_xcol(int g)
+{
+    const lexer *q = glex(g);
+    const matrix_diag &M = gfd(g)->M;
+    compgrid &G = cg[g+1];
+
+    G.x0.assign(size_t(q->knox)*size_t(q->knoy),-1);
+    for(size_t a=M.xcol.size(); a-->0; )
+    G.x0[size_t(M.xcol[a].i)*size_t(q->knoy)+size_t(M.xcol[a].j)] = (int)a;
+}
+
+// the rows of the leaf unknowns that are not in a regular column, for the residual on the device
+void fnpf_amr::comp_list()
+{
+    const int K = p0->knoz;
+    vector<int> cnt(comp->levels(),0);
+    int w = 7;
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        const compgrid &G = cg[g+1];
+        const matrix_diag &M = gfd(g)->M;
+        int &n = cnt[(g<0) ? 0 : P[g]->lev];
+        for(const compgrid::column &c : G.col)
+        if(!M.mf.reg[c.ic])
+        n += K;
+        n += (int)G.m.size();
+        if(!M.xcol.empty())
+        {
+            comp_xcol(g);
+            w = 9;
+        }
+    }
+    w = (int)pgc0->globalimax(w);
+    comp->rows(cnt,w);
+    if(!comp->outer())
+    {
+        // (no memory for the list: from the next solve on without)
+        compout = false;
+        return;
+    }
+
+    vector<int> at(comp->levels(),0);
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        const compgrid &G = cg[g+1];
+        const lgrid &L = lg[g+1];
+        const matrix_diag &M = gfd(g)->M;
+        lexer *q = glex(g);
+        const int l = (g<0) ? 0 : P[g]->lev;
+        const int n = (g<0) ? -1 : comp_id[g];
+        const int i0 = (g<0) ? 0 : EXT, j0 = (g<0) ? 0 : EY;
+        const int sk = comp->stride(l);
+        const reefmg_composite::rowmem R = comp->row(l);
+
+        // node k of the column with the number ic and the place d of its k = 0, its row r
+        auto put = [&](int ic, int k, int r, int d)
+        {
+            const int t = R.at + at[l]++;
+            const int ii = ic/q->knoy-i0, jj = ic%q->knoy-j0;
+            const int dk = d + k*sk;
+            int e = 0;
+
+            auto one = [&](int place, double v)
+            {
+                R.li[size_t(e+1)*R.cap+t] = place;
+                const float h = float(v);
+                float *c = R.cf + 2*(size_t(e)*R.cap+t);
+                c[0] = h;
+                c[1] = float(v-double(h));
+                ++e;
+            };
+            auto nb = [&](int a, int b, double v) { one(v!=0.0 ? comp->place(n,ii+a,jj+b)+k*sk : -1,v); };
+
+            R.li[t] = dk;
+            one(dk,M.p[r]);
+            nb(1,0,M.n[r]);
+            nb(-1,0,M.s[r]);
+            nb(0,1,M.w[r]);
+            nb(0,-1,M.e[r]);
+            one((k<K-1 && M.t[r]!=0.0) ? dk+sk : -1,M.t[r]);
+            one((k>0 && M.b[r]!=0.0) ? dk-sk : -1,M.b[r]);
+
+            if(!M.xcol.empty() && G.x0[ic]>=0)
+            for(size_t a=G.x0[ic]; a<M.xcol.size() && e<R.w; ++a)
+            {
+                const matrix_diag::colcoupling &X = M.xcol[a], &X0 = M.xcol[G.x0[ic]];
+                if(X.i!=X0.i || X.j!=X0.j)
+                break;
+                if(X.k==k)
+                one(d+X.kc*sk,X.v);
+            }
+            while(e<R.w)
+            one(-1,0.0);
+        };
+
+        for(const compgrid::column &c : G.col)
+        if(!M.mf.reg[c.ic])
+        for(int k=0; k<K; ++k)
+        put(c.ic,k,c.r+k,c.d);
+
+        const int f0 = fidx(q,q->imin,q->jmin,0);
+        for(size_t m=0; m<G.m.size(); ++m)
+        {
+            const int c = L.lq[G.m[m]] - f0;
+            const int k = c%q->kmaxF;
+            const int ic = (c/(q->jmax*q->kmaxF)+q->imin)*q->knoy + (c/q->kmaxF)%q->jmax + q->jmin;
+            put(ic,k,L.lr[G.m[m]],G.d[m]-k*sk);
+        }
+    }
+}
+
+// x and b of the leaf unknowns into the memory of the device (double-float); |b|^2 over all ranks
+double fnpf_amr::comp_write()
+{
+    const int K = p0->knoz;
+    double sb = 0.0;
+
+    auto two = [](float *p, double v)
+    {
+        const float h = float(v);
+        p[0] = h;
+        p[1] = float(v-double(h));
+    };
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        const compgrid &G = cg[g+1];
+        const lgrid &L = lg[g+1];
+        const int l = (g<0) ? 0 : P[g]->lev;
+        const double *const rhs = gfd(g)->rhsvec.V.data(), *const x = ltgt[g+1];
+        float *const dx = comp->dx_x(l), *const db = comp->dx_b(l);
+        const int sk = comp->stride(l);
+        const int NB = 32, nc = (int)G.col.size();
+        double s = 0.0;
+
+        for(int c0=0; c0<nc; c0+=NB)
+        {
+            const int m1 = MIN(NB,nc-c0);
+            const compgrid::column *const C = &G.col[c0];
+
+            for(int k=0; k<K; ++k)
+            {
+                float *const xk = dx+2*size_t(k)*sk, *const bk = db+2*size_t(k)*sk;
+                for(int m=0; m<m1; ++m)
+                {
+                    const double v = rhs[C[m].r+k];
+                    s += v*v;
+                    two(bk+2*C[m].d,v);
+                    two(xk+2*C[m].d,x[C[m].q+k]);
+                }
+            }
+        }
+
+        for(size_t m=0; m<G.m.size(); ++m)
+        {
+            const double v = rhs[L.lr[G.m[m]]];
+            s += v*v;
+            two(db+2*size_t(G.d[m]),v);
+            two(dx+2*size_t(G.d[m]),x[L.lq[G.m[m]]]);
+        }
+        sb += s;
+    }
+
+    return pgc0->globalsum(sb);
+}
+
+// x of the leaf unknowns back
+void fnpf_amr::comp_read()
+{
+    const int K = p0->knoz;
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        const compgrid &G = cg[g+1];
+        const lgrid &L = lg[g+1];
+        const int l = (g<0) ? 0 : P[g]->lev;
+        double *const x = ltgt[g+1];
+        const float *const dx = comp->dx_x(l);
+        const int sk = comp->stride(l);
+        const int NB = 32, nc = (int)G.col.size();
+
+        for(int c0=0; c0<nc; c0+=NB)
+        {
+            const int m1 = MIN(NB,nc-c0);
+            const compgrid::column *const C = &G.col[c0];
+
+            for(int k=0; k<K; ++k)
+            {
+                const float *const xk = dx+2*size_t(k)*sk;
+                for(int m=0; m<m1; ++m)
+                x[C[m].q+k] = double(xk[2*C[m].d])+double(xk[2*C[m].d+1]);
+            }
+        }
+
+        for(size_t m=0; m<G.m.size(); ++m)
+        x[L.lq[G.m[m]]] = double(dx[2*size_t(G.d[m])])+double(dx[2*size_t(G.d[m])+1]);
+    }
 }
 
 // the residual b - A x of all leaf unknowns with the exact rows in double, times sc into the memory of
@@ -419,11 +743,7 @@ double fnpf_amr::comp_residual(double sc, double *b2)
         // A 310 5: the in-column couplings of the Robin rows, by columns
         const bool xc = !M.xcol.empty();
         if(xc)
-        {
-            G.x0.assign(size_t(q->knox)*size_t(q->knoy),-1);
-            for(size_t a=M.xcol.size(); a-->0; )
-            G.x0[size_t(M.xcol[a].i)*size_t(q->knoy)+size_t(M.xcol[a].j)] = (int)a;
-        }
+        comp_xcol(g);
 
         // the couplings of the row k of column ic (x at k = 0: xk)
         auto robin = [&](int ic, int k, const double *xk)
@@ -585,9 +905,72 @@ bool fnpf_amr::comp_solve(double &tol, int maxit, int &it, double &bn, double &r
 {
     const int kind = (lap_kind==1) ? 1 : 0;
     it = 0;
+    double ts = MPI_Wtime(), b2;
+
+    // the outer iteration on the device
+    if(comp_cols && compout)
+    {
+        b2 = comp_write();
+        tm[3] += MPI_Wtime()-ts;
+        bn = sqrt(b2);
+        rn = r0 = 0.0;
+        if(!(bn>0.0))
+        return true;
+        if(!std::isfinite(bn))
+        return false;
+        comp_scale[kind] = 1.0/bn;
+
+        ts = MPI_Wtime();
+        double e, e0;
+        const int n = comp->solve_outer(tol,maxit,1.0/bn,kind,e,e0);
+        tm[2] += MPI_Wtime()-ts;
+        if(!std::isfinite(e) || !std::isfinite(e0))
+        {
+            compnew = true;
+            return false;
+        }
+        if(tol<0.0)
+        tol = -tol*e0;
+        r0 = e0*e0*b2;
+
+        if(n>=0)
+        {
+            ts = MPI_Wtime();
+            comp_read();
+            it = n;
+            rn = e*bn;
+
+            // the first solve of a layout and every 100th: the residual of the ranks, whose interpolation around the patches
+            // knows the solids (REEF3D_FNPF_AMR_OUTER=2: every solve)
+            static const bool every = (getenv("REEF3D_FNPF_AMR_OUTER")!=nullptr && getenv("REEF3D_FNPF_AMR_OUTER")[0]=='2');
+            if(every || compchk%100==0)
+            {
+                rn = sqrt(comp_residual(1.0/bn,&b2));
+                compout = (rn<=MAX(3.0*tol,1.0e-9)*bn);
+                if(!compout && p0->mpirank==0 && !comp_told)
+                {
+                    cout<<"FNPF AMR: the residual on the CPU ranks with this layout ("<<rn/bn<<" instead of "<<e<<")"<<endl;
+                    comp_told = true;
+                }
+            }
+            else
+            lap_sync(-1);
+            ++compchk;
+            tm[3] += MPI_Wtime()-ts;
+        }
+
+        if(compout && n>=0)
+        {
+            comp_count();
+            return true;
+        }
+        if(compout)
+        return false;
+        // (with the residual of the ranks from here on: the coefficients of this solve are on the device)
+    }
 
     const double sc = comp_scale[kind];
-    double ts = MPI_Wtime(), b2;
+    ts = MPI_Wtime();
     r0 = comp_residual(sc,&b2);
     tm[3] += MPI_Wtime()-ts;
     bn = sqrt(b2);
@@ -643,6 +1026,12 @@ bool fnpf_amr::comp_solve(double &tol, int maxit, int &it, double &bn, double &r
         rn = r1;
     }
 
+    comp_count();
+    return true;
+}
+
+void fnpf_amr::comp_count()
+{
     fnpf_prof::amr_device[0] = double(comp->solves());
     fnpf_prof::amr_device[1] = double(comp->sweeps());
     fnpf_prof::amr_device[2] = comp->device_time();
@@ -651,5 +1040,4 @@ bool fnpf_amr::comp_solve(double &tol, int maxit, int &it, double &bn, double &r
     static const bool prof = (getenv("REEFMG_DEVICE_PROFILE")!=nullptr && getenv("REEFMG_DEVICE_PROFILE")[0]=='1');
     if(prof)
     fnpf_prof::amr_text = comp->profile();
-    return true;
 }
