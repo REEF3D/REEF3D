@@ -1222,6 +1222,36 @@ void sflow_momentum_func::neumann(lexer *p, slice &f, int cs)
 	c[(q+1)*d] = c[0];
 }
 
+void sflow_momentum_func::io_faces(lexer *p, fdm2D *b)
+{
+    // in- and outflow faces (discharge diagnostics Qin2D, Qout2D) on the side of the boundary cell: x-faces P on x-/x+
+    // (sides 1, 4), y-faces Q on y-/y+ (sides 3, 2)
+    for(int k=0;k<p->gcslin_count;k++)
+    {
+    const int ii = p->gcslin[k][0], jj = p->gcslin[k][1];
+    const gcsl_side sd(p->gcslin[k][3]);
+
+    if(sd.xdir())
+    b->P(sd.fi(ii),jj) = b->U(sd.gi(ii),jj);
+
+    else
+    b->Q(ii,sd.fj(jj)) = b->V(ii,sd.gj(jj));
+    }
+
+    for(int k=0;k<p->gcslout_count;k++)
+    {
+    const int ii = p->gcslout[k][0], jj = p->gcslout[k][1];
+    const gcsl_side sd(p->gcslout[k][3]);
+    const bool w = p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]==1;
+
+    if(sd.xdir())
+    b->P(sd.fi(ii),jj) = w ? 0.5*(b->U(ii,jj) + b->U(sd.gi(ii),jj)) : 0.0;
+
+    else
+    b->Q(ii,sd.fj(jj)) = w ? 0.5*(b->V(ii,jj) + b->V(ii,sd.gj(jj))) : 0.0;
+    }
+}
+
 void sflow_momentum_func::face_velocities(lexer *p, fdm2D *b, ghostcell *pgc, slice &WL)
 {
     // staggered diagnostics for the sediment, turbulence, printing and ioflow modules
@@ -1263,45 +1293,13 @@ void sflow_momentum_func::face_velocities(lexer *p, fdm2D *b, ghostcell *pgc, sl
     
     pgc->gcsl_start1(p,b->P,gcval_u);
     
-    // in- and outflow faces (discharge diagnostics Qin2D, Qout2D) on the side of the boundary cell:
-    // x-faces P on x-/x+ (sides 1, 4), y-faces Q on y-/y+ (sides 3, 2); before the ghost cells of Q (the ghost faces
-    // of the y edges of a multi-block grid follow them) and again after them (the boundary face itself)
-    auto io_faces = [&]()
-    {
-        for(n=0;n<p->gcslin_count;n++)
-        {
-        i=p->gcslin[n][0];
-        j=p->gcslin[n][1];
-        
-        const gcsl_side sd(p->gcslin[n][3]);
-        
-        if(sd.xdir())
-        b->P(sd.fi(i),j) = b->U(sd.gi(i),j);
-        
-        else
-        b->Q(i,sd.fj(j)) = b->V(i,sd.gj(j));
-        }
-        
-        for(n=0;n<p->gcslout_count;n++)
-        {
-        i=p->gcslout[n][0];
-        j=p->gcslout[n][1];
-        
-        const gcsl_side sd(p->gcslout[n][3]);
-        
-        if(sd.xdir())
-        b->P(sd.fi(i),j) = (p->wet[IJ]==1)?0.5*(b->U(i,j) + b->U(sd.gi(i),j)):0.0;
-        
-        else
-        b->Q(i,sd.fj(j)) = (p->wet[IJ]==1)?0.5*(b->V(i,j) + b->V(i,sd.gj(j))):0.0;
-        }
-    };
-    
-    io_faces();
+    // in- and outflow faces; before the ghost cells of Q (the ghost faces of the y edges of a multi-block grid follow
+    // them) and again after them (the boundary face itself)
+    io_faces(p,b);
     
 	pgc->gcsl_start2(p,b->Q,gcval_v);
     
-    io_faces();
+    io_faces(p,b);
 
     // patch in- and outlets (B 440): the normal velocity of the boundary face from the cell and its ghost cell
     // (the ghost cells of the inlets set by patchBC, of the outlets zero gradient); the wall treatment of
