@@ -1,0 +1,26 @@
+{
+ "same_as": "nhflow_3d_solid_wall_rank_edge",
+ "same_as_rtol": 1e-08,
+ "description": "NHFLOW on a sheared curvilinear grid (G 50 2): waves of 10 mm on both sides of a wall of solid cells two cells thick, one cell from the middle of the grid = the rank edge. Equal to the run on 1 rank to round-off; before, the ghost cells in the wall held values of the other rank or none.",
+ "solver": "nhflow",
+ "np": 2,
+ "steps": 300,
+ "files": [
+  "curvgrid.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "curvilinear",
+  "waves",
+  "solid",
+  "nonhydrostatic",
+  "quick",
+  "mpi"
+ ],
+ "covers": [
+  "nhflow_solid_map::nearest, build (exchange lists of the slices)",
+  "ghostcell::start4V, start5V, start7P, gcsl_start4 at a solid at a rank edge"
+ ],
+ "architect": "Hans Bihs"
+}
