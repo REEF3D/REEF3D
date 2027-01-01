@@ -72,7 +72,6 @@ struct pic_dev
     std::vector<double> id, vol, drop;  // id, volume and drop (pic_air) by the number of a particle, which it keeps
     std::vector<int> spare;             // numbers no longer used
     int used = 0;                       // the numbers from here on have not been
-    std::vector<int> idx;           // both right: the particle of P at a place of the device
     std::vector<long> col;          // the first particle of a column
     std::vector<double> vc;         // the water of the particles per cell (dev_water)
     std::vector<int> in, at, list, num;     // dev_sort: column and k of a particle; the particles by columns; those of each part
@@ -306,7 +305,6 @@ template<class REAL> void pic_f::dev_place(lexer *p, int c0, int c1)
             Cb[4*m+1] = REAL(k);
             Cb[4*m+2] = Ca[4*size_t(n)+2];
             Cb[4*m+3] = Ca[4*size_t(n)+3];
-            pd->idx[m] = n;
             w[k] += Xb[4*m+3];
         }
     }
@@ -325,7 +323,6 @@ template<class T> void pic_f::dev_sort(lexer *p, long n, T &&at)
     in.resize(n);
     pd->at.resize(n);
     pd->list.resize(n);
-    pd->idx.resize(n);
     pd->col.resize(ncol+1);
     filled(num,size_t(nt*ncol),0);
 
@@ -452,8 +449,8 @@ bool pic_f::dev_regroup(lexer *p, cfd_host_par H, long add)
     return true;
 }
 
-// The displacements of the last kernel carried out and the particles sorted. one(q): the host does it for a particle the kernel
-// did not take, false: it is gone. left: how many
+// The displacements of the last kernel carried out and the particles sorted. one(q,m): the host does it for a particle the kernel
+// did not take (m: its place on the device), false: it is gone. left: how many
 template<class T> bool pic_f::dev_carry(lexer *p, cfd_host_par H, long long &left, T &&one)
 {
     double t = cfd_device_clock::now();
@@ -492,7 +489,7 @@ template<class T> bool pic_f::dev_carry(lexer *p, cfd_host_par H, long long &lef
 
             pic_data q = dev_get(p,m);
 
-            if(!one(q))
+            if(!one(q,m))
             {
             go[m] = 11;
             away.push_back(dev_number(m));
@@ -547,17 +544,19 @@ template<class T> bool pic_f::dev_carry(lexer *p, cfd_host_par H, long long &lef
     return true;
 }
 
-// the number of the particle m of the device in the lists of the host
+// the number of the particle m of the device in the lists of the host (-1 - n: one the redistribution does not move)
 int pic_f::dev_number(long m) const
 {
+    auto number = [](double hi, double lo) { return int(hi<0.0 ? -1.0-hi : hi)*4096 + int(lo); };
+
     if(pd->dev->precision()==2)
     {
     const double *C = static_cast<double*>(pd->dev->numbers())+pd->oC[pd->cur]+4*m;
-    return int(C[2])*4096 + int(C[3]);
+    return number(C[2],C[3]);
     }
 
     const float *C = static_cast<float*>(pd->dev->numbers())+pd->oC[pd->cur]+4*m;
-    return int(C[2])*4096 + int(C[3]);
+    return number(C[2],C[3]);
 }
 
 bool pic_f::dev_broken(lexer *p, const std::string &err)
@@ -697,15 +696,11 @@ void pic_f::dev_pull()
     lexer *p = pd->plex;
 
     P.resize(size_t(pd->np));
-    pd->idx.resize(size_t(pd->np));
 
     host_range(pd->np,[&](long a, long b)
     {
     for(long m=a; m<b; ++m)
-    {
     P[m] = dev_get(p,m);
-    pd->idx[m] = int(m);
-    }
     });
 
     pd->hostok = true;
@@ -1012,7 +1007,7 @@ bool pic_f::dev_move(lexer *p, fdm *a, long long &left)
     cfd_host_par H;
     dev_par(p,H);
     H.first = 0;
-    return dev_carry(p,H,left,[&](pic_data &q) { return move_one(p,a,q); });
+    return dev_carry(p,H,left,[&](pic_data &q, long) { return move_one(p,a,q); });
 }
 
 // the sums of the water fraction at the cells that are not deep in the water (pic_f::phi_band)
@@ -1095,7 +1090,7 @@ bool pic_f::dev_shift(lexer *p, fdm *a)
     H.first = 1;
     H.aDX = int(oDV);
     long long left = 0;
-    return dev_carry(p,H,left,[&](pic_data &q) { volume_move_one(p,a,q); return true; });
+    return dev_carry(p,H,left,[&](pic_data &q, long) { volume_move_one(p,a,q); return true; });
 }
 
 // the relaxation zones (pic_f::zone_stretch): z to zn(g,z) in the columns of the zones, sorted in the column
@@ -1309,45 +1304,99 @@ void pic_f::dev_change(lexer *p, const std::vector<size_t> &drop, const std::vec
     dev_regroup(p,H,long(add));
 }
 
-// the sums of the repulsion of the neighbours (pic_f::redist_iter), f: three numbers per particle
-bool pic_f::dev_pairs(lexer *p, std::vector<double> &f, int reach)
+// the redistribution (pic_f::redistribute) with its kernels
+bool pic_f::dev_redistribute(lexer *p, fdm *a, int iters, int reach)
 {
-    if(!dev_use(p) || !dev_build(p))
+    if(inair || !dev_use(p) || !dev_build(p))
     return false;
 
-    double t = cfd_device_clock::now();
+    dev_near(p,a);
 
-    dev_with(pd->oD,[&](auto *D)
-    {
-        each([&](size_t s, size_t e)
-        {
-        for(size_t m=s; m<e; ++m)
-        D[4*m+3] = rmobile[pd->idx[m]] ? 1 : 0;
-        });
-    });
+    double t = cfd_device_clock::now();
+    field *U[3] = {uw,vw,ww};
+
+    for(int c=0; c<3; ++c)
+    pd->dev->put(pd->oU[c],U[c]->V,pd->nf);
+    pd->dev->put(pd->oPHI,a->phi.V,pd->nf);
     tick(pd->tsend,t);
 
     cfd_host_par H;
     dev_par(p,H);
-    H.n56 = reach;
-    H.q0 = 1.0/(double(npd)*double(npd));
+    H.bBAND = int(pd->bGO);
 
-    if(!dev_run(p,CFK_ppair,H))
+    if(!dev_run(p,CFK_pmobile,H))
     return false;
 
     t = cfd_device_clock::now();
+    const unsigned char *go = pd->dev->bytes()+pd->bGO;
 
-    dev_with(pd->oD,[&](auto *D)
+    dev_with(pd->oC[pd->cur],[&](auto *C)
     {
-        each([&](size_t s, size_t e)
+        host_range(pd->np,[&](long s, long e)
         {
-        for(size_t m=s; m<e; ++m)
-        for(int c=0; c<3; ++c)
-        f[3*size_t(pd->idx[m])+c] = double(D[4*m+c]);
+            for(long m=s; m<e; ++m)
+            if(go[m]==10 && !redist_mobile(p,a,dev_get(p,m)))
+            C[4*m+2] = -1-C[4*m+2];
         });
     });
     tick(pd->tread,t);
-    return true;
+
+    bool done = true;
+
+    for(int it=0; it<iters && done; ++it)
+    {
+        // the change of the velocity to the other set, which is free
+        dev_par(p,H);
+        H.n56 = reach;
+        H.q0 = 1.0/(double(npd)*double(npd));
+        H.q1 = p->F79;
+        H.aDX = int(pd->oV[1-pd->cur]);
+        H.first = 1;
+
+        if(!dev_run(p,CFK_ppair,H))
+        return false;
+
+        const long oD = pd->oD;
+        long long left = 0;
+
+        done = dev_carry(p,H,left,[&](pic_data &q, long m)
+        {
+            double f[3] = {0.0,0.0,0.0}, d[3];
+            bool still = false;
+
+            dev_with(pd->oC[pd->cur]+4*m,[&](const auto *C) { still = C[2]<0; });
+
+            if(still)
+            return true;
+
+            dev_with(oD+4*m,[&](const auto *D)
+            {
+            for(int c=0; c<3; ++c)
+            f[c] = double(D[c]);
+            });
+
+            const double x = q.x, y = q.y, z = q.z;
+            redist_shift(p,a,q,f,d);
+
+            if(redist_to(p,a,q,d))
+            redist_velocity(p,q,x,y,z);
+            return true;
+        });
+    }
+
+    t = cfd_device_clock::now();
+    dev_with(pd->oC[pd->cur],[&](auto *C)
+    {
+        host_range(pd->np,[&](long s, long e)
+        {
+            for(long m=s; m<e; ++m)
+            if(C[4*m+2]<0)
+            C[4*m+2] = -1-C[4*m+2];
+        });
+    });
+    tick(pd->tread,t);
+
+    return done;
 }
 
 void pic_f::dev_say(const char *what, const std::vector<double> &d, const std::vector<double> &h)

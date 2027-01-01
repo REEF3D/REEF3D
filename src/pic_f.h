@@ -163,7 +163,7 @@ private:
     bool dev_fraction(lexer*, std::vector<double> &sw, int reach);
     bool dev_density(lexer*, std::vector<double> &r);
     bool dev_shift(lexer*, fdm*);
-    bool dev_pairs(lexer*, std::vector<double> &f, int reach);
+    bool dev_redistribute(lexer*, fdm*, int iters, int reach);
     const std::vector<double>* dev_water(lexer*);
     void dev_say(const char*, const std::vector<double>&, const std::vector<double>&);
     void dev_say(const char*, std::vector<pic_data>, std::vector<pic_data>);
@@ -274,6 +274,10 @@ private:
     void redist_begin(lexer*, fdm*);                    // its parts
     void redist_iter(lexer*, fdm*, const std::vector<double>&);
     void redist_end(lexer*);
+    bool redist_mobile(lexer*, fdm*, const pic_data&);  // those of one particle
+    void redist_shift(lexer*, fdm*, const pic_data&, double *f, double *d);
+    bool redist_to(lexer*, fdm*, pic_data&, const double *d);
+    void redist_velocity(lexer*, pic_data&, double x, double y, double z);
     std::vector<char> rmobile;
     std::vector<double> rx0;
 
@@ -360,7 +364,7 @@ private:
         else
         host_range(long(n),[&](long s, long e) { std::fill(v.begin()+s,v.begin()+e,val); });
     }
-    std::vector<double> tmp_sw, tmp_r2, tmp_r, tmp_fd, tmp_dx;
+    std::vector<double> tmp_sw, tmp_r2, tmp_r, tmp_dx;
     std::vector<int> tmp_count, tmp_keep, tmp_want;
     std::vector<char> tmp_used, tmp_low;
     double radmax = -1.0;               // the largest kernel radius, -1: not known

@@ -194,8 +194,11 @@ Architect: Hans Bihs
 //    cfk_pfrac    one cell with bM 0: the sum of the kernel of the water fraction (radius squared aVI) over the
 //                 particles within n56 cells, with the mirror images across the walls (pic_f::phi_band)
 //    cfk_pdens    one cell: the volume of the particles with the trilinear weights (pic_f::volume_density)
-//    cfk_ppair    one particle with aYO + 3 > 0: the sum of the repulsion of the particles within n56 cells (images too), the
-//                 radius squared q0 aVI (pic_f::redist_iter)
+//    cfk_pmobile  one particle: may the redistribution move it (aPHI at least half the kernel radius)? If not, its number (aED + 2) is
+//                 -1 - n. 10 in the byte at bBAND: the host has to say
+//    cfk_ppair    one particle that may move: the sum of the repulsion of the particles within n56 cells (images too), the radius
+//                 squared q0 aVI (pic_f::redist_iter); aYO the displacement with the factor q1, at most a quarter of the spacing, and aDX
+//                 the change of its velocity (first three of twelve). Left to the host: the sum itself in aYO
 //  The sort by cells (pic_f::dev_regroup). A byte per particle at bBAND says where it goes: 3 (di+1) + dj+1 for a step of di, dj
 //  columns (4: none), 10 for the host, 11 no longer there. A column collects its particles from itself and the eight around it, in
 //  the order they have, so those of a cell stay in their order. The sorted set: aSX, aSY, aSZ as aX0, aED, aXI, aTX and aTY as aRF and
@@ -2886,12 +2889,15 @@ CFK_INL void cfk_ppair(CFK_TP P, int n, device sfr *F, const device cfk_u8 *B)
 {
     const cfk_at p = cfk_pplace(P,F,n);
     device sfr *d = F + P.aYO + 4*n;
+    device sfr *v = F + P.aDX + 12*n;
 
-    d[0] = 0;
-    d[1] = 0;
-    d[2] = 0;
+    for(int m=0; m<4; ++m)
+    d[m] = 0;
 
-    if(d[3]<=0)
+    for(int m=0; m<3; ++m)
+    v[m] = 0;
+
+    if(F[P.aED + 4*n+2]<0)
     return;
 
     const int r = P.n56;
@@ -2945,9 +2951,52 @@ CFK_INL void cfk_ppair(CFK_TP P, int n, device sfr *F, const device cfk_u8 *B)
         }
     }
 
+    const sfr re = cfk_sqrt(re2);
+    const sfr l = P.hlf*P.q1*re*cfk_sqrt(fx*fx + fy*fy + fz*fz);
+    const sfr lm = P.hlf*P.quarter*re;
+    const sfr f = -P.hlf*P.q1*re*((l>lm) ? lm/l : 1);
+
+    if(cfk_pfree(P,B,p)==1)
+    {
+        const cfk_at b = cfk_pwalk(P,F,p,f*fx,f*fy,f*fz);
+
+        if(cfk_pfree(P,B,b)==1)
+        {
+        const cfk_v3 u0 = cfk_pvec(P,F,P.aU,P.aV,P.aW,p);
+        const cfk_v3 u1 = cfk_pvec(P,F,P.aU,P.aV,P.aW,b);
+
+        d[0] = f*fx;
+        d[1] = f*fy;
+        d[2] = f*fz;
+        v[0] = u1.x-u0.x;
+        v[1] = u1.y-u0.y;
+        v[2] = u1.z-u0.z;
+        return;
+        }
+    }
+
     d[0] = fx;
     d[1] = fy;
     d[2] = fz;
+    d[3] = 1;
+}
+
+CFK_INL void cfk_pmobile(CFK_TP P, int n, device sfr *F, device cfk_u8 *B)
+{
+    const cfk_at a = cfk_pplace(P,F,n);
+
+    B[P.bBAND + n] = 4;
+
+    if(cfk_pfree(P,B,a)==0)
+    {
+    B[P.bBAND + n] = 10;
+    return;
+    }
+
+    const sfr h = P.hlf*cfk_sqrt(F[P.aVI + (a.x.i*P.knoy + a.y.i)*P.knoz + a.z.i]);
+
+    if(cfk_pval(P,F,P.aPHI,3,a).v<h)
+    F[P.aED + 4*n+2] = -1 - F[P.aED + 4*n+2];
 }
 CFK_INL void cfk_pgo(CFK_TP P, int n, device sfr *F, device cfk_u8 *B)
 {
@@ -3091,7 +3140,7 @@ CFK_INL void cfk_pput(CFK_TP P, int c, device sfr *F, const device cfk_u8 *B)
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pout) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(krow) X(kwall) X(kjac) X(kdamp) X(kedv) X(kcopy) X(rsum) X(smark) X(slayer) X(scol) X(scon) X(sumax) X(ssor) X(sgrad) X(srow) X(sstate) X(pmove) X(pshift) X(pface) X(pfrac) X(pdens) X(ppair) X(pgo) X(pcount) X(pput)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pout) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(krow) X(kwall) X(kjac) X(kdamp) X(kedv) X(kcopy) X(rsum) X(smark) X(slayer) X(scol) X(scon) X(sumax) X(ssor) X(sgrad) X(srow) X(sstate) X(pmove) X(pshift) X(pface) X(pfrac) X(pdens) X(ppair) X(pmobile) X(pgo) X(pcount) X(pput)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -3170,7 +3219,7 @@ inline long cfk_items(int kernel,const cfd_host_par &H)
     return long(H.ni)*H.nj*H.nk;
 
     if(kernel==CFK_gface || kernel==CFK_gwall || kernel==CFK_force || kernel==CFK_kwall || kernel==CFK_kcopy || kernel==CFK_pout
-       || kernel==CFK_pmove || kernel==CFK_pshift || kernel==CFK_ppair || kernel==CFK_pgo)
+       || kernel==CFK_pmove || kernel==CFK_pshift || kernel==CFK_ppair || kernel==CFK_pmobile || kernel==CFK_pgo)
     return long(H.ni);
 
     if(kernel==CFK_srow)
@@ -3230,6 +3279,7 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,cfk_u8 *B,long g0,long g1
     case CFK_pfrac: for(long g=g0;g<g1;++g) cfk_pfrac(P,int(g),F,B); break;                  \
     case CFK_pdens: for(long g=g0;g<g1;++g) cfk_pdens(P,int(g),F,B); break;                  \
     case CFK_ppair: for(long g=g0;g<g1;++g) cfk_ppair(P,int(g),F,B); break;                  \
+    case CFK_pmobile: for(long g=g0;g<g1;++g) cfk_pmobile(P,int(g),F,B); break;              \
     case CFK_pgo: for(long g=g0;g<g1;++g) cfk_pgo(P,int(g),F,B); break;                      \
     case CFK_pcount: for(long g=g0;g<g1;++g) cfk_pcount(P,int(g),F,B); break;                \
     case CFK_pput: for(long g=g0;g<g1;++g) cfk_pput(P,int(g),F,B); break;                    \
