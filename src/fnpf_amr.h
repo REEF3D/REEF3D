@@ -424,7 +424,8 @@ private:
     vector<vector<int>> comp_lq;    // [g+1]: the leaf unknowns of comp_map
     vector<vector<int>> comp_map;   // [g+1]: the places of the leaf unknowns lg.lq in comp
     vector<int> comp_id;            // patch of this rank -> its number in comp
-    int comp_kind() const;          // the device of N 16 (reefmg_core::set_device), 0 none
+    int comp_kind();                // the device of N 16 (reefmg_core::set_device), 0 none
+    int comp_auto = -1;             // N 16 1: the GPU where it pays, decided with the first layout
     bool comp_now() const;          // this solve on the device
     void comp_setup();
     void comp_rows(ghostcell*);

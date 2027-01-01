@@ -34,7 +34,8 @@ Architect: Hans Bihs
 #include<cstdlib>
 #include<iostream>
 
-//  Mesh refinement (G 1): the composite Laplace solve on a device (N 16 2 or 5: Metal, 3 or 4: the reference device).
+//  Mesh refinement (G 1): the composite Laplace solve on a device (N 16 2 or 5: Metal, 1, the default: Metal from 0.7 M cells on, 3 or 4: the
+//  reference device).
 //
 //  The solve is a defect correction: the residual of all leaf rows is formed here in double with the exact rows
 //  (lap_apply: the sigma cross-derivatives of A 328 1 and the couplings of the Robin rows of A 310 5 included), the device
@@ -52,19 +53,34 @@ enum { NVV=REEFAMR_NVV, NS=REEFAMR_NS };
 const double DTOL = 2.0e-4;
 }
 
-int fnpf_amr::comp_kind() const
+int fnpf_amr::comp_kind()
 {
-    const int n = p0->N16;
+    int n = p0->N16;
 
     if(sy==0 || vref==2 || p0->periodic1>0 || p0->periodic2>0 || p0->N10!=1)
     return 0;
+
+    // N 16 1, the default: a Mac with Metal and enough cells on all levels; not with subcycling and the window solves,
+    // which would share the GPU with the multigrid of level 0 one V-cycle at a time
+    if(n==1)
+    {
+        if(comp_auto<0)
+        {
+            long cells = long(p0->gknox)*long(p0->gknoy)*long(p0->knoz);
+            for(const reefamr_gpatch &G : GP)
+            cells += long(G.I1-G.I0+1)*long(G.J1-G.J0+1)*long(p0->knoz);
+
+            comp_auto = (sub>0 || p0->X36>0) ? 0 : reefmg_core::device_key(1,cells,reefmg_core::device_auto_cells_amr);
+        }
+        n = (comp_auto>0) ? 2 : 0;
+    }
 
     return (n==2 || n==5) ? 2 : ((n==3 || n==4) ? 4 : 0);
 }
 
 bool fnpf_amr::comp_now() const
 {
-    return compon && wlo==0 && wtop()==maxlev && skip==nullptr && !lap_nol0 && !lap_edge && patches_total>0;
+    return compon && wlo==0 && wtop()==maxlev && skip==nullptr && !lap_nol0 && !lap_edge;
 }
 
 // the hierarchies of the refined levels for a new layout (collective)
@@ -75,7 +91,7 @@ void fnpf_amr::comp_setup()
     compnew = true;
     lmr.clear();
 
-    if(comp_kind()==0 || patches_total==0)
+    if(comp_kind()==0)
     return;
 
     vector<rmc_patch> R;
