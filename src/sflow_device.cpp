@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"sflow_device.h"
 #include"outflow_level.h"
+#include"sflow_subgrid.h"
 #include"seastate_sflow.h"
 #include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
@@ -297,6 +298,14 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "the mass flux dissipation A 231 of the semi-implicit step with the non-hydrostatic pressure";
     if(sim && p->W120!=0)
     return "the rheology core (W 120)";
+    //  subgrid bathymetry (A 237 1; sflow_device_sub.cpp)
+    if(p->A237==1)
+    {
+        if(p->geo_curv==1 || p->geo_mb>0)
+        return "subgrid bathymetry (A 237 1) on curvilinear and multi-block grids (G 50)";
+        if(p->A750>0)
+        return "subgrid bathymetry (A 237 1) with REEF3D::SEASTATE (A 750)";
+    }
     //  turbulence and the horizontal diffusion (sflow_device_turb.cpp)
     if(p->A260<0 || p->A260>4)
     return "the turbulence model A 260 "+std::to_string(p->A260);
@@ -742,6 +751,18 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     //  hydraulic structures (A 238 1): their faces and cells
     if(si && b->struc!=nullptr)
     struc_lists(p,b);
+    //  subgrid bathymetry (A 237 1): the levels of its tables, one more for the entries without any
+    if(si && b->sg!=nullptr)
+    {
+        sgh=b->sg;
+        for(int d=0;d<3;++d)
+        {
+            const sflow_subgrid_table &t=sgh->table(d);
+            sgl[d]=1;
+            for(int c=0;c<t.size();++c)
+            sgl[d]+=t.levels(c);
+        }
+    }
     xnh=!si && (p->A220==2 || p->A220==3);
     P.xps=(!si && p->X10==3 && p->X402>=1) ? 1 : 0;
     P.rig=(!si && p->X10==3 && p->X402>=2) ? 1 : 0;
@@ -853,6 +874,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         ol.push_back((double)((long)(i+3)*nj + j+3));
         olq.push_back((long)(i+3)*nj + j+3);
     }
+    //  subgrid bathymetry (A 237 1): the level of the outflow acts at the face only (sflow_eta::depth_update)
+    if(sgh!=nullptr)
+    ol.clear();
     nout=(int)ol.size();
 
     //  the explicit step: the arrays above and the lists of the ghost cells of the solids (the other arrays of the
@@ -1015,6 +1039,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_STS) n=N;
             if(a==SIA_STQ) n=N*w;
             }
+            //  subgrid bathymetry (A 237 1)
+            if(a>=SIA_SGCI && a<=SIA_SGJY) n=sub_bytes(a,w);
             if(a==SIA_SEX) n=28L*ny*w;
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;
@@ -1294,16 +1320,38 @@ void sflow_device::save(std::vector<double> &v)
     v.insert(v.end(),h,h+10);
     sfl_pack(v,&P,sizeof(sfl_host_par));
 
-    //  without the phases of an irregular wave: the restart forms them again (set_gen)
-    const size_t s0=gwn>0 ? size_t(off[SIA_GWP]) : size_t(bytes), s1=gwn>0 ? size_t(off[SIA_GWK]) : size_t(bytes);
-    sfl_pack(v,base,s0);
-    sfl_pack(v,base+s1,size_t(bytes)-s1);
+    for(const auto &r : kept())
+    sfl_pack(v,base+r.first,r.second-r.first);
+}
+
+//  the arrays a checkpoint holds: without the phases of an irregular wave, which the restart forms again (set_gen), and the tables
+//  of the subgrid bathymetry, which it has from the raster (sub_ini)
+std::vector<std::pair<size_t,size_t>> sflow_device::kept() const
+{
+    std::vector<std::pair<size_t,size_t>> r;
+    size_t o=0;
+
+    if(gwn>0)
+    {
+        r.push_back({o,size_t(off[SIA_GWP])});
+        o=size_t(off[SIA_GWK]);
+    }
+    if(sgh!=nullptr)
+    {
+        r.push_back({o,size_t(off[SIA_SGCI])});
+        o=size_t(off[SIA_SGW]);
+    }
+    r.push_back({o,size_t(bytes)});
+    return r;
 }
 
 bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
 {
-    const size_t hp=(sizeof(sfl_host_par)+7)/8, s0=gwn>0 ? size_t(off[SIA_GWP]) : size_t(bytes),
-                 s1=gwn>0 ? size_t(off[SIA_GWK]) : size_t(bytes), h0=(s0+7)/8, hb=h0 + (size_t(bytes)-s1+7)/8;
+    const std::vector<std::pair<size_t,size_t>> kr=kept();
+    const size_t hp=(sizeof(sfl_host_par)+7)/8;
+    size_t hb=0;
+    for(const auto &r : kr)
+    hb+=(r.second-r.first+7)/8;
 
     if(v.size()<10 || v[0]!=1.0)
     {
@@ -1326,9 +1374,13 @@ bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
     le=int(v[7]);
     sfirst=(v[8]!=0.0);
     std::memcpy(&P,&v[10],sizeof(sfl_host_par));
-    std::memcpy(base,&v[10+hp],s0);
-    if(s1<size_t(bytes))
-    std::memcpy(base+s1,&v[10+hp+h0],size_t(bytes)-s1);
+    size_t o=10+hp;
+    for(const auto &r : kr)
+    if(r.second>r.first)
+    {
+        std::memcpy(base+r.first,&v[o],r.second-r.first);
+        o+=(r.second-r.first+7)/8;
+    }
     return true;
 }
 
@@ -2021,6 +2073,9 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
     else
     pull_range<double>(p,b,0,nx-1,0,ny-1,pre);
 
+    if(sgh!=nullptr)
+    sub_pull(b);
+
     //  (B 60: the level is set in every stage and before the sweep at the end of the step, the fields as they are)
     if(!si && nout>0 && P.io==0)
     {
@@ -2264,7 +2319,7 @@ void sflow_device::max_step(double t,double dtw,bool start,double p114,double yd
     set(SIA_SC,26,start ? 1.0 : 0.0);
     set(SIA_SC,27,p114);
     set(SIA_SC,28,ydir);
-    const int a[20]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_FL,SIA_SC,
+    const int a[20]={SFA_ETA0+le,SFA_EL0+le,dpa(),SFA_U,SFA_V,SFA_WET0+wc,SFA_FL,SIA_SC,
                      SIA_MXE,SIA_MXTE,SIA_MXH,SIA_MXU,SIA_MXTU,SIA_MXD,SIA_MXDL,SIA_MXF,SIA_MXC,SIA_MUV,SIA_MXW,SIA_MXPA};
     launch(SIK_MAX,a,20,ny,nx);
 }
@@ -2332,6 +2387,7 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
     const R *E=(const R*)(base+off[SFA_ETA0+le]), *L=(const R*)(base+off[SFA_EL0+le]), *D=(const R*)(base+off[SFA_DEP]);
     const R *dUH=(const R*)(base+off[SFA_UH0]), *dVH=(const R*)(base+off[SFA_VH0]);
     const R *dU=(const R*)(base+off[SFA_U]), *dV=(const R*)(base+off[SFA_V]);
+    const R *SW=sgh!=nullptr ? (const R*)(base+off[SIA_SGW]) : nullptr;
     const R *dWH=(nh || xnh) ? (const R*)(base+off[NHA_WH]) : nullptr, *dP=(nh || xnh) ? (const R*)(base+off[NHA_P]) : nullptr;
     const double *depth=b->depth.V+qo;
     double *beta=b->eta.V+qo, *bWL=b->WL.V+qo, *bhp=b->hp.V+qo, *bUH=b->UH.V+qo, *bVH=b->VH.V+qo, *bWH=b->WH.V+qo;
@@ -2358,6 +2414,11 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
             double eta=double(E[q]) + double(L[q]);
             double wl=std::max((double(E[q]) + double(D[q])) + double(L[q]),0.0);
 
+            //  subgrid bathymetry (A 237 1): the water of the cell, no film
+            if(SW!=nullptr)
+            wl=double(SW[q]);
+
+            else
             //  the semi-implicit step keeps the water of a cell that dries; the fields of the CPU step show the film
             //  there (the wetting and drying sweep after the step: sflow_eta::wetdry)
             if(sifin)
@@ -2369,7 +2430,7 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
                 wl=P.wdc;
             }
 
-            if(w==0)
+            if(w==0 && SW==nullptr)
             eta=wl - d;
 
             beta[q]=eta;

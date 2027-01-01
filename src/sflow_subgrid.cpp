@@ -62,8 +62,8 @@ sflow_subgrid::sflow_subgrid(lexer *p, fdm2D *b, ghostcell *pgc) : emax(p), nx(p
     if(p->G1>0)
     stop(p,pgc,"not with mesh refinement (G 1)");
 
-    if(p->S10>0 || p->N60>0 || p->j_dir==0 || p->W120>0 || p->W150>0)
-    stop(p,pgc,"not with sediment (S 10), the device (N 60), the rheology core, slides and one cell in y");
+    if(p->S10>0 || p->j_dir==0 || p->W120>0 || p->W150>0)
+    stop(p,pgc,"not with sediment (S 10), the rheology core, slides and one cell in y");
 
     // SEASTATE (A 750 1, 2): the wave force on the faces (sflow_momentum_SI::sub_wave); not the wave groups (A 770 1)
     if((p->A750>0 && p->A770==1) || p->X10>0 || p->A380>0)

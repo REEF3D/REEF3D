@@ -559,7 +559,8 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     // step): the fields of the output as those of the CPU. The step itself takes the water column it kept
     // (sflow_momentum_SI::si_restore), on the CPU as on the device. The explicit step with B 60 sets it on the device
     // (in every stage and before the sweep at the end of the step)
-    if((p->F50==2 || p->F50==3) && !(p->B60>=1 && !pdev->semi_implicit()))
+    // (subgrid bathymetry: not the level of the outflow)
+    if((p->F50==2 || p->F50==3) && b->sg==nullptr && !(p->B60>=1 && !pdev->semi_implicit()))
     {
         double wsfout = p->phimean;
 

@@ -36,6 +36,7 @@ class lexer;
 class fdm2D;
 class ghostcell;
 class ioflow;
+class sflow_subgrid;
 struct sfl_launch;
 
 //  SFLOW on a device (N 60): the explicit hydrostatic step with wetting
@@ -159,6 +160,14 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_STC,                         // ... 4 numbers per cell next to them (i, j, dt gamma, 1 next to a closed face)
                    SIA_STS, SIA_STQ,                // ... the closed sides of the cells (bytes: 1 x-, 2 x+, 4 y-, 8 y+), their
                                                     //     source of the step [m/s]
+                   SIA_SGCI, SIA_SGCV, SIA_SGXI, SIA_SGXV, SIA_SGYI, SIA_SGYV,   // subgrid bathymetry (A 237 1, sflow_device_sub.cpp):
+                                                    //     the tables of the cells, the x- and the y-faces, 6 numbers per entry and
+                                                    //     3 per level (sflow_device_sub_kernels.h)
+                   SIA_SGW, SIA_SGO, SIA_SGD, SIA_SGM,       // ... the water V(eta) of the cells, what they owe from the last step,
+                                                    //     V(eta) - eta, the largest level of the run
+                   SIA_SGU, SIA_SGV, SIA_SGUS, SIA_SGVS,     // ... the velocities of the faces, those after the advection
+                   SIA_SGKX, SIA_SGKY, SIA_SGJX, SIA_SGJY,   // ... the mass flux dissipation (A 231): its coefficient over the
+                                                    //     distance of the cells, its difference of eta, then its flux
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -227,6 +236,7 @@ struct sfl_host_par
     int ewt=0;                  // cells at an edge with a given level above their bed (set_edgewet)
     int nux=0;                  // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step
     double nbf=1.0;             // the semi-implicit step: the weights of the beach to this power
+    double sgq=1.0e-12, sge=1.0e-8;   // subgrid bathymetry (A 237 1; sflow_device_sub.cpp)
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -262,6 +272,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.bri=H.bri; Q.nux=H.nux;
     Q.ewt=H.ewt; Q.ewpad=0;
     Q.nbf=REAL(H.nbf); Q.nbpad=REAL(0.0);
+    Q.sgq=REAL(H.sgq); Q.sge=REAL(H.sge);
 }
 
 class sflow_device_backend
@@ -556,6 +567,7 @@ private:
     void si_sums(int part,int row,int slot);
     void si_dots(int a0,int a1,int slot);
     void si_rows(int pass,double pdry);
+    void si_levels();                       // the operators of the levels of the eta solve
     bool si_cg(double &rr0,int mode=0);
     long si_islands(long &dry);
     int si_la(int l,int k) const;
@@ -850,7 +862,25 @@ private:
     //  after the step (the device waited for), t the time of its end
     void struc_ini(lexer*,fdm2D*,ghostcell*);
     void struc_log(lexer*,ghostcell*,double t);
+
+    //  subgrid bathymetry (A 237 1, sflow_device_sub.cpp): the velocity of the edge face at cell n of a side, the water a cell
+    //  starts the step with (what it owes from the last one included), the largest level of the run to the host
+    bool subgrid() const {return sgh!=nullptr;}
+    double sub_edge_u(int side,int n) const;
+    double sub_edge_wl(int side,int n) const;
+    void sub_pull(fdm2D*);
   private:
+    const sflow_subgrid *sgh=nullptr;
+    long sgl[3]={0,0,0};     // the levels in the tables
+    int dpa() const {return sgh!=nullptr ? SIA_SGD : SFA_DEP;}      // the depth eta + depth = water of the kernels
+    long sub_bytes(int a,long w) const;
+    void sub_ini(lexer*,fdm2D*);
+    void sub_push(lexer*,fdm2D*);
+    void sub_step();
+    void sub_solve();
+    double sgr0=-1.0;        // the first residual of the step
+    void sub_ufaces(int E,int L,int En,int Ln);
+    std::vector<std::pair<size_t,size_t>> kept() const;      // the bytes of the arrays a checkpoint holds
     int hull=0;              // X 402 2/3
     struct struc_host;       // the structures on the host, their lists of faces and cells
     std::shared_ptr<struc_host> sth;

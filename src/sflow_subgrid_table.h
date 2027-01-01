@@ -95,6 +95,12 @@ public:
         off.push_back(int(z.size()));
     }
 
+    // the levels of a table as they are (SFLOW on a device, sflow_device_sub.cpp): above base, cumulative shares, share times level
+    int levels(int c) const {return off[c+1]-off[c];}
+    double base(int c) const {return z0[c];}
+    double variance(int c) const {return var[c];}
+    void get(int c, int k, double &zk, double &Wk, double &Sk) const {zk = z[off[c]+k]; Wk = W[off[c]+k]; Sk = S[off[c]+k];}
+
     double low(int c) const {return z0[c]+z[off[c]];}
     double high(int c) const {return z0[c]+z[off[c+1]-1];}
     double mean(int c) const {return z0[c]+S[off[c+1]-1];}

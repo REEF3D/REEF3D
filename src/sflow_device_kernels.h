@@ -211,6 +211,8 @@ struct sfl_par
     int nux, nuxpad;     // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step (stu_nuf)
     int ewt, ewpad;      // cells at an edge whose given level lies above their bed (SFA_EWT): 1 the explicit, 2 the semi-implicit step
     sfr nbf, nbpad;      // the semi-implicit step: the weights of the beach to this power (sflow_momentum_SI::beach_factor)
+    sfr sgq, sge;        // subgrid bathymetry (A 237 1): the discharge a face has a direction from, the slope of the volume below
+                         // the lowest point of a cell (sflow_subgrid: sub_eps)
 };
 
 SFL_INL int sfl_q(int i, int j, int nj)

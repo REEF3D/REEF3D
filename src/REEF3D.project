@@ -562,6 +562,7 @@
           <File Name="sflow_device_waves.h"/>
           <File Name="sflow_device_si_kernels.h"/>
           <File Name="sflow_device_turb_kernels.h"/>
+          <File Name="sflow_device_sub_kernels.h"/>
           <File Name="sflow.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FSF">
@@ -2348,6 +2349,7 @@
         <File Name="sflow_device_ex.cpp"/>
         <File Name="sflow_device_hull.cpp"/>
         <File Name="sflow_device_struc.cpp"/>
+        <File Name="sflow_device_sub.cpp"/>
         <File Name="sflow_device_nh.cpp"/>
         <File Name="sflow_device_metal.cpp"/>
         <VirtualDirectory Name="Turbulence">
