@@ -510,13 +510,15 @@ void nhflow_device_mb::cl_state()
     fill({S_CDE,S_ETI,S_CPH});
 
     for(int l=1; l<=maxlev; ++l)
+    lv_fill(l,0,{S_CPH});
+
+    for(int l=1; l<=maxlev; ++l)
     {
         nhf_host_par K = *dev[0]->H0;
         K.n = int(lvf[l].n);
         K.a[0] = int(lvf[l].off);
         K.a[4] = int(cs[0].oLT);
         dev[0]->run(NHK_clfe,K);
-        lv_fill(l,0,{S_CPH});
     }
 }
 

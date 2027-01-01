@@ -1427,6 +1427,24 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
         if(lv)
         si_nh_restrict();
         si_fill3(pgc,1,7690,[&](int g, int c) -> double* { return gsi(g)->PHI; });
+
+        // a hydrostatic column has no phi (nh_faces relies on it, the product takes none of it): also one around a patch,
+        // interpolated from non-hydrostatic ones further on. With it the rows of the state and the product differed in the
+        // columns next to the patch, and the solution of the system did not satisfy the rows (shallow water at the edge of a
+        // patch, 12 mm in the constraint rows; the levels there 0.2 mm off)
+        if(lv)
+        each([&](nhmb_grid &c)
+        {
+            nhflow_momentum_SI *m = c.m;
+            for(int n=0; n<c.N; ++n)
+            {
+                const int ii = c.cix[n], jj = c.ciy[n];
+                const size_t qb = (size_t)ii*c.ny + jj;
+                if(!c.own[qb] && !c.cov[qb] && !m->nAct[(size_t)(ii-c.q->imin)*c.q->jmax + (jj-c.q->jmin)])
+                for(int k=0; k<K; ++k)
+                m->PHI[m->lso + ii*m->lsi + jj*m->lsj + k] = 0.0;
+            }
+        });
     };
 
     // the residual F(x) of every grid with the cells around it filled (x in SLICELOOP4 order, c.xr)
