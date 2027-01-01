@@ -68,7 +68,7 @@ Compared with the wind tunnel tests of Molland and Turnock (propeller 0.8 m, rud
 | | J 0.94 | J 0.51 | J 0.36 | limit |
 |---|---|---|---|---|
 | slope of the rudder's lift, +-10 deg | +7.5 % | -4.5 % | -9.4 % | 10 % |
-| thrust with the rudder behind it | **+19 %** | +6.7 % | -14.7 % | 15 % |
+| thrust with the rudder behind it | **+16 %** | +4.6 % | **-16.3 %** | 15 % |
 | drag of the rudder at 10 deg | - | -12 % | - | 15 % |
 
 **Use it for:** the lift of a rudder up to about 10 deg behind a working propeller, and what changes from one design to another.
@@ -318,8 +318,8 @@ Unit test: `coral_scatter_test`, part `files` (a propeller and a force beside ha
 | | error |
 |---|---|
 | velocity and static pressure at the blades, two waves, heave and pitch | 6e-16 |
-| thrust and torque in slow waves (40 revolutions, J 0.50 to 0.61) against steady flow | 1.5 % at most, amplitude 1.6 % |
-| the same with a slipstream of fixed shape (`follow 0`) | amplitude 18 % too large |
+| thrust and torque in slow waves (40 revolutions, J 0.50 to 0.61) against steady flow | 0.7 % at most, amplitude 0.6 % |
+| the same with a slipstream of fixed shape (`follow 0`) | amplitude 17 % too large |
 | cavity in slow heave of 2 m against held depths | 2.7 %, where it grows fastest 7.3 % (limit 5 %, missed) |
 | a source of known modulation: sidebands, level against time | 0.0004, 0.013 dB |
 | first sidebands of a propeller in a ship's wake against steady runs at seven speeds, which leave out that the water of a wave goes up and down | 9.9 dB (limit 0.5 dB, missed) |
@@ -335,9 +335,32 @@ Unit test: `coral_scatter_test`, part `files` (a propeller and a force beside ha
 | phase, to the heave | 10 deg | 50 deg | |
 
 * Amplitudes are right within a third from 1.15 ship lengths on, phases are not. In shorter waves the torque varies too much.
-* Nearly all of the variation comes from the waves' velocity at the propeller, the ship's motions give 0.1 to 2.1 % of the mean. `hull_length` makes the waves smaller at the stern but does not delay them, and the waves that the hull throws back and her motions make are not at the propeller. This is most likely what is missing; it was not proven.
+* Nearly all of the variation comes from the waves' velocity at the propeller, the ship's motions give 0.1 to 2.1 % of the mean. `hull_length` makes the waves smaller at the stern but does not delay them, and the waves that the hull throws back and her motions make are not at the propeller. With them (`hull_waves`, below) the amplitude is right in long waves, the phase only in part.
 * In irregular waves the run is the sum of the regular answers (2 % in the standard deviation, correlation 0.996).
 * The sidebands of the ship's sound have no measurement to compare with. With a computed cavity they are an upper bound, as the cavity.
+
+### The ship's own waves at the propeller: `hull_waves` (2027-01-01)
+
+    seakeeping kcs panel kcs.gdf ... method rankine ... database kcs.db hull_waves kcs_own.txt -111 0 -6.7 3.95      (once; the place: the hub, R of the propeller)
+    propeller P body ship file kp505.txt ... speed 12.35 wake_field wake.txt in_waves hull_waves kcs_own.txt
+
+In place of `hull_length`: the waves that the hull scatters and those of her motions, velocity and pressure, added to the incident ones at the blades. Her motions are those of the run, with a memory as in Cummins' equation. The table is made for
+one speed, one size and one water depth; the run stops where they do not fit (speed 2 %, depth of the hub 0.25 R, radius 0.8 to 2 times that of the propeller). Waves from ahead and from the sides that the table has. The line of the run
+says what the table leaves out: points near the stern boss are the worst, at the blades of the KCS it is 1 to 6 %. Methods: `hydro/coral_hull_waves.h`, `panel/coral_panel_own_waves.h`.
+
+**Against the KCS in head waves**, the runs of the table above again (`acoustics/validation/12b_kcs_hull_waves`): variation of the torque in % of its mean, and the error of its phase:
+
+| wave over ship length | 0.65 | 1.15 | 1.37 |
+|---|---|---|---|
+| Osaka: `hull_length`, `hull_waves`, measured | 3.1, 2.5, 1.1 | 3.9, 5.1, 4.6 | 5.0, 6.8, 7.1 |
+| phase: `hull_length`, `hull_waves` | 8, 21 deg | 30, 12 deg | 49, 39 deg |
+| Southampton: `hull_length`, `hull_waves`, measured | 1.5, 1.2, 1.1 | 3.7, 4.5, 4.0 | |
+| phase, to the heave | 10, 24 deg | 50, 27 deg | |
+
+* In long waves the size of the torque is right within 9 % (the thrust varies 18 to 35 % too much), in the short ones it is still up to 2.3 times too large. The phase is better in long waves and worse in short ones.
+* A part of that is luck: the computed heave at 1.15 is 48 deg off. With the ship moved as measured the phase of the torque is 27 deg off at 1.15 and 54 deg at 1.37 (`hull_length`: 31 and 63). What is left is not explained; the wake that changes while the ship pitches is not modelled.
+
+Unit test: `coral_hull_waves_test` (34 of 34 planted errors found).
 
 **Not modelled:** a propeller that draws air or leaves the water. The run stops with a message when the centre is less than `immersion` radii deep (1.2; Kozlowska et al. 2020). Revolutions that change with the torque, a wake field that changes with the motions.
 

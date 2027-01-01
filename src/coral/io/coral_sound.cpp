@@ -780,7 +780,7 @@ void sound_output::write_broadband(const std::string &dir, const std::vector<ton
                              s->name.c_str(), sheet, vortices);
             for(const auto &k : s->model)
             {
-                std::fprintf(q, "# %s, %s: %s\n", s->name.c_str(), k->name().c_str(), k->note(k->of_vortex() ? outer : *at, s->f, s->p->flow().J()*s->p->flow().rate()*2.0*R, swept(i)).c_str());
+                std::fprintf(q, "# %s, %s: %s\n", s->name.c_str(), k->name().c_str(), k->note(k->of_vortex() ? outer : *at, s->f, s->p->flow().J()*s->p->flow().rate()*s->p->flow().geometry().D, swept(i)).c_str());
                 if(!k->of_layer()) continue;
                 // parts of the wetted area of both sides, over the times that are kept
                 double all = 0.0, on = 0.0, off = 0.0;

@@ -53,6 +53,7 @@ Architect: Hans Bihs
 #include"coral/panel/coral_panel_mesh.h"
 #include"coral/panel/coral_panel_solver.h"
 #include"coral/panel/coral_panel_resistance.h"
+#include"coral/panel/coral_panel_own_waves.h"
 #include"coral/panel/coral_panel_rankine.h"
 #include"coral/panel/coral_panel_hull_quay.h"
 #include"coral/panel/coral_panel_quay.h"
@@ -5514,6 +5515,16 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 rk.precond_overlap = it.get("precond_overlap", rk.precond_overlap);
                 if(rk.precond_block < 1000 || !(rk.precond_overlap >= 0.0))
                     it.fail("precond_block <n>: at least 1000; precond_overlap <grid steps>: not negative");
+                // hull_waves <file> <x y z> <R>: the ship's own waves around a place, for a propeller there (panel/coral_panel_own_waves.h); may repeat
+                struct own_place {std::string file; Vec3 c; double R;};
+                std::vector<own_place> own;
+                for(int i=it.find("hull_waves"); i>=0; i=it.find("hull_waves", i+1))
+                {
+                    own.push_back({it.word(i+1), Vec3(it.num(i+2), it.num(i+3), it.num(i+4)), it.num(i+5)});
+                    if(!rankine || !it.has("database") || it.has("pair") || it.has("ship2") || !rk.modes.empty()) it.fail("hull_waves <file> <x y z> <R>: method rankine, one ship, with a database, without mode");
+                    try {for(const Vec3 &x : own_wave_points(pm, own.back().c, own.back().R)) rk.probes.push_back(x);}
+                    catch(const std::exception &e) {it.fail(e.what());}
+                }
                 // before the solution, the words of a second ship and of the output
                 it.finish({"pair", "whole", "a2", "at", "scale", "cog2", "mass2", "gyration2", "inertia2", "roll_linear2", "roll_og2", "roll_bilge_keel2"},
                           {"ship2", "waterline", "equations", "database"});
@@ -5675,6 +5686,12 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     {
                         const double U = ro.U[iu];
                         so.U = U;
+                        // several speeds: _1, _2, .. before the extension
+                        auto per_speed = [&](std::string n)
+                        {
+                            const size_t dot = n.find_last_of('.');
+                            return ro.U.size() < 2 ? n : n.insert(dot == std::string::npos ? n.size() : dot, "_" + std::to_string(iu + 1));
+                        };
                         if(lift_per_U > 0.0) so.lift = lift_per_U*U;
                         if(so.lift > 0.0) std::printf("seakeeping %s: hull_lift b %.6g N s/m at x %.6g m\n", name.c_str(), so.lift, so.lift_x);
                         if(encounter)
@@ -5742,6 +5759,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                                     for(int d : {1, 3, 5}) {x.X(d) = -x.X(d); x.xi(d) = -x.xi(d);}
                                     for(size_t q=0; q<rk.modes.size(); ++q)
                                         if(rk.modes[q].parity() < 0) {x.X(6 + q) = -x.X(6 + q); x.xi(6 + q) = -x.xi(6 + q);}
+                                    if(!rk.probes.empty()) mirror_probes(rk.probes, x.probe);
                                 }
                             }
                             std::string dbf = it.word("database");
@@ -5752,6 +5770,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                                 dbf = dot == std::string::npos ? dbf + sfx : dbf.substr(0, dot) + sfx + dbf.substr(dot);
                             }
                             rs->database(rh, hb, so, drift=="far" ? std::vector<std::vector<double>>{} : rd).write(path(dbf));
+                            for(const own_place &q : own) own_waves(*rs, rk, rh, hb, U, q.c, q.R).write(path(per_speed(q.file)));
                             for(size_t j=0; j<hb.size(); ++j)
                             {
                                 std::fprintf(f, "# heading %.6g deg\n", hb[j]*180.0/M_PI);
@@ -5784,6 +5803,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                             }
                             if(!(U > 0.0)) it.fail("database: the speed must be positive (the zero-speed database: panel)");
                             rs->database(res, so, db_raw(res, so)).write(path(dbf));
+                            for(const own_place &q : own) own_waves(*rs, rk, {res}, {so.beta}, U, q.c, q.R).write(path(per_speed(q.file)));
                         }
                         for(const auto &r : res)
                         {

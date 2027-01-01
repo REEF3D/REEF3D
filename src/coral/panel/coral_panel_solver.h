@@ -273,6 +273,9 @@ namespace coral
         // pressure on the moving panel but for the motion through the gradient of the steady dynamic pressure
         struct hull_point {panel q; std::complex<double> p, ph;};
         std::vector<hull_point> hull_p;
+        // with rankine_options::probes: phi and grad phi (rows 4 i .. 4 i + 3 for point i) at the fixed points per unit of each mode, in the last
+        // column the diffracted wave per unit wave amplitude (without the incident wave), exp(-i we t). A mode that was not solved (antisymmetric, waves along x): 0
+        Eigen::MatrixXcd probe;
     };
     // these pressures as a VTK file: |p + ph|, its phase [deg] and the real and imaginary parts of p and p + ph, all
     // divided by rho g (per unit wave amplitude)

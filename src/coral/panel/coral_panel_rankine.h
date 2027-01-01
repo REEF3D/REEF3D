@@ -324,6 +324,8 @@ namespace coral
         // generalized modes (coral_panel_modes.h) after the six rigid ones, each symmetric or antisymmetric about y = 0
         // (flex_mode::parity; body ignored): n_j = u_j . n and m_j = n . [(W . grad) u_j - (u_j . grad) W] at the centroids
         std::vector<flex_mode> modes;
+        // points of the water, outside the hull and below z = 0, where the potential of the ship's own waves is wanted (seakeeping_result::probe); not with pair, ships
+        std::vector<Vec3> probes;
         // the weight for the stiffness of the still-water loads on the modes (flex_geometric), as panel_options
         double mode_mass = 0.0, mode_zg = 0.0;
         bool verbose = true;
@@ -360,7 +362,8 @@ namespace coral
         // force T xi with A_ij = -rho int psi_j n_i, B_ij = -rho int (chi_j + W . grad psi_j) n_i,
         // C_ij = -rho int (W . grad chi_j) n_i (dpsi_j/dn = n_j, dchi_j/dn = m_j); with Tuck's theorem (direct_pressure
         // false) B_ij = rho int (m_i psi_j - chi_j n_i), C_ij = rho int m_i chi_j
-        struct infinite_limit {MatX A, B, C;};
+        // pn, pm: psi_j, grad psi_j and chi_j, grad chi_j at the probes (4 rows per point, a column per mode)
+        struct infinite_limit {MatX A, B, C, pn, pm;};
         infinite_limit infinite_frequency(double U) const;
         // the steady pressure's restoring at speed U (rankine_options::steady_restoring), ND x ND, about the reference point
         MatX steady_restoring(double U) const;

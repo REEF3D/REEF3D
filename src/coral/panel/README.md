@@ -22,6 +22,7 @@ collocation at the centroids). It writes the hydrodynamic database of `hydro/` (
 | `coral_panel_images` | a Rankine source panel with its images in y = 0, z = 0, a flat sea bed and the two walls of a tank (`panel_images`): the steady flow and the seakeeping |
 | `coral_panel_resistance` | the steady wave resistance of a ship in calm deep water at a fixed position or at its running sinkage and trim (`running_trim`: the hull moved and cut at the water level, solved again until weight, buoyancy and the dynamic force balance); Dawson's solution also gives the dynamic vertical force and trim moment and from them the sinkage and trim by linear hydrostatics (KCS, Fn 0.227 - 0.282: sinkage within 7 %, trim within 15 % of the measured, validation/13_kcs): Michell's thin-ship integral on the panel mesh (each panel integrated exactly) and Dawson's method (double-body flow, Rankine sources on the hull, its images and the still water plane, the free-surface condition linearised about the double-body flow with an upwind 4-point difference along the grid lines); pressure integral, waterline term, elevation |
 | `coral_panel_nonlinear` | `nonlinear_waves` (`resistance ... method nonlinear`): the steady waves of a ship with both conditions on the wave surface itself and the hull wet up to the wave (Raven's raised panels, 1996): 5 to 9 iterations; also free to sink and trim. Needs the hull above the water too. A transom in the mesh runs dry if its edge is less than 0.3 U^2/(2 g) above the still water: the surface behind it starts at the edge (7 to 20 iterations); an iteration that diverges starts again, with lower source panels or smaller steps. `depth` and `tank_width`: a flat bed and vertical walls, for squat (images; a source sheet behind the grid keeps the discharge of the canal). Slender hull in a canal within 4 % of Tuck's theory (unit test). Wigley hull and KCS (Fn 0.195 - 0.282, free to sink and trim) against measurements: CORAL/validation/130; squat of the KCS in two shallow tanks: CORAL/validation/136 |
+| `coral_panel_own_waves` | the waves that a ship makes herself around one place, e.g. her propeller (`seakeeping ... hull_waves`): points, limit of high frequency, the table of `hydro/coral_hull_waves` |
 | `coral_panel_modes` | generalized modes (`flex_mode`): beam shapes (stations along x with the translation and rotation of the section) from a linear analysis' `mode_shapes.dat`, of a uniform free-free beam, or given; the displacement of a hull point and its gradient |
 | `coral_panel_solver` | the influence matrices, radiation and diffraction at each frequency (OpenMP), A_inf, the buoyancy part of the restoring matrix, the volume and centre of buoyancy; infinite and finite depth; mean drift forces and moments (far field by momentum in surge and sway, control surface in surge, sway and yaw, near field by pressure in all six modes), the body fixed or free; the difference-frequency QTF; the symmetry about y = 0 |
 | `coral_section_waves` | linear waves past the cross-section of a long floating body in 2D (`section_waves`): transmission, reflection, motions, forces, free and held still, oblique waves; see the end of this file |
@@ -410,7 +411,7 @@ analysis.
 seakeeping <name> panel <mesh | wigley ...> (froude ... | speeds ...) (wavelengths <min/L> <max/L> <n> | frequencies ...)
            [heading <deg>] [mass <m>] [cog <x y z>] [ref <x y z> | ref cog] (gyration <kxx kyy kzz> | inertia ...) [free <modes>]
            [m_range <r>] [m_panel <c>] [lid]
-           [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>]]
+           [method <encounter | rankine>] [save <file>] [database <file> [drift <far | near | uniform>] [hull_waves <file> <x y z> <R>]...]
            [roll_linear <B44>] [roll_ikeda [roll_stations <n>] [roll_og <OG>] [roll_bilge_keel <b> <x0> <x1>] [roll_nu <nu>]
             (roll_amplitude <deg> | roll_wave_amplitude <a>)]   with ship2: [roll_linear2 <B44>] [roll_og2 <OG>] [roll_bilge_keel2 <b> <x0> <x1>]
   rankine: [depth <h>] [tank <W>] [neumann_kelvin] [uniform_fade <x0> <x1>] ... [fade_potential] [frequency_threads <n>] [waterline <file>]
@@ -844,6 +845,16 @@ both sides with the fields as cell data; off by default, no cost beyond the file
   RIOS and the comparison with the load cells: fnpf-coral validation/13_kcs, "Pressure on the hull". With that term X3
   changes by -17 / -10 / -4 % on KCS at lambda/L 1.15 / 1.33 / 2.0 and by up to 40 - 60 % in short waves; against the RIOS load
   cells it is better at lambda/L >= 0.8 and worse at 0.5 - 0.7 (rms the same). X is therefore left as it is.
+
+**The ship's own waves at one place (`hull_waves <file> <x y z> <R>`; 2027-01-01).** With `method rankine` and a database (one ship, no modes) the
+velocity and the pressure of the waves that the ship scatters and that her motions make, at up to 75 points that move with the ship within R of the
+place (and their mirror images), per frequency, with the limit of high frequency that the time domain needs. For a propeller:
+`propeller ... in_waves hull_waves <file>` (`io/README.md`). Off by default; the database is the same with and without it (KCS: 4e-10, the spread of
+the iterative solver). KCS, 38 frequencies, one place: 19 min with 12 threads.
+- Water through the hull at the panels' centres: 2.8 % of the speed by the motions, 0.9 % by the waves (Wigley, unit test `coral_hull_waves_test`).
+- Forces integrated from these pressures against those of the solver: 5e-6 (motions), 4e-6 (waves); the limit of high frequency gives the solver's
+  added mass, damping and restoring within 2e-5.
+- The solver's Froude-Krylov force uses the uniform stream only (see `hull_pressure` above), the table the steady flow W; the test accounts for it.
 
 **Relative wave elevation at the waterline (`waterline <file>`; 2026-12-13).** With the near field the relative
 elevation at the middle of each waterline edge is written per unit wave amplitude, a block per frequency: the whole one

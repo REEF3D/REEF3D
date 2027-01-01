@@ -24,6 +24,9 @@ Author: Ahmet Soydan
 #include"coral/io/coral_input_prop.h"
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_parallel.h"
+#include"coral/core/coral_rotation.h"
+#include"coral/core/coral_state.h"
+#include"coral/hydro/coral_hull_waves.h"
 #include"coral/hydro/coral_waves.h"
 #include"coral/io/coral_hull_pressure.h"
 #include"coral/io/coral_hull_propeller.h"
@@ -36,6 +39,7 @@ Author: Ahmet Soydan
 #include<algorithm>
 #include<cmath>
 #include<cstdio>
+#include<fstream>
 
 namespace coral
 {
@@ -83,6 +87,50 @@ namespace
         return s;
     }
 
+    // the ship's own waves of a table of the seakeeping solver (hydro/coral_hull_waves.h) at the propeller: her motion about where she is at the start, in the axes of the table
+    // (x ahead along the shaft, z up, its place at the hub)
+    class ship_waves : public prop_load_settings::sea_settings::own_waves
+    {
+    public:
+        ship_waves(const hull_wave_table &t, const rigid_body &b, const Vec3 &hub, const Vec3 &ahead, const Vec3 &stream, std::shared_ptr<const wave_field> waves)
+            : h_(t, std::move(waves), std::atan2(ahead(1), ahead(0))), stream_(stream), R0_(b.R)
+        {
+            A_.col(0) = Vec3(ahead(0), ahead(1), 0.0).normalized();
+            A_.col(2) = Vec3::UnitZ();
+            A_.col(1) = A_.col(2).cross(A_.col(0));
+            hub_ = b.to_body(hub);
+            ref0_ = hub + A_*(t.ref - t.centre);
+            ref_ = b.to_body(ref0_);
+        }
+        void move(double t, const Vec3 &x, const Mat3 &R, const Vec3 &v, const Vec3 &w) override
+        {
+            Eigen::Matrix<double,6,1> xi, rate;
+            xi << A_.transpose()*(x + R*ref_ - ref0_), A_.transpose()*log_so3(R*R0_.transpose());
+            rate << A_.transpose()*(v + R*w.cross(ref_)), A_.transpose()*(R*w);
+            x_ = x + R*hub_;
+            R_ = R*R0_.transpose()*A_;
+            h_.move(t, xi, rate, x_ - stream_*t);
+        }
+        void at(const Vec3 &x, Vec3 &u, double &p) const override
+        {
+            h_.at(R_.transpose()*(x - x_), u, p);
+            u = A_*u;
+        }
+        void save(std::vector<double> &v) const override {state_out o{v}; o.m(x_); o.m(R_); h_.save(v);}
+        bool load(const std::vector<double> &v, size_t &k) override
+        {
+            state_in o{v, k};
+            o.m(x_); o.m(R_);
+            k = o.k;
+            return o.ok && h_.load(v, k);
+        }
+        const hull_waves &field() const {return h_;}
+    private:
+        hull_waves h_;
+        Vec3 stream_, hub_, ref_, ref0_, x_ = Vec3::Zero();     // in the body's axes: the hub, the reference point; the latter at the start, the hub now
+        Mat3 R0_, A_, R_ = Mat3::Identity();
+    };
+
     // the waves at the propeller, with what the hull leaves of them
     prop_load_settings::sea_settings sea_of(const input_item &it, const Vec3 &downstream, const std::shared_ptr<const wave_field> &waves)
     {
@@ -100,6 +148,31 @@ namespace
         s.waves = [w](const Vec3 &x, double t, Vec3 &u, double &p) {Vec3 du; w->kinematics(x, t, u, du, p);};
         s.surface = [waves](double x, double y, double t) {return waves->elevation(x, y, t);};
         return s;
+    }
+
+    std::shared_ptr<ship_waves> own_of(const model &m, const input_item &it, const prop_load_settings &s, double R, const std::string &dir, const std::shared_ptr<const wave_field> &waves)
+    {
+        if(it.has("hull_length") || it.has("wave_factor")) it.fail("hull_waves has what the hull leaves of the waves in it: without hull_length and wave_factor");
+        hull_wave_table t;
+        const std::string file = in_folder(it.word("hull_waves"), dir);
+        try {t = hull_wave_table::read(file);}
+        catch(const std::exception &e) {it.fail(e.what());}
+        const Vec3 d = s.downstream.normalized(), stream = s.speed*d;
+        char l[400];
+        auto fail = [&](const char *f, double a, double b) {std::snprintf(l, sizeof(l), f, a, b); it.fail("hull_waves " + it.word("hull_waves") + l);};
+        if(!(std::fabs(s.speed*std::hypot(d(0), d(1)) - t.speed) <= 0.02*std::max(t.speed, 1e-9))) fail(": made for a ship at %.4g m/s, 'speed' gives %.4g m/s: the ship stays where she is, the water moves", t.speed, s.speed);
+        if(!(std::fabs(s.hub(2) - t.centre(2)) <= 0.25*R)) fail(": made for a propeller %.4g m below the surface, the hub is at %.4g m", -t.centre(2), -s.hub(2));
+        if(!(t.radius > 0.8*R && t.radius < 2.0*R)) fail(": for a radius of %.4g m, that of the propeller is %.4g m: 0.8 to 2 times", t.radius, R);
+        if(waves && ((waves->depth() > 0.0) != (t.depth > 0.0) || std::fabs(waves->depth() - t.depth) > 0.02*std::fabs(t.depth)) && (waves->depth() > 0.0 || t.depth > 0.0))
+            fail(": made for the depth %.4g m, the waves have %.4g m (-1: deep)", t.depth, waves->depth());
+        std::shared_ptr<ship_waves> w;
+        try {w = std::make_shared<ship_waves>(t, m.body(s.body), s.hub, -d, stream, waves);}
+        catch(const std::exception &e) {it.fail(e.what());}
+        const hull_waves &f = w->field();
+        std::printf("propeller %s: waves of the hull from %s: encounter frequencies %.4g to %.4g rad/s; left out by the polynomials around it %.1f %%, by the memory of %.3g s %.1f %%%s\n", it.word(1).c_str(),
+                    it.word("hull_waves").c_str(), t.w.front(), t.w.back(), 100.0*f.field_error(), f.memory(), 100.0*f.memory_error(),
+                    f.beyond() > 0.01 ? (", " + std::to_string((int)std::lround(100.0*f.beyond())) + " % of the energy of the waves is beyond these frequencies").c_str() : "");
+        return w;
     }
 
     void add_propeller(model &m, const input_item &it, double rho, const std::string &dir, bool check_only, const std::shared_ptr<const wave_field> &waves)
@@ -161,10 +234,12 @@ namespace
         if(it.has("in_waves"))
         {
             s.sea = sea_of(it, s.downstream, waves);
+            // while the input is only looked through a line before this one may not have written the file yet
+            if(const std::string f = it.has("hull_waves") ? in_folder(it.word("hull_waves"), dir) : ""; !f.empty() && !(check_only && !std::ifstream(f))) s.sea->own = own_of(m, it, s, geometry(it, dir).tip_radius(), dir, waves);
             s.flow.follow = it.get("follow", 0.2);
             if(!(s.flow.follow >= 0.0 && s.flow.follow < 0.5)) it.fail("follow: between 0 and 0.5");
         }
-        else for(const char *w : {"hull_length", "wave_factor", "immersion", "follow"}) if(it.has(w)) it.fail(std::string(w) + " belongs to in_waves");
+        else for(const char *w : {"hull_length", "wave_factor", "hull_waves", "immersion", "follow"}) if(it.has(w)) it.fail(std::string(w) + " belongs to in_waves");
         const prop_geometry g = geometry(it, dir);
         it.finish();
         if(check_only) return;

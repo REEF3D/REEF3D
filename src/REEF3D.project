@@ -1053,6 +1053,7 @@
           <File Name="coral/hydro/coral_pile_flow.h"/>
           <File Name="coral/hydro/coral_hull_flow.h"/>
           <File Name="coral/hydro/coral_fluid_load.h"/>
+          <File Name="coral/hydro/coral_hull_waves.h"/>
           <File Name="coral/hydro/coral_hydro_db.h"/>
           <File Name="coral/hydro/coral_hull_slam.h"/>
           <File Name="coral/hydro/coral_hull_strips.h"/>
@@ -1084,6 +1085,7 @@
           <File Name="coral/panel/coral_panel_hmatrix.h"/>
           <File Name="coral/panel/coral_panel_mesh.h"/>
           <File Name="coral/panel/coral_panel_modes.h"/>
+          <File Name="coral/panel/coral_panel_own_waves.h"/>
           <File Name="coral/panel/coral_panel_nonlinear.h"/>
           <File Name="coral/panel/coral_panel_rankine.h"/>
           <File Name="coral/panel/coral_panel_resistance.h"/>
@@ -3021,6 +3023,7 @@
           <File Name="coral/hydro/coral_pile_flow.cpp"/>
           <File Name="coral/hydro/coral_hull_flow.cpp"/>
           <File Name="coral/hydro/coral_fluid_load.cpp"/>
+          <File Name="coral/hydro/coral_hull_waves.cpp"/>
           <File Name="coral/hydro/coral_hydro_db.cpp"/>
           <File Name="coral/hydro/coral_hull_slam.cpp"/>
           <File Name="coral/hydro/coral_hull_strips.cpp"/>
@@ -3048,6 +3051,7 @@
           <File Name="coral/panel/coral_panel_hull_potential.cpp"/>
           <File Name="coral/panel/coral_panel_mesh.cpp"/>
           <File Name="coral/panel/coral_panel_modes.cpp"/>
+          <File Name="coral/panel/coral_panel_own_waves.cpp"/>
           <File Name="coral/panel/coral_panel_nonlinear.cpp"/>
           <File Name="coral/panel/coral_panel_rankine.cpp"/>
           <File Name="coral/panel/coral_panel_resistance.cpp"/>

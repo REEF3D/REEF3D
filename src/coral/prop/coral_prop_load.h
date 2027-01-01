@@ -44,6 +44,7 @@ Author: Ahmet Soydan
 // In waves (sea_settings; the waves themselves are given as functions, so this folder knows none): the velocity of the water in the waves is added to what comes to the blades, not
 // times the wake field: the wake is that of the ship's own speed (Ueno, Tsukada and Tanizawa 2013 as quoted by the ITTC Specialist Committee on Manoeuvring in Waves, eq. 3). The waves
 // are those of the water that moves with 'speed': for a body that stays where it is in a current (a ship in axes that move with it) they come at the encounter frequency.
+// own_waves: the waves that the ship makes herself (scattered, and by her motions) are added in the same way, velocity and pressure; given as an object, as this folder knows no ships.
 // The static pressure of a computed cavity follows the depth: that of every point now minus that at the centre at the start, with the pressure of the waves. So it also changes
 // with the angle of a blade, as without waves. Waves and their pressure rise over the first revolution, the depth does not. The wake follows the speed (prop_settings::follow).
 // A run stops with a message when the immersion of the centre over the radius falls below 'immersion': air drawn in and a propeller that leaves the water are not modelled. In
@@ -90,6 +91,16 @@ namespace coral
             std::function<void(const Vec3 &x, double t, Vec3 &u, double &p)> waves;
             std::function<double(double x, double y, double t)> surface;
             double immersion = 1.2;                     // of the centre over the radius, below it the run stops
+            // the waves that the ship of the propeller makes herself: move: at a step of the propeller, with the ship in this state; at: then at a global point near the propeller
+            struct own_waves
+            {
+                virtual ~own_waves() = default;
+                virtual void move(double t, const Vec3 &x, const Mat3 &R, const Vec3 &v, const Vec3 &w) = 0;     // of the body, v at its CoG, w in its axes
+                virtual void at(const Vec3 &x, Vec3 &u, double &p) const = 0;
+                virtual void save(std::vector<double>&) const = 0;
+                virtual bool load(const std::vector<double>&, size_t &k) = 0;
+            };
+            std::shared_ptr<own_waves> own;
         };
         std::optional<sea_settings> sea;
     };
@@ -152,7 +163,7 @@ namespace coral
         Vec3 water_at(const Vec3 &X) const;                             // relative to the propeller at now_, in its frame
         std::vector<prop_surface> global(const std::vector<prop_surface>&) const;       // of the propeller's axes into global ones, now_
         void make_turbulence();
-        void wave(const Vec3 &x, Vec3 &u, double &p) const;     // at a global point at the last step, in global axes, with their rise at the start
+        void wave(const Vec3 &x, Vec3 &u, double &p) const;     // at a global point at the last step, in global axes, with their rise at the start; with the ship's own
         void look_at_surface();                                 // the immersion now; stops the run
 
         std::string name_;

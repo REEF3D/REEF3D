@@ -25,7 +25,7 @@ Author: Ahmet Soydan
 //   propeller <name> body <b | ground> file <geometry> hub <x y z> rps <n> [downstream <x y z>] [speed <m/s>] [wake_field <file>]
 //        [wake_continuity <2>] [cavity <file> | cavitation <Pa> [smooth]] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>]
 //        [wake_length <revs> <far revs>] [turbulence <w> <length> [turbulence_seed <k>] [turbulence_waves <600>]]
-//        [in_waves [hull_length <L> | wave_factor <1>] [immersion <1.2>] [follow <0.2>]]
+//        [in_waves [hull_waves <file> | hull_length <L> | wave_factor <1>] [immersion <1.2>] [follow <0.2>]]
 //        (a propeller at constant revolutions by an unsteady panel method, potential flow; geometry: file format in
 //        coral/prop/coral_prop_geometry.h; hub: its centre; downstream -1 0 0: along the shaft, for a ship that goes to +x; the water
 //        comes from the motion of the body and speed, that of the water along the shaft (0; a propeller in a tunnel: body ground);
@@ -50,7 +50,10 @@ Author: Ahmet Soydan
 //        seeds: other turbulence of the same kind (default: 1 for the first propeller, 2 for the second);
 //        in_waves: CORAL's waves (lines 'waves'; without them still water) at the propeller: their velocity, the static pressure that changes with the depth and the waves (for
 //        cavitation <Pa>, that at the hub's centre at the start), a slipstream that follows the speed (follow: shapes of it at so much less and more of the speed, 0: it does not), and a stop
-//        with a message when the centre comes closer to the surface than immersion times the radius. hull_length: what the hull leaves of waves from ahead at its stern, 0.2 l + 0.5,
+//        with a message when the centre comes closer to the surface than immersion times the radius. hull_waves: the waves that the ship makes herself at her stern, scattered and by her
+//        motions, added to the incident ones, from a file of 'seakeeping ... database <..> hull_waves <file> <x y z> <R>' (coral/hydro/coral_hull_waves.h): made at this speed, at this size
+//        of the ship, the place there is the hub here, the bow opposite to downstream; the ship stays where she is, 'speed' moves the water; the waves follow from her motion in this run.
+//        hull_length (without such a file): what the hull leaves of waves from ahead at its stern, 0.2 l + 0.5,
 //        l the wave length over L |cos(direction)|, 1 above 2.5 (Ueno, Tsukada and Tanizawa 2013, as in eq. 4 of the ITTC Specialist Committee on Manoeuvring in Waves); wave_factor: the same
 //        factor for all waves. The height of the surface is that of the waves without the hull. With 'speed' the waves move with that water: a body that stays where it is meets
 //        them at the encounter frequency, as with a seakeeping database at speed. Two more channels _immersion (centre over radius) _static [Pa] (at the centre, minus that at the start);

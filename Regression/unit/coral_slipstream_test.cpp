@@ -344,7 +344,7 @@ static void test_stream()
     };
     const double x1 = 0.08, x2 = 0.16, x3 = 0.27, f1 = flux(x1), f2 = flux(x2), f3 = flux(x3);
     check(std::max({f1, f2, f3})/std::min({f1, f2, f3}) < 1.03, fmt("water through the contracted stream at 0.7, 1.4, 2.4 R: %.3f %.3f %.3f of the undisturbed one", f1, f2, f3));
-    const double kt = a.value("P_KT"), J = Va/(rps*2.0*R), CT = 8.0*kt/(M_PI*J*J), far = std::sqrt(1.0 + CT), rc = std::sqrt(0.5*(1.0 + far)/far);
+    const double kt = a.value("P_KT"), J = Va/(rps*p.flow().geometry().D), CT = 8.0*kt/(M_PI*J*J), far = std::sqrt(1.0 + CT), rc = std::sqrt(0.5*(1.0 + far)/far);
     check(s.radius(0.0) == 1.0 && s.radius(x1) > s.radius(x2) && s.radius(x2) > s.radius(x3) && std::fabs(s.radius(x3)/rc - 1.0) < 0.05,
           fmt("contraction at 0.7, 1.4, 2.4 R: %.3f %.3f %.3f, momentum theory far behind %.3f (CT %.2f)", s.radius(x1), s.radius(x2), s.radius(x3), rc, CT));
     check(std::fabs(s.speed(x3)/(Va*far) - 1.0) < 0.08, fmt("mean speed over the wide circle 2.4 R behind %.3f, momentum theory %.3f", s.speed(x3)/Va, far));

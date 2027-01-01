@@ -200,7 +200,7 @@ static void test_water()
         a.p->channel_values(a.m, t, v);
         const Vec3 x = a.p->there(Vec3::Zero()), y = x - U*t;
         check(names.size() == v.size() && names.back() == "P_static" && std::fabs(v.back() - 1000.0*a.p->static_pressure(Vec3::Zero())) < 1e-9
-              && std::fabs(v[v.size() - 2] - (a.w.elevation(y(0), y(1), t) - x(2))/R) < 1e-9 && std::fabs(v[4] - a.p->flow().water(Vec3::Zero())(0)/(12.0*2.0*R)) < 1e-9, "channels: immersion, static pressure, J with the waves");
+              && std::fabs(v[v.size() - 2] - (a.w.elevation(y(0), y(1), t) - x(2))/R) < 1e-9 && std::fabs(v[4] - a.p->flow().water(Vec3::Zero())(0)/(12.0*a.p->flow().geometry().D)) < 1e-9, "channels: immersion, static pressure, J with the waves");
     }
     // a body that stays in water that flows, and one that goes through water at rest: the same
     ride a, b;
@@ -249,7 +249,7 @@ static void test_hull()
         std::vector<double> s;
         for(int i = 0; i < 48; ++i) {q->commit(c.m, (i + 1)/576.0, 1.0/576.0);}
         q->channel_values(c.m, 48/576.0, s);
-        return s[4]*12.0*2.0*shape().tip_radius() - 1.9;
+        return s[4]*12.0*shape().D - 1.9;
     };
     const double L = 4.0, T = 1.5, k = 4.0*M_PI*M_PI/(T*T*9.81), l = 2.0*M_PI/(k*L*std::cos(M_PI/6.0));
     const double full = J("", T), part = J("hull_length 4", T), half = J("wave_factor 0.5", T), longer = J("hull_length 0.5", T);

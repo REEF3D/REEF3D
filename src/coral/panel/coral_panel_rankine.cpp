@@ -242,6 +242,7 @@ rankine_seakeeping::rankine_seakeeping(const panel_mesh &m, const rankine_option
     yc = pair ? o.pair : 0.0;
     if(o.pair < 0.0) throw std::runtime_error("seakeeping (Rankine): pair: the offset of ship A's centre plane must be positive");
     // in the ship's axes the flow about the hull must be tangent to it (W . n = 0) and psi a potential
+    if(!o.probes.empty() && (whole || o.pair != 0.0)) throw std::runtime_error("seakeeping (Rankine): probes: one ship only");
     if(o.near_body && (whole || o.pair != 0.0 || !o.modes.empty()))
         throw std::runtime_error("seakeeping (Rankine): near_body: one ship, rigid modes");
     if(o.near_body && (!o.double_body || !o.fade.empty() || !o.near_fade.empty() || o.steady_wave > 0.0))
@@ -708,7 +709,8 @@ rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double
     std::vector<VecX> nj, mj;
     hull_modes(U, nj, mj);
     const std::vector<int> &sgn = par;
-    infinite_limit r{MatX::Zero(ND, ND), MatX::Zero(ND, ND), MatX::Zero(ND, ND)};
+    const int np = (int)o.probes.size();
+    infinite_limit r{MatX::Zero(ND, ND), MatX::Zero(ND, ND), MatX::Zero(ND, ND), MatX::Zero(4*np, ND), MatX::Zero(4*np, ND)};
     const double rho = o.rho;
     if(whole) throw std::runtime_error("seakeeping (Rankine): ships: no infinite-frequency limit yet");
     for(int p = 1; p >= -1; p -= 2)
@@ -733,6 +735,18 @@ rankine_seakeeping::infinite_limit rankine_seakeeping::infinite_frequency(double
         }
         const Eigen::MatrixXd sig = M.partialPivLu().solve(rhs);
         const Eigen::MatrixXd ph = S*sig;    // psi, chi on the hull
+        for(int a = 0; a < np; ++a)
+        {
+            MatX G4(4, nH);
+            for(int j = 0; j < nH; ++j)
+            {
+                double sv;
+                G4.block<3,1>(1, j) = f4*panel_images(hull[j], o.probes[a], false, p, -1, sv, o.depth, o.tank);
+                G4(0, j) = f4*sv;
+            }
+            const MatX v = G4*sig;
+            for(int c = 0; c < nr; ++c) {r.pn.block<4,1>(4*a, modes[c]) = v.col(c); r.pm.block<4,1>(4*a, modes[c]) = v.col(nr + c);}
+        }
         // direct: W . grad psi, W . grad chi on the hull (the normal part of the body condition)
         Eigen::MatrixXd wg, fl[3];       // fl: (W . n) grad psi, grad chi (hull_flux)
         const bool flux = o.direct_pressure && o.hull_flux;
@@ -2248,6 +2262,27 @@ std::vector<seakeeping_result> rankine_seakeeping::solve_we(const seakeeping_opt
                 }
                 cphA.row(a) = is.cast<cplx>()*sigA;
                 for(int d = 0; d < 3; ++d) cvA[d].row(a) = ig[d].cast<cplx>()*sigA;
+            }
+        }
+        // the probes
+        if(!o.probes.empty())
+        {
+            const int np = (int)o.probes.size();
+            Eigen::MatrixXd G4(4*np, N);
+#pragma omp parallel for schedule(dynamic, 4)
+            for(int a = 0; a < np; ++a)
+                for(int j = 0; j < N; ++j)
+                {
+                    double sv;
+                    G4.block<3,1>(4*a + 1, j) = f4*panel_images(j < nH ? hull[j] : fs[j - nH], o.probes[a], false, p, 0, sv, o.depth, o.tank);
+                    G4(4*a, j) = f4*sv;
+                }
+            const Eigen::MatrixXcd v = G4.cast<cplx>()*sigA;
+            for(int iw = 0; iw < nw; ++iw)
+            {
+                if(res[iw].probe.size() == 0) res[iw].probe = Eigen::MatrixXcd::Zero(4*np, ND + 1);
+                for(int c = 0; c < nr; ++c) res[iw].probe.col(modes[c]) = v.col(c);
+                res[iw].probe.col(ND) += v.col(nr + iw);
             }
         }
         // a heading's columns: the modes' and its diffraction

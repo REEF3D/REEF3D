@@ -80,7 +80,7 @@ Vec3 prop_load::water_at(const Vec3 &X) const
     const Mat3 A = now_.R*A_*S_;
     Vec3 u = A.transpose()*(water() - now_.v - now_.R*now_.w.cross(sh_ + A_*(S_*X)));
     if(outside) u += A.transpose()*outside(now_.x + now_.R*(sh_ + A_*(S_*X)));
-    if(s_.sea && s_.sea->waves && k_ > 0)
+    if(s_.sea && (s_.sea->waves || s_.sea->own) && k_ > 0)
     {
         Vec3 w;
         double p;
@@ -97,9 +97,17 @@ void prop_load::wave(const Vec3 &x, Vec3 &u, double &p) const
 {
     u.setZero();
     p = 0.0;
-    if(!s_.sea || !s_.sea->waves) return;
+    if(!s_.sea || (!s_.sea->waves && !s_.sea->own)) return;
     // the waves are in the water, which may move
-    s_.sea->waves(x - water()*time(), time(), u, p);
+    if(s_.sea->waves) s_.sea->waves(x - water()*time(), time(), u, p);
+    if(s_.sea->own)
+    {
+        Vec3 v;
+        double q;
+        s_.sea->own->at(x, v, q);
+        u += v;
+        p += q;
+    }
     const double q = std::min(1.0, (double)k_/s_.flow.steps), g = q*q*q*(10.0 + q*(6.0*q - 15.0));
     u *= g;
     p *= g;
@@ -147,13 +155,14 @@ void prop_load::initialize(const model &m, double t0)
     t0_ = t0;
     k_ = unsolved_ = 0;
     old_ = now_ = of(m.body(s_.body));
-    const double J = wm_*advance()/(s_.n*2.0*R_);
+    const double J = wm_*advance()/(s_.n*p_->geometry().D);
     if(!(J > 0.05)) throw std::runtime_error("propeller " + name_ + ": the water must come along the shaft from ahead at the start (J " + std::to_string(J)
                                              + "): give the body a velocity or the propeller a speed");
     drift_ = 0.0;
     speed0_ = speed_ = wm_*advance();
     hub0_ = there(Vec3::Zero());
     look_at_surface();
+    if(s_.sea && s_.sea->own) s_.sea->own->move(time(), now_.x, now_.R, now_.v, now_.w);
     if(s_.sea) p_->set_static([this](const Vec3 &X) {return static_pressure(X);});
     make_turbulence();
     p_->start([this](const Vec3 &X) {return water_at(X);}, s_.n);
@@ -219,6 +228,7 @@ void prop_load::commit(const model &m, double t, double dt)
         speed_ = wm_*advance();
         drift_ += 0.5*h*(before + speed_);
         look_at_surface();
+        if(s_.sea && s_.sea->own) s_.sea->own->move(time(), now_.x, now_.R, now_.v, now_.w);
         p_->step();
         if(const prop_vapour *c = p_->vapour(); c && !c->converged())
         {
@@ -261,7 +271,7 @@ void prop_load::channel_names(std::vector<std::string> &n) const
 
 void prop_load::channel_values(const model&, double, std::vector<double> &v) const
 {
-    const double D = 2.0*R_, q = s_.flow.rho*s_.n*s_.n*std::pow(D, 4);
+    const double D = p_->geometry().D, q = s_.flow.rho*s_.n*s_.n*std::pow(D, 4);
     const Vec3 F = S_*f_.F;
     v.push_back(-f_.F(0));
     v.push_back(f_.M(0));
@@ -295,6 +305,7 @@ void prop_load::save_state(std::vector<double> &v) const
     if(s_.flow.vapour) o.i(unsolved_);
     if(s_.turbulence) for(double q : {speed0_, speed_, drift_}) o.d(q);
     if(s_.sea) {o.m(hub0_); o.d(immersion_);}
+    if(s_.sea && s_.sea->own) s_.sea->own->save(v);
     p_->save(o);
     for(const surrounding &a : around_) a.s->save(o);
 }
@@ -320,6 +331,7 @@ bool prop_load::load_state(const std::vector<double> &v, size_t &k)
     {
         o.m(hub0_);
         o.d(immersion_);
+        if(s_.sea->own && !(o.ok && s_.sea->own->load(v, o.k))) return false;
     }
     bool ok = o.ok && p_->load(o, [this](const Vec3 &X) {return water_at(X);});
     for(surrounding &a : around_)

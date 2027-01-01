@@ -3,7 +3,7 @@
 Propellers in potential flow: geometry, a panel method in steady and in unsteady inflow, the wake field of a ship, and the
 propeller as a load on a body. Its surfaces, and permeable ones around it, go to the sound kernel (`acoustic/`) through `io/coral_sound`.
 
-**State:** open water is compared with experiments of four propellers: around the design point KQ is within 10 %, KT of E779A within 5 %, of the three others at three of eight points within 5 %, else 5 to 13 % off.
+**State:** open water is compared with experiments of four propellers: around the design point KQ is within 10 %, KT of E779A within 5 %, of the three others at one of eight points within 5 %, else 5 to 12 % too low.
 A sheet cavity is either given (a file) or computed from the pressure. The computed one is compared with experiments without tuning (sections Computed cavity and Three other propellers): **it gives trends, not
 levels.** On sections its length is right within 16 %, mostly 10. On propellers in uniform inflow its area is 1.6 to 6.6 times the measured one (mostly 2 to 3), in a wake 0.7 to 1.6 times: where a sheet begins on a smooth blade
 is not in the method. The pressures on the walls of the tunnel of E779A are consistent with the measured ones at the first harmonic of the blade rate and, without strong cavitation, at the second, not at the third and fourth;
@@ -48,6 +48,8 @@ two-dimensional solutions and with themselves. **No tone is compared with a meas
     propeller C body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavitation 139000     # computed; Pa at the hub: 101325 + rho g 3.9 - 1700
 
     propeller W body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 speed 8 wake_field wake.txt in_waves hull_length 120     # in CORAL's waves (numbers: io/README.md)
+
+    propeller H body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 speed 8 wake_field wake.txt in_waves hull_waves own.txt     # and in those that the ship makes herself: a table of 'seakeeping ... hull_waves'
 
     propeller T body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt steps 360 panels 28 20 8 wake_length 1 6 turbulence 0.45 0.79     # shaken by turbulence: rms m/s, length m
 
@@ -173,16 +175,20 @@ Measurements of SVA Potsdam (workshops smp'11 and smp'15), NMRI/SRI and KRISO, a
 
 | | J 0.4 | 0.5 | 0.6 | 0.7 | 0.8 | 1.0 | 1.2 | 1.4 | 1.5 |
 |---|---|---|---|---|---|---|---|---|---|
-| PPTC, KT (10 KQ) | | | -7 % (-10) | | -4 % (-4) | **-1 % (0)** | **+3 % (+4)** | **+10 % (+7)** | +24 % (+9) |
+| PPTC, hub of the test, KT (10 KQ) | | | -9 % (-11) | | -7 % (-6) | **-6 % (-2)** | **-5 % (+2)** | **-6 % (+3)** | -5 % (+4) |
 | KP505, KT (10 KQ) | -8 % (-10) | -7 % (-7) | **-7 % (-5)** | **-8 % (-3)** | **-12 % (-4)** | | | | |
 | Princess Royal, KT (10 KQ) | **-5 % (-4)** | **-2 % (+1)** | | | | | | | |
 
-* Bold: around the design point, target 5 % for KT, 10 % for KQ. **KQ is within it at all eight points, KT at three:** PPTC at J 1.4, KP505 everywhere and Princess Royal at J 0.4 (-5.4 %) are outside.
+* Bold: around the design point, target 5 % for KT, 10 % for KQ. **KQ is within it at all eight points, KT at one** (Princess Royal at J 0.5): PPTC is 5.1 to 6.1 % low, KP505 6.7 to 12.4 %, Princess Royal at J 0.4 5.4 %.
+* **PPTC, corrected on 2027-01-01.** Two things were wrong here before, and they hid each other. The measured curve was that of the blades *and* the hub (page 2.11 of SVA report 3752); the computed thrust is that of the blades, page 2.13.
+  And the hub behind the blades was a cylinder of 0.3 D; in the test a cone goes down to the shaft of 0.16 D. The table had -7, -4, -1, +3, +10, +24 % at J 0.6 to 1.5. With the right curve and the cylinder it is -8.0, -5.4, -3.5, -1.5,
+  +0.7, +6.3 %. The cylinder adds 0.007 to 0.014 to KT. The other PPTC cases below still have it, unless they say otherwise.
 * **KP505 has too little thrust, and no choice in the method explains it:** panels (20 x 10 to 40 x 20) 0.2 %, Morino's condition at the trailing edge 0.2 %, the wake not aligned makes it worse
   (-7 % at J 0.7), without friction it would still be 4.5 % low (J 0.7). The two published measurements differ by 4 % at J 0.7. Not settled.
 * Other panels change KT by 1.2 % or less, Princess Royal with 28 strips along the span by 2 %.
 
-**Shaft inclined by 12 degrees** (PPTC, thrust along the shaft, 24 x 12 panels, 60 steps): -5.6, -2.7, 0.0, +3.1, +11.1 % at J 0.6, 0.8, 1.0, 1.2, 1.4: the errors of open water.
+**Shaft inclined by 12 degrees** (PPTC, thrust along the shaft, 24 x 12 panels, 60 steps): -5.6, -2.7, 0.0, +3.1, +11.1 % at J 0.6, 0.8, 1.0, 1.2, 1.4; with the hub of the test -6.7, -4.2, -2.2, -0.4,
++4.5 %. That is 2 to 11 % better than in open water. Where the measured values are published it is not said whether the force of the hub is in them; if it is, they are 1 to 9 % too low for this comparison.
 
 **Pressures on the wall of the tunnel above that propeller**, blade rate, against the mean of the measurement (sensors p2 19 mm ahead of the centre of the propeller, p5 31 mm and p10 81 mm behind it; 240 steps):
 
