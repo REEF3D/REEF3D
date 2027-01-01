@@ -22,9 +22,11 @@ Architect: Hans Bihs
 // REEF3D::CORAL: cycle counting and fatigue, see coral_fatigue.h.
 
 #include"coral/post/coral_fatigue.h"
+#include<algorithm>
 #include<cmath>
 #include<fstream>
 #include<limits>
+#include<set>
 #include<sstream>
 #include<stdexcept>
 
@@ -57,8 +59,9 @@ double equivalent_range(const std::vector<load_cycle> &c, double m, double n_eq)
 
 std::vector<cable_life> sum_cable_damage(const std::vector<std::pair<std::string, double>> &tables)
 {
-    struct row {std::string line, comp; int node; double s; std::vector<std::vector<double>> D;};       // D: per table, per point
+    struct row {std::string line, comp; int node; double s; std::vector<std::vector<double>> D; std::vector<double> theta;};       // per table: D per point, theta of the worst
     std::vector<row> R;
+    std::set<std::string> wires;          // components of single armour wires: the points are wires, not places
     for(size_t q=0; q<tables.size(); ++q)
     {
         std::ifstream f(tables[q].first);
@@ -67,21 +70,25 @@ std::vector<cable_life> sum_cable_damage(const std::vector<std::pair<std::string
         size_t i = 0;
         while(std::getline(f, l))
         {
+            if(l.rfind("# wires ", 0) == 0) wires.insert(l.substr(8, l.find(':') - 8));
             if(l.empty() || l[0]=='#') continue;
             std::istringstream s(l);
             row r;
             std::string w;
             int n = 0;
             s>>r.line>>r.comp>>r.node>>r.s;
-            for(int k=0; k<10; ++k) s>>w;           // T, curvature, stress, theta, life ("inf")
+            double th = 0.0;
+            for(int k=0; k<8; ++k) s>>w;            // T, curvature, stress
+            s>>th>>w;                               // theta, life ("inf")
             s>>n;
             std::vector<double> D(n);
             for(double &x : D) s>>x;
             if(!s || n < 1) throw std::runtime_error(tables[q].first + ": not a table of cable_fatigue");
-            if(q==0) {r.D.resize(tables.size()); R.push_back(r);}
+            if(q==0) {r.D.resize(tables.size()); r.theta.resize(tables.size()); R.push_back(r);}
             if(i >= R.size() || R[i].line != r.line || R[i].comp != r.comp || R[i].node != r.node || (q > 0 && R[i].D[0].size() != D.size()))
                 throw std::runtime_error(tables[q].first + ": other lines, components or nodes than " + tables[0].first);
             for(double &x : D) x *= tables[q].second;
+            R[i].theta[q] = th;
             R[i++].D[q] = D;
         }
         if(i != R.size()) throw std::runtime_error(tables[q].first + ": other lines, components or nodes than " + tables[0].first);
@@ -107,6 +114,8 @@ std::vector<cable_life> sum_cable_damage(const std::vector<std::pair<std::string
             v[k].s = r.s;
             v[k].theta = 360.0*(double)j/(double)r.D[0].size();
             for(size_t q=0; q<tables.size(); ++q) v[k].share[q] = r.D[q][j]/D;
+            if(wires.count(r.comp))             // where it lies in the table with the largest share
+                v[k].theta = r.theta[std::max_element(v[k].share.begin(), v[k].share.end()) - v[k].share.begin()];
         }
     }
     return v;

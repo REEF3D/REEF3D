@@ -37,6 +37,14 @@ Architect: Hans Bihs
 // vortex-induced vibration are counted in one signal. No mean stress correction; without kM the friction between the
 // layers is counted only as far as it is in kC. Sections of one line (<name>.1, <name>.2, ...) go under its name.
 //
+// Or, with the layers of the armour (layer <wires> <d> <r> <lay angle>, from the outside in) and a friction coefficient, the
+// stress of single armour wires that slide in the cable (mooring/coral_armour_wires.h): kT T -+ kC c.e at the two faces of a
+// wire (its own bending, kC = E d/2 unless given) plus its friction force over its area. That holds also where the bend
+// changes along the cable or the wires are held (hang-off, bend stiffener, buoyancy modules), for which the factors above,
+// made for an even bend, give too long lives. The wires follow the cable from the first step on, the cycles count from
+// 'from'. At every node: the worst place of each wire and face within half a segment to both sides; the columns of the
+// damage count the wires and faces, theta is where the worst wire lies.
+//
 // The table: per line, node and component the tensions, curvatures, stresses, the point with the largest damage, the
 // life [years] there (without a design factor) and the damage per year at all points (sea states: their sum with the
 // share of the time, CORAL <table> fatigue <share> ..., post/coral_fatigue.h).
@@ -46,6 +54,7 @@ Architect: Hans Bihs
 
 #include"coral/core/coral_cycles.h"
 #include"coral/core/coral_types.h"
+#include"coral/mooring/coral_armour_wires.h"
 #include<iosfwd>
 #include<string>
 #include<vector>
@@ -62,6 +71,9 @@ namespace coral
         double kT = 0.0, kC = 0.0, kM = 0.0;      // [Pa/N], [Pa m], [Pa/(N m)]
         sn_curve sn;                    // of the range in MPa (sn.ref 1e6)
         int n = 16;                     // points around the cross-section
+        // single armour wires (with layers): friction coefficient, pressure between the layers without tension [Pa]
+        std::vector<armour_layer> layers;
+        double mu = 0.0, pressure = 0.0;
     };
 
     class cable_fatigue
@@ -84,6 +96,7 @@ namespace coral
             double T_mean = 0.0, T_max = 0.0, c_mean = 0.0, c_max = 0.0;
             double sig_mean = 0.0, sig_std = 0.0, sig_min = 0.0, sig_max = 0.0;      // at the point theta [Pa]
             double theta = 0.0;         // [deg]
+            bool wires = false;         // single armour wires
             double damage = 0.0;        // at that point over the time counted
             double life = 0.0;          // [years]
             std::vector<double> rate;   // damage per year at all points
@@ -110,14 +123,30 @@ namespace coral
             double T_mean = 0.0, T_max = 0.0, c_mean = 0.0, c_max = 0.0;
         };
         struct track {int node, comp; std::vector<point> p;};
+        // the armour wires of one cable: points at every second element (place by place, wire by wire, both faces)
+        struct wire_track
+        {
+            int comp, first, last;      // the nodes of the cable: first .. last-1
+            armour_wires w;
+            std::vector<Vec3> u;        // the direction across the plane of the cable, per node
+            std::vector<double> cu, cw, T;
+            std::vector<std::vector<point>> p;      // per wire
+            int places() const {return (w.elements() + 1)/2;}
+            int element(int j) const {return 2*j;}
+        };
+        static void add(point&, double s, long n, const sn_curve&);
+        void sample_wires(double t);
         std::string file_;
         double from_ = 0.0, every_ = 60.0, shift_ = 0.0, next_write_ = 0.0;
         std::vector<cable_component> comp_;
         std::vector<std::string> cable_;
         std::vector<node_t> node_;
         std::vector<track> track_;      // node by node, component by component
+        std::vector<wire_track> wire_;
         long n_ = 0;
         double t0_ = 0.0, t1_ = 0.0;
+        bool moved_ = false;            // the wires have seen a step
+        double tw_ = 0.0;               // the last one
     };
 }
 
