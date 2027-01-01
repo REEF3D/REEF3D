@@ -4196,7 +4196,10 @@ void sflow_momentum_SI::sub_stokes(lexer *p, fdm2D *b, ghostcell *pgc)
 void sflow_momentum_SI::sub_faces(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // the velocities of the faces of the end of the step: the discharge over the area it was computed with; open boundary
-    // faces; over a structure (A 238 1) the water keeps the velocity of the cell it comes from
+    // faces; over a structure (A 238 1) the water keeps the velocity it has in the cell it comes from: its discharge over the
+    // section below the level of that cell.  (It was b->U of that cell, which cell_update_sub forms with the area discharge
+    // over velocity of this face: a small or, as the flow turned, a reversed velocity made that area huge or negative, the
+    // cell before a weir reached 1e3 m/s)
     // Films (A 232): the last water of a cell that falls dry can leave through a face of less than a millimetre; its velocity
     // is at most that of the head between the cells (sqrt(2 g d eta)) or the one it had, as nothing else can speed it up
     auto film = [&](double u, double v, int a, int c)
@@ -4243,11 +4246,17 @@ void sflow_momentum_SI::sub_faces(lexer *p, fdm2D *b, ghostcell *pgc)
     {
         SLICELOOP1
         if(b->struc->side(i,j,2))
-        fxU(i,j) = qx(i,j)>=0.0 ? b->U(i,j) : b->U(i+1,j);
+        {
+        const double A = b->sg->area(1,i,j,qx(i,j)>=0.0 ? b->eta(i,j) : b->eta(i+1,j));
+        fxU(i,j) = A>p->A244 ? qx(i,j)/A : 0.0;
+        }
 
         SLICELOOP2
         if(b->struc->side(i,j,4))
-        fyU(i,j) = qy(i,j)>=0.0 ? b->V(i,j) : b->V(i,j+1);
+        {
+        const double A = b->sg->area(2,i,j,qy(i,j)>=0.0 ? b->eta(i,j) : b->eta(i,j+1));
+        fyU(i,j) = A>p->A244 ? qy(i,j)/A : 0.0;
+        }
     }
 
     exchange1(p,pgc,fxU);
