@@ -30,6 +30,11 @@ diff_walllaw::diff_walllaw() : active(false)
 {
 }
 
+bool diff_walllaw::cut(lexer *p)
+{
+    return p->D1==2 && (p->solidread>0 || p->topoforcing>0) && (p->D22==1 || p->B10!=0);
+}
+
 void diff_walllaw::insert(lexer *p, int ii, int jj, int kk, int cs)
 {
     unsigned char &m = mask[cell_index(p,ii,jj,kk)];

@@ -54,6 +54,13 @@ public:
     // zero gradient through these faces in the rows of the implicit diffusion matrix (D 20 2)
     void rows(lexer*, matrix_diag&, int c);
 
+    // D 1 2 with a slipping wall (D 22 1 or the wall law): an edge between four faces with the open fractions A. The shear
+    // stress there, mu (du/dz + dw/dx), is that of the water only where all four are open. At a wall across the grid one
+    // of the two velocities of dw/dx is that of a closed face, 0: the link of du/dz is cut there (rows, D 22 1), and
+    // dw/dx = (0 - w)/dx alone pulled the water along the wall
+    static bool cut(lexer*);
+    static bool shut(double A0, double A1, double A2, double A3) { return A0==0.0 || A1==0.0 || A2==0.0 || A3==0.0; }
+
     bool active;
 
 private:
