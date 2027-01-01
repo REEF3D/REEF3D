@@ -49,6 +49,8 @@ Architect: Hans Bihs
 // body there: u += w (ub - u).  With the velocities on the device (momentum_forcing, the state BODY) it goes there
 // as it is (idiff2_FS_device::force_body), else into fx, fy, fz.
 //
+// The reinitialisation runs on the device of N 60 (6DOF_reini_device.h).
+//
 // REEF3D_CFD_BODY_BOX=0: the whole grid at every stage
 
 namespace
@@ -497,6 +499,15 @@ void sixdof_obj_cfd::reini_box(lexer *p, fdm *a, ghostcell *pgc)
     rcell_.clear();
     for(const std::vector<int> &v : part)
     rcell_.insert(rcell_.end(),v.begin(),v.end());
+
+    // on the device of N 60
+    if(rdev_.run(p,prd,fb,box_b,rcell_,5))
+    {
+        if(box_sides(p,box_b,1))
+        pgc->start4a(p,a->fb,50);
+
+        return;
+    }
 
     // (with the three cells around the box, which the stencil reads)
     int r[6] = {box_b[0]-3,box_b[1]+3,box_b[2]-3,box_b[3]+3,box_b[4]-3,box_b[5]+3};

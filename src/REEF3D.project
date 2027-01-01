@@ -1455,6 +1455,7 @@
         </VirtualDirectory>
         <File Name="6DOF_obj.h"/>
         <File Name="6DOF_obj_cfd.h"/>
+        <File Name="6DOF_reini_device.h"/>
         <File Name="6DOF_obj_nhflow.h"/>
         <File Name="6DOF_obj_2D.h"/>
         <File Name="6DOF_obj_fnpf.h"/>
@@ -3590,6 +3591,7 @@
           <File Name="6DOF_cfd_velsource.cpp"/>
           <File Name="6DOF_cfd.cpp"/>
           <File Name="6DOF_prof.cpp"/>
+          <File Name="6DOF_reini_device.cpp"/>
           <File Name="6DOF_cfd_external.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Interface Void">

@@ -27,6 +27,7 @@ Authors: Hans Bihs, Tobias Martin
 #include<map>
 #include"6DOF_obj.h"
 #include"amr_grid_lookup.h"
+#include"6DOF_reini_device.h"
 #include<functional>
 #include<vector>
 
@@ -222,6 +223,7 @@ private:
     std::vector<int> rcell_, shell_, flist_[3];
     std::vector<double> rval_, fwgt_[3], fvel_[3];
     std::vector<unsigned char> mark_;
+    sixdof_reini_device rdev_;
     std::vector<int> trng_[3], tlist_, tfirst_;                 // the cells under the triangles, the triangles of the slabs
 
     fieldint5 cutl,cutr,fbio;
