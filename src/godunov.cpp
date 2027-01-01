@@ -466,6 +466,13 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
         return vn*(ru*us + (r-ru)*uq);
     };
 
+    // N 70: the momentum that goes with the difference between the density after the mass flux and that of the level set
+    auto away = [&](int ii, int jj, int kk, double r, double us)
+    {
+        if(lost!=nullptr)
+        lost[(ii-p->imin)*aI + (jj-p->jmin)*aJ + kk-p->kmin] = (r - rho_cv(p,a->phi,ipol,ii,jj,kk))*us;
+    };
+
     auto term_cons = [&](int ii, int jj, int kk) -> double
     {
         const int q = id(ii,jj,kk);
@@ -530,7 +537,10 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
             const double un = (rf[q]*sf[q] - dtu*(Du - rf[q]*sf[q]*Dv))/rnew;
 
             if(un >= umin && un <= umax)
+            {
+            away(ii,jj,kk,rnew,un);
             return (un - sf[q])/dtu;
+            }
         }
 
         // otherwise (a light control volume next to a heavy one, whose reconstructed outflow density
@@ -571,7 +581,10 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
             const double rnew1 = rf[q] - dtu*(Dm1 - rf[q]*Dv);
 
             if(rnew1 >= rmin)
+            {
+            away(ii,jj,kk,rnew1,(rf[q]*sf[q] - dtu*(Du1 - rf[q]*sf[q]*Dv))/rnew1);
             return ((rf[q]*sf[q] - dtu*(Du1 - rf[q]*sf[q]*Dv))/rnew1 - sf[q])/dtu;
+            }
         }
 
         return term(ii,jj,kk);

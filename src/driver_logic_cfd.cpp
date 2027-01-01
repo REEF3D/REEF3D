@@ -1016,9 +1016,22 @@ void driver::logic_cfd()
         exit(1);
     }
 
+    // N 70: the momentum of breaking fronts back to its column of water (momentum_rk::column_return)
+    removed_option(p,pgc,p->N70>1,"N 70: the momentum that breaking fronts lose goes back to the column of water (1) or not (0).");
+    if(p->N70>0 && !(p->N40==5 && p->N59>0))
+    {
+        if(p->mpirank==0)
+        cout<<"N 70 1 works with N 40 5 and the momentum with the mass flux (N 59 1, 2, 3): N 70 0 instead"<<endl;
+        p->N70=0;
+    }
+
+    if(p->mpirank==0 && p->N60>0 && p->N40==5 && p->N59>0 && p->N70==0)
+    cout<<"N 60: the momentum that breaking fronts lose (N 70) is not given back on the device; N 70 1 does, with the Godunov convection on the CPU"<<endl;
+
     // the momentum at the free surface of two phases: which one it is, and a hint for waves
     if(p->mpirank==0 && p->N40==5 && p->F30>0 && p->F80==0 && p->F81==0 && p->F41<=0)
-    cout<<"N 40 5: momentum "<<(p->N59>0 ? "with the mass flux" : "not with the mass flux")<<" (N 59 "<<p->N59<<"), level set N 63 "<<p->N63<<endl;
+    cout<<"N 40 5: momentum "<<(p->N59>0 ? "with the mass flux" : "not with the mass flux")<<" (N 59 "<<p->N59<<"), level set N 63 "<<p->N63
+        <<(p->N70>0 ? ", the momentum breaking fronts lose back to their columns (N 70 1)" : "")<<endl;
 
     if(p->mpirank==0 && p->N40==33 && p->F80==4)
     cout<<"N 40 33: VOF PLIC with F 91 "<<p->F91<<", F 92 "<<p->F92<<endl;

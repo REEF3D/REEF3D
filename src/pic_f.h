@@ -82,6 +82,11 @@ class pic_f : public pic, public increment
     friend class pic_f_amr;   // the particles on all grids of the mesh refinement (pic_f_amr.h)
 
 public:
+    // the columns of faces of column_momentum (pic_f_flip.cpp), for momentum_rk::column_return as well
+    static double column_weight(lexer*, fdm*, int, int, int, int, int);
+    static void column_share(std::vector<double>&, std::vector<double>&, int, int, int, double, bool perx=false, bool pery=false);
+    static const int NCOL = 5;
+
     pic_f(lexer*, fdm*, ghostcell*, reini*, ioflow*, heat*, concentration*, poisson*, solver*);
     // a patch of the mesh refinement (G 1): the domain and the settings of level 0 (pic_f_amr.cpp)
     pic_f(lexer*, pic_f*, reini*, ioflow*);
@@ -216,9 +221,6 @@ private:
     void wall_ghost(lexer*);
     void inflow_ghost(lexer*,fdm*);
     void column_momentum(lexer*, fdm*, ghostcell*);
-    static double column_weight(lexer*, fdm*, int, int, int, int, int);
-    static void column_share(std::vector<double>&, std::vector<double>&, int, int, int, double, bool perx=false, bool pery=false);
-    static const int NCOL = 5;
     void water_velocity(lexer*, fdm*, ghostcell*);
     void extend(lexer*, fdm*, ghostcell*, field&, field&, int, int, bool);
     void ext_known(lexer*, fdm*, field&, field&, int, bool, bool);   // the parts of extend

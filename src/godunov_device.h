@@ -91,6 +91,7 @@ public:
     // kept here for the kernels and handed on to the CPU scheme, which takes over if the device fails
     void consistent_set(field *phi, double dtu, bool mid=false) override;
     bool consistent() const override {return true;}
+    void lost_to(double *l) override;
 
     // the fields of the calls in between are sent once
     void hold(bool on) override;
@@ -120,6 +121,7 @@ private:
     field *cphi = nullptr;          // N 59: consistent_set
     double cdt = 0.0;
     bool cmid = false;
+    double *lost = nullptr;         // N 70: lost_to (the CPU scheme)
 
     // the flags of the four loops as bytes, and the flags they were made from: written again only when
     // these change (writing the bytes waits for the kernels in the queue)

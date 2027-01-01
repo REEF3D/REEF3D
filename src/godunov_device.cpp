@@ -64,6 +64,14 @@ void godunov_device::hold(bool on)
     held = false;
 }
 
+void godunov_device::lost_to(double *l)
+{
+    lost = l;
+
+    if(cpu!=nullptr)
+    cpu->lost_to(l);
+}
+
 bool godunov_device::use(lexer *p)
 {
     if(p->N60<=0 || !(p->N40==5 || p->N40==6))
@@ -75,6 +83,8 @@ bool godunov_device::use(lexer *p)
     why = "N 60 is 0 (CPU), 2 (reference device, single precision) or 3 (reference device, double precision)";
     else if(p->N59>=3 && p->F30>0)
     why = "N 59 3 (the momentum flux with the density of the upwind control volume) is not on the device";
+    else if(p->N70>0)
+    why = "N 70 1 (the momentum of breaking fronts back to their columns) is not on the device";
     else if(p->N65>0 && p->N57>0.0 && p->F30>0)
     why = "the semi-Lagrangian momentum of the air (N 65) is not on the device";
     else if(p->G1>0)
@@ -138,6 +148,7 @@ void godunov_device::build(lexer *p)
         failed = true;
         cpu = new godunov(p);
         cpu->consistent_set(cphi,cdt,cmid);
+        cpu->lost_to(lost);
         return;
     }
 
@@ -249,6 +260,7 @@ void godunov_device::fetch(lexer *p, fdm *a, int ipol)
         kept = false;
         cpu = new godunov(p);
         cpu->consistent_set(cphi,cdt,cmid);
+        cpu->lost_to(lost);
         if(kf!=nullptr)
         cpu->start(p,a,*kf,ipol,*kU,*kV,*kW);
         return;
@@ -469,6 +481,7 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
         failed = true;
         cpu = new godunov(p);
         cpu->consistent_set(cphi,cdt,cmid);
+        cpu->lost_to(lost);
         cpu->start(p,a,f,ipol,U,V,W);
         return;
     }

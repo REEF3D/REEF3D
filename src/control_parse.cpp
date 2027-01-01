@@ -177,6 +177,11 @@ void control::parse(lexer* p)
     if(N63<0)
     N63 = (N40==5 && twophase) ? 3 : 0;
 
+    // N 70 not given: with them the momentum of breaking fronts back to its column (momentum_column.cpp); not by itself with a
+    // device (N 60), where the convection would go to the CPU for it
+    if(N70<0)
+    N70 = (N40==5 && twophase && N59>0 && N60==0) ? 1 : 0;
+
     // F 91, F 92 not given: VOF PLIC with the conservative momentum (N 40 33) needs the density of the faces from the
     // reconstructed interface and a low threshold for its velocity, for the same reason (the same breaker: 14.5 m with F 91 0.1,
     // F 92 2, 13.0 m with 0.01, 3)

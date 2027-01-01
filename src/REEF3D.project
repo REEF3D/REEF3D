@@ -2249,6 +2249,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Momentum">
           <File Name="momentum_void.cpp"/>
+          <File Name="momentum_column.cpp"/>
           <File Name="momentum_rk.cpp"/>
           <File Name="momentum_sink.cpp"/>
           <File Name="momentum_RK3_PLIC.cpp"/>

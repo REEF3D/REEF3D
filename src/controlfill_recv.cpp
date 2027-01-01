@@ -2195,6 +2195,8 @@ void control::ctrlrecv()
     dd++;
     N67 = ictrl[ii];
     ii++;
+    N70 = ictrl[ii];
+    ii++;
     N60 = ictrl[ii];
     ii++;
     N62 = ictrl[ii];
