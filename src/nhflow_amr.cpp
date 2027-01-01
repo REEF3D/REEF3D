@@ -213,6 +213,10 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
     q.place = (p->G40>=1 && p->mpi_size>1) ? (p->G40>=3 ? 1 : MIN(p->G40,2)) : 0;     // (G 40 3, the owner placement of CFD: as 1 here)
     q.rebalance = 0.1;
 
+    // patches that follow the flags (G 2): their rectangles stay where the front only moved on (reefamr::keep_rects)
+    if(adaptive && !q.zones && q.regrid>0 && q.place==0)
+    q.rects = 3;
+
     // implicit diffusion (A 512 2): one composite solve over the leaf cells of all grids (G 31 1,
     // nhflow_amr_diff.cpp), or every grid its own (G 31 0)
     // (a turbulence model with A 512 0 diffuses implicitly as A 512 2, driver_logic_nhflow)
