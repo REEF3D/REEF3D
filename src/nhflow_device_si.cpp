@@ -71,8 +71,6 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     no(p->A510==1,"the one-step predictor (A 510 11; the device has A 510 12, 13)");
     if(p->A520>0)
     {
-    no(p->G1>0 || nhflow_momentum_SI::blockform(),
-       "the non-hydrostatic pressure in the semi-implicit step (A 520 > 0) on refined patches");
     no(p->A541>0.0,"dry walls (A 541) with the non-hydrostatic pressure in the semi-implicit step");
     no(p->A507!=0,"A 507");
     no(p->A630>0,"regions of the non-hydrostatic pressure (A 630)");
@@ -113,7 +111,7 @@ nhf_host_par nhflow_device::si_par(lexer *p)
     H.a546 = si!=nullptr ? si->thin_depth(p) : p->A546;
     H.a548 = p->A548;
     H.si = (sqini ? 1 : 0) | (svisc ? 2 : 0) | (((stl && !sblk) ? scvn : p->A539>=1) ? 4 : 0) | ((p->A519==1 || p->A519==2) ? 8 : 0)
-         | (stl ? 16 : 0) | ((stl && houx) ? 32 : 0) | ((stl && houy) ? 64 : 0) | (szon==2 ? 256 : 0);
+         | (stl ? 16 : 0) | (tlh ? 1024 : 0) | ((stl && houx) ? 32 : 0) | ((stl && houy) ? 64 : 0) | (szon==2 ? 256 : 0);
     return H;
 }
 
@@ -386,9 +384,13 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
         if(sblk)
         houx = houy = scvn = false;
 
-    si_tlwalls(p);
-    nh_attach(p);
     }
+
+    // (the coupled system of the refined grids, tp2: the walls of the slopes as well)
+    if(stl || cnh)
+    si_tlwalls(p);
+
+    nh_attach(p);
 
     // the roughness of the bed, the viscosities of the cells (static: VISC; EV 0 without A 547)
     {
@@ -444,6 +446,10 @@ void nhflow_device::si_push(lexer *p)
     put3(NA_TLAU,si->accU);
     put3(NA_TLAV,si->accV);
     put3(NA_TLAW,si->accW);
+    }
+
+    if(tlh)
+    {
     put2(NA_TLHX,si->nHxo.data());
     put2(NA_TLHY,si->nHyo.data());
     tlini = !std::isnan(si->nOmP[0]);
@@ -499,6 +505,10 @@ void nhflow_device::si_pull(lexer *p)
     get3(NA_TLAU,si->accU);
     get3(NA_TLAV,si->accV);
     get3(NA_TLAW,si->accW);
+    }
+
+    if(tlh)
+    {
     get2(NA_TLHX,si->nHxo.data());
     get2(NA_TLHY,si->nHyo.data());
     if(tlini)
@@ -754,7 +764,7 @@ void nhflow_device::si_begin(lexer *p)
     if(szon>0)
     si_zones(p);
 
-    if(stl)
+    if(tlh)
     si_tlbegin(p);
 }
 
@@ -896,7 +906,7 @@ void nhflow_device::si_tlbegin(lexer *p)
         tlini = true;
     }
 
-    if(p->geo_curv!=1 || houx)
+    if(stl && (p->geo_curv!=1 || houx))
     {
         nhf_host_par K = H;
         columns(K);
