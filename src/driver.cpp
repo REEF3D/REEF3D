@@ -133,7 +133,7 @@ driver::driver(int& argc, char **argv)
         cout<<"B 77 5: outflow open for long waves, water level "<<p->F62<<" m (F 62) at the discharge "<<p->W10<<" m^3/s (W 10)"<<endl<<endl;
 
         else
-        cout<<"!!! B 77 5 is for NHFLOW and SFLOW with a constant discharge (B 60 1, W 10) and the level F 62 (F 50 2; SFLOW: on one grid, no G 1, G 54, A 237): not used here !!!"<<endl<<endl;
+        cout<<"!!! B 77 5 is for NHFLOW, SFLOW and CFD with a constant discharge (B 60 1, W 10) and the level F 62 (F 50 2; SFLOW: on one grid, no G 1, G 54, A 237; CFD: level set F 30): not used here !!!"<<endl<<endl;
     }
     }
 

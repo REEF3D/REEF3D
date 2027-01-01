@@ -381,7 +381,7 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
     const int cs[6] = {4,1,2,3,6,5};
 
     // outflow_pressure.h gives another value than the pressure of the cell
-    const bool pfix = ((p->B77==1 || p->B77==3 || p->B77==4) && (p->F50==2 || p->F50==3) && !(p->B90>0 && (p->B99==1 || p->B99==2)))
+    const bool pfix = ((p->B77==1 || p->B77==3 || p->B77==4 || p->B77==5) && (p->F50==2 || p->F50==3) && !(p->B90>0 && (p->B99==1 || p->B99==2)))
                       || p->B77==10;
 
     unsigned char *M = fx + bM;

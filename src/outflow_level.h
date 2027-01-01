@@ -52,7 +52,8 @@ inline double outflow_level(const lexer *p, double level) { return outflow_level
 //  from the Riemann invariants of the depth-averaged flow over the outflow section: u + 2c, which leaves, from the cells at the
 //  outflow, u - 2c, which enters, of the given level with the discharge W 10. Where the flow arrives with W 10 the level is the
 //  given one, otherwise it departs from it as much as the wave needs to pass. For a constant discharge (B 60 1); SFLOW on one
-//  grid (no G 1, G 54) without subgrid bathymetry (A 237)
+//  grid (no G 1, G 54) without subgrid bathymetry (A 237). CFD with the level set (F 30): the
+//  outflow pressure is that of B 77 3 with this level
 inline bool outflow_open(const lexer *p)
 {
     if(p->B77!=5 || p->B60!=1 || p->B90>0 || p->F62<=-1.0e19)
@@ -60,6 +61,9 @@ inline bool outflow_open(const lexer *p)
 
     if(p->A10==2)
     return p->G1==0 && p->G54==0 && p->A237==0 && (p->F50==2 || p->F50==3);
+
+    if(p->A10==6)
+    return (p->F50==2 || p->F50==3) && p->F30>0 && p->F80==0 && p->F81==0;
 
     return p->A10==5;
 }

@@ -61,6 +61,7 @@ public:
 	virtual void inflow(lexer*,fdm*,ghostcell*,field&,field&,field&)=0;
 	virtual void rkinflow(lexer*,fdm*,ghostcell*,field&,field&,field&)=0;
 	virtual void fsfinflow(lexer*,fdm*,ghostcell*)=0;
+    void fsfoutflow_open(lexer*,fdm*,ghostcell*);   // CFD, B 77 5: what the level gives way for the long waves, before fsfoutflow
     void fsfoutflow(lexer*,field&);     // CFD: the water level at the outflow (F 62, F 64) at the time of the step (ioflow_waterlevel.cpp)
 	virtual void fsfrkin(lexer*,fdm*,ghostcell*,field&)=0;
 	virtual void fsfrkout(lexer*,fdm*,ghostcell*,field&)=0;
