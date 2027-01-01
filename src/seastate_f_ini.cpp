@@ -835,6 +835,11 @@ void seastate_f::environment(lexer *p, ghostcell *pgc)
 
         if(p->mpirank==0)
         cout<<"SEASTATE bathymetry (A 790 1): seastate-bathy.dat, "<<bathy->nx<<" x "<<bathy->ny<<" nodes, spacing "<<bathy->dx<<" x "<<bathy->dy<<" m"<<endl;
+
+        if(p->mpirank==0)
+        for(const seastate_bathy &r : bathy->finer)
+        cout<<"SEASTATE bathymetry (A 790 1): finer raster "<<r.nx<<" x "<<r.ny<<" nodes, spacing "<<r.dx<<" x "<<r.dy<<" m, x "
+            <<r.x0<<" to "<<r.x0+(r.nx-1)*r.dx<<", y "<<r.y0<<" to "<<r.y0+(r.ny-1)*r.dy<<" m"<<endl;
     }
 
     IMALOOP

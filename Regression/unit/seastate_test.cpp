@@ -1170,6 +1170,25 @@ static void test_bathy()
     check(std::fabs(b2.cell(-5.0,15.0,-5.0,15.0,-0.05)-2.0)<1e-12 && std::fabs(b3.cell(-5.0,15.0,-5.0,15.0,-0.05)+10.0)<1e-12,"cell: majority of wet/dry nodes, mean bed of the majority");
     check(std::fabs(b2.cell(-5.0,15.0,-5.0,15.0)+1.0)<1e-12,"cell without zdry: mean of all nodes");
 
+    // a finer raster of a part of the area (RASTER): z = -5 on 5 x 5 nodes, 10 m, from (1100, 2100) to (1140, 2140)
+    {
+        std::ifstream i(f);
+        std::ofstream o("seastate_test_bathy4.dat");
+        o<<i.rdbuf()<<"\nRASTER harbour\n5 5\n1100 2100 10 10\n";
+        for(int k=0; k<25; ++k) o<<"-5 ";
+        o<<"\n";
+        std::ifstream i5(f);
+        std::ofstream o5("seastate_test_bathy5.dat");
+        o5<<i5.rdbuf()<<"\nRASTER harbour\n5 5\n1100 2100 10 10\n-5 -5\n";
+    }
+    seastate_bathy b4, b5;
+    const bool ok4 = b4.read("seastate_test_bathy4.dat",err);
+    check(ok4 && b4.finer.size()==1 && b.finer.empty() && b4.nx==6,"finer raster read after the first one");
+    check(std::fabs(b4.cell(1100.0,1140.0,2100.0,2140.0)+5.0)<1e-12 && std::fabs(b4.at(1120.0,2133.0)+5.0)<1e-12,"cell inside the finer raster: its bed");
+    check(std::fabs(b4.cell(1100.0,1150.0,2100.0,2140.0)-b.cell(1100.0,1150.0,2100.0,2140.0))<1e-12
+          && std::fabs(b4.cell(1000.0,1100.0,2000.0,2200.0)-zl(1025.0,2050.0))<1e-12,"cell not wholly inside it: the first raster");
+    check(!b5.read("seastate_test_bathy5.dat",err),"incomplete finer raster rejected");
+
     {
         std::ofstream o("seastate_test_bathy_bad.dat");
         o<<"title\n3 3\n0 0 1 1\n1 2 3\n4 5\n";
