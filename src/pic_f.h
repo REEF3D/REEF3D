@@ -137,7 +137,8 @@ private:
     pic_data dev_get(lexer*, long m);
     void dev_set(lexer*, long m, const pic_data&, int &c, int &k);
     int dev_number(long m) const;
-    void dev_name(long m, int n);
+    void dev_name(long m, int n, int v);
+    int dev_top(lexer*);
     bool dev_regroup(lexer*, cfd_host_par, long add);
     template<class T> bool dev_carry(lexer*, cfd_host_par, long long &left, T &&one);
     bool dev_broken(lexer*, const std::string&);

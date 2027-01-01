@@ -59,20 +59,21 @@ struct pic_dev
     bool failed = false, checked = false, usable = false;
     long cap = 0, nf = 0, nc = 0;
     long oX[2]={0,0}, oC[2]={0,0}, oV[2]={0,0}, oS[2]={0,0}, oO[2]={0,0};    // two sets of the particles, cur is the one in use, the sort writes the other
-    int cur = 0;
+    int cur = 0, curv = 0;                          // curv: that of the velocities, which the sort leaves where they are
     long oD=0, oR=0, oU[3]={0,0,0}, oW[3]={0,0,0}, oPHI=0, oOUT=0, oN[3]={0,0,0}, oP[3]={0,0,0};
-    long oE=0, oT=0, oM=0, oL=0;                    // dev_regroup: the new ones by columns, those of a column, how many leave it, which
-    long bNEAR=0, bSKIP=0, bGO=0;
+    long oE=0, oT=0, oM=0, oL=0, oQ=0;              // dev_regroup: the new ones by columns, those of a column, how many leave it, which; oQ: list of cells
+    long bNEAR=0, bGO=0;
 
     bool devok = false;             // the particles on the device are right
     bool hostok = true;             // those of pic_f::P are. Both can be, one always is
     bool moved = false;             // the displacements of the step are there (dev_g2p)
     bool near = false;              // the cells next to solids are marked
-    long np = 0;
+    long np = 0, nv = 0;            // the particles, the places of velocities in use
     std::vector<double> id, vol, drop;  // id, volume and drop (pic_air) by the number of a particle, which it keeps
     std::vector<int> spare;             // numbers no longer used
     int used = 0;                       // the numbers from here on have not been
     std::vector<long> col;          // the first particle of a column
+    std::vector<int> cells, top;    // the cells of a list; dev_top
     std::vector<double> vc;         // the water of the particles per cell (dev_water)
     std::vector<int> in, at, list, num;     // dev_sort: column and k of a particle; the particles by columns; those of each part
 
@@ -105,6 +106,12 @@ bool none8(const unsigned char *g)
     uint64_t w;
     std::memcpy(&w,g,8);
     return ((w+0x7676767676767676ull)&0x8080808080808080ull)==0;    // all below 10
+}
+
+// the place of the velocity of a particle with the numbers C
+template<class REAL> long dev_vat(const REAL *C)
+{
+    return long(C[4])*4096 + long(C[5]);
 }
 
 double tick(double &sum, double t)
@@ -195,17 +202,18 @@ bool pic_f::dev_open(lexer *p)
     for(int q=0; q<2; ++q)
     {
     pd->oX[q] = take(4*pd->cap);
-    pd->oC[q] = take(4*pd->cap);
+    pd->oC[q] = take(6*pd->cap);
     pd->oV[q] = take(12*pd->cap);
     pd->oS[q] = take(2*ncol);
     pd->oO[q] = take(ncol*(p->knoz+1));
     }
-    pd->cur = 0;
+    pd->cur = pd->curv = 0;
     pd->oD = take(4*pd->cap);
     pd->oE = take(ncol+1);
     pd->oT = take(ncol);
     pd->oM = take(ncol);
     pd->oL = take(pd->cap);
+    pd->oQ = take(2*pd->nc);
     pd->oR = take(pd->nc);
     for(int c=0; c<3; ++c)
     pd->oU[c] = take(pd->nf);
@@ -227,9 +235,8 @@ bool pic_f::dev_open(lexer *p)
     }
 
     pd->bNEAR = 0;
-    pd->bSKIP = pd->nc;
-    pd->bGO = 2*pd->nc;
-    pd->dev->build(o,2*pd->nc+pd->cap);
+    pd->bGO = pd->nc;
+    pd->dev->build(o,pd->nc+pd->cap);
     pd->devok = pd->moved = pd->near = false;
 
     if(pd->dev->numbers()==nullptr)
@@ -268,8 +275,8 @@ template<class REAL> void pic_f::dev_place(lexer *p, int c0, int c1)
 {
     REAL *F = static_cast<REAL*>(pd->dev->numbers());
     const int a = pd->cur, b = 1-a, nz = p->knoz;
-    const REAL *Xa = F+pd->oX[a], *Va = F+pd->oV[a];
-    REAL *Xb = F+pd->oX[b], *Cb = F+pd->oC[b], *Vb = F+pd->oV[b];
+    const REAL *Xa = F+pd->oX[a];
+    REAL *Xb = F+pd->oX[b], *Cb = F+pd->oC[b];
     const REAL *Ca = F+pd->oC[a];
     std::vector<int> at(nz+1);
 
@@ -299,13 +306,11 @@ template<class REAL> void pic_f::dev_place(lexer *p, int c0, int c1)
 
             for(int d=0; d<4; ++d)
             Xb[4*m+d] = Xa[4*size_t(n)+d];
-            for(int d=0; d<12; ++d)
-            Vb[12*m+d] = Va[12*size_t(n)+d];
 
-            Cb[4*m] = REAL(c);
-            Cb[4*m+1] = REAL(k);
-            Cb[4*m+2] = Ca[4*size_t(n)+2];
-            Cb[4*m+3] = Ca[4*size_t(n)+3];
+            Cb[6*m] = REAL(c);
+            Cb[6*m+1] = REAL(k);
+            for(int d=2; d<6; ++d)
+            Cb[6*m+d] = Ca[6*size_t(n)+d];
         }
     }
 }
@@ -404,8 +409,8 @@ bool pic_f::dev_regroup(lexer *p, cfd_host_par H, long add)
     const int a = pd->cur, b = 1-a;
     std::string err;
 
-    H.aX0=int(pd->oX[a]); H.aED=int(pd->oC[a]); H.aXI=int(pd->oV[a]); H.aRF=int(pd->oS[a]); H.aRX=int(pd->oO[a]);
-    H.aSX=int(pd->oX[b]); H.aSY=int(pd->oC[b]); H.aSZ=int(pd->oV[b]); H.aTX=int(pd->oS[b]); H.aTY=int(pd->oO[b]);
+    H.aX0=int(pd->oX[a]); H.aED=int(pd->oC[a]); H.aRF=int(pd->oS[a]); H.aRX=int(pd->oO[a]);
+    H.aSX=int(pd->oX[b]); H.aSY=int(pd->oC[b]); H.aTX=int(pd->oS[b]); H.aTY=int(pd->oO[b]);
     H.aTZ=int(pd->oT); H.aRY=int(pd->oE); H.aWX=int(pd->oL); H.aWY=int(pd->oM);
     H.bBAND=int(pd->bGO);
     H.ni=int(pd->np);
@@ -510,12 +515,12 @@ template<class T> bool pic_f::dev_carry(lexer *p, cfd_host_par H, long long &lef
             int c, k;
             dev_set(p,m,q,c,k);
 
-            const int c0 = int(C[4*m]), di = c/p->knoy-c0/p->knoy, dj = c%p->knoy-c0%p->knoy;
-            C[4*m+1] = REAL(k);
+            const int c0 = int(C[6*m]), di = c/p->knoy-c0/p->knoy, dj = c%p->knoy-c0%p->knoy;
+            C[6*m+1] = REAL(k);
 
             if(di<-1 || di>1 || dj<-1 || dj>1)
             {
-            C[4*m] = REAL(c);
+            C[6*m] = REAL(c);
             go[m] = 12;
             far = true;
             }
@@ -542,8 +547,8 @@ template<class T> bool pic_f::dev_carry(lexer *p, cfd_host_par H, long long &lef
             if(go[m]==11)
             return false;
 
-            c = int(C[4*m]) + (go[m]<9 ? (go[m]/3-1)*p->knoy + go[m]%3-1 : 0);
-            k = int(C[4*m+1]);
+            c = int(C[6*m]) + (go[m]<9 ? (go[m]/3-1)*p->knoy + go[m]%3-1 : 0);
+            k = int(C[6*m+1]);
             return true;
         });
     });
@@ -562,11 +567,11 @@ int pic_f::dev_number(long m) const
 
     if(pd->dev->precision()==2)
     {
-    const double *C = static_cast<double*>(pd->dev->numbers())+pd->oC[pd->cur]+4*m;
+    const double *C = static_cast<double*>(pd->dev->numbers())+pd->oC[pd->cur]+6*m;
     return number(C[2],C[3]);
     }
 
-    const float *C = static_cast<float*>(pd->dev->numbers())+pd->oC[pd->cur]+4*m;
+    const float *C = static_cast<float*>(pd->dev->numbers())+pd->oC[pd->cur]+6*m;
     return number(C[2],C[3]);
 }
 
@@ -584,7 +589,7 @@ pic_data pic_f::dev_get(lexer *p, long m)
 
     dev_with(0,[&](auto *F)
     {
-        const auto *X = F+pd->oX[pd->cur]+4*m, *C = F+pd->oC[pd->cur]+4*m, *V = F+pd->oV[pd->cur]+12*m;
+        const auto *X = F+pd->oX[pd->cur]+4*m, *C = F+pd->oC[pd->cur]+6*m, *V = F+pd->oV[pd->curv]+12*dev_vat(C);
         const int c = int(C[0]), i = c/p->knoy, j = c%p->knoy, k = int(C[1]);
 
         q.x = p->XN[i+marge] + double(X[0])*p->DXN[i+marge];
@@ -618,7 +623,7 @@ void pic_f::dev_set(lexer *p, long m, const pic_data &q, int &c, int &k)
     dev_with(0,[&](auto *F)
     {
         typedef typename std::remove_pointer<decltype(F)>::type REAL;
-        REAL *X = F+pd->oX[pd->cur]+4*m, *V = F+pd->oV[pd->cur]+12*m;
+        REAL *X = F+pd->oX[pd->cur]+4*m, *V = F+pd->oV[pd->curv]+12*dev_vat(F+pd->oC[pd->cur]+6*m);
 
         X[0] = REAL(std::min(std::max((q.x-p->XN[i+marge])/p->DXN[i+marge],0.0),1.0));
         X[1] = REAL(std::min(std::max((q.y-p->YN[j+marge])/p->DYN[j+marge],0.0),1.0));
@@ -637,13 +642,15 @@ void pic_f::dev_set(lexer *p, long m, const pic_data &q, int &c, int &k)
     pd->drop[n] = q.d;
 }
 
-// the number n for the particle m
-void pic_f::dev_name(long m, int n)
+// the number n for the particle m, its velocity at the place v
+void pic_f::dev_name(long m, int n, int v)
 {
-    dev_with(pd->oC[pd->cur]+4*m,[&](auto *C)
+    dev_with(pd->oC[pd->cur]+6*m,[&](auto *C)
     {
     C[2] = n/4096;
     C[3] = n%4096;
+    C[4] = v/4096;
+    C[5] = v%4096;
     });
 }
 
@@ -680,10 +687,11 @@ bool pic_f::dev_build(lexer *p)
     pd->drop.resize(pd->cap);
     pd->spare.clear();
     pd->used = int(P.size());
+    pd->nv = long(P.size());
 
     dev_sort(p,long(P.size()),[&](long m, int &c, int &k)
     {
-        dev_name(m,int(m));
+        dev_name(m,int(m),int(m));
         dev_set(p,m,P[m],c,k);
         return true;
     });
@@ -861,12 +869,12 @@ void pic_f::dev_par(lexer *p, cfd_host_par &H)
     H.jdir=1; H.mg=marge;
     H.pi=3.14159265358979;
     H.ni=int(pd->np);
-    H.aX0=int(pd->oX[pd->cur]); H.aED=int(pd->oC[pd->cur]); H.aXI=int(pd->oV[pd->cur]); H.aYO=int(pd->oD);
+    H.aX0=int(pd->oX[pd->cur]); H.aED=int(pd->oC[pd->cur]); H.aXI=int(pd->oV[pd->curv]); H.aYO=int(pd->oD);
     H.aRF=int(pd->oS[pd->cur]); H.aRX=int(pd->oO[pd->cur]); H.aVI=int(pd->oR);
     H.aU=int(pd->oU[0]); H.aV=int(pd->oU[1]); H.aW=int(pd->oU[2]);
     H.aUC=int(pd->oW[0]); H.aVC=int(pd->oW[1]); H.aWC=int(pd->oW[2]);
     H.aPHI=int(pd->oPHI); H.aOUT=int(pd->oOUT);
-    H.bFLAG=int(pd->bNEAR); H.bM=int(pd->bSKIP);
+    H.bFLAG=int(pd->bNEAR);
     H.aN0=int(pd->oN[0]); H.aN1=int(pd->oN[1]); H.aN2=int(pd->oN[2]);
     H.aP0=int(pd->oP[0]); H.aP1=int(pd->oP[1]); H.aP2=int(pd->oP[2]);
 }
@@ -906,8 +914,11 @@ bool pic_f::dev_faces(lexer *p)
     H.i0 = H.j0 = H.k0 = -1;
     H.ni = p->knox+2;
     H.nj = p->knoy+2;
-    H.nk = p->knoz+2;
     H.q1 = 1.0e20;
+
+    // (not in the air above all particles)
+    const int klast = std::min(p->knoz,dev_top(p)+1);
+    H.nk = klast+2;
 
     for(int c=0; c<3; ++c)
     {
@@ -938,7 +949,7 @@ bool pic_f::dev_faces(lexer *p)
             const bool in = ci>=-1 && ci<=p->knox && cj>=-1 && cj<=p->knoy;
 
             for(int k=0; k<p->kmax; ++k)
-            h[q+k] = in && k+p->kmin>=-1 && k+p->kmin<=p->knoz ? double(D[q+k]) : none[n];
+            h[q+k] = in && k+p->kmin>=-1 && k+p->kmin<=klast ? double(D[q+k]) : none[n];
             }
             });
         });
@@ -973,9 +984,14 @@ bool pic_f::dev_g2p(lexer *p, fdm *a, double dtv)
     dev_par(p,H);
     H.q0 = far+1.0e-4*p->DXM;
     H.q1 = p->dt;
+    H.aDX = int(pd->oV[1-pd->curv]);
 
     if(!dev_run(p,CFK_pmove,H))
     return false;
+
+    // the velocities are in the order of the particles again
+    pd->curv = 1-pd->curv;
+    pd->nv = pd->np;
 
     t = cfd_device_clock::now();
     std::atomic<long> nh{0};
@@ -984,7 +1000,7 @@ bool pic_f::dev_g2p(lexer *p, fdm *a, double dtv)
     dev_with(0,[&](auto *F)
     {
         typedef typename std::remove_pointer<decltype(F)>::type REAL;
-        REAL *V = F+pd->oV[pd->cur];
+        REAL *V = F+pd->oV[pd->curv];
         const REAL *D = F+pd->oD;
 
         host_range(pd->np,[&](long s, long e)
@@ -1028,6 +1044,39 @@ bool pic_f::dev_move(lexer *p, fdm *a, long long &left)
     return dev_carry(p,H,left,[&](pic_data &q, long) { return move_one(p,a,q); });
 }
 
+// the highest cell with a particle, in each column too (-1: none)
+int pic_f::dev_top(lexer *p)
+{
+    const int ncol = p->knox*p->knoy, nz = p->knoz;
+    std::atomic<int> all{-1};
+    pd->top.resize(ncol);
+
+    dev_with(pd->oO[pd->cur],[&](const auto *O)
+    {
+        host_range(long(ncol),[&](long s, long e)
+        {
+            int most = -1;
+
+            for(long c=s; c<e; ++c)
+            {
+                const auto *o = O+c*(nz+1);
+                int k = nz-1;
+
+                while(k>=0 && o[k]==o[nz])
+                --k;
+
+                pd->top[c] = k;
+                most = std::max(most,k);
+            }
+
+            int old = all;
+            while(most>old && !all.compare_exchange_weak(old,most)) {}
+        });
+    });
+
+    return all;
+}
+
 // the sums of the water fraction at the cells that are not deep in the water (pic_f::phi_band)
 bool pic_f::dev_fraction(lexer *p, std::vector<double> &sw, int reach)
 {
@@ -1035,24 +1084,84 @@ bool pic_f::dev_fraction(lexer *p, std::vector<double> &sw, int reach)
     return false;
 
     double t = cfd_device_clock::now();
-    unsigned char *skip = pd->dev->bytes()+pd->bSKIP;
+    const int nx = p->knox, ny = p->knoy, nz = p->knoz;
 
-    host_range(pd->nc,[&](long s, long e)
+    // the list of these cells, without those out of reach of all particles
+    dev_top(p);
+    std::vector<int> &num = pd->num, &cells = pd->cells;
+    filled(num,size_t(nx+1),0);
+
+    auto list = [&](int i, auto &&f)
     {
-    for(long l=s; l<e; ++l)
-    skip[l] = (crad[l]<=0.0 || (!deep.empty() && deep[l])) ? 1 : 0;
+        for(int j=0; j<ny; ++j)
+        {
+            int k1 = -1;
+
+            for(int a=std::max(0,i-reach); a<=std::min(nx-1,i+reach); ++a)
+            for(int b=std::max(0,j-reach); b<=std::min(ny-1,j+reach); ++b)
+            k1 = std::max(k1,pd->top[a*ny+b]);
+
+            if(k1<0)
+            continue;
+
+            for(int k=0; k<=std::min(nz-1,k1+reach); ++k)
+            {
+            const int l = lid(p,i,j,k);
+
+            if(crad[l]>0.0 && (deep.empty() || !deep[l]))
+            f(l);
+            }
+        }
+    };
+
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
+    {
+    int m = 0;
+    list(i,[&](int) { ++m; });
+    num[i+1] = m;
+    }
+    });
+
+    for(int i=0; i<nx; ++i)
+    num[i+1] += num[i];
+
+    cells.resize(num[nx]);
+
+    dev_with(pd->oQ,[&](auto *Q)
+    {
+        planes(p,[&](int i0, int i1)
+        {
+        for(int i=i0; i<i1; ++i)
+        {
+        int m = num[i];
+        list(i,[&](int l) { cells[m] = l; Q[2*size_t(m)] = l/nz; Q[2*size_t(m)+1] = l%nz; ++m; });
+        }
+        });
     });
     tick(pd->tsend,t);
 
     cfd_host_par H;
     dev_par(p,H);
     H.n56 = reach;
+    H.aXP = int(pd->oQ);
+    H.ni = num[nx];
 
-    if(!dev_run(p,CFK_pfrac,H))
+    if(H.ni>0 && !dev_run(p,CFK_pfrac,H))
     return false;
 
     t = cfd_device_clock::now();
-    pd->dev->get(pd->oOUT,sw.data(),pd->nc);
+    host_range(long(sw.size()),[&](long s, long e) { std::fill(sw.begin()+s,sw.begin()+e,0.0); });
+
+    dev_with(pd->oOUT,[&](const auto *D)
+    {
+        host_range(long(cells.size()),[&](long s, long e)
+        {
+        for(long m=s; m<e; ++m)
+        sw[cells[m]] = double(D[m]);
+        });
+    });
     tick(pd->tread,t);
     return true;
 }
@@ -1098,7 +1207,7 @@ bool pic_f::dev_shift(lexer *p, fdm *a)
     H.q0 = 0.5*p->DXM;
 
     // the change of the velocity to the other set, which is free
-    const long oDV = pd->oV[1-pd->cur];
+    const long oDV = pd->oV[1-pd->curv];
     H.aXI = int(oDV);
 
     if(!dev_run(p,CFK_pshift,H))
@@ -1127,7 +1236,7 @@ bool pic_f::dev_stretch(lexer *p, fdm *a)
     dev_with(0,[&](auto *F)
     {
     typedef typename std::remove_pointer<decltype(F)>::type REAL;
-    REAL *X = F+pd->oX[pd->cur], *C = F+pd->oC[pd->cur], *V = F+pd->oV[pd->cur];
+    REAL *X = F+pd->oX[pd->cur], *C = F+pd->oC[pd->cur];
 
     planes(p,[&](int i0, int i1)
     {
@@ -1154,7 +1263,7 @@ bool pic_f::dev_stretch(lexer *p, fdm *a)
 
         for(long m=n0; m<n1; ++m)
         {
-            int k = int(C[4*m+1]);
+            int k = int(C[6*m+1]);
             const double z = p->ZN[k+marge] + double(X[4*m+2])*p->DZN[k+marge];
 
             // a drop above the surface is not part of the column
@@ -1176,7 +1285,7 @@ bool pic_f::dev_stretch(lexer *p, fdm *a)
 
             if(kn!=k)
             {
-            C[4*m+1] = REAL(kn);
+            C[6*m+1] = REAL(kn);
             any = true;
             }
         }
@@ -1188,7 +1297,7 @@ bool pic_f::dev_stretch(lexer *p, fdm *a)
         const long n = n1-n0;
         std::fill(at.begin(),at.end(),0);
         for(long m=n0; m<n1; ++m)
-        ++at[int(C[4*m+1])+1];
+        ++at[int(C[6*m+1])+1];
         for(int k=0; k<nz; ++k)
         at[k+1] += at[k];
 
@@ -1196,28 +1305,26 @@ bool pic_f::dev_stretch(lexer *p, fdm *a)
         for(int k=0; k<=nz; ++k)
         O[k] = REAL(at[k]);
 
-        T.resize(size_t(n)*18);
+        T.resize(size_t(n)*8);
         to.resize(n);
 
         for(long m=0; m<n; ++m)
         {
-        to[m] = at[int(C[4*(n0+m)+1])]++;
-        std::copy(X+4*(n0+m),X+4*(n0+m)+4,T.begin()+18*m);
-        std::copy(V+12*(n0+m),V+12*(n0+m)+12,T.begin()+18*m+4);
-        std::copy(C+4*(n0+m)+2,C+4*(n0+m)+4,T.begin()+18*m+16);
+        to[m] = at[int(C[6*(n0+m)+1])]++;
+        std::copy(X+4*(n0+m),X+4*(n0+m)+4,T.begin()+8*m);
+        std::copy(C+6*(n0+m)+2,C+6*(n0+m)+6,T.begin()+8*m+4);
         }
 
         for(long m=0; m<n; ++m)
         {
         const long q = n0+to[m];
-        std::copy(T.begin()+18*m,T.begin()+18*m+4,X+4*q);
-        std::copy(T.begin()+18*m+4,T.begin()+18*m+16,V+12*q);
-        std::copy(T.begin()+18*m+16,T.begin()+18*m+18,C+4*q+2);
+        std::copy(T.begin()+8*m,T.begin()+8*m+4,X+4*q);
+        std::copy(T.begin()+8*m+4,T.begin()+8*m+8,C+6*q+2);
         }
 
         for(int k=0; k<nz; ++k)
         for(long q=n0+long(O[k]); q<n0+long(O[k+1]); ++q)
-        C[4*q+1] = REAL(k);
+        C[6*q+1] = REAL(k);
     }
     });
     });
@@ -1259,7 +1366,7 @@ void pic_f::dev_change(lexer *p, const std::vector<size_t> &drop, const std::vec
     return;
 
     // no room: by way of P
-    if(pd->np+long(add)>pd->cap)
+    if(pd->np+long(add)>pd->cap || pd->nv+long(add)>pd->cap)
     {
         dev_host();
 
@@ -1294,15 +1401,15 @@ void pic_f::dev_change(lexer *p, const std::vector<size_t> &drop, const std::vec
         int c, k;
 
         if(pd->spare.empty())
-        dev_name(m,pd->used++);
+        dev_name(m,pd->used++,int(pd->nv++));
         else
         {
-        dev_name(m,pd->spare.back());
+        dev_name(m,pd->spare.back(),int(pd->nv++));
         pd->spare.pop_back();
         }
 
         dev_set(p,m,q,c,k);
-        dev_with(pd->oC[pd->cur]+4*m,[&](auto *C) { C[1] = k; });
+        dev_with(pd->oC[pd->cur]+6*m,[&](auto *C) { C[1] = k; });
         from[c+1] += 1.0;
         ++m;
     }
@@ -1348,7 +1455,7 @@ bool pic_f::dev_redistribute(lexer *p, fdm *a, int iters, int reach)
         {
             for(long m=s; m<e; ++m)
             if(go[m]==10 && !redist_mobile(p,a,dev_get(p,m)))
-            C[4*m+2] = -1-C[4*m+2];
+            C[6*m+2] = -1-C[6*m+2];
         });
     });
     tick(pd->tread,t);
@@ -1362,7 +1469,7 @@ bool pic_f::dev_redistribute(lexer *p, fdm *a, int iters, int reach)
         H.n56 = reach;
         H.q0 = 1.0/(double(npd)*double(npd));
         H.q1 = p->F79;
-        H.aDX = int(pd->oV[1-pd->cur]);
+        H.aDX = int(pd->oV[1-pd->curv]);
         H.first = 1;
 
         if(!dev_run(p,CFK_ppair,H))
@@ -1376,7 +1483,7 @@ bool pic_f::dev_redistribute(lexer *p, fdm *a, int iters, int reach)
             double f[3] = {0.0,0.0,0.0}, d[3];
             bool still = false;
 
-            dev_with(pd->oC[pd->cur]+4*m,[&](const auto *C) { still = C[2]<0; });
+            dev_with(pd->oC[pd->cur]+6*m,[&](const auto *C) { still = C[2]<0; });
 
             if(still)
             return true;
@@ -1402,8 +1509,8 @@ bool pic_f::dev_redistribute(lexer *p, fdm *a, int iters, int reach)
         host_range(pd->np,[&](long s, long e)
         {
             for(long m=s; m<e; ++m)
-            if(C[4*m+2]<0)
-            C[4*m+2] = -1-C[4*m+2];
+            if(C[6*m+2]<0)
+            C[6*m+2] = -1-C[6*m+2];
         });
     });
     tick(pd->tread,t);
