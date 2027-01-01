@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_si_amr_nh_adaptive",
+ "ctrl_set": {
+  "G 1": "2"
+ },
+ "steps": 20,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "adaptive"
+ ],
+ "covers": [
+  "nhflow_amr::si_regrid_state, si_regrid_cover: the state of the semi-implicit step across a regrid (A 520 > 0 with G 2 > 0)"
+ ],
+ "description": "nhflow_3d_si_amr_nh_adaptive with two levels.",
+ "architect": "Hans Bihs"
+}

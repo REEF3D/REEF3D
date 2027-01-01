@@ -1,0 +1,21 @@
+{
+ "base": "sflow_2d_hydro_ckpt",
+ "np": 1,
+ "steps": 60,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "description": "sflow_2d_hydro_ckpt on the reference device (N 60 3): rain, evaporation and infiltration, the uninterrupted run of sflow_2d_hydro_restart_n60_3 (needs patch Metal GPU/SFLOW/0103).",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "semi_implicit",
+  "checkpoint",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::save with the losses of REEF3D::HYDRO"
+ ],
+ "architect": "Hans Bihs"
+}

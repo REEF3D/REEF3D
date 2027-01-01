@@ -1,0 +1,16 @@
+{
+ "base": "nhflow_3d_si_amr_adaptive",
+ "ctrl_set": {
+  "G 20": "0.012"
+ },
+ "steps": 80,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "adaptive"
+ ],
+ "description": "nhflow_3d_si_amr_adaptive with a larger threshold (G 20 0.012): the patches go and come back three times.",
+ "architect": "Hans Bihs"
+}

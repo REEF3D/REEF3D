@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_hydro_storm_exp",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_hydro_storm_exp",
+ "same_as_rtol": 1e-08,
+ "same_as_atol": 1e-09,
+ "description": "sflow_2d_hydro_storm_exp on the reference device in double precision (N 60 3): a storm on a dry valley, explicit, free outfall; within 1e-08 of the CPU run (needs patch Metal GPU/SFLOW/0103).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "sfl_hsrc, sfl_eta, sis_eta (sflow_device_hydro.cpp)",
+  "sfl_hsink, sfl_hga (sflow_device_sub_kernels.h)",
+  "sfl_edge_x: hold"
+ ],
+ "steps": 60,
+ "architect": "Hans Bihs"
+}

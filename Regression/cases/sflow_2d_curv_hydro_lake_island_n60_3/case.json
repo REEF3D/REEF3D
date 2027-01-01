@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_curv_hydro_lake_island",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_curv_hydro_lake_island",
+ "same_as_rtol": 1e-09,
+ "same_as_atol": 1e-09,
+ "description": "sflow_2d_curv_hydro_lake_island on the reference device in double precision (N 60 3): rain and a point source on a curvilinear grid, explicit; within 1e-09 of the CPU run (needs patch Metal GPU/SFLOW/0103).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "curvilinear",
+  "wetdry",
+  "hydro",
+  "device"
+ ],
+ "covers": [
+  "sfl_hsrc, sfl_eta, sis_eta (sflow_device_hydro.cpp)"
+ ],
+ "steps": 60,
+ "architect": "Hans Bihs"
+}

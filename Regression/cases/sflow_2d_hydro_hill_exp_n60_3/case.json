@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_hydro_hill_exp",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_hydro_hill_exp",
+ "same_as_rtol": 0.0001,
+ "same_as_atol": 1e-06,
+ "description": "sflow_2d_hydro_hill_exp on the reference device in double precision (N 60 3): rain, losses, a source and an abstraction on a hillside, explicit, free outfall; within 0.0001 of the CPU run (needs patch Metal GPU/SFLOW/0103).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "sfl_hsrc, sfl_eta, sis_eta (sflow_device_hydro.cpp)",
+  "sfl_hsink, sfl_hga (sflow_device_sub_kernels.h)",
+  "sfl_qout, sfl_dfw, the ghost cells of a free outfall beside a dry cell (sfl_edge_x)"
+ ],
+ "steps": 400,
+ "architect": "Hans Bihs"
+}

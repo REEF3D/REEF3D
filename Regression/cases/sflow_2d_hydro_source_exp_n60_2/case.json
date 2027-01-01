@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_hydro_source_exp",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_hydro_source_exp",
+ "same_as_rtol": 1e-05,
+ "same_as_atol": 1e-06,
+ "description": "sflow_2d_hydro_source_exp on the reference device in single precision (N 60 2): a point source that fills its cell, explicit; within 1e-05 of the CPU run (needs patch Metal GPU/SFLOW/0103).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "sfl_hsrc, sfl_eta, sis_eta (sflow_device_hydro.cpp)"
+ ],
+ "steps": 60,
+ "architect": "Hans Bihs"
+}

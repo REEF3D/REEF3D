@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_si_amr_nh_adaptive",
+ "ctrl_set": {
+  "A 520": "0"
+ },
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "adaptive"
+ ],
+ "covers": [
+  "nhflow_amr::si_step with G 2 > 0, hydrostatic"
+ ],
+ "description": "nhflow_3d_si_amr_nh_adaptive with the hydrostatic pressure (A 520 0).",
+ "architect": "Hans Bihs"
+}

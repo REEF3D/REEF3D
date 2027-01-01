@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_hydro_valley_banks_si",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "A 220": "2"
+ },
+ "description": "sflow_2d_hydro_valley_banks_si with the non-hydrostatic pressure (A 220 2): rain and a point source on a dry valley with a free outfall.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "semi_implicit",
+  "nonhydrostatic",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_momentum_SI with hydro_sflow::wetting and A 220 2"
+ ],
+ "architect": "Hans Bihs"
+}

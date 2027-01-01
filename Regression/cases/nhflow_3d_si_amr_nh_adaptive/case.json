@@ -1,0 +1,18 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 30,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "adaptive"
+ ],
+ "covers": [
+  "nhflow_amr::si_regrid_state, si_regrid_cover: the state of the semi-implicit step across a regrid (A 520 > 0 with G 2 > 0)"
+ ],
+ "description": "a hump of water (0.2 m high, 1 m deep) spreads in a closed basin of 40 x 40 columns, 8 layers: the non-hydrostatic semi-implicit step (A 510 12, A 520 2) with patches that follow the waves (G 2 5, G 20). Before, this was refused.",
+ "architect": "Hans Bihs"
+}

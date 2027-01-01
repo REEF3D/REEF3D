@@ -1,0 +1,27 @@
+{
+ "base": "nhflow_3d_si_tl2_mb_wetdry",
+ "ctrl_add": [
+  "G 1 1",
+  "G 2 5",
+  "G 3 2",
+  "G 4 8",
+  "G 5 1",
+  "G 20 0.01"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "nonhydrostatic",
+  "multiblock",
+  "curvilinear",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_amr::si_regrid_state with dry cells on the level-0 grids"
+ ],
+ "description": "nhflow_3d_si_tl2_mb_wetdry (a dam break onto a beach with bumps on four curvilinear blocks) with patches that follow the waves and stay off the shoreline (G 30 0).",
+ "architect": "Hans Bihs"
+}
