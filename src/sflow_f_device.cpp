@@ -1283,7 +1283,8 @@ void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
     pgc->gcsl_start4(p,b->hp,50 + p->F50);
 
     pflow->device_background(p);
-    b->qoset = false;     // the face discharges of the step stay on the device
+    // the discharge over the outflow side of the step before (sflow_eta::update)
+    b->qoset = pdev->outflow(b->qoface);
     sflow_momentum_func::io_faces(p,b);
     pflow->discharge2D(p,b,pgc);
     pflow->inflow2D(p,b,pgc,b->U,b->V,b->bed,b->eta);

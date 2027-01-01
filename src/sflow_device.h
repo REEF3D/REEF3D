@@ -85,6 +85,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_RED,                            // results of sfl_reduce
                 SFA_DWX, SFA_DWY,                   // still water depth of a wall face (the ghost faces of dfx, dfy: sflow_f::device_ini)
                 SFA_MET,                            // curvilinear grid (G 50): SX1 SY1 LEN1 SX2 SY2 LEN2 AREA2D of the cells, 7 numbers each
+                SFA_QOS, SFA_QOA,                   // the explicit step, in- and outflow (B 60): the faces of the outflow side
+                                                    //     (7 numbers each, sfl_qout), their discharge over the step
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
                 SFA_FL,                             // 1 a cell of the fluid, 0 a solid and the halo (bytes)
                 SFA_MLD,                            // the bed to the next cell not steeper than 1:1: bit 1 in x, 2 in y (bytes)
@@ -242,6 +244,7 @@ struct sfl_host_par
     double nbf=1.0;             // the semi-implicit step: the weights of the beach to this power
     double sgq=1.0e-12, sge=1.0e-8;   // subgrid bathymetry (A 237 1; sflow_device_sub.cpp)
     int vg=0;                         // vegetation (A 239 1)
+    double hof=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -278,6 +281,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.ewt=H.ewt; Q.thg=H.thg;
     Q.nbf=REAL(H.nbf); Q.nbpad=REAL(0.0);
     Q.sgq=REAL(H.sgq); Q.sge=REAL(H.sge); Q.vg=H.vg; Q.vgpad=0;
+    Q.hof=REAL(H.hof);
 }
 
 class sflow_device_backend
@@ -593,7 +597,7 @@ private:
     int nh_v(int k) const {return nhv0 + k;}
     int nh_z(int k) const {return nhv0 + 2*(nhm+1) + k;}
     void stage(int in,int out,double a);
-    void edges(int lv,int pass);
+    void edges(int lv,int pass,int src=-1);
     long edge_q(int side,int n) const;
     double get(int a,long q) const;
     void set(int a,long q,double v);
@@ -700,6 +704,8 @@ private:
     std::vector<double> gt;
     std::vector<double> gx;  // the copies for the explicit step (sfl_solid_ghost_ep)
     std::vector<double> gn;  // curvilinear grid: the normals of the wall faces of gl, then of gx (sflow_curv::wall_mirror)
+    int nqo=0;               // the explicit step with in- and outflow (B 60): the faces of the outflow side (SFA_QOS)
+    bool qostep=false;       // ... a step has been made
     int nout=0;              // the explicit step: the cells of the outflow sides that take the level of F 50 2/3 (SIA_OL)
     std::vector<long> olq;   // ... their cells
     template<class R> void pull_out(fdm2D*,int i0,int i1,int j0,int j1);   // ... the level of the step before it in the pulled fields
@@ -869,6 +875,10 @@ private:
     //  are those of the CPU step (sflow_structures), on the few cells next to them in the memory of the device; struc_log
     //  after the step (the device waited for), t the time of its end
     void struc_ini(lexer*,fdm2D*,ghostcell*);
+
+    //  the explicit step with in- and outflow (B 60): the discharge over the outflow side of the last step (sflow_eta::update:
+    //  qoface); false before the first step
+    bool outflow(double &q) const;
     void struc_log(lexer*,ghostcell*,double t);
 
     //  subgrid bathymetry (A 237 1, sflow_device_sub.cpp): the velocity of the edge face at cell n of a side, the water a cell
