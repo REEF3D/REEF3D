@@ -658,14 +658,19 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
         vc[gid(ci,cj,ck)] += vol;
     };
 
-    // on the device (N 60) it is known already
+    // on the device (N 60) it is known already, in single precision
+    double tie = 1.0e-9;
+
     if(const std::vector<double> *w = H.empty() ? dev_water(p) : nullptr)
+    {
+    tie = 1.0e-5;
     planes(p,[&](int i0, int i1)
     {
         for(int ci=i0; ci<i1; ++ci)
         for(int cj=0; cj<p->knoy; ++cj)
         std::copy(w->begin()+lid(p,ci,cj,0),w->begin()+lid(p,ci,cj,0)+p->knoz,vc.begin()+gid(ci,cj,0));
     });
+    }
     else
     slabs(p,-fm,p->knox+fm,1,0.0,[&](int lo, int hi, auto part)
     {
@@ -679,14 +684,14 @@ void pic_f::phi_deep(lexer *p, fdm *a, const std::vector<double> &H)
     for(size_t m=0; m+NH<=H.size(); m+=NH)
     add(-fm,p->knox+fm,H[m],H[m+1],H[m+2],H[m+3]);
 
-    // (half to 1e-9: four of eight particles of a cell are exactly half of it, and the last bit of their sum, that is
+    // (half to the last digits: four of eight particles of a cell are exactly half of it, and the last bit of their sum, that is
     // the order of the particles in P, must not decide)
     std::vector<char> &low = tmp_low, old;
     low.resize(ng);
     host_range(long(ng),[&](long s, long e)
     {
     for(long g=s; g<e; ++g)
-    low[g] = vc[g]<halfcell[g]*(1.0-1.0e-9);
+    low[g] = vc[g]<halfcell[g]*(1.0-tie);
     });
 
     // f: 1 where a cell within r cells of it has 1, along one axis after the other

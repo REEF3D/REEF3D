@@ -136,6 +136,11 @@ private:
     template<class T> void dev_sort(lexer*, long n, T &&at);
     pic_data dev_get(lexer*, long m);
     void dev_set(lexer*, long m, const pic_data&, int &c, int &k);
+    int dev_number(long m) const;
+    void dev_name(long m, int n);
+    bool dev_regroup(lexer*, cfd_host_par, long add);
+    template<class T> bool dev_carry(lexer*, cfd_host_par, long long &left, T &&one);
+    bool dev_broken(lexer*, const std::string&);
     bool dev_held() const;
     void dev_pull();                                    // P is to be read
     void dev_host();                                    // P is to be changed
