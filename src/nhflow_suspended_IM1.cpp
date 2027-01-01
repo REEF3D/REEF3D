@@ -853,7 +853,8 @@ takes most of the k that comes from above, and what is left depends on the thick
 wvs: the share of the waves in the near-bed velocity squared. Of the wave part of the skin friction 0.3 is used for the
 pick-up (van Rijn's efficiency of the waves, there about 0.1 to 0.35), of the current all.
 The factors 0.1 and 0.3 are set with that flume (offshore of the bar 0.1 to 1 kg/m3, over it more than 1, behind it 1 to
-10 kg/m3 in the lower half of the depth).
+10 kg/m3 in the lower half of the depth). Over ripples (S 28 2) the wave part counts in full (bedconc_VR): with 0.3 the 0.6 m
+waves of LIP 11D test 1C lifted less than a third of the measured sand.
 After a restart the means start again, as those of S 147.
 --------------------------------------------------------------------*/
 void nhflow_suspended_IM1::breaking_stir(lexer *p, fdm_nhf *d, sediment_fdm *s)

@@ -61,6 +61,7 @@ public:
     slice4 vz,dh,reduce;
     slice4 ks,ks_eff;
     slice4 rum,rvm,ru2,rtm; // NHFLOW, ripples (S 28 2, waves resolved): running means of the near-bed velocity and of its square, time they cover
+    slice4 rst;             // NHFLOW, ripples: their steepness height/length, 0 without ripples
     slice4 ks_bed,skin;     // NHFLOW: total roughness of the bed and skin friction share of the bed shear stress (S 28 2; else ks_eff, 1)
     slice4 ro;
     
