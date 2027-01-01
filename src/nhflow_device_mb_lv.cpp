@@ -405,42 +405,65 @@ bool nhflow_device_mb::cl_lists(const std::vector<int> &didx, const std::vector<
 
 // the lists behind the place at in I, the weights behind those of the covered cells in F; the table of the grids; the colours of the
 // patches: a column around a patch has that of the column of the other patch it stands for, where it can
-void nhflow_device_mb::cl_attach(long at)
+void nhflow_device_mb::cl_attach(cset &C, long at, long atF)
 {
     const int ng = int(dev.size());
-    const int KB = lx[0]->knoz+1;
+    const int KB = C.KB, KC = lx[0]->knoz+1;
+    const bool one = &C==&cs[1];
     int *I = ar->I;
 
-    oLI = at;
-    std::copy(clI.begin(),clI.end(),I+oLI);
-    oLT = oLI + long(clI.size());
+    C.oLI = at;
+    std::copy(clI.begin(),clI.end(),I+C.oLI);
+    C.oLT = C.oLI + long(clI.size());
+
+    // one unknown per column: the places for it, no phi
+    if(one)
+    {
+        auto pl = [&](const lvlist &L, int w, std::initializer_list<int> c)
+        {
+            for(long e=0; e<L.n; ++e)
+            for(int q : c)
+            I[C.oLI + L.off + w*e + q] = clI[L.off + w*e + q]/KC*KB;
+        };
+
+        for(int l=1; l<=maxlev; ++l)
+        {
+        pl(clc[l],4,{1,3});
+        pl(clr[l],20,{1,3,5,7,9,11});
+        pl(clp[l],20,{1,3,5,7,9,11});
+        pl(cls[l],8,{1,3,4,5,6});
+            for(const lvlist &L : {clr[l],clp[l]})
+            for(long e=0; e<L.n; ++e)
+            I[C.oLI + L.off + 20*e + 17] = 0;
+        }
+        pl(clm,20,{4,5,10,11,16,17});
+        pl(cla,16,{1});
+    }
 
     for(int n=0; n<ng; ++n)
     {
         const nhflow_device *x = dev[n];
-        const int a[24] = {int(x->offF[NA_SHX]),int(x->offF[NA_SHY]),int(x->offF[NA_SRX]),int(x->offF[NA_SRY]),int(x->offF[NA_SKX]),
+        const int a[24] = {int(x->offF[one ? NA_SAX : NA_SHX]),int(x->offF[one ? NA_SAY : NA_SHY]),int(x->offF[NA_SRX]),int(x->offF[NA_SRY]),int(x->offF[NA_SKX]),
                            int(x->offF[NA_SKY]),int(x->offF[NA_BED]),int(x->offF[NA_CWH]),int(x->offF[NA_CAC]),int(x->offF[NA_DXP]),
                            int(x->offF[NA_DYP]),int(x->offF[NA_SGE]),int(x->offF[NA_SWL0]),int(x->offF[NA_DXN]),int(x->offF[NA_DYN]),
                            lx[n]->jmax,int(x->offB[NB_FS4]),int(x->offF[NA_CDE]),int(x->offF[NA_CPH]),int(x->offF[NA_SETI]),
                            int(x->offF[NA_SE0]),0,0,0};
-        std::copy(a,a+24,I+oLT+24L*n);
+        std::copy(a,a+24,I+C.oLT+24L*n);
     }
 
-    // (behind the weights of the children of the covered cells)
-    long nw = 0;
-    for(int l=1; l<=maxlev; ++l)
-    nw = std::max(nw,lvr[l].w+4*lvr[l].n);
-
-    oLF = ((offW+nw+3)/4)*4;
+    C.oLF = ((atF+3)/4)*4;
     if(dev[0]->bits==64)
-    std::copy(clF.begin(),clF.end(),(double*)ar->F+oLF);
+    std::copy(clF.begin(),clF.end(),(double*)ar->F+C.oLF);
     else
     for(size_t q=0; q<clF.size(); ++q)
-    ((float*)ar->F)[oLF+q] = float(clF[q]);
+    ((float*)ar->F)[C.oLF+q] = float(clF[q]);
 
-    const long K = KB-1;
-    oLC = ((oLF+long(clF.size())+3)/4)*4;
-    oLD = oLC + 15*K*clnf;
+    // (one unknown: the coefficients are those of the faces)
+    const long K = KC-1;
+    C.oLC = ((C.oLF+long(clF.size())+3)/4)*4;
+    C.oLD = C.oLC + (one ? 0 : 15*K*clnf);
+    C.endF = C.oLD + (one ? 1 : K)*clnf;
+    C.endI = C.oLT + 24L*ng;
 
     std::vector<int> par(ng,-1);
     for(int s=0; s<ng; ++s)
@@ -457,7 +480,7 @@ void nhflow_device_mb::cl_attach(long at)
             for(long e=0; e<clc[glev[s]].n; ++e)
             {
                 const int *q = clI.data() + clc[glev[s]].off + 4*e;
-                auto col = [&](int n, int v){ const int w = cbox[n][3]+2; return ((v/KB)/w + (v/KB)%w)&1; };
+                auto col = [&](int n, int v){ const int w = cbox[n][3]+2; return ((v/KC)/w + (v/KC)%w)&1; };
                 const int c = col(q[0],q[1])^col(q[2],q[3]);
 
                 if(par[q[0]]>=0 && par[q[2]]<0)
@@ -480,7 +503,7 @@ void nhflow_device_mb::cl_state()
         K.n = int(lvr[l].n);
         K.a[0] = int(lvr[l].off);
         K.a[1] = int(offW+lvr[l].w);
-        K.a[4] = int(oLT);
+        K.a[4] = int(cs[0].oLT);
         dev[0]->run(NHK_clfr,K);
     }
 
@@ -491,22 +514,25 @@ void nhflow_device_mb::cl_state()
         nhf_host_par K = *dev[0]->H0;
         K.n = int(lvf[l].n);
         K.a[0] = int(lvf[l].off);
-        K.a[4] = int(oLT);
+        K.a[4] = int(cs[0].oLT);
         dev[0]->run(NHK_clfe,K);
         lv_fill(l,0,{S_CPH});
     }
 }
 
-void nhflow_device_mb::cl_team(nhf_team &T)
+void nhflow_device_mb::cl_team(nhf_team &T, int s)
 {
+    const cset *C = &cs[s];
     const int ng = int(dev.size());
     T.maxlev = maxlev;
 
-    auto tab = [this,ng](int v){ return int(cT + long(v+2)*ng); };
-    auto par = [this]()
+    auto tab = [C,ng](int v){ return int(C->cT + long(v+2)*ng); };
+    auto par = [this,C]()
     {
         nhf_host_par K = dev[0]->si_par(lx[0]);
-        K.ti[6] = lx[0]->knoz+1;
+        if(C==&cs[1])
+        K.knoz = 0;                             // (NHF_KB 1)
+        K.ti[6] = C->KB;
         K.r[46] = 0.577350269189626;
         return K;
     };
@@ -514,48 +540,48 @@ void nhflow_device_mb::cl_team(nhf_team &T)
     T.eachl = [this](int l, const std::function<void(nhflow_device&,lexer*)> &f)
     { grids([&](int n){ if(glev[n]==l) f(*dev[n],lx[n]); }); };
 
-    T.covered = [this,tab,par](int v)
+    T.covered = [this,C,tab,par](int v)
     {
         for(int l=maxlev; l>=1; --l)
         {
         nhf_host_par K = par();
         K.n = int(cls[l].n);
-        K.a[0] = int(oLI+cls[l].off);
+        K.a[0] = int(C->oLI+cls[l].off);
         K.a[1] = tab(v);
-        K.a[2] = int(oLF+cls[l].w);
+        K.a[2] = int(C->oLF+cls[l].w);
         dev[0]->run(NHK_clrst,K);
         }
     };
 
-    T.zero = [this,tab,par](int v)
+    T.zero = [this,C,tab,par](int v)
     {
         for(int l=maxlev; l>=1; --l)
         {
         nhf_host_par K = par();
         K.n = int(cls[l].n);
         K.form = 1;
-        K.a[0] = int(oLI+cls[l].off);
+        K.a[0] = int(C->oLI+cls[l].off);
         K.a[1] = tab(v);
         dev[0]->run(NHK_clrst,K);
         }
     };
 
-    auto coarse = [this,tab,par](const lvlist &L, int v, int form)
+    auto coarse = [this,C,tab,par](const lvlist &L, int v, int form)
     {
         if(L.n==0)
         return;
         nhf_host_par K = par();
         K.n = int(L.n);
         K.form = form;
-        K.a[0] = int(oLI+L.off);
+        K.a[0] = int(C->oLI+L.off);
         K.a[1] = tab(v);
-        K.a[2] = int(oLI+clsrc);
-        K.a[3] = int(oLF+clw);
-        K.a[4] = int(oLT);
+        K.a[2] = int(C->oLI+clsrc);
+        K.a[3] = int(C->oLF+clw);
+        K.a[4] = int(C->oLT);
         dev[0]->run(NHK_clint,K);
     };
 
-    T.ring = [this,tab,par,coarse](int l, int v, int what)
+    T.ring = [this,C,tab,par,coarse](int l, int v, int what)
     {
         if((what&2)!=0)
         coarse(clr[l],v,0);
@@ -564,7 +590,7 @@ void nhflow_device_mb::cl_team(nhf_team &T)
         {
         nhf_host_par K = par();
         K.n = int(clc[l].n);
-        K.a[0] = int(oLI+clc[l].off);
+        K.a[0] = int(C->oLI+clc[l].off);
         K.a[1] = tab(v);
         dev[0]->run(NHK_cfill,K);
         }
@@ -572,30 +598,56 @@ void nhflow_device_mb::cl_team(nhf_team &T)
 
     T.prolong = [this,coarse](int l, int v){ coarse(clp[l],v,1); };
 
-    T.coef = [this,par]()
+    if(s==1)
+    {
+        T.match = [this,C,tab,par](int v, int w, int form)
+        {
+            if(clnf==0)
+            return;
+            nhf_host_par K = par();
+            K.n = int(clnf);
+            K.a[0] = int(C->oLI+clm.off);
+            K.a[2] = int(C->oLD);
+            K.a[3] = tab(v);
+            K.a[4] = int(C->oLT);
+            dev[0]->run(NHK_cedif,K);
+
+            K = par();
+            K.n = int(cla.n);
+            K.form = form;
+            K.a[0] = int(C->oLI+cla.off);
+            K.a[1] = tab(w);
+            K.a[2] = int(C->oLD);
+            K.a[4] = int(C->oLT);
+            dev[0]->run(NHK_ceadd,K);
+        };
+        return;
+    }
+
+    T.coef = [this,C,par]()
     {
         if(clnf==0)
         return;
         nhf_host_par K = par();
         K.n = int(3*clnf);
-        K.a[0] = int(oLI+clm.off);
-        K.a[1] = int(oLC);
+        K.a[0] = int(C->oLI+clm.off);
+        K.a[1] = int(C->oLC);
         K.a[2] = int(dev[0]->offF[NA_DZN]);
         K.a[3] = int(dev[0]->offF[NA_CZN]);
-        K.a[4] = int(oLT);
+        K.a[4] = int(C->oLT);
         dev[0]->run(NHK_clcf,K);
     };
 
-    T.match = [this,tab,par](int v, int w, int form)
+    T.match = [this,C,tab,par](int v, int w, int form)
     {
         if(clnf==0)
         return;
         {
         nhf_host_par K = par();
         K.n = int(clnf);
-        K.a[0] = int(oLI+clm.off);
-        K.a[1] = int(oLC);
-        K.a[2] = int(oLD);
+        K.a[0] = int(C->oLI+clm.off);
+        K.a[1] = int(C->oLC);
+        K.a[2] = int(C->oLD);
         K.a[3] = tab(v);
         dev[0]->run(NHK_cldif,K);
         }
@@ -603,11 +655,11 @@ void nhflow_device_mb::cl_team(nhf_team &T)
         nhf_host_par K = par();
         K.n = int(cla.n);
         K.form = form;
-        K.a[0] = int(oLI+cla.off);
+        K.a[0] = int(C->oLI+cla.off);
         K.a[1] = tab(w);
-        K.a[2] = int(oLD);
+        K.a[2] = int(C->oLD);
         K.a[3] = int(dev[0]->offF[NA_DZN]);
-        K.a[4] = int(oLT);
+        K.a[4] = int(C->oLT);
         dev[0]->run(NHK_cladd,K);
         }
     };

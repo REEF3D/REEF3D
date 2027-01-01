@@ -2667,6 +2667,7 @@
             <File Name="nhflow_device_tr.cpp"/>
             <File Name="nhflow_device_mb.cpp"/>
             <File Name="nhflow_device_mb_eta.cpp"/>
+            <File Name="nhflow_device_mb_ev.cpp"/>
             <File Name="nhflow_device_mb_lv.cpp"/>
             <File Name="nhflow_device_metal.cpp"/>
           </VirtualDirectory>

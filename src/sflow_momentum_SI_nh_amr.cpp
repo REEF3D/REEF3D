@@ -60,6 +60,9 @@ void sflow_momentum_SI::nh_amr_cells(lexer *p, fdm2D *b)
     // the coefficients of lap(nE) of the cells (nh_amr_lap), fixed for the solve
     nh_lc.assign((size_t)4*p->imax*p->jmax,0.0);
 
+    // all wet first, the cells around the grid too (nh_amr_rows)
+    std::fill(nPW.V,nPW.V+(size_t)p->imax*p->jmax,1.0);
+
     SLICELOOP4
     {
     const double H = WLq(i,j);
@@ -78,7 +81,6 @@ void sflow_momentum_SI::nh_amr_cells(lexer *p, fdm2D *b)
         }
     nCs(i,j) = 2.0*(WHp(i,j) + dt*0.25*H*phiN(i,j))/H + nsx(i,j)*nUs(i,j) + (yd ? nsy(i,j)*nVs(i,j) : 0.0)
              - nh_slope(p,i,j,eta0);
-    nPW(i,j) = 1.0;
     }
 }
 
@@ -182,7 +184,7 @@ void sflow_momentum_SI::nh_amr_leaf(lexer *p, const std::vector<int> &leaf)
     }
 }
 
-void sflow_momentum_SI::nh_amr_rows(lexer *p, bool affine, double *y)
+void sflow_momentum_SI::nh_amr_rows(lexer *p, fdm2D *b, bool affine, double *y)
 {
     // the mass row y[2k] and the constraint y[2k+1] of the leaf cells of nh_amr_leaf
     const double tdt = theta*p->dt;
@@ -190,6 +192,7 @@ void sflow_momentum_SI::nh_amr_rows(lexer *p, bool affine, double *y)
     const int J = p->jmax, nl = (int)nh_lq.size();
     const double *F1x = nF1x.V, *F2x = nF2x.V, *F1y = nF1y.V, *F2y = nF2y.V;
     const double *PW = nPW.V, *E = nE.V, *Pp = nP.V, *A = nA.V, *W2 = nW2.V, *Cs = nCs.V;
+    const double *DP = b->depth.V;
 
     for(int k=0; k<nl; ++k)
     {
@@ -211,9 +214,10 @@ void sflow_momentum_SI::nh_amr_rows(lexer *p, bool affine, double *y)
 
     else
     {
-    // the slope of the change of eta (nh_sz of nh_assemble)
+    // the slope of the change of eta (nh_sz of nh_assemble), a cell that runs dry with the level of its bed (nh_solve)
+    auto lev = [&](int m) { return PW[m]>0.5 ? E[m] : (affine ? -DP[m] : 0.0); };
     const double *z = &nh_sz[5*(size_t)q];
-    const double sz = z[0]*E[q] + z[1]*E[q+J] + z[2]*E[q-J] + (yd ? z[3]*E[q+1] + z[4]*E[q-1] : 0.0);
+    const double sz = z[0]*lev(q) + z[1]*lev(q+J) + z[2]*lev(q-J) + (yd ? z[3]*lev(q+1) + z[4]*lev(q-1) : 0.0);
     y[2*k+1] = d2 + W2[q]*Pp[q] + sz + (affine ? Cs[q] : 0.0);
     }
     }

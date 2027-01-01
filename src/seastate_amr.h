@@ -66,6 +66,8 @@ criteria evaluated on each level for the next finer one:
   A 792  within this many cells of a dry or land cell (coastline)
   A 793  relative depth change |d_nb - d|/max(d, d_nb) to a neighbour
          cell above this value (bathymetry gradient)
+  (G 16 l xs xe ys ye zs ze: in the box only up to level l, e.g. the
+  whole coast to level 3 and one fjord to G 1)
   A 762  water width below this many cells of the level (Phase 9): the
          shortest wet run through the level-0 cell along x, y and the
          diagonals, runs open to the domain edge do not count

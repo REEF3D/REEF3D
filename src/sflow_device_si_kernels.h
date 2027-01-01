@@ -5032,6 +5032,12 @@ SFL_INL void nhs_mat(const sfl_par P, int j, int i,
     m2[m+4] = -rs;
 }
 
+//  the depth of t^n that a cell which runs dry in this step (pw 0) loses: its level ends at the bed (nhs_slope)
+SFL_INL sfr nhs_fall(int q, const device sfr *eta, const device sfr *el, const device sfr *dep, const device sfr *pw)
+{
+    return pw[q]>0.5f ? 0.0f : (eta[q] + dep[q]) + el[q];
+}
+
 SFL_INL void nhs_rhs(const sfl_par P, int j, int i,
                      const device sfr *eta, const device sfr *el, const device sfr *dep, const device sfr *pw,
                      const device sfr *r1, const device sfr *k1x, const device sfr *k1y,
@@ -5048,6 +5054,12 @@ SFL_INL void nhs_rhs(const sfl_par P, int j, int i,
     //  r1 scaled with the cell area (sis_rhs): 1/A of the curvilinear grid in rx
     be[q] = (P.curv!=0 ? r1[q]*rx : r1[q]*rx*ry) + (1.0f - pw[q])*wl0 - tdt*((k1x[q] - k1x[q-nj])*rx + (k1y[q] - k1y[q-1])*ry);
     bp[q] = a==1 ? -(((k2x[q] - k2x[q-nj])*rx + (k2y[q] - k2y[q-1])*ry) + cst[q]) : 0.0f;
+
+    //  the cells that run dry: from the level of t^n to the bed (nhs_slope)
+    if(a==1)
+    bp[q] += cc[11*P.ncc + q]*nhs_fall(q,eta,el,dep,pw) + cc[12*P.ncc + q]*nhs_fall(q+nj,eta,el,dep,pw)
+           + cc[13*P.ncc + q]*nhs_fall(q-nj,eta,el,dep,pw) + cc[14*P.ncc + q]*nhs_fall(q+1,eta,el,dep,pw)
+           + cc[15*P.ncc + q]*nhs_fall(q-1,eta,el,dep,pw);
 
     if(P.pass==0)
     {
@@ -5094,6 +5106,17 @@ SFL_INL void nhs_yface(const sfl_par P, int gj, int i, const device sfr *e, cons
     fy[q] = v;
 }
 
+//  the slope of the change of the level in the constraint; a cell that runs dry in this step (pw 0) has the level of its
+//  bed (the constant in nhs_rhs), its e is the multiplier of its volume (sflow_momentum_SI::nh_solve)
+SFL_INL sfr nhs_slope(const sfl_par P, int q, const device sfr *e, const device sfr *cc, const device sfr *pw)
+{
+    const int nj = P.nj;
+
+    return cc[11*P.ncc + q]*(pw[q]>0.5f ? e[q] : 0.0f) + cc[12*P.ncc + q]*(pw[q+nj]>0.5f ? e[q+nj] : 0.0f)
+         + cc[13*P.ncc + q]*(pw[q-nj]>0.5f ? e[q-nj] : 0.0f) + cc[14*P.ncc + q]*(pw[q+1]>0.5f ? e[q+1] : 0.0f)
+         + cc[15*P.ncc + q]*(pw[q-1]>0.5f ? e[q-1] : 0.0f);
+}
+
 //  the face terms of nhs_xface, nhs_yface for the fused kernels below (the same expressions)
 SFL_INL sfr nhs_fxv(const sfl_par P, int q, int st, const device sfr *e, const device sfr *p, const device sfr *lp,
                     const device sfr *cf)
@@ -5117,7 +5140,7 @@ SFL_INL void nhs_rows_f(const sfl_par P, int j, int i, const device sfr *e, cons
     const sfr fxe = nhs_fxv(P,q,nj,e,p,lp,cx), fxw = nhs_fxv(P,q-nj,nj,e,p,lp,cx);
     const sfr fyn = nhs_fxv(P,q,1,e,p,lp,cy), fys = nhs_fxv(P,q-1,1,e,p,lp,cy);
     const sfr dv = (fxe - fxw)*cc[3*P.ncc + q] + (fyn - fys)*cc[4*P.ncc + q];
-    const sfr con = dv + cc[10*P.ncc + q]*p[q] + cc[11*P.ncc + q]*e[q] + cc[12*P.ncc + q]*e[q+nj] + cc[13*P.ncc + q]*e[q-nj] + cc[14*P.ncc + q]*e[q+1] + cc[15*P.ncc + q]*e[q-1];
+    const sfr con = dv + cc[10*P.ncc + q]*p[q] + nhs_slope(P,q,e,cc,pw);
 
     ye[q] = pw[q]*e[q] + P.th*P.dt*dv;
     yp[q] = cc[1*P.ncc + q]<0.5f ? p[q] : con;
@@ -5175,7 +5198,7 @@ SFL_INL void nhs_rows(const sfl_par P, int j, int i, const device sfr *e, const 
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
     const sfr dv = (fx[q] - fx[q-nj])*cc[3*P.ncc + q] + (fy[q] - fy[q-1])*cc[4*P.ncc + q];
-    const sfr con = dv + cc[10*P.ncc + q]*p[q] + cc[11*P.ncc + q]*e[q] + cc[12*P.ncc + q]*e[q+nj] + cc[13*P.ncc + q]*e[q-nj] + cc[14*P.ncc + q]*e[q+1] + cc[15*P.ncc + q]*e[q-1];
+    const sfr con = dv + cc[10*P.ncc + q]*p[q] + nhs_slope(P,q,e,cc,pw);
 
     ye[q] = pw[q]*e[q] + P.th*P.dt*dv;
     yp[q] = cc[1*P.ncc + q]<0.5f ? p[q] : con;

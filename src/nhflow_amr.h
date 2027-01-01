@@ -760,6 +760,7 @@ private:
     ghostcell *sipgc = nullptr;
     bool rsi_rows_of(int, rsi_rows&) override;
     void rsi_bound() override;
+    std::function<void()> si_edge;      // the NHFLOW device path: the cells behind the domain edges in rsi_bound
     void rsi_run(int, const std::function<void()>&) override;
     ioflow *pflowv;                 // objects shared by all patches (their NHFLOW calls do nothing)
     patchBC_interface *pBCv;

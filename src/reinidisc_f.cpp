@@ -268,6 +268,21 @@ void reinidisc_f::start_list(lexer *p, const field &f, const std::vector<int> &c
 // ---------------------------------------------------------------------------------------------
 namespace
 {
+// The roots of a row, four at a time.  Eigen's root of eight values (AVX-512) is an approximation, off in the
+// last digit, and the cells before the first aligned address get the exact one: the result would depend on where
+// the row lies in the memory, and two runs of one program would differ.  The root of four is exact everywhere.
+inline void row_sqrt(double *const x, const int n)
+{
+    typedef Eigen::Map<Eigen::Array4d> four;
+    int q = 0;
+
+    for(; q+4<=n; q+=4)
+    four(x+q) = four(x+q).sqrt();
+
+    for(; q<n; ++q)
+    x[q] = sqrt(x[q]);
+}
+
 enum rowcoef {RC_C1,RC_C2,RC_C3,RC_S10,RC_S11,RC_S12,RC_S20,RC_S21,RC_S22,RC_S30,RC_S31,RC_S32,
               RC_Q10,RC_Q11,RC_Q20,RC_Q21,RC_Q30,RC_Q31,RC_N};
 
@@ -513,13 +528,11 @@ void reinidisc_f::lrow(lexer *p, field &f, int k0, int k1)
                 sg,tie,psi,epsilon,gz,w1,w2,w3);
     }
 
-    typedef Eigen::Map<Eigen::ArrayXd> row;
-
     #pragma omp simd
     for(int q=0; q<n; ++q)
     dn[q] = gx[q]*gx[q] + gy[q]*gy[q] + gz[q]*gz[q];
 
-    row(dn,n) = row(dn,n).sqrt();
+    row_sqrt(dn,n);
 
     const double *__restrict const DZN = p->DZN+KP;
     const double DX = p->DXN[IP], DY = p->DYN[JP];
@@ -532,7 +545,7 @@ void reinidisc_f::lrow(lexer *p, field &f, int k0, int k1)
         w1[q] = F[q]*F[q] + dn[q]*dn[q]*deltax*deltax;
     }
 
-    row(w1,n) = row(w1,n).sqrt();
+    row_sqrt(w1,n);
 
     #pragma omp simd
     for(int q=0; q<n; ++q)

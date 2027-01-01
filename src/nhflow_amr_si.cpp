@@ -100,6 +100,13 @@ bool nhflow_amr::rsi_rows_of(int g, rsi_rows &R)
 // the water level boundaries of every grid: the boundary value in the ghost cell of eta^{n+1}
 void nhflow_amr::rsi_bound()
 {
+    // the solve of the NHFLOW device path: the cells behind the domain edges from the device
+    if(si_edge)
+    {
+    si_edge();
+    return;
+    }
+
     for(int g : rsi_grids())
     {
         nhflow_momentum_SI *m = gsi(g);

@@ -27,11 +27,12 @@ Architect: Hans Bihs
 #include<cstdlib>
 #include<fstream>
 #include<sstream>
+#include<utility>
 
 namespace
 {
     // next non-empty line without the comment
-    bool next_line(std::ifstream &in, std::string &s)
+    bool next_line(std::istream &in, std::string &s)
     {
         while(std::getline(in,s))
         {
@@ -65,6 +66,38 @@ bool seastate_bathy::read(const std::string &file, std::string &err)
     err = file + ": empty file";
     return false;
     }
+
+    finer.clear();
+
+    if(!read_raster(in,file,err))
+    return false;
+
+    // finer rasters of parts of the area, each after a line that starts with RASTER; anything else after the last
+    // value is ignored
+    while(next_line(in,s))
+    {
+    std::istringstream is(s);
+    std::string key;
+    is>>key;
+
+        if(key!="RASTER")
+        break;
+
+    seastate_bathy r;
+
+        if(!r.read_raster(in,file + ", raster " + std::to_string(finer.size()+2),err))
+        return false;
+
+    finer.push_back(std::move(r));
+    }
+
+    return true;
+}
+
+// 'nx ny', 'x0 y0 dx dy' and the values of one raster
+bool seastate_bathy::read_raster(std::istream &in, const std::string &file, std::string &err)
+{
+    std::string s;
 
     if(!next_line(in,s))
     {
@@ -126,8 +159,26 @@ bool seastate_bathy::read(const std::string &file, std::string &err)
     return true;
 }
 
+// the last of the finer rasters that holds the whole box, nullptr: none
+const seastate_bathy* seastate_bathy::inside(double xa, double xb, double ya, double yb) const
+{
+    for(size_t k=finer.size(); k>0; --k)
+    {
+    const seastate_bathy &r = finer[k-1];
+    const double ex = 1.0e-9*r.dx, ey = 1.0e-9*r.dy;
+
+        if(xa>=r.x0-ex && xb<=r.x0+(r.nx-1)*r.dx+ex && ya>=r.y0-ey && yb<=r.y0+(r.ny-1)*r.dy+ey)
+        return &r;
+    }
+
+    return nullptr;
+}
+
 double seastate_bathy::at(double x, double y) const
 {
+    if(const seastate_bathy *r = inside(x,x,y,y))
+    return r->at(x,y);
+
     const double fx = std::min(std::max((x-x0)/dx,0.0),double(nx-1));
     const double fy = std::min(std::max((y-y0)/dy,0.0),double(ny-1));
 
@@ -140,6 +191,9 @@ double seastate_bathy::at(double x, double y) const
 
 double seastate_bathy::cell(double xa, double xb, double ya, double yb, double zdry) const
 {
+    if(const seastate_bathy *r = inside(xa,xb,ya,yb))
+    return r->cell(xa,xb,ya,yb,zdry);
+
     // nodes with xa <= x < xb, ya <= y < yb
     const int i0 = std::max(int(std::ceil((xa-x0)/dx - 1.0e-9)),0);
     const int i1 = std::min(int(std::ceil((xb-x0)/dx - 1.0e-9))-1,nx-1);
