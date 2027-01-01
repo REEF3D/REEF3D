@@ -85,6 +85,11 @@ public:
 
     bool alloc(long nf,long nb,long ni,void *&f,unsigned char *&b,int *&i,std::string &err) override
     {
+        // (once more for a new set of grids: nhflow_device_mb::create after a regrid)
+        free(F);
+        free(B);
+        free(I);
+
         F = (R*)calloc(size_t(nf>0?nf:1),sizeof(R));
         B = (unsigned char*)calloc(size_t(nb>0?nb:1),1);
         I = (int*)calloc(size_t(ni>0?ni:1),sizeof(int));
@@ -491,7 +496,23 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     brk = p->A550>0;
     brks = (p->A550==1 && (p->A551==2 || p->A551==3)) || (p->A550==3 && p->A582>0);
 
-    for(int g=0; g<NG_N; ++g)
+    // (the lists of this grid from the pass or the regrid before: nhflow_device_mb)
+    const nhf_probes *kp = nullptr;
+    if(ar!=nullptr && ar->key>=0 && ar->probes.count(ar->key)>0)
+    {
+    kp = &ar->probes[ar->key];
+    gn = kp->gn;
+    gnt = kp->gnt;
+    gtwo = kp->gtwo;
+    ofl = kp->ofl;
+    ofmark = kp->ofmark;
+    gwx = kp->gwx;
+    gwy = kp->gwy;
+    probe_l = kp->l;
+    probe_c = kp->c;
+    }
+
+    for(int g=0; g<NG_N && kp==nullptr; ++g)
     {
         std::string e;
 
@@ -524,6 +545,14 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     }
 
     // the curvilinear grid: the side walls (nhflow_curv::pair_bc)
+    if(kp!=nullptr)
+    {
+    pairs = kp->pairs;
+    pair_lev = kp->pair_lev;
+    rivs = kp->rivs;
+    }
+
+    else
     {
         std::string e;
 
@@ -535,6 +564,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
         be = nullptr;
         return;
         }
+
+        if(ar!=nullptr && ar->key>=0)
+        ar->probes[ar->key] = {gn,gnt,gtwo,ofl,pairs,pair_lev,rivs,gwx,gwy,ofmark,probe_l,probe_c};
     }
 
     // the relaxation zones (nhflow_device_waves.h)
@@ -2109,18 +2141,63 @@ bool nhflow_device::probe(lexer *p, ghostcell *pgc, int g, std::string &err)
 // state to and from the device
 // ---------------------------------------------------------------------------------------------------------------------
 
+// a loop over the entries of a large array in the threads of the host (host_par), not within nhf_jobs
+namespace
+{
+thread_local bool nhf_injob = false;
+
+template<class T> void nhf_range(long n, T &&f)
+{
+    if(n<65536 || nhf_injob)
+    {
+    f(0L,n);
+    return;
+    }
+
+    const int m = int((n+2047)/2048);
+    host_par(m,[&](int a, int b){ f(2048L*a,std::min(2048L*b,n)); });
+}
+}
+
+// the arrays of the step between the device and the CPU object, one job each (nhflow_device::si_push, si_pull)
+void nhf_jobs(const std::vector<std::function<void()>> &J, long n)
+{
+    if(n<65536)
+    {
+        for(const auto &f : J)
+        f();
+        return;
+    }
+
+    // (host_par divides 32 and more)
+    host_par(32*int(J.size()),[&](int a, int b)
+    {
+        nhf_injob = true;
+        for(int q=a; q<b; ++q)
+        if(q%32==0)
+        J[q/32]();
+        nhf_injob = false;
+    });
+}
+
 template<class R> void nhflow_device::put(int a, const double *v, long n)
 {
     R *f = (R*)F + offF[a];
-    for(long q=0; q<n; ++q)
+    nhf_range(n,[&](long q0, long q1)
+    {
+    for(long q=q0; q<q1; ++q)
     f[q] = R(v[q]);
+    });
 }
 
 template<class R> void nhflow_device::get(int a, double *v, long n) const
 {
     const R *f = (const R*)F + offF[a];
-    for(long q=0; q<n; ++q)
+    nhf_range(n,[&](long q0, long q1)
+    {
+    for(long q=q0; q<q1; ++q)
     v[q] = double(f[q]);
+    });
 }
 
 // (the semi-implicit step, nhflow_device_si.cpp)
@@ -2231,7 +2308,7 @@ template<class R> void nhflow_device::get_all(lexer *p, fdm_nhf *d, bool all)
     get<R>(NA_P,d->P,NF);
 
     // the pressure of the semi-implicit step, with its ghost cells (nhflow_momentum_SI::nh_solve)
-    if(cnh)
+    if(cnh && !nopress)
     {
     std::vector<double> ph(N);
     get<R>(NA_CPH,ph.data(),N);

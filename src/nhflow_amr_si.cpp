@@ -810,15 +810,22 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
 // the refinement follows the flags; the cells around the patches at the end of the step (the output)
 void nhflow_amr::si_regrid_step(lexer *p, ghostcell *pgc)
 {
+    if(regrid_hold)
+    return;
+
     const int id = layout_id;
     si_fresh = false;
     si_lv = true;                   // (the fills around the patches, also of the first ones)
     regrid_step(p,pgc);
 
+    // (the step on a device, the patches as they were: it has the cells around them)
+    if(dev_state && id==layout_id)
+    return;
+
     if(si_fresh)
     si_new_faces(pgc);
 
-    // (the wet pattern of a patch without a solve, for a checkpoint: all wet)
+    // (the wet pattern of a patch without a solve, for a checkpoint and for a device: all wet)
     if(id!=layout_id)
     for(auto q : P)
     {
@@ -835,6 +842,31 @@ void nhflow_amr::si_regrid_step(lexer *p, ghostcell *pgc)
     fill_out(pgc);
     if(nblk>0)
     fill_level0(pgc,-1);
+}
+
+// the regrid at the end of a step that a device has made (nhflow_device_runner)
+bool nhflow_amr::device_regrid(lexer *p, ghostcell *pgc, const std::function<void(bool)> &state)
+{
+    if(!regrid_due(p))
+    return false;
+
+    sipgc = pgc;
+    rsipgc = pgc;
+
+    for(auto q : P)
+    {
+        q->pp->dt = p->dt;
+        q->pp->dt_old = p->dt_old;
+        q->pp->simtime = p->simtime;
+        q->pp->count = p->count;
+    }
+
+    const int id = layout_id;
+    dev_state = state;
+    si_regrid_step(p,pgc);
+    dev_state = nullptr;
+
+    return layout_id!=id;
 }
 
 // the depth of the step before of the faces that a new patch has from the coarser grid: the depth of t^{n+1} (as si_begin of

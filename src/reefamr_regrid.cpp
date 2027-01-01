@@ -955,6 +955,8 @@ void reefamr::regrid(lexer *p, ghostcell *pgc, bool initial)
         }
     }
 
+    regrid_change(pgc);
+
     // ---- rects 2: the rectangles of every level merged where that saves cells, the tile maps grown by them
     if(body_on)
     {

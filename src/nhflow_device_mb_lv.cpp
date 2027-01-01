@@ -683,6 +683,24 @@ void nhflow_device_mb::cl_around(int what)
     amr->sipgc = pgc;
     amr->rsipgc = pgc;
 
+    // (the fills of the host for these patches, as nhflow_amr::si_nh_solve; after a regrid new ones)
+    if(amr->rsi_layout!=amr->regrids || amr->rsi_ix.size()!=amr->P.size()+1)
+    amr->rsi_setup();
+
+    // (the covered columns take the mean of the children with an open face: the face coefficients of this step; before, those
+    // the CPU objects had, zero without a CPU step)
+    for(int n=0; n<ng; ++n)
+    if(dp)
+    {
+    dev[n]->get<double>(NA_SAX,sm[n]->ax.V,dev[n]->NS);
+    dev[n]->get<double>(NA_SAY,sm[n]->ay.V,dev[n]->NS);
+    }
+    else
+    {
+    dev[n]->get<float>(NA_SAX,sm[n]->ax.V,dev[n]->NS);
+    dev[n]->get<float>(NA_SAY,sm[n]->ay.V,dev[n]->NS);
+    }
+
     for(int f=0; f<2; ++f)
     {
         for(int n=0; n<ng; ++n)

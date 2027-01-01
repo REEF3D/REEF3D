@@ -280,6 +280,7 @@ protected:
     virtual void tag(int, vector<unsigned char>&) = 0;
     // regrid: final state of the current hierarchy with filled cells, before the tagging
     virtual void regrid_prepare(ghostcell*) = 0;
+    virtual void regrid_change(ghostcell*) {}       // the layout changes: before the first new patch
     // regrid: the patch list is new (grid ids changed)
     virtual void regrid_ids() {}
     // regrid: time-independent data of the fresh patches, before the plans

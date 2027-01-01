@@ -43,7 +43,8 @@ struct nhf_arena;
 struct nhflow_stage_obj;
 
 //  NHFLOW on a device (N 60) on the multi-block grid (G 50 1 with the blocks of DIVEMesh R 20 1) and with refined patches
-//  (G 1, static boxes G 10): the semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank, on the blocks with the
+//  (G 1, static boxes G 10 or the adaptive refinement G 2 > 0: after a regrid new devices of all grids, create with old):
+//  the semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank, on the blocks with the
 //  second-order time levels, the non-hydrostatic pressure (A 520 > 0: one coupled system of eta and phi for all blocks,
 //  nhflow_device::nh_team_solve) and the relaxation and beach zones of the blocks (B 522 methods 1, 2).  Every grid
 //  (the native grid, the blocks 1.., the patches of the levels 1..) has its own nhflow_device, all in one memory (nhf_arena),
@@ -60,14 +61,17 @@ public:
     static std::string unsupported(lexer*,nhflow_amr*);
 
     //  the devices of all grids; nullptr and err if they cannot be made
-    static nhflow_device_mb* create(lexer*,fdm_nhf*,ghostcell*,ioflow*,nhflow_amr*,std::string &err);
+    //  old: the devices of the grids before a regrid (G 2): deleted, the new ones take its backend and its counters
+    static nhflow_device_mb* create(lexer*,fdm_nhf*,ghostcell*,ioflow*,nhflow_amr*,std::string &err,nhflow_device_mb *old=nullptr);
     ~nhflow_device_mb();
 
     void step(lexer*,ghostcell*);
     void push(lexer*);                      // the state of all grids from the CPU (and the objects of the step: si_push)
     void pull(lexer*,bool all);             // the state of all grids to the CPU (all: every field, else the level)
+    void pull_regrid(lexer*);               // all that a regrid needs: the state and that of the step (pull, si_pull)
     void si_pull(lexer*);
     bool reduce(double *mx,bool &dry,double &wlmin);
+    void reduce_queue(lexer*);              // the launches of reduce() and maxima() for the state as it is (after a regrid)
     void maxima(double &um,double &vm,double &wm,double &hm,double &cadv,double &cvis);
     void check(lexer*,std::vector<std::pair<std::string,double>>&);
     void cpu_step(lexer*,fdm_nhf*,ghostcell*,nhflow_stage_obj&);   // the check mode: the CPU step of all grids
@@ -92,6 +96,9 @@ private:
     nhf_arena *ar=nullptr;
     std::vector<nhflow_device*> dev;        // 0 the native grid, then the blocks of lev[0]
     std::vector<int> gid;                   // their grid ids of nhflow_amr (-1 the native grid)
+    std::vector<long> uid;                  // the number of every grid in the run (0 the native grid): what a regrid keeps
+    struct slot { long a[3]={0,0,0}, e[3]={0,0,0}; };
+    std::vector<slot> slots;                // their parts of F, B, I
     std::vector<lexer*> lx;
     std::vector<fdm_nhf*> fd;
     std::vector<nhflow_momentum_SI*> sm;
@@ -126,7 +133,7 @@ private:
     void fill(std::initializer_list<int> slots);
     void mbrun(long off, long n, std::initializer_list<int> slots);
 
-    //  the refined patches (G 1, static boxes; nhflow_amr::si_step with patches): every patch a grid after the blocks, coarse
+    //  the refined patches (G 1; nhflow_amr::si_step with patches): every patch a grid after the blocks, coarse
     //  to fine.  The cells around the patches of a level (fill_stage, si_fill3, si_fillF: nhk_lvfill), the coarse faces next
     //  to the patches (si_hooks, si_match_faces, si_match_layers: nhk_lvmatch), the covered cells (restrict_surface,
     //  restrict_momentum: nhk_lvrest), the cells filled from a sibling at the end of the step (fill_out: nhk_mbfill)
@@ -251,6 +258,7 @@ private:
     void cl_team(nhf_team&, int s);
     void cl_state();
     void cl_around(int what);
+    bool haspat = false;                    // the memory holds the wet pattern of a solve (gsolve, ev_solve)
     //  the eta system of all grids and levels on the device alone (nhflow_device_mb_ev.cpp: the estimate of the coupled step, the
     //  two solves of the hydrostatic step), as reefamr::rsi_solve: the solver of the coupled system with one unknown per column
     //  (nhflow_device::ev).  REEF3D_NHFLOW_DEVICE_GSOLVE=0, or where it cannot be made (emsg): the host's
@@ -293,6 +301,8 @@ private:
 
     long ssolves=0;
     double ssolve_t=0.0;
+    long nl0 = 0;                           // the launches of the patches before the last regrid
+    void counters(const nhflow_device_mb&, long launches);
     ghostcell *pgc=nullptr;
 };
 

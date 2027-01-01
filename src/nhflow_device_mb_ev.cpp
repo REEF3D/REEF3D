@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-//  The eta system of the refined grids (G 1, static boxes) on a device (N 60): all leaf cells of all grids as one system, as
+//  The eta system of the refined grids (G 1) on a device (N 60): all leaf cells of all grids as one system, as
 //  reefamr::rsi_solve on the CPU: the estimate of the step with the non-hydrostatic pressure (A 520 > 0) and the two solves of
 //  the hydrostatic step.  It was the host's before (nhflow_device_mb::solve): with the other parts of the step on the GPU it took
 //  more than half of the time of a step (validation 73).
@@ -97,7 +97,7 @@ bool nhflow_device_mb::ev_attach(long at, long atF, std::string &err)
 // pattern was there)
 bool nhflow_device_mb::ev_wpat(bool back)
 {
-    if(!back && esolves==0)
+    if(!back && !haspat)
     return false;
 
     bool any = false;
@@ -143,7 +143,7 @@ bool nhflow_device_mb::ev_solve(lexer *p)
     std::string err;
 
     // the first pass from the final pattern of the solve before (si_eta2D::wd_warm), else all wet
-    bool back = esolves==0 && p->A537==1, warm = true;
+    bool back = !haspat && p->A537==1, warm = true;
     for(nhflow_momentum_SI *m : sm)
     {
     back = back && m->psi->wd_back;
@@ -157,7 +157,7 @@ bool nhflow_device_mb::ev_solve(lexer *p)
     back = ev_wpat(true);
     }
 
-    warm = warm && (esolves>0 || back);
+    warm = warm && (haspat || back);
 
     for(nhflow_device *x : dev)
     x->nh_swap();
@@ -341,6 +341,7 @@ bool nhflow_device_mb::ev_solve(lexer *p)
     }
 
     ++esolves;
+    haspat = true;
     eits += its;
     epasses += done;
     et += t;

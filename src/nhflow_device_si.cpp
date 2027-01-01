@@ -418,12 +418,16 @@ void nhflow_device::si_push(lexer *p)
     be->sync(err);
 
     // (the private arrays of the CPU object in their layout: lget to the full layout of IJK)
-    std::vector<double> full(std::max<size_t>(size_t(si->fN),size_t(N)),0.0);
+    std::vector<std::function<void()>> jobs;
     auto put3 = [&](int a, const double *v)
     {
-        std::fill(full.begin(),full.end(),0.0);
+        jobs.push_back([this,p,a,v]()
+        {
+        static thread_local std::vector<double> full;
+        full.assign(std::max<size_t>(size_t(si->fN),size_t(N)),0.0);
         si->lget(p,v,full.data());
         if(bits==64) put<double>(a,full.data(),N); else put<float>(a,full.data(),N);
+        });
     };
     auto put2 = [&](int a, const double *v){ if(bits==64) put<double>(a,v,NS); else put<float>(a,v,NS); };
 
@@ -469,6 +473,8 @@ void nhflow_device::si_push(lexer *p)
     put2(NA_CEP,si->nEtaP.data());
     }
 
+    nhf_jobs(jobs,N);
+
     tr_push(p,sd);
 }
 
@@ -481,14 +487,22 @@ void nhflow_device::si_pull(lexer *p)
     std::string err;
     be->sync(err);
 
-    std::vector<double> full(std::max<size_t>(size_t(si->fN),size_t(N)),0.0);
+    std::vector<std::function<void()>> jobs;
     auto get3 = [&](int a, double *v)
     {
+        jobs.push_back([this,p,a,v]()
+        {
+        static thread_local std::vector<double> full;
+        full.assign(std::max<size_t>(size_t(si->fN),size_t(N)),0.0);
         if(bits==64) get<double>(a,full.data(),N); else get<float>(a,full.data(),N);
         si->lset(p,v,full.data());
+        });
     };
     auto get2 = [&](int a, double *v){ if(bits==64) get<double>(a,v,NS); else get<float>(a,v,NS); };
     auto getf = [&](int a, double *v){ if(bits==64) get<double>(a,v,N); else get<float>(a,v,N); };
+
+    // (the CPU object has the state of a step now: the new patches of a regrid take it, nhflow_amr::si_regrids)
+    si->qini = true;
 
     get3(NA_SQX,si->Qx);
     get3(NA_SQY,si->Qy);
@@ -530,6 +544,8 @@ void nhflow_device::si_pull(lexer *p)
         getf(NA_CPO,si->nPhiP.data());
         }
     }
+
+    nhf_jobs(jobs,N);
 
     // the wet pattern from which the next eta solve starts
     if(sgsolves>0 && sgstate==1 && bits==32)
