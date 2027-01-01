@@ -63,7 +63,7 @@ shore       the reflection of the shore, Kr = a xi^2/(b + xi^2) with
             Ahrens 1981), of every frequency; a rough natural shore a 0.6,
             b 6.6, from a slope of 1:2 over to a smooth wall at 1:1, a 1,
             b 5.5; tan(beta) the mean slope from the shore to the first cell
-            with 1.5 Hs of water. Hs of the sea there, one value or per
+            with 1.5 Hs of water. Solids are vertical walls (solid). Hs of the sea there, one value or per
             cell. Hs = 0: Kr = 1
             Hs per cell also sets the speed of the waves, k by Kirby and Dalrymple
             (1986) with the amplitude Hs/2: high waves are faster over a
@@ -131,6 +131,7 @@ public:
     void shore(double Hs) {hshore = Hs; Hsea.clear(); Asea.clear();}
     void shore(const std::vector<float> &Hs);
     void loss(const std::vector<float> &w, double Cb);
+    void solid(const std::vector<char> &v);     // per cell, 1: the land in it or next to it is a vertical wall, Kr = 1
     // after walls, before solve; empty: none
     void current(const std::vector<float> &U, const std::vector<float> &V, const std::vector<float> &dir, double U0, double V0, double dir0);
 
@@ -181,6 +182,7 @@ private:
     std::vector<float> Hsea, Asea;  // Hs of the sea and the amplitude for the speed of the waves, with the layer
     std::vector<float> W;           // loss rate of the energy, with the layer
     double cfr = 0.0;
+    std::vector<char> sol;          // the cells next to a vertical wall
     std::vector<float> Uc, Vc, Tc;  // the current and the direction of the waves, with the layer; empty: no current
     double cu0[3] = {0.0,0.0,0.0};
     std::vector<float> wx, wy;      // closed faces, with the layer

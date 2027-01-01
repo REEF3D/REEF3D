@@ -264,6 +264,15 @@ void seastate_mildslope::loss(const std::vector<float> &w, double Cb)
     }
 }
 
+// the cells next to a solid, a vertical wall
+void seastate_mildslope::solid(const std::vector<char> &v)
+{
+    sol.assign(H.size(),0);
+    for(int i=0; i<Nx; ++i)
+    for(int j=0; j<Ny; ++j)
+    sol[size_t(i)*Ny+j] = v[size_t(std::min(std::max(i-m,0),nx-1))*ny + std::min(std::max(j-m,0),ny-1)];
+}
+
 // the current and the direction of the waves per cell of the box; outside of it over to the current of the incident waves
 void seastate_mildslope::current(const std::vector<float> &U, const std::vector<float> &V, const std::vector<float> &dir, double U0, double V0, double dir0)
 {
@@ -1047,7 +1056,7 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     };
     auto land = [&](int i, int j, int di, int dj)
     {
-        if(!(hshore>0.0))
+        if(!(hshore>0.0) || (!sol.empty() && sol[size_t(i)*Ny+j]))
         return 1.0;
         double t = 0.0;
         const double Hs = Hsea.empty() ? hshore : double(Hsea[size_t(i)*Ny+j]);
@@ -1067,7 +1076,7 @@ void seastate_mildslope::solve(double f, const std::vector<double> &th, std::vec
     // the same for a shoreline through the cell i,j, wall normal ex,ey towards the land
     auto beach = [&](int i, int j, double ux, double uy)
     {
-        if(!(hshore>0.0))
+        if(!(hshore>0.0) || (!sol.empty() && sol[size_t(i)*Ny+j]))
         return 1.0;
         double t = 0.0;
         const double Hs = Hsea.empty() ? hshore : double(Hsea[size_t(i)*Ny+j]);

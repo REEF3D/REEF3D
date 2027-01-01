@@ -73,7 +73,8 @@ Diffraction by SEASTATE itself (A 718 4)
                    1) it ends there and open water goes on
     shore          reflects by its slope under water, the frequency and Hs
                    in front of it (seastate_mildslope): a flat one
-                   absorbs, a quay or a breakwater reflects
+                   absorbs, a steep one reflects; a solid (S 10 ..) is a
+                   vertical wall and reflects all
     speed          of the waves by their height (Kirby and Dalrymple 1986)
     losses         breaking (A 740 1, Battjes and Janssen with A 741) of the
                    whole sea and friction at the bed (A 742 1, A 743) in the
@@ -380,6 +381,9 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         pgc->final(true);
     };
 
+    // the solids (flagslice4), vertical walls whatever the cells of SEASTATE can show of their slope
+    std::vector<double> wall(size_t(gx)*gy,0.0);
+
     // the grid, the depth (land: minus the height of the bed over the water) and Hs of the whole domain
     std::vector<double> xf(gx+1,0.0), yf(gy+1,0.0), d(size_t(gx)*gy,0.0), hs(d.size(),0.0), q(4,0.0);
     ILOOP
@@ -442,6 +446,11 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
     d[c] = e->wet(i,j)==1 ? e->depth(i,j) : -std::max(e->bed(i,j)-zlev,0.01);
     hs[c] = e->wet(i,j)==1 ? e->Hs(i,j) : 0.0;
     }
+    ILOOP
+    JLOOP
+    if(p->flagslice4[IJ]<=0)
+    wall[size_t(i+p->origin_i)*gy+(j+p->origin_j)] = 1.0;
+    sum(wall);
     sum(d);
     sum(hs);
 
@@ -637,7 +646,8 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
 
     // the bed with a sign, land negative: its height counts up to the depth of the water next to it, so that the shoreline of
     // a quay or a breakwater is at the face of its cells and that of a beach where the water ends
-    std::vector<double> dl(d);
+    // (dl). In front of a solid the water is as deep as in its cells up to the wall: a shallow strip along it would trap waves (dw)
+    std::vector<double> dl(d), dw(d);
     for(int a=0; a<gx; ++a)
     for(int b=0; b<gy; ++b)
     if(!(d[size_t(a)*gy+b]>0.0))
@@ -655,9 +665,17 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
             }
         }
         const int n = r[0]>0.0 ? 0 : 1;
+        if(r[n]>0.0 && wall[size_t(a)*gy+b]>0.0)
+        dw[size_t(a)*gy+b] = q[n]/r[n];
         if(r[n]>0.0)
-        dl[size_t(a)*gy+b] = std::max(d[size_t(a)*gy+b],-q[n]/r[n]);
+        dl[size_t(a)*gy+b] = wall[size_t(a)*gy+b]>0.0 ? -q[n]/r[n] : std::max(d[size_t(a)*gy+b],-q[n]/r[n]);
     }
+
+    const bool walls = *std::max_element(wall.begin(),wall.end())>0.0;
+    std::vector<double> dd(dl);
+    for(size_t c=0; c<dd.size() && walls; ++c)
+    if(wall[c]>0.0 && dw[c]>0.0)
+    dd[c] = dw[c];
 
     // the current next to land: that of the water along it, the directions of the waves as they are
     std::vector<double> ul(cu), vl(cv);
@@ -707,7 +725,7 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         for(int a=0; a<mx; ++a)
         for(int b=0; b<my; ++b)
         {
-        double w = 0.0, sw = 0.0, sl = 0.0;
+        double w = 0.0, sw = 0.0, sz = 0.0, sl = 0.0;
         std::vector<int> ra(ns,0), rb(ns,0);
             for(int u=0; u<ns; ++u)
             for(int v=0; v<ns; ++v)
@@ -716,7 +734,8 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
                 if(z>0.0)
                 {
                 w += 1.0;
-                sw += z;
+                sz += z;
+                sw += walls ? std::max(sample(dd,ox+ca*A-sa*B,oy+sa*A+ca*B,nb),z) : z;
                 }
                 else
                 {
@@ -727,8 +746,27 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         const bool shut = *std::min_element(ra.begin(),ra.end())==1 || *std::min_element(rb.begin(),rb.end())==1;
         const bool land = (w<0.5*ns*ns || shut) && w<ns*ns;
         dm[size_t(a)*my+b] = land ? 0.0 : sw/w;
-        shape[size_t(a)*my+b] = land ? std::min(sl/(ns*ns-w),-1.0e-3) : sw/w;
+        shape[size_t(a)*my+b] = land ? std::min(sl/(ns*ns-w),-1.0e-3) : sz/w;
         }
+    };
+
+    // the cells of the mild-slope grid with a solid in the cells of SEASTATE that their depth comes from
+    auto solids = [&](int nb)
+    {
+    const int mx = px*nb, my = py*nb;
+    const double dx = pc/nb;
+    std::vector<char> v(size_t(mx)*my,0);
+        for(int a=0; a<mx; ++a)
+        for(int b=0; b<my; ++b)
+        for(int s=0; s<9; ++s)
+        {
+        const double u = (s/3-1)*0.5*std::max(cell,dx), w = (s%3-1)*0.5*std::max(cell,dx), A = (a+0.5)*dx+u, B = (b+0.5)*dx+w, X = ox+ca*A-sa*B, Y = oy+sa*A+ca*B;
+        const int i1 = std::min(std::max(int(std::upper_bound(xf.begin(),xf.end(),X)-xf.begin())-1,0),gx-1);
+        const int j1 = std::min(std::max(int(std::upper_bound(yf.begin(),yf.end(),Y)-yf.begin())-1,0),gy-1);
+            if(wall[size_t(i1)*gy+j1]>0.0)
+            v[size_t(a)*my+b] = 1;
+        }
+    return v;
     };
 
     // the current in the frame of the box on the cells of the mild-slope grid
@@ -1057,6 +1095,8 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
         delete ms;
         ms = new seastate_mildslope(px*nb,py*nb,pc/nb,dm,dref,shape,on[0],on[1],cur ? 24 : 8);
         ms->share(&tm);
+            if(walls)
+            ms->solid(solids(nb));
         // the shores reflect by the sea in front of them, in a deep shadow by at least 5 % of the incoming one
         wl.assign(dm.size(),0.0f);
             for(int a=0; a<px*nb; ++a)
