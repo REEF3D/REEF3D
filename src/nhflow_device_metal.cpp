@@ -70,6 +70,9 @@ namespace
 #define NHF_NS (NHF_KB>1 ? 4*NHF_KB-4 : 1)
 typedef float sfr;
 typedef uchar nhf_u8;
+typedef half nhf_h;
+inline float nhf_hf(nhf_h h){return float(h);}
+inline nhf_h nhf_toh(float x){return nhf_h(x);}
 inline float nhf_sqrt(float x){return sqrt(x);}
 inline float nhf_cos(float x){return precise::cos(x);}
 inline float nhf_sin(float x){return precise::sin(x);}
@@ -329,6 +332,7 @@ NHF_KERNELS(NHF_NAME)
         }
 
         int bits() const override {return 32;}
+        int half_div() const override {return 2;}
 
         //  the solver of the coupled system with NHF_KB 1: the pipelines of the launches with knoz 0
         bool scalar_kernels(std::string &e) override

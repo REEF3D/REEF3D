@@ -66,13 +66,39 @@ Architect: Hans Bihs
 //    nhk_csub      w -= s0 v0 + .. , nv = ti[7] vectors, the scalars at ti[8]; form 1: the partial sums of w.w of the result
 //    nhk_cscl      w /= sqrt(s) of the scalar at ti[8]; form 1: y = w / sqrt(s)
 //    nhk_cadd      x += r[45] z0 + .. + r[48] z3
-//  ti: [0] nx, [1] ny, [2] cx, [3] cy (the next coarser level), [4] rx, [5] ry, [6] colour, [7] first, [8] slot, [9] parts
+//  ti: [0] nx, [1] ny, [2] cx, [3] cy (the next coarser level), [4] rx, [5] ry, [6] colour, [7] first, [8] slot, [9] parts,
+//  [10] 1: the smoother and the restriction in half precision (the couplings and the inverses as nhk_cinv leaves them)
 //
 //  NHF_KB: the number of unknowns of a column; on Metal a constant of the compilation (nhflow_device_metal.cpp)
 
 //  (1: the eta system of the refined grids alone, the launches with knoz 0).  NHF_NS: the numbers of a coupling block.  With
 //  one unknown D holds the sum of the row and not the diagonal entry (nhk_cerow): the product takes the differences of the
 //  columns, so that a small level on deep water keeps its digits in single precision
+
+//
+//  nhf_h: a number in half precision (half in MSL), the couplings and inverses of the smoother.  The reference device keeps
+//  them as sfr, rounded to the 11 digits (and to 2^-24 below 2^-14) of half precision
+
+namespace nhk32
+{
+typedef float nhf_h;
+inline float nhf_hf(nhf_h h) {return h;}
+inline nhf_h nhf_toh(float x)
+{
+    if(x<6.103515625e-5f && x>-6.103515625e-5f)
+    return std::nearbyint(x*16777216.0f)/16777216.0f;
+    const volatile float c = 8193.0f*x;
+    const volatile float d = c - x;
+    return c - d;
+}
+}
+
+namespace nhk64
+{
+typedef double nhf_h;
+inline double nhf_hf(nhf_h h) {return h;}
+inline nhf_h nhf_toh(double x) {return x;}
+}
 
 #define NHF_KB (P.knoz+1)
 #define NHF_NS (NHF_KB>1 ? 4*NHF_KB-4 : 1)
@@ -958,7 +984,36 @@ NHF_INL void nhf_cnbs(const nhf_par P, int ix, int iy, const device sfr *O, cons
     nhf_cnb(P,O+q+3*NS,x+nhf_cv(P,ix,iy-1),t,s);
 }
 
-//  a: [0] O, [1] V, [2] b, [3] x
+//  the same with the couplings in half precision; o: 4 NHF_NS numbers, sc: the scales of the column ([2] of the entries at the
+//  first unknown, [3] of the others)
+NHF_INL void nhf_cnbh(const nhf_par P, int ix, int iy, const device nhf_h *o, const device sfr *sc, const device sfr *X, thread sfr *t)
+{
+    const int NB = NHF_KB;
+    const int NS = NHF_NS;
+    const sfr s0 = sc[2];
+    const sfr s1 = sc[3];
+
+    for(int d=0; d<4; ++d)
+    {
+    const device sfr *x = X + nhf_cv(P,d==0 ? ix+1 : (d==1 ? ix-1 : ix),d==2 ? iy+1 : (d==3 ? iy-1 : iy));
+    const device nhf_h *h = o + d*NS;
+    const sfr x0 = s0*x[0];
+    sfr a = 0.0f;
+
+    for(int c=1; c<NB; ++c)
+    a += nhf_hf(h[c])*x[c];
+
+    t[0] -= nhf_hf(h[0])*x0 + s1*a;
+
+    for(int r=1; r<NB; ++r)
+    {
+    const int e = NB+3*(r-1);
+    t[r] -= nhf_hf(h[e])*x0 + s1*(nhf_hf(h[e+1])*x[r] + (r<NB-1 ? nhf_hf(h[e+2])*x[r+1] : 0.0f));
+    }
+    }
+}
+
+//  a: [0] O, [1] V, [2] b, [3] x; ti[10] 1: V in half precision, [4] O in half precision, [5] the scales (nhk_cinv)
 NHF_INL void nhk_csmo(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int NB = NHF_KB;
@@ -983,6 +1038,26 @@ NHF_INL void nhk_csmo(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     for(int r=0; r<NB; ++r)
     t[r] = b[r];
 
+    if(P.ti[10]==1)
+    {
+    const int q = ix*P.ti[1] + iy;
+    const device sfr *sc = F + P.a[5] + 4*q;
+    const device nhf_h *h = (const device nhf_h*)(F + P.a[1]) + q*NB*NB;
+
+    if(P.ti[7]==0)
+    nhf_cnbh(P,ix,iy,(const device nhf_h*)(F + P.a[4]) + q*4*NHF_NS,sc,x,t);
+
+    for(int r=0; r<NB; ++r)
+    {
+    sfr a = 0.0f;
+    for(int c=0; c<NB; ++c)
+    a += nhf_hf(h[r*NB+c])*t[c];
+    x[v+r] = (r==0 ? sc[0] : sc[1])*a;
+    }
+    }
+
+    else
+    {
     if(P.ti[7]==0)
     nhf_cnbs(P,ix,iy,F+P.a[0],x,t,-1.0f);
 
@@ -992,6 +1067,7 @@ NHF_INL void nhk_csmo(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     for(int c=0; c<NB; ++c)
     a += V[r*NB+c]*t[c];
     x[v+r] = a;
+    }
     }
 
     if(P.ti[7]==2)
@@ -1003,7 +1079,7 @@ NHF_INL void nhk_csmo(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     }
 }
 
-//  a: [0] O, [1] x, [2] the coarse b
+//  a: [0] O, [1] x, [2] the coarse b; ti[10] 1: [3] O in half precision, [4] the scales
 NHF_INL void nhk_crst(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int NB = NHF_KB;
@@ -1020,7 +1096,13 @@ NHF_INL void nhk_crst(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const int ix = cx*P.ti[4]+a;
     const int iy = cy*P.ti[5]+e;
     if(ix<P.ti[0] && iy<P.ti[1] && ((ix+iy)&1)==P.ti[6])
+    {
+    const int q = ix*P.ti[1] + iy;
+    if(P.ti[10]==1)
+    nhf_cnbh(P,ix,iy,(const device nhf_h*)(F + P.a[3]) + q*4*NHF_NS,F+P.a[4]+4*q,F+P.a[1],t);
+    else
     nhf_cnbs(P,ix,iy,F+P.a[0],F+P.a[1],t,-1.0f);
+    }
     }
 
     device sfr *bc = F + P.a[2] + ((cx+1)*(P.ti[3]+2) + cy+1)*NB;
@@ -1142,7 +1224,8 @@ NHF_INL void nhk_ccrs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 }
 
 //  a: [0] D, [1] V, [2] O (one unknown: the diagonal entry is D less the couplings): Gauss-Jordan in place, partial pivoting
-//  by rows (a zero pivot: 1)
+//  by rows (a zero pivot: 1).  ti[10] 1: V in half precision and so the couplings at [3], with four scales per column at [4]:
+//  the largest entry of the first row of V and of its other rows, of O at the first unknown (eta) and at the others (phi)
 NHF_INL void nhk_cinv(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int NB = NHF_KB;
@@ -1209,6 +1292,53 @@ NHF_INL void nhk_cinv(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const sfr h = a[r*NB+k];
     a[r*NB+k] = a[r*NB+pv[k]];
     a[r*NB+pv[k]] = h;
+    }
+
+    if(P.ti[10]==1)
+    {
+    const int NS = NHF_NS;
+    const device sfr *o = F + P.a[2] + g*4*NS;
+    device nhf_h *hv = (device nhf_h*)(F + P.a[1]) + g*NB*NB;
+    device nhf_h *ho = (device nhf_h*)(F + P.a[3]) + g*4*NS;
+    device sfr *sc = F + P.a[4] + 4*g;
+    sfr m[4];
+
+    for(int c=0; c<4; ++c)
+    m[c] = 0.0f;
+
+    for(int c=0; c<NB*NB; ++c)
+    {
+    const int b = c<NB ? 0 : 1;
+    const sfr w = nhf_abs(a[c]);
+    if(w>m[b])
+    m[b] = w;
+    }
+
+    for(int c=0; c<4*NS; ++c)
+    {
+    const int e = c%NS;
+    const int b = (e==0 || (e>=NB && (e-NB)%3==0)) ? 2 : 3;
+    const sfr w = nhf_abs(o[c]);
+    if(w>m[b])
+    m[b] = w;
+    }
+
+    for(int c=0; c<4; ++c)
+    {
+    sc[c] = m[c];
+    m[c] = m[c]>0.0f ? 1.0f/m[c] : 0.0f;
+    }
+
+    for(int c=0; c<NB*NB; ++c)
+    hv[c] = nhf_toh(a[c]*m[c<NB ? 0 : 1]);
+
+    for(int c=0; c<4*NS; ++c)
+    {
+    const int e = c%NS;
+    ho[c] = nhf_toh(o[c]*m[(e==0 || (e>=NB && (e-NB)%3==0)) ? 2 : 3]);
+    }
+
+    return;
     }
 
     for(int c=0; c<NB*NB; ++c)

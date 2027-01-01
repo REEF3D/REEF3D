@@ -127,6 +127,8 @@ long nhflow_device::nh_levels(lexer *p, const nhf_arena *ar, long KB, long o)
     double hx, hy;
     nh_spacing(p,hx,hy);
 
+    static const bool hon = [](){ const char *e = getenv("REEF3D_NHFLOW_DEVICE_HALF"); return !(e && e[0]=='0'); }();
+    chalf = hon && bits==32 && KB>1;
     cl.clear();
     ci0 = ar!=nullptr ? ar->cbox[0] : 0;
     cj0 = ar!=nullptr ? ar->cbox[1] : 0;
@@ -143,7 +145,10 @@ long nhflow_device::nh_levels(lexer *p, const nhf_arena *ar, long KB, long o)
         const long n = long(ax)*ay, v = long(ax+2)*(ay+2)*KB;
         l.D = o; o += nh_up(n*KB*KB);
         l.O = o; o += nh_up(n*4*(KB>1 ? 4*KB-4 : 1));
-        l.V = o; o += nh_up(n*KB*KB);
+        const long hd = chalf ? be->half_div() : 1;
+        l.V = o; o += nh_up((n*KB*KB+hd-1)/hd);
+        l.H = o; o += chalf ? nh_up((n*4*(4*KB-4)+hd-1)/hd) : 0;
+        l.S = o; o += chalf ? nh_up(4*n) : 0;
         l.b = o; o += nh_up(v);
         l.x = o; o += nh_up(v);
         cl.push_back(l);
@@ -201,6 +206,7 @@ void nhflow_device::nh_swap()
     std::swap(creb,ev.creb);
     std::swap(cfresh,ev.cfresh);
     std::swap(cwasfresh,ev.cwasfresh);
+    std::swap(chalf,ev.chalf);
     std::swap(csolve,ev.csolve);
     std::swap(cnb,ev.cnb);
     std::swap(clast,ev.clast);
@@ -241,7 +247,7 @@ void nhflow_device::nh_run(int kernel, int l, std::initializer_list<long> a, lon
     const nh_level &L = cl[l];
     const nh_level &C = cl[std::min<size_t>(l+1,cl.size()-1)];
     K.ti[0] = L.nx; K.ti[1] = L.ny; K.ti[2] = C.nx; K.ti[3] = C.ny; K.ti[4] = L.rx; K.ti[5] = L.ry;
-    K.ti[6] = col; K.ti[7] = first; K.ti[8] = slot; K.ti[9] = int(cparts);
+    K.ti[6] = col; K.ti[7] = first; K.ti[8] = slot; K.ti[9] = int(cparts); K.ti[10] = chalf ? 1 : 0;
     K.form = form;
     K.n = int(n);
     if(cnb==1)
@@ -261,7 +267,7 @@ void nhflow_device::nh_build()
 {
     for(int l=0; l<int(cl.size()); ++l)
     {
-    nh_run(NHK_cinv,l,{cl[l].D,cl[l].V,cl[l].O},long(cl[l].nx)*cl[l].ny);
+    nh_run(NHK_cinv,l,{cl[l].D,cl[l].V,cl[l].O,cl[l].H,cl[l].S},long(cl[l].nx)*cl[l].ny);
 
     if(l+1<int(cl.size()))
     nh_run(NHK_ccrs,l,{cl[l].D,cl[l].O,cl[l+1].D,cl[l+1].O},long(cl[l+1].nx)*cl[l+1].ny);
@@ -281,7 +287,7 @@ void nhflow_device::nh_vcycle(nhf_team &T, int vb, int vx)
         each([&](nhflow_device &d, lexer*)
         {
         const nh_level &L = d.cl[l];
-        d.nh_run(NHK_csmo,l,{L.O,L.V,l==0 ? d.cvec(vb) : L.b,l==0 ? d.cvec(vx) : L.x},long((L.ny+1)/2)*L.nx,0,col^L.par,(first==1 && T.g.size()>1) ? 2 : first);
+        d.nh_run(NHK_csmo,l,{L.O,L.V,l==0 ? d.cvec(vb) : L.b,l==0 ? d.cvec(vx) : L.x,L.H,L.S},long((L.ny+1)/2)*L.nx,0,col^L.par,(first==1 && T.g.size()>1) ? 2 : first);
         });
         T.fill(l,vx);
     };
@@ -301,7 +307,7 @@ void nhflow_device::nh_vcycle(nhf_team &T, int vb, int vx)
         half(l,0,1);
         half(l,1,0);
         each([&](nhflow_device &d, lexer*)
-        { d.nh_run(NHK_crst,l,{d.cl[l].O,l==0 ? d.cvec(vx) : d.cl[l].x,d.cl[l+1].b},long(d.cl[l+1].nx)*d.cl[l+1].ny,0,d.cl[l].par); });
+        { d.nh_run(NHK_crst,l,{d.cl[l].O,l==0 ? d.cvec(vx) : d.cl[l].x,d.cl[l+1].b,d.cl[l].H,d.cl[l].S},long(d.cl[l+1].nx)*d.cl[l+1].ny,0,d.cl[l].par); });
     }
 
     for(int l=n-2; l>=0; --l)
@@ -348,7 +354,7 @@ void nhflow_device::nh_precond(nhf_team &T, int vb, int vx)
         T.eachl(l,[&](nhflow_device &d, lexer*)
         {
         const nh_level &L = d.cl[0];
-        d.nh_run(NHK_csmo,0,{L.O,L.V,d.cW,d.cvec(vx)},long((L.ny+1)/2)*L.nx,0,(s&1)^L.par,0);
+        d.nh_run(NHK_csmo,0,{L.O,L.V,d.cW,d.cvec(vx),L.H,L.S},long((L.ny+1)/2)*L.nx,0,(s&1)^L.par,0);
         });
         T.ring(l,vx,1);
         }
