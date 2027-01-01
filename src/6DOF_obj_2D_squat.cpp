@@ -121,6 +121,7 @@ std::vector<sflow_hull_part> sixdof_sflow::hull_parts(lexer *p, fdm2D *b, slice 
     g.p = p;
     g.b = b;
     g.press = &f;
+    g.shape = b!=nullptr && sixdof_obj_2D::shape_on(p) ? &shape_level0(p) : nullptr;
     const sflow_cells w = cells_of(p,nb);
     g.i0 = w.i0;
     g.i1 = w.i1;
@@ -192,6 +193,15 @@ bool sixdof_obj_2D::own_cell(double x, double y) const
     return true;
 }
 
+double sixdof_obj_2D::own_part(double x, double y) const
+{
+    double s=0.0;
+    for(const sixdof_obj_2D *o : ships)
+    s += o->soft_at(x,y);
+
+    return s>0.0 ? soft_at(x,y)/s : (own_cell(x,y) ? 1.0 : 0.0);
+}
+
 // the sums over the hull on one grid: loads 0-5; waterplane 6-11 (A, x, y, xx, xy, yy), zeta 12-14; with friction (A 218 1,
 // fric) its forces and yaw moment 15-17; the least depth
 void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin, sixdof_sflow *fric)
@@ -236,7 +246,12 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin,
         if(d<=0.0 && H<=0.0)
         continue;
 
-        if(!boxes.empty() && !own_cell(p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP], p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]))
+        const bool own = boxes.empty() || own_cell(p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP], p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]);
+
+        // (several ships with the smoothed pressure: each its part of it)
+        const double part = boxes.empty() ? 1.0 : soft_on ? own_part(p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP], p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]) : 1.0;
+
+        if(!own && (!soft_on || part==0.0))
         continue;
 
         const double dA = p->cellarea(i,j);
@@ -273,7 +288,7 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin,
             }
         }
 
-        const double fz = rg*(d+e)*dA;
+        const double fz = rg*(d*part+e)*dA;
         const double fx = -fz*gx + rg*e*dx*dA;
         const double fy = -fz*gy + rg*e*dy*dA;
         const double rz = eta(i,j) + p->wd - c_(2);
@@ -285,8 +300,11 @@ void sixdof_obj_2D::squat_sum(const sflow_hull_part &g, double *s, double &hmin,
         s[4] += rz*fx - rx*fz;
         s[5] += rx*fy - ry*fx;
 
+        if(!own)
+        continue;
+
         double tx,ty;
-        if(fric!=nullptr && fric->hull_stress(p,b,press,i,j,tx,ty))
+        if(fric!=nullptr && fric->hull_stress(p,b,g.shape!=nullptr ? *g.shape : press,i,j,tx,ty))
         {
         s[15] -= p->W1*tx*dA;
         s[16] -= p->W1*ty*dA;

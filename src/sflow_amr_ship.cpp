@@ -126,7 +126,7 @@ void sflow_amr_ship::sflow_hull_friction(lexer *p, fdm2D *b, int comp)
 
     SLICELOOP4
     WETDRY
-    if(ship6->hull_stress(p,b,press,i,j,tx,ty))
+    if(ship6->hull_stress(p,b,shape ? *shape : press,i,j,tx,ty))
     f(i,j) += comp==0 ? tx : ty;
 }
 
@@ -410,6 +410,31 @@ void sflow_amr::ship_fields(sflow_amr_patch &c, bool withpress)
         {
             ship6->object(nb)->hull_volume(pp,p0->wd,i0,i1,j0,j1,int(ztri[nb].size()),ztri[nb].data(),s->draft);
         }
+
+        // the friction: the hulls as they are
+        if(sixdof_obj_2D::shape_on(p0))
+        {
+            if(!s->shape)
+            s->shape = std::make_unique<slice4>(pp);
+
+            slice &f = *s->shape;
+            for(int ii=i0; ii<i1; ++ii)
+            for(int jj=j0; jj<j1; ++jj)
+            f(ii,jj) = 0.0;
+
+            for(int nb=0; nb<ship6->objects(); ++nb)
+            {
+            sixdof_obj *o = ship6->object(nb);
+            o->soft_on = false;
+            o->hull_volume(pp,p0->wd,i0,i1,j0,j1,int(ztri[nb].size()),ztri[nb].data(),f);
+            o->soft_on = true;
+            }
+
+            const double rg = p0->W1*fabs(p0->W22)*o0->amr_ramp_draft(p0);
+            for(int ii=i0; ii<i1; ++ii)
+            for(int jj=j0; jj<j1; ++jj)
+            f(ii,jj) *= -rg;
+        }
     }
 
     if(!withpress)
@@ -681,6 +706,34 @@ void sflow_amr::ship_fields_curv(sflow_amr_patch &c, bool withpress)
     if(!withpress)
     return;
 
+    // the draft of the pressure, smoothed with the depth of the hulls (6DOF_obj_soft_draft.cpp)
+    const bool soft = sixdof_obj::soft_draft(p0);
+    if(soft)
+    {
+        // (the friction: the hulls as they are)
+        if(sixdof_obj_2D::shape_on(p0))
+        {
+            if(!s->shape)
+            s->shape = std::make_unique<slice4>(pp);
+
+            const double rg = p0->W1*fabs(p0->W22)*o0->amr_ramp_draft(p0);
+            for(int ii=i0; ii<i1; ++ii)
+            for(int jj=j0; jj<j1; ++jj)
+            {
+            i=ii; j=jj;
+            (*s->shape)(ii,jj) = -rg*s->Hsolid(pp,bp->fs)*s->draft(ii,jj);
+            }
+        }
+
+        for(int ii=i0; ii<i1; ++ii)
+        for(int jj=j0; jj<j1; ++jj)
+        {
+        s->draft(ii,jj) = 0.0;
+        for(int nb=0; nb<ship6->objects(); ++nb)
+        s->draft(ii,jj) += ship6->object(nb)->soft_at(pp->XC2D[q(ii,jj)],pp->YC2D[q(ii,jj)]);
+        }
+    }
+
     const double ramp = o0->amr_ramp_draft(p0);
 
     // bilinear value of a patch field on the quadrilateral of the patch cell centres
@@ -741,7 +794,8 @@ void sflow_amr::ship_fields_curv(sflow_amr_patch &c, bool withpress)
                 if(fbval>-0.6*w)
                 etaval = ipol(bp->eta,xc,yc);
             }
-            pr = -H*fabs(p0->W22)*p0->W1*(s->draft(ii,jj)+etaval)*ramp;
+            pr = soft ? -fabs(p0->W22)*p0->W1*(s->draft(ii,jj)+H*etaval)*ramp
+                      : -H*fabs(p0->W22)*p0->W1*(s->draft(ii,jj)+etaval)*ramp;
         }
 
         // level 0 computes its first ship pressure at the end of the first step (sixdof_sflow::start_shipwave):
@@ -968,6 +1022,7 @@ void sflow_amr::ship_parts(ghostcell *pgc, bool level)
     g.p = p0;
     g.b = b0;
     g.press = level ? static_cast<slice*>(shp0) : &ship6->press_level0();
+    g.shape = sixdof_obj_2D::shape_on(p0) ? &ship6->shape_level0(p0) : nullptr;
     g.i0 = g.j0 = 0;
     g.i1 = p0->knox;
     g.j1 = p0->knoy;
@@ -980,6 +1035,7 @@ void sflow_amr::ship_parts(ghostcell *pgc, bool level)
         g.p = c.pp;
         g.b = c.b;
         g.press = level ? &c.pship->press_r : &c.pship->press;
+        g.shape = c.pship->shape.get();
         g.i0 = EXT;
         g.i1 = EXT+c.nx;
         g.j0 = EY;

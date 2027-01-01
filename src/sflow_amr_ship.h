@@ -32,6 +32,8 @@ class fdm2D;
 class ghostcell;
 class sixdof_sflow;
 
+#include<memory>
+
 using namespace std;
 
 //  Moving body (X 10 2/3) on a refined SFLOW patch: the 6DOF object of the patch.
@@ -82,6 +84,7 @@ public:
     static double cellwidth(lexer*, int, int);
 
     slice4 press, draft, press_n;
+    std::unique_ptr<slice4> shape;      // the pressure with the shape of the hull, for the friction (sixdof_obj_2D::shape_on)
     bool now = false;   // the body fields are those of the end of the last step (ship_loads), of the patch at nowi, nowj
     int nowi = 0, nowj = 0;
     slice4 press_r;     // the pressure with the mean of the finer patches (sflow_amr::ship_loads)

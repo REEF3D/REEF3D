@@ -98,6 +98,8 @@ public:
     int objects() const {return number6DOF;}
     sixdof_obj_2D* object(int n) {return fb_obj[n];}
     slice& press_level0() {return press;}
+    // ... with the shape of the hulls, for the friction
+    slice& shape_level0(lexer *p) {return !sixdof_obj_2D::shape_on(p) ? (slice&)press : number6DOF>1 ? *shape : fb_obj[0]->hull_shape();}
     // ... the pressure for the loads at the end of the step (6DOF_obj_2D_squat.cpp)
     slice& press_loads(lexer*);
     bool midpoint() const {return mid;}
@@ -129,6 +131,7 @@ private:
     slice4 press;
     slice4 press_n;     // A 210 12/13 (sflow_midpoint): the pressure of the start of the step
     slice4 press_l;     // the pressure for the loads (press_loads)
+    std::unique_ptr<slice4> shape;      // several ships with friction: shape_level0
     bool mid = false;
     bool win = false;           // SFLOW on a device: the windows around the hulls (sflow_window)
     bool started = false;       // ... the ships have made a step

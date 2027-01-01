@@ -3698,6 +3698,7 @@
               <File Name="6DOF_obj_ray3D.cpp"/>
             </VirtualDirectory>
             <VirtualDirectory Name="Ray Cast 2D">
+              <File Name="6DOF_obj_soft_draft.cpp"/>
               <File Name="6DOF_obj_ray2D_z.cpp"/>
               <File Name="6DOF_obj_ray2D_y.cpp"/>
               <File Name="6DOF_obj_ray2D_x.cpp"/>

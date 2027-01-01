@@ -51,7 +51,7 @@ void sixdof_sflow::sflow_hull_friction(lexer *p, fdm2D *b, int comp)
 
     SLICELOOP4
     WETDRY
-    if(hull_stress(p,b,press,i,j,tx,ty))
+    if(hull_stress(p,b,shape_level0(p),i,j,tx,ty))
     f(i,j) += comp==0 ? tx : ty;
 }
 
@@ -72,7 +72,7 @@ void sixdof_sflow::sflow_hull_shear(lexer *p, fdm2D *b, slice &tx, slice &ty)
 
             PSLICECHECK4
             WETDRY
-            hull_stress(p,b,press,i,j,sx,sy);
+            hull_stress(p,b,shape_level0(p),i,j,sx,sy);
 
         tx(i,j) = sx;
         ty(i,j) = sy;

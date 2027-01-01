@@ -34,6 +34,11 @@ Author: Hans Bihs
 
 void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
 {
+    // X 411 3 (SFLOW, X 402 1): the hull of the pressure, smoothed with its depth, for the cells of all grids
+    soft_on = soft_draft(p);
+    if(soft_on)
+    soft_build(p,pgc);
+
     // the cells of the level set, the draft and the pressure: the whole grid, or the window around the hull
     // (SFLOW on a device, ship_window); with the window the extent of the hull and the triangles the rays can hit come
     // from the transformation of the triangles (update_trimesh_2D: sixdof_geometry::transform_window)
@@ -130,8 +135,8 @@ void sixdof_obj_2D::ray_cast_2D(lexer *p, ghostcell *pgc)
 
 bool sixdof_obj::volume_draft(lexer *p)
 {
-    // X 411 2: ship waves (X 10 3) with the STL hull (X 400 10) on a Cartesian grid; else the draft at the cell centre
-    return p->X411==2 && p->X10==3 && p->X400==10 && p->j_dir==1 && p->geo_curv!=1;
+    // X 411 2 and 3: ship waves (X 10 3) with the STL hull (X 400 10) on a Cartesian grid; else the draft at the cell centre
+    return (p->X411==2 || p->X411==3) && p->X10==3 && p->X400==10 && p->j_dir==1 && p->geo_curv!=1;
 }
 
 void sixdof_obj_2D::draft_volume(lexer *p, ghostcell *pgc)
@@ -141,6 +146,21 @@ void sixdof_obj_2D::draft_volume(lexer *p, ghostcell *pgc)
     draft(i,j) = 0.0;
 
     hull_volume(p,p->wd,wi0,wi1,wj0,wj1,rbb ? int(rlz.size()) : tricount,rbb ? rlz.data() : nullptr,draft,rbb ? ship_threads() : 0);
+
+    // the friction: the hull as it is
+    if(shape_on(p))
+    {
+        if(!draft0)
+        draft0 = std::make_unique<slice4>(p);
+
+        for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
+        for(int jj=p->jmin; jj<p->jmin+p->jmax; ++jj)
+        (*draft0)(ii,jj) = 0.0;
+
+        soft_on = false;
+        hull_volume(p,p->wd,wi0,wi1,wj0,wj1,rbb ? int(rlz.size()) : tricount,rbb ? rlz.data() : nullptr,*draft0,rbb ? ship_threads() : 0);
+        soft_on = true;
+    }
 
     wgcsl(p,pgc,draft);
 }
@@ -158,6 +178,14 @@ void sixdof_obj::hull_volume(lexer *p, double wl, int a0, int a1, int b0, int b1
     // and (c+U) dx/U astern, long waves on the grid for a slow ship. Here each element of the hull surface gives its
     // share of the volume to the 3 x 3 cells around it with the quadratic B-spline weights. Their sum is one, so the
     // displacement does not depend on the position, and the draft of a cell is a smooth function of time (C1).
+    //
+    // soft_on (X 411 3): the volume smoothed with the depth of the hull, 6DOF_obj_soft_draft.cpp; the same weights
+    if(soft_on)
+    {
+    soft_volume(p,a0,a1,b0,b1,d);
+    return;
+    }
+
     if(a1<=a0 || b1<=b0 || num<=0)
     return;
 
