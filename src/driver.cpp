@@ -124,6 +124,16 @@ driver::driver(int& argc, char **argv)
 
         cout<<endl;
     }
+
+    // B 77 5: the long waves leave at the outflow (ioflow_f::outflow_open_level)
+    if(p->B77==5)
+    {
+        if(p->A10==5 && p->B60==1 && p->B90==0 && p->F62>-1.0e19)
+        cout<<"B 77 5: outflow open for long waves, water level "<<p->F62<<" m (F 62) at the discharge "<<p->W10<<" m^3/s (W 10)"<<endl<<endl;
+
+        else
+        cout<<"!!! B 77 5 is for NHFLOW with a constant discharge (B 60 1, W 10) and the level F 62: not used here !!!"<<endl<<endl;
+    }
     }
 
     // periodic sides (DIVEMesh C 21, C 22) of the models on the free surface: the fields of a water column cross them only
