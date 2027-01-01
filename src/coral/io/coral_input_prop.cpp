@@ -24,6 +24,7 @@ Author: Ahmet Soydan
 #include"coral/io/coral_input_prop.h"
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_parallel.h"
+#include"coral/hydro/coral_waves.h"
 #include"coral/io/coral_hull_pressure.h"
 #include"coral/io/coral_hull_propeller.h"
 #include"coral/io/coral_self_propulsion.h"
@@ -32,6 +33,7 @@ Author: Ahmet Soydan
 #include"coral/prop/coral_prop_flow.h"
 #include"coral/prop/coral_prop_inflow.h"
 #include"coral/prop/coral_prop_load.h"
+#include<algorithm>
 #include<cmath>
 #include<cstdio>
 
@@ -81,7 +83,26 @@ namespace
         return s;
     }
 
-    void add_propeller(model &m, const input_item &it, double rho, const std::string &dir, bool check_only)
+    // the waves at the propeller, with what the hull leaves of them
+    prop_load_settings::sea_settings sea_of(const input_item &it, const Vec3 &downstream, const std::shared_ptr<const wave_field> &waves)
+    {
+        prop_load_settings::sea_settings s;
+        s.immersion = it.get("immersion", s.immersion);
+        if(!(s.immersion >= 1.0)) it.fail("immersion: of the centre over the radius, 1 or more: the tip stays in the water");
+        const double L = it.get("hull_length", 0.0), a = it.get("wave_factor", 1.0);
+        if(it.has("hull_length") && (it.has("wave_factor") || !(L > 0.0))) it.fail("hull_length <L>, above 0, or wave_factor <a>");
+        if(!(a >= 0.0)) it.fail("wave_factor: 0 or more");
+        if(!waves) return s;
+        auto w = std::make_shared<wave_field>(*waves);
+        const Vec3 d = downstream.normalized();
+        if(L > 0.0) w->scale([&](const wave_component &c) {return std::min(1.0, 0.5 + 0.2*2.0*M_PI/(c.k*L*std::max(1e-9, std::fabs(d(0)*std::cos(c.beta) + d(1)*std::sin(c.beta)))));});
+        else w->scale([a](const wave_component&) {return a;});
+        s.waves = [w](const Vec3 &x, double t, Vec3 &u, double &p) {Vec3 du; w->kinematics(x, t, u, du, p);};
+        s.surface = [waves](double x, double y, double t) {return waves->elevation(x, y, t);};
+        return s;
+    }
+
+    void add_propeller(model &m, const input_item &it, double rho, const std::string &dir, bool check_only, const std::shared_ptr<const wave_field> &waves)
     {
         const std::string name = it.word(1);
         for(const auto &l : m.load_list) if(dynamic_cast<const prop_load*>(l.get()) && l->name() == name) it.fail("the name '" + name + "' is used twice");
@@ -137,6 +158,13 @@ namespace
             if(u.waves < 100) it.fail("turbulence_waves: 100 or more");
             s.turbulence = u;
         }
+        if(it.has("in_waves"))
+        {
+            s.sea = sea_of(it, s.downstream, waves);
+            s.flow.follow = it.get("follow", 0.2);
+            if(!(s.flow.follow >= 0.0 && s.flow.follow < 0.5)) it.fail("follow: between 0 and 0.5");
+        }
+        else for(const char *w : {"hull_length", "wave_factor", "immersion", "follow"}) if(it.has(w)) it.fail(std::string(w) + " belongs to in_waves");
         const prop_geometry g = geometry(it, dir);
         it.finish();
         if(check_only) return;
@@ -226,6 +254,7 @@ namespace
             if(const auto *q = dynamic_cast<const hull_propeller*>(l.get()); q && &q->prop() == &p) h = q;
             if(dynamic_cast<const slipstream*>(l.get())) it.fail("a rudder is not in the search: before the line 'slipstream'");
         }
+        if(p.settings().sea && p.settings().sea->waves) it.fail("the propeller is in waves: self_propulsion is for calm water");
         // the threads of the line 'time' come after the input has been read
         struct for_a_while {int n = threads(); ~for_a_while() {set_threads(n);}} before;
         if(at_once > 1) set_threads(at_once);
@@ -292,12 +321,12 @@ namespace
     }
 }
 
-void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item &it, double rho, const std::string &dir, bool check_only, std::ostream &out)
+void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item &it, double rho, const std::string &dir, bool check_only, std::ostream &out, std::shared_ptr<const wave_field> waves)
 {
     try
     {
         const std::string &k = it.t[0];
-        if(k=="propeller") add_propeller(m, it, rho, dir, check_only);
+        if(k=="propeller") add_propeller(m, it, rho, dir, check_only, waves);
         else if(k=="propeller_open_water") open_water(it, rho, dir, check_only, out);
         else if(k=="acoustics")
         {
@@ -312,6 +341,11 @@ void build_prop(model &m, std::shared_ptr<sound_output> &sound, const input_item
             s.sampling = it.get("sampling", s.sampling);
             if(!(s.c0 > 0.0) || !(s.pref > 0.0) || s.every < 0.0) it.fail("c0 and pref > 0, every >= 0");
             if(it.has("sampling") && !(s.sampling > 0.0)) it.fail("sampling: a frequency > 0");
+            s.encounter = it.get("sidebands", 0.0);
+            s.orders = (int)it.get("orders", s.orders);
+            s.level_time = it.has("level_time");
+            if(it.has("sidebands") && !(s.encounter > 0.0)) it.fail("sidebands: the encounter period in s, > 0");
+            if(s.orders < 1 || (it.has("orders") && !it.has("sidebands"))) it.fail("orders: 1 or more, with sidebands");
             sound = std::make_shared<sound_output>(s);
         }
         else if(k=="acoustic_permeable")

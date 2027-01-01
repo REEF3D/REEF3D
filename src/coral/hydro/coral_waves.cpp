@@ -127,6 +127,15 @@ void wave_field::add_component(double a, double w, double beta, double phase)
     set_return_flow(return_);
 }
 
+void wave_field::scale(const std::function<double(const wave_component&)> &factor)
+{
+    const std::vector<wave_component> c = std::move(comp_);
+    comp_.clear();
+    s_ = {};
+    bx_ = by_ = 0.0;
+    for(const wave_component &q : c) add_component(factor(q)*q.a, q.w, q.beta, q.phase);
+}
+
 void wave_field::set_return_flow(bool on)
 {
     return_ = on;

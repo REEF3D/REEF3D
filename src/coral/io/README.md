@@ -198,9 +198,9 @@ Cost: 166 s for the three runs of 7 turns with 2112 panels on the half hull, 28 
 
 The water 0.25 D behind the propeller, 0.3 to 0.9 R, against case 2.7 of the Tokyo workshop: rms 0.057 U in the circumferential velocity (limit 0.05) and 0.11 U in the axial one (limit 0.10), which is 0.10 U too slow on average, as the wake put in is.
 
-## Pressures of the propeller on the hull: `hull_pressure` (2026-12-31)
+## Pressures of the propeller on the hull: `hull_pressure` (2026-12-31, force corrected 2027-01-01)
 
-    hull_pressure P hull kcs.gdf turns 4
+    hull_pressure P hull kcs.gdf
 
 Amplitude and phase of the blade rate and its harmonics on each panel, wetted or with a cavity, the ratio to the propeller alone, and the force on the hull. Potential flow, the hull rigid and reflecting, potential 0 on the water plane. Nothing else in the run changes. Method, files: `coral_hull_pressure.h`.
 
@@ -224,12 +224,12 @@ PPTC under the wall of the tunnel, wetted, shaft at 12 degrees, blade rate in kP
 
 **On the water plane the potential is 0: dipoles on the hull (`panel/coral_panel_hull_dipoles`), since 2026-12-31.** Before, there were sources, with the other sign on the image of the hull. In a flat counter close to the water the two cancel, and the velocity along the hull, a part of the pressure, comes out too small: on a plate 0.0001 radii deep it was missing altogether. The new one has it to 2 % there, and on half a sphere the force to 0.2 % (sources 2.5 %). What it changes on the KCS (same propeller, coarse: 12 x 8 panels, 100 steps):
 
-| panels on the half hull | pressure on the counter, wetted: sources, dipoles [kPa] | with a cavity | vertical force, wetted [kN] | with a cavity |
-|---|---|---|---|---|
-| 1091 | 1.61, 1.74 | 5.06, 5.22 | 55.8, 55.4 | 238, 237 |
-| 2112 | 1.84, 2.04 | 5.55, 5.83 | 50.6, 40.7 | 242, 236 |
-| 3313 | 1.97, 2.15 | 5.66, 5.94 | 29.5, 31.7 | 236, 236 |
-| 3696 | 1.99, 2.12 | 5.73, 5.90 | 38.3, 36.9 | 240, 232 |
+| panels on the half hull | pressure on the counter, wetted: sources, dipoles [kPa] | with a cavity |
+|---|---|---|
+| 1091 | 1.61, 1.74 | 5.06, 5.22 |
+| 2112 | 1.84, 2.04 | 5.55, 5.83 |
+| 3313 | 1.97, 2.15 | 5.66, 5.94 |
+| 3696 | 1.99, 2.12 | 5.73, 5.90 |
 
 The pressure on the counter rises by 3 to 11 % and is the same within 5 % on the three finer hulls (sources: 8 %).
 
@@ -239,23 +239,27 @@ KCS, ship of 230 m, 24 knots, blade rate 8 Hz. **Not validated: no measured pres
 
 | blade rate | wetted | with the computed cavity (upper bound) |
 |---|---|---|
-| largest pressure outside the radius of the propeller, on the counter above it | 2.04 kPa | 7.3 kPa |
-| vertical force | 53 kN, 2.9 % of the thrust | 413 kN |
+| largest pressure outside the radius of the propeller, on the counter above it | 2.02 kPa | 7.4 kPa |
+| vertical force | 14 kN, 0.8 % of the thrust; uncertain by a factor of two | 427 kN |
 
-**What can be trusted there** (change of the wetted blade rate):
+**What can be trusted there** (change of the wetted blade rate, 2400 panels on the half hull with a round hub):
 
 | | pressure on the counter | vertical force | largest pressure of all |
 |---|---|---|---|
-| 2112 for 1091 panels on the half hull | +17 % | -22 % | 3.4 times as large |
-| finer panels on the propeller | 0.0 % | +4 % | 0.5 % |
-| 240 steps for 120 | 0.1 % | +1 % | 0.0 % |
-| `reach 8` / `reach 16` / all | 0.0 % | 36 / 47 / 53 kN | 0.0 % |
+| 1247 panels | -15 % | +88 % | -2 % |
+| 4224 panels | +4 % | +2 % | +54 % |
+| finer panels on the propeller | 0.0 % | +2 % | 0.5 % |
+| 240 steps for 120 | 0.0 % | -2 % | 0.0 % |
+| slipstream of 2 and of 6 turns (1247 panels) | 0.0, 0.1 % | -1.0, +0.1 % | 0.0 % |
+| `reach 8` / `reach 16` | 0.0 % | -7 / -2 % | 0.0 % |
 
 * **The largest pressure of all is on the end of the boss next to the roots of the blades and is that of the size of the panels there: do not use it.** The head of the file also gives the largest one outside the radius of the propeller: use that.
-* **The pressure on the counter is good to 5 % or so as far as the panels go:** 2.04, 2.15 and 2.12 kPa on the three finer hulls of the table above; 1091 half panels are too few (-15 %).
-* **The vertical force without a cavity is not settled, do not use it:** 41, 32 and 37 kN on the same three hulls. With the cavity it is the same within 2 %. Found with `acoustic_hull` (2026-12-31): from 15 m ahead of the propeller on the wetted pressures are 2.5 to 14 times too large, and the force on a hull with 2494 panels is 36, 77 and 64 kN with `wake_length` 2 4, 3 6 (default) and 6 12. One reason: without the hull the pressure far ahead agrees with the exact field of the blade forces within 25 % with 6 12, but is up to 4 times too large with 3 6. The rest comes in with the hull, its cause is not known. The pressure on the counter is not concerned: 1.98, 1.99, 1.98 kPa. Not corrected yet.
+* **The pressure on the counter is good to 5 % or so as far as the panels go;** 1091 or 1247 half panels are too few (-15 %).
+* **The force with a cavity agrees with that of an independent solver** (`acoustic/coral_acoustic_scatter`, same propeller, water that does not give way): vertical 321 for 338 kN, across 60 for 60, along 69 for 76.
+* **The vertical force without a cavity is good to a factor of two only:** 15 kN here, 28 by the other solver. It is what is left of parts of 110 to 160 kN that cancel. The force across agrees within 15 % (35 for 41 kN). Use 2000 or more panels on the half hull.
+* **Until 2026-12-31 the force without a cavity was false** (36, 77 and 64 kN with `wake_length` 2 4, 3 6 and 6 12): the slipstream was read before it was full, and it ended at once. Both are false forces on the water, far away larger than that of the blades. Now `turns` is by default one more than the slipstream is long (fewer are reported), and its changes fade over its last turn. 45 m from the propeller alone the pressure is 3 % (ahead) and 19 % (to the side) off the exact field of the forces on the blades, before 36 % and 230 %.
 * The phase of the blade rate turns by 5 degrees for each degree around the shaft. One panel next to the centre line spans 130 degrees of it on the coarsest hull, 90 and 65 on the others: over the propeller, panels should not be wider than a fifth of its diameter.
-* `reach` is good for pressures, not for the force.
+* `reach 8` is enough for pressures; for the force take 16 or all.
 
 **The hub.** The propeller's model has a hub that goes on upstream, inside the boss of the ship, and both can be one surface. Seen from the hull's own panels the flow there is that of one flat panel of the hub, 30 times too large, and it spread over the whole hull. These panels now look from 1.5 hub panels farther out, and no water goes through them. Check: what flows through hull and water plane together must be 0. At the blade rate it was 0.17 to 0.35 m3/s, now 0.02, at twice the blade rate 0.0005 (fine hull). `hull_propeller` does not have this error: it sees the blades and their wakes without the hub's panels. With them, and this rule, its t from the pressures would be 0.110 for 0.107.
 
@@ -264,11 +268,11 @@ KCS, ship of 230 m, 24 knots, blade rate 8 Hz. **Not validated: no measured pres
 * levels with a cavity: the computed sheet is too large (`prop/README.md`), so they are upper bounds;
 * the vortex at the tips and its bursting, broadband, on many ships a large part;
 * a hull that shakes with the pressures;
-* places far from the propeller: the water does not give way here. At 8 Hz the wave length is 187 m, and at 20 m from the propeller the distance is no longer small against it (k r = 0.7). The far part of the force is in doubt for this reason too.
+* places far from the propeller: the water does not give way here. At 8 Hz the wave length is 187 m, and at 20 m from the propeller the distance is no longer small against it (k r = 0.7). With sound the other solver has 6 % (cavity) and 13 % (wetted) more vertical force.
 
 Cost: 198 s for 3 turns of 120 steps with 2112 panels on the half hull, 28 x 14 on a blade and 5 threads, 1.3 GB; 50 s with `reach 8`
 
-Unit test: `coral_hull_propeller_test`, parts `plane pressure plate balance input` (46 of 47 planted errors found; the one left, 12 for 24 looks in a blade passage, changes nothing at these harmonics). Validation: `acoustics/validation/09_kcs_self_propulsion` in the working folder of the acoustics (not in this repository).
+Unit test: `coral_hull_propeller_test`, parts `plane pressure plate slipstream balance input` (51 of 52 planted errors found; the one left, 12 for 24 looks in a blade passage, changes nothing at these harmonics). Validation: `acoustics/validation/09_kcs_self_propulsion` in the working folder of the acoustics (not in this repository).
 
 ## The hull in the sound of the propeller: `acoustic_hull` (2026-12-31)
 
@@ -299,6 +303,47 @@ Across the ship (20 to 160 degrees below the water) the change is +8.5 to +8.6 d
 * **Not in it:** a hull that gives way or shakes, broadband sound, waves on the water. Not together with the pressures of `hull_pressure` as a second source: they are the same thing.
 
 Unit test: `coral_scatter_test`, part `files` (a propeller and a force beside half a sphere against the exact series: 0.5 % of what the sphere adds). Validation: `acoustics/validation/10b_hull_scattering` in the working folder of the acoustics (not in this repository).
+
+## Propeller in waves: `in_waves`, `sidebands`, `level_time` (2027-01-01)
+
+    waves regular H 4.66 T 13.0 direction 180
+    hydro ship file kcs.txt ...
+    propeller P body ship file kp505.txt ... speed 12.35 wake_field wake.txt in_waves hull_length 230
+    acoustics surface from 32 sidebands 8.1 orders 3 level_time
+
+`in_waves` gives the blades the velocity of the waves, the static pressure of their depth and of the waves (for `cavitation`), and a slipstream that follows the speed of the water. The motions of the ship come from her `hydro` database as before. `hull_length`: what the hull leaves of waves from ahead at her stern, 0.2 (wave length over ship length) + 0.5, at most 1 (Ueno et al. 2013, in the report of the ITTC Specialist Committee on Manoeuvring in Waves, eq. 4). `sidebands`: the tones beside the blade rate that the encounter period makes, `sound_sidebands.dat`. `level_time`: the level of a revolution against time, `sound_<observer>_level.dat`. For a rudder in the same run: `waves_with_current` on its `foil` line. Methods: `prop/coral_prop_load.h`, `coral_sound.h`.
+
+**The method against exact values and steady flow** (`acoustics/validation/11_propeller_in_waves`):
+
+| | error |
+|---|---|
+| velocity and static pressure at the blades, two waves, heave and pitch | 6e-16 |
+| thrust and torque in slow waves (40 revolutions, J 0.50 to 0.61) against steady flow | 1.5 % at most, amplitude 1.6 % |
+| the same with a slipstream of fixed shape (`follow 0`) | amplitude 18 % too large |
+| cavity in slow heave of 2 m against held depths | 2.7 %, where it grows fastest 7.3 % (limit 5 %, missed) |
+| a source of known modulation: sidebands, level against time | 0.0004, 0.013 dB |
+| first sidebands of a propeller in a ship's wake against steady runs at seven speeds, which leave out that the water of a wave goes up and down | 9.9 dB (limit 0.5 dB, missed) |
+| the same against eight steady runs over the wave with that motion | 2.8 dB, in waves twice as slow 1.0 dB |
+
+**Against the KCS in head waves**, free to heave and pitch, two tanks (`acoustics/validation/12_kcs_waves`), variation of the torque at the encounter frequency in % of its mean, and the error of its phase:
+
+| wave over ship length | 0.65 | 1.15 | 1.37 |
+|---|---|---|---|
+| Osaka (3.2 m): computed, measured | 3.1, 1.1 | 3.9, 4.6 | 5.0, 7.1 |
+| phase | 8 deg | 30 deg | 49 deg |
+| Southampton (3.8 m): computed, measured | 1.5, 1.1 | 3.7, 4.0 | |
+| phase, to the heave | 10 deg | 50 deg | |
+
+* Amplitudes are right within a third from 1.15 ship lengths on, phases are not. In shorter waves the torque varies too much.
+* Nearly all of the variation comes from the waves' velocity at the propeller, the ship's motions give 0.1 to 2.1 % of the mean. `hull_length` makes the waves smaller at the stern but does not delay them, and the waves that the hull throws back and her motions make are not at the propeller. This is most likely what is missing; it was not proven.
+* In irregular waves the run is the sum of the regular answers (2 % in the standard deviation, correlation 0.996).
+* The sidebands of the ship's sound have no measurement to compare with. With a computed cavity they are an upper bound, as the cavity.
+
+**Not modelled:** a propeller that draws air or leaves the water. The run stops with a message when the centre is less than `immersion` radii deep (1.2; Kozlowska et al. 2020). Revolutions that change with the torque, a wake field that changes with the motions.
+
+Sidebands need two encounters or more after `from`, ten for weak ones; an order is left out when it would meet that of the next harmonic. `level_time` uses windows of one revolution. Cost (CPU time, one thread, 20 x 10 panels): a revolution 1.13 s, 0.72 without waves, 0.81 with `follow 0`; the start 16 s for 5 s, as it makes the slipstream for three speeds.
+
+Unit test: `coral_prop_sea_test` (24 of 24 planted errors found) and the keel with `waves_with_current` in `coral_lifting_test` (1 of 1).
 
 ## Planned
 

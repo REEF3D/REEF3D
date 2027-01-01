@@ -560,10 +560,111 @@ void sound_output::write(const std::string &dir, double t, std::ostream *msg)
     }
     std::fclose(f);
     if(msg) *msg << "sound: " << file << ", sound_<observer>" << label_ << ".dat" << std::endl;
+    if(s_.encounter > 0.0) write_sidebands(dir, msg);
+    if(s_.level_time) write_level_time(dir);
     if(!arc_.empty()) write_directivity(dir, msg);
     if(hull_) write_hull(dir, sums, msg);
     if(!per_.empty()) write_permeable(dir, msg);
     if(!broad_.empty() || computed() > 0.0) write_broadband(dir, sums, msg);
+}
+
+bool sound_output::whole_signal(int o, int i, double &t0, std::vector<double> &p, int &nh, double &f) const
+{
+    const bool all = i == propellers();
+    double from = src_[all ? 0 : i]->from;
+    nh = src_[all ? 0 : i]->nh;
+    f = src_[all ? 0 : i]->f;
+    if(all) for(const auto &q : src_) {from = std::max(from, q->from); nh = std::min(nh, q->nh);}
+    if(!signal(o, all ? -1 : i, -1, t0, p)) return false;
+    const long k = std::max(0L, (long)std::ceil((from - t0)/dt_ - 1e-9));
+    if(k >= (long)p.size()) return false;
+    p.erase(p.begin(), p.begin() + k);
+    t0 += (double)k*dt_;
+    return true;
+}
+
+void sound_output::write_sidebands(const std::string &dir, std::ostream *msg) const
+{
+    const std::string file = dir + "/sound_sidebands" + label_ + ".dat";
+    FILE *out = std::fopen(file.c_str(), "w");
+    if(!out) throw std::runtime_error("cannot write " + file);
+    const double fe = 1.0/s_.encounter;
+    std::fprintf(out, "# REEF3D::CORAL sound of propellers in waves: tones at harmonic*(blade rate) + order/%g s, level re %g Pa; p = amplitude cos(2 pi f t + phase)\n"
+                      "# observer propeller harmonic order f[Hz] amplitude[Pa] phase[deg] level[dB] over_the_harmonic[dB] encounters\n", s_.encounter, s_.pref);
+    for(int o = 0; o < observers(); ++o)
+        for(int i = 0; i < propellers() + (one_rate() ? 1 : 0) && !obs_[o].arc; ++i)
+        {
+            const std::string name = i == propellers() ? "all" : src_[i]->name;
+            double t0, f;
+            std::vector<double> p;
+            int nh;
+            if(!whole_signal(o, i, t0, p, nh, f)) continue;
+            const int periods = (int)std::floor((double)p.size()*dt_*fe*(1.0 + 1e-9));
+            // those of two harmonics must not meet
+            const int M = std::min(s_.orders, (int)std::ceil(0.5*f/fe - 1e-9) - 1);
+            if(periods < 2 || M < 1)
+            {
+                if(msg) *msg << "sound: " << obs_[o].name << ": " << (M < 1 ? "the encounter frequency is above half the blade rate" : "less than two encounter periods") << " of " << name << ", no sidebands" << std::endl;
+                continue;
+            }
+            const long n = std::min((long)p.size(), std::lround(periods*s_.encounter/dt_));
+            t0 += (double)((long)p.size() - n)*dt_;
+            p.erase(p.begin(), p.end() - n);
+            std::vector<double> q;
+            for(int m = 1; m <= M; ++m) q.push_back(m*fe);
+            for(int k = 1; k <= nh; ++k) for(int m = -M; m <= M; ++m) q.push_back(k*f + m*fe);
+            const std::vector<sound_tone> c = sound_tones(p, t0, dt_, q);
+            for(int k = 0; k <= nh; ++k)
+                for(int m = k ? -M : 1; m <= M; ++m)
+                {
+                    const sound_tone &a = c[k ? 1 + M + (k - 1)*(2*M + 1) + m + M : m];
+                    const double L = sound_level(a.mean_square(), s_.pref);
+                    std::fprintf(out, "%s %s %d %d %.8g %.6e %.2f %.3f %.3f %d\n", obs_[o].name.c_str(), name.c_str(), k, m, a.f, a.amplitude(), 180.0/M_PI*a.phase(), L,
+                                 k ? L - sound_level(c[1 + M + (k - 1)*(2*M + 1) + M].mean_square(), s_.pref) : 0.0, periods);
+                }
+        }
+    std::fclose(out);
+    if(msg) *msg << "sound: " << file << std::endl;
+}
+
+void sound_output::write_level_time(const std::string &dir) const
+{
+    for(int o = 0; o < observers(); ++o)
+    {
+        if(obs_[o].arc) continue;
+        FILE *out = nullptr;
+        // one block per propeller: their rates may differ
+        for(int i = 0; i < propellers() + (one_rate() ? 1 : 0); ++i)
+        {
+            double t0, f;
+            std::vector<double> p;
+            int nh;
+            if(!whole_signal(o, i, t0, p, nh, f)) continue;
+            const int Z = src_[i == propellers() ? 0 : i]->p->flow().geometry().blades;
+            const long n = std::lround(Z/(f*dt_)), m = std::max(1L, std::lround(1.0/(f*dt_)));
+            if((long)p.size() < n) continue;
+            if(!out)
+            {
+                const std::string file = dir + "/sound_" + obs_[o].name + "_level" + label_ + ".dat";
+                if(!(out = std::fopen(file.c_str(), "w"))) throw std::runtime_error("cannot write " + file);
+                std::fprintf(out, "# REEF3D::CORAL level against time, dB re %g Pa, over the revolution around t\n", s_.pref);
+            }
+            std::fprintf(out, "# %s: t[s], all harmonics together, then harmonics 1 .. %d of %.6g Hz\n", i == propellers() ? "all" : src_[i]->name.c_str(), nh, f);
+            for(long k = 0; k + n <= (long)p.size(); k += m)
+            {
+                std::vector<double> q;
+                for(int h = 1; h <= nh; ++h) q.push_back(h*f);
+                const std::vector<sound_tone> c = sound_tones(std::vector<double>(p.begin() + k, p.begin() + k + n), t0 + (double)k*dt_, dt_, q);
+                double ms = 0.0;
+                for(const sound_tone &a : c) ms += a.mean_square();
+                std::fprintf(out, "%.8g %.3f", t0 + ((double)k + 0.5*(double)(n - 1))*dt_, sound_level(ms, s_.pref));
+                for(int h = 1; h <= nh; ++h) std::fprintf(out, " %.3f", sound_level(c[h].mean_square(), s_.pref));
+                std::fprintf(out, "\n");
+            }
+            std::fprintf(out, "\n");
+        }
+        if(out) std::fclose(out);
+    }
 }
 
 sound_medium sound_output::medium(const source &s) const

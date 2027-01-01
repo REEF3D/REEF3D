@@ -91,6 +91,10 @@ namespace coral
         // the last and the first i-line are the trailing edge; j along the span), then other grids. The surface of all sectors is closed
         void set_body(const prop_grid &blade, const std::vector<prop_grid> &other, int Z, bool unsteady);
         void set_wake(const prop_wake&, bool unsteady);
+        // in time, after set_wake: another shape of the wake with as many rows; potential() and gradient() away from the blades stay with that of set_wake. mix: what the
+        // wake does to the blades is the sum over the shapes with these weights (the first: that of set_wake), until it is called again; a weight of 1 alone: as without
+        void add_wake(const prop_wake&);
+        void mix(const std::vector<double> &weight);
 
         int sectors() const {return Z_;}
         int panels() const {return (int)pan_.size();}           // of a sector
@@ -123,9 +127,13 @@ namespace coral
         double source(int panel, int sector) const {return q_.size() ? q_(panel, sector) : 0.0;}              // q
         int repeats() const {return repeat_;}                   // of the last step, for the sources
         // perturbation potential and velocity at a point in the fluid, from all sectors and wakes; in the axes of sector 0
-        double potential(const Vec3 &P) const;
+        // wake: in place of the strengths of the wake, those of faded()
+        double potential(const Vec3 &P, const MatX *wake=nullptr) const;
         // most: of the first panels only (the blade is before the hub), and the wakes
-        Vec3 gradient(const Vec3 &P, double core=0.0, int most=-1) const;
+        Vec3 gradient(const Vec3 &P, double core=0.0, int most=-1, const MatX *wake=nullptr) const;
+        // the strengths of the wake in time, with their changes from row to row fading into the mean over the last 'period' of its rows. What ends at once is a force on the
+        // water there, as large as the changing one of the blades or larger; spread over whole periods it cancels. For points that are not close to the propeller
+        MatX faded() const;
         int newton_steps() const {return newton_;}
         // the same as a linear function of the strengths of a sector: phi, dphi/dn of the panels, then dphi at the trailing edge and per
         // row and strip of the wake, the far wake last. influence: per unit strength of sector 0 at P (its axes), phi and grad phi
@@ -181,6 +189,20 @@ namespace coral
         std::vector<Eigen::PartialPivLU<MatX>> lur_;            // q = 0 and Z/2
         std::vector<Eigen::PartialPivLU<Eigen::MatrixXcd>> luc_;
         std::vector<MatX> Gs_, Gu_;                             // potential of a unit jump: steady wake; first row, per sector
+        struct wake_shape
+        {
+            prop_grid near;
+            std::vector<prop_panel> wn, wf, w1;
+            std::vector<double> x1;
+            std::vector<int> s1;
+            std::vector<matrix_rows> W, Wf;
+            MatX Ws;
+            std::vector<MatX> Gs, Gu;
+        };
+        std::vector<wake_shape> more_;                          // other shapes: W, Wf and Gu of them
+        std::vector<double> mix_;                               // empty: that of set_wake alone
+        std::vector<MatX> Gm_;
+        const std::vector<MatX> &answer() const {return mix_.empty() ? Gu_ : Gm_;}
         MatX phi_, sig_, jump_, p_;                             // sig_: dphi/dn
         MatX q_;                                                // its part from sources on the body, or empty
         int repeat_ = 0;

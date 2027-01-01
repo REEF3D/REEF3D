@@ -282,6 +282,8 @@ void prop_bem::set_wake(const prop_wake &w, bool unsteady)
     if(w.near.nj != ns_ || (w.far.ni > 0 && w.far.nj != ns_)) throw std::runtime_error("prop_bem: the strips of the wake are not those of the blade");
     wn_.clear();
     wf_.clear();
+    more_.clear();
+    mix_.clear();
     near_ = w.near;
     panels_of(w.near, wn_);
     if(w.far.ni > 0) panels_of(w.far, wf_);
@@ -359,6 +361,49 @@ void prop_bem::set_wake(const prop_wake &w, bool unsteady)
         }
     }
     time_ = false;
+}
+
+void prop_bem::add_wake(const prop_wake &w)
+{
+    if(W_.empty() || w.near.ni != nr_) throw std::runtime_error("prop_bem: another wake in time needs as many rows as the first one");
+    wake_shape a;
+    auto change = [&]()
+    {
+        std::swap(near_, a.near);
+        wn_.swap(a.wn); wf_.swap(a.wf); w1_.swap(a.w1);
+        x1_.swap(a.x1); s1_.swap(a.s1);
+        W_.swap(a.W); Wf_.swap(a.Wf);
+        Ws_.swap(a.Ws);
+        Gs_.swap(a.Gs); Gu_.swap(a.Gu);
+    };
+    std::vector<wake_shape> m;
+    m.swap(more_);
+    const bool t = time_;
+    change();
+    set_wake(w, true);
+    change();
+    time_ = t;
+    // the rest of it is not asked for
+    a.near = prop_grid();
+    a.wn.clear(); a.wf.clear(); a.w1.clear();
+    a.Ws.resize(0, 0);
+    a.Gs.clear();
+    m.push_back(std::move(a));
+    more_.swap(m);
+}
+
+void prop_bem::mix(const std::vector<double> &w)
+{
+    if(w.size() != more_.size() + 1) throw std::runtime_error("prop_bem: a weight for every shape of the wake");
+    mix_.clear();
+    if(w[0] == 1.0 && std::all_of(w.begin() + 1, w.end(), [](double q) {return q == 0.0;})) return;
+    mix_ = w;
+    Gm_.resize(Gu_.size());
+    for(size_t d = 0; d < Gu_.size(); ++d)
+    {
+        Gm_[d] = w[0]*Gu_[d];
+        for(size_t k = 0; k < more_.size(); ++k) if(w[k + 1] != 0.0) Gm_[d] += w[k + 1]*more_[k].Gu[d];
+    }
 }
 
 MatX prop_bem::solve(const MatX &b) const
@@ -561,7 +606,13 @@ MatX prop_bem::begin(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux
         for(int k = 0; k < Z_; ++k) b(i, k) = 0.0;
         for(int d = 0; d < Z_; ++d)
             for(int k = 0; k < Z_; ++k)
-                b(i, k) += W_[d].row(i).dot(mp[d].col(k)) + Wf_[d].row(i).dot(fp[d].col(k)) - S_[d].row(i).dot(sp[d].col(k));
+            {
+                if(mix_.empty()) {b(i, k) += W_[d].row(i).dot(mp[d].col(k)) + Wf_[d].row(i).dot(fp[d].col(k)) - S_[d].row(i).dot(sp[d].col(k)); continue;}
+                double a = 0.0;
+                for(size_t q = 0; q < mix_.size(); ++q)
+                    if(mix_[q] != 0.0) a += mix_[q]*((q ? more_[q - 1].W[d] : W_[d]).row(i).dot(mp[d].col(k)) + (q ? more_[q - 1].Wf[d] : Wf_[d]).row(i).dot(fp[d].col(k)));
+                b(i, k) += a - S_[d].row(i).dot(sp[d].col(k));
+            }
     });
     // dphi/dt: three levels, two in the first step
     cdt = (nstep_ ? 1.5 : 1.0)/dt_;
@@ -590,7 +641,7 @@ double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flu
     if(!sources)
     {
         q_.resize(0, 0);
-        res = kutta(Vin, base0, Gu_, true, cdt, old, Z_);
+        res = kutta(Vin, base0, answer(), true, cdt, old, Z_);
         surface(Vin, cdt, old, Z_);
     }
     else
@@ -612,7 +663,7 @@ double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flu
                 }
         };
         MatX phi = base0, q(N, Z_);
-        for(int k = 0; k < Z_; ++k) for(int m = 0; m < Z_; ++m) phi.col(k).noalias() += Gu_[(k - m + Z_)%Z_]*jump_.col(m);
+        for(int k = 0; k < Z_; ++k) for(int m = 0; m < Z_; ++m) phi.col(k).noalias() += answer()[(k - m + Z_)%Z_]*jump_.col(m);
         for(;; ++repeat_)
         {
             along(phi);
@@ -634,7 +685,7 @@ double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flu
                 });
                 c = solve(c);
             }
-            res = kutta(Vin, base0 + c, Gu_, true, cdt, old, Z_);
+            res = kutta(Vin, base0 + c, answer(), true, cdt, old, Z_);
             phi = phi_ - c;
         }
         surface(Vin, cdt, old, Z_);
@@ -649,6 +700,7 @@ double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flu
     MatX old;
     const MatX base0 = begin(Vin, flux, cdt, old);
     cavity.dt_ = dt_;
+    if(!more_.empty()) cavity.answer(answer());
     cavity.solve(*this, Vin, base0, cdt, old);
     q_.setZero(panels(), Z_);
     for(int c = 0; c < cavity.cells(); ++c) q_.row(cavity.panel(c)) = cavity.q_.row(c);
@@ -738,8 +790,16 @@ void prop_bem::load(state_in &o, bool sources)
     time_ = true;
 }
 
-double prop_bem::potential(const Vec3 &X) const
+MatX prop_bem::faded() const
 {
+    MatX mu = mu_;
+    for(int r = nr_ - period_; r < nr_; ++r) mu.middleRows(r*ns_, ns_) += (r - (nr_ - period_) + 0.5)/period_*(mu_.bottomRows(ns_) - mu_.middleRows(r*ns_, ns_));
+    return mu;
+}
+
+double prop_bem::potential(const Vec3 &X, const MatX *wake) const
+{
+    const MatX &mu = wake ? *wake : mu_;
     const int N = panels();
     double f = 0.0;
     for(int k = 0; k < Z_; ++k)
@@ -754,16 +814,17 @@ double prop_bem::potential(const Vec3 &X) const
         for(size_t j = 0; j < w1_.size(); ++j)
         {
             w1_[j].potential(P, s, d);
-            f += d*((1.0 - x1_[j])*mu1_(s1_[j], k) + x1_[j]*mu_(s1_[j], k));
+            f += d*((1.0 - x1_[j])*mu1_(s1_[j], k) + x1_[j]*mu(s1_[j], k));
         }
-        for(size_t j = (size_t)ns_; j < wn_.size(); ++j) {wn_[j].potential(P, s, d); f += d*mu_((int)j, k);}
-        for(size_t j = 0; j < wf_.size(); ++j) {wf_[j].potential(P, s, d); f += d*mu_(nr_*ns_ + (int)j%ns_, k);}
+        for(size_t j = (size_t)ns_; j < wn_.size(); ++j) {wn_[j].potential(P, s, d); f += d*mu((int)j, k);}
+        for(size_t j = 0; j < wf_.size(); ++j) {wf_[j].potential(P, s, d); f += d*mu(nr_*ns_ + (int)j%ns_, k);}
     }
     return f/(4.0*M_PI);
 }
 
-Vec3 prop_bem::gradient(const Vec3 &X, double core, int most) const
+Vec3 prop_bem::gradient(const Vec3 &X, double core, int most, const MatX *wake) const
 {
+    const MatX &mu = wake ? *wake : mu_;
     const int N = most < 0 ? panels() : std::min(most, panels());
     Vec3 f = Vec3::Zero();
     for(int k = 0; k < Z_; ++k)
@@ -774,10 +835,10 @@ Vec3 prop_bem::gradient(const Vec3 &X, double core, int most) const
         for(size_t j = 0; j < w1_.size(); ++j)
         {
             w1_[j].gradient(P, s, d, core);
-            g += d*((1.0 - x1_[j])*mu1_(s1_[j], k) + x1_[j]*mu_(s1_[j], k));
+            g += d*((1.0 - x1_[j])*mu1_(s1_[j], k) + x1_[j]*mu(s1_[j], k));
         }
-        for(size_t j = (size_t)ns_; j < wn_.size(); ++j) {wn_[j].gradient(P, s, d, core); g += d*mu_((int)j, k);}
-        for(size_t j = 0; j < wf_.size(); ++j) {wf_[j].gradient(P, s, d, core); g += d*mu_(nr_*ns_ + (int)j%ns_, k);}
+        for(size_t j = (size_t)ns_; j < wn_.size(); ++j) {wn_[j].gradient(P, s, d, core); g += d*mu((int)j, k);}
+        for(size_t j = 0; j < wf_.size(); ++j) {wf_[j].gradient(P, s, d, core); g += d*mu(nr_*ns_ + (int)j%ns_, k);}
         f += rot_[k]*g;
     }
     return f/(4.0*M_PI);

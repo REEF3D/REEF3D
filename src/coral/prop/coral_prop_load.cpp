@@ -27,6 +27,7 @@ Author: Ahmet Soydan
 #include"coral/core/coral_state.h"
 #include<algorithm>
 #include<cmath>
+#include<cstdio>
 #include<stdexcept>
 
 namespace coral
@@ -53,6 +54,7 @@ prop_load::prop_load(const model &m, const prop_geometry &g, const prop_load_set
     dir_ = g.right ? 1.0 : -1.0;
     S_ = Vec3(1.0, dir_, 1.0).asDiagonal();
     if(s_.flow.vapour) s_.flow.vapour->gravity = S_*(A.transpose()*m.gravity);
+    gravity_ = m.gravity;
     p_ = std::make_shared<propeller>(g, s_.flow, true);
     if(s_.wake) wm_ = s_.wake->mean(g.root_radius()/R_, 1.0);
 }
@@ -78,10 +80,50 @@ Vec3 prop_load::water_at(const Vec3 &X) const
     const Mat3 A = now_.R*A_*S_;
     Vec3 u = A.transpose()*(water() - now_.v - now_.R*now_.w.cross(sh_ + A_*(S_*X)));
     if(outside) u += A.transpose()*outside(now_.x + now_.R*(sh_ + A_*(S_*X)));
+    if(s_.sea && s_.sea->waves && k_ > 0)
+    {
+        Vec3 w;
+        double p;
+        wave(there(X), w, p);
+        u += A.transpose()*w;
+    }
     if(!s_.wake) return u;
     // a left-handed propeller is computed as its mirror image
     u += advance()*(S_*s_.wake->at(S_*X, R_) - Vec3::UnitX());
     return u;
+}
+
+void prop_load::wave(const Vec3 &x, Vec3 &u, double &p) const
+{
+    u.setZero();
+    p = 0.0;
+    if(!s_.sea || !s_.sea->waves) return;
+    // the waves are in the water, which may move
+    s_.sea->waves(x - water()*time(), time(), u, p);
+    const double q = std::min(1.0, (double)k_/s_.flow.steps), g = q*q*q*(10.0 + q*(6.0*q - 15.0));
+    u *= g;
+    p *= g;
+}
+
+double prop_load::static_pressure(const Vec3 &X) const
+{
+    const Vec3 x = there(X);
+    Vec3 u;
+    double p;
+    wave(x, u, p);
+    return gravity_.dot(x - hub0_) + p;
+}
+
+void prop_load::look_at_surface()
+{
+    if(!s_.sea) return;
+    const Vec3 x = there(Vec3::Zero()), y = x - water()*time();
+    immersion_ = ((s_.sea->surface ? s_.sea->surface(y(0), y(1), time()) : 0.0) - x(2))/R_;
+    if(immersion_ >= s_.sea->immersion) return;
+    char l[300];
+    std::snprintf(l, sizeof(l), ": too close to the surface at t = %.6g s: its centre is %.3f radii deep, less than the %g of 'immersion'. Air drawn in and a propeller that leaves the "
+                  "water are not modelled", time(), immersion_, s_.sea->immersion);
+    throw std::runtime_error("propeller " + name_ + l);
 }
 
 void prop_load::make_turbulence()
@@ -110,6 +152,9 @@ void prop_load::initialize(const model &m, double t0)
                                              + "): give the body a velocity or the propeller a speed");
     drift_ = 0.0;
     speed0_ = speed_ = wm_*advance();
+    hub0_ = there(Vec3::Zero());
+    look_at_surface();
+    if(s_.sea) p_->set_static([this](const Vec3 &X) {return static_pressure(X);});
     make_turbulence();
     p_->start([this](const Vec3 &X) {return water_at(X);}, s_.n);
     f_ = p_->blades();
@@ -173,6 +218,7 @@ void prop_load::commit(const model &m, double t, double dt)
         const double before = speed_;
         speed_ = wm_*advance();
         drift_ += 0.5*h*(before + speed_);
+        look_at_surface();
         p_->step();
         if(const prop_vapour *c = p_->vapour(); c && !c->converged())
         {
@@ -210,6 +256,7 @@ void prop_load::channel_names(std::vector<std::string> &n) const
     if(p_->cavitates()) for(const char *q : {"_cavity", "_cavity_rate"}) n.push_back(name_ + q);
     if(s_.flow.vapour) for(const char *q : {"_cavity_area", "_cavity_unsolved"}) n.push_back(name_ + q);
     if(p_->cavitates()) n.push_back(name_ + "_cavity_swept");
+    if(s_.sea) for(const char *q : {"_immersion", "_static"}) n.push_back(name_ + q);
 }
 
 void prop_load::channel_values(const model&, double, std::vector<double> &v) const
@@ -220,18 +267,23 @@ void prop_load::channel_values(const model&, double, std::vector<double> &v) con
     v.push_back(f_.M(0));
     v.push_back(-f_.F(0)/q);
     v.push_back(f_.M(0)/(q*D));
-    v.push_back(wm_*advance()/(s_.n*D));
+    Vec3 w;
+    double pw;
+    wave(there(Vec3::Zero()), w, pw);
+    v.push_back((wm_*advance() + (now_.R*A_.col(0)).dot(w))/(s_.n*D));
     v.push_back(F(1));
     v.push_back(F(2));
     v.push_back(blade_);
     v.push_back(p_->flow().flux());
-    if(!p_->cavitates()) return;
+    auto sea = [&]() {if(s_.sea) {v.push_back(immersion_); v.push_back(s_.flow.rho*static_pressure(Vec3::Zero()));}};
+    if(!p_->cavitates()) {sea(); return;}
     double V = 0.0, Vt = 0.0, A = 0.0;
     for(int k = 0; k < p_->geometry().blades; ++k) {V += p_->cavity_volume(k); Vt += p_->cavity_rate(k); A += p_->cavity_area(k);}
     v.push_back(V);
     v.push_back(Vt);
     if(s_.flow.vapour) {v.push_back(A); v.push_back(unsolved_);}
     v.push_back(p_->swept());
+    sea();
 }
 
 void prop_load::save_state(std::vector<double> &v) const
@@ -242,6 +294,7 @@ void prop_load::save_state(std::vector<double> &v) const
     o.m(old_.R); o.m(now_.R);
     if(s_.flow.vapour) o.i(unsolved_);
     if(s_.turbulence) for(double q : {speed0_, speed_, drift_}) o.d(q);
+    if(s_.sea) {o.m(hub0_); o.d(immersion_);}
     p_->save(o);
     for(const surrounding &a : around_) a.s->save(o);
 }
@@ -262,6 +315,11 @@ bool prop_load::load_state(const std::vector<double> &v, size_t &k)
         make_turbulence();
         speed_ = speed;
         drift_ = drift;
+    }
+    if(s_.sea)
+    {
+        o.m(hub0_);
+        o.d(immersion_);
     }
     bool ok = o.ok && p_->load(o, [this](const Vec3 &X) {return water_at(X);});
     for(surrounding &a : around_)

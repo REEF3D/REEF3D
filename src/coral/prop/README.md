@@ -47,6 +47,8 @@ two-dimensional solutions and with themselves. **No tone is compared with a meas
     propeller Q body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavity cavity.txt     # with a given cavity
     propeller C body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt cavitation 139000     # computed; Pa at the hub: 101325 + rho g 3.9 - 1700
 
+    propeller W body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 speed 8 wake_field wake.txt in_waves hull_length 120     # in CORAL's waves (numbers: io/README.md)
+
     propeller T body ship file e779a.txt hub 2.1 0 -3.9 rps 1.9 wake_field wake.txt steps 360 panels 28 20 8 wake_length 1 6 turbulence 0.45 0.79     # shaken by turbulence: rms m/s, length m
 
     propeller_open_water E file e779a.txt rps 11.79 nu 1.11e-6 J 0.3 1.1 9       # KT, KQ, efficiency
@@ -715,7 +717,8 @@ run coupled to REEF3D every rank computes the propeller, with that memory.
 * A wake that moves with the unsteady flow, see above.
 * Whether the wake field changes along the shaft as assumed: only the divergence is right, the measured plane does not tell more.
 * Scattering and shielding by the hull; hub upstream of the propeller as in the file.
-* Revolutions that change; the wake's pitch after the start.
+* Revolutions that change; the wake's pitch after the start, but for `in_waves`: there its shape is between shapes of three speeds (`follow`), the whole wake at once. Without it thrust and torque of KP505 vary 17 and 18 % too much when the speed changes slowly by 10 %, with it 1.6 %.
+* The free surface at the propeller: a run with `in_waves` stops when the centre comes closer to it than 1.2 radii (air drawn in, a propeller that leaves the water).
 * The state of the sound kernel is not in a checkpoint: after a restart the sound begins anew, in files of its own.
 
 ## May include from

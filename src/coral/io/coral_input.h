@@ -887,10 +887,13 @@ Architect: Hans Bihs
 //        'static rig' holds the bodies: a yacht under way)
 //   sail_sheet <name> sail <sail> body <b> to <x y z> EA <EA> [length <L> | length_file <file>] [mass <kg/m>]
 //        (a rope from the clew to a point of a body; unstretched length, default the distance; file: rows t L)
-//   foil <name> ... as sail ... [helm <heading deg> <Kp> <Kd> [Ki <Ki>]] [current <Ux Uy>] [no_waves]
+//   foil <name> ... as sail ... [helm <heading deg> <Kp> <Kd> [Ki <Ki>]] [current <Ux Uy>] [no_waves | waves_with_current [<factor 1>]]
 //        (lifting surfaces by a nonlinear lifting line, coral/aero/coral_lifting.h: sails in the wind (wind ..., rho_air),
 //        foils (keel, rudder, daggerboard, hydrofoil) in the water at rest or in a current (one for all foils), with the
 //        orbital velocity of the waves, or of the resolved fluid with fluid_kinematics (no_waves: without, all foils); all sails
+//        (waves_with_current: the waves are in the water that the current moves, so that a ship under way computed at rest, with
+//        a current against her, meets them at the encounter frequency, as 'in_waves' of a propeller and a 'hydro' at
+//        forward speed do; factor: of their velocities, for a rudder behind the hull; all foils)
 //        together and all foils together, with their interaction. root, tip: the quarter-chord line (mast, rudder stock),
 //        global in the set-up configuration; chord: linear from root to tip, a rotor's diameter; twist at the tip;
 //        planform: rows fraction chord [twist]; elements 20; pivot: root and tip are instead the line about which the

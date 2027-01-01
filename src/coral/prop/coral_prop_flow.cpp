@@ -123,6 +123,42 @@ prop_wake propeller::wake(int steps) const
     return w;
 }
 
+prop_wake propeller::wake(const wake_state &a, int steps)
+{
+    wake_state keep = {ux_, wt_, va_strip_};
+    ux_ = a.ux; wt_ = a.wt; va_strip_ = a.va;
+    prop_wake w = wake(steps);
+    ux_.swap(keep.ux); wt_.swap(keep.wt); va_strip_.swap(keep.va);
+    return w;
+}
+
+void propeller::more_wakes()
+{
+    if(set_.follow > 0.0) for(const wake_state &a : side_) bem_.add_wake(wake(a, set_.steps));
+}
+
+double propeller::through() const
+{
+    const double r0 = geo_.root_radius(), r1 = geo_.tip_radius();
+    double u = 0.0, area = 0.0;
+    for(int k = 0; k < 6; ++k)
+    {
+        const double r = r0 + (r1 - r0)*(k + 0.5)/6.0;
+        for(int j = 0; j < 24; ++j) u += r*inflow_(Vec3(0.0, r*std::sin(j*M_PI/12.0), r*std::cos(j*M_PI/12.0)))(0)/24.0;
+        area += r;
+    }
+    return u/area;
+}
+
+void propeller::follow()
+{
+    if(!(set_.follow > 0.0)) return;
+    ratio_ = through()/through0_;
+    const double q = std::min(1.5, std::max(-1.5, (ratio_ - 1.0)/set_.follow));
+    // an inflow that does not change gives the same sum as at the start
+    bem_.mix({1.0 - std::fabs(q), std::max(0.0, -q), std::max(0.0, q)});
+}
+
 double propeller::wake_pitch(int j) const
 {
     const int na = (int)age_.size();
@@ -323,9 +359,40 @@ void propeller::start(const std::function<Vec3(const Vec3&)> &inflow, double n)
     if(ux_.cwiseAbs().maxCoeff() == 0.0 && set_.align > 0)
         for(int j = 0; j <= set_.ns; ++j) ux_.col(j).setConstant(0.5*std::max(0.0, geo_.section(std::hypot(blade_.at(0, j)(1), blade_.at(0, j)(2))).pitch*n - va_strip_[j]));
     solve_steady(V, Q);
+    if(set_.follow > 0.0)
+    {
+        if(!(set_.follow < 0.5)) throw std::runtime_error("propeller: the wake follows the speed between shapes at less than half of it to each side");
+        through0_ = through();
+        ratio_ = 1.0;
+        const wake_state mid = {ux_, wt_, va_strip_};
+        const std::vector<double> cf = cf_;
+        const int n = nalign_;
+        for(int k = 0; k < 2; ++k)
+        {
+            // the mean inflow times s, the same revolutions
+            const double s = k ? 1.0 + set_.follow : 1.0 - set_.follow;
+            std::vector<Vec3> Vs(N);
+            MatX Qs(N, 1);
+            parallel_for(N, [&](int i)
+            {
+                const Vec3 &c = bem_.panel()[i].c, w = omega_*std::hypot(c(1), c(2))*tangent(c);
+                const double q = flux(i, Mat3::Identity(), [](const Vec3&) {return Vec3(Vec3::Zero());});
+                Vs[i] = s*(V[i] + w) - w;
+                Qs(i, 0) = s*(Q(i, 0) - q) + q;
+            });
+            for(size_t j = 0; j < mid.va.size(); ++j) va_strip_[j] = s*mid.va[j];
+            solve_steady(Vs, Qs);
+            side_[k] = {ux_, wt_, va_strip_};
+            ux_ = mid.ux; wt_ = mid.wt; va_strip_ = mid.va;
+        }
+        cf_ = cf;
+        nalign_ = n;
+        vin_.assign(geo_.blades, V);
+    }
     // the same wake with a row per time step
     bem_.set_wake(wake(set_.steps), true);
     bem_.steady(V, true, Q);
+    more_wakes();
     bem_.start(dt(), set_.steps);
     wet_.reset();
     if(keep_ && cavitates()) wet_ = bem_.now();
@@ -358,7 +425,7 @@ void propeller::set_vapour()
     for(int k = 0; k < geo_.blades; ++k)
     {
         const Mat3 R = turn(angle(k));
-        for(int c = 0; c < vapour_->cells(); ++c) vapour_->limit(c, k) = -d/set_.rho - set_.vapour->gravity.dot(R*vapour_->centre(c));
+        for(int c = 0; c < vapour_->cells(); ++c) vapour_->limit(c, k) = -d/set_.rho - (static_ ? static_(R*vapour_->centre(c)) : set_.vapour->gravity.dot(R*vapour_->centre(c)));
     }
 }
 
@@ -367,6 +434,7 @@ void propeller::step()
     if(!inflow_) throw std::runtime_error("propeller: step without start");
     t_ += dt();
     relative(inflow_);
+    follow();
     if(wet_)
     {
         bem_.swap(*wet_);
@@ -626,6 +694,7 @@ void propeller::save(state_out &o) const
     o.d(va_); o.d(n_); o.d(t_);
     o.vd(cf_); o.vd(va_strip_);
     o.m(ux_); o.m(wt_);
+    if(set_.follow > 0.0) {o.d(through0_); for(const wake_state &a : side_) {o.m(a.ux); o.m(a.wt); o.vd(a.va);}}
     bem_.save(o, cavitates());
     if(cavitates()) for(const MatX *q : {&mom_[0], &mom_[1], &mom_[2], &cf6_}) o.m(*q);
     if(vapour_)
@@ -652,6 +721,16 @@ bool propeller::load(state_in &o, const std::function<Vec3(const Vec3&)> &inflow
     inflow_ = inflow;
     vin_.assign(geo_.blades, std::vector<Vec3>(bem_.panels(), Vec3::Zero()));
     bem_.set_wake(wake(set_.steps), true);
+    if(set_.follow > 0.0)
+    {
+        o.d(through0_);
+        for(wake_state &a : side_)
+        {
+            o.m(a.ux); o.m(a.wt); o.vd(a.va);
+            if(!o.ok || a.ux.rows() != ux_.rows() || a.ux.cols() != ux_.cols() || a.wt.rows() != ux_.rows() || a.wt.cols() != ux_.cols() || a.va.size() != va_strip_.size()) return false;
+        }
+        more_wakes();
+    }
     bem_.load(o, cavitates());
     if(!cavitates()) return o.ok;
     if(o.ok && set_.vapour) make_vapour();
@@ -752,12 +831,12 @@ std::vector<prop_surface> propeller::surface(bool with_hub) const
     return s;
 }
 
-double propeller::potential(const Vec3 &X) const {return bem_.potential(turn(angle()).transpose()*X);}
+double propeller::potential(const Vec3 &X, const MatX *wake) const {return bem_.potential(turn(angle()).transpose()*X, wake);}
 
-Vec3 propeller::velocity(const Vec3 &X, double core, double turned, bool hub) const
+Vec3 propeller::velocity(const Vec3 &X, double core, double turned, bool hub, const MatX *wake) const
 {
     const Mat3 R = turn(angle() + turned);
-    return R*bem_.gradient(R.transpose()*X, core, hub ? -1 : blade_.panels());
+    return R*bem_.gradient(R.transpose()*X, core, hub ? -1 : blade_.panels(), wake);
 }
 
 }

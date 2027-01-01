@@ -36,6 +36,7 @@ Architect: Hans Bihs
 #define CORAL_WAVES_H_
 
 #include"coral/core/coral_types.h"
+#include<functional>
 #include<limits>
 #include<vector>
 
@@ -123,6 +124,8 @@ namespace coral
         void gradients(const Vec3 &p, double t, Mat3 &G, Vec3 &slope) const override;
 
         const std::vector<wave_component> &components() const {return comp_;}
+        // every amplitude times a factor of its own, e.g. what a hull leaves of the waves at its stern
+        void scale(const std::function<double(const wave_component&)> &factor);
         double depth() const {return depth_;}
         double g() const {return g_;}
         // significant wave height of the components, 4 sqrt(m0)

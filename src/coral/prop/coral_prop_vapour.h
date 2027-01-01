@@ -119,6 +119,7 @@ namespace coral
     private:
         friend class prop_bem;
         // old: dphi/dt = cdt phi - old, changed to hold with the share of the sources
+        void answer(const std::vector<MatX> &G);                  // of the blades and their wake in its present shape
         void solve(prop_bem&, const std::vector<std::vector<Vec3>> &Vin, const MatX &base0, double cdt, MatX &old);
         int part(int cell, int sector) const;                   // the cavity with this cell, -1: none
         int row(int e, int j) const {return j < nb_ ? (nc_ + e)*nb_ + j : (nc_ - 1 - e)*nb_ + j - nb_;}    // the panel; e = -1: across the

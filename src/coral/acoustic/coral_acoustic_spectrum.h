@@ -55,6 +55,10 @@ namespace coral
     // tones 0 .. nh of f1; throws if the signal is shorter than a period or nh f1 is not below 1/(2 dt)
     std::vector<sound_tone> sound_tones(const std::vector<double> &p, double t0, double dt, double f1, int nh);
 
+    // tones of any frequencies f > 0 (all below 1/(2 dt)) and, as the first one, the mean, by least squares over the whole signal: exact for a signal of these tones. It must be as long as
+    // some periods of the smallest distance between two of them
+    std::vector<sound_tone> sound_tones(const std::vector<double> &p, double t0, double dt, const std::vector<double> &f);
+
     struct sound_density
     {
         double df = 0.0;                                // [Hz]

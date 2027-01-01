@@ -28,6 +28,10 @@ Author: Ahmet Soydan
 // is repeated until it does not change (align, 0: they are 0). 0.7 of the change is taken; at high load that grows from one repetition to
 // the next, so where the wake moves by more than 2 nD at once the search starts again from the first wake with half the step.
 // 'revs' revolutions with a row per time step, 'far' more with 24 rows each. It is that of the mean inflow, also in time.
+// follow: in time the wake follows the mean speed of the water through the disc. Its shape is found at the start also at the speeds 1 - follow and 1 + follow times that
+// of the start, and what it does to the blades in a step is between those of two shapes, linear in the speed (beyond them too, to 1.5 follow). Without it thrust and torque vary 15 %
+// too much when the speed changes slowly (KP505). The whole wake answers at once, in truth it takes the time of its first half revolution or so. For changes that are slow
+// against a revolution (a ship in waves). Three times the memory of the wake.
 //
 // A cavity (coral_prop_cavity.h), in time only: sources on the backs of the blades, for the angle of each blade. It grows over the first
 // revolution after the start, so that it does not begin with a blow. The pressures are those on the blade below it. The pressures on the
@@ -74,6 +78,7 @@ namespace coral
         double rho = 1000.0, nu = 1.0e-6;
         double tip = 0.95;                      // strips beyond this part of the tip radius keep Morino's condition: the flow around the
                                                 // side edge leaves no solution with equal pressures there on fine grids
+        double follow = 0.0;                    // the wake in time follows the speed, shapes at so much less and more of it; 0: kept as at the start
         bool kutta = true;                      // equal pressure at the trailing edge; false: Morino's condition (steady)
         std::shared_ptr<const prop_cavity> cavity;      // in time
         // a cavity where the pressure falls to that of vapour, in time; not with a given one
@@ -123,6 +128,10 @@ namespace coral
         // time(). It is not in the means of start(), the wake and water(). The hub does not feel it: with few panels it would
         // add false sound in the plane of the disc (up to 2.4 dB, README). What goes through the open roots of the blades leaves evenly through the hub
         void set_gust(const std::function<Vec3(const Vec3&)> &g) {gust_ = g;}
+        // static pressure over rho at a point that does not turn minus that at the centre at the start, asked for in every step, for the computed cavity. Without it: the
+        // depth of the point below the centre alone (gravity)
+        void set_static(const std::function<double(const Vec3&)> &p) {static_ = p;}
+        double speed_ratio() const {return ratio_;}             // mean speed of the water through the disc now over that at the start, with 'follow'
         void step();                                            // by 1/steps of a revolution
         double time() const {return t_;}
         void save(state_out&) const;                            // in time; load instead of start, with the same inflow
@@ -167,11 +176,14 @@ namespace coral
         // from the hub to the tip, each on all blades; axes that do not turn. layers: with their boundary layers, turbulent from the part 'trip' of the
         // chord on (< 0: where they become it by themselves); needs nu > 0
         std::vector<prop_strip> strips(bool layers=false, double trip=-1.0) const;
-        // perturbation potential and velocity at a point that does not turn
-        double potential(const Vec3 &X) const;
+        // perturbation potential and velocity at a point that does not turn. wake: faded_wake() in place of that of the last step, for points not close to the propeller (coral_prop_bem.h)
+        double potential(const Vec3 &X, const MatX *wake=nullptr) const;
+        MatX faded_wake() const {return bem_.faded();}
+        // revolutions after which the wake is full and the mean at its end is that of whole revolutions after the start: before that the far field is that of the start
+        double settled() const {return set_.revs + 1.0;}
         // core: of the vortices behind the blades [m]; turned: with the blades turned further by this angle, the solution as it is; hub false: of the blades
         // and their wakes alone
-        Vec3 velocity(const Vec3 &X, double core=0.0, double turned=0.0, bool hub=true) const;
+        Vec3 velocity(const Vec3 &X, double core=0.0, double turned=0.0, bool hub=true, const MatX *wake=nullptr) const;
 
         const prop_geometry &geometry() const {return geo_;}
         const prop_settings &settings() const {return set_;}
@@ -183,6 +195,11 @@ namespace coral
 
     private:
         prop_wake wake(int steps) const;
+        struct wake_state {MatX ux, wt; std::vector<double> va;};
+        prop_wake wake(const wake_state&, int steps);           // in the shape of that state; the present one stays
+        void more_wakes();                                      // those of side_ to the matrices
+        double through() const;                                 // mean speed of inflow_ along the shaft through the disc
+        void follow();                                          // the shape of the wake for the present inflow
         double align(MatX &ux, MatX &wt) const;
         double edge(int j) const;                               // radius between the strips j - 1 and j: mean of leading and trailing edge
         void relative(const std::function<Vec3(const Vec3&)> &inflow);
@@ -213,6 +230,9 @@ namespace coral
         MatX ux_, wt_;                                          // [m/s], ut/r [1/s]; ages x (ns + 1)
         std::vector<double> va_strip_;                          // inflow per edge
         int nalign_ = 0;
+        wake_state side_[2];                                    // with 'follow': at the lower and the higher speed
+        double through0_ = 0.0, ratio_ = 1.0;
+        std::function<double(const Vec3&)> static_;
         std::function<Vec3(const Vec3&)> inflow_, gust_;
         std::vector<std::vector<Vec3>> vin_;
         MatX flux_;                                             // panels x sectors

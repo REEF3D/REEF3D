@@ -62,6 +62,11 @@ Author: Ahmet Soydan
 //                          sound_tones.dat), what the hull adds, and both together; sound_hull_directivity.dat: levels without and with it on the arcs. The hull is rigid. In
 //                          no other file: they are all without it. Only for observers that go with the ship, outside of the hull. The hull hears the revolutions after the
 //                          time 'from', the observers those that have arrived: the same once all repeats itself every revolution
+//   sound_sidebands.dat    with an encounter period (a ship in waves): the blade rate and its harmonics k f are modulated, which gives tones at k f + m/period. Per observer and propeller
+//                          their amplitudes, phases and levels, and the level minus that of the harmonic; harmonic 0: the slow pressure itself at m/period. Over the
+//                          largest whole number of periods after the time 'from', two at least (ten tell them apart from other slow changes)
+//   sound_<observer>_level.dat   level against time: of every harmonic and of all of them together, over a revolution around the time in the first column,
+//                          a line per blade passage. A change that is faster than a revolution is not in it
 // After a restart the sound begins anew (the state of the kernel is not in a checkpoint), in files with the time of the restart:
 // sound_tones_t<time>.dat; a checkpoint writes the files of the run so far.
 // The parts are added as pressures, never as levels.
@@ -91,6 +96,9 @@ namespace coral
         bool surface = false;                                   // a free surface at z = 0 mirrors the sound (pressure 0)
         double from = std::numeric_limits<double>::quiet_NaN(); // of the tones; default: two revolutions after the start
         double every = 0.0;                                     // 0: at the end only
+        double encounter = 0.0;                                 // period [s] for the sidebands, 0: none
+        int orders = 3;                                         // of them to each side
+        bool level_time = false;
         double sampling = 0.0;                                  // of the signals [Hz], 0: as many as the steps of the propeller
     };
 
@@ -166,6 +174,10 @@ namespace coral
             int again = 1;                                      // of the strips kept: the blades stand as before after this many
         };
         struct tone_sum {int o, i; double t0, t1; std::vector<sound_tone> c;};         // of propeller i (or all) at o, in that time
+        void write_sidebands(const std::string &dir, std::ostream *msg) const;
+        void write_level_time(const std::string &dir) const;
+        // the signal of propeller i, or of all (i == propellers()), from its time 'from' on; harmonics resolved and blade rate. false: nothing there
+        bool whole_signal(int o, int i, double &t0, std::vector<double> &p, int &nh, double &f) const;
         void step(source&, double t, const std::vector<prop_surface>&);
         void open(source&, double t);                           // observers and times, after its surfaces
         void feed_hull(source&, double t, const std::vector<fwh_panel>&) const;

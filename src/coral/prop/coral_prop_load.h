@@ -41,8 +41,17 @@ Author: Ahmet Soydan
 // turbulence_top(): 10 steps per period, two of the widest strips and three of the longest panels per wave length at 0.7 R; the shortest wave has
 // half that length.
 //
+// In waves (sea_settings; the waves themselves are given as functions, so this folder knows none): the velocity of the water in the waves is added to what comes to the blades, not
+// times the wake field: the wake is that of the ship's own speed (Ueno, Tsukada and Tanizawa 2013 as quoted by the ITTC Specialist Committee on Manoeuvring in Waves, eq. 3). The waves
+// are those of the water that moves with 'speed': for a body that stays where it is in a current (a ship in axes that move with it) they come at the encounter frequency.
+// The static pressure of a computed cavity follows the depth: that of every point now minus that at the centre at the start, with the pressure of the waves. So it also changes
+// with the angle of a blade, as without waves. Waves and their pressure rise over the first revolution, the depth does not. The wake follows the speed (prop_settings::follow).
+// A run stops with a message when the immersion of the centre over the radius falls below 'immersion': air drawn in and a propeller that leaves the water are not modelled. In
+// model tests the free surface ventilates propellers below 1.2 (Kozlowska, Dalheim, Savio and Steen, J. Mar. Sci. Eng. 8, 2020, 31). Two more channels: _immersion, that ratio,
+// and _static [Pa], the static pressure at the centre minus that at the start; _J has the waves in it.
+//
 // Not in it: the change of the hull's resistance by the propeller but for thrust_deduction t (thrust times 1 - t on the body); the
-// free surface; changes of the wake's pitch when the speed changes much: that of the start is kept (channel _J: the mean
+// free surface; without waves changes of the wake's pitch when the speed changes much: that of the start is kept (channel _J: the mean
 // speed through the disc over n D).
 // The forces of the hub's surface are not passed on: it goes on into the ship.
 
@@ -75,6 +84,14 @@ namespace coral
         std::shared_ptr<const prop_inflow> wake;
         struct turbulence_settings {double w = 0.0, length = 0.0; int waves = 600, seed = 1;};     // rms of a component [m/s], integral length [m]
         std::optional<turbulence_settings> turbulence;
+        struct sea_settings
+        {
+            // velocity of the waves and their pressure over rho at a point of the water at rest (z = 0 the surface without waves); the height of the surface there. Empty: still water
+            std::function<void(const Vec3 &x, double t, Vec3 &u, double &p)> waves;
+            std::function<double(double x, double y, double t)> surface;
+            double immersion = 1.2;                     // of the centre over the radius, below it the run stops
+        };
+        std::optional<sea_settings> sea;
     };
 
     class prop_load : public load
@@ -118,7 +135,10 @@ namespace coral
         Vec3 there(const Vec3 &X) const {return now_.x + now_.R*(sh_ + A_*(S_*X));}
         Vec3 turned(const Vec3 &v) const {return now_.R*(A_*(S_*v));}
         double advance() const;                                         // of the water along the shaft without the wake field, relative to the propeller
-        double through() const {return speed_;}                         // with it, mean over the disc, at the last step
+        double through() const {return speed_;}                         // with it, mean over the disc, at the last step; without the waves
+        double immersion() const {return immersion_;}                   // with a sea: of the centre over the radius at the last step
+        // static pressure over rho at a point of the propeller (its axes, not turning) minus that at the centre at the start; with a sea
+        double static_pressure(const Vec3 &X) const;
         // permeable surfaces around it (coral_prop_permeable.h), before the start; they move with the body. Returns the number
         int add_permeable(const prop_permeable_settings &s) {around_.push_back({s, nullptr}); return (int)around_.size() - 1;}
         const prop_permeable *permeable(int i) const {return around_[i].s.get();}       // after the start
@@ -132,6 +152,8 @@ namespace coral
         Vec3 water_at(const Vec3 &X) const;                             // relative to the propeller at now_, in its frame
         std::vector<prop_surface> global(const std::vector<prop_surface>&) const;       // of the propeller's axes into global ones, now_
         void make_turbulence();
+        void wave(const Vec3 &x, Vec3 &u, double &p) const;     // at a global point at the last step, in global axes, with their rise at the start
+        void look_at_surface();                                 // the immersion now; stops the run
 
         std::string name_;
         prop_load_settings s_;
@@ -149,6 +171,8 @@ namespace coral
         double blade_ = 0.0;                            // thrust of the first blade at the last step
         std::shared_ptr<const prop_turbulence> turb_;
         double top_ = 0.0, drift_ = 0.0;                // way of the turbulence along the shaft [m]
+        Vec3 gravity_ = Vec3::Zero(), hub0_ = Vec3::Zero();             // global; centre at the start
+        double immersion_ = 0.0;
         double speed0_ = 0.0, speed_ = 0.0;             // mean speed through the disc at the start, at the last step
     };
 }

@@ -140,19 +140,33 @@ namespace
     class water_inflow : public uniform_inflow
     {
     public:
-        water_inflow(const Vec3 &U, std::shared_ptr<const wave_kinematics> w) : uniform_inflow(U), w_(std::move(w)) {}
+        // carried >= 0: the waves are in the water that moves with U (a ship under way computed at rest: met at the encounter
+        // frequency), their velocities times this factor
+        water_inflow(const Vec3 &U, std::shared_ptr<const wave_kinematics> w, double carried=-1.0) : uniform_inflow(U), w_(std::move(w)), U_(U), a_(carried) {}
         Vec3 velocity_at(const void *owner, int i, const Vec3 &p, double t, Vec3 &du) const override
         {
             Vec3 u;
             double q;
-            w_->kinematics_at(owner, i, p, t, u, du, q);
+            if(a_ < 0.0) w_->kinematics_at(owner, i, p, t, u, du, q);
+            else
+            {
+                w_->kinematics(p - U_*t, t, u, du, q);
+                du *= a_;
+                u *= a_;
+            }
             return u + velocity(p, t);
         }
         const void *kinematics_source() const override {return w_.get();}
-        double surface_at(const void *owner, int i, const Vec3 &p, double t) const override {return w_->elevation_at(owner, i, p, t);}
+        double surface_at(const void *owner, int i, const Vec3 &p, double t) const override
+        {
+            if(a_ < 0.0) return w_->elevation_at(owner, i, p, t);
+            return w_->elevation(p(0) - U_(0)*t, p(1) - U_(1)*t, t);
+        }
 
     private:
         std::shared_ptr<const wave_kinematics> w_;
+        Vec3 U_;
+        double a_;
     };
 }
 
@@ -4598,7 +4612,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             const bool air = k=="sail";
             only_known(it, {"body", "section", "planform", "control_file", "shape"},
                        {"root", "tip", "chord", "twist", "elements", "angle", "incidence", "rpm", "spin", "rate", "limit", "helm", "Ki",
-                        "current", "pivot", "quasi_steady", "no_waves", "panels"});
+                        "current", "pivot", "quasi_steady", "no_waves", "waves_with_current", "panels"});
             if(air && !wind) it.fail("sail needs a wind inflow (wind ...)");
             lifting_surface d;
             d.name = it.word(1);
@@ -4633,8 +4647,8 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             d.pivot = it.get("pivot", 0.25);
             if(rot && it.has("pivot")) it.fail("pivot is for sections with a polar");
             d.unsteady = !it.has("quasi_steady");
-            if(air && (it.has("helm") || it.has("Ki") || it.has("current") || it.has("no_waves")))
-                it.fail("helm, Ki, current and no_waves are for foils");
+            if(air && (it.has("helm") || it.has("Ki") || it.has("current") || it.has("no_waves") || it.has("waves_with_current")))
+                it.fail("helm, Ki, current, no_waves and waves_with_current are for foils");
             d.nu = air ? 1.5e-5 : 1.19e-6;
             if(soft) {}
             else if(it.has("planform"))
@@ -4723,8 +4737,17 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                     bool still = !kin;
                     for(const item &o : items)
                         if(o.t[0]=="foil" && o.has("no_waves")) still = true;
+                    double carried = -1.0;
+                    for(const item &o : items)
+                        if(const int iw = o.t[0]=="foil" ? o.find("waves_with_current") : -1; iw >= 0)
+                        {
+                            carried = iw + 1 < (int)o.t.size() && !std::isalpha((unsigned char)o.t[iw + 1][0]) ? o.num(iw + 1) : 1.0;
+                            if(still) o.fail("waves_with_current needs 'waves' and no no_waves");
+                            if(!(carried >= 0.0)) o.fail("waves_with_current [<factor>], 0 or more");
+                            if(!dynamic_cast<const wave_field*>(kin.get())) o.fail("waves_with_current is for CORAL's waves, not for a sampled fluid");
+                        }
                     if(still) flow = std::make_shared<uniform_inflow>(U);
-                    else flow = std::make_shared<water_inflow>(U, kin);
+                    else flow = std::make_shared<water_inflow>(U, kin, carried);
                 }
                 sys = &static_cast<lifting_system&>(m.add_load(std::make_unique<lifting_system>(flow, air ? rho_air : rho, pl, zp,
                                                                                                  air ? "sails" : "foils")));
@@ -5866,7 +5889,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
         else if(heli_keywords().count(k))
             build_heli(m, it, wakes ? wakes->inflow(-1) : wind, rho_air, dir);      // coral_input_heli.h
         else if(prop_keywords().count(k))
-            build_prop(m, sound, it, rho, dir, check_only, *msg_out);      // coral_input_prop.h
+            build_prop(m, sound, it, rho, dir, check_only, *msg_out, waves);      // coral_input_prop.h
         else if(dp_keywords().count(k))
             build_dp(m, it, items, waves, kin, dir, check_only, *msg_out);      // coral_input_dp.h
         else if(plan_keywords().count(k))

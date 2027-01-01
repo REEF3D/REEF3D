@@ -25,6 +25,7 @@ Author: Ahmet Soydan
 //   propeller <name> body <b | ground> file <geometry> hub <x y z> rps <n> [downstream <x y z>] [speed <m/s>] [wake_field <file>]
 //        [wake_continuity <2>] [cavity <file> | cavitation <Pa> [smooth]] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>]
 //        [wake_length <revs> <far revs>] [turbulence <w> <length> [turbulence_seed <k>] [turbulence_waves <600>]]
+//        [in_waves [hull_length <L> | wave_factor <1>] [immersion <1.2>] [follow <0.2>]]
 //        (a propeller at constant revolutions by an unsteady panel method, potential flow; geometry: file format in
 //        coral/prop/coral_prop_geometry.h; hub: its centre; downstream -1 0 0: along the shaft, for a ship that goes to +x; the water
 //        comes from the motion of the body and speed, that of the water along the shaft (0; a propeller in a tunnel: body ground);
@@ -46,7 +47,14 @@ Author: Ahmet Soydan
 //        component [m/s], length: integral length [m], the user's, the same over the disc: the random part only, the mean is the wake_field.
 //        Forces and sound are computed from it, up to a tenth of the steps per revolution times rps or what the panels carry: steps 240 or
 //        more, 10 revolutions or more. What is between the tones: sound_broadband.dat, column turbulence_panels (coral_sound.h). Other
-//        seeds: other turbulence of the same kind (default: 1 for the first propeller, 2 for the second); density: rho; channels <name>_thrust [N] _torque [N m] _KT _KQ (blades with friction) _J (mean speed through the disc
+//        seeds: other turbulence of the same kind (default: 1 for the first propeller, 2 for the second);
+//        in_waves: CORAL's waves (lines 'waves'; without them still water) at the propeller: their velocity, the static pressure that changes with the depth and the waves (for
+//        cavitation <Pa>, that at the hub's centre at the start), a slipstream that follows the speed (follow: shapes of it at so much less and more of the speed, 0: it does not), and a stop
+//        with a message when the centre comes closer to the surface than immersion times the radius. hull_length: what the hull leaves of waves from ahead at its stern, 0.2 l + 0.5,
+//        l the wave length over L |cos(direction)|, 1 above 2.5 (Ueno, Tsukada and Tanizawa 2013, as in eq. 4 of the ITTC Specialist Committee on Manoeuvring in Waves); wave_factor: the same
+//        factor for all waves. The height of the surface is that of the waves without the hull. With 'speed' the waves move with that water: a body that stays where it is meets
+//        them at the encounter frequency, as with a seakeeping database at speed. Two more channels _immersion (centre over radius) _static [Pa] (at the centre, minus that at the start);
+//        density: rho; channels <name>_thrust [N] _torque [N m] _KT _KQ (blades with friction) _J (mean speed through the disc
 //        over n D) _side _up (forces across the shaft on the propeller, in its own axes: y = z x downstream) _blade1 (thrust of a blade)
 //        _flux [m^3/s] (net source strength of the blades and the hub, 0 but for the size of the panels))
 //   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> [nu <..>] [panels <nc> <ns> <nh>] [save <file>]
@@ -75,16 +83,18 @@ Author: Ahmet Soydan
 //        computed; not known to CORAL here. tow: a force that helps, as the friction deduction in a model test at the ship's point. thrust_deduction: a given one in the
 //        balance in place of the computed one. threads: of these runs, 'threads' of the line time comes later. File (<propeller>_self_propulsion.dat): the runs, then n T Q KT KQ,
 //        thrust deduction, effective wake fraction (thrust identity with the open water of this propeller), efficiencies, power; method: coral/io/coral_self_propulsion.h)
-//   hull_pressure <propeller> hull <mesh> [at <x y z>] [scale <1>] [turns <4>] [harmonics <4>] [reach <r/R>] [deep] [save <name>]
+//   hull_pressure <propeller> hull <mesh> [at <x y z>] [scale <1>] [turns <n>] [harmonics <4>] [reach <r/R>] [deep] [save <name>]
 //        (after the line of the propeller: the pressures that it makes on a hull, at the blade rate and its harmonics, from one blade passage at the end of so many turns after the
-//        start. The hull is as for hull_propeller, which may be there too; it reflects the pressures, the water plane z = 0 takes them away; deep: no water plane. reach: farther
+//        start, default one more than the slipstream is long (wake_length), when it is full: with fewer the force is wrong. The hull is as for hull_propeller, which may be there too; it reflects the pressures, the water plane z = 0 takes them away; deep: no water plane. reach: farther
 //        panels do not get the propeller's own flow, to save time; default all. Nothing else in the run changes. Files <name>.dat and .vtk, name: <propeller>_hull_pressure;
 //        method and columns: coral/io/coral_hull_pressure.h, accuracy: coral/io/README.md)
-//   acoustics [c0 <1500>] [surface] [from <t>] [every <s>] [pref <1e-6>] [sampling <Hz>]
+//   acoustics [c0 <1500>] [surface] [from <t>] [every <s>] [pref <1e-6>] [sampling <Hz>] [sidebands <T> [orders <3>]] [level_time]
 //        (the sound of all propellers at the observers, Ffowcs Williams and Hawkings' thickness, loading and cavity noise in unbounded water;
 //        surface: with the mirror image in a free surface at z = 0; from: of the tones, default two revolutions after the start; every: the
 //        files also during the run; sampling: of the signals at the observers, default the steps of the propeller, at least 8 times the highest
-//        frequency that these resolve; files: coral_sound.h. The hull throws no sound back without acoustic_hull)
+//        frequency that these resolve; sidebands: a ship in waves with the encounter period T [s]: the tones beside the harmonics of the blade rate, so many orders to each side, in
+//        sound_sidebands.dat (ten encounters or more after 'from'); level_time: the level over a revolution against time, sound_<observer>_level.dat;
+//        files: coral_sound.h. The hull throws no sound back without acoustic_hull)
 //   acoustic_hull <mesh> [at <x y z>] [scale <1>] [moving <body>]
 //        (after the line acoustics: the tones of all propellers and rudders with what the hull of the ship throws back and keeps from passing; at the blade rate it raised the sound of
 //        the KCS with a cavity by 9 dB, because it keeps the water surface away from the propeller. The mesh as for hull_propeller, where it is at t = 0, but round where the roots
@@ -136,10 +146,11 @@ Author: Ahmet Soydan
 namespace coral
 {
     class model;
+    class wave_field;
 
     const std::set<std::string> &prop_keywords();
     // the item into the model or the sound output (made by the first line that needs it); check_only: read, not computed
-    void build_prop(model&, std::shared_ptr<sound_output>&, const input_item&, double rho, const std::string &dir, bool check_only, std::ostream &out);
+    void build_prop(model&, std::shared_ptr<sound_output>&, const input_item&, double rho, const std::string &dir, bool check_only, std::ostream &out, std::shared_ptr<const wave_field> waves=nullptr);
     // after all lines: what the sound needs
     void finish_prop(model&, std::shared_ptr<sound_output>&, std::ostream &out);
 }

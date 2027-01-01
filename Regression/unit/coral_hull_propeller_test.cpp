@@ -958,14 +958,15 @@ static void test_pressure()
     for(int k = 0; k < 20; ++k)
     {
         a.steps(1);
+        const MatX W = p.flow().faded_wake();                   // what it is good for: "slipstream"
         parallel_for(n, [&](int i)
         {
-            Vec3 v = p.flow().velocity(eye[i]);
+            Vec3 v = p.flow().velocity(eye[i], 0.0, 0.0, true, &W);
             if(eye[i] != where.X[i]) {const double t = std::atan2(eye[i].z(), eye[i].y()), q = v.y()*std::cos(t) + v.z()*std::sin(t); v -= q*Vec3(0.0, std::cos(t), std::sin(t));}
             v = where.A*v;
-            const Vec3 u = v - up_down(where.A*p.flow().velocity(where.Y[i]));
-            g(4*i, k) = p.flow().potential(eye[i]);
-            f(4*i, k) = g(4*i, k) - p.flow().potential(where.Y[i]);
+            const Vec3 u = v - up_down(where.A*p.flow().velocity(where.Y[i], 0.0, 0.0, true, &W));
+            g(4*i, k) = p.flow().potential(eye[i], &W);
+            f(4*i, k) = g(4*i, k) - p.flow().potential(where.Y[i], &W);
             for(int j = 0; j < 3; ++j) {f(4*i + 1 + j, k) = u(j); g(4*i + 1 + j, k) = v(j);}
         });
         if(k) continue;
@@ -974,7 +975,7 @@ static void test_pressure()
             {
                 const Vec3 d = 1e-3*R*Vec3::Unit(j);
                 if(where.X[i].norm() < 1.5*R) continue;         // not across the end of the hub
-                grad = std::max(grad, std::fabs((p.flow().potential(where.X[i] + d) - p.flow().potential(where.X[i] - d))/(2e-3*R) - p.flow().velocity(where.X[i])(j)));
+                grad = std::max(grad, std::fabs((p.flow().potential(where.X[i] + d, &W) - p.flow().potential(where.X[i] - d, &W))/(2e-3*R) - p.flow().velocity(where.X[i], 0.0, 0.0, true, &W)(j)));
                 fast = std::max(fast, p.flow().velocity(where.X[i]).norm());
             }
     }
@@ -1102,6 +1103,97 @@ static void test_pressure()
     check(both && apart, fmt("head: the largest amplitude, and outside the radius of the propeller where that is another one (%.0f of 2 harmonics)", (double)apart));
     check(part < 1e-14 && rows == n && off < 1e-3 && head.find("harmonic 2, 88 Hz") != std::string::npos && a.msg.str().find("largest amplitude") != std::string::npos && vtk.good(), fmt("force, file (%.0f panels, %.1e), message", rows, off));
     for(const char *x : {"coral_hp_pp.dat", "coral_hp_pp.vtk"}) std::remove(x);
+}
+
+// far from the propeller, at the blade rate: only the changing force of the blades is left, p = F.r/(4 pi r^3), exact with their pressures. The end of the computed slipstream must not show,
+// nor its start; the same for slipstreams of another length
+static void test_slipstream()
+{
+    std::cout<<"far from the propeller: the end of the slipstream"<<std::endl;
+    const double R = 0.1136;
+    std::vector<Vec3> at;
+    for(double d : {6.0, 12.0, 30.0}) for(const Vec3 &e : {Vec3(1, 0, 0), Vec3(0, 0, -1), Vec3(0.6, 0.64, -0.48)}) at.push_back(Vec3(0, 0, hz) + d*R*e);
+    {
+        // small cubes there
+        std::ofstream f("coral_hp_far.gdf");
+        f.precision(12);
+        f << "cubes\n1.0 9.81\n0 0\n" << 6*at.size() << "\n";
+        const double a = 0.02*R;
+        for(const Vec3 &x : at)
+            for(int k = 0; k < 6; ++k)
+            {
+                const Vec3 n = (k%2 ? a : -a)*Vec3::Unit(k/2), u = a*Vec3::Unit((k/2 + 1)%3), v = (k%2 ? a : -a)*Vec3::Unit((k/2 + 2)%3);
+                for(const Vec3 &y : {Vec3(x + n - u - v), Vec3(x + n + u - v), Vec3(x + n + u + v), Vec3(x + n - u + v)}) f << y.x() << " " << y.y() << " " << y.z() << "\n";
+            }
+    }
+    {
+        // a wake that shakes the thrust of four blades and the force across the shaft
+        std::ofstream f("coral_hp_far.txt");
+        for(int i = 0; i < 12; ++i) for(int j = 0; j < 24; ++j) {const double t = 2.0*M_PI*j/24; f << 0.2*(i + 1) << " " << 15*j << " " << 0.9 + 0.08*std::cos(4.0*t) + 0.05*std::cos(3.0*t) << " 0 0\n";}
+    }
+    struct result {std::vector<cd> p, exact, df, dp; cd F; std::string msg, head;};
+    auto run = [&](const std::string &wake, const std::string &words, int turns)
+    {
+        options o;
+        o.link = false; o.steps = 80; o.turns = turns; o.words = " wake_length " + wake; o.wf = "coral_hp_far.txt";
+        o.last = "hull_pressure P hull coral_hp_far.gdf deep harmonics 1 save coral_hp_x " + words + "\n";
+        sim a(o);
+        prop_load &p = a.get<prop_load>();
+        result r;
+        r.p.assign(at.size(), 0.0);
+        r.exact = r.p;
+        r.F = 0.0;
+        const double w = 2.0*M_PI*p.blade_rate();
+        p.listener = [&](double t, const std::vector<prop_surface> &s)
+        {
+            if(std::lround(t*rps*80.0) <= turns*80 - 20) return;
+            const cd e = 0.1*std::exp(cd(0.0, -w*t));
+            for(const prop_surface &q : s)
+            {
+                const Vec3 f = q.p*q.dS*q.n;
+                r.F += f.x()*e;
+                for(size_t i = 0; i < at.size(); ++i) {const Vec3 d = at[i] - q.y; r.exact[i] += f.dot(d)/(4.0*M_PI*std::pow(d.norm(), 3))*e;}
+            }
+        };
+        a.steps(turns*80);
+        const hull_pressure &h = a.get<hull_pressure>();
+        for(size_t i = 0; i < at.size(); ++i) for(int j = 0; j < 6; ++j) r.p[i] += h.free(1, (int)i*6 + j)/6.0;
+        // across each cube: of the propeller alone, and with the answer of the cube, which comes from the velocity
+        for(size_t i = 0; i < at.size(); ++i)
+            for(int j = 0; j < 6; j += 2)
+            {
+                r.df.push_back(h.free(1, (int)i*6 + j + 1) - h.free(1, (int)i*6 + j));
+                r.dp.push_back(h.pressure(1, (int)i*6 + j + 1) - h.pressure(1, (int)i*6 + j));
+            }
+        r.msg = a.msg.str();
+        std::ifstream in("coral_hp_x.dat");
+        std::string l;
+        while(std::getline(in, l) && l[0] == '#') r.head += l + "\n";
+        return r;
+    };
+    auto off = [&](const result &a, const std::vector<cd> &b) {double e = 0.0; for(size_t i = 0; i < at.size(); ++i) e = std::max(e, std::abs(a.p[i] - b[i])/std::abs(a.exact[i])); return e;};
+    const result a = run("2 4", "", 3), b = run("3 3", "", 4), c = run("2 4", "turns 2", 2);
+if(argc_ > 1) for(size_t i = 0; i < at.size(); ++i) std::printf("    %.0f R: exact %.3e Pa (%.0f), 2 4: %.4f, 3 3: %.4f, too early: %.4f off\n", (at[i] - Vec3(0, 0, hz)).norm()/R, std::abs(a.exact[i]), std::arg(a.exact[i])*57.3, std::abs(a.p[i] - a.exact[i])/std::abs(a.exact[i]), std::abs(b.p[i] - b.exact[i])/std::abs(b.exact[i]), std::abs(c.p[i] - c.exact[i])/std::abs(c.exact[i]));
+    check(std::abs(a.F) > 0.01, fmt("the changing thrust: %.4f N; 6 to 30 radii away in three directions the pressure is that of the forces on the blades within %.3f and %.3f (slipstreams of 2 and 3 turns)", std::abs(a.F), off(a, a.exact), off(b, b.exact)));
+    check(off(a, a.exact) < 0.15 && off(b, b.exact) < 0.15, "within 0.15");
+    // the answer of a small cube is a fixed part of that difference, in every direction and everywhere, if potential and velocity are of one slipstream
+    cd m = 0.0;
+    double mm = 0.0, ec = 0.0;
+    for(size_t i = 0; i < a.df.size(); ++i) {const double w = std::pow((at[i/3] - Vec3(0, 0, hz)).norm(), 6); m += w*a.dp[i]*std::conj(a.df[i]); mm += w*std::norm(a.df[i]);}
+    m /= mm;
+    for(size_t i = 0; i < at.size(); ++i)
+    {
+        double g = 0.0, e = 0.0;
+        for(int j = 0; j < 3; ++j) {g += std::norm(a.df[3*i + j]); e += std::norm(a.dp[3*i + j] - m*a.df[3*i + j]);}
+        ec = std::max(ec, std::sqrt(e/g)/std::abs(m));
+if(argc_ > 1) std::printf("    cube %zu: %.4f\n", i, std::sqrt(e/g)/std::abs(m));
+    }
+    check(ec < 0.05, fmt("a small cube makes %.3f of the difference across it, everywhere within %.3f: velocity and potential are of one slipstream", m.real(), ec));
+    check(off(a, b.p) < 0.05, fmt("slipstreams of 2 and 3 turns give the same within %.3f", off(a, b.p)));
+    const std::string w = "fill the slipstream", v = "slipstream was not full yet";
+    check(off(c, c.exact) > 2.0 && c.msg.find(w) != std::string::npos && c.head.find(v) != std::string::npos && a.msg.find(w) == std::string::npos && a.head.find(v) == std::string::npos,
+          fmt("before it is full: %.1f times the right pressure off, and it says so", off(c, c.exact)));
+    for(const char *x : {"coral_hp_far.gdf", "coral_hp_far.txt", "coral_hp_x.dat", "coral_hp_x.vtk"}) std::remove(x);
 }
 
 // a thin box (a thick one would speed the stream up), its lower side L x L, panels h, at z
@@ -1346,7 +1438,7 @@ int main(int argc, char **argv)
     if(threads() < 2) set_threads(4);
     files();
     const std::vector<std::pair<std::string, void(*)()>> all = {{"hull", test_hull}, {"effective", test_effective}, {"exchange", test_exchange}, {"boss", test_boss}, {"options", test_options}, {"sides", test_sides},
-                                                                {"state", test_state}, {"input", test_input}, {"plane", test_plane}, {"pressure", test_pressure}, {"plate", test_plate}, {"balance", test_balance}};
+                                                                {"state", test_state}, {"input", test_input}, {"plane", test_plane}, {"pressure", test_pressure}, {"slipstream", test_slipstream}, {"plate", test_plate}, {"balance", test_balance}};
     // names of parts, or all of them
     for(const auto &t : all)
     {

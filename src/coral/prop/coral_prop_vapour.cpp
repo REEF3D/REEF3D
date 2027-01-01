@@ -166,8 +166,7 @@ prop_vapour::prop_vapour(const prop_bem &b, bool face) : N_(b.panels()), Z_(b.se
             mi_[(size_t)(e + 1)*ns_ + j] = a.cross((at(e, j).n + at(std::min(ne_ - 1, e + 1), j).n).normalized());
             if(l > 0) mj_[(size_t)e*(ns_ + 1) + j] = d.cross((at(e, j).n + at(e, j - 1).n).normalized());
         }
-    G_ = b.Gu_;
-    for(const MatX &q : G_) H_.emplace_back(q);
+    answer(b.Gu_);
     C_.assign(Z_, matrix_rows(N_, cells()));
     for(int p = 0; p < cells(); ++p)                             // solve() uses the threads
     {
@@ -268,6 +267,13 @@ void prop_vapour::by_phi(matrix_rows &J, const std::vector<std::vector<int>> &on
             });
         }
     }
+}
+
+void prop_vapour::answer(const std::vector<MatX> &G)
+{
+    G_ = G;
+    H_.clear();
+    for(const MatX &q : G_) H_.emplace_back(q);
 }
 
 void prop_vapour::solve(prop_bem &b, const std::vector<std::vector<Vec3>> &Vin, const MatX &base0, double cdt, MatX &old)

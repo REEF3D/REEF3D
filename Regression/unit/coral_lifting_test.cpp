@@ -899,6 +899,32 @@ static void test_input()
         if(k) check(std::fabs(f(1)) < 1e-9, "no_waves: none");
         else check(f(1) > 0.3*0.5*1000*25*2*0.1*u/5.0/D2R && f(1) < 0.45*0.5*1000*25*2*0.1*u/5.0/D2R, fmt("a keel in beam waves: %.0f N at the crest", f(1)));
     }
+    // waves_with_current: a foil at rest in a current with the waves in it has the forces of the foil that moves through still
+    // water, at any time; half the waves: half the side force
+    {
+        auto load = [&](double U, const std::string &more, double t)
+        {
+            coral_case q;
+            q.read_string(fmt("rho 1000\nbody b mass 1 inertia 1 1 1 velocity %g 0 0\n", U) + "waves regular H 0.4 T 3 direction 120\nlift_section w polar coral_lifting_naca.txt\n"
+                          "foil f body b section w root 0 0 -0.5 tip 0 0 -2.5 chord 1 elements 8 " + more, "/tmp");
+            q.m.initialize(0.0);
+            q.m.bodies[0].x.x() += U*t;
+            VecX f = VecX::Zero(q.m.ndof());
+            for(const auto &l : q.m.load_list) l->eval(q.m, t, f);
+            return Vec3(f(0), f(1), f(5));
+        };
+        double e = 0.0, big = 0.0, other = 0.0;
+        for(double t : {0.0, 0.4, 1.3, 2.2})
+        {
+            const Vec3 a = load(5.0, "", t), b = load(0.0, "current -5 0 waves_with_current", t), c = load(0.0, "current -5 0", t);
+            e = std::max(e, std::max(std::fabs(a(1) - b(1)), std::fabs(a(0) - b(0))));
+            big = std::max(big, std::fabs(a(1)));
+            other = std::max(other, std::fabs(a(1) - c(1)));
+        }
+        const double half = load(0.0, "current -5 0 waves_with_current 0.5", 0.4)(1)/load(0.0, "current -5 0 waves_with_current", 0.4)(1);
+        check(e < 1e-6*big && other > 0.3*big && std::fabs(half - 0.5) < 0.02, fmt("waves_with_current: as the foil under way (%.1e of the force; without the word %.2f off), half the waves %.3f", e/big, other/big, half));
+        check(error_of(base + "foil f body b section w root 0 0 -0.5 tip 0 0 -2.5 chord 1 waves_with_current\n").find("needs 'waves'")!=std::string::npos, "waves_with_current without waves");
+    }
     // a high wave carries the boat: the water's surface is at the crest, not at the still water level, for the boat on the
     // crest (at any draught) and for one that the trough leaves
     {

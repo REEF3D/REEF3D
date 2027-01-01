@@ -29,6 +29,8 @@ Author: Ahmet Soydan
 // Linear: the products of the propeller's own velocities are left out, as in the sound of the blades. Water that does not give way: right
 // near the propeller, where the distance is small against the wave length of the sound (8 Hz: 187 m), not along a whole ship. A hull that does not move or shake. No boundary
 // layer (its effect is on the small term with V0).
+// The slipstream: the changes of its strength fade over its last computed revolution (prop_bem::faded), and it must be full, which takes a revolution more than it is long. A slipstream
+// that ends at once, or begins to fill, is a false force on the water, larger than the changing one of the blades: near the propeller it does not show, in the force on a long hull it did.
 // 'deep': no water plane, the hull is a closed body in water without end (a plate, a wall), with sources on it (panel/coral_panel_hull_potential.h).
 // The panels in the hub of the propeller (the end of the boss) get no pressure. Those of the boss that lie on the hub of the propeller's model, which goes on upstream, see the
 // propeller's flow as it is one of its hub panels farther out, and none of it through them: on the hub itself it is that of one flat panel, 30 times as large.
@@ -57,7 +59,7 @@ namespace coral
 {
     struct hull_pressure_settings
     {
-        int turns = 4;                          // the last blade passage of so many revolutions
+        int turns = 0;                          // the last blade passage of so many revolutions; 0: one more than the wake is long (wake_length), when it is full
         int harmonics = 4;                      // at most
         double reach = 1.0e9;                   // over the radius of the propeller
         bool deep = false;
@@ -91,6 +93,7 @@ namespace coral
         void look();
         void solve();
         void write() const;
+        bool early() const {return s_.turns < prop_.flow().settled() - 1e-9;}
 
         prop_load &prop_;
         double rho_;

@@ -37,6 +37,7 @@ hull_pressure::hull_pressure(const panel_mesh &hull, prop_load &prop, double rho
 {
     const int st = prop_.settings().flow.steps, Z = prop_.flow().geometry().blades;
     nh_ = std::min(s_.harmonics, st/(10*Z));
+    if(s_.turns == 0) s_.turns = (int)std::ceil(prop_.flow().settled() - 1e-9);
     if(s_.harmonics < 1 || s_.turns < 1) throw std::runtime_error("harmonics and turns: 1 or more");
     if(nh_ < 1) throw std::runtime_error("steps of the propeller: " + std::to_string(10*Z) + " or more per revolution for its blade rate");
     if(!(s_.reach > 1.0)) throw std::runtime_error("reach: more than 1, over the radius of the propeller");
@@ -53,6 +54,8 @@ hull_pressure::hull_pressure(const panel_mesh &hull, prop_load &prop, double rho
 void hull_pressure::initialize(const model &m, double)
 {
     msg_ = m.msg;
+    if(early() && msg_) *msg_ << name() << ": " << s_.turns << " turns are less than the " << prop_.flow().settled() << " that fill the slipstream (wake_length + 1): the pressures far from the propeller "
+                              << "and the force on the hull are those of the start" << std::endl;
     steps_ = 0;
     done_ = false;
     at_ = place(hull_, prop_, name());
@@ -104,6 +107,7 @@ void hull_pressure::look()
 {
     const double w = 2.0*M_PI*prop_.blade_rate(), t = prop_.time();
     const double f0 = 2.0*every_/passage_;
+    const MatX wake = prop_.flow().faded_wake();
     parallel_for((int)near_.size(), [&](int k)
     {
         const int i = near_[k];
@@ -116,13 +120,13 @@ void hull_pressure::look()
                 // no water through the hub
                 const Vec3 e = Vec3(0.0, X.y(), X.z()).normalized();
                 X = Vec3(X.x(), out_[i]*X.y(), out_[i]*X.z());
-                v = prop_.flow().velocity(X);
+                v = prop_.flow().velocity(X, 0.0, 0.0, true, &wake);
                 v -= v.dot(e)*e;
             }
-            else v = prop_.flow().velocity(X);
+            else v = prop_.flow().velocity(X, 0.0, 0.0, true, &wake);
             v = prop_.turned(v);
             if(j) v = -below(v);
-            f[4*j] = (j ? -1.0 : 1.0)*prop_.flow().potential(X);
+            f[4*j] = (j ? -1.0 : 1.0)*prop_.flow().potential(X, &wake);
             for(int c = 0; c < 3; ++c) f[4*j + 1 + c] = v(c);
         }
         for(int h = 0; h < nh_; ++h)
@@ -187,6 +191,7 @@ void hull_pressure::write() const
     std::fprintf(f, "# REEF3D::CORAL %s: pressures on the hull, blade passage up to t = %g s (%d revolutions), %s\n", name().c_str(), prop_.time(), s_.turns,
                  s_.deep ? "no water plane" : "potential 0 on the water plane");
     std::string head;
+    if(early()) head = "# the slipstream was not full yet: far from the propeller, and for the force, take more turns\n";
     for(int h = 1; h <= nh_; ++h)
     {
         int k = 0;

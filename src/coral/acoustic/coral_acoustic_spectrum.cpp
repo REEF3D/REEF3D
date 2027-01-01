@@ -51,6 +51,49 @@ double sound_level(double ms, double pref)
 double sound_tone::amplitude() const {return std::hypot(a, b);}
 double sound_tone::phase() const {return std::atan2(-b, a);}
 
+namespace
+{
+    // least squares for nc coefficients over the last n values. row(x, A, i): line i of A at the time x
+    template<class F> VecX least_squares(const std::vector<double> &p, int n, int nc, double t0, double dt, const F &row)
+    {
+        const size_t i0 = p.size() - (size_t)n;
+        // the normal equations in blocks of values: a long signal needs no large matrix
+        const int nb = 2048;
+        MatX N = MatX::Zero(nc, nc), A;
+        VecX r = VecX::Zero(nc), b;
+        for(int k0 = 0; k0 < n; k0 += nb)
+        {
+            const int k1 = std::min(n, k0 + nb);
+            A.resize(k1 - k0, nc);
+            b.resize(k1 - k0);
+            for(int i = k0; i < k1; ++i)
+            {
+                row(t0 + (double)(i0 + i)*dt, A, i - k0);
+                b(i - k0) = p[i0 + i];
+            }
+            N.noalias() += A.transpose()*A;
+            r.noalias() += A.transpose()*b;
+        }
+        return N.ldlt().solve(r);
+    }
+}
+
+std::vector<sound_tone> sound_tones(const std::vector<double> &p, double t0, double dt, const std::vector<double> &f)
+{
+    const int m = (int)f.size(), nc = 2*m + 1;
+    if(!(dt > 0.0) || (int)p.size() < nc) throw std::runtime_error("sound_tones: fewer values than tones");
+    for(double q : f) if(!(q > 0.0) || !(q*dt < 0.5)) throw std::runtime_error("sound_tones: a frequency that is not between 0 and half the sampling rate");
+    const VecX c = least_squares(p, (int)p.size(), nc, t0, dt, [&](double t, MatX &A, int i)
+    {
+        A(i, 0) = 1.0;
+        for(int k = 0; k < m; ++k) {const double x = 2.0*M_PI*f[k]*t; A(i, 2*k + 1) = std::cos(x); A(i, 2*k + 2) = std::sin(x);}
+    });
+    std::vector<sound_tone> t(m + 1);
+    t[0].a = c(0);
+    for(int k = 0; k < m; ++k) {t[k + 1].f = f[k]; t[k + 1].a = c(2*k + 1); t[k + 1].b = c(2*k + 2);}
+    return t;
+}
+
 std::vector<sound_tone> sound_tones(const std::vector<double> &p, double t0, double dt, double f1, int nh)
 {
     if(!(dt > 0.0) || !(f1 > 0.0) || nh < 1) throw std::runtime_error("sound_tones: dt, f1 and the number of tones must be > 0");
@@ -60,27 +103,13 @@ std::vector<sound_tone> sound_tones(const std::vector<double> &p, double t0, dou
     if(np < 1.0) throw std::runtime_error("sound_tones: the signal is shorter than a period");
     const int n = std::min((int)p.size(), (int)std::lround(np*per)), nc = 2*nh + 1;
     if(n < nc) throw std::runtime_error("sound_tones: fewer values than tones");
-    const size_t i0 = p.size() - (size_t)n;                     // the last periods: a transient at the start stays out
-    // the normal equations in blocks of values: a long signal needs no large matrix
-    const int nb = 2048;
-    MatX N = MatX::Zero(nc, nc), A;
-    VecX r = VecX::Zero(nc), b;
-    for(int k0 = 0; k0 < n; k0 += nb)
+    // the last periods: a transient at the start stays out
+    const VecX c = least_squares(p, n, nc, t0, dt, [&](double t, MatX &A, int i)
     {
-        const int k1 = std::min(n, k0 + nb);
-        A.resize(k1 - k0, nc);
-        b.resize(k1 - k0);
-        for(int i = k0; i < k1; ++i)
-        {
-            const double x = 2.0*M_PI*f1*(t0 + (double)(i0 + i)*dt);
-            A(i - k0, 0) = 1.0;
-            for(int m = 1; m <= nh; ++m) {A(i - k0, 2*m - 1) = std::cos(m*x); A(i - k0, 2*m) = std::sin(m*x);}
-            b(i - k0) = p[i0 + i];
-        }
-        N.noalias() += A.transpose()*A;
-        r.noalias() += A.transpose()*b;
-    }
-    const VecX c = N.ldlt().solve(r);
+        const double x = 2.0*M_PI*f1*t;
+        A(i, 0) = 1.0;
+        for(int m = 1; m <= nh; ++m) {A(i, 2*m - 1) = std::cos(m*x); A(i, 2*m) = std::sin(m*x);}
+    });
     std::vector<sound_tone> t(nh + 1);
     t[0].a = c(0);
     for(int m = 1; m <= nh; ++m) {t[m].f = m*f1; t[m].a = c(2*m - 1); t[m].b = c(2*m);}
