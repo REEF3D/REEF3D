@@ -1,0 +1,20 @@
+{
+ "np": 1,
+ "steps": 20,
+ "files": [
+  "dem.txt"
+ ],
+ "tags": [
+  "quick",
+  "3d",
+  "cfd",
+  "dem",
+  "pic",
+  "singlephase"
+ ],
+ "description": "A resolved box of 0.226 kg (E 11 2) lies on a dry solid floor (S 10), 3.2 m in front of a dam break in the PIC single phase (F 81 1): it lies still until the water comes. Before, the level set continued into the solid counted as water and threw the box about.",
+ "covers": [
+  "dem_f::density_cfd: no water in solids and the bed"
+ ],
+ "architect": "Hans Bihs"
+}
