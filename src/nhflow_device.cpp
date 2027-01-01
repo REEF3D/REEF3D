@@ -679,7 +679,14 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a : {NA_CCX,NA_CCY})                       // the explicit part of a grid that is not orthogonal
     len[a] = (cnh && p->geo_curv==1) ? N : 0;
     len[NA_CZN] = cnh ? p->knoz+1 : 0;
-    len[NA_CMG] = cnh ? nh_levels(p,ar) : 0;
+    len[NA_CMG] = cnh ? nh_levels(p,ar,p->knoz+1,0) : 0;
+    if(sion && ar!=nullptr && ar->ceta)                // refined grids: the eta system alone
+    {
+    nh_swap();
+    epw = nh_levels(p,ar,1,len[NA_CMG]);
+    len[NA_CMG] = epw + ((long(cl[0].nx)*cl[0].ny+63)/64)*64;
+    nh_swap();
+    }
     len[NA_SRED] = sion ? 8L*p->knox*NHF_RED : 0;
     if(sion)
     len[NA_VISC] = len[NA_EV] = N;

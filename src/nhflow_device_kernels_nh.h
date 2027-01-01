@@ -70,7 +70,12 @@ Architect: Hans Bihs
 //
 //  NHF_KB: the number of unknowns of a column; on Metal a constant of the compilation (nhflow_device_metal.cpp)
 
+//  (1: the eta system of the refined grids alone, the launches with knoz 0).  NHF_NS: the numbers of a coupling block.  With
+//  one unknown D holds the sum of the row and not the diagonal entry (nhk_cerow): the product takes the differences of the
+//  columns, so that a small level on deep water keeps its digits in single precision
+
 #define NHF_KB (P.knoz+1)
+#define NHF_NS (NHF_KB>1 ? 4*NHF_KB-4 : 1)
 
 #define NHF_DEVICE_SOURCE_NH(...)                                            \
     static const char *const nhf_kernel_source_nh = #__VA_ARGS__;            \
@@ -927,6 +932,10 @@ NHF_INL void nhf_cnb(const nhf_par P, const device sfr *o, const device sfr *x, 
     a += o[c]*x[c];
 
     t[0] += s*a;
+
+    if(NB==1)
+    return;
+
     const sfr x0 = x[0];
 
     for(int r=1; r<NB-1; ++r)
@@ -941,7 +950,7 @@ NHF_INL void nhf_cnb(const nhf_par P, const device sfr *o, const device sfr *x, 
 
 NHF_INL void nhf_cnbs(const nhf_par P, int ix, int iy, const device sfr *O, const device sfr *x, thread sfr *t, sfr s)
 {
-    const int NS = 4*NHF_KB-4;
+    const int NS = NHF_NS;
     const int q = (ix*P.ti[1] + iy)*4*NS;
     nhf_cnb(P,O+q,     x+nhf_cv(P,ix+1,iy),t,s);
     nhf_cnb(P,O+q+NS,  x+nhf_cv(P,ix-1,iy),t,s);
@@ -1059,7 +1068,7 @@ NHF_INL void nhf_cfull(const nhf_par P, const device sfr *o, device sfr *t, sfr 
 NHF_INL void nhk_ccrs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int NB = NHF_KB;
-    const int NS = 4*NB-4;
+    const int NS = NHF_NS;
     const int nx = P.ti[0];
     const int ny = P.ti[1];
     const int rx = P.ti[4];
@@ -1095,8 +1104,12 @@ NHF_INL void nhk_ccrs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
         const int jy = iy + (d==2 ? 1 : (d==3 ? -1 : 0));
         const device sfr *o = F + P.a[1] + (ix*ny + iy)*4*NS + d*NS;
 
+        // (one unknown: D the sums of the rows, which a coupling inside the coarse column and the rest of a scaled one leave)
         if(jx>=0 && jy>=0 && jx<nx && jy<ny && jx/rx==cx && jy/ry==cy)
+        {
+        if(NB>1)
         nhf_cfull(P,o,D,1.0f);
+        }
 
         else
         for(int c=0; c<NS; ++c)
@@ -1120,6 +1133,7 @@ NHF_INL void nhk_ccrs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const int wi = (rr*(m+1)<nf ? rr*(m+1) : nf) - rr*m;
     const int wj = (n<0 || rr*n>=nf) ? rr : (rr*(n+1)<nf ? rr*(n+1) : nf) - rr*n;
     const sfr fc = 2.0f/sfr(wi+wj);
+    if(NB>1)
     nhf_cfull(P,O+d*NS,D,1.0f-fc);
 
     for(int c=0; c<NS; ++c)
@@ -1127,12 +1141,22 @@ NHF_INL void nhk_ccrs(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     }
 }
 
-//  a: [0] D, [1] V: Gauss-Jordan in place, partial pivoting by rows (a zero pivot: 1)
+//  a: [0] D, [1] V, [2] O (one unknown: the diagonal entry is D less the couplings): Gauss-Jordan in place, partial pivoting
+//  by rows (a zero pivot: 1)
 NHF_INL void nhk_cinv(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int NB = NHF_KB;
     const device sfr *D = F + P.a[0] + g*NB*NB;
     device sfr *V = F + P.a[1] + g*NB*NB;
+
+    if(NB==1)
+    {
+    const device sfr *o = F + P.a[2] + 4*g;
+    const sfr d = D[0] - (o[0] + o[1] + o[2] + o[3]);
+    V[0] = d!=0.0f ? 1.0f/d : 1.0f;
+    return;
+    }
+
     sfr a[33*33];
     int pv[33];
 
@@ -1201,6 +1225,18 @@ NHF_INL void nhk_capl(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const device sfr *x = F + P.a[2];
     const device sfr *D = F + P.a[0] + g*NB*NB;
     const sfr s = P.form==1 ? -1.0f : 1.0f;
+
+    // one unknown: the sum of the row, and the differences
+    if(NB==1)
+    {
+    const device sfr *o = F + P.a[1] + 4*g;
+    const sfr c = x[v];
+    const sfr a = D[0]*c + o[0]*(x[nhf_cv(P,ix+1,iy)] - c) + o[1]*(x[nhf_cv(P,ix-1,iy)] - c)
+                         + o[2]*(x[nhf_cv(P,ix,iy+1)] - c) + o[3]*(x[nhf_cv(P,ix,iy-1)] - c);
+    F[P.a[3]+v] = P.form>0 ? F[P.a[4]+v] + s*a : a;
+    return;
+    }
+
     sfr t[33];
 
     for(int r=0; r<NB; ++r)
@@ -1610,6 +1646,234 @@ NHF_INL void nhk_clfe(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
     F[td[17]+e[13]] = de;
     F[td[19]+e[13]] = F[td[20]+e[13]] + de;
+}
+
+//  ------------------------------------------------------------------------------ the eta system of the refined grids alone
+//  (nhflow_device_mb_ev.cpp: the estimate of the coupled step and the hydrostatic step, as reefamr::rsi_solve): one unknown per
+//  column, the vectors and the solver of the coupled system with NHF_KB 1.  The launches over the columns of a grid (nh_box):
+//  the list of its columns at a[0], one number each: -1 no fluid, else the faces towards cells outside the domain (1 i+1,
+//  2 i-1, 4 j+1, 8 j-1: the level of the cell there is given)
+
+//  the level of the columns as a vector; a: [1] eta, [2] the vector
+NHF_INL void nhk_cest(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj;
+    const int i = g/P.nj;
+    F[P.a[2] + (i+1)*(P.nj+2) + j+1] = I[P.a[0]+g]<0 ? 0.0f : F[P.a[1] + nhf_s(P,i+P.i0,j+P.j0)];
+}
+
+//  the rows (si_eta2D::wd_rows, assemble) and the residual of the level e: rhs - react e - sum c (e - e_nb).  D the sum of a
+//  row (react and the faces towards a given level), O the couplings; a: [1] eta, [2] ax, [3] ay, [4] bdiag, [5] rhsW (form 1)
+//  or rhsW - depth, [6] the depth, [7] DXN, [8] DYN, [9] the geometry, [10] D, [11] O, [12] the residual, [13] the right-hand
+//  side, [14] e, [15] the wet pattern
+NHF_INL void nhk_cerow(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj;
+    const int i = g/P.nj;
+    const int st = P.nj+2;
+    const int v = (i+1)*st + j+1;
+    const int m = I[P.a[0]+g];
+    device sfr *O = F + P.a[11] + 4*g;
+
+    F[P.a[10]+g] = 1.0f;
+    O[0] = 0.0f;
+    O[1] = 0.0f;
+    O[2] = 0.0f;
+    O[3] = 0.0f;
+    F[P.a[12]+v] = 0.0f;
+    F[P.a[13]+v] = 0.0f;
+
+    if(m<0)
+    return;
+
+    const int q = nhf_s(P,i+P.i0,j+P.j0);
+    const int jm = P.jmax;
+    const device sfr *eta = F + P.a[1];
+    const device sfr *e = F + P.a[14] + v;
+    const device sfr *ax = F + P.a[2] + q;
+    const device sfr *ay = F + P.a[3] + q;
+    sfr c[4];
+
+    if(P.cv>=0)
+    {
+    const sfr A = nhf_sg(F,P.a[9],q,4);
+    c[0] = ax[0]*(nhf_sg(F,P.a[9],q,2)/A);
+    c[1] = ax[-jm]*(nhf_sg(F,P.a[9],q-jm,2)/A);
+    c[2] = P.jdir==1 ? ay[0]*(nhf_sg(F,P.a[9],q,3)/A) : 0.0f;
+    c[3] = P.jdir==1 ? ay[-1]*(nhf_sg(F,P.a[9],q-1,3)/A) : 0.0f;
+    }
+
+    else
+    {
+    const sfr dx = F[P.a[7]+i+P.i0+P.mg];
+    const sfr dy = F[P.a[8]+j+P.j0+P.mg];
+    c[0] = ax[0]/dx;
+    c[1] = ax[-jm]/dx;
+    c[2] = P.jdir==1 ? ay[0]/dy : 0.0f;
+    c[3] = P.jdir==1 ? ay[-1]/dy : 0.0f;
+    }
+
+    const sfr pw = F[P.a[15]+g];
+    const sfr a = pw>0.5f ? pw : 0.0f;
+    const sfr h = F[P.a[6]+q];
+    const sfr react = a + F[P.a[4]+q];
+
+    // (no open face, no water: the level stays)
+    if(!(react + c[0] + c[1] + c[2] + c[3]>0.0f))
+    return;
+
+    const sfr rhs = P.form==1 ? F[P.a[5]+q] - a*h : F[P.a[5]+q] + (1.0f-a)*h;
+    const sfr x = e[0];
+    sfr D = react;
+    sfr b = rhs;
+    sfr res = rhs - react*x;
+
+    for(int d=0; d<4; ++d)
+    if(c[d]!=0.0f)
+    {
+        if((m&(1<<d))!=0)
+        {
+        const sfr y = eta[d==0 ? q+jm : (d==1 ? q-jm : (d==2 ? q+1 : q-1))];
+        D += c[d];
+        b += c[d]*y;
+        res -= c[d]*(x - y);
+        }
+
+        else
+        {
+        O[d] = -c[d];
+        res -= c[d]*(x - e[d==0 ? st : (d==1 ? -st : (d==2 ? 1 : -1))]);
+        }
+    }
+
+    F[P.a[10]+g] = D;
+    F[P.a[12]+v] = res;
+    F[P.a[13]+v] = b;
+}
+
+//  eta += the correction; a: [1] eta, [2] x
+NHF_INL void nhk_ceup(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj;
+    const int i = g/P.nj;
+    if(I[P.a[0]+g]>=0)
+    F[P.a[1] + nhf_s(P,i+P.i0,j+P.j0)] += F[P.a[2] + (i+1)*(P.nj+2) + j+1];
+}
+
+//  the wet pattern of the next pass (si_eta2D::wd_update; form 1: all wet); a: [1] eta, [2] ax, [3] ay, [4] bdiag, [6] the
+//  depth, [15] the pattern, [12] a vector: 1 where it changed, [13] 1 where the column is dry
+NHF_INL void nhk_cepw(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    if(P.form==1)
+    {
+    F[P.a[15]+g] = 1.0f;
+    return;
+    }
+
+    const int j = g%P.nj;
+    const int i = g/P.nj;
+    const int v = (i+1)*(P.nj+2) + j+1;
+    const int q = nhf_s(P,i+P.i0,j+P.j0);
+    const device sfr *ax = F + P.a[2] + q;
+    const device sfr *ay = F + P.a[3] + q;
+    F[P.a[12]+v] = 0.0f;
+    F[P.a[13]+v] = 0.0f;
+
+    if(I[P.a[0]+g]<0)
+    return;
+
+    const bool cp = ax[0]>0.0f || ax[-P.jmax]>0.0f || F[P.a[4]+q]>0.0f || (P.jdir==1 && (ay[0]>0.0f || ay[-1]>0.0f));
+    const sfr pn = (F[P.a[1]+q] + F[P.a[6]+q]>0.0f || !cp) ? 1.0f : 0.0f;
+    F[P.a[12]+v] = (pn>0.5f)!=(F[P.a[15]+g]>0.5f) ? 1.0f : 0.0f;
+    F[P.a[13]+v] = pn>0.5f ? 0.0f : 1.0f;
+    F[P.a[15]+g] = pn;
+}
+
+//  eta of the covered cells: the mean of their children; a: as nhk_clfr
+NHF_INL void nhk_cefr(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *e = I + P.a[0] + 12*g;
+    const device sfr *w = F + P.a[1] + 4*g;
+    const device sfr *f = F + I[P.a[4]+24*e[3]+19];
+    F[I[P.a[4]+24*e[0]+19]+e[1]] = w[0]*f[e[4]] + w[1]*f[e[6]] + w[2]*f[e[8]] + w[3]*f[e[10]];
+}
+
+//  eta of the cells around the patches of a level: that of the cell they stand for, or linear from the coarser grid
+//  (reefamr::rsi_interp); a: as nhk_clfe, the faces 0, 1 of the table ax, ay
+NHF_INL void nhk_cefe(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *e = I + P.a[0] + 16*g;
+    const int sg = e[0];
+    const int q = e[2];
+    sfr v = 0.0f;
+
+    if(sg>=0 && e[1]!=3)
+    {
+    const device int *ts = I + P.a[4] + 24*sg;
+    const device sfr *d = F + ts[19];
+    v = d[q];
+
+        if(e[1]==1)
+        {
+        const device nhf_u8 *fs = B + ts[16];
+        const int jm = e[7];
+        sfr a = 0.0f;
+
+            for(int m=0; m<4; ++m)
+            {
+            const int n = m==0 ? q+jm : (m==1 ? q-jm : (m==2 ? q+1 : q-1));
+            const sfr h = m==0 ? F[ts[0]+q] : (m==1 ? F[ts[0]+q-jm] : (m==2 ? F[ts[1]+q] : F[ts[1]+q-1]));
+            const sfr o = ((m&1)==0 ? 0.125f : -0.125f)*sfr(m<2 ? e[5] : e[6]);
+                if(fs[n]>0 && h>0.0f)
+                a += o*(d[n] - d[q]);
+            }
+
+        v += a;
+        }
+    }
+
+    F[I[P.a[4]+24*e[12]+19]+e[13]] = v;
+}
+
+//  the coarse faces next to the patches: the mean of the fluxes c (e_L - e_R) of the two fine faces less that of the coarse
+//  face; a: [0] the list of nhk_clcf, [2] the differences, [3] the table of the vectors, [4] the grids: 0 ax, 1 ay
+NHF_INL void nhk_cedif(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *e = I + P.a[0] + 20*g;
+    const device int *t = I + P.a[3];
+    sfr d = 0.0f;
+
+    for(int f=0; f<3; ++f)
+    {
+    const device int *tb = I + P.a[4] + 24*e[6*f];
+    const device sfr *x = F + t[e[6*f]];
+    const sfr c = F[tb[e[6*f+1]==1 ? 0 : 1]+e[6*f+2]];
+    d += (f==0 ? -1.0f : 0.5f*sfr(e[18]))*c*(x[e[6*f+4]] - x[e[6*f+5]]);
+    }
+
+    F[P.a[2]+g] = d;
+}
+
+//  ... added to the rows of the coarse columns (form 1: y = b - A x); a: as nhk_cladd
+NHF_INL void nhk_ceadd(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const device int *e = I + P.a[0] + 16*g;
+    const device int *tb = I + P.a[4] + 24*e[0];
+    const int q = e[2];
+    sfr s = 0.0f;
+
+    for(int m=0; m<e[5]; ++m)
+    {
+    const int k = e[7+2*m];
+    const bool xf = k<2;
+    const bool lo = (k&1)==0;
+    const int qf = lo ? q : q-(xf ? tb[15] : 1);
+    const sfr area = (lo ? 1.0f : -1.0f)*(P.cv>=0 ? nhf_sg(F,tb[11],qf,xf ? 2 : 3)/nhf_sg(F,tb[11],q,4)
+                                                 : 1.0f/F[tb[xf ? 13 : 14]+e[xf ? 3 : 4]]);
+    s += area*F[P.a[2]+e[6+2*m]];
+    }
+
+    F[I[P.a[1]+e[0]] + e[1]] += P.form==1 ? -s : s;
 }
 
 )

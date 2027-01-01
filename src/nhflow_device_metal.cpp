@@ -67,6 +67,7 @@ namespace
 #ifndef NHF_KB
 #define NHF_KB (P.knoz+1)
 #endif
+#define NHF_NS (NHF_KB>1 ? 4*NHF_KB-4 : 1)
 typedef float sfr;
 typedef uchar nhf_u8;
 inline float nhf_sqrt(float x){return sqrt(x);}
@@ -203,28 +204,13 @@ NHF_KERNELS(NHF_NAME)
     {
     public:
 
-        //  ok() false with error() if there is no GPU or the kernels do not compile
-        explicit nhflow_device_metal(int knoz)
+        //  the library of the kernels k0 .. k1, NHF_KB a constant nb of it (0: from the parameters); nullptr and err
+        obj library(int nb,int k0,int k1)
         {
             objc_rt &r=rt();
-            if(!r.ok)
-            {
-                err=r.err;
-                return;
-            }
-
-            pool p;
-            dev=r.create_device();
-            if(!dev)
-            {
-                err="no Metal GPU found";
-                return;
-            }
-            queue=msg<obj>(dev,NHF_SEL("newCommandQueue"));
-
             std::string src="#include <metal_stdlib>\nusing namespace metal;\n";
-            if(knoz>0)
-            src+="#define NHF_KB "+std::to_string(knoz+1)+"\n";
+            if(nb>0)
+            src+="#define NHF_KB "+std::to_string(nb)+"\n";
             src+=nhf_metal_prelude;
             src+="\n";
             src+=nhf_kernel_source;
@@ -244,10 +230,10 @@ NHF_KERNELS(NHF_NAME)
             src+=nhf_kernel_source_nh;
             src+="\n";
 
-            for(int k=0;k<NHK_N;++k)
+            for(int k=k0;k<=k1;++k)
             src+=nhf_metal_entry(nhf_kernel_names[k]);
 
-            for(int k=0;k<NHK_N;++k)
+            for(int k=k0;k<=k1;++k)
             src+=nhf_metal_entry_batch(nhf_kernel_names[k]);
 
             obj opts=msg<obj>(msg<obj>(r.get_class("MTLCompileOptions"),NHF_SEL("alloc")),NHF_SEL("init"));
@@ -258,43 +244,61 @@ NHF_KERNELS(NHF_NAME)
             obj lib=msg<obj>(dev,NHF_SEL("newLibraryWithSource:options:error:"),nsstring(src.c_str()),opts,&e);
             release(opts);
             if(!lib)
+            err="Metal kernel compilation failed: "+describe(e);
+            return lib;
+        }
+
+        //  the pipeline of an entry of a library; nullptr: none (need: with err)
+        obj pipeline(obj lib,const std::string &fname,bool need)
+        {
+            obj fn=msg<obj>(lib,NHF_SEL("newFunctionWithName:"),nsstring(fname.c_str()));
+            if(!fn)
             {
-                err="Metal kernel compilation failed: "+describe(e);
+                if(need)
+                err="Metal kernel "+fname+" not found";
+                return nullptr;
+            }
+            obj pe=nullptr;
+            obj s=msg<obj>(dev,NHF_SEL("newComputePipelineStateWithFunction:error:"),fn,&pe);
+            release(fn);
+            if(!s && need)
+            err="Metal pipeline "+fname+": "+describe(pe);
+            return s;
+        }
+
+        //  ok() false with error() if there is no GPU or the kernels do not compile
+        explicit nhflow_device_metal(int knoz)
+        {
+            objc_rt &r=rt();
+            if(!r.ok)
+            {
+                err=r.err;
                 return;
             }
+
+            pool p;
+            dev=r.create_device();
+            if(!dev)
+            {
+                err="no Metal GPU found";
+                return;
+            }
+            queue=msg<obj>(dev,NHF_SEL("newCommandQueue"));
+
+            obj lib=library(knoz>0? knoz+1 : 0,0,NHK_N-1);
+            if(!lib)
+            return;
 
             good=true;
             for(int k=0;k<NHK_N && good;++k)
             {
-                const std::string fname=std::string("k_")+nhf_kernel_names[k];
-                obj fn=msg<obj>(lib,NHF_SEL("newFunctionWithName:"),nsstring(fname.c_str()));
-                if(!fn)
-                {
-                    err="Metal kernel "+fname+" not found";
-                    good=false;
-                    break;
-                }
-                obj pe=nullptr;
-                ps[k]=msg<obj>(dev,NHF_SEL("newComputePipelineStateWithFunction:error:"),fn,&pe);
-                release(fn);
-                if(!ps[k])
-                {
-                    err="Metal pipeline "+fname+": "+describe(pe);
-                    good=false;
-                }
+                ps[k]=pipeline(lib,std::string("k_")+nhf_kernel_names[k],true);
+                good=ps[k]!=nullptr;
             }
 
             //  the batch entries (launch_batch); a missing one: one dispatch per launch
             for(int k=0;k<NHK_N && good;++k)
-            {
-                const std::string fname=std::string("kb_")+nhf_kernel_names[k];
-                obj fn=msg<obj>(lib,NHF_SEL("newFunctionWithName:"),nsstring(fname.c_str()));
-                if(!fn)
-                continue;
-                obj pe=nullptr;
-                psb[k]=msg<obj>(dev,NHF_SEL("newComputePipelineStateWithFunction:error:"),fn,&pe);
-                release(fn);
-            }
+            psb[k]=pipeline(lib,std::string("kb_")+nhf_kernel_names[k],false);
             release(lib);
 
             const char *sp=getenv("REEF3D_NHFLOW_DEVICE_SPIN");
@@ -325,6 +329,32 @@ NHF_KERNELS(NHF_NAME)
         }
 
         int bits() const override {return 32;}
+
+        //  the solver of the coupled system with NHF_KB 1: the pipelines of the launches with knoz 0
+        bool scalar_kernels(std::string &e) override
+        {
+            if(ps1[NHK_csmo])
+            return true;
+
+            pool p;
+            obj lib=library(1,NHK_csmo,NHK_clrst);
+            bool is=lib!=nullptr;
+            for(int k=NHK_csmo;k<=NHK_clrst && is;++k)
+            {
+                ps1[k]=pipeline(lib,std::string("k_")+nhf_kernel_names[k],true);
+                is=ps1[k]!=nullptr;
+                if(is)
+                psb1[k]=pipeline(lib,std::string("kb_")+nhf_kernel_names[k],false);
+            }
+            if(lib)
+            release(lib);
+            if(!is)
+            {
+                e=err;
+                ps1[NHK_csmo]=nullptr;
+            }
+            return is;
+        }
 
         bool alloc(long nf,long nb,long ni,void *&F,unsigned char *&B,int *&I,std::string &e) override
         {
@@ -385,11 +415,12 @@ NHF_KERNELS(NHF_NAME)
                 msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),bb,(nsuint)0,(nsuint)2);
                 msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),bi,(nsuint)0,(nsuint)3);
             }
-            msg<void>(enc,NHF_SEL("setComputePipelineState:"),ps[kernel]);
+            const obj pl=(H.knoz==0 && ps1[kernel])? ps1[kernel] : ps[kernel];
+            msg<void>(enc,NHF_SEL("setComputePipelineState:"),pl);
             msg<void>(enc,NHF_SEL("setBytes:length:atIndex:"),(const void*)&Q,(nsuint)sizeof(Q),(nsuint)0);
 
             const long n=nhf_items(kernel,H);
-            nsuint w=msg<nsuint>(ps[kernel],NHF_SEL("maxTotalThreadsPerThreadgroup"));
+            nsuint w=msg<nsuint>(pl,NHF_SEL("maxTotalThreadsPerThreadgroup"));
             if(w>256) w=256;
             if((long)w>n) w=(nsuint)n;
             const mtl_size grid={(nsuint)n,1,1}, group={w,1,1};
@@ -447,7 +478,11 @@ NHF_KERNELS(NHF_NAME)
         //  up to 16 launches per dispatch
         void launch_batch(int kernel,const nhf_host_par *const *H,int n) override
         {
-            if(n<=1 || profile || psb[kernel]==nullptr)
+            //  (the launches of a batch are of one solver: all with knoz 0 or none)
+            const bool one=n>0 && H[0]->knoz==0 && ps1[kernel]!=nullptr;
+            const obj pl=one? psb1[kernel] : psb[kernel];
+
+            if(n<=1 || profile || pl==nullptr)
             {
                 for(int m=0;m<n;++m)
                 launch(kernel,*H[m]);
@@ -500,12 +535,12 @@ NHF_KERNELS(NHF_NAME)
                     msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),bb,(nsuint)0,(nsuint)2);
                     msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),bi,(nsuint)0,(nsuint)3);
                 }
-                msg<void>(enc,NHF_SEL("setComputePipelineState:"),psb[kernel]);
+                msg<void>(enc,NHF_SEL("setComputePipelineState:"),pl);
                 msg<void>(enc,NHF_SEL("setBuffer:offset:atIndex:"),pb,(nsuint)off,(nsuint)0);
                 msg<void>(enc,NHF_SEL("setBytes:length:atIndex:"),(const void*)st,(nsuint)(4*(nn+1)),(nsuint)4);
 
                 const long tot=st[nn];
-                nsuint w=msg<nsuint>(psb[kernel],NHF_SEL("maxTotalThreadsPerThreadgroup"));
+                nsuint w=msg<nsuint>(pl,NHF_SEL("maxTotalThreadsPerThreadgroup"));
                 if(w>256) w=256;
                 if((long)w>tot) w=(nsuint)tot;
                 const mtl_size grid={(nsuint)tot,1,1}, group={w,1,1};
@@ -651,6 +686,8 @@ NHF_KERNELS(NHF_NAME)
         long nrel=0;                //  those waited for so far (mark, wait)
         obj ps[NHK_N]={};
         obj psb[NHK_N]={};           //  the batch entries kb_ (launch_batch)
+        obj ps1[NHK_N]={};           //  the kernels with one unknown per column (scalar_kernels), their batch entries
+        obj psb1[NHK_N]={};
         obj pb=nullptr;              //  the ring of the parameters of the batches
         void *pmem=nullptr;
         size_t pcap=0, pof=0;

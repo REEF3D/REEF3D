@@ -287,6 +287,10 @@ public:
     virtual long mark() {flush(); return 0;}
     virtual bool wait(long m, std::string &err) {(void)m; return sync(err);}
 
+    //  the kernels of the solver of the coupled system for one unknown per column (the launches with knoz 0: the eta system of
+    //  the refined grids, nhflow_device_mb_ev.cpp); false with a message if the device cannot have them
+    virtual bool scalar_kernels(std::string &err) {(void)err; return true;}
+
     //  seconds the device was busy; 0 where not measured
     virtual double busy() const {return 0.0;}
 
@@ -338,6 +342,7 @@ struct nhf_arena
     int cbox[4]={0,0,0,0};
     int cnlev=0;                    // (-1: a refined patch, its columns alone)
     bool clv=false;                 // refined patches: one more vector (nh_precond)
+    bool ceta=false;                // ... and the solver of the eta system alone (nhflow_device::ev)
 };
 
 //  the grids of one coupled solve of eta and the pressure (nhflow_device_nh.cpp): one grid, the level-0 grids of a multi-block
@@ -662,7 +667,22 @@ private:
     int clagc=0, clagit=0, cit1=0;
     double clagdt=0.0, ctime=0.0, cworst=0.0;
     long csolves=0, cpasses=0, siters_nh=0, creb=0, cnconv=0;
-    long nh_levels(lexer *p, const nhf_arena *ar);
+    long nh_levels(lexer *p, const nhf_arena *ar, long KB, long o);
+    // the solver once more with one unknown per column: the eta system of the refined grids alone (nhflow_device_mb_ev.cpp).
+    // nh_swap exchanges the members of the solver for these and back
+    struct nh_store
+    {
+        std::vector<nh_level> cl;
+        std::vector<long> cV, cZ;
+        long czero=0, cpart=0, csc=0, cparts=0, cW=0, creb=0;
+        bool cfresh=false, cwasfresh=false;
+        int csolve=0, cnb=1;
+        int clast[4]={0,0,0,0};
+    };
+    nh_store ev;
+    int cnb=0;                                              // the unknowns of a column: 0 K+1, 1 the eta system alone
+    long epw=0;                                             // ... its wet pattern, one number per column (in NA_CMG)
+    void nh_swap();
     static int nh_nlevels(lexer *p, const int box[4]);      // the levels a grid needs down to 2 x 2 columns
     static void nh_spacing(lexer *p, double &hx, double &hy);
     int ci0=0, cj0=0;                                       // the first column of the solver

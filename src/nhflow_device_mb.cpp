@@ -167,6 +167,7 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         m->ar->cbox[q] = m->cbox[n][q];
         m->ar->cnlev = m->glev[n]>0 ? -1 : m->cnlev;
         m->ar->clv = m->maxlev>0;
+        m->ar->ceta = m->lve;
 
         if(g<0)
         return new nhflow_device(m->lx[n],m->fd[n],pgc,pflow,e,nullptr,m->ar);
@@ -186,10 +187,28 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     m->ar = new nhf_arena;
     m->ar->be = m->be;
 
-    if(p->A520>0 && !m->c_boxes(p,err))
+    // the eta system of the refined grids alone on the device (ev_solve); the host's where it cannot be made
+    if(m->lv_on())
     {
-    delete m;
-    return nullptr;
+    const char *g = getenv("REEF3D_NHFLOW_DEVICE_GSOLVE");
+    if((g!=nullptr && atoi(g)==0) || getenv("REEF3D_NHFLOW_DEVICE_HOSTSOLVE")!=nullptr)
+    m->emsg = "switched off";
+    else
+    m->lve = m->be->scalar_kernels(m->emsg);
+    }
+
+    if(p->A520>0 || m->lve)
+    if(!m->c_boxes(p,err))
+    {
+        if(p->A520>0)
+        {
+        delete m;
+        return nullptr;
+        }
+        m->lve = false;
+        m->emsg = err;
+        m->cbox.clear();
+        err.clear();
     }
 
     // pass 1: the sizes of the grids
@@ -307,7 +326,7 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
 
     // the coupled system of eta and the pressure: the columns around the grids
     long kxC = 0;
-    if(p->A520>0)
+    if(p->A520>0 || m->lve)
     {
         std::vector<std::vector<long>> src(ng);
         for(int n=0; n<ng; ++n)
@@ -348,12 +367,27 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
         std::string e;
         if(m->lv_on() && !m->cl_lists(didx,LR,LW,e))
         {
-        err = e;
-        delete m;
-        return nullptr;
+            if(p->A520>0)
+            {
+            err = e;
+            delete m;
+            return nullptr;
+            }
+            m->lve = false;
+            m->emsg = e;
         }
         kxC += long(m->clI.size()) + 24L*ng + 16;
         kxF += long(m->clF.size()) + 16L*long(p->knoz)*m->clnf + 64;
+
+        // once more for the eta system alone, the kinds of its columns
+        if(m->lve)
+        {
+            kxC *= 2;
+            kxF += long(m->clF.size()) + m->clnf + 64;
+            for(int n=0; n<ng; ++n)
+            m->ecap += long(m->cbox[n][2])*m->cbox[n][3];
+            kxC += m->ecap + 16;
+        }
     }
 
     // pass 2: the memory of all grids and the fills, the devices
@@ -477,11 +511,11 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
 
         const int sa[S_N] = {NA_E0,NA_WL,NA_U,NA_V,NA_W,NA_UH0,NA_VH0,NA_WH0,NA_P,NA_OMF,NA_SUD,NA_SVD,NB_WET,NB_DEEP,
                              NB_FS4,NA_DEP,NA_DET,NA_FXU,NA_FXV,NA_FXW,NA_FYU,NA_FYV,NA_FYW,
-                             NA_SQXE,NA_SQYE,NA_SQXNS,NA_SQYNS,NA_SGX0,NA_SGY0,NA_SQX,NA_SQY,NA_STX,NA_STY,NA_SQXS,NA_SQYS,NA_SETI,NA_CDE,NA_CPH,
+                             NA_SQXE,NA_SQYE,NA_SQXNS,NA_SQYNS,NA_SGX0,NA_SGY0,NA_SQX,NA_SQY,NA_STX,NA_STY,NA_SQXS,NA_SQYS,NA_SETI,NA_SAX,NA_SAY,NA_CDE,NA_CPH,
                              NA_TRC0,NA_TRC1,NA_TRCX0,NA_TRCX1};
         const int sk[S_N] = {0,0,1,1,1,1,1,1,2,2,1,1,3,3,
                              3,0,0,1,1,1,1,1,1,
-                             0,0,0,0,0,0,1,1,1,1,0,0,0,0,1,
+                             0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,1,
                              1,1,1,1};
 
         for(int n=0; n<ng; ++n)
@@ -551,10 +585,23 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
             std::memset(m->ar->B + m->kB0,0,size_t(m->klay0));
         }
 
-        if(m->dev[0]->cnh)
+        // the coupled system, the eta system of the refined grids: in I behind all lists, in F behind the weights of the children
+        // of the covered cells
         {
-        m->cL = ((o+3)/4)*4 + kxI;
-        m->c_attach();
+            long at = ((o+3)/4)*4 + kxI, atF = m->offW + long(LW.size());
+
+            if(m->dev[0]->cnh)
+            {
+            m->cs[0].KB = p->knoz+1;
+            m->c_attach(m->cs[0],at,atF);
+            at = m->cs[0].endI;
+            atF = std::max(atF,m->cs[0].endF);
+            }
+
+            if(m->lve)
+            {
+            m->lve = m->ev_attach(((at+3)/4)*4,atF,m->emsg);
+            }
         }
     }
 
@@ -943,6 +990,13 @@ void nhflow_device_mb::lv_match(int what)
     a[5] = S_SQXE; a[6] = S_SQYE; a[7] = S_SQXNS; a[8] = S_SQYNS; a[9] = S_SGX0; a[10] = S_SGY0;
     }
     else
+    if(what==3)
+    {
+    K.form = 1;
+    a[4] = 1;
+    a[5] = S_SAX; a[6] = S_SAY;
+    }
+    else
     {
     a[4] = 3;
     a[5] = S_SQX; a[6] = S_SQY; a[7] = S_STX; a[8] = S_STY; a[9] = S_SQXS; a[10] = S_SQYS;
@@ -1057,6 +1111,22 @@ void nhflow_device_mb::solve(lexer *p, ghostcell *pgc)
         gstate = -1;
         if(p->mpirank==0)
         std::cout<<"NHFLOW device: the eta solve on the GPU alone stopped, the host's from now on: "<<gmsg<<std::endl;
+    }
+
+    // refined patches: all levels on the device (ev_solve)
+    if(lve)
+    {
+        const double tg = mb_now();
+        if(ev_solve(p))
+        {
+        ++ssolves;
+        ssolve_t += mb_now()-tg;
+        return;
+        }
+
+        lve = false;
+        if(p->mpirank==0)
+        std::cout<<"NHFLOW device: the eta solve of the refined grids on the device stopped, the host's from now on: "<<emsg<<std::endl;
     }
 
     be->sync(err);
@@ -1178,12 +1248,14 @@ bool nhflow_device_mb::c_boxes(lexer *p, std::string &err)
 
 // the lists: per level the columns around the grids and the columns they stand for, the starts of the vectors and of the
 // scalars of every grid.  A coarse column around a grid stands for the coarse column with the first of its fine ones
-void nhflow_device_mb::c_attach()
+void nhflow_device_mb::c_attach(cset &C, long at0, long atF)
 {
     int *I = ar->I;
+    const long cL = C.cL = at0;
+    std::vector<std::array<long,2>> &cl = C.cl;
     const int nall = int(dev.size());
     const int ng = nall - int(std::count_if(glev.begin(),glev.end(),[](int l){ return l>0; }));
-    const int KB = lx[0]->knoz+1;
+    const int KB = C.KB;
     long e = 0;
     cl.clear();
 
@@ -1265,7 +1337,7 @@ void nhflow_device_mb::c_attach()
     }
 
     // the starts: b, x, V, Z (cvec -2 ..), the scalars, x of the coarse levels
-    cT = cL + 4*e;
+    const long cT = C.cT = cL + 4*e;
     const int nv = nhflow_device::cnv;
 
     for(int v=0; v<=nv+cnlev; ++v)
@@ -1283,50 +1355,65 @@ void nhflow_device_mb::c_attach()
     dev[n]->cown[long(i-q->imin)*q->jmax + (j-q->jmin)] = 1;
     }
 
+    C.endI = cT + long(nv+cnlev+1)*nall;
+
     if(lv_on())
-    cl_attach(cT + long(nv+cnlev+1)*nall);
+    cl_attach(C,C.endI,atF);
 }
 
-void nhflow_device_mb::nh_solve()
+// the grids, the fills and the sums of a solve: s 0 the coupled system, 1 the eta system alone
+void nhflow_device_mb::c_team(nhf_team &T, int s)
 {
     const int ng = int(dev.size());
-    nhf_team T;
+    const cset *C = &cs[s];
     T.g = dev;
     T.p = lx;
     T.each = [this](const std::function<void(nhflow_device&,lexer*)> &f){ grids([&](int n){ f(*dev[n],lx[n]); }); };
 
-    T.fill = [this,ng](int l, int v)
+    T.fill = [this,C,ng](int l, int v)
     {
         nhf_host_par K = *dev[0]->H0;
-        K.n = int(cl[l][1]);
-        K.a[0] = int(cL + 4*cl[l][0]);
-        K.a[1] = int(cT + long(l==0 ? v+2 : nhflow_device::cnv+1+l)*ng);
-        K.ti[6] = lx[0]->knoz+1;
+        K.n = int(C->cl[l][1]);
+        K.a[0] = int(C->cL + 4*C->cl[l][0]);
+        K.a[1] = int(C->cT + long(l==0 ? v+2 : nhflow_device::cnv+1+l)*ng);
+        K.ti[6] = C->KB;
         dev[0]->run(NHK_cfill,K);
     };
 
-    T.state = [this](){ fill({S_CDE,S_ETI,S_CPH}); };
-
-    T.gsum = [this,ng](int slot, int n, int form)
+    T.gsum = [this,C,ng](int slot, int n, int form)
     {
         if(ng<2)
         return;
         nhf_host_par K = *dev[0]->H0;
         K.n = n;
         K.form = form;
-        K.a[1] = int(cT + long(nhflow_device::cnv)*ng);
+        K.a[1] = int(C->cT + long(nhflow_device::cnv)*ng);
         K.a[2] = ng;
         K.ti[8] = slot;
         dev[0]->run(NHK_cgs,K);
     };
+
+    if(s==1)
+    {
+    if(lv_on())
+    cl_team(T,1);
+    return;
+    }
+
+    T.state = [this](){ fill({S_CDE,S_ETI,S_CPH}); };
 
     const bool dp = dev[0]->bits==64;
     T.islands = [this,dp](){ if(dp) c_islands<double>(); else c_islands<float>(); };
     T.around = [this,dp](int what){ if(dp) c_around<double>(what); else c_around<float>(what); };
 
     if(lv_on())
-    cl_team(T);
+    cl_team(T,0);
+}
 
+void nhflow_device_mb::nh_solve()
+{
+    nhf_team T;
+    c_team(T,0);
     nhflow_device::nh_team_solve(T,0);
 }
 
@@ -2062,6 +2149,9 @@ void nhflow_device_mb::si_pull(lexer *p)
     for(size_t n=0; n<dev.size(); ++n)
     dev[n]->si_pull(lx[n]);
 
+    if(lve)
+    ev_wpat(false);
+    else
     gwpat(false);
 }
 
@@ -2194,7 +2284,7 @@ std::string nhflow_device_mb::info() const
     if(batch)
     s<<"launches of the grids in batches: "<<rec.batches<<" dispatches for "<<nlaunch_all()<<" launches; ";
     s<<"multi-block semi-implicit step: "<<dev.size()<<" grids, "<<nfill<<" filled columns, "<<ssolves<<" eta solves of all grids"
-     <<(kmg!=nullptr ? "" : " on the host")<<", "<<1000.0*ssolve_t/double(ssolves)<<" ms each";
+     <<(kmg!=nullptr || lve ? "" : " on the host")<<", "<<1000.0*ssolve_t/double(ssolves)<<" ms each";
     if(!kmsg.empty())
     s<<"; "<<kmsg;
     if(kmg!=nullptr)
@@ -2231,6 +2321,15 @@ std::string nhflow_device_mb::info() const
     if(!kp.empty())
     s<<"\n  the eta system on the device by kernel (REEFMG_DEVICE_PROFILE):\n"<<kp;
     }
+    if(esolves>0)
+    {
+    const double c = 1.0/double(esolves);
+    s<<": all levels on the device, "<<double(epasses)*c<<" passes and "<<double(eits)/double(std::max(epasses,1L))
+     <<" iterations per pass (FGMRES, a V-cycle with the patches as its finer levels), "<<1000.0*et*c<<" ms each, the residual at most "
+     <<eworst<<" of the stop";
+    }
+    if(lv_on() && !lve)
+    s<<"; the eta solve of the refined grids on the host: "<<emsg;
     if(nvc>0)
     s<<", "<<nvc<<" preconditioner steps on the REEFMG devices of the grids (the V-cycles of all grids, "<<1000.0*tvc/double(nvc)<<" ms each, the rows "<<nvcrows<<" times)";
     if(nhbc>0)

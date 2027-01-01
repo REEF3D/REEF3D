@@ -121,9 +121,9 @@ int nhflow_device::nh_nlevels(lexer *p, const int box[4])
 
 // the levels of the multigrid (nhflow_si_nhmg::setup) and the places of their arrays in NA_CMG; the length of NA_CMG.
 // Several grids (ar): the own columns of the grid, as many levels as the grid with the most (a grid of 2 x 2 columns stays)
-long nhflow_device::nh_levels(lexer *p, const nhf_arena *ar)
+// KB: the unknowns of a column; o: the first place
+long nhflow_device::nh_levels(lexer *p, const nhf_arena *ar, long KB, long o)
 {
-    const long KB = p->knoz+1;
     double hx, hy;
     nh_spacing(p,hx,hy);
 
@@ -132,7 +132,6 @@ long nhflow_device::nh_levels(lexer *p, const nhf_arena *ar)
     cj0 = ar!=nullptr ? ar->cbox[1] : 0;
     int ax = ar!=nullptr ? ar->cbox[2] : p->knox, ay = ar!=nullptr ? ar->cbox[3] : p->knoy;
     const int nlev = ar!=nullptr ? ar->cnlev : 0;
-    long o = 0;
 
     while(true)
     {
@@ -143,7 +142,7 @@ long nhflow_device::nh_levels(lexer *p, const nhf_arena *ar)
 
         const long n = long(ax)*ay, v = long(ax+2)*(ay+2)*KB;
         l.D = o; o += nh_up(n*KB*KB);
-        l.O = o; o += nh_up(n*4*(4*KB-4));
+        l.O = o; o += nh_up(n*4*(KB>1 ? 4*KB-4 : 1));
         l.V = o; o += nh_up(n*KB*KB);
         l.b = o; o += nh_up(v);
         l.x = o; o += nh_up(v);
@@ -189,6 +188,24 @@ long nhflow_device::nh_levels(lexer *p, const nhf_arena *ar)
 }
 
 // the static fields: sigma of the interfaces, the boundary faces of the columns
+void nhflow_device::nh_swap()
+{
+    std::swap(cl,ev.cl);
+    std::swap(cV,ev.cV);
+    std::swap(cZ,ev.cZ);
+    std::swap(czero,ev.czero);
+    std::swap(cpart,ev.cpart);
+    std::swap(csc,ev.csc);
+    std::swap(cparts,ev.cparts);
+    std::swap(cW,ev.cW);
+    std::swap(creb,ev.creb);
+    std::swap(cfresh,ev.cfresh);
+    std::swap(cwasfresh,ev.cwasfresh);
+    std::swap(csolve,ev.csolve);
+    std::swap(cnb,ev.cnb);
+    std::swap(clast,ev.clast);
+}
+
 void nhflow_device::nh_attach(lexer *p)
 {
     if(!cnh)
@@ -227,6 +244,8 @@ void nhflow_device::nh_run(int kernel, int l, std::initializer_list<long> a, lon
     K.ti[6] = col; K.ti[7] = first; K.ti[8] = slot; K.ti[9] = int(cparts);
     K.form = form;
     K.n = int(n);
+    if(cnb==1)
+    K.knoz = 0;                                 // (NHF_KB 1)
     for(int m=0; m<4; ++m)
     K.r[45+m] = cy[m];
 
@@ -242,7 +261,7 @@ void nhflow_device::nh_build()
 {
     for(int l=0; l<int(cl.size()); ++l)
     {
-    nh_run(NHK_cinv,l,{cl[l].D,cl[l].V},long(cl[l].nx)*cl[l].ny);
+    nh_run(NHK_cinv,l,{cl[l].D,cl[l].V,cl[l].O},long(cl[l].nx)*cl[l].ny);
 
     if(l+1<int(cl.size()))
     nh_run(NHK_ccrs,l,{cl[l].D,cl[l].O,cl[l+1].D,cl[l+1].O},long(cl[l+1].nx)*cl[l+1].ny);
@@ -599,6 +618,11 @@ int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, b
         return -1;
 
         if(res<=stop || it>=300)
+        break;
+
+        // the eta system alone: the iteration at its stop and the residual above it is the round-off of single precision, as a
+        // cycle that gains less than a factor of 2
+        if(me.cnb==1 && ((cyc>0 && res>0.5*rlast) || (me.bits==32 && fabs(g[jj])<=target && res<=1.0e-3*r0)))
         break;
 
         // stall: the hierarchy of an earlier step no longer fits
