@@ -36,9 +36,10 @@ Architect: Hans Bihs
 // columns with less than half of their water follow the open water next to them for the rest (as in the semi-implicit step:
 // their explicit terms are those of a much smaller cell).
 //
-// One Cartesian grid. With a floating body of X 15 11 (X 10 1, 2) both in the same arrays: nhflow_bodyflux_fixed.h.
-// As before (whole cells) for solids that cover a part of the depth, with other bodies, VRANS, mesh
-// refinement, blocks, and with the fourth-order projection (A 508 1), the implicit cross terms (A 529 1) and no slip (A 517 0).
+// One grid, Cartesian or curvilinear (G 50 without blocks). With a floating body of X 15 11 (X 10 1, 2; Cartesian grid) both in
+// the same arrays: nhflow_bodyflux_fixed.h. As before (whole cells) for solids that cover a part of the depth, with other
+// bodies, VRANS, mesh refinement, blocks, and with the fourth-order projection (A 508 1), the implicit cross terms (A 529 1)
+// and no slip (A 517 0).
 // The log says why. Environment NHCUT=0: off.
 // ---------------------------------------------------------------------------
 
@@ -75,9 +76,6 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     if(p->j_dir==0 || p->knoz<1)
     return off("2D");
-
-    if(p->geo_curv==1)
-    return off("curvilinear grid G 50");
 
     if(p->geo_mb>0 || p->G1>0)
     return off("blocks or mesh refinement");
@@ -252,7 +250,7 @@ void nhflow_forcing::open_faces_ini(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     double A=0.0;
     SLICELOOP4
-    A += (1.0-B(i,j))*p->DXN[IP]*p->DYN[JP];
+    A += (1.0-B(i,j))*p->cellarea(i,j);
     A = pgc->globalsum(A);
 
     if(p->mpirank==0)
@@ -288,11 +286,18 @@ void nhflow_forcing::open_faces_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, do
 
         if(b>0.0)
         {
-        double nx = (S(i+1,j)-S(i-1,j))/(p->DXP[IP]+p->DXP[IM1]);
-        double ny = (S(i,j+1)-S(i,j-1))/(p->DYP[JP]+p->DYP[JM1]);
-        const double nn = sqrt(nx*nx+ny*ny);
-        nx = nn>1.0e-10 ? nx/nn : 0.0;
-        ny = nn>1.0e-10 ? ny/nn : 0.0;
+        // n1, n2: along the grid lines, nx, ny: in x and y (not the same on a curvilinear grid)
+        double n1,n2;
+        nhflow_solid_normal(p,S,i,j,n1,n2);
+        double nx=n1, ny=n2;
+
+            if(p->geo_curv==1)
+            {
+            p->geo_grad(i,j,S(i+1,j),S(i-1,j),S(i,j+1),S(i,j-1),nx,ny);
+            const double nn = sqrt(nx*nx+ny*ny);
+            nx = nn>1.0e-10 ? nx/nn : 0.0;
+            ny = nn>1.0e-10 ? ny/nn : 0.0;
+            }
 
         double uw = nx*U[IJK] + ny*V[IJK];
         un = U[IJK] - uw*nx;
@@ -301,9 +306,9 @@ void nhflow_forcing::open_faces_forcing(lexer *p, fdm_nhf *d, ghostcell *pgc, do
 
             if(b<cutlink)
             {
-            const int si = nx>0.0 ? 1 : -1, sj = ny>0.0 ? 1 : -1;
+            const int si = n1>0.0 ? 1 : -1, sj = n2>0.0 ? 1 : -1;
             const int di[3] = {si,0,si}, dj[3] = {0,sj,sj};
-            const double w[3] = {nx*nx, ny*ny, 2.0*fabs(nx*ny)};
+            const double w[3] = {n1*n1, n2*n2, 2.0*fabs(n1*n2)};
             double sw=0.0, s[3]={0.0,0.0,0.0};
 
                 for(int q=0;q<3;++q)

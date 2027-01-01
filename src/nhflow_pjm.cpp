@@ -283,7 +283,7 @@ void nhflow_pjm::rhs(lexer *p, fdm_nhf *d, ghostcell *pgc, double *U, double *V,
         
         // curvilinear grid: the horizontal divergence by the chain rule (nhflow_curv.h)
         if(p->geo_curv==1)
-        d->rhsvec.V[n] =      -  (nhflow_curv::divh_level(p,d,U,V,i,j,k)
+        d->rhsvec.V[n] =      -  ((bf && nhflow_bodyflux::near(p,d,i,j) ? nhflow_bodyflux::divh_faces(p,U,V,i,j,k) : nhflow_curv::divh_level(p,d,U,V,i,j,k))
                                 + p->sigx[FIJK]*dUdz
                                 + p->sigy[FIJK]*dVdz
                                 + dWdz)/(alpha*p->dt);

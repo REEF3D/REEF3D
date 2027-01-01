@@ -133,6 +133,15 @@ inline double nhflow_membrane_gradx(lexer *p, fdm_nhf *d, const double *P, int i
     const double Pn = nhflow_membrane_pcol(p,tb,P,Pc,i+1,j,k);
     const double Ps = nhflow_membrane_pcol(p,tb,P,Pc,i-1,j,k);
     
+    // curvilinear grid (the open faces of the fixed solids)
+    if(p->geo_curv==1)
+    {
+    double gx,gy;
+    nhflow_bodyflux::grad_open(p,i,j,Pc,Pn,Ps,nhflow_membrane_pcol(p,tb,P,Pc,i,j+1,k),nhflow_membrane_pcol(p,tb,P,Pc,i,j-1,k),
+                               nhflow_mbx(d,IJK,Ip1JK),nhflow_mbx(d,Im1JK,IJK),nhflow_mby(d,IJK,IJp1K),nhflow_mby(d,IJm1K,IJK),gx,gy);
+    return gx;
+    }
+    
     const double dxp = p->DXP[IP], dxm = p->DXP[IM1];
     
     return (nhflow_mbx(d,IJK,Ip1JK)*(Pn-Pc) + nhflow_mbx(d,Im1JK,IJK)*(Pc-Ps))/(dxp+dxm);
@@ -146,6 +155,14 @@ inline double nhflow_membrane_grady(lexer *p, fdm_nhf *d, const double *P, int i
     const double Pc = tb!=nullptr ? tb->pcell(p,P,i,j,k)   : 0.5*(P[FIJK]+P[FIJKp1]);
     const double Pw = nhflow_membrane_pcol(p,tb,P,Pc,i,j+1,k);
     const double Pe = nhflow_membrane_pcol(p,tb,P,Pc,i,j-1,k);
+    
+    if(p->geo_curv==1)
+    {
+    double gx,gy;
+    nhflow_bodyflux::grad_open(p,i,j,Pc,nhflow_membrane_pcol(p,tb,P,Pc,i+1,j,k),nhflow_membrane_pcol(p,tb,P,Pc,i-1,j,k),Pw,Pe,
+                               nhflow_mbx(d,IJK,Ip1JK),nhflow_mbx(d,Im1JK,IJK),nhflow_mby(d,IJK,IJp1K),nhflow_mby(d,IJm1K,IJK),gx,gy);
+    return gy;
+    }
     
     const double dyp = p->DYP[JP], dym = p->DYP[JM1];
     
@@ -370,14 +387,14 @@ inline void nhflow_membrane_rc_store(lexer *p, fdm_nhf *d, ghostcell *pgc, const
         
         const double cx = 0.5*(CPORNHval(d->POR[IJK]) + CPORNHval(d->POR[Ip1JK]));
         
-        d->MRCX[IJK] = -a*cx/p->W1*nhflow_mbx(d,IJK,Ip1JK)*(Pn-Pc)/p->DXP[IP];
+        d->MRCX[IJK] = -a*cx/p->W1*nhflow_mbx(d,IJK,Ip1JK)*(Pn-Pc)/nhflow_bodyflux::dface(p,1,i,j);
         
         if(p->j_dir==1)
         {
         const double Pw = nhflow_membrane_pcol(p,tb,P,Pc,i,j+1,k);
         const double cy = 0.5*(CPORNHval(d->POR[IJK]) + CPORNHval(d->POR[IJp1K]));
         
-        d->MRCY[IJK] = -a*cy/p->W1*nhflow_mby(d,IJK,IJp1K)*(Pw-Pc)/p->DYP[JP];
+        d->MRCY[IJK] = -a*cy/p->W1*nhflow_mby(d,IJK,IJp1K)*(Pw-Pc)/nhflow_bodyflux::dface(p,2,i,j);
         }
     }
     

@@ -78,6 +78,7 @@ void nhflow_poisson::start(lexer* p, fdm_nhf *d, double *P)
         WETDRYDEEP
         {
             const double rhs0 = d->rhsvec.V[n];
+            double kopen = 0.0;
             
             sigxyz2 = pow(p->sigx[FIJK],2.0) + pow(p->sigy[FIJK],2.0) + pow(p->sigz[IJ],2.0);
             
@@ -125,12 +126,20 @@ void nhflow_poisson::start(lexer* p, fdm_nhf *d, double *P)
                 return p->flag7[fq]>0 && p->wet[q]==1 && p->deep[q]==1;
             };
             
+            // near a fixed solid with open faces through these, after the row (nhflow_membrane_row)
+            const bool fo = nhflow_bodyflux::active(p,d) && nhflow_bodyflux::near(p,d,i,j);
+            
+            if(fo)
+            kopen = nhflow_bodyflux::kflux_open(p,d,P,i,j,k,ok)/p->W1;
+            
+            const double kf = fo ? 0.0 : nhflow_curv::kflux_level(p,P,i,j,k,ok);
+            
             if(nhflow_poisson_cross::active(p,d,i,j,k))
             d->rhsvec.V[n] += cP*(nhflow_curv::sigma_cross(p,P,i,j,k)
-                                + nhflow_curv::kflux_level(p,P,i,j,k,ok))/p->W1;
+                                + kf)/p->W1;
             
             else
-            d->rhsvec.V[n] += cP*nhflow_curv::kflux_level(p,P,i,j,k,ok)/p->W1;
+            d->rhsvec.V[n] += cP*kf/p->W1;
             }
             
             if(p->geo_curv==0)
@@ -180,6 +189,8 @@ void nhflow_poisson::start(lexer* p, fdm_nhf *d, double *P)
                                 - cB*sigxyz2/(p->W1*p->DZP[KM1]*p->DZN[KM1]),
                                 cP*p->sigxx[FIJK]/(p->W1*(p->DZN[KP]+p->DZN[KM1])),
                                 rhs0);
+            
+            d->rhsvec.V[n] += kopen;
         }
         
         if(p->wet[IJ]==0 || p->deep[IJ]==0 || p->flag7[FIJK]<0)

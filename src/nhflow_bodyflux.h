@@ -81,7 +81,14 @@ Architect: Hans Bihs
 #include"nhflow_drywall.h"
 #include"ghostcell.h"
 #include"slice.h"
+#include"nhflow_curv.h"
+#include"sflow_curv.h"
 #include<cmath>
+
+// Curvilinear grid (G 50, the open faces of the fixed solids): u_face is the velocity along the normal of the face, the mean of
+// the two cells, the corrections of the faces are those along the normal over the distance of the centres along it
+// (nhflow_curv.h). In the columns near the solid the divergence is the sum of the face velocities times the face lengths over
+// the area, in place of the chain rule on the cell centres, which would reach through a wall.
 
 // The face corrections (d->MRCX, MRCY, MRGX, MRGY) belong to the faces i+1/2, j+1/2 of the cells, F of the cell in front of the
 // first one to the wall at the lower end. At a wall the correction is 0 and changes its sign behind it, then the Rhie-Chow
@@ -183,6 +190,28 @@ namespace nhflow_bodyflux
         return nb[IJ]==1 || nb[Ip1J]==1 || nb[Im1J]==1 || nb[IJp1]==1 || nb[IJm1]==1;
     }
     
+    // the distance of the centres of the two cells of face i+1/2 (dir 1) or j+1/2 (dir 2), on a curvilinear grid along the normal
+    inline double dface(lexer *p, int dir, int i, int j)
+    {
+        if(p->geo_curv==1)
+        return sflow_curv::dnorm(p,dir,i,j);
+        
+        return dir==1 ? p->DXP[i+increment::marge] : p->DYP[j+increment::marge];
+    }
+    
+    // the mean velocity of the cells q and qn along the normal of their face, face i+1/2 (dir 1) or j+1/2 (dir 2) of column i, j
+    inline double uface(lexer *p, int dir, const double *U, const double *V, int q, int qn, int i, int j)
+    {
+        if(p->geo_curv==1)
+        {
+        double nx,ny,len;
+        nhflow_curv::normal(p,dir,i,j,nx,ny,len);
+        return 0.5*(U[q] + U[qn])*nx + 0.5*(V[q] + V[qn])*ny;
+        }
+        
+        return dir==1 ? 0.5*(U[q] + U[qn]) : 0.5*(V[q] + V[qn]);
+    }
+    
     // the level of the hydrostatic terms at the input of the stage (nhflow_momentum_func::reconstruct)
     inline void rc_level(lexer *p, fdm_nhf *d, slice &E)
     {
@@ -226,10 +255,10 @@ namespace nhflow_bodyflux
         
         LOOP
         {
-        d->MRGX[IJK] = (p->wet[IJ]==1 && p->wet[Ip1J]==1) ? -ag*d->MBX[IJK]*(E[Ip1J] - E[IJ])/p->DXP[IP] : 0.0;
+        d->MRGX[IJK] = (p->wet[IJ]==1 && p->wet[Ip1J]==1) ? -ag*d->MBX[IJK]*(E[Ip1J] - E[IJ])/dface(p,1,i,j) : 0.0;
         
         if(p->j_dir==1)
-        d->MRGY[IJK] = (p->wet[IJ]==1 && p->wet[IJp1]==1) ? -ag*d->MBY[IJK]*(E[IJp1] - E[IJ])/p->DYP[JP] : 0.0;
+        d->MRGY[IJK] = (p->wet[IJ]==1 && p->wet[IJp1]==1) ? -ag*d->MBY[IJK]*(E[IJp1] - E[IJ])/dface(p,2,i,j) : 0.0;
         }
         
         pgc->start4V(p,d->MRGX,1);
@@ -320,7 +349,7 @@ namespace nhflow_bodyflux
         if(nhflow_drywall::wall(p,IJ) || nhflow_drywall::wall(p,Ip1J))
         return 0.0;
         
-        const double dxs = p->DXP[IM1], dxc = p->DXP[IP], dxn = p->DXP[IP1];
+        const double dxs = dface(p,1,i-1,j), dxc = dface(p,1,i,j), dxn = dface(p,1,i+1,j);
         const double bf = open_share(d->RBX,IJK);
         auto rc = [&](const double *C)
         {return bf*C[IJK] - 0.5*((dxc*C[IJK] + dxs*C[Im1JK])/(dxc+dxs) + (dxn*C[Ip1JK] + dxc*C[IJK])/(dxn+dxc));};
@@ -339,7 +368,7 @@ namespace nhflow_bodyflux
         if(nhflow_drywall::wall(p,IJ) || nhflow_drywall::wall(p,IJp1))
         return 0.0;
         
-        const double dys = p->DYP[JM1], dyc = p->DYP[JP], dyn = p->DYP[JP1];
+        const double dys = dface(p,2,i,j-1), dyc = dface(p,2,i,j), dyn = dface(p,2,i,j+1);
         const double bf = open_share(d->RBY,IJK);
         auto rc = [&](const double *C)
         {return bf*C[IJK] - 0.5*((dyc*C[IJK] + dys*C[IJm1K])/(dyc+dys) + (dyn*C[IJp1K] + dyc*C[IJK])/(dyn+dyc));};
@@ -391,9 +420,22 @@ namespace nhflow_bodyflux
             
             if(first)
             {
-            const double dx = p->j_dir==1 ? MIN(p->DXN[IP],p->DYN[JP]) : p->DXN[IP];
+            const double wx = p->geo_curv==1 ? nhflow_curv::width1(p,i,j) : p->DXN[IP];
+            const double wy = p->geo_curv==1 ? nhflow_curv::width2(p,i,j) : p->DYN[JP];
+            const double dx = p->j_dir==1 ? MIN(wx,wy) : wx;
             const double sh = MIN(level_share(p,d,i,j),MIN(level_share(p,d,i+1,j),level_share(p,d,i,j+1)));
-            const double cu = fabs(d->U[IJK])/p->DXN[IP] + (p->j_dir==1 ? fabs(d->V[IJK])/p->DYN[JP] : 0.0);
+            double u1 = d->U[IJK], u2 = d->V[IJK];
+            
+                if(p->geo_curv==1)
+                {
+                double nx,ny,len;
+                nhflow_curv::normal(p,1,i,j,nx,ny,len);
+                u1 = d->U[IJK]*nx + d->V[IJK]*ny;
+                nhflow_curv::normal(p,2,i,j,nx,ny,len);
+                u2 = d->U[IJK]*nx + d->V[IJK]*ny;
+                }
+            
+            const double cu = fabs(u1)/wx + (p->j_dir==1 ? fabs(u2)/wy : 0.0);
             
             r = 1.0/(1.0 + p->dt*(cu + 0.1*(1.0 - sh)*sqrt(fabs(p->W22)/dx)));
             }
@@ -403,7 +445,7 @@ namespace nhflow_bodyflux
             if(first)
             d->RNX[IJK] = Dx;
             
-            d->RKX[IJK] = (1.0-alpha)*d->RNX[IJK] + alpha*Dx - 0.5*(d->FBDU[IJK] + d->FBDU[Ip1JK]);
+            d->RKX[IJK] = (1.0-alpha)*d->RNX[IJK] + alpha*Dx - uface(p,1,d->FBDU,d->FBDV,IJK,Ip1JK,i,j);
             
             if(p->j_dir==1)
             {
@@ -412,7 +454,7 @@ namespace nhflow_bodyflux
             if(first)
             d->RNY[IJK] = Dy;
             
-            d->RKY[IJK] = (1.0-alpha)*d->RNY[IJK] + alpha*Dy - 0.5*(d->FBDV[IJK] + d->FBDV[IJp1K]);
+            d->RKY[IJK] = (1.0-alpha)*d->RNY[IJK] + alpha*Dy - uface(p,2,d->FBDU,d->FBDV,IJK,IJp1K,i,j);
             }
         }
         
@@ -424,6 +466,70 @@ namespace nhflow_bodyflux
         pgc->start4V(p,d->RKY,1);
         nhflow_facecorr_wall(p,d->RKY,2);
         }
+    }
+    
+    // curvilinear grid: the horizontal divergence of the mean cell velocities at level k from the face velocities (below the bed
+    // 0, as nhflow_curv::divh_level), for the columns near the solid
+    inline double divh_faces(lexer *p, const double *U, const double *V, int i, int j, int k)
+    {
+        const int marge = increment::marge;
+        const double fac = p->DZN[KM1]/(p->DZN[KP]+p->DZN[KM1]);
+        
+        auto div = [&](int kk)
+        {
+            const int q = (i-p->imin)*p->jmax*p->kmax + (j-p->jmin)*p->kmax + kk-p->kmin;
+            const int qx = p->jmax*p->kmax, qy = p->kmax;
+            
+            return (uface(p,1,U,V,q,q+qx,i,j)*p->LEN1[IJ] - uface(p,1,U,V,q-qx,q,i-1,j)*p->LEN1[Im1J]
+                  + uface(p,2,U,V,q,q+qy,i,j)*p->LEN2[IJ] - uface(p,2,U,V,q-qy,q,i,j-1)*p->LEN2[IJm1])/p->AREA2D[IJ];
+        };
+        
+        return (1.0-fac)*div(k) + (k==0 ? 0.0 : fac*div(k-1));
+    }
+    
+    // curvilinear grid: the gradient of the values f at a cell from its neighbours through the open parts b of the faces between
+    // them (the closed part: no gradient), b of the faces to i+1, i-1, j+1, j-1
+    inline void grad_open(lexer *p, int i, int j, double fc, double fe, double fw, double fn, double fs, double be, double bw, 
+                          double bn, double bs, double &gx, double &gy)
+    {
+        nhflow_curv::grad5(p,i,j,fc+be*(fe-fc),fc-bw*(fc-fw),fc+bn*(fn-fc),fc-bs*(fc-fs),gx,gy);
+    }
+    
+    // curvilinear grid: the non-orthogonal part of the horizontal Laplacian of P at level k (nhflow_curv::kflux_level), through
+    // the open parts of the faces
+    template <typename OK> double kflux_open(lexer *p, const fdm_nhf *d, const double *P, int i, int j, int k, OK ok)
+    {
+        auto F = [&](int a, int b) { return P[(a-p->imin)*p->jmax*p->kmaxF + (b-p->jmin)*p->kmaxF + k-p->kmin]; };
+        auto B = [&](const double *b, int a, int c) { return b[(a-p->imin)*p->jmax*p->kmax + (c-p->jmin)*p->kmax + k-p->kmin]; };
+        auto g = [&](int a, int b, double &gx, double &gy)
+        {
+            grad_open(p,a,b,F(a,b),F(a+1,b),F(a-1,b),F(a,b+1),F(a,b-1),B(d->MBX,a,b),B(d->MBX,a-1,b),B(d->MBY,a,b),B(d->MBY,a,b-1),gx,gy);
+        };
+        
+        double s=0.0,gx0,gy0,gx,gy,kx,ky;
+        g(i,j,gx0,gy0);
+        
+        const int di[4]={1,-1,0,0}, dj[4]={0,0,1,-1};
+        
+        for(int q=0; q<4; ++q)
+        {
+            const int a=i+di[q], b=j+dj[q];
+            
+            if(!ok(a,b))
+            continue;
+            
+            const int dir = q<2 ? 1 : 2, fi = q==1 ? i-1 : i, fj = q==3 ? j-1 : j;
+            const double o = B(dir==1 ? d->MBX : d->MBY,fi,fj);
+            
+            if(o<=bopen)
+            continue;
+            
+            nhflow_curv::kvec(p,dir,fi,fj,kx,ky);
+            g(a,b,gx,gy);
+            s += (q==0 || q==2 ? 1.0 : -1.0)*o*0.5*((gx0+gx)*kx + (gy0+gy)*ky);
+        }
+        
+        return s/p->AREA2D[(i-p->imin)*p->jmax + (j-p->jmin)];
     }
     
     // Right-hand side of the Poisson equation (-div/(a dt), a dt = adt) for the cell velocities U, V, W: the change of
@@ -439,10 +545,10 @@ namespace nhflow_bodyflux
         const int marge = increment::marge;
         
         auto dx = [&](int qc, int qn, int qf, int di, int dk) 
-        {return (1.0 - d->MBX[qf])*(ubx[qf] - 0.5*(U[qc] + U[qn])) + (rc ? d->MBX[qf]*rcx(p,d,i+di,j,k+dk) : 0.0);};
+        {return (1.0 - d->MBX[qf])*(ubx[qf] - uface(p,1,U,V,qc,qn,i+di,j)) + (rc ? d->MBX[qf]*rcx(p,d,i+di,j,k+dk) : 0.0);};
         
         auto dy = [&](int qc, int qn, int qf, int dj, int dk) 
-        {return (1.0 - d->MBY[qf])*(uby[qf] - 0.5*(V[qc] + V[qn])) + (rc ? d->MBY[qf]*rcy(p,d,i,j+dj,k+dk) : 0.0);};
+        {return (1.0 - d->MBY[qf])*(uby[qf] - uface(p,2,U,V,qc,qn,i,j+dj)) + (rc ? d->MBY[qf]*rcy(p,d,i,j+dj,k+dk) : 0.0);};
         
         auto dz = [&](int qc) {return (1.0 - d->MBZ[qc])*(wbz[qc] - W[qc]);};
         
@@ -454,7 +560,23 @@ namespace nhflow_bodyflux
                 const bool bed = (k==0);
                 const double fac = p->DZN[KM1]/(p->DZN[KP]+p->DZN[KM1]);
                 
-                double div = (1.0-fac)*(dx(IJK,Ip1JK,IJK,0,0) - dx(Im1JK,IJK,Im1JK,-1,0))/p->DXN[IP];
+                double div = 0.0;
+                
+                if(p->geo_curv==1)
+                {
+                const double Le = p->LEN1[IJ], Lw = p->LEN1[Im1J], Ln = p->LEN2[IJ], Ls = p->LEN2[IJm1], A = p->AREA2D[IJ];
+                
+                div = (1.0-fac)*(dx(IJK,Ip1JK,IJK,0,0)*Le - dx(Im1JK,IJK,Im1JK,-1,0)*Lw
+                               + dy(IJK,IJp1K,IJK,0,0)*Ln - dy(IJm1K,IJK,IJm1K,-1,0)*Ls)/A;
+                
+                if(!bed)
+                div += fac*(dx(IJKm1,Ip1JKm1,IJKm1,0,-1)*Le - dx(Im1JKm1,IJKm1,Im1JKm1,-1,-1)*Lw
+                          + dy(IJKm1,IJp1Km1,IJKm1,0,-1)*Ln - dy(IJm1Km1,IJKm1,IJm1Km1,-1,-1)*Ls)/A;
+                }
+                
+                else
+                {
+                div = (1.0-fac)*(dx(IJK,Ip1JK,IJK,0,0) - dx(Im1JK,IJK,Im1JK,-1,0))/p->DXN[IP];
                 
                 if(!bed)
                 div += fac*(dx(IJKm1,Ip1JKm1,IJKm1,0,-1) - dx(Im1JKm1,IJKm1,Im1JKm1,-1,-1))/p->DXN[IP];
@@ -465,6 +587,7 @@ namespace nhflow_bodyflux
                 
                 if(!bed)
                 div += fac*(dy(IJKm1,IJp1Km1,IJKm1,0,-1) - dy(IJm1Km1,IJKm1,IJm1Km1,-1,-1))/p->DYN[JP];
+                }
                 }
                 
                 div += p->sigz[IJ]*(dz(IJK) - (bed ? 0.0 : dz(IJKm1)))/p->DZP[KM1];
@@ -503,6 +626,12 @@ namespace nhflow_bodyflux
             {
             double Q=0.0;
             
+                if(p->geo_curv==1)
+                for(k=0;k<p->knoz;++k)
+                Q += p->DZN[KP]*(MAX(d->FEx[IJK],0.0)*p->LEN1[IJ] - MIN(d->FEx[Im1JK],0.0)*p->LEN1[Im1J]
+                              +  MAX(d->FEy[IJK],0.0)*p->LEN2[IJ] - MIN(d->FEy[IJm1K],0.0)*p->LEN2[IJm1])/p->AREA2D[IJ];
+                
+                else
                 for(k=0;k<p->knoz;++k)
                 Q += p->DZN[KP]*((MAX(d->FEx[IJK],0.0) - MIN(d->FEx[Im1JK],0.0))/p->DXN[IP]
                               +  (MAX(d->FEy[IJK],0.0) - MIN(d->FEy[IJm1K],0.0))/p->DYN[JP]);
@@ -541,12 +670,12 @@ namespace nhflow_bodyflux
         
         ULOOP
         if(d->FBNEAR[IJ]==1 || d->FBNEAR[Ip1J]==1)
-        d->FEx[IJK] = 0.5*(d->Ds(i,j) + d->Dn(i,j))*(d->MBX[IJK]*(0.5*(d->U[IJK] + d->U[Ip1JK]) + rcx(p,d,i,j,k)) + (1.0 - d->MBX[IJK])*d->FBUX[IJK]);
+        d->FEx[IJK] = 0.5*(d->Ds(i,j) + d->Dn(i,j))*(d->MBX[IJK]*(uface(p,1,d->U,d->V,IJK,Ip1JK,i,j) + rcx(p,d,i,j,k)) + (1.0 - d->MBX[IJK])*d->FBUX[IJK]);
         
         if(p->j_dir==1)
         VLOOP
         if(d->FBNEAR[IJ]==1 || d->FBNEAR[IJp1]==1)
-        d->FEy[IJK] = 0.5*(d->De(i,j) + d->Dw(i,j))*(d->MBY[IJK]*(0.5*(d->V[IJK] + d->V[IJp1K]) + rcy(p,d,i,j,k)) + (1.0 - d->MBY[IJK])*d->FBUY[IJK]);
+        d->FEy[IJK] = 0.5*(d->De(i,j) + d->Dw(i,j))*(d->MBY[IJK]*(uface(p,2,d->U,d->V,IJK,IJp1K,i,j) + rcy(p,d,i,j,k)) + (1.0 - d->MBY[IJK])*d->FBUY[IJK]);
         
         // the surface term of the HLL flux at the faces between two columns with an open water surface: without it the
         // face velocities of the projection leave the waves beside the hull undamped, and in the narrow slits between a
