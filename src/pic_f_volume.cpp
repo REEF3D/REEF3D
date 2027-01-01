@@ -375,8 +375,8 @@ void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r, bool m
 void pic_f::volume_move(lexer *p, fdm *a)
 {
     std::vector<pic_data> Q;
-    if(dev_check())
-    Q = P;
+    if(dev_check() && dev_use(p))
+    Q = dev_copy();
 
     if(dev_shift(p,a))
     {
@@ -384,12 +384,12 @@ void pic_f::volume_move(lexer *p, fdm *a)
         {
         for(auto &t : Q)
         volume_move_one(p,a,t);
-        dev_say("volume shift",P,Q);
+        dev_say("volume shift",dev_copy(),Q);
         }
         return;
     }
 
-    dev_stale();
+    dev_host();
 
     each([&](size_t s, size_t e)
     {

@@ -283,6 +283,8 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     if(relaxzones || wavein)
     water_balance(p,a,pgc);
 
+    dev_host();
+
     for(auto &q : P)
     {
     velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
@@ -389,7 +391,7 @@ void pic_f::air_drag(lexer *p, ghostcell *pgc, const std::vector<pic_f*> &g)
 // the positions at the start of the step and those now
 void pic_f::swap_xn()
 {
-    dev_stale();
+    dev_host();
 
     for(auto &q : P)
     {
@@ -508,5 +510,5 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     }
     }
 
-    pic_lap::step(p,pgc,P.size());
+    pic_lap::step(p,pgc,number());
 }

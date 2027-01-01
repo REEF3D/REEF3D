@@ -70,6 +70,8 @@ bool pic_f::openend(lexer *p, int cj, int ck) const
 // after the particles have moved and the free surface is built
 void pic_f::wave_rows(lexer *p, fdm *a, ghostcell *pgc)
 {
+    dev_host();
+
     long long mine = 0;
 
     if(wavein && xloc_s==xglo_s)

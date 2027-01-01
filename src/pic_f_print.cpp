@@ -86,6 +86,8 @@ bool pic_f::print_due(lexer *p) const
 
 void pic_f::print(lexer *p, ghostcell *pgc)
 {
+    dev_pull();
+
     const double eps = 1.0e-10;
 
     std::vector<double> all;

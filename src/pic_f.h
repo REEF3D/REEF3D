@@ -133,23 +133,35 @@ private:
     bool dev_open(lexer*);
     bool dev_build(lexer*);
     template<class REAL> void dev_place(lexer*, int c0, int c1);
+    template<class T> void dev_sort(lexer*, long n, T &&at);
+    pic_data dev_get(lexer*, long m);
+    void dev_set(lexer*, long m, const pic_data&, int &c, int &k);
+    bool dev_held() const;
+    void dev_pull();                                    // P is to be read
+    void dev_host();                                    // P is to be changed
+    std::vector<pic_data> dev_copy();
+    size_t number() const;                              // the particles of this rank
+    bool dev_stretch(lexer*, fdm*);
+    void dev_cell(lexer*, int l, long &n0, long &n1);
+    double dev_id(long m) const;
+    void dev_in(long m, double *x);
+    void dev_change(lexer*, const std::vector<size_t> &drop, const std::vector<std::vector<pic_data> > &made);
     template<class T> void dev_with(long off, T &&f);
     void dev_near(lexer*, fdm*);
     void dev_par(lexer*, cfd_host_par&);
     bool dev_run(lexer*, int kernel, const cfd_host_par&);
-    void dev_stale();                                   // the particles have changed (positions, number or order)
     void dev_free();
     bool dev_check() const;
     bool dev_faces(lexer*);
     bool dev_g2p(lexer*, fdm*, double dtv);
-    bool dev_move(lexer*, fdm*);
+    bool dev_move(lexer*, fdm*, long long &left);
     bool dev_fraction(lexer*, std::vector<double> &sw, int reach);
     bool dev_density(lexer*, std::vector<double> &r);
     bool dev_shift(lexer*, fdm*);
     bool dev_pairs(lexer*, std::vector<double> &f, int reach);
     const std::vector<double>* dev_water(lexer*);
     void dev_say(const char*, const std::vector<double>&, const std::vector<double>&);
-    void dev_say(const char*, const std::vector<pic_data>&, const std::vector<pic_data>&);
+    void dev_say(const char*, std::vector<pic_data>, std::vector<pic_data>);
     void dev_time(lexer*, long steps);
     int kernel_reach(lexer*);
     pic_dev *pd = nullptr;
@@ -282,7 +294,7 @@ private:
     void water_crest(lexer*, fdm*, ghostcell*);             // the crest over which water leaves the flume
     int crest_i = 2147483647;                               // its last column: the water behind it does not count
     double crest_x = 1.0e30;                                // its rear edge
-    double water_behind(double) const;                      // the particles behind it
+    double water_behind(double);                      // the particles behind it
     void water_over(lexer*, ghostcell*, double);
     std::ofstream overout;
     std::vector<double> etap, etar, zbot;   // per column of the domain: surface of the particles, relaxed, bottom
@@ -365,10 +377,11 @@ private:
     // image: the distance from the walls of the domain within which a particle has a mirror image beyond them.
     // (one: with and without threads the same machine code, so that they round in the same way)
     template<class F, class T> __attribute__((noinline)) static void one(F &f, T s, T e) { f(s,e); }
-    template<class F> void each(F f) { host_range(long(P.size()),[&](long s, long e) { one(f,size_t(s),size_t(e)); }); }
+    template<class F> void each(F f) { dev_pull(); host_range(long(P.size()),[&](long s, long e) { one(f,size_t(s),size_t(e)); }); }
 
-    template<class F> void slabs(lexer *p, int ilo, int ihi, int reach, double image, F f) const
+    template<class F> void slabs(lexer *p, int ilo, int ihi, int reach, double image, F f)
     {
+        dev_pull();
         const long np = long(P.size()), grain = 4096;
         const int nc = p->knox;
         const int ns = host_par_on() && np>=131072 ? std::min(32,nc/std::max(8,3*reach)) : 1;

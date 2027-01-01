@@ -150,6 +150,39 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
         return ck<0 || ck>=p->knoz ? -1 : lid(p,ci,cj,ck);
     };
 
+    std::vector<int> &want = tmp_want;
+    reservoir(p,a,want);
+
+    // on the device (N 60) they are sorted by cells
+    const bool ondev = dev_use(p) && dev_build(p);
+
+    if(ondev)
+    planes(p,[&](int i0, int i1)
+    {
+        for(int ci=i0; ci<i1; ++ci)
+        for(int cj=0; cj<p->knoy; ++cj)
+        if(!zcol.empty() && zcol[size_t(ci)*p->knoy + cj])
+        for(int ck=0; ck<p->knoz; ++ck)
+        {
+            const int l = lid(p,ci,cj,ck);
+            long n0, n1;
+            dev_cell(p,l,n0,n1);
+            count[l] = int(n1-n0);
+
+            // (the sub-cells only where particles may be missing)
+            if(want[l]>=0 || 4*count[l]<npc)
+            for(long m=n0; m<n1; ++m)
+            {
+            double x[3];
+            dev_in(m,x);
+            used[size_t(l)*npc + (std::min(npd-1,int(double(npd)*x[0]))*ny + std::min(ny-1,int(double(ny)*x[1])))*npd + std::min(npd-1,int(double(npd)*x[2]))] = 1;
+            }
+        }
+    });
+    else
+    {
+    dev_host();
+
     // the particles of each cell and the sub-cells they are in: numbers and marks, in any order
     each([&](size_t s, size_t e)
     {
@@ -169,9 +202,7 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
         __atomic_store_n(&used[size_t(l)*npc + (std::max(qi,0)*ny + std::max(qj,0))*npd + std::max(qk,0)],char(1),__ATOMIC_RELAXED);
     }
     });
-
-    std::vector<int> &want = tmp_want;
-    reservoir(p,a,want);
+    }
 
     // more particles than allowed: twice those of the seeding, in the reservoir half more than wanted
     auto crowded = [&](int l) { return want[l]>=0 ? 2*count[l]>3*want[l]+1 : count[l]>2*npc; };
@@ -206,6 +237,18 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
         // their particles, by cells
         std::vector<std::pair<int,size_t> > members;
 
+        if(any && ondev)
+        {
+            for(int l=0; l<n; ++l)
+            if(keep[l]>=0)
+            {
+            long n0, n1;
+            dev_cell(p,l,n0,n1);
+            for(long m=n0; m<n1; ++m)
+            members.push_back(std::make_pair(l,size_t(m)));
+            }
+        }
+        else
         if(any)
         {
             std::mutex lock;
@@ -243,7 +286,7 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
             for(size_t r=a; r<b; ++r)
             m.push_back(members[r].second);
 
-            std::sort(m.begin(), m.end(), [&](size_t s, size_t t){ return P[s].id > P[t].id; });
+            std::sort(m.begin(), m.end(), [&](size_t s, size_t t){ return ondev ? dev_id(long(s))>dev_id(long(t)) : P[s].id>P[t].id; });
             drop.insert(drop.end(), m.begin(), m.end()-keep[l]);
         }
 
@@ -307,6 +350,9 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
     }
     });
 
+    if(ondev)
+    dev_change(p,drop,made);
+    else
     // out of the list: with N 60 the last ones to their places (as in pic_f::move_all), else the others stay in their order
     if(p->N60>0 && p->M10==1)
     {
@@ -335,10 +381,10 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
     long long mine_added = 0;
     for(const auto &f : made)
     {
+    if(!ondev)
     P.insert(P.end(), f.begin(), f.end());
     mine_added += (long long)f.size();
     }
-    dev_stale();
 
     long long loc[2] = {mine_added, mine_removed}, glob[2] = {0,0};
     MPI_Allreduce(loc,glob,2,MPI_LONG_LONG,MPI_SUM,pgc->mpi_comm);

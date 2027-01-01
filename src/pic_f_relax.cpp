@@ -119,10 +119,14 @@ void pic_f::zone_stretch(lexer *p, fdm *a)
     if(etap.empty() || etar.empty())
     return;
 
-    dev_stale();
-
     // (the marks of the columns are made by the first call)
     inzone(p,p->XP[marge],p->YP[marge]);
+
+    // on the device (N 60)
+    if(dev_stretch(p,a))
+    return;
+
+    dev_host();
 
     each([&](size_t s, size_t e)
     {
@@ -222,8 +226,9 @@ void pic_f::water_balance(lexer *p, fdm *a, ghostcell *pgc, double patches)
 
 // The water behind the crest, from the volumes of the particles (with G 1: patches, those of the refined levels). A
 // particle keeps its volume, so this is the overtopping without the error of a surface in splash and thin layers.
-double pic_f::water_behind(double x) const
+double pic_f::water_behind(double x)
 {
+    dev_pull();
     double s = 0.0;
 
     for(const auto &q : P)

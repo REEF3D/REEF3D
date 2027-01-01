@@ -221,7 +221,7 @@ void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
         clear(p,ghi[c],-1.0e20);
         }
 
-        for(const pic_data &q : P)
+        for(const pic_data &q : dev_copy())
         scatter(-fmarg,p->knox+fmarg,q.x,q.y,q.z,q.vol,&q.u,q.b);
 
         const char *what[4] = {"volume at the faces","momentum at the faces","lowest velocity","highest velocity"};
@@ -670,20 +670,21 @@ void pic_f::g2p(lexer *p, fdm *a)
 
     // on the device (N 60), with the displacements for pic_f::move
     std::vector<pic_data> Q;
-    if(dev_check())
-    Q = P;
+    if(dev_check() && dev_use(p))
+    Q = dev_copy();
 
     if(dev_g2p(p,a,dtv))
     {
         if(dev_check())
         {
-        P.swap(Q);
-        each([&](size_t s, size_t e) { for(size_t n=s; n<e; ++n) g2p_one(p,a,P[n],dtv,far); });
-        P.swap(Q);
-        dev_say("faces to particles",P,Q);
+        for(auto &q : Q)
+        g2p_one(p,a,q,dtv,far);
+        dev_say("faces to particles",dev_copy(),Q);
         }
         return;
     }
+
+    dev_host();
 
     each([&](size_t s, size_t e)
     {
