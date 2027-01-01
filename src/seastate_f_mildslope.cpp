@@ -78,17 +78,21 @@ Diffraction by SEASTATE itself (A 718 4)
     losses         breaking (A 740 1, Battjes and Janssen with A 741) of the
                    whole sea and friction at the bed (A 742 1, A 743) in the
                    solutions themselves. The sea comes from the solutions:
-                   up to eight rounds, until its Hs changes by less than 1 %
-                   of the incident one. Reefs and skerries that the waves
+                   rounds until its Hs changes by less than 1 % of the
+                   incident one, the first ones on cells of twice the
+                   side with a third of the frequencies; from the sea
+                   of the last time none of these. Reefs and skerries that the waves
                    break on let little through; without the losses the
                    waves behind them are far too high. The companion
                    solution (seastate_f::companion) has the same losses of
                    the run (transfer_losses), else they would count twice
 
-                   The frequencies are shared out to the ranks. K goes
-                   through the file seastate-diffraction.r3k (format of
-                   seastate_transfer), which is removed again, to all
-                   ranks; from there on everything is as with A 718 3
+                   The frequencies are shared out to the ranks, one with
+                   much work to several. K goes through the file
+                   seastate-diffraction-1.r3k, -2 .. (format of
+                   seastate_transfer) to all ranks, they are removed at the
+                   end of the run; from there on everything is as with
+                   A 718 3
   transfer_renew   K holds for the depths and the sea it was solved for. Runs
                    with SFLOW or NHFLOW and nonstationary runs solve again
                    when they have changed:
@@ -99,7 +103,11 @@ Diffraction by SEASTATE itself (A 718 4)
                    without their sign; cells that dry or are flooded too)
     sea            at the reference points: Hs by 10 %, the mean frequency
                    by 5 %, the mean direction by 5 deg
-                   The solution starts from the sea of the last one. In
+                   The solution starts from the sea of the closest one of
+                   those before. They stay in files until the end of the
+                   run (the last 24), and one that is closer than half of
+                   these limits is taken again: the tide comes back to its
+                   levels. In
                    between K is held, the spectra around it are those of
                    the time, and the waves lose by breaking what the
                    solutions lose, not what their Hs gives in the depth of
@@ -132,6 +140,51 @@ namespace
     {
         o.write(reinterpret_cast<const char*>(v),std::streamsize(n*sizeof(T)));
     }
+
+    // the files of the solutions go with the program, also in a coupled run, which has no end of its own for the waves
+    struct files
+    {
+        ~files() {for(const std::string &f : names) std::remove(f.c_str());}
+        std::vector<std::string> names;
+    } written;
+
+    // the ranks first .. first+size-1 of the run, that share a frequency
+    struct team : seastate_team
+    {
+        explicit team(MPI_Comm c) : comm(c) {}
+        void send(const void *v, size_t bytes, int to) override {MPI_Send(v,int(bytes),MPI_BYTE,first+to,718,comm);}
+        void recv(void *v, size_t bytes, int from) override {MPI_Recv(v,int(bytes),MPI_BYTE,first+from,718,comm,MPI_STATUS_IGNORE);}
+
+        void sum(double *v, int n) override
+        {
+            gather(v,size_t(n));
+            if(rank==0)
+            for(int q=1; q<size; ++q)
+            send(v,size_t(n)*sizeof(double),q);
+            else
+            recv(v,size_t(n)*sizeof(double),0);
+        }
+
+        // the sum on the first one
+        template<class T> void gather(T *v, size_t n)
+        {
+            if(rank>0)
+            {
+            send(v,n*sizeof(T),0);
+            return;
+            }
+            std::vector<T> u(size>1 ? n : 0);
+            for(int q=1; q<size; ++q)
+            {
+            recv(u.data(),n*sizeof(T),q);
+                for(size_t c=0; c<n; ++c)
+                v[c] += u[c];
+            }
+        }
+
+        MPI_Comm comm;
+        int first = 0;
+    };
 }
 
 // the sea at the reference points: energy [m^2], mean frequency sig [rad/s], mean direction [rad]
@@ -162,34 +215,22 @@ void seastate_f::transfer_sea(ghostcell *pgc, double q[3]) const
     q[2] = std::atan2(y,x);
 }
 
-void seastate_f::transfer_renew(lexer *p, ghostcell *pgc)
+// how far the depths of now and the sea q are from those of the solution s, 1: it has to be solved again. deep, sea: why
+double seastate_f::transfer_distance(lexer *p, ghostcell *pgc, const own_solution &s, const double q[3], double &deep, double &sea) const
 {
-    if(ptrans==nullptr)
-    {
-        // not before the first solution
-        if(iter_done<1)
-        return;
-    mswhy = "";
-    }
-    else
-    {
-    double q[3];
-    transfer_sea(pgc,q);
-        if(!(q[0]>0.0))
-        return;
-
     // the depths: k of the mean frequency in all wet cells, the depth in the shallow ones
-    const double Hs = 4.0*std::sqrt(mssea[0]);
+    const double Hs = 4.0*std::sqrt(s.sea[0]);
     double c[4] = {0.0,0.0,0.0,0.0};
-        SLICELOOP4
+        for(int ii=0; ii<p->knox; ++ii)
+        for(int jj=0; jj<p->knoy; ++jj)
         {
-        const double a = msd[size_t(i)*p->knoy+j], b = e->wet(i,j)==1 ? e->depth(i,j) : 0.0;
+        const double a = s.depth[size_t(ii)*p->knoy+jj], b = e->wet(ii,jj)==1 ? e->depth(ii,jj) : 0.0;
             if(!(a>0.0) && !(b>0.0))
             continue;
         const double r = std::fabs(a-b)/std::max(a,b);
             if(a>0.0 && b>0.0)
             {
-            c[0] += r>1.0e-3 ? std::fabs(seastate_wavenumber(mssea[1],a)/seastate_wavenumber(mssea[1],b)-1.0) : 0.0;
+            c[0] += r>1.0e-3 ? std::fabs(seastate_wavenumber(s.sea[1],a)/seastate_wavenumber(s.sea[1],b)-1.0) : 0.0;
             c[1] += 1.0;
             }
             if(std::max(a,b)<2.0*Hs)
@@ -201,26 +242,82 @@ void seastate_f::transfer_renew(lexer *p, ghostcell *pgc)
         for(double &v : c)
         v = pgc->globalsum(v);
 
-    const bool deep = c[0]>0.02*c[1] || c[2]>0.03*c[3];
-    const double r = std::sqrt(q[0]/mssea[0]);
-    const bool sea = std::fabs(r-1.0)>0.1 || std::fabs(q[1]/mssea[1]-1.0)>0.05 || std::fabs(turn(q[2]-mssea[2]))>5.0*pi/180.0;
-        if(!deep && !sea)
+    deep = std::max(c[0]/std::max(0.02*c[1],1.0e-30),c[2]/std::max(0.03*c[3],1.0e-30));
+    sea = std::max(std::fabs(std::sqrt(q[0]/s.sea[0])-1.0)/0.1,std::max(std::fabs(q[1]/s.sea[1]-1.0)/0.05,std::fabs(turn(q[2]-s.sea[2]))/(5.0*pi/180.0)));
+    return std::max(deep,sea);
+}
+
+void seastate_f::transfer_renew(lexer *p, ghostcell *pgc)
+{
+    mswhy = "";
+    msfrom = -1;
+
+    if(ptrans==nullptr)
+    {
+        // not before the first solution
+        if(iter_done<1)
         return;
-    mswhy = deep ? (sea ? "the depths and the sea have changed" : "the depths have changed") : "the sea has changed";
+    }
+    else
+    {
+    double q[3], deep, sea;
+    transfer_sea(pgc,q);
+        if(!(q[0]>0.0))
+        return;
+
+        if(transfer_distance(p,pgc,msall[msnow],q,deep,sea)<=1.0)
+        return;
+    mswhy = deep>1.0 ? (sea>1.0 ? "the depths and the sea have changed" : "the depths have changed") : "the sea has changed";
+
+    // the closest one of those before: the tide comes back to its levels
+    double best = 0.0;
+        for(int n=0; n<int(msall.size()); ++n)
+        {
+        double u, v;
+        const double w = transfer_distance(p,pgc,msall[n],q,u,v);
+            if(msfrom<0 || w<best)
+            {
+            msfrom = n;
+            best = w;
+            }
+        }
+
+        if(best<0.5)
+        {
+        msnow = msfrom;
+        ++msagain;
+            if(p->mpirank==0)
+            cout<<"SEASTATE diffraction (A 718 4) at "<<tnew<<" s, "<<mswhy<<": the solution of "<<msall[msnow].time<<" s again"<<endl;
+        tname = msall[msnow].file;
+        transfer_ini(p,pgc);
+        return;
+        }
     }
 
-    transfer_solve(p,pgc);
+    own_solution s;
+    transfer_solve(p,pgc,s);
         if(ptrans==nullptr)
         return;
 
-    transfer_sea(pgc,mssea);
-    msd.assign(size_t(p->knox)*p->knoy,0.0);
+    transfer_sea(pgc,s.sea);
+    s.time = tnew;
+    s.depth.assign(size_t(p->knox)*p->knoy,0.0);
         SLICELOOP4
         if(e->wet(i,j)==1)
-        msd[size_t(i)*p->knoy+j] = e->depth(i,j);
+        s.depth[size_t(i)*p->knoy+j] = e->depth(i,j);
+
+        // no more than 24 of them
+        if(msall.size()>=24)
+        {
+            if(p->mpirank==0)
+            std::remove(msall.front().file.c_str());
+        msall.erase(msall.begin());
+        }
+    msall.push_back(s);
+    msnow = int(msall.size())-1;
 }
 
-void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
+void seastate_f::transfer_solve(lexer *p, ghostcell *pgc, own_solution &sol)
 {
     const seastate_grid &g = *e->grid;
     const double t0 = pgc->timer();
@@ -521,13 +618,43 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
     dp[c] = float(dm[c]);
     }
 
-    std::vector<int> owner(nf,0);
-    std::vector<double> load(size,0.0);
-    for(int n=nf-1; n>=0; --n)
+    // the frequencies on the ranks: owner, the first one, and how many. A frequency with more work than its share of all goes to
+    // 2, 4, 8 .. ranks, together one part each (seastate_mildslope); they come first on these, the others follow where there is
+    // the least work. The work grows with the 1.15 power of the cells
+    std::vector<int> owner(nf,0), ranks(nf,1);
+    std::vector<char> use(nf,1);
+    auto schedule = [&]()
     {
-    owner[n] = int(std::min_element(load.begin(),load.end())-load.begin());
-    load[owner[n]] += std::pow(double(nbf[n]),3.0);
-    }
+        std::vector<double> load(size,0.0);
+        double all = 0.0;
+        for(int n=0; n<nf; ++n)
+        if(use[n])
+        all += std::pow(double(nbf[n]),2.3);
+        int next = 0;
+        for(int n=nf-1; n>=0; --n)
+        if(use[n])
+        {
+        double w = std::pow(double(nbf[n]),2.3);
+        int g = 1;
+            while(next+2*g<=size)
+            {
+                if(w<1.2*all/size || g>=64)
+                break;
+            g *= 2;
+            w *= 0.6;
+            }
+        ranks[n] = g;
+            if(g>1)
+            {
+            owner[n] = next;
+            next += g;
+            }
+            else
+            owner[n] = int(std::min_element(load.begin(),load.end())-load.begin());
+            for(int q=owner[n]; q<owner[n]+g; ++q)
+            load[q] += w;
+        }
+    };
 
     // the losses: friction at the bed per frequency, breaking (Battjes and Janssen 1978, as in the source terms) of the whole
     // sea, whose energy at the points of the file comes from the solutions of all frequencies: solved again until its Hs
@@ -583,6 +710,11 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
         return kwam[std::min(n,int(kwam.size())-1)];
     };
 
+    // turned by the refraction, a wave is still one that K has: the share of its frequency
+    std::vector<double> has(g.nsig,0.0);
+    for(int l=0; l<g.nsig; ++l)
+    has[l] = *std::max_element(&ecov[size_t(l)*g.ndir],&ecov[size_t(l)*g.ndir]+g.ndir);
+
     // at the points: the energy of the run, and the part of it that K does not have
     std::vector<double> e0(wp.size(),0.0), e1(wp.size(),0.0), ek(wp.size(),0.0), cnt(wp.size(),0.0);
     // and the energy times the frequency: the long waves of a sea go further up a beach, they break at their own mean frequency
@@ -603,12 +735,8 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
         const double v = double(N[g.bin(l,m)])*g.sig[l]*g.dsig[l]*g.dth[m];
         t += v;
         ts += v*g.sig[l];
-        // turned by the refraction, a wave is still one that K has: the share of its frequency
-        double q = 0.0;
-            for(int k=0; k<g.ndir; ++k)
-            q = std::max(q,ecov[size_t(l)*g.ndir+k]);
-        u += v*(1.0-q);
-        us += v*(1.0-q)*g.sig[l];
+        u += v*(1.0-has[l]);
+        us += v*(1.0-has[l])*g.sig[l];
         }
     e0[size_t(a)*py+b] += t;
     e1[size_t(a)*py+b] += u;
@@ -631,7 +759,9 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
     }
 
     // again: from the sea of the last time, with its share of the incident energy
-    if(mse.size()==e0.size()+1 && msturns==turns)
+    const std::vector<double> none, &mse = msfrom>=0 ? msall[msfrom].energy : none;
+    const bool known = mse.size()==e0.size()+1 && msall[msfrom].turns==turns;
+    if(known)
         for(size_t c=0; c<e0.size(); ++c)
         if(mse[c]>0.0 && wp[c]>0.0f)
         e0[c] = mse[c]*Hin*Hin/mse.back();
@@ -642,22 +772,58 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
 
     const bool shores = *std::min_element(shape.begin(),shape.end())<=0.0;
     double res = 0.0, sec = 0.0, change = 0.0;
-    int rounds = 0;
+    int rounds = 0, nrough = 0;
+    std::vector<double> msw;        // the breaking dissipation D/E at the points
     std::vector<float> wl;
+    // the first rounds only look for the sea: on cells of twice the side, and one frequency for three with their energy. Not
+    // from the sea of the last time, that is as good. er, fr: the energy and the frequency that each one stands for
+    const std::vector<int> fine = nbf;
+    std::vector<double> er = eb, fr(nf,0.0), rc;
+        for(int n=0; n<nf; ++n)
+        fr[n] = f0+n*df;
+    bool rough = (brk || shores) && !known && nbf[nf-1]>1;
+        if(rough)
+        {
+        std::fill(er.begin(),er.end(),0.0);
+        std::vector<double> en(nf,0.0), ef(nf,0.0);
+            for(int n=0; n<nf; ++n)
+            {
+            const int q = nf<6 ? n : std::min(n/3*3+1,nf-1);
+                for(int k=0; k<nd; ++k)
+                {
+                er[size_t(q)*nd+k] += eb[size_t(n)*nd+k];
+                en[q] += eb[size_t(n)*nd+k];
+                ef[q] += eb[size_t(n)*nd+k]*fr[n];
+                }
+            }
+            for(int n=0; n<nf; ++n)
+            {
+            use[n] = en[n]>0.0;
+            fr[n] = use[n] ? ef[n]/en[n] : fr[n];
+            nbf[n] = (nbf[n]+1)/2;
+            }
+        }
     std::vector<std::vector<double>> xh, rh;
-    for(; rounds<8; ++rounds)
+    for(; rounds<14; ++rounds)
     {
+    schedule();
     seastate_mildslope *ms = nullptr;
     int nb = 0;
+    team tm(pgc->mpi_comm);
+    tm.first = -1;
     for(int n=nf-1; n>=0; --n)
-    if(owner[n]==me)
+    if(use[n] && me>=owner[n] && me<owner[n]+ranks[n])
     {
-        if(nbf[n]!=nb)
+        if(nbf[n]!=nb || owner[n]!=tm.first || ranks[n]!=tm.size)
         {
         nb = nbf[n];
+        tm.first = owner[n];
+        tm.size = ranks[n];
+        tm.rank = me-owner[n];
         depths(nb,dm,shape);
         delete ms;
         ms = new seastate_mildslope(px*nb,py*nb,pc/nb,dm,dref,shape,on[0],on[1]);
+        ms->share(&tm);
         // the shores reflect by the sea in front of them, in a deep shadow by at least 5 % of the incoming one
         wl.assign(dm.size(),0.0f);
             for(int a=0; a<px*nb; ++a)
@@ -683,15 +849,18 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
     ms->solve(f0+n*df,th,K,U,V);
     res = std::max(res,ms->residual);
     sec += ms->seconds;
-    P[n].assign(size_t(px)*py*nd*3,0.0f);
-    std::vector<float> w(size_t(px)*py,0.0f);
+    // the last entries: the cells with water
+    std::vector<float> &w = P[n];
+    w.assign(size_t(px)*py*(nd*3+1),0.0f);
+    const size_t w0 = size_t(px)*py*nd*3;
         for(int a=0; a<mx; ++a)
         for(int b=0; b<my; ++b)
         {
         const size_t c = size_t(a)*my+b, t = size_t(a/nb)*py+b/nb;
             if(!(dm[c]>0.0))
             continue;
-        w[t] += 1.0f;
+            if(tm.rank==0)
+            w[w0+t] += 1.0f;
             for(int k=0; k<nd; ++k)
             {
             float *o = &P[n][t*nd*3+3*k];
@@ -700,13 +869,19 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
             o[2] += V[k][c]*K[k][c];
             }
         }
-        for(size_t c=0; c<w.size(); ++c)
+    tm.gather(w.data(),w.size());
+        if(owner[n]!=me)
+        {
+        w = std::vector<float>();
+        continue;
+        }
+        for(size_t c=0; c<size_t(px)*py; ++c)
         for(int k=0; k<nd; ++k)
         {
         float *o = &P[n][c*nd*3+3*k];
         const float r = o[0]>0.0f ? 1.0f/std::max(o[0],std::hypot(o[1],o[2])) : 0.0f;
         const float x = o[1]*r, y = o[2]*r;
-        o[0] /= std::max(w[c],1.0f);
+        o[0] /= std::max(w[w0+c],1.0f);
         o[1] = float(ca)*x-float(sa)*y;             // in the frame of the model
         o[2] = float(sa)*x+float(ca)*y;
         }
@@ -715,7 +890,7 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
 
     // the breaking that these solutions hold, from the rank with the first frequency
     msw.assign(wp.size(),0.0);
-        if(brk && owner[0]==me && !wl.empty())
+        if(brk && !rough && owner[0]==me && !wl.empty())
         {
         const int nb = nbf[0];
         depths(nb,dm,shape);
@@ -742,17 +917,18 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
     std::fill(ek.begin(),ek.end(),0.0);
     std::fill(mk.begin(),mk.end(),0.0);
     for(int n=0; n<nf; ++n)             // one by one: the same on any number of ranks
+    if(use[n])
     {
     std::vector<double> q(ek.size(),0.0);
         if(owner[n]==me)
         for(size_t c=0; c<ek.size(); ++c)
         for(int k=0; k<nd; ++k)
-        q[c] += double(P[n][c*nd*3+3*k])*eb[size_t(n)*nd+k];
+        q[c] += double(P[n][c*nd*3+3*k])*er[size_t(n)*nd+k];
     sum(q);
         for(size_t c=0; c<ek.size(); ++c)
         {
         ek[c] += q[c];
-        mk[c] += 2.0*pi*(f0+n*df)*q[c];
+        mk[c] += 2.0*pi*fr[n]*q[c];
         }
     }
         for(size_t c=0; c<ek.size(); ++c)
@@ -772,6 +948,16 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
         q += 1.0;
         }
     change = std::sqrt(change/std::max(q,1.0))/Hin;
+        // the same sea as in the last rough round: what the fine cells give more. The steps of the rough rounds go on with it
+        if(!rc.empty())
+        {
+        for(auto &h : rh)
+            for(size_t c=0; c<r.size(); ++c)
+            h[c] += r[c]-rc[c];
+        xh.pop_back();
+        rh.pop_back();
+        rc.clear();
+        }
     xh.push_back(x);
     rh.push_back(r);
         if(xh.size()>3)
@@ -814,8 +1000,24 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
         y = std::min(std::max(y,0.5*z),2.0*z);
         e0[c] = y*y;
         }
-        // without breaking the sea only sets the reflection of the shores: once is enough, without land none
-        if((rounds>0 && (change<0.01 || !brk)) || (!brk && !shores))
+        // without breaking the sea only sets the reflection of the shores: that of a rough round or of the last time is enough
+        if(rough)
+        {
+        ++nrough;
+            if(change<0.005 || !brk || nrough>=8)
+            {
+            rough = false;
+            nbf = fine;
+            er = eb;
+            std::fill(use.begin(),use.end(),1);
+                for(int n=0; n<nf; ++n)
+                fr[n] = f0+n*df;
+                for(size_t c=0; c<x.size(); ++c)
+                e0[c] = x[c]*x[c];
+            rc = r;
+            }
+        }
+        else if(change<0.01 || (!brk && (rounds>0 || known || !shores)))
         {
         ++rounds;
         break;
@@ -823,19 +1025,21 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
     }
     res = pgc->globalmax(res);
     sec = pgc->globalmax(sec);
-    mse = e0;
-    mse.push_back(Hin*Hin);
-    msturns = turns;
-    const double fr[5] = {ox,oy,ca,sa,pc};
-    std::copy(fr,fr+5,msf);
-    msp[0] = px;
-    msp[1] = py;
-        if(!brk)
-        msw.clear();
+    sol.energy = e0;
+    sol.energy.push_back(Hin*Hin);
+    sol.turns = turns;
+    sol.frame = {ox,oy,ca,sa,pc};
+    sol.nx = px;
+    sol.ny = py;
+        if(brk)
+        sol.breaking = msw;
     ++msn;
 
     // the file, a row of points at a time
-    tname = "seastate-diffraction.r3k";
+    sol.file = "seastate-diffraction-"+std::to_string(msn)+".r3k";
+    tname = sol.file;
+        if(me==0)
+        written.names.push_back(sol.file);
     std::ofstream out;
     if(me==0)
     {
@@ -909,9 +1113,6 @@ void seastate_f::transfer_solve(lexer *p, ghostcell *pgc)
 
     transfer_ini(p,pgc);
 
-    MPI_Barrier(pgc->mpi_comm);
-    if(me==0)
-    std::remove(tname.c_str());
 }
 
 void seastate_f::transfer_losses(lexer *p, ghostcell*)
@@ -953,14 +1154,15 @@ void seastate_f::transfer_losses(lexer *p, ghostcell*)
 
 double seastate_f::breaking(lexer *p, int ii, int jj, double r) const
 {
-    if(p->A718!=4 || msw.empty() || ptrans==nullptr)
+    if(p->A718!=4 || ptrans==nullptr || msall.empty() || msall[msnow].breaking.empty())
     return r;
 
+    const own_solution &s = msall[msnow];
     const double u = ptrans->weight(ii+p->margin,jj+p->jmargin);
-    const double x = p->XP[ii+marge]-msf[0], y = p->YP[jj+marge]-msf[1];
-    const int a = int(std::floor((msf[2]*x+msf[3]*y)/msf[4])), b = int(std::floor((-msf[3]*x+msf[2]*y)/msf[4]));
-    if(!(u>0.0) || a<0 || b<0 || a>=msp[0] || b>=msp[1])
+    const double x = p->XP[ii+marge]-s.frame[0], y = p->YP[jj+marge]-s.frame[1];
+    const int a = int(std::floor((s.frame[2]*x+s.frame[3]*y)/s.frame[4])), b = int(std::floor((-s.frame[3]*x+s.frame[2]*y)/s.frame[4]));
+    if(!(u>0.0) || a<0 || b<0 || a>=s.nx || b>=s.ny)
     return r;
 
-    return u*msw[size_t(a)*msp[1]+b] + (1.0-u)*r;
+    return u*s.breaking[size_t(a)*s.ny+b] + (1.0-u)*r;
 }

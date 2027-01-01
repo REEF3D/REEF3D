@@ -736,7 +736,7 @@ void seastate_f::transfer_report(lexer *p)
         <<" % of the energy in the band and the directions of the transfer function (the rest is without it); the companion solution in the box: "
         <<tit<<" iterations in the last step";
     if(msn>1)
-    cout<<"; solved "<<msn<<" times";
+    cout<<"; solved "<<msn<<" times, "<<msagain<<" times one of these again";
     if(tW!=nullptr)
     cout<<"; the waves around the box: "<<wit_w<<" iterations";
     cout<<endl;
