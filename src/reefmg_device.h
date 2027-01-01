@@ -263,7 +263,8 @@ public:
     void set_sides(int mask);
 
     //  The composite solve of a refined grid (reefmg_composite): one device per refinement level.  join: the kernels of
-    //  this device are queued with those of m, in one order, and sync() of either waits for both.  aux: memory of the
+    //  this device are queued with those of m, in one order, sync() of either waits for both, and the scalars and the gate
+    //  of the Krylov solve (krylov_gpu's) are those of m.  aux: memory of the
     //  device number id, visible to the host (allocated anew where bytes is larger than before; bytes 0: as it is)
     virtual void join(reefmg_device *m)=0;
     virtual void* aux(int id,long bytes)=0;
@@ -396,6 +397,9 @@ protected:
     //  array a of level 0 at the n columns of the list (rmg_gather) from array b of level 0 of s; the list in aux
     //  il (places) and il+1 (weights), nm sources per column, mode 0 set, 1 add
     virtual void k_gather(int a,reefmg_device *s,int b,int il,int n,int nm,int mode)=0;
+    //  the partial sums (RMG_KD) of s added to those of this device
+    virtual void k_kadd(reefmg_device *s)=0;
+    reefmg_device *mst=this;     //  join: the device with the scalars
     //  zero: first half-sweep from u = 0 (the other colour not read, set to 0)
     virtual void k_smooth(int l,int colour,int zero)=0;
     virtual void k_restrict(int l)=0;        // f(l+1) = R (f - A u)(l), u(l+1) = 0

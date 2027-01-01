@@ -37,7 +37,8 @@ namespace fnpf_prof
     int bpart = N;
     double bpart_t = 0.0;
     const double *amr = nullptr;
-    double amr_device[3] = {0.0,0.0,0.0};
+    double amr_device[4] = {0.0,0.0,0.0,0.0};
+    std::string amr_text;
     
     namespace
     {
@@ -310,7 +311,9 @@ namespace fnpf_prof
         row((amr_device[0]>0.0 && k==5) ? "on the device, transfers" : rlabel[k],ra[k],rm[k],rdepth[k]);
         if(amr_device[0]>0.0)
         std::cout<<"  on the device: "<<std::fixed<<std::setprecision(1)<<amr_device[0]/ns<<" solves per step, "
-                 <<amr_device[1]/amr_device[0]<<" FAC sweeps and "<<1000.0*amr_device[2]/amr_device[0]<<" ms per solve"<<std::endl;
+                 <<amr_device[1]/amr_device[0]<<" FAC sweeps and "<<1000.0*amr_device[2]/amr_device[0]<<" ms per solve ("<<1000.0*amr_device[3]/amr_device[0]<<" ms busy)"<<std::endl;
+        if(final && !amr_text.empty())
+        std::cout<<amr_text<<std::endl;
         std::cout<<std::endl;
         }
         

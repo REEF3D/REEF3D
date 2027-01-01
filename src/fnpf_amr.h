@@ -417,7 +417,11 @@ private:
     // N 16 2-5: the solves on all grids on a device (reefmg_composite), the residual and the convergence test here
     reefmg_composite *comp = nullptr;
     int comp_layout = -1;           // the layout of comp; compon: it could be set up
-    bool compon = false, comprows = false;  // comprows: the last preparation wrote the rows of comp, not those of the patch multigrids
+    bool compon = false, comprows = false;  // comprows: the last preparation wrote the rows of comp, not those of the multigrids
+    bool comp_again = false;
+    bool compnew = true;            // the core of level 0 used the memory of the device since the last rows of comp
+    double comp_scale[2] = {1.0,1.0};       // 1 / |b| of the last solve (phi, psi): the residuals are written with it
+    vector<vector<int>> comp_lq;    // [g+1]: the leaf unknowns of comp_map
     vector<vector<int>> comp_map;   // [g+1]: the places of the leaf unknowns lg.lq in comp
     vector<int> comp_id;            // patch of this rank -> its number in comp
     int comp_kind() const;          // the device of N 16 (reefmg_core::set_device), 0 none

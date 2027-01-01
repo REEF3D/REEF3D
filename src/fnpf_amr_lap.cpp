@@ -310,6 +310,9 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
     {
         lgrid &L = lg[g+1];
         const matrix_diag &M = gfd(g)->M;
+        // (without a body: all rows, those of the last solve of the layout)
+        if(!hasbody && M.xcol.empty() && L.leaf.empty() && L.lq.size()==L.aq.size() && !L.aq.empty())
+        continue;
         L.lq.clear();
         L.lr.clear();
         for(size_t n=0; n<L.aq.size(); ++n)
@@ -365,6 +368,15 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
         std::fill(L.act.begin(),L.act.end(),0);
     };
 
+    // the solve on the device: the rows of all grids there
+    comprows = comp_now();
+    if(comprows)
+    {
+        comp_rows(pgc);
+        return;
+    }
+    compnew = true;
+
     // level 0: all rows of the rank grid, 7-point part (X 36, a window without level 0: none)
     if(!lap_nol0 && !(sy==0 && xz_keep(xz0key,xz0on,wkey)))
     {
@@ -401,14 +413,6 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
         if(!xz0on)
         mg0->coarsen();
         xz0key[0] = layout_id; xz0key[1] = wkey; xz0key[2] = p0->count;
-    }
-
-    // the solve on the device: the rows of the patches there
-    comprows = comp_now();
-    if(comprows)
-    {
-        comp_rows(pgc);
-        return;
     }
 
     // patches: interior rows, couplings to the cells around the patch dropped
@@ -1061,6 +1065,8 @@ void fnpf_amr::lap_core(lexer *p, ghostcell *pgc)
             <<" reached, res "<<setprecision(3)<<res<<" (N 44 = "<<p->N44<<")"<<endl;
     }
 
+    // (the device: x is that of the last residual, whose product has filled them)
+    if(!done)
     lap_sync(-1);
 }
 

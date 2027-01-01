@@ -530,31 +530,49 @@ int reefmg_composite::place(int n, int i, int j) const
     return rmg_kern::rmg_q(a,b,0,q.lay->hh,q.lay->si,int(q.lay->sk));
 }
 
-void reefmg_composite::coarsen()
+void reefmg_composite::coarsen(bool changed)
 {
-    MPI_Barrier(comm);
-    if(rank==0)
-    for(size_t l=0; l<L.size(); ++l)
+    int c = changed ? 1 : 0;
+    MPI_Allreduce(MPI_IN_PLACE,&c,1,MPI_INT,MPI_MAX,comm);
+
+    // values left at cells that are no unknowns any more: every rank clears its share of the shared memory
+    if(c!=0)
     {
-        level &q = L[l];
+        const int za[] = {RMG_F,RMG_U,RMG_U2,RMG_KR,RMG_KP,RMG_KV,RMG_KY,RMG_KZ,RMG_KT};
+        int np;
+        MPI_Comm_size(comm,&np);
+        for(level &q : L)
+        {
+            const size_t N = size_t(q.lay->sk)*nz;
+            const size_t a0 = N*rank/np, a1 = N*(rank+1)/np;
+            for(int a : za)
+            {
+                std::memset((float*)(q.mem+q.lay->off[a])+a0,0,(a1-a0)*sizeof(float));
+                if(q.copy && rank==0)
+                std::memset(q.dev->arr(0,a),0,N*sizeof(float));
+            }
+        }
+        MPI_Barrier(comm);
+    }
+
+    if(rank==0)
+    for(level &q : L)
+    {
         const size_t N = size_t(q.lay->sk)*nz;
+        if(c!=0)
         std::memcpy(q.dev->aux(AX_LEAF,0),q.lf,N);
-        if(l>0 && q.copy)
+        if(q.copy)
         {
             for(int a=RMG_P; a<=RMG_B; ++a)
-            std::memcpy(q.dev->arr(0,a),array(int(l),a),N*sizeof(float));
-            std::memcpy(q.dev->arr(0,RMG_ACT),activity(int(l)),N);
+            std::memcpy(q.dev->arr(0,a),q.mem+q.lay->off[a],N*sizeof(float));
+            std::memcpy(q.dev->arr(0,RMG_ACT),q.mem+q.lay->off[RMG_ACT],N);
         }
-        // (values left at cells that are no unknowns any more)
-        const int za[] = {RMG_F,RMG_U,RMG_U2,RMG_KR,RMG_KP,RMG_KV,RMG_KY,RMG_KZ,RMG_KT};
-        for(int a : za)
-        std::memset(q.dev->arr(0,a),0,N*sizeof(float));
-        if(q.copy)
-        std::memset(q.mem+q.lay->off[RMG_F],0,N*sizeof(float));
-        if(l>0)
         q.dev->coarsen(q.nlev);
     }
-    MPI_Barrier(comm);
+    if(rank==0)
+    L[0].dev->flush();
+    // (the ranks write their residuals while the device works on the coarse operators: it reads and writes RMG_F in
+    //  solve() only)
 }
 
 // the covered columns from their children, the columns around the patches
@@ -589,7 +607,6 @@ void reefmg_composite::vcycle(int l, int f, int u)
 void reefmg_composite::prec(int r, int z)
 {
     const int nl = int(L.size())-1;
-    ++nsweep;
 
     for(int l=nl; l>=1; --l)
     L[l-1].dev->k_gather(r,L[l].dev,r,AX_RES,L[l].nres,4,0);
@@ -610,37 +627,22 @@ void reefmg_composite::prec(int r, int z)
     L[l-1].dev->k_gather(r,L[l].dev,r,AX_RES,L[l].nres,0,0);
 }
 
-bool reefmg_composite::dots(double &a, double &b)
+void reefmg_composite::gate(int g)
 {
-    a = b = 0.0;
-    std::string err;
-    if(!L[0].dev->sync(err))
-    {
-        fprintf(stderr,"REEFMG device (N 16) failed: %s\n",err.c_str());
-        MPI_Abort(MPI_COMM_WORLD,-2771);
-    }
     for(level &q : L)
-    {
-        const float *p = (const float*)q.dev->arr(0,RMG_KD);
-        for(int t=0; t<RMG_DOTG; ++t)
-        {
-            a += p[t];
-            b += p[RMG_DOTG+t];
-        }
-    }
-    return std::isfinite(a) && std::isfinite(b);
+    q.dev->kgate = g;
 }
 
-void reefmg_composite::axpy(int w, double c0, int a, double c1, int b, double c2)
+void reefmg_composite::axpyk(int w, int a, int b, int ks)
 {
     for(level &q : L)
-    q.dev->k_axpy3(0,w,float(c0),a,float(c1),b,float(c2));
+    q.dev->k_axpy3k(0,w,a,b,ks);
 }
 
-void reefmg_composite::axpy_dot(int w, double c0, int a, double c1, int b, double c2, int h)
+void reefmg_composite::axpyk_dot(int w, int a, int b, int h, int ks)
 {
     for(level &q : L)
-    q.dev->k_axpy3_dot(0,w,float(c0),a,float(c1),b,float(c2),h);
+    q.dev->k_axpy3k_dot(0,w,a,b,h,ks);
 }
 
 void reefmg_composite::dot2(int a, int b, int c, int d)
@@ -649,9 +651,21 @@ void reefmg_composite::dot2(int a, int b, int c, int d)
     q.dev->k_dot2(0,a,b,c,d);
 }
 
-// BiCGStab as reefmg_device::krylov, on all levels
-int reefmg_composite::solve(double tol, int maxit, double &rel)
+// the sums of all levels and one step of the scalars, on the device of level 0
+void reefmg_composite::reduce(int op, int first, float tol, float maxit, bool begin)
 {
+    gate(-1);
+    for(size_t l=1; l<L.size(); ++l)
+    L[0].dev->k_kadd(L[l].dev);
+    L[0].dev->k_kred(op,first,tol,maxit,begin);
+}
+
+// BiCGStab as reefmg_device::krylov_gpu, on all levels: the scalars and the stop on the device, as many iterations queued
+// as the last solve of the kind needed, one wait
+int reefmg_composite::solve(double tol, int maxit, double &rel, int kind)
+{
+    using namespace rmg_kern;
+
     MPI_Barrier(comm);
     int it = 0;
     rel = 1.0;
@@ -666,79 +680,68 @@ int reefmg_composite::solve(double tol, int maxit, double &rel)
         if(q.copy)
         std::memcpy(q.dev->arr(0,F),q.mem+q.lay->off[F],size_t(q.lay->sk)*nz*sizeof(float));
 
-        double bb=0.0, dum=0.0;
-        axpy(U,0.0,F,0.0,F,0.0);
+        gate(-1);
+        for(level &q : L)
+        q.dev->k_axpy3(0,U,0.0f,F,0.0f,F,0.0f);
         dot2(F,F,F,F);
-        dots(bb,dum);
+        reduce(RMG_KOP_INIT,1,float(tol),float(maxit),true);
 
-        const double bn = std::sqrt(std::max(bb,0.0));
-        double rho=1.0, alp=1.0, om=1.0, rho1=bb, rn=bn;
+        const float *ks = (const float*)L[0].dev->arr(0,RMG_KD)+2*RMG_DOTG;
+        int q=0, nb=std::max(batch[kind],1);
+        std::string err;
 
-        while(bn>0.0 && rn>tol*bn && it<maxit)
+        while(true)
         {
-            if(std::fabs(rho1)<1.0e-300)
-            break;
-
-            if(it==0)
-            axpy(PP,0.0,F,1.0,F,0.0);
-            else
+            for(int b=0; b<nb && q<maxit; ++b,++q)
             {
-                const double beta = (rho1/rho)*(alp/om);
-                axpy(PP,beta,R,1.0,V,-beta*om);
-            }
-            rho = rho1;
+                const int first = (q==0) ? 1 : 0;
 
-            prec(PP,Y);
-            apply(Y,V);
-            dot2(F,V,F,V);
-            double den;
-            if(!dots(den,dum) || std::fabs(den)<1.0e-300)
-            break;
-            alp = rho/den;
+                gate(RMG_KS_RUN);
+                axpyk(PP,first ? F : R,first ? F : V,RMG_KS_CP);
+                prec(PP,Y);
+                apply(Y,V);
+                dot2(F,V,F,V);
+                reduce(RMG_KOP_ALPHA,first,0.0f,0.0f,false);
 
-            if(it==0)
-            axpy_dot(R,0.0,F,1.0,V,-alp,R);
-            else
-            axpy_dot(R,1.0,V,-alp,V,0.0,R);
-            double ss;
-            if(!dots(ss,dum))
-            break;
-            const double sn = std::sqrt(std::max(ss,0.0));
-            if(sn<=tol*bn)
-            {
-                axpy(U,1.0,Y,alp,Y,0.0);
-                rn = sn;
-                ++it;
-                break;
+                gate(RMG_KS_RUN);
+                axpyk_dot(R,first ? F : V,V,R,RMG_KS_CS);
+                reduce(RMG_KOP_S,first,0.0f,0.0f,false);
+
+                gate(RMG_KS_RUN2);
+                prec(R,Z);
+                apply(Z,T);
+                dot2(T,T,T,R);
+                reduce(RMG_KOP_OMEGA,first,0.0f,0.0f,false);
+
+                gate(RMG_KS_RUN);
+                axpyk(U,Y,Z,RMG_KS_CX);
+                gate(RMG_KS_RUN2);
+                axpyk_dot(R,T,T,F,RMG_KS_CR);
+                reduce(RMG_KOP_R,0,0.0f,0.0f,true);
             }
 
-            prec(R,Z);
-            apply(Z,T);
-            dot2(T,T,T,R);
-            double tt, ts;
-            if(!dots(tt,ts))
-            break;
-            om = (tt>0.0) ? ts/tt : 0.0;
+            if(!L[0].dev->sync(err))
+            {
+                fprintf(stderr,"REEFMG device (N 16) failed: %s\n",err.c_str());
+                MPI_Abort(MPI_COMM_WORLD,-2771);
+            }
 
-            axpy(U,1.0,Y,alp,Z,om);
-            axpy_dot(R,1.0,T,-om,T,0.0,F);
-            double rr;
-            if(!dots(rr,rho1))
-            break;
-            rn = std::sqrt(std::max(rr,0.0));
-            ++it;
+            it = int(ks[RMG_KS_IT]);
+            const float rn = ks[RMG_KS_RN], bn = ks[RMG_KS_BN];
+            rel = (bn>0.0f) ? double(rn)/double(bn) : 0.0;
 
-            if(std::fabs(om)<1.0e-300)
+            if(ks[RMG_KS_DONE]!=0.0f || it>=maxit || q>=maxit || !(rel>tol))
             break;
+
+            nb = 1;
         }
 
-        std::string err;
-        L[0].dev->sync(err);
-        rel = bn>0.0 ? rn/bn : 0.0;
+        batch[kind] = std::max(it,1);
+        nsweep += 2*it-((ks[RMG_KS_HALF]!=0.0f) ? 1 : 0);
 
-        for(level &q : L)
-        if(q.copy)
-        std::memcpy(q.mem+q.lay->off[U],q.dev->arr(0,U),size_t(q.lay->sk)*nz*sizeof(float));
+        for(level &g : L)
+        if(g.copy)
+        std::memcpy(g.mem+g.lay->off[U],g.dev->arr(0,U),size_t(g.lay->sk)*nz*sizeof(float));
 
         tdev += MPI_Wtime()-t0;
     }
@@ -746,6 +749,20 @@ int reefmg_composite::solve(double tol, int maxit, double &rel)
     MPI_Bcast(&rel,1,MPI_DOUBLE,0,comm);
     MPI_Bcast(&it,1,MPI_INT,0,comm);
     return it;
+}
+
+double reefmg_composite::busy_time() const
+{
+    return (rank==0 && !L.empty()) ? L[0].dev->gpu_time() : 0.0;
+}
+
+std::string reefmg_composite::profile() const
+{
+    std::string r;
+    if(rank==0)
+    for(size_t l=0; l<L.size(); ++l)
+    r += "level "+std::to_string(l)+" and its coarse levels:\n"+L[l].dev->profile_report()+"\n";
+    return r;
 }
 
 std::string reefmg_composite::info() const

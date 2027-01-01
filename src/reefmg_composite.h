@@ -71,18 +71,23 @@ public:
     int place(int n,int i,int j) const;
     int stride(int l) const {return (int)L[l].lay->sk;}
 
-    //  the rows, activities and leaf flags are written (level 0: reefmg_core::coarsen): the coarse operators
-    void coarsen();
+    //  the rows, activities and leaf flags of all levels are written: the coarse operators.  changed: an activity or a
+    //  leaf flag of this rank has changed since the last call, or the device was used by the core of level 0 meanwhile
+    //  (the vectors are cleared then)
+    void coarsen(bool changed);
 
     //  A e = f (RMG_F of all levels, 0 at the unknowns that are no leaves) to the reduction tol; e in RMG_U.  The
-    //  iterations; rel: the reduction reached (single precision).  Collective
-    int solve(double tol,int maxit,double &rel);
+    //  iterations; rel: the reduction reached (single precision).  kind 0, 1: of two kinds of solve with their own
+    //  number of iterations queued at once.  Collective
+    int solve(double tol,int maxit,double &rel,int kind=0);
 
     int levels() const {return (int)L.size();}
     std::string info() const;
     long sweeps() const {return nsweep;}         // rank 0: the FAC sweeps and solves so far
     long solves() const {return nsolve;}
     double device_time() const {return tdev;}    // rank 0: the time in solve()
+    double busy_time() const;                    // rank 0: the time the device was busy (Metal)
+    std::string profile() const;                 // rank 0: by kernel, with REEFMG_DEVICE_PROFILE=1 (Metal)
 
 private:
     struct level
@@ -117,10 +122,11 @@ private:
     void apply(int x,int y);
     void prec(int r,int z);
     void vcycle(int l,int f,int u);
-    bool dots(double &a,double &b);
-    void axpy(int w,double c0,int a,double c1,int b,double c2);
-    void axpy_dot(int w,double c0,int a,double c1,int b,double c2,int h);
+    void gate(int g);
+    void axpyk(int w,int a,int b,int ks);
+    void axpyk_dot(int w,int a,int b,int h,int ks);
     void dot2(int a,int b,int c,int d);
+    void reduce(int op,int first,float tol,float maxit,bool begin);
 
     enum {AX_LEAF=0,AX_FILL=1,AX_SIB=3,AX_RES=5,AX_PRO=7};   // aux memory of a device; AX_RES: on the coarser level
 
@@ -136,6 +142,7 @@ private:
     MPI_Win win;
     double tdev;
     long nsweep=0, nsolve=0;
+    int batch[2]={1,1};
 };
 
 #endif

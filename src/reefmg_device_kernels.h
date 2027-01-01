@@ -904,6 +904,12 @@ inline void rmg_apply_mask(const rmg_lp P, int m, int r, int k, int mode,
     rmg_apply(P,m,r,k,mode,f,u,y,cp,cn,cs,cw,ce,ct,cb);
 }
 
+//  entry t of the partial sums of another level added
+inline void rmg_kadd(int t, device float *d, const device float *s)
+{
+    d[t] += s[t];
+}
+
 //  layer k of column t of a list of n columns: d = sum of w s (mode 0) or d += (mode 1) over the up to nm source columns
 //  of the list; li: the places of the columns in layer 0, the destination first, -1 none; lw the weights
 struct rmg_gp

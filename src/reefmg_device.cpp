@@ -473,7 +473,7 @@ bool reefmg_device::gated()
 {
     if(kgate<0)
     return false;
-    const float *ks=(gsel==1)? df_scalars() : (const float*)arr(0,RMG_KD)+2*RMG_DOTG;
+    const float *ks=(gsel==1)? df_scalars() : (const float*)mst->arr(0,RMG_KD)+2*RMG_DOTG;
     return ks[kgate]==0.0f;
 }
 
@@ -965,7 +965,7 @@ namespace
 
         bool sync(std::string &) override {return true;}
 
-        void join(reefmg_device*) override {}
+        void join(reefmg_device *m) override {mst=m;}
 
         void* aux(int id,long bytes) override
         {
@@ -1119,8 +1119,17 @@ namespace
                                 F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B));
         }
 
+        void k_kadd(reefmg_device *s) override
+        {
+            float *d=(float*)arr(0,RMG_KD);
+            const float *p=(const float*)s->arr(0,RMG_KD);
+            for(int t=0;t<2*RMG_DOTG;++t)
+            rmg_kern::rmg_kadd(t,d,p);
+        }
+
         void k_apply_mask(int f,int u,int y,int im) override
         {
+            if(gated()) return;
             const rmg_kern::rmg_lp P=lp(0);
             const int mode=(f>=0)? 1 : 0;
             const unsigned char *lf=(im>=0)? (const unsigned char*)aux(im,0) : A(0);
@@ -1133,6 +1142,7 @@ namespace
 
         void k_gather(int a,reefmg_device *s,int b,int il,int n,int nm,int mode) override
         {
+            if(gated()) return;
             reefmg_device_ref *S=static_cast<reefmg_device_ref*>(s);
             const rmg_kern::rmg_gp G={n,nm,mode,(int)lay[0].sk,(int)S->lay[0].sk};
             for(int k=0;k<desc[0].nz;++k)
@@ -1194,7 +1204,7 @@ namespace
             rmg_kern::rmg_vp V;
             V.c0=V.c1=V.c2=0.0f; V.n=(int)(lay[l].sk*desc[l].nz); V.g=RMG_DOTG; V.ks=ks;
             float *pw=F(l,w);
-            const float *pa=F(l,a), *pb=F(l,b), *k=F(0,RMG_KD)+2*RMG_DOTG;
+            const float *pa=F(l,a), *pb=F(l,b), *k=(const float*)mst->arr(0,RMG_KD)+2*RMG_DOTG;
             for(int t=0;t<V.n;++t)
             rmg_kern::rmg_axpy3k(V,(unsigned)t,pw,pa,pb,k);
         }
@@ -1206,7 +1216,7 @@ namespace
             V.c0=V.c1=V.c2=0.0f; V.n=(int)(lay[l].sk*desc[l].nz); V.g=RMG_DOTG; V.ks=ks;
             float *part=F(l,RMG_KD), *pw=F(l,w);
             for(int t=0;t<V.g;++t)
-            rmg_kern::rmg_axpy3k_dot(V,(unsigned)t,pw,F(l,a),F(l,b),F(l,h),part,part+2*RMG_DOTG);
+            rmg_kern::rmg_axpy3k_dot(V,(unsigned)t,pw,F(l,a),F(l,b),F(l,h),part,(const float*)mst->arr(0,RMG_KD)+2*RMG_DOTG);
         }
 
         void k_zero(int l,int a) override

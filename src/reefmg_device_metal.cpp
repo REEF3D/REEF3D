@@ -303,16 +303,26 @@ kernel void k_apply_mask(constant rmg_lp &P [[buffer(0)]], constant int &mode [[
                          const device float *cs [[buffer(7)]], const device float *cw [[buffer(8)]],
                          const device float *ce [[buffer(9)]], const device float *ct [[buffer(10)]],
                          const device float *cb [[buffer(11)]], const device unsigned char *lf [[buffer(12)]],
+                         constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                          uint3 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_apply_mask(P,int(g.x),int(g.y),int(g.z),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb,lf);
 }
 
 kernel void k_gather(constant rmg_gp &G [[buffer(0)]], device float *d [[buffer(1)]], const device float *s [[buffer(2)]],
                      const device int *li [[buffer(3)]], const device float *lw [[buffer(4)]],
+                     constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
                      uint2 g [[thread_position_in_grid]])
 {
+    if(gate>=0 && ks[gate]==0.0f) return;
     rmg_gather(G,int(g.x),int(g.y),d,s,li,lw);
+}
+
+kernel void k_kadd(device float *d [[buffer(1)]], const device float *s [[buffer(2)]],
+                   uint t [[thread_position_in_grid]])
+{
+    rmg_kadd(int(t),d,s);
 }
 
 kernel void k_apply_ring(constant rmg_lp &P [[buffer(0)]], constant int &mode [[buffer(1)]],
@@ -500,7 +510,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
     enum {PS_SMOOTH=0, PS_SMOOTH_H, PS_TAIL, PS_RESTRICT, PS_PROLONG, PS_COARSEN, PS_FACTOR, PS_FACTOR_H,
           PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT,
           PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC,
-          PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING, PS_KRED, PS_APPLY_MASK, PS_GATHER,
+          PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING, PS_KRED, PS_APPLY_MASK, PS_GATHER, PS_KADD,
           PS_N1,                                        // the kernels of the first library
           PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P, PS_DF_STEP,
           PS_N2,                                        // the double-float library ends, the tile's begins
@@ -509,7 +519,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                                 "k_coarsen","k_factor","k_factor_h","k_wrap","k_zero",
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
                                 "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc",
-                                "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring","k_kred","k_apply_mask","k_gather",
+                                "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring","k_kred","k_apply_mask","k_gather","k_kadd",
                                 "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p","k_df_step","k_tile"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
@@ -855,7 +865,11 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
 
         long memory_bytes() const override {return bytes;}
 
-        void join(reefmg_device *m) override {st=static_cast<reefmg_device_metal*>(m)->st;}
+        void join(reefmg_device *m) override
+        {
+            mst=m;
+            st=static_cast<reefmg_device_metal*>(m)->st;
+        }
 
         void* aux(int id,long nb) override
         {
@@ -1166,6 +1180,16 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             dispatch3(e,PS_APPLY_MASK,P.hh,2*P.nx,P.nz);
         }
 
+        void k_kadd(reefmg_device *s) override
+        {
+            reefmg_device_metal *S=static_cast<reefmg_device_metal*>(s);
+            obj e=begin(PS_KADD,0);
+            const int v[]={RMG_KD};
+            bind(e,0,v,1,1);
+            msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),S->buf[0],(nsuint)(S->lbase[0]+S->lay[0].off[RMG_KD]),(nsuint)2);
+            dispatch1(e,PS_KADD,2L*RMG_DOTG);
+        }
+
         void k_gather(int a,reefmg_device *s,int b,int il,int n,int nm,int mode) override
         {
             if(n<=0) return;
@@ -1421,6 +1445,12 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                             (nsuint)(lbase[0]+lay[0].off[RMG_DD]+2L*RMG_DFGMAX*8) :
                             ((desc[0].kry && !lay.empty())?
                             (nsuint)(lbase[0]+lay[0].off[RMG_KD]+2L*RMG_DOTG*4) : (nsuint)lbase[0]);
+            //  a joined device (join): the scalars of the device it is joined to
+            const reefmg_device_metal *M=static_cast<const reefmg_device_metal*>(mst);
+            if(M!=this)
+            msg<void>(st->enc,RMG_SEL("setBuffer:offset:atIndex:"),M->buf[0],
+                      (nsuint)(M->lbase[0]+M->lay[0].off[RMG_KD]+2L*RMG_DOTG*4),(nsuint)30);
+            else
             msg<void>(st->enc,RMG_SEL("setBuffer:offset:atIndex:"),buf[0],ko,(nsuint)30);
             return st->enc;
         }
