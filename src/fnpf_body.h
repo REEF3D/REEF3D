@@ -101,7 +101,7 @@ public:
     virtual void amr_grids(lexer*, ghostcell*){}
     virtual void amr_geometry(lexer*, fdm_fnpf*, ghostcell*){}
     virtual void amr_post_solve(lexer*, fdm_fnpf*, ghostcell*, double*){}
-    virtual void amr_surface(lexer*, ghostcell*, int, slice&, slice&){}
+    virtual void amr_surface(lexer*, ghostcell*, int, slice&, slice&, int){}
     virtual void amr_bodies(std::vector<sixdof_obj*>&){}
 
     // checkpoints (P 48, I 45): the state of the bodies (the same on all ranks) as a blob, the arrays

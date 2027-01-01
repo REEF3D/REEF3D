@@ -1528,7 +1528,7 @@ void fnpf_amr::stage_surface(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &Se, s
         }
 
         if(body!=nullptr && !stage_ring())
-        body->amr_surface(pc->pp,pgc,id,sval(id,s,0),sval(id,s,1));
+        body->amr_surface(pc->pp,pgc,id,sval(id,s,0),sval(id,s,1),s);
     }
 
     auto sel = [&](int g, int m) -> slice& { return sval(g,s,m); };
@@ -1823,7 +1823,7 @@ void fnpf_amr::stage_damp_coast(int l, ghostcell *pgc, int s)
 
     if(body!=nullptr)
     for(int id : lev[l])
-    body->amr_surface(FP(id)->pp,pgc,id,sval(id,s,0),sval(id,s,1));
+    body->amr_surface(FP(id)->pp,pgc,id,sval(id,s,0),sval(id,s,1),s);
 }
 
 // A 350 1: the implicit damping of the stage value m (0 eta, 1 Fifsf) of stage s with the breaking

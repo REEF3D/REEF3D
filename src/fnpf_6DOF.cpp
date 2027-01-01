@@ -338,6 +338,8 @@ void fnpf_6DOF::initialize(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
 void fnpf_6DOF::stage(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf, slice &Keta, slice &Kfi, int iter)
 {
+    stage_now = iter;
+    
     // loads from the current state (Fi, eta, sigma grid of the previous stage) and its
     // tendencies, then the body RK stage; the geometry follows with the next phi solve
     if(!initialized)
@@ -466,8 +468,37 @@ void fnpf_6DOF::post_solve(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f)
 
 void fnpf_6DOF::surface(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, slice &Fifsf, int gcval_eta, int gcval_fifsf)
 {
-    if(initialized)
+    if(!initialized)
+    return;
+    
+    if(deck_source(g0,eta,Fifsf,stage_now))
+    {
+    pgc->gcsl_start4(p,eta,gcval_eta);
+    pgc->gcsl_start4(p,Fifsf,gcval_fifsf);
+    }
+    
     footprint(g0,pgc,eta,Fifsf,gcval_eta,gcval_fifsf);
+}
+
+// X 27: the water that ran onto the decks over the last step leaves the stage values of this one, with the weights of
+// the Runge-Kutta scheme: the step takes all of it. Not with A 310 5 (theta)
+bool fnpf_6DOF::deck_source(fnpf_6DOF_grid &G, slice &eta, slice &Fifsf, int s)
+{
+    if(G.p->X27<=0)
+    return false;
+    
+    const double w = G.p->A310==3 ? (s==0 ? 1.0 : (s==1 ? 0.25 : 2.0/3.0)) : (G.p->A310==4 ? (s<2 ? 0.5 : 1.0) : 0.0);
+    bool any = false;
+    
+    if(w>0.0)
+    for(int nb=0; nb<nbody; ++nb)
+    if(fb_obj[nb]->deck_exchange())
+    {
+    fb_obj[nb]->deck_source(G.p,G.c,eta,Fifsf,w*G.p->dt,G.l0);
+    any = true;
+    }
+    
+    return any;
 }
 
 void fnpf_6DOF::velocity(lexer *p, fdm_fnpf *c, ghostcell *pgc)
@@ -2579,7 +2610,7 @@ void fnpf_6DOF::amr_post_solve(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f)
 }
 
 // patch stage values: footprint extension on the patch
-void fnpf_6DOF::amr_surface(lexer *p, ghostcell *pgc, int id, slice &eta, slice &Fifsf)
+void fnpf_6DOF::amr_surface(lexer *p, ghostcell *pgc, int id, slice &eta, slice &Fifsf, int s)
 {
     if(!initialized)
     return;
@@ -2590,6 +2621,7 @@ void fnpf_6DOF::amr_surface(lexer *p, ghostcell *pgc, int id, slice &eta, slice 
         reefamr_comms_off guard(pgc);
         const int ge = (G.p->j_dir==0) ? 155 : 55;
         const int gf = (G.p->j_dir==0) ? 160 : 60;
+        deck_source(G,eta,Fifsf,s);
         footprint(G,pgc,eta,Fifsf,ge,gf);
     }
 }

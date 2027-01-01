@@ -147,6 +147,8 @@ double fnpf_deck_layer::volume() const
 
 void fnpf_deck_layer::step(double dt, const std::vector<state> &out, const std::vector<double> &g)
 {
+    rin.assign(edge.size(),0.0);
+    
     if(n==0)
     return;
     
@@ -264,6 +266,7 @@ double fnpf_deck_layer::substep(double tleft, const std::vector<state> &out, con
         fn[q] -= sg*(f[1] + 0.5*gn*(h[q]*h[q]-hl*hl))/len;
         ft[q] -= f[2]/len;
         q_in -= f[0]*(d==0 ? dy : dx);
+        rin[e] -= dt*f[0]*(d==0 ? dy : dx);
     }
     
     double lost = 0.0;

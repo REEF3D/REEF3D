@@ -434,7 +434,7 @@ void fnpf_amr::sub_stage(lexer *p, ghostcell *pgc, int l, int k, int s, double d
         }
 
         if(body!=nullptr && !stage_ring())
-        body->amr_surface(pc->pp,pgc,id,sval(id,s,0),sval(id,s,1));
+        body->amr_surface(pc->pp,pgc,id,sval(id,s,0),sval(id,s,1),s);
     }
 
     // the cells around the patches at the time of the stage output, the parent interpolated in

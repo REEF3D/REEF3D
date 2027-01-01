@@ -141,7 +141,7 @@ public:
     void amr_grids(lexer*, ghostcell*) override;
     void amr_geometry(lexer*, fdm_fnpf*, ghostcell*) override;
     void amr_post_solve(lexer*, fdm_fnpf*, ghostcell*, double*) override;
-    void amr_surface(lexer*, ghostcell*, int, slice&, slice&) override;
+    void amr_surface(lexer*, ghostcell*, int, slice&, slice&, int) override;
     void amr_bodies(vector<sixdof_obj*>&) override;
     
     // mesh refinement with subcycling (fnpf_amr G 7 1, fnpf_6DOF_sub.cpp): the finest level
@@ -182,6 +182,8 @@ private:
     void body_velocities(fnpf_6DOF_grid&, ghostcell*);
     void hull_velocities(fnpf_6DOF_grid&);
     void hull_columns(fnpf_6DOF_grid&);
+    bool deck_source(fnpf_6DOF_grid&, slice &eta, slice &Fifsf, int s);
+    int stage_now = 0;
     // the water around the bodies whose momentum gives the part rho/2 |u|^2 of the loads
     void momentum_zones(lexer*, ghostcell*);
     void ini(lexer*, fdm_fnpf*, ghostcell*);

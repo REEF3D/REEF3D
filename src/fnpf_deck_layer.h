@@ -54,6 +54,8 @@ public:
     bool dry() const;
     double volume() const;
     double inflow() const {return in;}     // the volume that came in over the rim less what ran off
+    double rim_length(int e) const {return edge[e].d/2==0 ? dy : dx;}
+    double rim_inflow(int e) const {return e<(int)rin.size() ? rin[e] : 0.0;}     // over one face in the last step
     double depth(int q) const {return h[q];}
     double area() const {return dx*dy;}
     int cells() const {return n;}
@@ -66,7 +68,7 @@ private:
     int nx=0, ny=0, n=0;
     double x0=0.0, y0=0.0, dx=1.0, dy=1.0, in=0.0;
     std::vector<signed char> deck;
-    std::vector<double> zb, fh, fu, fv;
+    std::vector<double> zb, fh, fu, fv, rin;
     std::vector<face> edge;
 };
 

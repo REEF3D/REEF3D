@@ -225,15 +225,23 @@ public:
     
     // X 27: the water on the decks with freeboard and its load (6DOF_obj_fnpf_deck.cpp), once per time step
     void deck_step(lexer*, fdm_fnpf*, ghostcell*, const double *psi0);
+    // what runs onto the deck leaves the waves around it, what runs off comes back: the change of a stage value
+    void deck_source(lexer*, fdm_fnpf*, slice &eta, slice &Fifsf, double dt, bool l0);
+    bool deck_exchange() const {return !dk_s.empty();}     // alike on all ranks
     double deck_volume() {const double v=dk_max; dk_max=0.0; return v;}    // the largest since the last call
     
 private:
     void deck_ini(lexer*, ghostcell*);
     void deck_strips();
+    void deck_source_ini(lexer*, fdm_fnpf*, ghostcell*, const std::vector<char> &wall, const std::vector<Eigen::Vector3d> &P, const std::vector<double> &ho, double dt);
+    template<class F> void deck_samples(lexer*, fdm_fnpf*, F);
     fnpf_deck_layer dk;
     bool dk_ini=false;
     std::vector<double> dk_h, dk_hu, dk_hv;     // the layer of a checkpoint until deck_ini
     std::vector<double> dk_w;                              // the load on every cell of the deck (deck_strips)
+    struct deck_face { double x, y, ox, oy, len, L, q; };  // a face of the rim, outwards, its length, the width and the volume rate of the source
+    std::vector<deck_face> dk_s;
+    std::vector<double> dk_S;                              // the source on level 0 [m/s]
     double dk_F[6]={0.0,0.0,0.0,0.0,0.0,0.0}, dk_lim[4]={0.0,0.0,0.0,0.0}, dk_t=-1.0e20, dk_max=0.0;
     Eigen::Matrix<double,6,1> dk_v = Eigen::Matrix<double,6,1>::Zero();
     
