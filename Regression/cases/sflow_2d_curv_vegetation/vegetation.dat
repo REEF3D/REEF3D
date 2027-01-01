@@ -1,0 +1,21 @@
+# a curvilinear bend: grass everywhere, reed in a box, a box where the plants see the depth mean speed (waves)
+patch grass
+  box -1e5 1e5 -1e5 1e5
+  height 0.3
+  diameter 0.004
+  density 300
+  cd 1.2
+end
+patch reed
+  box -1e5 0 -1e5 10
+  height 5
+  diameter 0.01
+  density 40
+end
+patch mean
+  box 0 1e5 20 1e5
+  height 0.5
+  diameter 0.01
+  density 100
+  waves
+end

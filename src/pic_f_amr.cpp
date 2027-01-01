@@ -71,6 +71,7 @@ pic_f::pic_f(lexer *p, pic_f *b, reini *ppreini, ioflow *ppflow)
     fmarg = p->margin;
     grid_ini(p);
     npd = b->npd;
+    inair = b->inair;
     npc = b->npc;
 
     printtime = 0.0;
@@ -483,14 +484,26 @@ void pic_f_amr::start(lexer *p, fdm *a, ghostcell *pgc)
     // the velocities at the positions of the start of the step (N 40 5: the particles are still there)
     const bool onestep = p->N40==5;
 
+    g0->air_ini(p,pgc);
+
     each([&](pic_f &f, lexer *q, fdm *fa, int)
     {
+        if(f.inair)
+        f.tear(q,fa,*g0->wind,g0->dtvelocity>0.0 ? g0->dtvelocity : p->dt);
         if(!onestep)
         f.swap_xn();
         f.g2p(q,fa);
         if(!onestep)
         f.swap_xn();
     });
+
+    // the drag of the air on the drops of all grids (pic_air)
+    if(g0->inair)
+    {
+        std::vector<pic_f*> all;
+        each([&all](pic_f &f, lexer*, fdm*, int) { all.push_back(&f); });
+        g0->air_drag(p,pgc,all);
+    }
 
     // N 40 5: the particles move with the projected velocity (pic_f::start); xn: where they took it (ghosts)
     if(onestep)

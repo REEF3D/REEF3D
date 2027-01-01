@@ -377,6 +377,11 @@ private:
     field2 *vr, *My[3], *roy[3];
     field3 *wr, *Mz[3], *roz[3];
     density *pd;
+
+    // N 70: the momentum the front loses between the mass flux and the level set, back to its column (momentum_column.cpp)
+    bool columns = false;
+    std::vector<double> lost[2];
+    void column_return(lexer*, fdm*, ghostcell*, int c, field&, const std::vector<double>&);
     double ro_threshold;
     double val;
     int gcval_ro;

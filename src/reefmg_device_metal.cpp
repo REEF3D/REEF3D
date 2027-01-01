@@ -164,6 +164,47 @@ kernel void k_df_step(constant rmg_dfk &K [[buffer(0)]], const device rmg_df *pa
     rmg_df_step(K,tid,tg,part,s,sh);
 }
 
+//  the outer iteration of the composite solve of a refined grid
+kernel void k_dx_resid(constant rmg_lp &P [[buffer(0)]], constant float &sc [[buffer(1)]],
+                       const device rmg_df *b [[buffer(2)]], const device rmg_df *x [[buffer(3)]], device float *f [[buffer(4)]],
+                       const device unsigned char *cls [[buffer(5)]],
+                       const device float *mc [[buffer(6)]], const device float *mcl [[buffer(7)]],
+                       const device float *ml [[buffer(8)]], const device float *mll [[buffer(9)]],
+                       uint3 g [[thread_position_in_grid]])
+{
+    rmg_dx_resid(P,sc,int(g.x),int(g.y),b,x,f,cls,mc,mcl,ml,mll);
+}
+
+kernel void k_dx_rows(constant rmg_dxr &G [[buffer(0)]], const device int *li [[buffer(1)]], const device rmg_df *cf [[buffer(2)]],
+                      const device rmg_df *b [[buffer(3)]], const device rmg_df *x [[buffer(4)]], device float *f [[buffer(5)]],
+                      uint t [[thread_position_in_grid]])
+{
+    rmg_dx_rows(G,int(t),li,cf,b,x,f);
+}
+
+kernel void k_dx_gather(constant rmg_gp &G [[buffer(0)]], device rmg_df *d [[buffer(1)]], const device rmg_df *s [[buffer(2)]],
+                        const device int *li [[buffer(3)]], const device float *lw [[buffer(4)]],
+                        uint3 g [[thread_position_in_grid]])
+{
+    rmg_dx_gather(G,int(g.x),int(g.y),d,s,li,lw);
+}
+
+kernel void k_dx_add(constant float &s [[buffer(0)]], device rmg_df *x [[buffer(1)]], const device float *u [[buffer(2)]],
+                     const device unsigned char *lf [[buffer(3)]], uint t [[thread_position_in_grid]])
+{
+    rmg_dx_add(int(t),s,x,u,lf);
+}
+
+kernel void k_dx_coef(constant rmg_lp &P [[buffer(0)]], constant int &full [[buffer(1)]],
+                      const device unsigned char *cls [[buffer(2)]], const device float *mc [[buffer(3)]],
+                      const device float *ml [[buffer(4)]],
+                      device float *cp [[buffer(5)]], device float *cn [[buffer(6)]], device float *cs [[buffer(7)]],
+                      device float *cw [[buffer(8)]], device float *ce [[buffer(9)]], device float *ct [[buffer(10)]],
+                      device float *cb [[buffer(11)]], uint3 g [[thread_position_in_grid]])
+{
+    rmg_dx_coef(P,full,int(g.x),int(g.y),cls,mc,ml,cp,cn,cs,cw,ce,ct,cb);
+}
+
 )MSL";
 
     const char *rmg_metal_entries = R"MSL(
@@ -513,6 +554,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
           PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING, PS_KRED, PS_APPLY_MASK, PS_GATHER, PS_KADD,
           PS_N1,                                        // the kernels of the first library
           PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P, PS_DF_STEP,
+          PS_DX_RESID, PS_DX_ROWS, PS_DX_GATHER, PS_DX_ADD, PS_DX_COEF,
           PS_N2,                                        // the double-float library ends, the tile's begins
           PS_TILE=PS_N2, PS_N};
     const char *ps_names[PS_N]={"k_smooth","k_smooth_h","k_tail","k_restrict","k_prolong",
@@ -520,7 +562,8 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
                                 "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc",
                                 "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring","k_kred","k_apply_mask","k_gather","k_kadd",
-                                "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p","k_df_step","k_tile"};
+                                "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p","k_df_step",
+                                "k_dx_resid","k_dx_rows","k_dx_gather","k_dx_add","k_dx_coef","k_tile"};
 
     //  ------------------------------------------- Objective-C runtime, by hand
     typedef void* obj;                 // id
@@ -882,6 +925,100 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                 if(!auxb[id]){failed=true; fail=e;}
             }
             return auxb[id]? contents(auxb[id]) : nullptr;
+        }
+
+        bool aux_use(int id,void *p,long nb) override
+        {
+            if(id>=(int)auxb.size()) auxb.resize(id+1,nullptr);
+            release(auxb[id]);
+            auxb[id]=nullptr;
+            if(!p) return true;
+            const long page=sysconf(_SC_PAGESIZE)>0? sysconf(_SC_PAGESIZE) : 16384;
+            auxb[id]=msg<obj>(ctx.device,RMG_SEL("newBufferWithBytesNoCopy:length:options:deallocator:"),
+                              p,(nsuint)((nb+page-1)/page*page),MTL_STORAGE_SHARED,(void*)nullptr);
+            return auxb[id]!=nullptr;
+        }
+
+        bool dx_ready(std::string &err) override {return df_pipelines(ctx,err);}
+
+        //  the outer iteration of the composite solve: memory of aux id at byte offset o as buffer i
+        void bind_aux(obj e,int id,long o,int i)
+        {
+            msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),auxb[id],(nsuint)o,(nsuint)i);
+        }
+
+        void k_dx_gather(int id,const rmg_dxlay &D,reefmg_device *s,const rmg_dxlay &S,int il,int n,int nm) override
+        {
+            if(n<=0) return;
+            reefmg_device_metal *G0=static_cast<reefmg_device_metal*>(s);
+            const rmg_kern::rmg_gp G={n,nm,0,(int)lay[0].sk,(int)G0->lay[0].sk};
+            obj e=begin(PS_DX_GATHER,0);
+            bytes_at(e,&G,sizeof(G),0);
+            bind_aux(e,id,D.x,1);
+            G0->bind_to(e,id,S.x,2);
+            bind_aux(e,il,0,3);
+            bind_aux(e,il+1,0,4);
+            dispatch3(e,PS_DX_GATHER,n,desc[0].nz,1);
+        }
+
+        void bind_to(obj e,int id,long o,int i) {bind_aux(e,id,o,i);}
+
+        void k_dx_resid(int id,const rmg_dxlay &D,float sc) override
+        {
+            const rmg_kern::rmg_lp P=lp(0);
+            obj e=begin(PS_DX_RESID,0);
+            bytes_at(e,&P,sizeof(P),0);
+            bytes_at(e,&sc,sizeof(sc),1);
+            bind_aux(e,id,D.b,2);
+            bind_aux(e,id,D.x,3);
+            const int v[]={RMG_F};
+            bind(e,0,v,1,4);
+            bind_aux(e,id,D.cls,5);
+            bind_aux(e,id,D.mc,6);
+            bind_aux(e,id,D.mcl,7);
+            bind_aux(e,id,D.ml,8);
+            bind_aux(e,id,D.mll,9);
+            dispatch3(e,PS_DX_RESID,P.hh,2*P.nx,1);
+        }
+
+        void k_dx_rows(int id,const rmg_dxlay &D,int ir,long oi,long oc,int n,int w,int cap,float sc) override
+        {
+            if(n<=0) return;
+            const rmg_kern::rmg_dxr G={n,w,cap,sc};
+            obj e=begin(PS_DX_ROWS,0);
+            bytes_at(e,&G,sizeof(G),0);
+            bind_aux(e,ir,oi,1);
+            bind_aux(e,ir,oc,2);
+            bind_aux(e,id,D.b,3);
+            bind_aux(e,id,D.x,4);
+            const int v[]={RMG_F};
+            bind(e,0,v,1,5);
+            dispatch1(e,PS_DX_ROWS,n);
+        }
+
+        void k_dx_add(int id,const rmg_dxlay &D,float s,int im) override
+        {
+            obj e=begin(PS_DX_ADD,0);
+            bytes_at(e,&s,sizeof(s),0);
+            bind_aux(e,id,D.x,1);
+            const int v[]={RMG_U};
+            bind(e,0,v,1,2);
+            bind_aux(e,im,0,3);
+            dispatch1(e,PS_DX_ADD,lay[0].sk*desc[0].nz);
+        }
+
+        void k_dx_coef(int id,const rmg_dxlay &D,int full) override
+        {
+            const rmg_kern::rmg_lp P=lp(0);
+            obj e=begin(PS_DX_COEF,0);
+            bytes_at(e,&P,sizeof(P),0);
+            bytes_at(e,&full,sizeof(full),1);
+            bind_aux(e,id,D.cls,2);
+            bind_aux(e,id,D.mc,3);
+            bind_aux(e,id,D.ml,4);
+            const int c[]={RMG_P,RMG_N,RMG_S,RMG_W,RMG_E,RMG_T,RMG_B};
+            bind(e,0,c,7,5);
+            dispatch3(e,PS_DX_COEF,P.hh,2*P.nx,1);
         }
 
         bool one_buffer() const override {return onebuf;}

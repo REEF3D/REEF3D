@@ -100,6 +100,9 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
 {
     sixdof_prof::scope ps_(sixdof_prof::other);
     
+    const bool box = boxed(p,a);
+
+    if(!box)
     setup(p,a,pgc);
     
     // external dynamics (REEF3D::CORAL): the bodies are connected before their first stage
@@ -143,8 +146,20 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
         
         fb_obj[nb]->amr_own = (fbown!=nullptr) ? fbown->V : nullptr;
         
+        if(!box)
+        {
         fb_obj[nb]->update_forcing(p,a,pgc,uvel,vvel,wvel,fx,fy,fz,iter);
-        
+        fb_obj[nb]->box_forced(p);
+        }
+
+        else
+        {
+            fb_obj[nb]->forcing_box(p,a,pgc);
+
+            if(!list_only)
+            fb_obj[nb]->forcing_fields(p,uvel,vvel,wvel,fx,fy,fz,iter);
+        }
+
         if(finalize)
         fb_obj[nb]->deform_step_end();
         
@@ -184,16 +199,18 @@ void sixdof_cfd::start_cfd(lexer* p, fdm* a, ghostcell* pgc, int iter, field &uv
     for (int nb=0; nb<number6DOF;++nb)
     fb_obj[nb]->actuator_forcing(p,a,pgc,fx,fy,fz);
     
-    // ghostcell update
+    // ghostcell update (in a box: momentum_forcing does it where a flag has changed)
+    if(!box)
     pgc->gcdf_update(p,a);
 }
 
-// X 14 11: the added mass of the hull on the grid (one body, driver_logic_cfd)
+// X 14 11: the added mass of the hull on the grid (one body with free degrees of freedom, driver_logic_cfd)
 void sixdof_cfd::added_mass_cfd(lexer *p, fdm *a, ghostcell *pgc, solver *psolv)
 {
     sixdof_prof::scope ps_(sixdof_prof::motion);
-    if(number6DOF==1 && !amr_predict)
-    fb_obj[0]->added_mass_cfd(p,a,pgc,psolv);
+    if(!amr_predict)
+    for(int nb=0; nb<number6DOF; ++nb)
+    fb_obj[nb]->added_mass_cfd(p,a,pgc,psolv);
 }
 
 void sixdof_cfd::start_sflow(lexer *p, fdm2D *b, ghostcell *pgc, int iter, slice &fsglobal, slice &P, slice &Q, slice &w, slice &fx, slice &fy, slice &fz, bool finalize)

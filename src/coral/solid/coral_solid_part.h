@@ -116,6 +116,10 @@ namespace coral
         // modes; forces on them (global) as generalized forces
         void surface_motion(const model&, std::vector<Vec3> &x, std::vector<Vec3> *v=nullptr, std::vector<Vec3> *a=nullptr) const;
         void add_surface_forces(const model&, const std::vector<Vec3> &F, VecX &f) const;
+        // the forces (global) and moments (body axes) on every interface, the ground's too: of the part itself, and of such forces
+        // (without modes)
+        VecX interface_forces(const model&) const;
+        VecX interface_forces(const model&, const std::vector<Vec3> &F) const;
         Mat3 frame(const model&) const;                                     // rotation of the part since the reference
         Vec3 frame_origin(const model&) const;                              // centre of the body of the first interface (or of the ground's)
         // surface nodes in the middle of an edge, and the ends of the edge (second-order elements)

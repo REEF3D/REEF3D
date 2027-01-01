@@ -56,6 +56,21 @@ bool cfd_geometry_fixed(lexer*);
 // a comparison left out because of it was wrong (mode 2)
 void cfd_share_complain(const char *what);
 
+// One floating body that moves in a grid without solids and bed (N 60 on one rank, sixdof_obj_cfd::box_on): its level
+// set fb, the shares fbh1-5, fbw1-3 and the flags made from them differ from those of the step before in the cells
+// b = is, ie, js, je, ks, ke only (the hull before and now with the band of the forcing).
+//   moved: the body wrote the fields of these cells; done: the flags of the grid are those of the fields (from the first
+//   call on, after an update of the whole grid, the boxes are good); drop: the whole grid again
+//   changed: the cells written since the last done(); hull: the cells of the body now. false: the whole grid
+struct cfd_body_box
+{
+    static void moved(const double *fb, const int *cells, const int *now);
+    static void done();
+    static void drop();
+    static bool changed(const double *fb, int *b);
+    static bool hull(const double *fb, int *b);
+};
+
 struct cfd_share
 {
     enum {PHI, PRESS, VISC, EDDY, N};

@@ -33,6 +33,7 @@ Author: Hans Bihs
 #include"seastate_sflow.h"
 #include"sflow_curv.h"
 #include"gcsl_side.h"
+#include"open_edge.h"
 
 // the jump of the depth at a face in the mass flux. Under the rigid hull (X 402 2) the states hold the pressure head, whose
 // jump is (h + lid)/h times that of the water level (sixdof_sflow::sflow_hull_rigid)
@@ -806,13 +807,13 @@ void sflow_HLL::flux_bc(lexer *p, fdm2D *b, int ipol)
     b->wave->flux_bc(p,b,ipol,Fx);
     
     // iowave Riemann / Flather / clamped edges (B 520 methods 3-6): the ghost cells hold the
-    // boundary state, physical flux of the ghost state
+    // boundary state, physical flux of the ghost state (the faces of solids inside the grid are walls, open_edge.h)
     if(p->open_xm==1 || p->open_xp==1 || p->open_ym==1 || p->open_yp==1)
     GCSL4LOOP
     {
     cs = p->gcbsl4[n][3];
     
-    if((cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1))
+    if(open_edge(p,cs,p->gcbsl4[n][4],p->gcbsl4[n][0],p->gcbsl4[n][1]))
     side_flux(p->gcbsl4[n][0],p->gcbsl4[n][1],cs);
     }
 }

@@ -763,6 +763,8 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     if(pgod!=nullptr)
     pgod->consistent_set(frk1,0.0);
 
+    columns = (p->N70>0 && pgod!=nullptr && !conservative);
+
     // N 60, one step on one rank with the projection on the device and nothing that forces: the
     // velocities stay on the device from the diffusion to the projection (idiff2_FS_device::hold). Between
     // the two the host has them in the cells next to ghost cells only, which is all the ghost cell
@@ -771,7 +773,7 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     static const bool holdenv = [](){const char *e=getenv("REEF3D_CFD_DEVICE_HOLD"); return !(e!=nullptr && e[0]=='0');}();
     idiff2_FS_device *hd = nullptr;
 
-    if(holdenv && forcing==1 && stages==1 && !conservative && devpred_ok(p,pvrans,s) && turb_nosource(p,pturb) && p->B240==0
+    if(holdenv && !columns && forcing==1 && stages==1 && !conservative && devpred_ok(p,pvrans,s) && turb_nosource(p,pturb) && p->B240==0
        && dynamic_cast<godunov_device*>(pconvec)!=nullptr && ppress->device_projection(p))
     hd = dynamic_cast<idiff2_FS_device*>(pdiff);
 
@@ -783,7 +785,7 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
 
         quiet_pre = forcing_state(p,a,pgc,p6dof,pfsi);
 
-        if(quiet_pre!=QUIET && !(quiet_pre==STATIC && fon))
+        if(quiet_pre!=QUIET && !((quiet_pre==STATIC || quiet_pre==BODY) && fon))
         hd = nullptr;
     }
 
@@ -811,6 +813,12 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     field &uout = velout(a,0,s);
     field &vout = velout(a,1,s);
     field &wout = velout(a,2,s);
+
+    if(columns)
+    {
+    column_return(p,a,pgc,0,uout,lost[0]);
+    column_return(p,a,pgc,1,vout,lost[1]);
+    }
 
     if(conservative)
     {
@@ -1614,7 +1622,16 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         gd->keep_result(true);
         }
 
+        if(columns && c<2)
+        {
+        lost[c].assign(size_t(p->imax)*p->jmax*p->kmax,0.0);
+        pconvec->lost_to(lost[c].data());
+        }
+
         convection_start(p,a,c,uin,U,V,W);
+
+        if(columns)
+        pconvec->lost_to(nullptr);
 
         if(gd!=nullptr)
         gd->keep_result(false);

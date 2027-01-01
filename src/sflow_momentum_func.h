@@ -58,6 +58,7 @@ public:
 	sflow_momentum_func(lexer*, fdm2D*, ghostcell*, sflow_HLL*, sflow_signal_speed*, sflow_reconstruct*, 
                         sflow_diffusion*, sflow_pressure*, solver2D*, solver2D*, ioflow*, sflow_fsf*, sflow_forcing*, sixdof*);
 	virtual ~sflow_momentum_func();
+    static void io_faces(lexer*, fdm2D*);     // P, Q of the in- and outflow faces (Qin2D, Qout2D)
     
     void ini(lexer*, fdm2D*, ghostcell*) override final;
     void device_fields(lexer*, fdm2D*, ghostcell*) override final;

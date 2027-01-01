@@ -23,6 +23,8 @@ Author: Hans Bihs
 #include"nhflow_curv.h"
 #include"sediment_curv.h"
 #include"sflow_curv.h"
+#include"open_edge.h"
+#include"nhflow_solid_map.h"
 #include"lexer.h"
 #include"fdm_nhf.h"
 #include"slice.h"
@@ -185,6 +187,12 @@ void nhflow_curv::lapcoef(lexer *p, int ii, int jj, double &cIp, double &cIm, do
     sflow_curv::lapcoef(p,ii,jj,cIp,cIm,cJp,cJm);
 }
 
+// the column (a,b) is a solid inside the grid
+static inline bool solid_column(const lexer *p, int a, int b)
+{
+    return nhflow_solid_map::at(p,(a-p->imin)*p->jmax + (b-p->jmin));
+}
+
 void nhflow_curv::pgrad_layer(lexer *p, const double *P, int ii, int jj, int kk, double &px, double &py)
 {
     auto L = [&](int a, int b)
@@ -192,7 +200,9 @@ void nhflow_curv::pgrad_layer(lexer *p, const double *P, int ii, int jj, int kk,
         const int q = (a-p->imin)*p->jmax*p->kmaxF + (b-p->jmin)*p->kmaxF + kk-p->kmin;
         return 0.5*(P[q+1] + P[q]);
     };
-    grad5(p,ii,jj,L(ii+1,jj),L(ii-1,jj),L(ii,jj+1),L(ii,jj-1),px,py);
+    // a solid inside the grid (nhflow_solid_map.h): dp/dn = 0
+    auto N = [&](int a, int b) { return solid_column(p,a,b) ? L(ii,jj) : L(a,b); };
+    grad5(p,ii,jj,N(ii+1,jj),N(ii-1,jj),N(ii,jj+1),N(ii,jj-1),px,py);
 }
 
 double nhflow_curv::divh_level(lexer *p, fdm_nhf *d, const double *U, const double *V, int ii, int jj, int kk)
@@ -206,9 +216,28 @@ double nhflow_curv::divh_level(lexer *p, fdm_nhf *d, const double *U, const doub
     auto li = [&](const double *f, int a, int b) { return (1.0-faci)*f[C(a,b,kk)] + (kk==0 ? 0.0 : faci*f[C(a,b,kk-1)]); };
     auto lj = [&](const double *f, int a, int b) { return (1.0-facj)*f[C(a,b,kk)] + (kk==0 ? 0.0 : facj*f[C(a,b,kk-1)]); };
 
+    double un[4] = {li(U,ii+1,jj),li(U,ii-1,jj),lj(U,ii,jj+1),lj(U,ii,jj-1)};
+    double vn[4] = {li(V,ii+1,jj),li(V,ii-1,jj),lj(V,ii,jj+1),lj(V,ii,jj-1)};
+
+    // a solid inside the grid (nhflow_solid_map.h): the velocity of the cell, its normal part reversed at the face
+    if(!p->solidcol.empty())
+    {
+    const int nb[4][5] = {{ii+1,jj,1,ii,jj},{ii-1,jj,1,ii-1,jj},{ii,jj+1,2,ii,jj},{ii,jj-1,2,ii,jj-1}};   // cell; face
+
+        for(int m=0;m<4;++m)
+        if(solid_column(p,nb[m][0],nb[m][1]))
+        {
+        double nx,ny,len;
+        normal(p,nb[m][2],nb[m][3],nb[m][4],nx,ny,len);
+        const double uc = li(U,ii,jj), vc = li(V,ii,jj), w = uc*nx + vc*ny;
+        un[m] = uc - 2.0*w*nx;
+        vn[m] = vc - 2.0*w*ny;
+        }
+    }
+
     double ux,uy,vx,vy;
-    grad5(p,ii,jj,li(U,ii+1,jj),li(U,ii-1,jj),lj(U,ii,jj+1),lj(U,ii,jj-1),ux,uy);
-    grad5(p,ii,jj,li(V,ii+1,jj),li(V,ii-1,jj),lj(V,ii,jj+1),lj(V,ii,jj-1),vx,vy);
+    grad5(p,ii,jj,un[0],un[1],un[2],un[3],ux,uy);
+    grad5(p,ii,jj,vn[0],vn[1],vn[2],vn[3],vx,vy);
 
     return ux + vy;
 }
@@ -220,8 +249,9 @@ double nhflow_curv::sigma_cross(lexer *p, const double *P, int ii, int jj, int k
         const int f = (a-p->imin)*p->jmax*p->kmaxF + (b-p->jmin)*p->kmaxF + kk-p->kmin;
         return (P[f+1] - P[f-1])/(p->DZN[kk+marge]+p->DZN[kk-1+marge]);
     };
+    auto qn = [&](int a, int b) { return solid_column(p,a,b) ? q(ii,jj) : q(a,b); };   // dp/dn = 0 at solids
     double qx,qy;
-    grad5(p,ii,jj,q(ii+1,jj),q(ii-1,jj),q(ii,jj+1),q(ii,jj-1),qx,qy);
+    grad5(p,ii,jj,qn(ii+1,jj),qn(ii-1,jj),qn(ii,jj+1),qn(ii,jj-1),qx,qy);
 
     const int f = (ii-p->imin)*p->jmax*p->kmaxF + (jj-p->jmin)*p->kmaxF + kk-p->kmin;
     return 2.0*(p->sigx[f]*qx + p->sigy[f]*qy);
@@ -267,7 +297,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii,jj+q,kk), g = C(ii,jj-1-q,kk);
-                if(p->flag4[g]>0) break;        // behind a thin solid: water of the other side
+                if(p->flag4[g]>0 || !nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,g/p->kmax)) break;        // behind a thin solid: water of the other side
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -281,7 +311,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii,jj-q,kk), g = C(ii,jj+1+q,kk);
-                if(p->flag4[g]>0) break;
+                if(p->flag4[g]>0 || !nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,g/p->kmax)) break;
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -302,7 +332,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii+q,jj,kk), g = C(ii-1-q,jj,kk);
-                if(p->flag4[g]>0) break;
+                if(p->flag4[g]>0 || !nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,g/p->kmax)) break;
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -315,7 +345,7 @@ void nhflow_curv::pair_bc(lexer *p, double *u, double *v)
             for(int q=0; q<3; ++q)
             {
                 const int a = C(ii-q,jj,kk), g = C(ii+1+q,jj,kk);
-                if(p->flag4[g]>0) break;
+                if(p->flag4[g]>0 || !nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,g/p->kmax)) break;
                 const double un = u[a]*nx + v[a]*ny;
                 u[g] = u[a] - 2.0*un*nx;
                 v[g] = v[a] - 2.0*un*ny;
@@ -343,11 +373,11 @@ void nhflow_curv::iwall_sym(lexer *p, double *f)
     if(p->flag4[C(ii,jj,kk)]>0)
     {
         if(p->flag4[C(ii-1,jj,kk)]<0 && iwall(p,0))
-        for(int q=0; q<3 && p->flag4[C(ii-1-q,jj,kk)]<=0; ++q)
+        for(int q=0; q<3 && p->flag4[C(ii-1-q,jj,kk)]<=0 && nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,C(ii-1-q,jj,kk)/p->kmax); ++q)
         f[C(ii-1-q,jj,kk)] = f[C(ii+q,jj,kk)];
 
         if(p->flag4[C(ii+1,jj,kk)]<0 && iwall(p,1))
-        for(int q=0; q<3 && p->flag4[C(ii+1+q,jj,kk)]<=0; ++q)
+        for(int q=0; q<3 && p->flag4[C(ii+1+q,jj,kk)]<=0 && nhflow_solid_map::nearest(p,C(ii,jj,kk)/p->kmax,C(ii+1+q,jj,kk)/p->kmax); ++q)
         f[C(ii+1+q,jj,kk)] = f[C(ii-q,jj,kk)];
     }
 }
@@ -395,11 +425,15 @@ void nhflow_curv::bc_fluxes(lexer *p, fdm_nhf *d, int comp, double *Fx, double *
     for(int kk=0; kk<p->knoz; ++kk)
     if(p->flag1[C(ii,jj,kk)]>0)
     {
-        if(p->flag1[C(ii-1,jj,kk)]<0 && (comp<4 || inflow==1))
-        Fx[C(ii-1,jj,kk)] = flux(1,ii-1,jj,C(ii-1,jj,kk),d->eta(ii-1,jj),d->dfx(ii,jj),inflow);
+        // (the walls of solids inside the grid are closed, open_edge.h)
+        const int openw = (inflow==1 && p->flag1[C(ii-1,jj,kk)]<0 && !solid_xface(p,C(ii-1,jj,kk),p->origin_i+ii,0)) ? 1 : 0;
+        const int opene = (outflow==1 && p->flag1[C(ii+1,jj,kk)]<0 && !solid_xface(p,C(ii+2,jj,kk),p->origin_i+ii+1,p->gknox-1)) ? 1 : 0;
+
+        if(p->flag1[C(ii-1,jj,kk)]<0 && (comp<4 || openw==1))
+        Fx[C(ii-1,jj,kk)] = flux(1,ii-1,jj,C(ii-1,jj,kk),d->eta(ii-1,jj),d->dfx(ii,jj),openw);
         
-        if(p->flag1[C(ii+1,jj,kk)]<0 && (comp<4 || outflow==1))
-        Fx[C(ii+1,jj,kk)] = flux(1,ii+1,jj,C(ii+2,jj,kk),d->eta(ii+2,jj),d->dfx(ii+1,jj),outflow);
+        if(p->flag1[C(ii+1,jj,kk)]<0 && (comp<4 || opene==1))
+        Fx[C(ii+1,jj,kk)] = flux(1,ii+1,jj,C(ii+2,jj,kk),d->eta(ii+2,jj),d->dfx(ii+1,jj),opene);
     }
     
     // j-faces (open: the y edges of iowave)

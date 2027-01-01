@@ -29,8 +29,9 @@ Architect: Hans Bihs
 // Water on the decks with freeboard (X 27): fnpf_deck_layer in the frame of the body, once per time step on every rank
 // alike. The columns of such a deck hold no water (ray_cast_fnpf); what a crest leaves on it loads the body here.
 //
-// Not in it: the volume that the layer takes from the waves, water that falls onto the deck from above, the pressure
-// on the sides of a step in the deck.
+// The water comes out of the waves next to the hull and goes back there when it runs off (deck_source).
+//
+// Not in it: water that falls onto the deck from above, the pressure on the sides of a step in the deck.
 
 void sixdof_obj_fnpf::deck_ini(lexer *p, ghostcell *pgc)
 {
@@ -121,6 +122,7 @@ void sixdof_obj_fnpf::deck_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, const dou
     f = 0.0;
     
     std::fill(dk_w.begin(),dk_w.end(),0.0);
+    dk_s.clear();
     
     if(!dk.on())
     return;
@@ -268,12 +270,17 @@ void sixdof_obj_fnpf::deck_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, const dou
         g[3*q+2] = -f(2);
     }
     
+    std::vector<double> ho(ne);
+    for(int e=0; e<ne; ++e)
+    ho[e] = out[e].h;
+    
     // the depth that gives the push of the water outside in the apparent gravity on the deck
     for(int e=0; e<ne; ++e)
     if(out[e].h>0.0)
     out[e].h *= sqrt(pe[e]/MAX(g[3*rim[e].q+2],0.05*fabs(p->W22)));
     
     dk.step(dt,out,g);
+    deck_source_ini(p,c,pgc,wall,P,ho,p->dt);
     
     // the load: the weight of the water in the apparent gravity, normal to the deck, on the part of the body in the grid
     dk_w.assign(n,0.0);
@@ -298,6 +305,107 @@ void sixdof_obj_fnpf::deck_step(lexer *p, fdm_fnpf *c, ghostcell *pgc, const dou
     
     // the largest since the last line in the log
     dk_max = MAX(dk_max,dk.volume());
+}
+
+// The points of the source in the water of a grid: f(face, weight), for the column of i,j
+template<class F> void sixdof_obj_fnpf::deck_samples(lexer *p, fdm_fnpf *c, F f)
+{
+    const bool d3 = p->j_dir==1;
+    const double *const X = &p->XN[marge], *const Y = &p->YN[marge];
+    const double ds = 0.25*p->DXM;
+    
+    for(int e=0; e<(int)dk_s.size(); ++e)
+    {
+        const deck_face &s = dk_s[e];
+        const int nl = MAX(1,int(ceil(s.L/ds))), nt = d3 ? MAX(1,int(ceil(s.len/ds))) : 1;
+        
+        for(int a=0; a<nl; ++a)
+        for(int b=0; b<nt; ++b)
+        {
+            const double r = (a+0.5)/nl, t = ((b+0.5)/nt-0.5)*s.len;
+            const double x = s.x + r*s.L*s.ox - t*s.oy, y = s.y + r*s.L*s.oy + t*s.ox;
+            if(x<dk_lim[0] || x>dk_lim[1] || (d3 && (y<dk_lim[2] || y>dk_lim[3])))
+            continue;
+            
+            i = int(std::upper_bound(X,X+p->knox+1,x)-X)-1;
+            j = d3 ? int(std::upper_bound(Y,Y+p->knoy+1,y)-Y)-1 : 0;
+            
+            if(i<0 || i>=p->knox || j<0 || j>=p->knoy || p->flagslice4[IJ]<=0 || p->wet[IJ]==0)
+            continue;
+            
+            k = p->knoz;
+            if(c->FBF[FIJK]>0.5)
+            continue;
+            
+            // from the edge to zero at the width of the source
+            f(e,(1.0-r)/double(nl*nt));
+        }
+    }
+}
+
+void sixdof_obj_fnpf::deck_source_ini(lexer *p, fdm_fnpf *c, ghostcell *pgc, const std::vector<char> &wall, const std::vector<Eigen::Vector3d> &P, const std::vector<double> &ho, double dt)
+{
+    // the strip along the edge that gives the water: twice as wide as the water is deep over the edge, 2.5 cells at least
+    const std::vector<fnpf_deck_layer::face> &rim = dk.rim();
+    const bool d3 = p->j_dir==1;
+    
+    if(dt<=0.0)
+    return;
+    
+    for(int e=0; e<(int)rim.size(); ++e)
+    {
+        const double V = dk.rim_inflow(e);
+        if(V==0.0 || wall[e] || P[e](0)<dk_lim[0] || P[e](0)>dk_lim[1] || (d3 && (P[e](1)<dk_lim[2] || P[e](1)>dk_lim[3])))
+        continue;
+        
+        Eigen::Vector3d o = R_.col(rim[e].d/2)*(rim[e].d%2==0 ? -1.0 : 1.0);
+        o(2) = 0.0;
+        if(!d3)
+        o(1) = 0.0;
+        o /= MAX(o.norm(),1.0e-10);
+        
+        // in 2D per width of the slice
+        dk_s.push_back({P[e](0),P[e](1),o(0),o(1),dk.rim_length(e),MAX(2.5*p->DXM,2.0*ho[e]),V/dt*(d3 ? 1.0 : p->DYN[marge]/dk.rim_length(e))});
+    }
+    
+    if(dk_s.empty())
+    return;
+    
+    // the weights in the water of level 0
+    std::vector<double> w(dk_s.size(),0.0);
+    deck_samples(p,c,[&](int e, double a) {w[e] += a;});
+    pgc->globalsum(w.data(),int(w.size()));
+    
+    for(size_t e=0; e<w.size(); ++e)
+    dk_s[e].q = w[e]>1.0e-3 ? dk_s[e].q/w[e] : 0.0;
+    
+    dk_S.assign(size_t(p->imax)*p->jmax,0.0);
+    deck_samples(p,c,[&](int e, double a) {dk_S[IJ] += a*dk_s[e].q/(p->DXN[IP]*p->DYN[JP]);});
+}
+
+void sixdof_obj_fnpf::deck_source(lexer *p, fdm_fnpf *c, slice &eta, slice &Fifsf, double dt, bool l0)
+{
+    if(dk_s.empty())
+    return;
+    
+    // the surface moves by de, its potential with it: phi(eta+de) = phi(eta) + phi_z de
+    if(l0)
+    {
+        SLICELOOP4
+        if(dk_S[IJ]!=0.0)
+        {
+        eta(i,j)   -= dt*dk_S[IJ];
+        Fifsf(i,j) -= dt*dk_S[IJ]*c->Fz(i,j);
+        }
+    }
+    
+    else
+    deck_samples(p,c,[&](int e, double a)
+    {
+        const double de = dt*a*dk_s[e].q/(p->DXN[IP]*p->DYN[JP]);
+        eta(i,j)   -= de;
+        Fifsf(i,j) -= de*c->Fz(i,j);
+    });
 }
 
 void sixdof_obj_fnpf::deck_strips()

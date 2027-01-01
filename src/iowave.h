@@ -326,6 +326,7 @@ private:
         std::vector<double> r, ph, st;                  // energy and phase from the strip, its sums
         std::vector<double> mw, mm, lv, sb;             // mean flow of the strip: sums, mean, level; background
         std::vector<double> hw, hh, hn;                 // harmonics of the strip: sums, mean, time
+        std::vector<double> fs, fy;                     // flux of alongshore momentum of the strip: sum, mean
         std::vector<double> eg;                         // irregular waves in the edge cell and behind the edge
     };
     std::vector<lateral_side> lat;
@@ -339,6 +340,7 @@ private:
     std::vector<int> lat_col;       // side of the column, -1: none
     int lat_harm = 1, lat_sc = -1;
     double lat_T = 0.0, lat_t0 = -1.0, lat_ts = 0.0, lat_dl = 0.0;
+    std::vector<double> lat_di;                 // irregular waves: the level between the sides that makes their fluxes equal
     struct lateral_hist {double t; std::vector<double> f;};
     std::deque<lateral_hist> lat_hist[5];       // the last states of the edge cells, per side, and their mean
     std::vector<double> lat_mean[5];

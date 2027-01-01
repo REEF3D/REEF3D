@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_momentum_func.h"
+#include"nhflow_solid_map.h"
 #include"nhflow_bodyflux.h"
 #include"6DOF.h"
 #include"nhflow_forcing.h"
@@ -185,8 +186,12 @@ void nhflow_momentum_func::velcalc(lexer *p, fdm_nhf *d, ghostcell *pgc, double 
         // B 60 1: the limit next to dry cells and in shallow cells stays per component. It acts in ordinary flow along
         // banks and solids (Froude number 0.1 A 531), where the vector form is up to 29 % tighter for a flow at an angle
         // to the grid lines and changed validated cases (nhflow_3d_si_abutments_naot_rodi: V by 0.12 of 0.43 m/s)
+        // (dry land, not the solids inside the grid: a pier is a wall as the edge of the domain, and the limit held the flow
+        // beside it at the Froude number 1, also where it is supercritical, over a dam)
+        auto land = [&](const int q) { return p->wet[q]==0 && !nhflow_solid_map::at(p,q); };
+        
         if(p->B60==1)
-        if(p->wet[Ip1J]==0 || p->wet[Im1J]==0 || p->wet[IJp1]==0 || p->wet[IJm1]==0 || p->deep[IJ]==0)
+        if(land(Ip1J) || land(Im1J) || land(IJp1) || land(IJm1) || p->deep[IJ]==0)
         {
         const double lim = 0.1*p->A531*WL(i,j)*sqrt(9.81*WL(i,j));
         UH[IJK] = MAX(MIN(UH[IJK], lim), -lim);

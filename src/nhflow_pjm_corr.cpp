@@ -466,7 +466,7 @@ void nhflow_pjm_corr::ucorr(lexer* p, fdm_nhf *d, slice &WL, double *UH, double 
     if(p->geo_curv==1)
     nhflow_curv::pgrad_layer(p,PCORR,i,j,k,dPdx,dPdy);
     else
-    dPdx = (p->A541>0.0 ? nhflow_drywall::gradx(p,PCORR,i,j,k) : (0.5*(PCORR[FIp1JKp1]+PCORR[FIp1JK])-0.5*(PCORR[FIm1JKp1]+PCORR[FIm1JK]))/(p->DXP[IP]+p->DXP[IM1]));
+    dPdx = (nhflow_drywall::on(p) ? nhflow_drywall::gradx(p,PCORR,i,j,k) : (0.5*(PCORR[FIp1JKp1]+PCORR[FIp1JK])-0.5*(PCORR[FIm1JKp1]+PCORR[FIm1JK]))/(p->DXP[IP]+p->DXP[IM1]));
     
     // fourth-order horizontal gradient (nhflow_pjm_ho.h)
     if(ho && nhflow_pjm_ho::x(p,d,i,j,k))
@@ -500,7 +500,7 @@ void nhflow_pjm_corr::vcorr(lexer* p, fdm_nhf *d, slice &WL, double *VH, double 
     if(p->geo_curv==1)
     nhflow_curv::pgrad_layer(p,PCORR,i,j,k,dPdx,dPdy);
     else
-    dPdy = (p->A541>0.0 ? nhflow_drywall::grady(p,PCORR,i,j,k) : (0.5*(PCORR[FIJp1Kp1]+PCORR[FIJp1K])-0.5*(PCORR[FIJm1Kp1]+PCORR[FIJm1K]))/(p->DYP[JP]+p->DYP[JM1]));
+    dPdy = (nhflow_drywall::on(p) ? nhflow_drywall::grady(p,PCORR,i,j,k) : (0.5*(PCORR[FIJp1Kp1]+PCORR[FIJp1K])-0.5*(PCORR[FIJm1Kp1]+PCORR[FIJm1K]))/(p->DYP[JP]+p->DYP[JM1]));
     
     if(ho && nhflow_pjm_ho::y(p,d,i,j,k))
     dPdy = nhflow_pjm_ho::grady(p,PCORR,i,j,k);
@@ -544,7 +544,7 @@ void nhflow_pjm_corr::upgrad(lexer*p, fdm_nhf *d, slice &WL)
     if(p->geo_curv==1)
     nhflow_curv::pgrad_layer(p,d->P,i,j,k,dPdx,dPdy);
     else
-    dPdx = (p->A541>0.0 ? nhflow_drywall::gradx(p,d->P,i,j,k) : (0.5*(d->P[FIp1JKp1]+d->P[FIp1JK])-0.5*(d->P[FIm1JKp1]+d->P[FIm1JK]))/(p->DXP[IP]+p->DXP[IM1]));
+    dPdx = (nhflow_drywall::on(p) ? nhflow_drywall::gradx(p,d->P,i,j,k) : (0.5*(d->P[FIp1JKp1]+d->P[FIp1JK])-0.5*(d->P[FIm1JKp1]+d->P[FIm1JK]))/(p->DXP[IP]+p->DXP[IM1]));
     
     // sharp thin bodies: the old pressure with the link mobilities, as the correction (no pressure across the hull)
     const bool tb = (d->thinbody!=nullptr || nhflow_bodyflux::on(p,d) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr;   // X 15 11: the open fractions of the links
@@ -592,7 +592,7 @@ void nhflow_pjm_corr::vpgrad(lexer*p, fdm_nhf *d, slice &WL)
     if(p->geo_curv==1)
     nhflow_curv::pgrad_layer(p,d->P,i,j,k,dPdx,dPdy);
     else
-    dPdy = (p->A541>0.0 ? nhflow_drywall::grady(p,d->P,i,j,k) : (0.5*(d->P[FIJp1Kp1]+d->P[FIJp1K])-0.5*(d->P[FIJm1Kp1]+d->P[FIJm1K]))/(p->DYP[JP]+p->DYP[JM1]));
+    dPdy = (nhflow_drywall::on(p) ? nhflow_drywall::grady(p,d->P,i,j,k) : (0.5*(d->P[FIJp1Kp1]+d->P[FIJp1K])-0.5*(d->P[FIJm1Kp1]+d->P[FIJm1K]))/(p->DYP[JP]+p->DYP[JM1]));
     
     const bool tb = (d->thinbody!=nullptr || nhflow_bodyflux::on(p,d) || nhflow_bodyflux::srcwall(d,1)) && d->MBETA!=nullptr;   // X 15 11: the open fractions of the links
     const bool cut = d->thinbody!=nullptr && d->thinbody->cutmode;

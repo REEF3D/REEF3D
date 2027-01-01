@@ -98,7 +98,7 @@ double grid_motion(lexer *p, const std::string &solver, double c[3], double q[4]
 {
     double angle = 0.0;
     if(p->B192==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)
-        angle = p->B192_1*(PI/180.0)*std::sin(2.0*PI*p->B192_2*p->simtime);
+        angle = (solver=="CFD" && p->B192_2==0.0) ? p->tank_rot[1][0] : p->B192_1*(PI/180.0)*std::sin(2.0*PI*p->B192_2*p->simtime);
     const double x0 = p->B192_3, z0 = p->B192_4;
     c[0] = x0 - (x0*std::cos(angle) - z0*std::sin(angle));
     c[1] = 0.0;

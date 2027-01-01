@@ -62,6 +62,7 @@ Architect: Hans Bihs
 #include"nhflow_forcing.h"
 #include"nhflow_fsf_body.h"
 #include"nhflow_ice.h"
+#include"open_edge.h"
 #include<cstring>
 #include<sys/stat.h>
 #include<sys/types.h>
@@ -1003,6 +1004,61 @@ void nhflow_momentum_SI::si_corrector(lexer *p, fdm_nhf *d, ghostcell *pgc)
     qx(i,j) = qxn(i,j);
     qy(i,j) = qyn(i,j);
     }
+
+    if(tl2)
+    mid_depths(p,d,pgc);
+}
+
+// The depths of the gravity term (Hx, Hy) and of the non-hydrostatic pressure (nWLh, nh_levels) of the second pass of tl2:
+// the mean of those of t^n and of eta^{n+1} of the estimate. g H_f d(eta)/dn with eta at t^{n+1/2} is then a difference
+// of g h^2/2, and a wave train of constant height has no mean force on the water. Extrapolated from t^n and t^{n-1}
+// (nh_begin, which the estimate keeps) the depth is out of phase with the wave by (omega dt)^3/4: a mean force of
+// g a^2/2 k (omega dt)^3/4 per unit area against the waves, most of it from the short waves of a spectrum
+void nhflow_momentum_SI::mid_depths(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    const double hd = p->A545*p->A544;
+
+    // the depth of t^{n+1/2} of the wet and deep cells, of those of the neighbouring ranks as well; -1 elsewhere
+    SLICEBASELOOP
+    tS(i,j) = -1.0;
+
+    SLICELOOP4
+    if(p->wet[IJ]==1 && WL0(i,j)>hd)
+    {
+    const double h1 = etaI(i,j) + d->depth(i,j);
+
+        if(h1>hd)
+        tS(i,j) = 0.5*(WL0(i,j) + h1);
+    }
+
+    if(!nWLh.empty())
+    SLICELOOP4
+    nWLm[IJ] = tS(i,j);
+
+    exchange4(p,pgc,tS);
+
+    // not the faces whose depth a steep bed step limits (mlflux_faces); at a fixed solid the open part of the face (cut_faces)
+    SLICELOOP1
+    if(Hx(i,j)>0.0 && p->flagslice4[Ip1J]>0 && tS(i,j)>0.0 && tS(i+1,j)>0.0)
+    {
+    const double hm = 0.5*(tS(i,j) + tS(i+1,j));
+
+        if(hm<step_depth(p,d,1,i,j))
+        Hx(i,j) = hm*cutx(i,j);
+    }
+
+    if(p->j_dir==1)
+    SLICELOOP2
+    if(Hy(i,j)>0.0 && p->flagslice4[IJp1]>0 && tS(i,j)>0.0 && tS(i,j+1)>0.0)
+    {
+    const double hm = 0.5*(tS(i,j) + tS(i,j+1));
+
+        if(hm<step_depth(p,d,2,i,j))
+        Hy(i,j) = hm*cuty(i,j);
+    }
+
+    exchange1(p,pgc,Hx);
+    exchange2(p,pgc,Hy);
 }
 
 void nhflow_momentum_SI::omega_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -2051,7 +2107,6 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     const int inflow_open  = (p->B98>=3 || p->B60>=1) ? 1 : 0;
     const int outflow_open = (p->B99>=3 || p->B60>=1) ? 1 : 0;
-    const int open_side[5] = {0,p->open_xm,p->open_yp,p->open_ym,p->open_xp};
     const bool surfb = d->wave!=nullptr && d->wave->surfbeat();
 
     GCSL4LOOP
@@ -2105,10 +2160,11 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
         auto Qface = [&](int kk) -> double& { return Qf[PIX(f.fi,f.fj,kk)]; };
         auto cidx = [&](int ii, int jj, int kk) { return (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin; };
 
-        // boundary type
+        // boundary type (open: an edge of B 520; the face of a solid inside the grid that faces the same way is a wall)
+        const bool open = open_edge(p,f.cs,bc,i,j);
         f.type = 0;
 
-        if(open_side[f.cs]==1 && method[f.cs]>0)
+        if(open && method[f.cs]>0)
         {
         if(method[f.cs]==3) f.type = bc_riemann;
         if(method[f.cs]==4) f.type = bc_flather;
@@ -2157,7 +2213,7 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
         // Svendsen 1997; seastate_coupling::longwave_bc), u_g = q_b/h - sqrt(g/h) (eta_1 - zeta_b) in the ghost cells
         // (si_begin): with them the Flather face is q_in = q_b + sqrt(g h) zeta_b - sqrt(g h) eta^{n+1}, implicit in
         // eta^{n+1}; the level of the ghost cells is that of the first cell
-        if(surfb && f.cs==1 && p->wet[IJ]==1 && WL0(i,j)>p->A705)
+        if(surfb && f.cs==1 && p->origin_i+i==0 && !patch_bc(bc) && p->wet[IJ]==1 && WL0(i,j)>p->A705)
         {
         f.type = bc_flather;
         WLb(f.gi,f.gj) = WL0(f.i,f.j);
@@ -2176,7 +2232,7 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
         }
 
         // the open side of a coast (B 520 1, edges 3 and 4)
-        auto coast = [&](int cs) { return open_side[cs]==1 && ((cs==3 && pflow->open_coast(3)) || (cs==2 && pflow->open_coast(4))); };
+        const bool coast = open && ((f.cs==3 && pflow->open_coast(3)) || (f.cs==2 && pflow->open_coast(4)));
 
         // interior and ghost state of t^n
         const double hi = WL0(i,j);
@@ -2283,7 +2339,7 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
             // difference in level, as the fluxes of the explicit step: without a mean of its own. The invariant of the
             // ghost column with the level inside, h_i (u_g + 2 c_g - 2 c_i), has a mean outflow of about
             // sqrt(g/h) (var(eta) - cov(eta_i,eta_g)) at both sides, which took the undertow with it
-            if(f.type==bc_riemann && coast(f.cs))
+            if(f.type==bc_riemann && coast)
             {
             const double cm = 0.5*sqrt(g*0.5*(hi+hg));
 

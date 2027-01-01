@@ -67,15 +67,17 @@ using namespace std;
 //  4. face predictor, momentum interpolation:  q^ = avg(UH*)  (the cell predictors carry no
 //     gravity term of the step; an incremental form q^n + avg(UH* - UH^n) lets cells and faces
 //     drift apart and oscillates in steady river flow for theta < 0.6)
-//  5. q^E = alpha_f ( q^ - dt g H_f (1-theta) grad_f eta^n )
+//  5. q^E = alpha_f ( q^ - dt g H_f (1-theta_g) grad_f eta^n )
+//     theta_g: theta of the gravity term, A 227 in still water, larger in a current (fast_theta); the continuity
+//     equation keeps theta
 //  6. r(WL(eta^{n+1})) - div( a_f grad_f eta^{n+1} ) = WL^n - dt div( theta q^E + (1-theta) q^n )
-//     a_f = theta dt (g theta dt alpha_f H_f + K_f)/dxp_f,  K_f: mass flux dissipation (A 231) of the
+//     a_f = theta dt (g theta_g dt alpha_f H_f + K_f)/dxp_f,  K_f: mass flux dissipation (A 231) of the
 //     hydrostatic step at faces with Froude number > 0.5, on the jump of the reconstructed levels (dissipation)
 //     wetting and drying (A 243 > 0): WL(eta) = max(eta + d, 0), Newton iteration on the
 //     wet/dry pattern (Casulli 2009): non-negative water depth, exact volume
-//  7. q^{n+1} = q^E - (alpha_f dt g H_f theta + K_f) grad_f eta^{n+1}
+//  7. q^{n+1} = q^E - (alpha_f dt g H_f theta_g + K_f) grad_f eta^{n+1}
 //  8. WL^{n+1} from the conservative divergence of the face fluxes (exact volume)
-//  9. UH^{n+1} = alpha_c ( UH* - dt g H_c (theta G_c^{n+1} + (1-theta) G_c^n) ),
+//  9. UH^{n+1} = alpha_c ( UH* - dt g H_c (theta_g G_c^{n+1} + (1-theta_g) G_c^n) ),
 //     G_c: mean of the open face gradients of the cell
 // 10. relaxation zones once per step (eta, U, V), the face discharges follow the change
 //
@@ -417,6 +419,25 @@ private:
     slice1 qxs;
     slice2 qys;
     void fast_begin(lexer*, fdm2D*, ghostcell*);
+
+    // theta of the gravity term in a current (A 210 11-13, hydrostatic; A 236 above 0). Linearised around a uniform flow
+    // U, H, the advection of the step holds the discharge (A 210 12/13) or the depth of t^n: a forward Euler part that
+    // feeds the waves running downstream, most those of 4-12 cells. At a flow Courant number of 0.3-0.5 a ripple grew
+    // by up to 6 % per step with A 210 12/13 (Froude numbers 0.3-0.7) and by up to 5 % with A 210 11 (0.3-0.6, at its
+    // default N 47 0.5). The modified equation of the step gives the theta of
+    // the gravity term that takes this part away for the wave running downstream, with Fr the Froude number:
+    //   A 210 12/13:  theta_g = 0.5 + Fr (1 + Fr/2)/((1 + Fr)(2 - Fr^2)),  less what A 227 above 0.5 damps already:
+    //                 theta_g = theta + Fr (1 + Fr/2)/(1 + Fr) - (theta - 0.5)(2 - Fr^2)
+    //   A 210 11:     theta_g = theta + 0.6 Fr^2 (the BCG face values are centred in time; fitted to the growth measured)
+    // at least theta, at most 1, faded out with the weight of the stage state of fast flow (fast_weight, Froude number
+    // 0.5-1), which has no such part. thg: theta_g of the cells from the state of t^n, a face takes the mean of its two
+    // cells. Only the gravity term of the momentum has it: the continuity equation keeps theta, so that the volume stays
+    // exact, the eta system symmetric, and still water and a steady flow (the same gradient at t^n and t^{n+1}) do not
+    // see it. Not with
+    // the coupled non-hydrostatic step (A 220 2/3: no growth there), ships (X 10), the subgrid bathymetry (A 237), the
+    // basal friction of the rheology (W 120) and in thin water (10 A 244, A 232).
+    slice4 thg;
+    void fast_theta(lexer*, fdm2D*, ghostcell*);
     void fast_depth(lexer*, fdm2D*, ghostcell*);
     void fast_discharge(lexer*, fdm2D*, ghostcell*, slice&, slice&);
 
@@ -424,6 +445,8 @@ public:
     static double dissipation_on(lexer*);   // the coefficient of the mass flux dissipation (A 231)
     static double fast_weight(lexer*, double fr, double cg);
     static bool fast_on(lexer*);
+    static bool thg_on(lexer*);             // theta of the gravity term in fast flow (fast_theta)
+    static double gravity_theta(lexer*, double fr);
 
 private:
 
@@ -517,7 +540,7 @@ private:
     void nh_amr_lap(lexer*, ghostcell*);
     void nh_amr_faces(lexer*, bool affine);
     void nh_amr_leaf(lexer*, const std::vector<int> &leaf);   // the leaf cells (i, j pairs) for nh_amr_rows
-    void nh_amr_rows(lexer*, bool affine, double *y);           // mass rows and constraints of all leaf cells
+    void nh_amr_rows(lexer*, fdm2D*, bool affine, double *y);   // mass rows and constraints of all leaf cells
     void nh_amr_prec_setup(lexer*, ghostcell*, const std::function<bool(int,int)> &own);
     void nh_amr_prec(lexer*, ghostcell*, const std::function<bool(int,int)> &own);
     void nh_amr_finish(lexer*, fdm2D*, ghostcell*);

@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"pic_f.h"
+#include"pic_air.h"
 #include"reefckpt.h"
 #include"pic_gfm.h"
 #include"cfd_device.h"
@@ -116,6 +117,8 @@ void pic_lap::step(lexer *p, ghostcell *pgc, size_t np)
 pic_f::pic_f(lexer *p, fdm *a, ghostcell *pgc, reini *ppreini, ioflow *ppflow, heat *pheat, concentration *pconc, poisson *pppois, solver *ppsolv)
 {
     static_assert(sizeof(pic_data)==NF*sizeof(double),"pic_data must be plain doubles");
+
+    inair = pic_air::use(p);
 
     // the subdomain and the domain
     xloc_s = p->XN[0+marge];
@@ -245,6 +248,7 @@ pic_f::~pic_f()
 
     delete plab;
     delete wsolid;
+    delete wind;
     if(!pid_shared)
     delete ppid;
     delete ppa;
@@ -279,6 +283,8 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     if(relaxzones || wavein)
     water_balance(p,a,pgc);
 
+    dev_host();
+
     for(auto &q : P)
     {
     velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
@@ -293,10 +299,99 @@ void pic_f::ini(lexer *p, fdm *a, ghostcell *pgc)
     pic_lap::reset();
 }
 
+void pic_f::air_ini(lexer *p, ghostcell *pgc)
+{
+    if(!inair || wind!=nullptr)
+    return;
+
+    const double lo[3] = {xglo_s,yglo_s,zglo_s}, hi[3] = {xglo_e,yglo_e,zglo_e};
+    wind = new pic_air(p,pgc,pgc->globalmax(p->DXM),lo,hi);
+}
+
+// the diameter of the piece of water in the air around a cell, 0: water, or at a solid. From the cells with water among the
+// 7 x 7 (x 7) around it: less than 45 %. A flat surface has 57 %
+double pic_f::lump(lexer *p, fdm *a, int i, int j, int k) const
+{
+    const double near = 4.0*p->DXM;
+
+    if(a->phi(i,j,k)>3.5*p->DXM || (insolid && a->solid(i,j,k)<near) || (intopo && a->topo(i,j,k)<near)
+    || (p->X10>0 && a->fb(i,j,k)<near) || zglo_s>p->ZP[k+marge]-near)
+    return 0.0;
+
+    const int m = p->j_dir==1 ? 3 : 0;
+    int n=0, all=0;
+
+    // a coarse look first
+    for(int r=-3; r<=3; r+=3)
+    for(int s=-m; s<=m; s+=3)
+    for(int t=-3; t<=3; t+=3)
+    {
+        n += a->phi(i+r,j+s,k+t)>0.0;
+        ++all;
+    }
+
+    if(n>0.6*all)
+    return 0.0;
+
+    n=all=0;
+    for(int r=-3; r<=3; ++r)
+    for(int s=-m; s<=m; ++s)
+    for(int t=-3; t<=3; ++t)
+    {
+        n += a->phi(i+r,j+s,k+t)>0.0;
+        ++all;
+    }
+
+    if(n>0.45*all)
+    return 0.0;
+
+    return p->DXM*std::max(1.0, m>0 ? std::cbrt(6.0*n/PI) : std::sqrt(4.0*n/PI));
+}
+
+// The particles of a piece of water in the air leave it as drops (q.d > 0, on their own from then on) in the time it takes to
+// break up (pic_air::torn). Before, a piece of a cell or more stayed in one and the wind did nothing to it.
+// A drop that comes back to the water is water again
+void pic_f::tear(lexer *p, fdm *a, const pic_air &air, double dt)
+{
+    const double far = -2.0*p->DXM;
+
+    each([&](size_t s, size_t e)
+    {
+    for(size_t n=s; n<e; ++n)
+    {
+        pic_data &q = P[n];
+        const places at = locate(p,q.x,q.y,q.z);
+        const double f = value(p,a->phi,4,at);
+
+        if(f<far || f>3.5*p->DXM)
+        {
+        if(f>=far)
+        q.d = 0.0;
+        continue;
+        }
+
+        const double d = lump(p,a,at.i,at.j,at.k);
+
+        if(d<=0.0)
+        q.d = 0.0;
+        else
+        if(q.d<=0.0 && air.torn(q,d,dt,p->count))
+        q.d = p->j_dir==1 ? std::cbrt(6.0*q.vol/PI) : std::sqrt(4.0*q.vol/PI);
+    }
+    });
+}
+
+// g: this grid, or all of the mesh refinement on this rank
+void pic_f::air_drag(lexer *p, ghostcell *pgc, const std::vector<pic_f*> &g)
+{
+    if(inair)
+    wind->start(p,pgc,g,dtvelocity>0.0 ? dtvelocity : p->dt);
+}
+
 // the positions at the start of the step and those now
 void pic_f::swap_xn()
 {
-    dev_stale();
+    dev_host();
 
     for(auto &q : P)
     {
@@ -318,6 +413,12 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     // F 81 1: the horizontal momentum of the columns at the free surface
     column_momentum(p,a,pgc);
 
+    // with the wind A 570: the water in the air comes apart
+    air_ini(p,pgc);
+
+    if(inair)
+    tear(p,a,*wind,dtvelocity>0.0 ? dtvelocity : p->dt);
+
     // F 81 1, 2: the particles take the velocity (APIC) or its change (FLIP) of the water, at
     // their position at the start of the step: the momentum step gives the velocity of the water
     // that was at the faces then (no convection on the grid)
@@ -330,6 +431,9 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     else
     if(flipmode)
     g2p(p,a);
+
+    // the drag of the air on the drops, with the wind A 570
+    air_drag(p,pgc,{this});
 
     // F 76 1: they moved in the stages of the step already (pic_f::stage)
     if(!staged)
@@ -406,5 +510,5 @@ void pic_f::start(lexer *p, fdm *a, ghostcell *pgc)
     }
     }
 
-    pic_lap::step(p,pgc,P.size());
+    pic_lap::step(p,pgc,number());
 }

@@ -65,9 +65,16 @@ void control::parse(lexer* p)
 
     // SFLOW semi-implicit: theta where A 227 is not given. 0.55 lets rivers, tides and surge settle, but damps waves by
     // about (theta - 1/2) w^2 dt per second, w = 2 pi/T: a wave of 2 s lost 9 % of its height over 15 m at 77 steps per
-    // period, 21 % at 33 steps. With generated waves (B 90, B 92 with a zone or an edge B 98): 0.5, no damping in time
+    // period, 21 % at 33 steps. With generated waves (B 90, B 92 with a zone or an edge B 98): 0.5, no damping in time.
+    // The same for the waves of a ship (X 10 3): at a bank 3.5 m beside a hull of 2 m they had a third of their height with
+    // 0.55. With an inflow (B 60) 0.55, the river has to settle
     if(A227<0.0)
-    A227 = (A10==2 && B90>0 && B92>0 && B98>=2) ? 0.5 : 0.55;
+    {
+    const bool waves = B90>0 && B92>0 && B98>=2;
+    const bool ship = X10==3 && B60==0;
+
+    A227 = (A10==2 && (waves || ship)) ? 0.5 : 0.55;
+    }
 
     // mean set-down and return current (B 537): FNPF, or NHFLOW / SFLOW with the beach relative to the
     // wave theory (B 532 1, B 99 3 / 4). The beaches of the other solvers absorb towards still water at
@@ -176,6 +183,11 @@ void control::parse(lexer* p)
 
     if(N63<0)
     N63 = (N40==5 && twophase) ? 3 : 0;
+
+    // N 70 not given: with them the momentum of breaking fronts back to its column (momentum_column.cpp); not by itself with a
+    // device (N 60), where the convection would go to the CPU for it
+    if(N70<0)
+    N70 = (N40==5 && twophase && N59>0 && N60==0) ? 1 : 0;
 
     // F 91, F 92 not given: VOF PLIC with the conservative momentum (N 40 33) needs the density of the faces from the
     // reconstructed interface and a low threshold for its velocity, for the same reason (the same breaker: 14.5 m with F 91 0.1,

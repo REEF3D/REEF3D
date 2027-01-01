@@ -368,6 +368,7 @@ private:
     void stage_arrays(int, double*&, double*&, double*&, double*&, double*&, double*&, double&);
     solver2D* new_solver2D(lexer*, ghostcell*);
     void advection(lexer*, fdm_nhf*, ghostcell*, nhflow_reconstruct*);
+    void mid_depths(lexer*, fdm_nhf*, ghostcell*);
     void si_corrector(lexer*, fdm_nhf*, ghostcell*);
     void omega_step(lexer*, fdm_nhf*, ghostcell*);   // tl2: omega from the transport of the estimate pass
     void advection_bcg(lexer*, fdm_nhf*, ghostcell*, double*, double*, double*);
@@ -461,7 +462,7 @@ private:
     bool nh = false;
     double *NQx = nullptr, *NQy = nullptr, *WHS = nullptr, *PHI = nullptr, *PHIo = nullptr, *NSX = nullptr, *NSY = nullptr;
     // hMx, hMy: the face depths of the mass flux of the predictor (mlflux_faces, nh_begin)
-    std::vector<double> nWLh, nWLo, nHxo, nHyo, hMx, hMy;
+    std::vector<double> nWLh, nWLo, nWLm, nHxo, nHyo, hMx, hMy;
     // [u . grad z] with the geometry of t^{n+1} from the solve (nh_prepare, nh_residual, nh_assemble): the cells of the
     // centred interface slopes (offsets east, west / north, south; -9 none) and their distance; NSFx, NSFy: 1 where
     // the slope takes the change of eta (not at its limit)

@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"heaviside.h"
 #include"interface_width.h"
+#include"cfd_amr_carried.h"
 #include"momentum_rk.h"
 #include"pjm_corr.h"
 #include"turbulence.h"
@@ -363,6 +364,145 @@ void cfd_amr::replace_static(lexer *p, ghostcell *pgc)
     regrid(p,pgc,true);
 }
 
+// The pressure of a new patch: its cells got it from the coarser grid, linear in the coarse cells.  Every level smears the free
+// surface over F 45 of its own cells, so in the interface band the hydrostatic pressure of the coarser grid is not that of the
+// patch: next to the surface the coarser grid has water in cells that are air on the patch, and its pressure gradient there
+// is some 100 m/s2 on that air.  The next projection takes that out again but for the faces that a solid or a body holds in
+// part: with the gates of a lock opening, 3 to 10 m/s in the air at the corners of their recesses for a step or some, at every
+// regrid that made a new patch there, and the time step down to a tenth (validation CFD Direct Forcing/18).
+//
+// The counterpart of restrict_press_hydro: p_f = h_f + (p_C - h_C), h the discrete hydrostatic pressure of each grid down a
+// column.  The coarse part with the operator of the prolongation (prolong_f: the cell and a quarter of the central difference),
+// the fine one as the mean over the fine columns under a coarse one; the slope of the free surface is in p_C already.  At rest
+// the patch then starts with its own hydrostatic pressure.  The two columns hang together where both grids have one
+// fluid: in the cell of the column that is the farthest from the surface.  Water in free fall: only as far as the pressure
+// carries it (cfd_amr_carried_share, one share for the band of the column; next to a solid all of it).  from: the cells that came from the coarser grid, the others are those of an old patch
+void cfd_amr::prolong_press_hydro(int id, const vector<char> &from)
+{
+    // (G 9: the level set of two phases)
+    if(p0->G9!=1 || rr[2]!=2 || p0->W20!=0.0 || p0->W21!=0.0 || p0->W22==0.0)
+    return;
+
+    cfd_amr_patch *c = CP(id);
+    lexer *pp = c->pp;
+    fdm *af = c->a;
+    const double g = fabs(p0->W22);
+    auto rho = [](const lexer *q, double ph, double e) { const double H = heaviside(ph,e); return q->W1*H + q->W3*(1.0-H); };
+
+    int Plo[3], Phi[3];
+    for(int d=0; d<3; ++d)
+    {
+        Plo[d] = floor_div(c->lo[d],rr[d]);
+        Phi[d] = floor_div(c->hi[d],rr[d]);
+    }
+    const int nK = Phi[2]-Plo[2]+1;
+    vector<double> hc(nK+2), hf(2*nK), dif(2*nK);
+
+    int Pc[3];
+    for(Pc[0]=Plo[0]; Pc[0]<=Phi[0]; ++Pc[0])
+    for(Pc[1]=Plo[1]; Pc[1]<=Phi[1]; ++Pc[1])
+    {
+        // the coarse column, from the cell above the patch to the one below it
+        bool ok = true;
+        double phc = 0.0, wc = 0.0, dzc = 0.0;
+        double pr[2] = {0.0,0.0}, hr[2] = {0.0,0.0};    // pressure and weight at the ends of the interface band of the column
+        int nr = 0;
+        for(int K=Phi[2]+1; K>=Plo[2]-1 && ok; --K)
+        {
+            // (the cells above and below: on the grid of the cell next to them)
+            const int Kb = MIN(MAX(K,Plo[2]),Phi[2]);
+            const r3patch::pblock *B = nullptr;
+            for(const r3patch::pblock &b : c->par)
+            if(Pc[0]>=b.lo[0] && Pc[0]<=b.hi[0] && Pc[1]>=b.lo[1] && Pc[1]<=b.hi[1] && Kb>=b.lo[2] && Kb<=b.hi[2])
+            B = &b;
+            if(B==nullptr)
+            {
+                ok = false;
+                break;
+            }
+            int og[3];
+            goff(B->g,og);
+            lexer *q = glex(B->g);
+            field &phi = gfd(B->g)->phi;
+            const int i = Pc[0]-og[0], j = Pc[1]-og[1], k = K-og[2];
+            if(K==Kb && q->flag4[cell_index(q,i,j,k)]<=0)
+            {
+                ok = false;
+                break;
+            }
+            const double ph = phi(i,j,k), w = interface_width(q,phi,i,j,k), dz = q->DZN[k+marge];
+            const int m = Phi[2]+1-K;
+            hc[m] = (m==0) ? 0.0 : hc[m-1] + g*rho(q,0.5*(ph+phc),0.5*(w+wc))*0.5*(dz+dzc);
+            phc = ph;
+            wc = w;
+            dzc = dz;
+
+            if(fabs(ph)<2.0*w)
+            {
+                const int e = (nr==0) ? 0 : 1;
+                pr[e] = gfd(B->g)->press(i,j,k);
+                hr[e] = hc[m];
+                ++nr;
+            }
+        }
+        if(!ok)
+        continue;
+
+        double share = (nr>1 && hr[1]>hr[0]) ? cfd_amr_carried_share(pr[1]-pr[0],hr[1]-hr[0]) : 1.0;
+
+        // the mean of the fine columns under it (both from the plane on top of the patch, any constant)
+        std::fill(hf.begin(),hf.end(),0.0);
+        double far = -1.0;
+        int mfar = 0;
+        for(int a=0; a<rr[0] && ok; ++a)
+        for(int b=0; b<rr[1] && ok; ++b)
+        {
+            const int fi = Pc[0]*rr[0]+a-c->lo[0], fj = Pc[1]*rr[1]+b-c->lo[1];
+            double h = 0.0, phu = 0.0, wu = 0.0;
+            for(int m=0; m<2*nK; ++m)
+            {
+                const int fk = pp->knoz-1-m;
+                if(fk<0 || pp->flag4[cell_index(pp,fi,fj,fk)]<=0)
+                {
+                    ok = false;
+                    break;
+                }
+                const double ph = af->phi(fi,fj,fk), w = interface_width(pp,af->phi,fi,fj,fk);
+                if((p0->solidread>0 && af->solid(fi,fj,fk)<4.0*pp->DZN[fk+marge]) || (p0->topoforcing>0 && af->topo(fi,fj,fk)<4.0*pp->DZN[fk+marge]))
+                share = 1.0;
+                h += g*(m==0 ? rho(pp,ph,w)*0.5*pp->DZN[fk+marge] : rho(pp,0.5*(ph+phu),0.5*(w+wu))*pp->DZP[fk+marge]);
+                hf[m] += h/double(rr[0]*rr[1]);
+                phu = ph;
+                wu = w;
+                if(a==0 && b==0 && fabs(ph)>far)
+                {
+                    far = fabs(ph);
+                    mfar = m;
+                }
+            }
+        }
+        if(!ok)
+        continue;
+
+        // what the two differ by, from the farthest cell on
+        for(int m=0; m<2*nK; ++m)
+        {
+            const int M = m/2 + 1;      // the coarse cell; the upper fine cell first
+            dif[m] = hf[m] - (hc[M] + (m%2==0 ? 0.25 : -0.25)*0.5*(hc[M-1]-hc[M+1]));
+        }
+        const double d0 = dif[mfar];
+
+        for(int a=0; a<rr[0]; ++a)
+        for(int b=0; b<rr[1]; ++b)
+        for(int m=0; m<2*nK; ++m)
+        {
+            const int fi = Pc[0]*rr[0]+a-c->lo[0], fj = Pc[1]*rr[1]+b-c->lo[1], fk = pp->knoz-1-m;
+            if(from[((size_t)fi*c->n[1]+fj)*c->n[2]+fk])
+            af->press(fi,fj,fk) += share*(dif[m] - d0);
+        }
+    }
+}
+
 void cfd_amr::regrid(lexer *p, ghostcell *pgc, bool replace)
 {
     amr_regrid_clock rclock;     // load statistics (G 43)
@@ -423,6 +563,8 @@ void cfd_amr::regrid(lexer *p, ghostcell *pgc, bool replace)
         sh_down_f(por);
     }
 
+    vector<vector<char>> newp(P.size());        // the cells of the new patches that come from the coarser grid
+
     for(int l=1; l<=maxlev; ++l)
     {
         for(int id : lev[l])
@@ -430,6 +572,7 @@ void cfd_amr::regrid(lexer *p, ghostcell *pgc, bool replace)
             if(!isfresh[id])
             continue;
             cfd_amr_patch *c = CP(id);
+            newp[id].assign(size_t(c->n[0])*c->n[1]*c->n[2],0);
 
             int I[3];
             for(I[0]=c->lo[0]; I[0]<=c->hi[0]; ++I[0])
@@ -478,6 +621,7 @@ void cfd_amr::regrid(lexer *p, ghostcell *pgc, bool replace)
                     continue;
                     for(auto &F : fs)
                     F.f(id)(li,lj,lk) = prolong(F,B.g,s,oo);
+                    newp[id][((size_t)li*c->n[1]+lj)*c->n[2]+lk] = 1;
                     break;
                 }
             }
@@ -488,6 +632,12 @@ void cfd_amr::regrid(lexer *p, ghostcell *pgc, bool replace)
         if(isfresh[id])
         patch_geometry(id);
 
+        fill(l,fs);
+
+        // the pressure of the cells taken from the coarser grid (prolong_press_hydro)
+        for(int id : lev[l])
+        if(isfresh[id])
+        prolong_press_hydro(id,newp[id]);
         fill(l,fs);
 
         // the boundary values of the new patches (the parents of the next level)

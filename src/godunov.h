@@ -87,6 +87,7 @@ public:
     // set in the middle of the step already (the full step of N 40 6)
     void consistent_set(field *phi, double dtu, bool mid=false) override {cphi=phi; cdt=dtu; cmid=mid;}
     bool consistent() const override {return true;}
+    void lost_to(double *l) override {lost=l;}
 
 private:
     // the velocities on the two faces of the control volume (i,j,k) of the variable ipol in x, y, z
@@ -111,6 +112,7 @@ private:
     field *cphi = nullptr;
     double cdt = 0.0;
     bool cmid = false;
+    double *lost = nullptr;         // N 70: lost_to
     int i0, j0, k0, ni, nj, nk;
     inline int id(int ii, int jj, int kk) const {return ((ii-i0)*nj + (jj-j0))*nk + (kk-k0);}
 };

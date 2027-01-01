@@ -74,3 +74,48 @@ double seastate_refraction(double sig, double k, double d)
 
     return sig/std::sinh(2.0*kd);
 }
+
+bool seastate_on_current(double om, double d, double u, double &k, double &cg)
+{
+    // Newton, from the left: sig(k) is concave
+    for(int it=0; it<40; ++it)
+    {
+    const double t = std::tanh(std::fmin(k*d,40.0)), sig = std::sqrt(seastate_gravity*k*t), q = std::fmin(2.0*k*d,100.0);
+    cg = 0.5*sig/k*(1.0+q/std::sinh(q));
+        if(cg+u<0.15*cg)
+        return false;
+    const double dk = (om-sig-k*u)/(cg+u);
+    k += dk;
+        if(!(k>0.0))
+        return false;
+        if(std::fabs(dk)<1.0e-11*k)
+        break;
+    }
+    return true;
+}
+
+double seastate_intrinsic(double om, double d, double u)
+{
+    if(u==0.0 || !(d>0.0))
+    return om;
+
+    const double k0 = seastate_wavenumber(om,d);
+    double k = k0, cg = 0.0;
+    if(seastate_on_current(om,d,u,k,cg))
+    return om-k*u;
+
+    double lo = 0.0, hi = 1.0, sig = om;
+    for(int it=0; it<8; ++it)
+    {
+    const double p = 0.5*(lo+hi);
+    k = k0;
+        if(seastate_on_current(om,d,p*u,k,cg))
+        {
+        lo = p;
+        sig = om-k*p*u;
+        }
+        else
+        hi = p;
+    }
+    return sig;
+}

@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #ifndef SEASTATE_BATHY_H_
 #define SEASTATE_BATHY_H_
 
+#include<istream>
 #include<string>
 #include<vector>
 
@@ -42,6 +43,12 @@ DIVEMesh only carries the bed of the level-0 cells).
               the same vertical datum as F 60) of the nodes, row j at
               y0 + j dy from south to north, node i at x0 + i dx
   '$' starts a comment (also at the start of a line)
+
+  Finer rasters of parts of the area may follow, each with a line that
+  starts with RASTER (then any title), 'nx ny', 'x0 y0 dx dy' and its
+  values. A cell that lies inside one takes its bed from it, from the
+  last one that holds the whole cell; so the finest patches of a
+  refined grid (G 1) see a fine coast without a fine raster everywhere.
 
 SWAN bottom files (depth positive down) are converted with
 tools/seastate_forcing.py bathy.
@@ -71,8 +78,11 @@ public:
     int nx = 0, ny = 0;
     double x0 = 0.0, y0 = 0.0, dx = 1.0, dy = 1.0;
     std::vector<double> z;      // z[j*nx + i]
+    std::vector<seastate_bathy> finer;      // finer rasters of parts of the area
 
 private:
+    bool read_raster(std::istream &in, const std::string &file, std::string &err);
+    const seastate_bathy* inside(double xa, double xb, double ya, double yb) const;
     double node(int i, int j) const {return z[size_t(j)*nx + i];}
 };
 

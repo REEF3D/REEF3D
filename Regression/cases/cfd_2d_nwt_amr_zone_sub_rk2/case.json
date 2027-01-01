@@ -1,0 +1,19 @@
+{
+ "base": "cfd_2d_nwt_amr_zone_sub",
+ "np": 1,
+ "steps": 100,
+ "ctrl_set": {
+  "N 40": "2"
+ },
+ "description": "cfd_2d_nwt_amr_zone_sub with SSP-RK2 (N 40 2): the pressure at the edges of the patches linear between the pressures of the two stages of the coarser level (cfd_amr::press_start).",
+ "tags": [
+  "quick",
+  "2d",
+  "waves",
+  "levelset",
+  "amr"
+ ],
+ "covers": [
+  "cfd_amr::press_start, cfd_amr::interp with two stages"
+ ]
+}

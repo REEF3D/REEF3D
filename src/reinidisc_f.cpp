@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"lexer.h"
+#include"host_threads.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"reinidisc_f.h"
@@ -173,13 +174,38 @@ inline __attribute__((always_inline)) double dir5(const double *const F, const l
 }
 }
 
+// F 99: a cell next to the surface is drawn to the value that has, to the neighbours across the surface, the
+// ratio of the start of the reinitialisation: the crossings between them stay where they are (HCR-2, Hartmann,
+// Meinke & Schroeder 2010, eq. 11; their factor 0.5). F: the level set at the cell i,j,k, H: that of the start
+double reinidisc_f::hold_term(lexer *p, const double *F, const double *H) const
+{
+    const long sI = (long)p->jmax*p->kmax, sJ = p->kmax;
+    const long st[6] = {-sI,sI,-1,1,-sJ,sJ};
+    const int ns = (p->j_dir==1) ? 6 : 4;
+    double target = 0.0;
+    int m = 0;
+
+    if(F[0]*H[0]>0.0)
+    for(int q=0; q<ns; ++q)
+    if(H[0]*H[st[q]]<0.0 && F[st[q]]*H[st[q]]>0.0)
+    {
+        target += F[st[q]]*H[0]/H[st[q]];
+        ++m;
+    }
+
+    if(m==0)
+    return 0.0;
+
+    return 0.5*(target/double(m) - F[0])/(p->j_dir==0 ? MIN(p->DXP[IP],p->DZP[KP]) : MIN3(p->DXP[IP],p->DYP[JP],p->DZP[KP]));
+}
+
 // L of the cell i,j,k; 0 where fixed_interface keeps the cell.
 // The values are bitwise those of the former disc with ddweno_nug::ddwenox/y/z; the cell is worked out
 // on local variables (dir5 above, weno5_nug of weno_nug_func.h).
-double reinidisc_f::lval(lexer *p, fdm *a, field &f)
+// (i, j, k: the arguments, not the indices of increment)
+inline __attribute__((always_inline)) double reinidisc_f::lval_at(lexer *p, const double *F, int i, int j, int k) const
 {
     const long sI = (long)p->jmax*p->kmax, sJ = p->kmax;
-    const double *const F = f.V + (IJK);
 
     if(fixed_interface)
     if(!((F[0]>=0.0 && F[sI]>=0.0 && F[-sI]>=0.0 && F[sJ]>=0.0 && F[-sJ]>=0.0 && F[1]>=0.0 && F[-1]>=0.0)
@@ -208,30 +234,37 @@ double reinidisc_f::lval(lexer *p, fdm *a, field &f)
 
     double L = -(sign*dnorm - sign);
 
-    // F 99: a cell next to the surface is drawn to the value that has, to the neighbours across the
-    // surface, the ratio of the start of the reinitialisation: the crossings between them stay where they are
-    // (HCR-2, Hartmann, Meinke & Schroeder 2010, eq. 11; their factor 0.5)
     if(held!=nullptr)
-    {
-        const double *const H = held + (IJK);
-        const long st[6] = {-sI,sI,-1,1,-sJ,sJ};
-        const int ns = (p->j_dir==1) ? 6 : 4;
-        double target = 0.0;
-        int m = 0;
-
-        if(lsv*H[0]>0.0)
-        for(int q=0; q<ns; ++q)
-        if(H[0]*H[st[q]]<0.0 && F[st[q]]*H[st[q]]>0.0)
-        {
-            target += F[st[q]]*H[0]/H[st[q]];
-            ++m;
-        }
-
-        if(m>0)
-        L += 0.5*(target/double(m) - lsv)/(p->j_dir==0 ? MIN(p->DXP[IP],p->DZP[KP]) : MIN3(p->DXP[IP],p->DYP[JP],p->DZP[KP]));
-    }
+    L += hold_term(p,F,held + (IJK));
 
     return L;
+}
+
+double reinidisc_f::lval(lexer *p, fdm *a, field &f)
+{
+    return lval_at(p,f.V + (IJK),i,j,k);
+}
+
+void reinidisc_f::start_list(lexer *p, const field &f, const std::vector<int> &cell, std::vector<double> &L) const
+{
+    const int sj = p->kmax, si = p->jmax*p->kmax;
+    L.resize(cell.size());
+
+    // (a cell is some 30 ns of work: in threads from a few thousand cells on)
+    const long n = long(cell.size()), grain = 512;
+    auto part = [&](int q0, int q1)
+    {
+        for(long m=q0*grain; m<MIN(n,q1*grain); ++m)
+        {
+            const int q = cell[size_t(m)];
+            L[size_t(m)] = lval_at(p,f.V+q,q/si+p->imin,(q/sj)%p->jmax+p->jmin,q%sj+p->kmin);
+        }
+    };
+
+    if(host_par_on() && n>=2048)
+    host_par(int((n+grain-1)/grain),part);
+    else
+    part(0,int((n+grain-1)/grain));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -242,6 +275,21 @@ double reinidisc_f::lval(lexer *p, fdm *a, field &f)
 // ---------------------------------------------------------------------------------------------
 namespace
 {
+// The roots of a row, four at a time.  Eigen's root of eight values (AVX-512) is an approximation, off in the
+// last digit, and the cells before the first aligned address get the exact one: the result would depend on where
+// the row lies in the memory, and two runs of one program would differ.  The root of four is exact everywhere.
+inline void row_sqrt(double *const x, const int n)
+{
+    typedef Eigen::Map<Eigen::Array4d> four;
+    int q = 0;
+
+    for(; q+4<=n; q+=4)
+    four(x+q) = four(x+q).sqrt();
+
+    for(; q<n; ++q)
+    x[q] = sqrt(x[q]);
+}
+
 enum rowcoef {RC_C1,RC_C2,RC_C3,RC_S10,RC_S11,RC_S12,RC_S20,RC_S21,RC_S22,RC_S30,RC_S31,RC_S32,
               RC_Q10,RC_Q11,RC_Q20,RC_Q21,RC_Q30,RC_Q31,RC_N};
 
@@ -487,13 +535,11 @@ void reinidisc_f::lrow(lexer *p, field &f, int k0, int k1)
                 sg,tie,psi,epsilon,gz,w1,w2,w3);
     }
 
-    typedef Eigen::Map<Eigen::ArrayXd> row;
-
     #pragma omp simd
     for(int q=0; q<n; ++q)
     dn[q] = gx[q]*gx[q] + gy[q]*gy[q] + gz[q]*gz[q];
 
-    row(dn,n) = row(dn,n).sqrt();
+    row_sqrt(dn,n);
 
     const double *__restrict const DZN = p->DZN+KP;
     const double DX = p->DXN[IP], DY = p->DYN[JP];
@@ -506,7 +552,7 @@ void reinidisc_f::lrow(lexer *p, field &f, int k0, int k1)
         w1[q] = F[q]*F[q] + dn[q]*dn[q]*deltax*deltax;
     }
 
-    row(w1,n) = row(w1,n).sqrt();
+    row_sqrt(w1,n);
 
     #pragma omp simd
     for(int q=0; q<n; ++q)
@@ -527,4 +573,9 @@ void reinidisc_f::lrow(lexer *p, field &f, int k0, int k1)
                          + (F[q-sJ]<0.0 ? 1.0 : 0.0) + (F[q+1]<0.0 ? 1.0 : 0.0) + (F[q-1]<0.0 ? 1.0 : 0.0);
         L[q] = sel(MAX(pos,neg)==7.0,L[q],0.0);
     }
+
+    // F 99, as lval
+    if(held!=nullptr)
+    for(k=k0; k<k1; ++k)
+    L[k-k0] += hold_term(p,F + (k-k0),held + (IJK));
 }

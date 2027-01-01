@@ -58,7 +58,8 @@ public:
     static bool quiet(lexer*, fdm*, ghostcell*, sixdof*, fsi*);
     // 1: quiet; 2: nothing but solids and a bed that do not move, whose forcing is u -= w u in a list of cells
     // (solid_forcing_cells): velocities held on the device are forced there; 0: anything else
-    enum {FORCES=0, QUIET=1, STATIC=2};
+    // 3: one body that moves and nothing else (sixdof_cfd::boxed), whose forcing is u += w (ub - u) in a list of cells
+    enum {FORCES=0, QUIET=1, STATIC=2, BODY=3};
     int forcing_state(lexer*, fdm*, ghostcell*, sixdof*, fsi*);
     // what forcing_state() gave a caller that asked just before momentum_forcing_start (the fields it compares are
     // not changed in between): taken by the next call in place of a second comparison; -1: not asked

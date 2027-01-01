@@ -283,7 +283,7 @@ struct host_ghosts
 };
 }
 
-void cfd_host_start(lexer *p, ghostcell *pgc, field &f, int gcv, int c)
+void cfd_host_start(lexer *p, ghostcell *pgc, field &f, int gcv, int c, const char *mark, char what)
 {
     static std::map<std::pair<int,int>,host_ghosts> maps;
     static const lexer *owner = nullptr;
@@ -340,6 +340,10 @@ void cfd_host_start(lexer *p, ghostcell *pgc, field &f, int gcv, int c)
         const double *t = T + long(cfd_ghost_map::TYPE)*(b[4] + 256*b[5]);
         const long s = long(t[0]);
         const int mask = int(t[1]);
+
+        if(mark!=nullptr && mark[q]!=what && mark[q-s]!=what && mark[q-2*s]!=what)
+        continue;
+
         const double x0 = V[q], x1 = V[q-s], x2 = V[q-2*s];
 
         for(int g=0; g<3; ++g)

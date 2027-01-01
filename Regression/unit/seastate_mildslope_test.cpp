@@ -370,7 +370,117 @@ int main()
         check(std::fabs(q-e)<0.02,"behind two wave lengths of breaking, exact "+std::to_string(e),q);
     }
 
-    std::cout<<"one frequency on several ranks: a breakwater on a beach that go on beyond the sides"<<std::endl;
+    std::cout<<"a solid in cells of 20 m, the shoreline between them: all of the waves come back"<<std::endl;
+    {
+        double lo = 9.0, hi = 0.0, free = 9.0;
+        for(int nb=4; nb<=8; ++nb)
+        for(int v=0; v<2; ++v)
+        {
+        const double cell = 20.0, dx = cell/nb, hb = 9.2;
+        const int nx = 40*nb, ny = 12*nb;
+        std::vector<double> z(nx*ny), d(nx*ny);
+            for(int i=0; i<nx; ++i)
+            for(int j=0; j<ny; ++j)
+            {
+            const double u = (i+0.5)*dx/cell-0.5;
+            const int a = int(std::floor(u));
+            auto D = [&](int q) {return q<30 ? hb : -5.8;};
+            z[i*ny+j] = (1.0-u+a)*D(a)+(u-a)*D(a+1);
+            d[i*ny+j] = z[i*ny+j]>0.0 ? (v==0 ? hb : z[i*ny+j]) : 0.0;   // up to the wall as deep as in front of it
+            }
+        seastate_mildslope s(nx,ny,dx,d,hb,z,true,true);
+        s.shore(1.0);
+            if(v==0)
+            s.solid(std::vector<char>(nx*ny,1));
+        s.solve(0.13,{0.0},K,X,Y);
+        double e = 0.0;
+            for(int i=5*nb; i<25*nb; ++i)
+            e += K[0][i*ny+ny/2]/(20.0*nb);
+            if(v==0)
+            {
+            lo = std::min(lo,e);
+            hi = std::max(hi,e);
+            }
+            else
+            free = std::min(free,e);
+        }
+        check(lo>1.94 && hi<2.02,"energy in front of it with 4 to 8 cells in one, 2 for a wall (as a slope down to "+std::to_string(free)+"), lowest",lo);
+    }
+
+    std::cout<<"on a current: the waves keep their action"<<std::endl;
+    {
+        // the wave number on the current u along the waves, by bisection
+        const double om = 2.0*pi*f, cg = seastate_cg(om,k,h);
+        auto on = [&](double u)
+        {
+        auto F = [&](double q) {return std::sqrt(9.81*q*std::tanh(q*h))+q*u-om;};
+        double lo = 0.2*k, hi = k;
+            while(F(hi)<0.0)
+            hi *= 1.02;
+            for(int it=0; it<60; ++it)
+            {
+            const double q = 0.5*(lo+hi);
+            (F(q)>0.0 ? hi : lo) = q;
+            }
+        return lo;
+        };
+        {
+        const int nx = 60, ny = 50, n = nx*ny;
+        seastate_mildslope s(nx,ny,L/16.0,std::vector<double>(n,h),h);
+        s.current(std::vector<float>(n,-1.5f),std::vector<float>(n,0.8f),std::vector<float>(n,0.2f),-1.5,double(0.8f),double(0.2f));
+        const std::vector<double> th = {0.2,0.0,1.0,-1.2};
+        s.solve(f,th,K,X,Y);
+        double e = 0.0, g = 0.0;
+            for(size_t r=0; r<th.size(); ++r)
+            for(int c=0; c<n; ++c)
+            {
+            e = std::max(e,std::fabs(K[r][c]-1.0));
+            g = std::max(g,std::hypot(X[r][c]-std::cos(th[r]),Y[r][c]-std::sin(th[r])));
+            }
+        check(e<1.0e-4,"the same current everywhere: the incident waves",e);
+        check(g<0.02,"and their direction",g);
+        }
+        // a current that grows along x, in its own direction (the flow comes from below) or across (shear)
+        for(int v=0; v<4; ++v)
+        {
+        const int cl = 16, nx = 8*cl, ny = 6*cl, n = nx*ny;
+        const double U = v%2==0 ? 1.5 : -1.5, th = v<2 ? 0.0 : 0.5, ky = k*std::sin(th);
+        std::vector<float> u(n,0.0f), w(n,0.0f), t(n,0.0f);
+        double a = th, q = k;
+            for(int it=0; it<200; ++it)
+            {
+            q = on(v<2 ? U*std::cos(a) : U*std::sin(a));
+            a = 0.5*(a+std::asin(ky/q));
+            }
+            for(int i=0; i<nx; ++i)
+            for(int j=0; j<ny; ++j)
+            {
+            double r = std::min(std::max(((i+0.5)/cl-1.0)/5.0,0.0),1.0);
+            r = r*r*(3.0-2.0*r);
+            (v<2 ? u : w)[i*ny+j] = float(U*r);
+            t[i*ny+j] = float(th+r*(a-th));
+            }
+        seastate_mildslope s(nx,ny,L/cl,std::vector<double>(n,h),h,std::vector<double>(),true,true);
+        s.current(u,w,t,0.0,0.0,th);
+        s.solve(f,{th},K,X,Y);
+        double e = 0.0, x = 0.0, y = 0.0;
+            for(int i=13*cl/2; i<15*cl/2; ++i)
+            for(int j=ny/2-4; j<ny/2+4; ++j)
+            {
+            e += K[0][i*ny+j]/(8.0*cl);
+            x += X[0][i*ny+j];
+            y += Y[0][i*ny+j];
+            }
+        const double sg = om-q*(v<2 ? U*std::cos(a) : U*std::sin(a)), ex = cg*std::cos(th)/om*sg/(seastate_cg(sg,q,h)*std::cos(a)+(v<2 ? U : 0.0));
+        check(std::fabs(e/ex-1.0)<0.02,std::string(v<2 ? "along" : "shear")+(U>0.0 ? ", 1.5 m/s" : ", -1.5 m/s")+": K squared, exact "+std::to_string(ex),e);
+        if(v>1)
+        check(std::fabs(std::atan2(y,x)-a)<0.015,"   direction, exact "+std::to_string(a),std::atan2(y,x));
+        }
+    }
+
+    for(int cu=0; cu<2; ++cu)
+    {
+    std::cout<<"one frequency on several ranks: a breakwater on a beach that go on beyond the sides"<<(cu==0 ? "" : ", a jet around its head")<<std::endl;
     {
         const int nx = 150, ny = 110;
         const double dx = L/14.0;
@@ -385,6 +495,15 @@ int main()
         d[i*ny+j] = wall || v<=0.0 ? 0.0 : v;
         if(v<3.0)
         w[i*ny+j] = 0.05f;
+        }
+        // a jet offshore around the head of the breakwater and back along it: not the gradient of a potential
+        std::vector<float> cx(nx*ny), cy(nx*ny), ct(nx*ny,0.0f);
+        for(int i=0; i<nx; ++i)
+        for(int j=0; j<ny; ++j)
+        {
+        const double a = (i-72.0)/20.0, b = (j-62.0)/10.0, g = std::exp(-a*a-b*b);
+        cx[i*ny+j] = float(-1.2*g);
+        cy[i*ny+j] = float(0.6*a*g);
         }
         const std::vector<double> th = {-0.4,0.0,0.5};
         field R[3];
@@ -402,6 +521,8 @@ int main()
                 s.share(&g);
                 s.shore(1.0);
                 s.loss(w,0.0);
+                if(cu==1)
+                s.current(cx,cy,ct,0.0,0.0,0.0);
                 s.solve(f,th,A[3*n],A[3*n+1],A[3*n+2]);
                 r[n] = s.residual;
             });
@@ -424,6 +545,7 @@ int main()
         if(size>1)
         check(e<1.0e-3 && r[0]<2.1e-5,std::to_string(size)+" ranks, largest difference to one of K squared and the flux",e);
         }
+    }
     }
 
     std::cout<<"parts of the domain close to a resonance of their own: double precision where single is not enough"<<std::endl;

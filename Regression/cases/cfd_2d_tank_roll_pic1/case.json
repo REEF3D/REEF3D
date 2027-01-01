@@ -1,0 +1,20 @@
+{
+ "np": 1,
+ "steps": 100,
+ "files": [
+  "tank_motion.dat"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "closed"
+ ],
+ "description": "Tank rolling about the middle of its floor with the roll angle from tank_motion.dat (B 192 with the frequency 0), PIC single phase (F 81 1): a layer of water and a block of water that falls through the tank. The block falls freely, so that its way in the tank shows the acceleration of the rotation with its Coriolis part.",
+ "covers": [
+  "ioflow_gravity: read_roll, rotation, isource, ksource (angular, centrifugal and Coriolis acceleration)",
+  "pic_f_flip: column_sum and g2p_one in a rotating tank"
+ ],
+ "architect": "Hans Bihs"
+}

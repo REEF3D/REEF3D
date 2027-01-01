@@ -36,7 +36,8 @@ Architect: Hans Bihs
 // P 18 1: the LAGOON store ./REEF3D_CFD.lagoon, particle set cfd_pic (the VTP files only if
 //         the store cannot be written), P 18 2: the store and the VTP files, P 18 0: the VTP
 //         files ./REEF3D_CFD_PIC/REEF3D-CFD-PIC-<output>.vtp
-// Point fields: velocity, id (int32), rank (the MPI rank that has the particle).
+// Point fields: velocity, id (int32), rank (the MPI rank that has the particle); with the mesh refinement (G 1) volume: the
+// water of the particle (2D: its area), whose size differs between the levels.
 // When: every F 87 seconds; F 87 <= 0: with the CFD volume output (P 30 seconds, every P 20 iterations,
 // in the time windows P 35: start, end, interval). REEF3D_CFD_PIC/REEF3D-CFD-PIC-Log.dat: the number of particles, those
 // that left the domain, those sent between the ranks, those added and removed in the water
@@ -86,6 +87,8 @@ bool pic_f::print_due(lexer *p) const
 
 void pic_f::print(lexer *p, ghostcell *pgc)
 {
+    dev_pull();
+
     const double eps = 1.0e-10;
 
     std::vector<double> all;
@@ -125,7 +128,7 @@ void pic_f::gather(lexer *p, ghostcell *pgc, std::vector<double> &all)
 
     for(const auto &q : P)
     {
-        const double row[NG] = {q.x,q.y,q.z, q.u,q.v,q.w, q.id, double(p->mpirank)};
+        const double row[NG] = {q.x,q.y,q.z, q.u,q.v,q.w, q.id, double(p->mpirank), std::fabs(q.d), q.vol};
         mine.insert(mine.end(),row,row+NG);
     }
 
@@ -158,7 +161,15 @@ bool pic_f::print_lagoon(lexer *p, const std::vector<double> &all)
         if(p->plog)
         run = "{\"type\": \"run\", \"run\": " + lagoon_store::json_string(p->plog->id()) + "}";
 
-        const std::vector<lagoon_particles::field> fields = {{"velocity",3,false}, {"id",1,true}, {"rank",1,true}};
+        std::vector<lagoon_particles::field> fields = {{"velocity",3,false}, {"id",1,true}, {"rank",1,true}};
+
+        // the drops in the air (pic_air)
+        if(inair)
+        fields.push_back({"diameter",1,false});
+
+        if(p->G1>0)
+        fields.push_back({"volume",1,false});
+
         writer = new lagoon_particles("./REEF3D_CFD.lagoon", "CFD", "cfd_pic", "particles",
                                       "REEF3D_CFD_PIC", run, fields);
     }
@@ -168,6 +179,7 @@ bool pic_f::print_lagoon(lexer *p, const std::vector<double> &all)
 
     const size_t n = all.size()/NG;
     std::vector<float> xyz(3*n), vel(3*n);
+    std::vector<float> diam(n), vol(n);
     std::vector<int32_t> id(n), rank(n);
 
     for(size_t q=0; q<n; ++q)
@@ -180,9 +192,19 @@ bool pic_f::print_lagoon(lexer *p, const std::vector<double> &all)
         }
         id[q] = int32_t(int64_t(r[6]));
         rank[q] = int32_t(r[7]);
+        diam[q] = float(r[8]);
+        vol[q] = float(r[9]);
     }
 
-    return writer->output(p->simtime, printcount, n, xyz.data(), {vel.data(), id.data(), rank.data()});
+    std::vector<const void*> data = {vel.data(), id.data(), rank.data()};
+
+    if(inair)
+    data.push_back(diam.data());
+
+    if(p->G1>0)
+    data.push_back(vol.data());
+
+    return writer->output(p->simtime, printcount, n, xyz.data(), data);
 }
 
 // rank 0: one VTP file of all particles
@@ -216,6 +238,16 @@ void pic_f::print_vtp(lexer *p, const std::vector<double> &all)
     offset+=sint;
     result<<"<DataArray type=\"Int32\" Name=\"rank\" format=\"appended\" offset=\""<<offset<<"\"/>\n";
     offset+=sint;
+    if(inair)
+    {
+    result<<"<DataArray type=\"Float32\" Name=\"diameter\" format=\"appended\" offset=\""<<offset<<"\"/>\n";
+    offset+=sint;
+    }
+    if(p->G1>0)
+    {
+    result<<"<DataArray type=\"Float32\" Name=\"volume\" format=\"appended\" offset=\""<<offset<<"\"/>\n";
+    offset+=sint;
+    }
     result<<"</PointData>\n";
 
     result<<"<Verts>\n";
@@ -242,6 +274,18 @@ void pic_f::print_vtp(lexer *p, const std::vector<double> &all)
 
     wsize(sint);
     for(uint32_t q=0; q<np; ++q) wi(int32_t(all[q*NG+7]));
+
+    if(inair)
+    {
+    wsize(sint);
+    for(uint32_t q=0; q<np; ++q) wf(all[q*NG+8]);
+    }
+
+    if(p->G1>0)
+    {
+    wsize(sint);
+    for(uint32_t q=0; q<np; ++q) wf(all[q*NG+9]);
+    }
 
     wsize(sint);
     for(uint32_t q=0; q<np; ++q) wi(int32_t(q));

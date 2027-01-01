@@ -432,6 +432,19 @@ void seastate_amr::tag(int l, vector<unsigned char> &M)
         if(e->wet(ii,jj)!=1)
         return false;
 
+        // G 16: the criteria refine up to level l in a box, the highest l of the boxes at the cell (no box: up to G 1)
+        if(p0->G16>0)
+        {
+        const double x = q->XP[ii+marge], y = q->YP[jj+marge];
+        int lim = -1;
+            for(int b=0; b<p0->G16; ++b)
+            if(x>=p0->G16_xs[b] && x<=p0->G16_xe[b] && y>=p0->G16_ys[b] && y<=p0->G16_ye[b])
+            lim = std::max(lim,int(p0->G16_l[b]+0.5));
+
+            if(lim>=0 && l>=lim)
+            return false;
+        }
+
         const double d = e->depth(ii,jj);
 
         // water width below A 762 cells of this level (the width from the level-0 wet cells)
@@ -1520,14 +1533,22 @@ void seastate_amr::restrict_level(int l)
             });
     }
     else
-    // 0127: by threads (every covered cell belongs to one patch)
-    share(int(lev[l].size()),[&](int kk)
     {
-    const int id = lev[l][size_t(kk)];
+    // 0127: by threads (every covered cell belongs to one patch); 0164: large patches in parts
+    const size_t part = 512;
+    vector<std::pair<int,size_t>> J;
+    for(int id : lev[l])
+    for(size_t k=0; k<SP(id)->rgrid.size(); k+=part)
+    J.push_back(std::make_pair(id,k));
+
+    share(int(J.size()),[&](int kk)
+    {
+    const int id = J[size_t(kk)].first;
     seastate_amr_patch *c = SP(id);
     const int nby = c->ny/2;
+    const size_t k0 = J[size_t(kk)].second, k1 = std::min(k0+part,c->rgrid.size());
 
-        for(size_t k=0; k<c->rgrid.size(); ++k)
+        for(size_t k=k0; k<k1; ++k)
         {
         const int g = c->rgrid[k];
         if(g<-1)
@@ -1562,6 +1583,7 @@ void seastate_amr::restrict_level(int l)
             }
         }
     });
+    }
 
     share(int(flinks[l].size()),[&](int kk)
     {
@@ -2458,19 +2480,33 @@ void seastate_amr::parameters(vector<double> *hs, double &hmax, double &vmin, ve
 {
     const seastate_grid &g = *L0.e->grid;
 
-    // 0127: the patches by threads, their cells for the convergence test in the order of the patches after it
-    struct part {vector<double> hs, w; double hmax = 0.0, vmin = 0.0;};
-    vector<part> R(P.size());
+    // 0127: the patches by threads, their cells for the convergence test in the order of the patches after it;
+    // 0164: large patches in parts of some rows, in the order of the rows
+    struct part {int id, ia, ie; vector<double> hs, w; double hmax = 0.0, vmin = 0.0;};
+    vector<part> R;
 
-    share(int(P.size()),[&](int kk)
+    for(int id=0; id<(int)P.size(); ++id)
+    {
+    const lexer *pp = P[id]->pp;
+    const int rows = std::max(1,2048/std::max(1,pp->jmax)), ie = pp->imin+pp->imax;
+        for(int ii=pp->imin; ii<ie; ii+=rows)
+        {
+        R.emplace_back();
+        R.back().id = id;
+        R.back().ia = ii;
+        R.back().ie = std::min(ii+rows,ie);
+        }
+    }
+
+    share(int(R.size()),[&](int kk)
     {
     seastate_param sp;
     part &r = R[size_t(kk)];
-    seastate_amr_patch *c = SP(kk);
+    seastate_amr_patch *c = SP(r.id);
     fdm_seastate *e = c->e;
     lexer *pp = c->pp;
 
-        for(int ii=pp->imin; ii<pp->imin+pp->imax; ++ii)
+        for(int ii=r.ia; ii<r.ie; ++ii)
         for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
         {
         e->Hs(ii,jj)=e->Tm01(ii,jj)=e->Tm10(ii,jj)=e->Tp(ii,jj)=e->dir(ii,jj)=e->spread(ii,jj)=0.0;

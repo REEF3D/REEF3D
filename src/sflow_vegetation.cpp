@@ -43,9 +43,6 @@ sflow_vegetation::sflow_vegetation(lexer *p, fdm2D *b, ghostcell *pgc) : K(p), h
     if(p->G1>0 || p->geo_mb>0)
     m = "not with mesh refinement and multi-block grids";
 
-    if(p->N60>0)
-    m = "not on the device (N 60)";
-
     if(m!=nullptr)
     {
         if(p->mpirank==0)

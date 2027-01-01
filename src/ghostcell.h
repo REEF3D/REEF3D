@@ -121,9 +121,9 @@ public:
     void solid_forcing(lexer*,fdm*,double,field&,field&,field&,field&,field&,field&);
     bool solid_forcing_idle(lexer*,fdm*);   // solid_forcing would add no force, write no field, read no velocity
     void solid_forcing_ini(lexer*,fdm*);
-    void solid_forcing_flag_update(lexer*,fdm*);
+    void solid_forcing_flag_update(lexer*,fdm*,const int *box=nullptr);    // box: is, ie, js, je, ks, ke, the cells whose level sets have changed (cfd_body_box)
     const fdm *flags_made = nullptr;     // the grid whose flags of the direct forcing start_cfd of the bodies has just made (momentum_forcing)
-    bool geometry_changed(lexer*,fdm*);   // signs of solid/topo/fb changed since the last call (on any rank)
+    bool geometry_changed(lexer*,fdm*,const int *box=nullptr);   // signs of solid/topo/fb changed since the last call (on any rank)
     void solid_forcing_lsm(lexer*,fdm*,field&);
     void solid_forcing_eta(lexer*,slice&);
     void solid_forcing_bed(lexer*,slice&);
@@ -131,7 +131,7 @@ public:
 	double Hsolidface_t(lexer*, fdm*, int,int,int);
 
 // 6DOF update gcdf
-	void gcdf_update(lexer*,fdm*);
+	void gcdf_update(lexer*,fdm*,const int *box=nullptr);
     void gcsldf_update(lexer*);
 
 // IBM

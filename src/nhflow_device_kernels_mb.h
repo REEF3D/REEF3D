@@ -328,7 +328,7 @@ NHF_INL void nhk_lvmatch(NHF_TP P, int g, device sfr *F, device nhf_u8 *B, devic
 {
     const device int *e = I + P.a[0] + 12*g;
     const int dg = e[0], sg = e[4];
-    const sfr sgn = sfr(e[10]);
+    const sfr sgn = P.form==1 ? 1.0f : sfr(e[10]);     // (1: coefficients)
     const int ns = P.a[2];
     const int K = P.knoz;
     const device int *tab = I + P.a[1];

@@ -23,6 +23,8 @@ Architect: Hans Bihs
 #include"pic_f.h"
 #include"cell_index.h"
 #include"cfd_ghost_device.h"
+#include<cstdint>
+#include<cstring>
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -47,6 +49,22 @@ Architect: Hans Bihs
 // marks of the faces of the ghost cells come from the neighbours, so the layers do not depend on the
 // decomposition (marked from phi in the ghost cells alone, the third layer at a subdomain boundary
 // lacked the cells beyond the margin).
+
+// eight marks at once
+namespace
+{
+inline uint64_t get8(const char *c)
+{
+    uint64_t w;
+    std::memcpy(&w,c,8);
+    return w;
+}
+
+inline bool any8(const char *c)
+{
+    return get8(c)!=0;
+}
+}
 
 void pic_f::water_velocity(lexer *p, fdm *a, ghostcell *pgc)
 {
@@ -343,12 +361,8 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         known[n] = km.V[n]>0.5 ? 1 : 0;
         }
 
-        if(c==0)
-        cfd_host_start(p,pgc,dst,10,0);
-        if(c==1)
-        cfd_host_start(p,pgc,dst,11,1);
-        if(c==2)
-        cfd_host_start(p,pgc,dst,12,2);
+        // (after the first layer only the faces of the new one have changed)
+        cfd_host_start(p,pgc,dst,10+c,c,L>0 ? layer[c].data() : nullptr,char(L+1));
     }
 
     if(!zero && &dst==&ext(c))
@@ -449,6 +463,27 @@ void pic_f::ext_known(lexer *p, fdm *a, field &src, field &dst, int c, bool zero
     {
         const int row = cell_index(p,i,j,0);
 
+        // all but the patches of the mesh refinement
+        if(!patch)
+        {
+            const double *f0 = phi+row, *f1 = phi+row+up;
+            char *kn = known.data()+row;
+
+            if(zero)
+            for(int k=-fm; k<p->knoz+fm-dk; ++k)
+            kn[k] = char((f0[k]>=wet) | (f1[k]>=wet));
+            else
+            for(int k=-fm; k<p->knoz+fm-dk; ++k)
+            kn[k] = char(0.5*(f0[k]+f1[k])>=0.0);
+
+            if(walls)
+            for(int k=-fm; k<p->knoz+fm-dk; ++k)
+            if(kn[k] && solid_face_closed(p,a,i,j,k,di,dj,dk))
+            kn[k] = 0;
+
+            continue;
+        }
+
         for(int k=-fm; k<p->knoz+fm-dk; ++k)
         {
             const double f0 = phi[row+k], f1 = phi[row+k+up];
@@ -471,7 +506,19 @@ void pic_f::ext_known(lexer *p, fdm *a, field &src, field &dst, int c, bool zero
 
     // single phase: what the particles gave to the faces around the water (see below)
     if(zero && !carried[c].empty())
-    copy(p,dst.V,ext0);
+    {
+        ext0.resize(size_t(p->imax)*p->jmax*p->kmax);
+        const char *cr = carried[c].data();
+
+        rows(p,[&](int s, int e)
+        {
+        for(int n=s; n<e; n+=8)
+        if(n+8>e || any8(cr+n))
+        for(int m=n; m<std::min(n+8,e); ++m)
+        if(cr[m])
+        ext0[m] = dst.V[m];
+        });
+    }
 
     clear(p,layer[c],char(0));
 }
@@ -504,13 +551,24 @@ void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
     {
         const int row = cell_index(p,i,j,0);
 
-        for(int k=0; k<p->knoz; ++k)
+        // eight faces at once: those not known with a known neighbour, a byte each
+        for(int k8=0; k8<p->knoz; k8+=8)
         {
-            const int f = row+k;
-            const char *kn = known.data()+f;
+        const char *kn = known.data()+row+k8;
+        uint64_t w = get8(kn-sx) | get8(kn+sx) | get8(kn-sz) | get8(kn+sz);
 
-            if(*kn || !(kn[-sx] | kn[sx] | kn[-sz] | kn[sz] | (nd==6 ? (kn[-sy] | kn[sy]) : 0)))
+        if(nd==6)
+        w |= get8(kn-sy) | get8(kn+sy);
+
+        w &= ~get8(kn);
+
+        for(int b=0; w!=0 && b<8 && k8+b<p->knoz; ++b, w>>=8)
+        {
+            if((w&255)==0)
             continue;
+
+            const int k = k8+b;
+            const int f = row+k;
 
             double sum=0.0;
             int cnt=0;
@@ -546,6 +604,7 @@ void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
             next[f] = 1;
             layer[c][f] = L+1;
         }
+        }
     }
     });
 
@@ -568,6 +627,12 @@ void pic_f::ext_carried(lexer *p, fdm *a, field &dst, int c, bool sol)
     {
         const int f = row+k;
 
+        if(k+8<=p->knoz && k%8==0 && (!any8(carried[c].data()+f) || !any8(layer[c].data()+f)))
+        {
+        k += 7;
+        continue;
+        }
+
         if(!carried[c][f] || layer[c][f]==0)
         continue;
 
@@ -589,9 +654,11 @@ void pic_f::ext_rest(lexer *p, field &dst, int c)
     {
         const int row = cell_index(p,i,j,0);
 
-        for(int f=row; f<row+p->knoz; ++f)
-        if(!kn1[f] && (carried[c].empty() || !carried[c][f]))
-        dst.V[f] = 0.0;
+        const char *kn = kn1.data()+row, *cr = carried[c].empty() ? kn : carried[c].data()+row;
+        double *D = dst.V+row;
+
+        for(int k=0; k<p->knoz; ++k)
+        D[k] = (kn[k] | cr[k]) ? D[k] : 0.0;
     }
     });
 }

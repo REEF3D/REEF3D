@@ -261,10 +261,12 @@ int main(int argc, char **argv)
         const long n = std::lround((r.t_end - r.t_start)/r.dt);
         const long nout = r.out_dt > 0.0 ? std::max(1L, std::lround(r.out_dt/r.dt)) : 1L;
         long next_report = n/10;
-        for(long i=0; i<n; ++i)
+        long k = 1;                                          // steps of dt in one (time ... then)
+        for(long i=0; i<n; i+=k)
         {
             const double t = r.t_start + i*r.dt;
-            if(!ti.advance(c.m, t, r.dt))
+            if(r.dt_then > 0.0 && t > r.t_then - 1.0e-6*r.dt) k = std::min(n - i, std::max(1L, std::lround(r.dt_then/r.dt)));
+            if(!ti.advance(c.m, t, k*r.dt))
             {
                 std::fprintf(stderr, "CORAL: the time step at t = %g s failed, stopping\n", t);
                 out.close();
@@ -272,25 +274,25 @@ int main(int argc, char **argv)
                 if(fat) fat->write();
                 return 2;
             }
-            if((i+1)%nout==0)
-                out.write(c.m, r.t_start + (i+1)*r.dt);
+            if((i+k)/nout != i/nout)
+                out.write(c.m, r.t_start + (i+k)*r.dt);
             if(stats)
             {
-                const double t1 = r.t_start + (i+1)*r.dt;
+                const double t1 = r.t_start + (i+k)*r.dt;
                 stats->sample(c.m, t1);
                 if(stats->due(t1)) {stats->write(); stats->written(t1);}
             }
             if(fat)
             {
-                const double t1 = r.t_start + (i+1)*r.dt;
+                const double t1 = r.t_start + (i+k)*r.dt;
                 fat->sample(c.m, t1);
                 if(fat->due(t1)) {fat->write(); fat->written(t1);}
             }
-            if(r.vtp_dt >= 0.0 && (i+1)%nvtp_every==0)
+            if(r.vtp_dt >= 0.0 && (i+k)/nvtp_every != i/nvtp_every)
                 vtp();
-            if(n >= 10 && i+1 >= next_report)
+            if(n >= 10 && i+k >= next_report)
             {
-                std::printf("  t = %10.4f s  (%3.0f%%)\n", r.t_start + (i+1)*r.dt, 100.0*(i+1)/n);
+                std::printf("  t = %10.4f s  (%3.0f%%)\n", r.t_start + (i+k)*r.dt, 100.0*(i+k)/n);
                 std::fflush(stdout);
                 next_report += n/10;
             }

@@ -45,6 +45,8 @@ void nhflow_curv::pair_forget(const lexer *p)
 #include"sliceint.h"
 #include"ghostcell.h"
 #include"nhflow_xwall.h"
+#include"open_edge.h"
+#include"nhflow_solid_map.h"
 
 // iterate over the precomputed boundary-cell list L (same order as the full sweep)
 // entries are (i,j,k,h): h=1 if the cell has a flagged neighbour in x or y,
@@ -57,9 +59,21 @@ void nhflow_curv::pair_forget(const lexer *p)
 // The ghost values at a wall: three cells deep, but only as deep as the wall. Behind a solid of one or two cells inside the
 // grid the next cell belongs to the water on the other side: the update after each stage wrote the values of this side
 // into it (U, V, W and the momentum of the water beside a pier). As FIVEC_WALL (gc_fivec.cpp) and gcsl_depth
-// (gcsl_start.cpp). Q2, Q3: the second and the third cell behind the wall face.
-#define GCV_WALL2(Q2) if(p->flag4[Q2]<=0)
-#define GCV_WALL3(Q2,Q3) if(p->flag4[Q2]<=0 && p->flag4[Q3]<=0)
+// (gcsl_start.cpp). Inside a solid thinner than six cells the values of the two sides meet: every cell takes those of the
+// nearest water, the middle one those of the higher index (nhflow_solid_map::nearest). Q1, Q2, Q3: the first, second and
+// third cell behind the wall face.
+#define GCV_WALL1(Q1) if(nhflow_solid_map::nearest(p,(IJK)/p->kmax,(Q1)/p->kmax))
+#define GCV_WALL7(Q1) if(nhflow_solid_map::nearest(p,(FIJK)/p->kmaxF,(Q1)/p->kmaxF))
+#define GCV_WALL2(Q2) if(p->flag4[Q2]<=0 && nhflow_solid_map::nearest(p,(IJK)/p->kmax,(Q2)/p->kmax))
+#define GCV_WALL3(Q2,Q3) if(p->flag4[Q2]<=0 && p->flag4[Q3]<=0 && nhflow_solid_map::nearest(p,(IJK)/p->kmax,(Q3)/p->kmax))
+
+// A solid at a rank edge (p->solidedge): its cells in the ghost rows of one rank are set by the other one, which fills them
+// after the exchange, or has no water next to them and sends values nobody set. The update is done twice there: the second
+// exchange sends what the first update has filled, and the own walls are set last
+static bool gcv_again=false;
+#define GCV_TWICE(CALL) if(p->solidedge==1 && do_comms && !gcv_again) { gcv_again=true; CALL; CALL; gcv_again=false; return; }
+// the same where the exchange comes last: once more without it
+#define GCV_WALLSLAST(CALL) if(p->solidedge==1 && do_comms && !gcv_again) { gcv_again=true; CALL; set_comms(false); CALL; set_comms(true); gcv_again=false; return; }
 
 // boundary-cell lists for the V-type BC sweeps (NHFLOW/FNPF):
 // cells of a ULOOP/VLOOP/WLOOP/LOOP/FLOOP that have at least one face
@@ -144,7 +158,7 @@ static void gcbl_build_impl(lexer *p, int type, int &i, int &j, int &k)
     const int nb[6] = {FIm1JK, FIp1JK, FIJm1K, FIJp1K, FIJKm1, FIJKp1};
 
         for(int m=0; m<6; ++m)
-        if(p->flag7[nb[m]]<0)
+        if(p->flag7[nb[m]]<0 && (m>3 || nhflow_solid_map::nearest(p,c/p->kmaxF,nb[m]/p->kmaxF)))
         {L.push_back(nb[m]); L.push_back(c);}
     }
 
@@ -168,27 +182,27 @@ void ghostcell::start1V(lexer *p, double *f, int gcv)
 
     // inflow outflow logic
 
-    int inflow=0;
-    int outflow=0;
+    int inflow_side=0;
+    int outflow_side=0;
 
     if(p->B60>=1 && p->river_xm==1)
-        inflow=1;
+        inflow_side=1;
 
     if(p->B98>=3)
-        inflow=1;
+        inflow_side=1;
 
     if(p->B99>=3)
-        outflow=1;
+        outflow_side=1;
 
     if(p->B60>=1 && p->river_xp==1)
-        outflow=1;
+        outflow_side=1;
 
     // iowave Riemann / Flather edges (B 520 method 3, 4)
     if(p->open_xm==1)
-        inflow=1;
+        inflow_side=1;
 
     if(p->open_xp==1)
-        outflow=1;
+        outflow_side=1;
 
     // 10 U
     // 11 V
@@ -199,6 +213,11 @@ void ghostcell::start1V(lexer *p, double *f, int gcv)
     {
     if(gcbl_h==1)
     {
+        // the walls of solids inside the grid (a breakwater, a pier) are closed on an in- or outflow side as well: only the
+        // faces on the side of the grid are open (open_edge.h), as in y (start2V)
+        const int inflow = (inflow_side==1 && p->flag1[Im1JK]<0 && !solid_xface(p,Im1JK,p->origin_i+i,0)) ? 1 : 0;
+        const int outflow = (outflow_side==1 && p->flag1[Ip1JK]<0 && !solid_xface(p,Ip2JK,p->origin_i+i+1,p->gknox-1)) ? 1 : 0;
+
         // s
         // U
         if(p->flag1[Im1JK]<0 && gcv==10 && inflow==0)
@@ -527,6 +546,8 @@ void ghostcell::start4V_par(lexer *p, double *f, int gcv)
 
 void ghostcell::start4V(lexer *p, double *f, int gcv)
 {
+    GCV_TWICE(start4V(p,f,gcv))
+
     if(do_comms)
     gcparaxV(p, f, gcv);
     if(do_comms)
@@ -576,7 +597,7 @@ void ghostcell::start4V(lexer *p, double *f, int gcv)
         if(wall_s)
         {
             const double sg = (gcv==10 || gcv==14) ? -1.0 : 1.0;
-            f[Im1JK] = sg*f[IJK];
+            GCV_WALL1(Im1JK) f[Im1JK] = sg*f[IJK];
             GCV_WALL2(Im2JK) f[Im2JK] = sg*f[Ip1JK];
             GCV_WALL3(Im2JK,Im3JK) f[Im3JK] = sg*f[Ip2JK];
         }
@@ -584,7 +605,7 @@ void ghostcell::start4V(lexer *p, double *f, int gcv)
         if(wall_n)
         {
             const double sg = (gcv==10 || gcv==14) ? -1.0 : 1.0;
-            f[Ip1JK] = sg*f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = sg*f[IJK];
             GCV_WALL2(Ip2JK) f[Ip2JK] = sg*f[Im1JK];
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = sg*f[Im2JK];
         }
@@ -592,21 +613,21 @@ void ghostcell::start4V(lexer *p, double *f, int gcv)
         // s
         if(!wall_s && p->flag4[Im1JK]<0 && (gcv==10 || gcv==14) && (inflow==0 && p->B98!=2))
         {
-            f[Im1JK] = 0.0;
+            GCV_WALL1(Im1JK) f[Im1JK] = 0.0;
             GCV_WALL2(Im2JK) f[Im2JK] = 0.0;
             GCV_WALL3(Im2JK,Im3JK) f[Im3JK] = 0.0;
         }
         
         if(!wall_s && p->flag4[Im1JK]<0 && (gcv==10 || gcv==14) && (inflow==0 && p->B98==2))
         {
-            f[Im1JK] = f[IJK];
+            GCV_WALL1(Im1JK) f[Im1JK] = f[IJK];
             GCV_WALL2(Im2JK) f[Im2JK] = f[IJK];
             GCV_WALL3(Im2JK,Im3JK) f[Im3JK] = f[IJK];
         }
 
         if(!wall_s && p->flag4[Im1JK]<0 && (gcv!=10 && gcv!=14) && inflow==0)
         {
-            f[Im1JK] = 0.0;
+            GCV_WALL1(Im1JK) f[Im1JK] = 0.0;
             GCV_WALL2(Im2JK) f[Im2JK] = 0.0;
             GCV_WALL3(Im2JK,Im3JK) f[Im3JK] = 0.0;
         }
@@ -614,28 +635,28 @@ void ghostcell::start4V(lexer *p, double *f, int gcv)
         // n
         if(!wall_n && p->flag4[Ip1JK]<0 && (gcv==10 || gcv==14) && outflow==0)
         {
-            f[Ip1JK] = 0.0;
+            GCV_WALL1(Ip1JK) f[Ip1JK] = 0.0;
             GCV_WALL2(Ip2JK) f[Ip2JK] = 0.0;
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = 0.0;
         }
 
         if(!wall_n && p->flag4[Ip1JK]<0 && (gcv==10 || gcv==14) && outflow==2)
         {
-            f[Ip1JK] = MAX(0.0,f[IJK] - p->dt/p->DXP[IP]*p->Uo*(f[IJK]-f[Im1JK]));
+            GCV_WALL1(Ip1JK) f[Ip1JK] = MAX(0.0,f[IJK] - p->dt/p->DXP[IP]*p->Uo*(f[IJK]-f[Im1JK]));
             GCV_WALL2(Ip2JK) f[Ip2JK] = MAX(0.0,f[IJK]);
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = MAX(0.0,f[IJK]);
         }
 
         if(!wall_n && p->flag4[Ip1JK]<0 && (gcv!=10 && gcv!=14) && outflow==0)
         {
-            f[Ip1JK] = 0.0;
+            GCV_WALL1(Ip1JK) f[Ip1JK] = 0.0;
             GCV_WALL2(Ip2JK) f[Ip2JK] = 0.0;
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = 0.0;
         }
 
         if(!wall_n && p->flag4[Ip1JK]<0 && (gcv!=10 && gcv!=14) && outflow==2)
         {
-            f[Ip1JK] = f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
             GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
         }
@@ -647,28 +668,28 @@ void ghostcell::start4V(lexer *p, double *f, int gcv)
         // the reconstruction and the HLL dissipation, damped waves in 3D.)
         if(p->flag4[IJm1K]<0 && p->j_dir==1 && (gcv==11 || gcv==15) && (p->open_ym==0 || p->origin_j+j>0))
         {
-            f[IJm1K] = -f[IJK];
+            GCV_WALL1(IJm1K) f[IJm1K] = -f[IJK];
             if(j-2>=p->jmin) GCV_WALL2(IJm2K) f[IJm2K] = -f[IJp1K];
             if(j-3>=p->jmin) GCV_WALL3(IJm2K,IJm3K) f[IJm3K] = -f[IJp2K];
         }
 
         if(p->flag4[IJm1K]<0 && p->j_dir==1 && (gcv!=11 && gcv!=15) && (p->open_ym==0 || p->origin_j+j>0))
         {
-            f[IJm1K] = f[IJK];
+            GCV_WALL1(IJm1K) f[IJm1K] = f[IJK];
             if(j-2>=p->jmin) GCV_WALL2(IJm2K) f[IJm2K] = f[IJp1K];
             if(j-3>=p->jmin) GCV_WALL3(IJm2K,IJm3K) f[IJm3K] = f[IJp2K];
         }
 
         if(p->flag4[IJp1K]<0 && p->j_dir==1 && (gcv==11 || gcv==15) && (p->open_yp==0 || p->origin_j+j<p->gknoy-1))
         {
-            f[IJp1K] = -f[IJK];
+            GCV_WALL1(IJp1K) f[IJp1K] = -f[IJK];
             if(j+2<p->jmin+p->jmax) GCV_WALL2(IJp2K) f[IJp2K] = -f[IJm1K];
             if(j+3<p->jmin+p->jmax) GCV_WALL3(IJp2K,IJp3K) f[IJp3K] = -f[IJm2K];
         }
 
         if(p->flag4[IJp1K]<0 && p->j_dir==1 && (gcv!=11 && gcv!=15) && (p->open_yp==0 || p->origin_j+j<p->gknoy-1))
         {
-            f[IJp1K] = f[IJK];
+            GCV_WALL1(IJp1K) f[IJp1K] = f[IJK];
             if(j+2<p->jmin+p->jmax) GCV_WALL2(IJp2K) f[IJp2K] = f[IJm1K];
             if(j+3<p->jmin+p->jmax) GCV_WALL3(IJp2K,IJp3K) f[IJp3K] = f[IJm2K];
         }
@@ -746,7 +767,13 @@ void ghostcell::start4V(lexer *p, double *f, int gcv)
         }
         
         if((gcv==11 || gcv==15) && up!=nullptr && uc==p->count && up!=f)
+        {
+        // (second update at the solids at a rank edge: U with the pairs of the first one)
+        if(gcv_again && do_comms)
+        start4V_par(p,up,gcv-1);
+        
         nhflow_curv::pair_bc(p,up,f);
+        }
 
         // G 52 1: the other fields symmetric at the i-walls, as at the j-walls
         if(p->G52==1 && gcv!=10 && gcv!=11 && gcv!=14 && gcv!=15)
@@ -841,13 +868,15 @@ void ghostcell::start4V_edges(lexer *p, double *f)
 
 void ghostcell::start5V(lexer *p, double *f, int gcv)
 {
+    GCV_WALLSLAST(start5V(p,f,gcv))
+
     GCBL_LOOP(p->j_dir==0 ? 5 : 4)
     {
     if(gcbl_h==1)
     {
         if(p->flag4[Im1JK]<0)
         {
-        f[Im1JK] = f[IJK];
+        GCV_WALL1(Im1JK) f[Im1JK] = f[IJK];
         GCV_WALL2(Im2JK) f[Im2JK] = f[IJK];
         GCV_WALL3(Im2JK,Im3JK) f[Im3JK] = f[IJK];
         }
@@ -855,7 +884,7 @@ void ghostcell::start5V(lexer *p, double *f, int gcv)
         //
         if(p->flag4[Ip1JK]<0)
         {
-        f[Ip1JK] = f[IJK];
+        GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
         GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
         GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
         }
@@ -863,7 +892,7 @@ void ghostcell::start5V(lexer *p, double *f, int gcv)
         //
         if(p->flag4[IJm1K]<0 && p->j_dir==1)
         {
-        f[IJm1K] = f[IJK];
+        GCV_WALL1(IJm1K) f[IJm1K] = f[IJK];
         if(j-2>=p->jmin) GCV_WALL2(IJm2K) f[IJm2K] = f[IJK];
         if(j-3>=p->jmin) GCV_WALL3(IJm2K,IJm3K) f[IJm3K] = f[IJK];
         }
@@ -871,7 +900,7 @@ void ghostcell::start5V(lexer *p, double *f, int gcv)
         //
         if(p->flag4[IJp1K]<0 && p->j_dir==1)
         {
-        f[IJp1K] = f[IJK];
+        GCV_WALL1(IJp1K) f[IJp1K] = f[IJK];
         if(j+2<p->jmin+p->jmax) GCV_WALL2(IJp2K) f[IJp2K] = f[IJK];
         if(j+3<p->jmin+p->jmax) GCV_WALL3(IJp2K,IJp3K) f[IJp3K] = f[IJK];
         }
@@ -997,6 +1026,8 @@ static inline bool nhflow_turb_profile_ghost(lexer *p, int ijk)
 
 void ghostcell::start20V(lexer *p, double *f, int gcv) //KIN
 {
+    GCV_TWICE(start20V(p,f,gcv))
+
     if(do_comms)
     gcparaxV(p, f, gcv);
     if(do_comms)
@@ -1025,13 +1056,13 @@ void ghostcell::start20V(lexer *p, double *f, int gcv) //KIN
         {
             if(p->B11==1)
             {
-                f[Im1JK] = f[IJK];
+                GCV_WALL1(Im1JK) f[Im1JK] = f[IJK];
                 GCV_WALL2(Im2JK) f[Im2JK] = f[IJK];
                 GCV_WALL3(Im2JK,Im3JK) f[Im3JK] = f[IJK];
             }
             else if(p->B11==0)
             {
-                f[Im1JK] = 0.0;
+                GCV_WALL1(Im1JK) f[Im1JK] = 0.0;
                 GCV_WALL2(Im2JK) f[Im2JK] = 0.0;
                 GCV_WALL3(Im2JK,Im3JK) f[Im3JK] = 0.0;
             }
@@ -1042,13 +1073,13 @@ void ghostcell::start20V(lexer *p, double *f, int gcv) //KIN
         {
             if(p->B11==1)
             {
-                f[Ip1JK] = f[IJK];
+                GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
                 GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
                 GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
             }
             else if(p->B11==0)
             {
-                f[Ip1JK] = 0.0;
+                GCV_WALL1(Ip1JK) f[Ip1JK] = 0.0;
                 GCV_WALL2(Ip2JK) f[Ip2JK] = 0.0;
                 GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = 0.0;
             }
@@ -1058,7 +1089,7 @@ void ghostcell::start20V(lexer *p, double *f, int gcv) //KIN
         // cells were never written and stayed 0
         if(p->flag4[Ip1JK]<0 && outflow>=1)
         {
-            f[Ip1JK] = f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
             GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
         }
@@ -1068,13 +1099,13 @@ void ghostcell::start20V(lexer *p, double *f, int gcv) //KIN
         {
             if(p->B11==1)
             {
-                f[IJm1K] = f[IJK];
+                GCV_WALL1(IJm1K) f[IJm1K] = f[IJK];
                 if(j-2>=p->jmin) GCV_WALL2(IJm2K) f[IJm2K] = f[IJK];
                 if(j-3>=p->jmin) GCV_WALL3(IJm2K,IJm3K) f[IJm3K] = f[IJK];
             }
             else if(p->B11==0)
             {
-                f[IJm1K] = 0.0;
+                GCV_WALL1(IJm1K) f[IJm1K] = 0.0;
                 if(j-2>=p->jmin) GCV_WALL2(IJm2K) f[IJm2K] = 0.0;
                 if(j-3>=p->jmin) GCV_WALL3(IJm2K,IJm3K) f[IJm3K] = 0.0;
             }
@@ -1084,13 +1115,13 @@ void ghostcell::start20V(lexer *p, double *f, int gcv) //KIN
         {
             if(p->B11==1)
             {
-                f[IJp1K] = f[IJK];
+                GCV_WALL1(IJp1K) f[IJp1K] = f[IJK];
                 if(j+2<p->jmin+p->jmax) GCV_WALL2(IJp2K) f[IJp2K] = f[IJK];
                 if(j+3<p->jmin+p->jmax) GCV_WALL3(IJp2K,IJp3K) f[IJp3K] = f[IJK];
             }
             else if(p->B11==0)
             {
-                f[IJp1K] = 0.0;
+                GCV_WALL1(IJp1K) f[IJp1K] = 0.0;
                 if(j+2<p->jmin+p->jmax) GCV_WALL2(IJp2K) f[IJp2K] = 0.0;
                 if(j+3<p->jmin+p->jmax) GCV_WALL3(IJp2K,IJp3K) f[IJp3K] = 0.0;
             }
@@ -1131,6 +1162,8 @@ void ghostcell::start20V(lexer *p, double *f, int gcv) //KIN
 
 void ghostcell::start24V(lexer *p, double *f, int gcv) //EDDYV
 {
+    GCV_TWICE(start24V(p,f,gcv))
+
     if(do_comms)
     gcparaxV(p, f, gcv);
     if(do_comms)
@@ -1156,7 +1189,7 @@ void ghostcell::start24V(lexer *p, double *f, int gcv) //EDDYV
         // s
         if(p->flag4[Im1JK]<0 && (inflow==0 || !nhflow_turb_profile_ghost(p,Im1JK)))
         {
-            f[Im1JK] = f[IJK];
+            GCV_WALL1(Im1JK) f[Im1JK] = f[IJK];
             GCV_WALL2(Im2JK) f[Im2JK] = f[IJK];
             GCV_WALL3(Im2JK,Im3JK) f[Im3JK] = f[IJK];
         }
@@ -1164,21 +1197,21 @@ void ghostcell::start24V(lexer *p, double *f, int gcv) //EDDYV
         // n
         if(p->flag4[Ip1JK]<0 && outflow==0)
         {
-            f[Ip1JK] = f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
             GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
         }
 
         if(p->flag4[Ip1JK]<0 && outflow==1)
         {
-            f[Ip1JK] = f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
             GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
         }
 
         if(p->flag4[Ip1JK]<0 && outflow==2)
         {
-            f[Ip1JK] = f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
             GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
         }
@@ -1186,14 +1219,14 @@ void ghostcell::start24V(lexer *p, double *f, int gcv) //EDDYV
         // yyyyy
         if(p->flag4[IJm1K]<0 && p->j_dir==1)
         {
-            f[IJm1K] = f[IJK];
+            GCV_WALL1(IJm1K) f[IJm1K] = f[IJK];
             if(j-2>=p->jmin) GCV_WALL2(IJm2K) f[IJm2K] = f[IJK];
             if(j-3>=p->jmin) GCV_WALL3(IJm2K,IJm3K) f[IJm3K] = f[IJK];
         }
 
         if(p->flag4[IJp1K]<0 && p->j_dir==1)
         {
-            f[IJp1K] = f[IJK];
+            GCV_WALL1(IJp1K) f[IJp1K] = f[IJK];
             if(j+2<p->jmin+p->jmax) GCV_WALL2(IJp2K) f[IJp2K] = f[IJK];
             if(j+3<p->jmin+p->jmax) GCV_WALL3(IJp2K,IJp3K) f[IJp3K] = f[IJK];
         }
@@ -1223,6 +1256,8 @@ void ghostcell::start24V(lexer *p, double *f, int gcv) //EDDYV
 
 void ghostcell::start30V(lexer *p, double *f, int gcv) // EPS
 {
+    GCV_TWICE(start30V(p,f,gcv))
+
     if(do_comms)
     gcparaxV(p, f, gcv);
     if(do_comms)
@@ -1248,7 +1283,7 @@ void ghostcell::start30V(lexer *p, double *f, int gcv) // EPS
         // s
         if((p->flag4[Im1JK]<0 && (inflow==0 || !nhflow_turb_profile_ghost(p,Im1JK))) || (p->DF[Im1JK]<0))
         {
-            f[Im1JK] = f[IJK];
+            GCV_WALL1(Im1JK) f[Im1JK] = f[IJK];
             GCV_WALL2(Im2JK) f[Im2JK] = f[IJK];
             GCV_WALL3(Im2JK,Im3JK) f[Im3JK] = f[IJK];
         }
@@ -1256,7 +1291,7 @@ void ghostcell::start30V(lexer *p, double *f, int gcv) // EPS
         // n
         if((p->flag4[Ip1JK]<0 && outflow==0) || (p->DF[Ip1JK]<0))
         {
-            f[Ip1JK] = f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
             GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
         }
@@ -1265,7 +1300,7 @@ void ghostcell::start30V(lexer *p, double *f, int gcv) // EPS
         // cells were never written and stayed 0
         if(p->flag4[Ip1JK]<0 && outflow>=1)
         {
-            f[Ip1JK] = f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
             GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
         }
@@ -1273,14 +1308,14 @@ void ghostcell::start30V(lexer *p, double *f, int gcv) // EPS
         // yyyyy
         if((p->flag4[IJm1K]<0  || (p->DF[IJm1K]<0)) && p->j_dir==1)
         {
-            f[IJm1K] = f[IJK];
+            GCV_WALL1(IJm1K) f[IJm1K] = f[IJK];
             if(j-2>=p->jmin) GCV_WALL2(IJm2K) f[IJm2K] = f[IJK];
             if(j-3>=p->jmin) GCV_WALL3(IJm2K,IJm3K) f[IJm3K] = f[IJK];
         }
 
         if((p->flag4[IJp1K]<0  || (p->DF[IJp1K]<0)) && p->j_dir==1)
         {
-            f[IJp1K] = f[IJK];
+            GCV_WALL1(IJp1K) f[IJp1K] = f[IJK];
             if(j+2<p->jmin+p->jmax) GCV_WALL2(IJp2K) f[IJp2K] = f[IJK];
             if(j+3<p->jmin+p->jmax) GCV_WALL3(IJp2K,IJp3K) f[IJp3K] = f[IJK];
         }
@@ -1308,20 +1343,22 @@ void ghostcell::start30V(lexer *p, double *f, int gcv) // EPS
 
 void ghostcell::start49V(lexer *p, double *f, int gcv)
 {
+    GCV_WALLSLAST(start49V(p,f,gcv))
+
     LOOP
     {
 
         if(p->flag4[Im1JK]<0)
-            f[Im1JK] = f[IJK] - p->Ui*p->DXP[IM1];   // dpsi/dx = Ui at the inflow, same sign as the Laplace rhs in nhflow_potential_f
+            GCV_WALL1(Im1JK) f[Im1JK] = f[IJK] - p->Ui*p->DXP[IM1];   // dpsi/dx = Ui at the inflow, same sign as the Laplace rhs in nhflow_potential_f
 
         if(p->flag4[Ip1JK]<0)
-            f[Ip1JK] = p->Uo*p->DXP[IP] + f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = p->Uo*p->DXP[IP] + f[IJK];
 
         if(p->flag4[IJm1K]<0)
-            f[IJm1K] = f[IJK];
+            GCV_WALL1(IJm1K) f[IJm1K] = f[IJK];
 
         if(p->flag4[IJp1K]<0)
-            f[IJp1K] = f[IJK];
+            GCV_WALL1(IJp1K) f[IJp1K] = f[IJK];
 
         if(p->flag4[IJKm1]<0)
             f[IJKm1] = f[IJK];
@@ -1338,6 +1375,8 @@ void ghostcell::start49V(lexer *p, double *f, int gcv)
 
 void ghostcell::start60V(lexer *p, double *f, int gcv) // EPS
 {
+    GCV_TWICE(start60V(p,f,gcv))
+
     if(do_comms)
     gcparaxV(p, f, gcv);
     if(do_comms)
@@ -1363,7 +1402,7 @@ void ghostcell::start60V(lexer *p, double *f, int gcv) // EPS
         // s
         if((p->flag4[Im1JK]<0 && inflow==0) || (p->DF[Im1JK]<0))
         {
-            f[Im1JK] = f[IJK];
+            GCV_WALL1(Im1JK) f[Im1JK] = f[IJK];
             GCV_WALL2(Im2JK) f[Im2JK] = f[IJK];
             GCV_WALL3(Im2JK,Im3JK) f[Im3JK] = f[IJK];
         }
@@ -1371,14 +1410,14 @@ void ghostcell::start60V(lexer *p, double *f, int gcv) // EPS
         // n
         if((p->flag4[Ip1JK]<0 && outflow==0) || (p->DF[Ip1JK]<0))
         {
-            f[Ip1JK] = f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
             GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
         }
 
         if(p->flag4[Ip1JK]<0 && outflow==2)
         {
-            f[Ip1JK] = f[IJK];
+            GCV_WALL1(Ip1JK) f[Ip1JK] = f[IJK];
             GCV_WALL2(Ip2JK) f[Ip2JK] = f[IJK];
             GCV_WALL3(Ip2JK,Ip3JK) f[Ip3JK] = f[IJK];
         }
@@ -1386,14 +1425,14 @@ void ghostcell::start60V(lexer *p, double *f, int gcv) // EPS
         // yyyyy
         if((p->flag4[IJm1K]<0  || (p->DF[IJm1K]<0)) && p->j_dir==1)
         {
-            f[IJm1K] = f[IJK];
+            GCV_WALL1(IJm1K) f[IJm1K] = f[IJK];
             if(j-2>=p->jmin) GCV_WALL2(IJm2K) f[IJm2K] = f[IJK];
             if(j-3>=p->jmin) GCV_WALL3(IJm2K,IJm3K) f[IJm3K] = f[IJK];
         }
 
         if((p->flag4[IJp1K]<0  || (p->DF[IJp1K]<0)) && p->j_dir==1)
         {
-            f[IJp1K] = f[IJK];
+            GCV_WALL1(IJp1K) f[IJp1K] = f[IJK];
             if(j+2<p->jmin+p->jmax) GCV_WALL2(IJp2K) f[IJp2K] = f[IJK];
             if(j+3<p->jmin+p->jmax) GCV_WALL3(IJp2K,IJp3K) f[IJp3K] = f[IJK];
         }
@@ -1502,21 +1541,23 @@ void ghostcell::start7V(lexer *p, double *f, sliceint &bc, int gcv)
 
 void ghostcell::start7P(lexer *p, double *f, int gcv)
 {
+    GCV_WALLSLAST(start7P(p,f,gcv))
+
     GCBL_LOOP(7)
     {
     if(gcbl_h==1)
     {
         if(p->flag7[FIm1JK]<0)
-        f[FIm1JK] = f[FIJK];
+        GCV_WALL7(FIm1JK) f[FIm1JK] = f[FIJK];
 
         if(p->flag7[FIp1JK]<0)
-        f[FIp1JK] = f[FIJK];
+        GCV_WALL7(FIp1JK) f[FIp1JK] = f[FIJK];
 
         if(p->flag7[FIJm1K]<0)
-        f[FIJm1K] = f[FIJK];
+        GCV_WALL7(FIJm1K) f[FIJm1K] = f[FIJK];
 
         if(p->flag7[FIJp1K]<0)
-        f[FIJp1K] = f[FIJK];
+        GCV_WALL7(FIJp1K) f[FIJp1K] = f[FIJK];
 
         if(p->flag7[FIJKm1]<0)
         f[FIJKm1] = f[FIJK];
@@ -1544,6 +1585,8 @@ void ghostcell::start7P(lexer *p, double *f, int gcv)
 
 void ghostcell::start7S(lexer *p, double *f, int gcv)
 {
+    GCV_WALLSLAST(start7S(p,f,gcv))
+
     // the copies to the flagged neighbours of every cell, in the order of the former sweep (x, y, bed, surface
     // side), from the pair list of the step (gcbl type 6): no flag tests and no list of cells per call
     {

@@ -330,7 +330,7 @@ public:
     //  Silicon Mac, for a uniform 3D grid of at least limit cells (the
     //  caller gives its cells; -1: a solver the default leaves on the CPU -
     //  the 2D solver of SFLOW and the level-0 multigrids of the mesh
-    //  refinement).  Otherwise 0, the CPU, without a message.
+    //  refinement of CFD and NHFLOW).  Otherwise 0, the CPU, without a message.
     //  N 16 5 is the Metal GPU whatever the solver and the size (as N 16 1
     //  was before it became the default); 2, 3, 4, 5 are returned as they are.
     //
@@ -344,6 +344,9 @@ public:
     //  cells than NHFLOW and CFD.
     static constexpr long device_auto_cells=2500000;        // NHFLOW, CFD and any other solver
     static constexpr long device_auto_cells_fnpf=1250000;   // FNPF
+    //  FNPF with mesh refinement (the solves of all grids on the GPU, reefmg_composite; cells: level 0 and the patches),
+    //  the step against that on the CPU (validation/44_amr_device_2): 0.71 M: 2.4   1.63 M: 3.3   4.5 M: 3.3
+    static constexpr long device_auto_cells_amr=700000;
     static int device_key(int n,long cells,long limit=device_auto_cells)
     {
         if(n!=1)

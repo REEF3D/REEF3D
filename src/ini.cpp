@@ -53,14 +53,14 @@ void control::ini_default()
     A249=0.3;    // double breaking persistence parameter beta
     A250=1.86;   // double viscosity breaking wave
     A226=0;      // int SFLOW free surface: 0 explicit (HLL), 1 semi-implicit theta method (set from A 210 12 / 13, lexer_read)
-    A227=-1.0;   // double SFLOW semi-implicit: implicitness theta of the free surface; not given (-1): 0.5 with generated waves (B 90, B 92, B 98: 0.55 damps them on their way), else 0.55 (rivers, tides and surge settle) (control_parse)
+    A227=-1.0;   // double SFLOW semi-implicit: implicitness theta of the free surface; not given (-1): 0.5 with generated waves (B 90, B 92, B 98) and with ships (X 10 3) without an inflow (B 60), 0.55 damps the waves on their way; else 0.55 (rivers, tides and surge settle) (control_parse)
     A228=0.0;    // double SFLOW semi-implicit: maximum time step (s), 0 no cap
     A229=1;      // int SFLOW semi-implicit: wetting and drying iteration (Casulli 2009), 0 off (set from A 243, lexer_read)
     A232=0.005;  // double SFLOW thin water depth: semi-implicit, below it the cell velocities of the momentum predictor are desingularised; with B 60, below it the Froude number next to a dry cell is limited to 0.1 A 531
     A233=0;      // int SFLOW semi-implicit, hydrostatic eta system: 0 BiCGStab with one V(1,1) cycle as preconditioner, started from eta^n; 1 V(2,2) cycles (BiCGStab where they stall), started from the level extrapolated from the last two steps
     A234=1;      // int SFLOW semi-implicit with the non-hydrostatic pressure (A 220 2/3), coupled eta-P solve: the preconditioner (its matrices and multigrid levels) is set up again after at most this many steps; 1 every step. Earlier when the non-hydrostatic cells change, the time step changes by more than a quarter, a cell dries, or the solve needs two iterations more than with the new preconditioner
     A231=-1.0;   // double SFLOW semi-implicit: mass flux dissipation for transcritical flow, 0 off, -1 automatic: 1 with the hydrostatic step, 0 with the non-hydrostatic pressure (A 220 2/3)
-    A236=1;      // int SFLOW semi-implicit, RK predictors (A 210 12/13), hydrostatic: 1 in fast flow (Froude number above 0.5, full from 1) the later stages advect with the state of the stage time (discharge, depth and velocity with the acceleration of gravity and bed friction at t^n), flow Courant number there at most 0.8 (A 210 13) or 0.5 (A 210 12; A 210 11 too, also with A 220 2/3); 2 also in slow flow where the step resolves the gravity waves (gravity wave Courant number of the cell up to 1, fading to 2); 0 off (q^n and H^n in all stages)
+    A236=1;      // int SFLOW semi-implicit, RK predictors (A 210 12/13), hydrostatic: 1 in fast flow (Froude number above 0.5, full from 1) the later stages advect with the state of the stage time (discharge, depth and velocity with the acceleration of gravity and bed friction at t^n), flow Courant number there at most 0.8 (A 210 13) or 0.5 (A 210 12; A 210 11 too, also with A 220 2/3); 2 also in slow flow where the step resolves the gravity waves (gravity wave Courant number of the cell up to 1, fading to 2); 0 off (q^n and H^n in all stages); 1, 2 also with A 210 11: theta of the gravity term larger than A 227 in a current, by the Froude number, so that short waves do not grow (sflow_momentum_SI.h)
     A237=0;      // int SFLOW semi-implicit, hydrostatic: 1 subgrid bathymetry, the bed inside the cells and along the faces from subgrid-topo.asc (sflow_subgrid.h); 0 off
     A238=0;      // int SFLOW semi-implicit, hydrostatic: 1 hydraulic structures from structures.dat: weirs, gates, bridges, breaches, culverts, pumps (sflow_structures.h); 0 off
     A239=0;      // int SFLOW, NHFLOW: 1 vegetation from vegetation.dat, the drag of rigid plants (vegetation_map.h, vegetation_law.h); 0 off
@@ -348,7 +348,7 @@ void control::ini_default()
     A563=0.0;      // double QCR coefficient C_cr1 (0: off, Spalart 2000: 0.3)
     A559=0;        // int NHFLOW EARSM (Wallin & Johansson 2000) with k-omega (A 560 2/22): 0 off, 1 on
     
-    A570=0;      // int wind model
+    A570=0;      // int wind model (CFD with F 81 1: drag and breakup of the drops in the air, pic_air)
     A571_u=0.0;  // double wind velocity
     A571_dir=0.0;  // double wind direction
     A572=0;      // int wind forcing area
@@ -682,11 +682,14 @@ void control::ini_default()
 	B191_4=0.0;		// double z-coordinate for rotation around x-axis
 	B192=0;			// int rotation around y-axis
 	B192_1=0.0;		// double angle for rotation around y-axis
-	B192_2=0.0;		// double frequency forrotation around y-axis
+	B192_2=0.0;		// double frequency for rotation around y-axis; 0: the angle from tank_motion.dat (CFD)
 	B192_3=0.0;		// double x-coordinate for rotation around y-axis
 	B192_4=0.0;		// double z-coordinate for rotation around y-axis
     B194_s=-1.0e9; // double start rotation
 	B194_e= 1.0e9; // double end rotation
+    for(int qn=0; qn<2; ++qn)
+    for(int qm=0; qm<3; ++qm)
+    tank_rot[qn][qm]=0.0;
     
     B200=0;			// int VRANS on/off -> assigned as 1 for VRANS Structure, 2 for Vegetation, 3 for Net interaction
     B201=0;          // int porosity
@@ -931,7 +934,7 @@ void control::ini_default()
     G60=0;      // int SFLOW mesh refinement: 1 the bed from the fine bed file amr-bed.dat: level-0 cells inside a tile take the mean of its samples, the refined levels the samples (sflow_amr_bed.cpp; without G 1 the grid takes the means; with S 10 1 the initial erodible bed); DIVEMesh G 70 r writes the file from geo.dat; 2 the samples from the geometry of the grid file (solids and topography, S and T keys: the highest crossing of the vertical ray at the cell centres of the finest level, over the geodat bed of amr-bed.dat or bilinear between the level-0 cells), whole domain, uniform grids
     G61=0.0;    // double SFLOW mesh refinement with the fine bed (G 60 1, 2): flag the cells whose fine bed crosses the water surface by more than this (m): a wet cell with samples above its surface (a dike, an island narrower than the cell), a dry cell with samples below the surface of a wet neighbour (a channel); the shoreline of the fine bed, refined from the start (sflow_amr::tag); 0 off
     G15=0;      // int CFD mesh refinement: number of static refinement boxes xs xe ys ye zs ze
-    G16=0;      // int CFD mesh refinement: number of static refinement boxes refined up to level l: l xs xe ys ye zs ze (G 15: up to the finest level G 1)
+    G16=0;      // int CFD mesh refinement: number of static refinement boxes refined up to level l: l xs xe ys ye zs ze (G 15: up to the finest level G 1); SEASTATE: number of boxes in which the criteria (A 762, A 791-793) refine up to level l only, the same numbers without the use of zs ze (several boxes at a cell: the highest l; 0 none; outside the boxes up to G 1; the boxes of G 10 are refined up to G 1)
     G11=0;      // int SFLOW, FNPF and NHFLOW mesh refinement: number of boxes without refinement
     G12=0;      // int SFLOW, FNPF, NHFLOW and CFD mesh refinement: refine around the moving body (SFLOW X 10 2/3, FNPF X 10 1, NHFLOW X 10 1/2, CFD X 10 1) and around the fixed solids (NHFLOW A 581-590)
     G12_r=0.5;  // double SFLOW, FNPF, NHFLOW and CFD mesh refinement: margin around the hull
@@ -1066,7 +1069,7 @@ void control::ini_default()
     N20=20;        //  int precondioner switch iter
     N22=0;         //  int precondioner switch SFLOW
     N15=-1;        //  int REEFMG coarse-grid agglomeration on several ranks: 0 off, 1 on (-1: not set, becomes 1 for CFD and 0 otherwise, lexer_read; the CFD pressure then keeps the iterations of one rank, also the level-0 multigrid of the CFD mesh refinement, G 1)
-    N16=1;         //  int REEFMG device: 0 CPU; 1 (default) the Metal GPU where it pays: on an Apple Silicon Mac, for the uniform 3D solver on grids from 1,250,000 cells (FNPF) or 2,500,000 cells (NHFLOW, CFD), else the CPU without a message (SFLOW's 2D solver and the mesh refinement stay on the CPU; FNPF with G 1 and N 16 2-5: the Laplace solves of all grids on the device); 2 Metal with the Krylov solve on the GPU; 3 reference device; 4 reference with the Krylov solve; 5 Metal GPU whatever the solver and the size of the grid
+    N16=1;         //  int REEFMG device: 0 CPU; 1 (default) the Metal GPU where it pays: on an Apple Silicon Mac, for the uniform 3D solver on grids from 1,250,000 cells (FNPF) or 2,500,000 cells (NHFLOW, CFD), else the CPU without a message (SFLOW's 2D solver and the mesh refinement of CFD and NHFLOW stay on the CPU; FNPF with G 1: the Laplace solves of all grids on the GPU from 700,000 cells with the patches, not with G 7 1 or the windows of X 36); 2 Metal with the Krylov solve on the GPU; 3 reference device; 4 reference with the Krylov solve; 5 Metal GPU whatever the solver and the size of the grid
     N17=0;         //  int REEFMG device: V-cycles per preconditioner application, 0: 2 (N 16 2, 4: in the device solve, 0: 1; FNPF with A 310 5 and N 60: 0: 1)
     N19=0;         //  int REEFMG device: pre- and post-smoothing sweeps, 0: 2
     N21=0;         //  int REEFMG device: precision of the smoother coefficients, 16 (0: 16) or 32
@@ -1094,6 +1097,7 @@ void control::ini_default()
     N65=0;          // int CFD N 40 5, 6 with N 57: 1 the momentum of the air beyond the band of N 57 semi-Lagrangian (stable at any Courant number), the air out of the time step but for the reach of the departure point (2 cells); 0 the Godunov convection
     N66=0.0;        // double CFD with the adaptive time step (N 48): a step is repeated with half the time step when the time step the criterion gives after it is below the one it was taken with divided by N66 (the velocities jumped within the step: an impact), or when the velocities after it are above N 61, at most three times per step; the state of the start of every step is kept in memory for it (what a checkpoint holds, one pass over all arrays per step); not with floating bodies, sediment, DEM, PIC, FSI or the runtime coupling; 0 off; 2 for a run; -k the test: every k. step is taken back and done again with the same time step, the run is the run without N 66 bit for bit (step_repeat.h)
     N67=0;          // int CFD N 40 5: the face density of the pressure gradient p(n) in the momentum step, 0 that of the current level set, 1 that of the level set of the last projection (before its last transport)
+    N70=-1;         // int CFD N 40 5 with N 59 1, 2, 3 (the level set of two phases, the momentum with the mass flux): 1 the horizontal momentum that is lost where the level set moves the water differently from the mass flux goes back to its column of water, at the surface (momentum_column.cpp): the front of a breaking wave or a bore lost it, the bore was 5 % too slow and the breaker had hardly any set-up. 0 not. Not on the device (N 60): the Godunov convection then runs on the CPU. Default -1: 1 with N 40 5, N 59 > 0 and N 60 0, else 0
     N52=0.0;        // double FNPF time step accuracy cap: shortest relevant wave period T_min [s], 0 off
     N53=40.0;       // double FNPF time step accuracy cap: time steps per T_min, dt <= N52/N53
     N54=0.0;        // double CFD time step: 0 the acceleration term with gravity; > 0 gravity out of the acceleration term (the projection balances it) and the gravity-wave limit omega_max dt <= N54
@@ -1378,7 +1382,7 @@ void control::ini_default()
     Q92=1.0e20;         // double CPM: brink level [m] at an outflow (C 1x 2): the grains of the end column below it are held, above it they leave over the brink (the sand slide Q 75 and the hops of the layer carry them out); 1e20: the whole end column is held, the bed there stays at its initial level
     Q93=0;              // int CPM: open bed at an outflow (C 1x 2), 1: the end column is not held and the bed there follows the column upstream of it (the bed continues beyond the domain: the grains leave across the outflow at the rate the flow carries them, no sill and no brink; Q 92 is not used); 0: Q 92
     Q94=0;              // int CPM: number of the realisation, the start value of the random numbers of the hops and pickups (Q 58), the depth of deposits in a mixture (S 51) and the dispersion (Q 52); runs that differ in Q 94 only have the same bed at the start and other random numbers. Restart (I 45): the numbers go on where the checkpoint left them if Q 94 is that of the run that wrote it, and start anew from Q 94 if it is another. 0: as before
-    Q95=0;              // int CPM with Q 88: transfer of the horizontal velocity of the grains to the grid, 0: mean of the grains of a cell, 1: with the velocity gradient at the grains (a sheared bed keeps its momentum; with 0 it is slowed at every sub-step, CPM_shear_implicit.cpp)
+    Q95=1;              // int CPM with Q 88: transfer of the horizontal velocity of the grains to the grid, 1: with the velocity gradient at the grains (a sheared bed keeps its momentum), 0: mean of the grains of a cell (a sheared bed is slowed at every sub-step, CPM_shear_implicit.cpp); not used without Q 88
     Q70=0.0;            // double seepage (Q 69): excess pore pressure [Pa] at the bottom of the domain (upflow tests), 0: closed bottom
     Q72=2;              // int bedload layer: passes of a 1-2-1 filter over the columns of the bed level seen by the fluid, 0: off
     Q74=0;              // int bedload layer: 1 grains of the bed not released into the suspension see no resolved flow and no dispersion
@@ -1791,7 +1795,7 @@ void control::ini_default()
 	X11_u=X11_v=X11_w=X11_p=X11_q=X11_r=1;		// int turn on degrees of freedom
     X12=1;      // int turn force calculation on
     X13=-1;     // int NHFLOW floating body (X 10 1/2): water level in the pierced columns from the surrounding free surface (harmonic extension, 0 off). Not set (-1): 1 for a floating body (X 10 1) in the semi-implicit step (A 510 11 / 12 / 13) with the direct forcing of X 15 0 - 7 on the uniform Cartesian grid, else 0 (lexer_read)
-    X14=-1;     // int tangential velocity cfd: 1 the normal of the cell below the face, 2 the normal at the face and the reinitialisation of fb without the round-off switches of the upwind direction (a symmetric body forced symmetrically), 11 as 1 with the added mass of the hull on the grid in the coupling of the body instead of the artificial one of X 197 (one Poisson solve per free degree of freedom after the projection of every X 28 th step; one body, N 40 5, X 60 1, X 49 1, no mesh refinement; NHFLOW: X 15 11) Not set (-1): 11 with a free surface (F 30) where it is possible (one body, N 40 5, X 60 1, X 49 1, no mesh refinement; in two phases without X 197, X 195 and F 81), else 1
+    X14=-1;     // int tangential velocity cfd: 1 the normal of the cell below the face, 2 the normal at the face and the reinitialisation of fb without the round-off switches of the upwind direction (a symmetric body forced symmetrically), 11 as 1 with the added mass of the hull on the grid in the coupling of the body instead of the artificial one of X 197 (one Poisson solve per free degree of freedom after the projection of every X 28 th step; one body with free degrees of freedom, others (X 20) prescribed or fixed, N 40 5, X 60 1, X 49 1; NHFLOW: X 15 11) Not set (-1): 11 with a free surface (F 30) where it is possible (as above; in two phases without X 197, X 195 and F 81; not with G 7 1 and W 32), else 1
     X15=1;      // int tangential velocity nhflow (0 no slip, 1 tangential kept outside the body, 2 normal projection outside, 3 as 1 with the forcing inside the body only and the momentum fluxes at body faces from the fluid side, for bodies moving at speed, 4 normal projection outside ramped over the shell of 1, rotation invariant, 5 as 1 with the sharp switch at the hull surface instead of the shell ramp, 6 as 1 with the faces between body and fluid cells as reflective walls moving with the body in the HLL fluxes (mirror state of the fluid side about the body velocity; Cartesian grid, on the curvilinear grid the fluxes of 3), for wave reflection and wave loads, 7 as 6 with the forcing of 3 (inside the body only), for bodies at speed in waves, 8 the hull as a sharp thin body, 10 the body as a solid with cut faces, 11 direct forcing with cell and face fractions of the body, the body in the pressure projection and in the fluxes at its faces, the water level of the columns it covers from the surrounding free surface (as X 13 1) and the added mass of the hull on the grid in the coupling (X 28), for floating bodies)
     X16=0;          // int porous floating body (NHFLOW)
     X16_n=0.5;      // double porosity of the floating body
@@ -1833,7 +1837,7 @@ void control::ini_default()
     X45=0;      // int type of lsm convection disc at fb
     X46=-1;     // int direct forcing, tangential mode (X 14 > 0, B 21 1): the share of a face continuous across the surface (forcing_share.h): 1 the 6DOF bodies, 2 the bodies and the solids and the bed (not tested yet); 0 the switch from the normal component outside to all of it inside at the level set 0. Not set: as X 49
     X48=-1;      // int solid forcing level set: 1 copied into the flagged solids (G 505 1), 2 extrapolated into the solids of the direct forcing, 3 as 2 and into the 6DOF bodies (X 10); not set: 3 with 6DOF bodies, else 2
-    X49=-1;     // int CFD projection (D 30 1): the share of a face that the direct forcing took to its target velocity is not corrected by the pressure (forcing_share.h), no flow through the body: 1 the 6DOF bodies, 2 the bodies and the solids and the bed (not tested yet); 0 off. Not set: 1 for bodies (X 10) with the one-step scheme N 40 5 and the loads X 60 1, without X 198 and without the subcycled mesh refinement (G 7 1); else 0. With X 49: X 46 1, the loads from probe points off the hull (X 42 1.5, X 34 2) and the stabilised coupling X 197 1 where these are not set
+    X49=-1;     // int CFD projection (D 30 1): the share of a face that the direct forcing took to its target velocity is not corrected by the pressure (forcing_share.h), no flow through the body: 1 the 6DOF bodies, 2 the bodies and the solids and the bed (not tested yet); 0 off. Not set: 1 for one body, or several (X 20) of which one has free degrees of freedom, with the one-step scheme N 40 5 and the loads X 60 1, without X 198; with the mesh refinement (G 1) a free body, not G 7 1 with W 32; else 0. With X 49: X 46 1, the loads from probe points off the hull (X 42 1.5, X 34 2) and the stabilised coupling X 197 1 where these are not set
     X51=0.0;    // double friction coefficient of a floating body that slides on its foundation (CFD, heave fixed)
     X50=1;      // int type of print out format for 6DOF structure
     X60=1;      // int type of print of force calculation

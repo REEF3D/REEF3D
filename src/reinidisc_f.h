@@ -51,10 +51,13 @@ public:
 	// F 99: the zero level of f (the field before the reinitialisation, with its ghost cells) is held in
 	// lval: the forcing HCR-2 (Hartmann et al. 2010); nullptr: not
 	void hold(const double *f) {held=f;}
+	// L of the cells of a list (their numbers in the field), in threads (host_threads.h)
+	void start_list(lexer*, const field &f, const std::vector<int> &cell, std::vector<double> &L) const;
 	
 private:
 	// L of a cell, and of the row of cells i,j,k0..k1-1 into rL (the same values; after row_begin)
 	double lval(lexer*, fdm*, field&);
+	double lval_at(lexer*, const double *F, int i, int j, int k) const;
 	void row_begin(lexer*);
 	void lrow(lexer*, field&, int k0, int k1);
 	bool flat_row(lexer*, const double*, int n);
@@ -63,6 +66,7 @@ private:
     
     const bool fixed_interface;
     const double *held=nullptr;
+    double hold_term(lexer*, const double *F, const double *H) const;
     const double tie;
 };
 

@@ -154,7 +154,7 @@ void sflow_f::device_mb_sed_set(ghostcell *pgc)
     for(size_t k=0; k<pdmb->dev.size(); ++k)
     {
         sflow_device *d = pdmb->dev[k];
-        d->bed_set(pdmb->blk[k].b);
+        d->bed_set(pdmb->blk[k].pp,pdmb->blk[k].b);
         device_mb_walls(pdmb->blk[k].pp,pdmb->blk[k].b,pgc,d);
         d->bed_sweep();
     }

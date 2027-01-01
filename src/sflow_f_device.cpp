@@ -356,6 +356,7 @@ void sflow_f::device_probes(lexer *p, fdm2D *b, ghostcell *pgc)
             b->Q(i,j) = (p->wet[IJ]==1 && p->wet[IJp1]==1) ? 0.5*(b->V(i,j) + b->V(i,j+1)) : 0.0;
         }
 
+    pdev->faces_before(p,b,ic-3,ic+2,jc-3,jc+2);
     pdev->pull_box(p,b,ic-3,ic+3,jc-3,jc+3,false);
     }
 }
@@ -553,13 +554,17 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     device_fields(p,b,pgc,pass==0 || !pdev->semi_implicit());
     }
 
+    // explicit step: the same for the faces next to cells the sweep wetted or dried
+    pdev->faces_before(p,b,0,p->knox-1,0,p->knoy-1);
+
     device_turb(p,b,pgc,false);
 
     // the level of the wet cells of an outflow side that is no open edge (F 50 2/3; sflow_eta::depth_update after the
     // step): the fields of the output as those of the CPU. The step itself takes the water column it kept
     // (sflow_momentum_SI::si_restore), on the CPU as on the device. The explicit step with B 60 sets it on the device
     // (in every stage and before the sweep at the end of the step)
-    if((p->F50==2 || p->F50==3) && !(p->B60>=1 && !pdev->semi_implicit()))
+    // (subgrid bathymetry: not the level of the outflow)
+    if((p->F50==2 || p->F50==3) && b->sg==nullptr && !(p->B60>=1 && !pdev->semi_implicit()))
     {
         double wsfout = p->phimean;
 
@@ -1279,6 +1284,7 @@ void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
 
     pflow->device_background(p);
     b->qoset = false;     // the face discharges of the step stay on the device
+    sflow_momentum_func::io_faces(p,b);
     pflow->discharge2D(p,b,pgc);
     pflow->inflow2D(p,b,pgc,b->U,b->V,b->bed,b->eta);
 

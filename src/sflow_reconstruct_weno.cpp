@@ -620,12 +620,13 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
 //     side is closed
 //  4: only (c,c+1,c+2) is wet, a dry cell at c-1: as 3
 //     3 and 4 on slopes up to 1:1. At a wall in deep water the shallow cell next to it took the discharge of the deep
-//     cell in (40 m of water against dry land: 35 m/s), there as before
+//     cell in (40 m of water against dry land: 35 m/s), there as before. And up to a Froude number of 2: a thin film
+//     running ahead of a flood front became twice as fast (8 instead of 4 m/s)
 //     The level of a dry cell is its ground and its velocity is zero. Next to a shoreline the jump is small, the weights
 //     of WENO-Z took the dry cell in, and small waves lost their energy at the shoreline
 // All other cells are unchanged. Solids hold the wet flag of their fluid neighbour (gcsl_start4Vint) and mirrored
 // values: not dry.
-void sflow_reconstruct_weno::prepare(lexer *p, fdm2D *b, ghostcell *pgc)
+void sflow_reconstruct_weno::prepare(lexer *p, fdm2D *b, ghostcell *pgc, slice &WL)
 {
     drs = false;
     
@@ -665,6 +666,14 @@ void sflow_reconstruct_weno::prepare(lexer *p, fdm2D *b, ghostcell *pgc)
         return fabs(depth[m]-depth[q])<=hypot(p->XC2D[m]-p->XC2D[q],p->YC2D[m]-p->YC2D[q]);
     };
     
+    // the Froude number of the cell up to 2, with the velocity and the depth of the stage (b->WL is that of t^n)
+    const double *const U = b->U.V, *const V = b->V.V, *const Hw = WL.V;
+    const double gFr = 4.0*fabs(p->W22);
+    auto slow = [&](int q)
+    {
+        return U[q]*U[q] + V[q]*V[q] <= gFr*Hw[q];
+    };
+    
     int any = 0;
     
     for(int a=2; a<ni-2; ++a)
@@ -688,11 +697,11 @@ void sflow_reconstruct_weno::prepare(lexer *p, fdm2D *b, ghostcell *pgc)
         code = 2;
         
         else
-        if(d1 && d2 && mild(q,q-nj) && mild(q-nj,q-2*nj))
+        if(d1 && d2 && mild(q,q-nj) && mild(q-nj,q-2*nj) && slow(q) && slow(q-nj))
         code = 3;
         
         else
-        if(d2 && d3 && mild(q,q+nj) && mild(q+nj,q+2*nj))
+        if(d2 && d3 && mild(q,q+nj) && mild(q+nj,q+2*nj) && slow(q) && slow(q+nj))
         code = 4;
         }
     
@@ -720,11 +729,11 @@ void sflow_reconstruct_weno::prepare(lexer *p, fdm2D *b, ghostcell *pgc)
         code = 2;
         
         else
-        if(d1 && d2 && mild(q,q-1) && mild(q-1,q-2))
+        if(d1 && d2 && mild(q,q-1) && mild(q-1,q-2) && slow(q) && slow(q-1))
         code = 3;
         
         else
-        if(d2 && d3 && mild(q,q+1) && mild(q+1,q+2))
+        if(d2 && d3 && mild(q,q+1) && mild(q+1,q+2) && slow(q) && slow(q+1))
         code = 4;
         }
     

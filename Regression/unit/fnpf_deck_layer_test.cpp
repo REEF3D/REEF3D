@@ -93,8 +93,12 @@ int main()
         layer M;
         M.set(nx,ny,0.0,0.0,1.0,1.0,deck,z);
         M.h = L.h; M.hu = L.hu; M.hv = L.hv;
+        const double in0 = L.inflow();
         L.step(4.0,out,g);
         M.step(4.0,out,g);
+        double r = 0.0;
+        for(size_t e=0; e<L.rim().size(); ++e) r += L.rim_inflow(int(e));
+        check(fabs(r-L.inflow()+in0)<1.0e-9*v0,"  the sum over the faces of the rim against the whole (m3)",r-L.inflow()+in0);
         check(L.volume()<0.3*v0,"off the deck in 6 s, the part that is left",L.volume()/v0);
         check(fabs(L.volume()-v0-L.inflow())<1.0e-9*v0,"  balance of the volume (m3)",L.volume()-v0-L.inflow());
         double e = 0.0;

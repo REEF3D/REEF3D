@@ -1,0 +1,19 @@
+{
+  "base": "nhflow_3d_si_lagoon_open_edges",
+  "description": "nhflow_3d_si_lagoon_open_edges with the explicit step (A 510 3): the x fluxes of start1V at the walls of solids.",
+  "tags": [
+    "quick",
+    "3d",
+    "nhflow",
+    "tide",
+    "iowave",
+    "bc_zone",
+    "solid"
+  ],
+  "covers": [
+    "ghostcell::start1V at solids with open edges"
+  ],
+  "ctrl_set": {
+    "A 510": "3"
+  }
+}

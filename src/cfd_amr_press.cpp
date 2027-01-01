@@ -1417,6 +1417,10 @@ void cfd_amr::pr_weights()
             ++F.ns;
         };
 
+        // (the direct forcing of the solids and the bed)
+        const bool on_wall = p0->D1!=2 && p0->G505==0 && ((p0->solidread>0 && ac->solid(F.ci[0],F.ci[1],F.ci[2])<1.0e-9)
+                                                       || (p0->topoforcing>0 && ac->topo(F.ci[0],F.ci[1],F.ci[2])<1.0e-9));
+
         for(int t=0; t<3; ++t)
         {
             if(F.tdel[t]==0.0)
@@ -1463,6 +1467,14 @@ void cfd_amr::pr_weights()
                     (sd<0 ? qm : qp) = -1;
                 }
             }
+            // A coarse cell with its centre in a wall or on it: its own pressure, without slopes.  Where the surface of a wall
+            // runs through the centres of the coarse cells, the fine cells on one side of it are water.  The forcing takes the
+            // velocity out of the coarse cell in every step and the projection puts it back, its pressure is not that of the
+            // water next to it (8900 Pa between cells with 600 Pa): with the slopes the difference came into the velocities of
+            // the fine faces.  In the culverts of a lock the velocity at the edge of the patches grew from 0.3 to 1.0 m/s
+            // within 1.7 s, in a smaller lock an air jet at the wall (validation CFD Direct Forcing/18)
+            if(on_wall)
+            qm = qp = -1;
             double phs = phf;
             if(p0->G8==1)
             {
@@ -5052,17 +5064,43 @@ void cfd_amr::pr_sync_project(lexer *p, ghostcell *pgc)
 // regrid and checkpoint.  The added mass stands on both sides of the equation of motion, 1e-6 is enough for it
 void cfd_amr::body_added_mass(lexer *p, ghostcell *pgc)
 {
-    if(!bodies || p->X14!=11 || b6->objects()!=1)
+    if(!bodies || p->X14!=11)
     return;
 
     PRS ps_(prc,PR_ASSEMBLY,true);
     const double t0 = MPI_Wtime();
     const bool apt = (p0->D1==2 && solid_walls(p0));
 
+    sixdof_obj_cfd *body = nullptr;
+    bool several = false;
+
     const auto solve = [&](int, const sixdof_obj_cfd::am_unit &unit) -> int
     {
         // the velocities of the faces (the work vectors of the solver, not in use yet)
         const int K[3] = {NR,NPV,NRH};
+
+        // several bodies: the shares of this one, in the cells around the patches from their siblings (as pr_shares);
+        // at the patch edges the larger one of the two grids
+        std::vector<double> cfw;
+        if(several)
+        {
+            for(int g=-1; g<(int)P.size(); ++g)
+            for(int d=0; d<3; ++d)
+            body->am_share_get(glex(g),gfd(g),d,pfield(g,K[d]));
+
+            for(int d=0; d<3; ++d)
+            pr_halo0(pfield(-1,K[d]));
+
+            const std::function<double*(int,int)> fs = [this,&K](int m, int g) -> double* { return pvec(g,K[m]); };
+            for(int l=1; l<=maxlev; ++l)
+            fill_cells(l,3,fs,true,1);
+
+            cfw.reserve(cf.size());
+            for(const cfd_amr_cf &F : cf)
+            cfw.push_back(MAX(pfield(F.gface,K[F.d])(F.cf[0],F.cf[1],F.cf[2]),pfield(F.pid,K[F.d])(F.ff[0],F.ff[1],F.ff[2])));
+        }
+
+        std::vector<double> sharev;
 
         for(int g=-1; g<npat; ++g)
         {
@@ -5074,6 +5112,10 @@ void cfd_amr::body_added_mass(lexer *p, ghostcell *pgc)
             for(int d=0; d<3; ++d)
             {
                 field &f = pfield(g,K[d]);
+                
+                if(several)
+                sharev.assign(f.V,f.V+size_t(q->imax*q->jmax*q->kmax));
+
                 std::fill(f.V,f.V+size_t(q->imax*q->jmax*q->kmax),0.0);
 
                 if(d==1 && q->j_dir==0)
@@ -5090,7 +5132,7 @@ void cfd_amr::body_added_mass(lexer *p, ghostcell *pgc)
                     if(q->flag4[cell_index(q,i,j,k)]<=0 || q->flag4[cell_index(q,i+e[0],j+e[1],k+e[2])]<=0)
                     continue;
 
-                    const double w = forcing_share_face(q,a,i,j,k,d,false);
+                    const double w = several ? sharev[cell_index(q,i,j,k)] : forcing_share_face(q,a,i,j,k,d,false);
 
                     if(w>0.0)
                     f(i,j,k) = w*unit(d==0 ? XF[0][i+1+marge] : XC[0][i+marge],
@@ -5120,11 +5162,13 @@ void cfd_amr::body_added_mass(lexer *p, ghostcell *pgc)
             }
         };
 
+        size_t ncf=0;
         for(const cfd_amr_cf &F : cf)
         {
             lexer *q = glex(F.pid);
-            const double w = MAX(forcing_share_face(glex(F.gface),gfd(F.gface),F.cf[0],F.cf[1],F.cf[2],F.d,false),
-                                 forcing_share_face(q,gfd(F.pid),F.ff[0],F.ff[1],F.ff[2],F.d,false));
+            const double w = several ? cfw[ncf] : MAX(forcing_share_face(glex(F.gface),gfd(F.gface),F.cf[0],F.cf[1],F.cf[2],F.d,false),
+                                                      forcing_share_face(q,gfd(F.pid),F.ff[0],F.ff[1],F.ff[2],F.d,false));
+            ++ncf;
 
             pfield(F.pid,K[F.d])(F.ff[0],F.ff[1],F.ff[2]) = (w>0.0)
                 ? w*unit(F.d==0 ? q->XN[F.ff[0]+1+marge] : q->XP[F.ff[0]+marge],
@@ -5219,7 +5263,25 @@ void cfd_amr::body_added_mass(lexer *p, ghostcell *pgc)
         return press0->pcorr;
     };
 
-    b6->object(0)->added_mass_run(p,a0,pgc,solve,pres);
+    for(int nb=0; nb<b6->objects(); ++nb)
+    {
+        body = b6->object(nb);
+        several = body->am_several(p);
+
+        if(b6->objects()>1 && !several)
+        continue;
+
+        // (the patches of the last regrid are gone)
+        if(several)
+        {
+            std::vector<const fdm*> grids(1,a0);
+            for(int id=0; id<npat; ++id)
+            grids.push_back(CP(id)->a);
+            body->am_share_clean(grids);
+        }
+
+        body->added_mass_run(p,a0,pgc,solve,pres);
+    }
 
     p->poissontime += MPI_Wtime()-t0;
 }

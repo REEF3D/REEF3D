@@ -49,7 +49,8 @@ over the points; of it the part that K covers (its band and its sector of
 directions). The same part enters the box in a second solution of
 SEASTATE, G (seastate_f::companion: the numerics, depth and obstacles of
 the run, no source terms, no diffraction, no current): what SEASTATE
-makes of the waves K stands for, which know no current either. They enter through the edges of the box
+makes of the waves K stands for, which know no current either (A 718 4
+does: then G has it too, see flow). They enter through the edges of the box
 as the incident spectrum, at the sides and behind with the energy that K
 has at the nearest point of the box where that is lower; in the shadow
 (less than half of the incident energy) at most as the run has them
@@ -159,6 +160,12 @@ public:
     // the depth of the FNPF run in the cell [m], negative: not known (version 1, no K)
     double depth(int i, int j) const {const long s = slot(i,j); return (s>=0 && ver>1 && wc[size_t(s)]>0.0f) ? double(dK[size_t(s)]) : -1.0;}
 
+    // A 718 4, K of waves on a current (absolute frequencies): that of the reference points, U, V per cell of map (i slowest) and
+    // its depth. The bins of SEASTATE are intrinsic frequencies: incident takes the absolute one of each, and the waves of K come
+    // into the bins of the intrinsic one that they have in the cell
+    void flow(double U0, double V0, const std::vector<float> &U, const std::vector<float> &V, const std::vector<float> &d);
+    bool flows() const {return !Uc.empty();}
+
     void incident(const seastate_grid &g, const std::vector<double> &Ein);
     // Phase 50: the incident spectrum of another object of the same file (the patches of the mesh refinement)
     void incident(const seastate_transfer &o) {pl = o.pl; covered = o.covered; ecov = o.ecov; share = o.share; mk = o.mk; mt = o.mt;}
@@ -224,7 +231,12 @@ private:
     int ln = 0;                         // ln*ln of them, a power of 2
     std::vector<float> lossr;           // R, nsig per slot
 
-    struct part {int c; double e;};     // component and its energy density in sigma [m^2 s/rad]
+    // the same with a current, all frequencies at once: into the spectrum o
+    void deposit(const seastate_grid &g, long s, std::vector<float> &o) const;
+    double u0 = 0.0, v0 = 0.0;          // flow: the current of the reference points, that of the slots and their depth
+    std::vector<float> Uc, Vc, Dc;
+
+    struct part {int c; double e; double om = 0.0;};    // component and its energy density in sigma [m^2 s/rad]; the absolute frequency
     std::vector<std::vector<part>> pl;  // per frequency bin
 };
 

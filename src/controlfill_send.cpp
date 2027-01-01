@@ -2201,6 +2201,8 @@ void control::ctrlsend()
     dd++;
     ictrl[ii] = N67;
     ii++;
+    ictrl[ii] = N70;
+    ii++;
     ictrl[ii] = N60;
     ii++;
     ictrl[ii] = N62;

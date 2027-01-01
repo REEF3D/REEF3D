@@ -44,6 +44,7 @@ Architect: Hans Bihs
 #include"vrans_header.h"
 #include"waves_header.h"
 #include"pic_f.h"
+#include"pic_air.h"
 #include"pic_f_amr.h"
 #include"pic_void.h"
 #include"pic_gfm.h"
@@ -728,13 +729,10 @@ void driver::logic_cfd()
     // There the closed projection gave the added mass of the fine grid (a square oscillating in a
     // closed box: 54.3 kg/m at dx 0.02, 53.2 at dx 0.01); with the stages of N 40 3 and N 40 6 it is
     // 20 and 10 % too high, they keep the open projection
-    // One body: what the closed projection has been run with over long times, with the mesh refinement (G 1) where a
-    // degree of freedom is free.  Not with several bodies (X 20 > 1): with G 7 0, G 12 and G 40 1 on 12 ranks a lock with
-    // a ship, four gate leaves and two valves stopped at 7.1 s, in the step of a regrid, with 14 m/s
-    // near the downstream gates, where the open projection had run to 62 s.  Four causes are out
-    // (cfd_amr: pr_shares, a hull across two patches; pr_compatible, a closed tank; pjm_corr: body_press_extend, the cells a
-    // hull leaves; forcing_share.h: faces closed for the projection and not for the forcing), the lock has not been run
-    // again.  X 49 1 in the control file switches it on.  (G 7 1: the 9 mm in the heave of a box after 0.6 s were the
+    // With the mesh refinement (G 1) where a degree of freedom is free.  Several bodies (X 20 > 1): a lock with a ship, four gate
+    // leaves and two valves stopped at 7.1 s on 12 ranks (level 0 of 20 mm), and it was off there.  The closed projection had the
+    // added mass of X 197 then, and the loads were read from inside the hull at the edge of a patch (6DOF_probe.h).  The same lock
+    // now runs past that time on 2 ranks (validation CFD Direct Forcing/18).  (G 7 1: the 9 mm in the heave of a box after 0.6 s were the
     // subcycling itself, level 0 without the hull, cfd_amr::hull_share.)  The drift of a box in waves is no reason for
     // either: at 5 mm it lies between the open and the closed projection at 10 mm (validation CFD AMR speed/50)
     // X 14 11: the forcing of X 14 1 with the added mass of the hull on the grid in the coupling (one Poisson solve
@@ -754,23 +752,39 @@ void driver::logic_cfd()
     // validation CFD Direct Forcing/17).  A body with a prescribed motion alone keeps the open projection there
     // Nor with the subcycling and compressible air (G 7 1, W 32): the closed projection stopped there, 1000 m/s and more in the
     // air at the patch edge as a falling box came to it (3 of 4 time steps, with G 7 0 or W 32 0 none; not solved yet)
-    const bool amr_free = p->G1==0 || ((p->X11_u==1 || p->X11_v==1 || p->X11_w==1 || p->X11_p==1 || p->X11_q==1 || p->X11_r==1)
-                                       && !(p->G7==1 && p->W32>0));
+    // Several bodies (X 20 > 1): both where one of them has free degrees of freedom and the others are prescribed or fixed
+    // (a ship between the gates of a lock)
+    int nfree = 0;      // the bodies with a free degree of freedom (X 11, X 111 for single bodies)
+    
+    for(int nb=0; nb<MAX(p->X20,1); ++nb)
+    {
+        bool fr = p->X11_u==1 || p->X11_v==1 || p->X11_w==1 || p->X11_p==1 || p->X11_q==1 || p->X11_r==1;
+        
+        for(int n=0; n<p->X111; ++n)
+        if(p->X111_id[n]==nb)
+        fr = p->X111_u[n]==1 || p->X111_v[n]==1 || p->X111_w[n]==1 || p->X111_p[n]==1 || p->X111_q[n]==1 || p->X111_r[n]==1;
+        
+        if(fr)
+        ++nfree;
+    }
+    
+    const bool one_body = p->X20<=1 || nfree==1;
+    const bool amr_free = p->G1==0 || (nfree>0 && !(p->G7==1 && p->W32>0));
     
     if(p->X14<0)
-    p->X14 = (p->F30>0 && p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && amr_free && p->X49!=0
+    p->X14 = (p->F30>0 && p->X10>0 && one_body && p->N40==5 && p->X60==1 && p->X198==0 && amr_free && p->X49!=0
               && (p->F41==1 || (p->X197<=0.0 && p->X195==0 && p->F81==0))) ? 11 : 1;
 
-    if(p->X14==11 && !(p->X10>0 && p->X20==1 && p->N40==5 && p->X60==1 && p->X198==0 && p->X49!=0))
+    if(p->X14==11 && !(p->X10>0 && one_body && p->N40==5 && p->X60==1 && p->X198==0 && p->X49!=0))
     {
         if(p->mpirank==0)
-        cout<<"!!! X 14 11 (added mass of the hull on the grid) needs one body (X 20 1), N 40 5, X 60 1, the closed projection X 49 1, and no X 198: X 14 1 instead"<<endl;
+        cout<<"!!! X 14 11 (added mass of the hull on the grid) needs one body with free degrees of freedom at most, N 40 5, X 60 1, the closed projection X 49 1, and no X 198: X 14 1 instead"<<endl;
         
         p->X14 = 1;
     }
     
     if(p->X49<0)
-    p->X49 = (p->X10>0 && p->N40==5 && p->X60==1 && p->X198==0 && amr_free && p->X20<=1) ? 1 : 0;
+    p->X49 = (p->X10>0 && p->N40==5 && p->X60==1 && p->X198==0 && amr_free && one_body) ? 1 : 0;
 
     // X 51 (friction of a body on its foundation): the normal force is the weight less the vertical loads, which is
     // the force on the foundation only for a body that cannot heave; the steps N 40 3 and N 40 5
@@ -931,6 +945,8 @@ void driver::logic_cfd()
         removed_option(p,pgc,p->F67<0 || p->F67>2,"F 67: the layers of the band free of divergence of the single phase are 0, 1 or 2.");
         removed_option(p,pgc,p->F67>0 && p->F41!=1,"F 67 works with F 41 1 (the closed air pockets of F 41 2 not yet).");
 
+        pic_air::keep(p);
+
         // the air takes the density and viscosity of the water: the faces of the water at the surface
         // have the density of the water (the smoothed Heaviside of density_f would give them less)
         p->W3 = p->W1;
@@ -957,6 +973,7 @@ void driver::logic_cfd()
     // water at the surface was too light in the waves
     if(p->F81==1)
     {
+    pic_air::keep(p);
     p->W3 = p->W1;
     p->W4 = p->W2;
     }
@@ -1016,9 +1033,22 @@ void driver::logic_cfd()
         exit(1);
     }
 
+    // N 70: the momentum of breaking fronts back to its column of water (momentum_rk::column_return)
+    removed_option(p,pgc,p->N70>1,"N 70: the momentum that breaking fronts lose goes back to the column of water (1) or not (0).");
+    if(p->N70>0 && !(p->N40==5 && p->N59>0))
+    {
+        if(p->mpirank==0)
+        cout<<"N 70 1 works with N 40 5 and the momentum with the mass flux (N 59 1, 2, 3): N 70 0 instead"<<endl;
+        p->N70=0;
+    }
+
+    if(p->mpirank==0 && p->N60>0 && p->N40==5 && p->N59>0 && p->N70==0)
+    cout<<"N 60: the momentum that breaking fronts lose (N 70) is not given back on the device; N 70 1 does, with the Godunov convection on the CPU"<<endl;
+
     // the momentum at the free surface of two phases: which one it is, and a hint for waves
     if(p->mpirank==0 && p->N40==5 && p->F30>0 && p->F80==0 && p->F81==0 && p->F41<=0)
-    cout<<"N 40 5: momentum "<<(p->N59>0 ? "with the mass flux" : "not with the mass flux")<<" (N 59 "<<p->N59<<"), level set N 63 "<<p->N63<<endl;
+    cout<<"N 40 5: momentum "<<(p->N59>0 ? "with the mass flux" : "not with the mass flux")<<" (N 59 "<<p->N59<<"), level set N 63 "<<p->N63
+        <<(p->N70>0 ? ", the momentum breaking fronts lose back to their columns (N 70 1)" : "")<<endl;
 
     if(p->mpirank==0 && p->N40==33 && p->F80==4)
     cout<<"N 40 33: VOF PLIC with F 91 "<<p->F91<<", F 92 "<<p->F92<<endl;

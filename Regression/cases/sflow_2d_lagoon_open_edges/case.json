@@ -1,0 +1,27 @@
+{
+  "base": "nhflow_3d_si_lagoon_open_edges",
+  "description": "nhflow_3d_si_lagoon_open_edges with explicit SFLOW.",
+  "solver": "sflow",
+  "tags": [
+    "quick",
+    "2d",
+    "sflow",
+    "tide",
+    "iowave",
+    "bc_zone",
+    "solid"
+  ],
+  "covers": [
+    "sflow_HLL edge fluxes, sflow_momentum_func vel_bc at solids"
+  ],
+  "ctrl_set": {
+    "A 10": "2",
+    "A 510": null,
+    "A 512": null,
+    "A 520": null
+  },
+  "ctrl_add": [
+    "A 210 2",
+    "A 220 0"
+  ]
+}

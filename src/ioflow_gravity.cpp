@@ -30,6 +30,9 @@ Author: Hans Bihs
 #include"turbulence.h"
 #include"vrans_nhflow.h"
 #include"patchBC_interface.h"
+#include<fstream>
+#include<sstream>
+#include<algorithm>
 
 ioflow_gravity::ioflow_gravity(lexer *p, ghostcell *pgc, patchBC_interface *ppBC) 
 {
@@ -40,10 +43,112 @@ ioflow_gravity::ioflow_gravity(lexer *p, ghostcell *pgc, patchBC_interface *ppBC
 	
 	theta_x = p->B191_1*(PI/180.0);
 	theta_y = p->B192_1*(PI/180.0);
+
+    // the frequency 0: the angle comes from a file
+    if((p->B191==1 && p->B191_2==0.0) || (p->B192==1 && p->B192_2==0.0))
+    read_roll(p,pgc);
+
+    const bool patches = (p->A10==5 || p->A10==6) && (p->G1>0 || (p->A10==5 && p->geo_mb>0));
+
+    if(patches && p->mpirank==0)
+    cout<<"B 180, B 191, B 192: the motion of the tank does not reach the refined grids (G 1) and the blocks (G 50 1) yet."<<endl;
+
+    if(patches)
+    pgc->final(EXIT_FAILURE);
+
+    if(p->A10==5 && p->A520==0 && p->mpirank==0 && (p->B183==1 || p->B191==1 || p->B192==1))
+    cout<<"B 183, B 191, B 192: the vertical acceleration of the tank needs the non-hydrostatic pressure, it is left out with A 520 0."<<endl;
 }
 
 ioflow_gravity::~ioflow_gravity()
 {
+}
+
+// The measured roll of the tank for B 191 or B 192 with the frequency 0: tank_motion.dat, two columns, the time [s] and the
+// angle [degrees], lines with # are comments. The angle of B 191, B 192 is a factor, 1 takes the file as it is.
+// A natural cubic spline through the points gives the velocity and the acceleration
+void ioflow_gravity::read_roll(lexer *p, ghostcell *pgc)
+{
+    std::ifstream file("tank_motion.dat");
+    std::string line;
+
+    while(std::getline(file,line))
+    {
+        std::istringstream in(line);
+        double t,f;
+
+        if(line.find('#')==std::string::npos && (in>>t>>f) && (rt.empty() || t>rt.back()))
+        {
+        rt.push_back(t);
+        ra.push_back(f*(PI/180.0));
+        }
+    }
+
+    const int n = int(rt.size());
+
+    if(n<3 || (p->A10!=5 && p->A10!=6))
+    {
+        if(p->mpirank==0)
+        cout<<"B 191, B 192 with the frequency 0: the roll comes from tank_motion.dat (time [s], angle [degrees], 3 lines or more), with CFD (A 10 6) and NHFLOW (A 10 5)."<<endl;
+
+        pgc->final(EXIT_FAILURE);
+    }
+
+    std::vector<double> u(n,0.0);
+    rm.assign(n,0.0);
+
+    for(int q=1; q<n-1; ++q)
+    {
+        const double h0 = rt[q]-rt[q-1], h1 = rt[q+1]-rt[q];
+        const double w = h0/(h0+h1), b = w*rm[q-1] + 2.0;
+        rm[q] = (w-1.0)/b;
+        u[q] = (6.0*((ra[q+1]-ra[q])/h1 - (ra[q]-ra[q-1])/h0)/(h0+h1) - w*u[q-1])/b;
+    }
+
+    rm[n-1] = 0.0;
+
+    for(int q=n-2; q>=0; --q)
+    rm[q] = rm[q]*rm[q+1] + u[q];
+}
+
+void ioflow_gravity::rotation(lexer *p)
+{
+    const bool on = p->simtime>=p->B194_s && p->simtime<=p->B194_e;
+
+    for(int q=0; q<2; ++q)
+    {
+        double *r = p->tank_rot[q];
+        r[0] = r[1] = r[2] = 0.0;
+
+        if(!on || (q==0 ? p->B191 : p->B192)!=1)
+        continue;
+
+        const double om = q==0 ? omega_x : omega_y;
+        const double th = q==0 ? theta_x : theta_y;
+
+        if(om!=0.0)
+        {
+        r[0] = th*sin(om*p->simtime);
+        r[1] = th*om*cos(om*p->simtime);
+        r[2] = -th*om*om*sin(om*p->simtime);
+        continue;
+        }
+
+        // the file; before and after it the tank stands still
+        const double t = p->simtime, fac = q==0 ? p->B191_1 : p->B192_1;
+
+        if(t<=rt.front() || t>=rt.back())
+        {
+        r[0] = fac*(t<=rt.front() ? ra.front() : ra.back());
+        continue;
+        }
+
+        const int e = int(std::upper_bound(rt.begin(),rt.end(),t) - rt.begin()), s = e-1;
+        const double h = rt[e]-rt[s], b = (t-rt[s])/h, c = 1.0-b;
+        r[0] = fac*(c*ra[s] + b*ra[e] + ((c*c*c-c)*rm[s] + (b*b*b-b)*rm[e])*h*h/6.0);
+        r[1] = fac*((ra[e]-ra[s])/h + ((3.0*b*b-1.0)*rm[e] - (3.0*c*c-1.0)*rm[s])*h/6.0);
+        r[2] = fac*(c*rm[s] + b*rm[e]);
+    }
 }
 
 void ioflow_gravity::gcio_update(lexer *p, fdm *a, ghostcell *pgc)
@@ -85,18 +190,20 @@ void ioflow_gravity::inflow(lexer *p, fdm* a, ghostcell* pgc, field& u, field& v
     
     // -------
     // rotation
+    rotation(p);
+
     if(p->B191==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)	
     {
-	a->gj += sin(theta_x*sin(omega_x*p->simtime))*p->W22;
+	a->gj += sin(p->tank_rot[0][0])*p->W22;
     
-    a->gk +=  cos(theta_x*sin(omega_x*p->simtime))*p->W22 - p->W22;
+    a->gk +=  cos(p->tank_rot[0][0])*p->W22 - p->W22;
     }
     
     if(p->B192==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)	
     {
-	a->gi += sin(theta_y*sin(omega_y*p->simtime))*p->W22;
+	a->gi += sin(p->tank_rot[1][0])*p->W22;
     
-    a->gk +=  cos(theta_y*sin(omega_y*p->simtime))*p->W22  - p->W22;
+    a->gk +=  cos(p->tank_rot[1][0])*p->W22  - p->W22;
     }
     
     // -------
@@ -122,6 +229,17 @@ void ioflow_gravity::fsfrkin(lexer *p, fdm *a, ghostcell *pgc, field& f)
     pBC->patchBC_waterlevel(p,a,pgc,f);
 }
 
+// B 181 - B 183 (NHFLOW): the tank moves with a*sin(2*pi*f*t + phase), the water in it has the opposite acceleration
+double ioflow_gravity::translation(lexer *p, int on, double a, double f, double phase)
+{
+    const double om = 2.0*PI*f;
+
+    return on==1 ? a*om*om*sin(om*p->simtime + phase*(PI/180.0)) : 0.0;
+}
+
+// B 191, B 192: the water in the rotating tank also has the acceleration of the rotation: with the angular acceleration,
+// the centrifugal and the Coriolis acceleration. The velocity across (w at the faces of u, u at those of w) is the mean of
+// the four faces around, a closed one counts with 0
 void  ioflow_gravity::isource(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans)
 {
 	NLOOP4
@@ -129,20 +247,16 @@ void  ioflow_gravity::isource(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans)
 	
 	if(p->B192==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)	
 	{	
+        rotation(p);
+
 		n=0;
 		ULOOP
 		{
-			dist_x = p->pos_x() - p->B192_3;
-			dist_z = p->pos_z() - p->B192_4;
-			a->rhsvec.V[n] += -dist_z*theta_y*pow(omega_y,2.0)*sin(omega_y*p->simtime)
-						 + dist_x*pow(theta_y*omega_y*cos(omega_y*p->simtime),2.0);
+			dist_x = p->pos1_x() - p->B192_3;
+			dist_z = p->pos1_z() - p->B192_4;
+			a->rhsvec.V[n] += rot_s(p->tank_rot[1],dist_x,dist_z,0.25*(a->w(i,j,k)+a->w(i+1,j,k)+a->w(i,j,k-1)+a->w(i+1,j,k-1)));
 		++n;
 		}
-		
-	/*a->gi = p->W22*sin( theta_y*sin(omega_y*p->simtime) - 0.31*theta_y*theta_y*(1.0+cos(2.0*omega_y*p->simtime))
-						+ pow(theta_y,3.0)*(0.16*cos(omega_y*p->simtime) - 0.16*cos(3.0*omega_y*p->simtime)
-							+ 0.13*sin(omega_y*p->simtime) - 0.004*sin(3.0*omega_y*p->simtime)));*/
-
 	}
 }
 
@@ -151,6 +265,19 @@ void  ioflow_gravity::jsource(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans)
 	NLOOP4
 	a->rhsvec.V[n]=0.0;
 	
+	if(p->B191==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)	
+	{
+        rotation(p);
+
+		n=0;
+		VLOOP
+		{
+			dist_y = p->pos2_y() - p->B191_3;
+			dist_z = p->pos2_z() - p->B191_4;
+			a->rhsvec.V[n] += rot_s(p->tank_rot[0],dist_y,dist_z,0.25*(a->w(i,j,k)+a->w(i,j+1,k)+a->w(i,j,k-1)+a->w(i,j+1,k-1)));
+		++n;
+		}
+	}
 }
 
 void  ioflow_gravity::ksource(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans)
@@ -160,114 +287,106 @@ void  ioflow_gravity::ksource(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans)
 	
 	if(p->B191==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)	
 	{
+        rotation(p);
+
 		n=0;
 		WLOOP
 		{
-			dist_y = p->pos_y() - p->B191_3;
-			a->rhsvec.V[n] += dist_y*theta_x*pow(omega_x,2.0)*sin(omega_x*p->simtime);
-			
+			dist_y = p->pos3_y() - p->B191_3;
+			dist_z = p->pos3_z() - p->B191_4;
+			a->rhsvec.V[n] += rot_z(p->tank_rot[0],dist_y,dist_z,0.25*(a->v(i,j,k)+a->v(i,j-1,k)+a->v(i,j,k+1)+a->v(i,j-1,k+1)));
 		++n;
 		}
-		
 	}
-	
-	
 	
 	if(p->B192==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)	
 	{
+        rotation(p);
+
 		n=0;
 		WLOOP
 		{
-			dist_x = p->pos_x() - p->B192_3;
-			dist_z = p->pos_z() - p->B192_4;
-			a->rhsvec.V[n] +=   dist_x*theta_y*pow(omega_y,2.0)*sin(omega_y*p->simtime)
-						 +  dist_z*pow(theta_y*omega_y*cos(omega_y*p->simtime),2.0);
+			dist_x = p->pos3_x() - p->B192_3;
+			dist_z = p->pos3_z() - p->B192_4;
+			a->rhsvec.V[n] += rot_z(p->tank_rot[1],dist_x,dist_z,0.25*(a->u(i,j,k)+a->u(i-1,j,k)+a->u(i,j,k+1)+a->u(i-1,j,k+1)));
 		++n;
 		}
-		
-		/*
-		a->gk = p->W22*cos( theta_y*sin(omega_y*p->simtime) - 0.31*theta_y*theta_y*(1.0+cos(2.0*omega_y*p->simtime))
-						+ pow(theta_y,3.0)*(0.16*cos(omega_y*p->simtime) - 0.16*cos(3.0*omega_y*p->simtime)
-							+ 0.13*sin(omega_y*p->simtime) - 0.004*sin(3.0*omega_y*p->simtime)));*/
-
 	}
 }
 
+// NHFLOW: the accelerations of the tank as in CFD (inflow, isource, jsource, ksource; the same rot_s, rot_z), here all in the
+// momentum equations and times the depth, which are those of UH, VH, WH: the translation B 181 - B 183, gravity along the
+// axes of the tank and the rotation B 191, B 192. The velocities are in the centres of the cells
 void  ioflow_gravity::isource_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, vrans_nhflow *pvrans, slice &WL)
 {
-	NLOOP4
-	d->rhsvec.V[n]=0.0;
-	
-	if(p->B192==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)	
-	{	
-		n=0;
-		LOOP
-		{
-			dist_x = p->pos_x() - p->B192_3;
-			dist_z = p->pos_z() - p->B192_4;
-			d->rhsvec.V[n] += dist_z*theta_y*pow(omega_y,2.0)*sin(omega_y*p->simtime)
-						 + dist_x*pow(theta_y*omega_y*cos(omega_y*p->simtime),2.0);
-		++n;
-		}
-		
-	d->gi = sin(theta_y*sin(omega_y*p->simtime))*p->W22;
-	}
-    
+    rotation(p);
+
+    const double *r = p->tank_rot[1];
+    const double acc = translation(p,p->B181,p->B181_1,p->B181_2,p->B181_3);
+
+    if(p->B181==1 || p->B192==1)
+    LOOP
+    WETDRY
+    {
+        double f = acc;
+
+        if(p->B192==1)
+        f += sin(r[0])*p->W22 + rot_s(r,p->pos_x()-p->B192_3,p->pos_z()-p->B192_4,d->W[IJK]);
+
+        d->F[IJK] += WL(i,j)*f;
+    }
+
     //VRANS
     pvrans->u_source(p,d,WL);
 }
 
 void  ioflow_gravity::jsource_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, vrans_nhflow *pvrans, slice &WL)
 {
-	NLOOP4
-	d->rhsvec.V[n]=0.0;
-	
-	if(p->B191==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)	
-	d->gj = sin(theta_x*sin(omega_x*p->simtime))*p->W22;
-    
+    rotation(p);
+
+    const double *r = p->tank_rot[0];
+    const double acc = translation(p,p->B182,p->B182_1,p->B182_2,p->B182_3);
+
+    if(p->j_dir==1 && (p->B182==1 || p->B191==1))
+    LOOP
+    WETDRY
+    {
+        double f = acc;
+
+        if(p->B191==1)
+        f += sin(r[0])*p->W22 + rot_s(r,p->pos_y()-p->B191_3,p->pos_z()-p->B191_4,d->W[IJK]);
+
+        d->G[IJK] += WL(i,j)*f;
+    }
+
     //VRANS
     pvrans->v_source(p,d,WL);
 }
 
+// the hydrostatic pressure holds gravity upright (W 22), what differs from it goes into the non-hydrostatic pressure. Without
+// that (A 520 0) nothing balances the vertical acceleration: it is left out (the constructor says so)
 void  ioflow_gravity::ksource_nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc, vrans_nhflow *pvrans, slice &WL)
 {
-	NLOOP4
-	d->rhsvec.V[n]=0.0;
-	
-	if(p->B191==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)	
-	{
-		n=0;
-		LOOP
-		{
-			dist_y = p->pos_y() - p->B191_3;
-			d->rhsvec.V[n] -= dist_y*theta_x*pow(omega_x,2.0)*sin(omega_x*p->simtime);
-			
-		++n;
-		}
-		
-	}
-	
-	
-	
-	if(p->B192==1 && p->simtime>=p->B194_s && p->simtime<=p->B194_e)	
-	{
-		n=0;
-		WLOOP
-		{
-			dist_x = p->pos_x() - p->B192_3;
-			dist_z = p->pos_z() - p->B192_4;
-			d->rhsvec.V[n] +=  -dist_x*theta_y*pow(omega_y,2.0)*sin(omega_y*p->simtime)
-						 +  dist_z*pow(theta_y*omega_y*cos(omega_y*p->simtime),2.0);
-		++n;
-		}
-		
-		/*
-		a->gk = p->W22*cos( theta_y*sin(omega_y*p->simtime) - 0.31*theta_y*theta_y*(1.0+cos(2.0*omega_y*p->simtime))
-						+ pow(theta_y,3.0)*(0.16*cos(omega_y*p->simtime) - 0.16*cos(3.0*omega_y*p->simtime)
-							+ 0.13*sin(omega_y*p->simtime) - 0.004*sin(3.0*omega_y*p->simtime)));*/
+    rotation(p);
 
-	}
-    
+    const double *rx = p->tank_rot[0], *ry = p->tank_rot[1];
+    const double acc = translation(p,p->B183,p->B183_1,p->B183_2,p->B183_3);
+
+    if(p->A520>0 && (p->B183==1 || p->B191==1 || p->B192==1))
+    LOOP
+    WETDRY
+    {
+        double f = acc;
+
+        if(p->B191==1)
+        f += (cos(rx[0])-1.0)*p->W22 + rot_z(rx,p->pos_y()-p->B191_3,p->pos_z()-p->B191_4,d->V[IJK]);
+
+        if(p->B192==1)
+        f += (cos(ry[0])-1.0)*p->W22 + rot_z(ry,p->pos_x()-p->B192_3,p->pos_z()-p->B192_4,d->U[IJK]);
+
+        d->H[IJK] += WL(i,j)*f;
+    }
+
     //VRANS
     pvrans->w_source(p,d,WL);
 }

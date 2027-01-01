@@ -1,4 +1,5 @@
 {
+ "ctrl_add": ["N 70 0"],
  "base": "cfd_2d_nwt",
  "np": 1,
  "steps": 100,

@@ -948,8 +948,10 @@ void fem_solid::rigid_step(double dts,const std::vector<Vec3>& F)
         // fluid step is added back (exact for steady accelerations, stable
         // for light bodies as long as A is not far below the true added mass).
         // The contact (impact, bed, walls) acts on the mass of the body alone.
-        const double ra = rb.A/rb.M;
-        rb.V += (dts/(rb.M+rb.A))*(Ft - Fc + rb.A*rb.a_prev) + (dts/rb.M)*Fc;
+        // Aw: water accelerated with the body, a mass for all forces
+        const double Mw = rb.M+rb.Aw, rw = 1.0+rb.Aw/rb.M;
+        const double ra = rb.A/Mw;
+        rb.V += (dts/(Mw+rb.A))*(Ft - Fc + rb.A*rb.a_prev) + (dts/Mw)*Fc;
         rb.Jc += dts*Fc;
         rb.Hc += dts*Tc;
 
@@ -958,14 +960,14 @@ void fem_solid::rigid_step(double dts,const std::vector<Vec3>& F)
         {
             const double Iy = I(1,1);
             if(Iy>0.0)
-            rb.w(1) += dts*(T(1) - Tc(1) + ra*Iy*rb.al_prev(1))/((1.0+ra)*Iy) + dts*Tc(1)/Iy;
+            rb.w(1) += dts*(T(1) - Tc(1) + ra*rw*Iy*rb.al_prev(1))/((1.0+ra)*rw*Iy) + dts*Tc(1)/(rw*Iy);
             rb.w(0) = rb.w(2) = 0.0;
         }
         else
         {
-            const Vec3 rhs = T - Tc + ra*(I*rb.al_prev) - rb.w.cross(I*rb.w);
+            const Vec3 rhs = T - Tc + (ra*rw)*(I*rb.al_prev) - rb.w.cross(I*rb.w);
             const Eigen::LDLT<Eigen::Matrix3d> Id = I.ldlt();
-            rb.w += dts*Id.solve(rhs)/(1.0+ra) + dts*Id.solve(Tc);
+            rb.w += dts*Id.solve(rhs)/((1.0+ra)*rw) + dts*Id.solve(Tc)/rw;
         }
         rb.L = I*rb.w;
 

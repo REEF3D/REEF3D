@@ -41,6 +41,11 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
 {
     bool any = false;
 
+    // the discharges of the boundary faces of the step before, for the outflow of the log (eta_update)
+    std::vector<double> qbo;
+    for(const bc_face &f : bcf)
+    qbo.push_back((f.cs==1 || f.cs==4) ? qx(f.fi,f.fj) : qy(f.fi,f.fj));
+
     for(int side=1; side<=4; ++side)
     if(pdev->edge_open(side))
     {
@@ -73,6 +78,16 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
         if(side==2) qx(i,j) = q;
         if(side==3) qy(i,j-1) = q;
         if(side==4) qy(i,j) = q;
+
+            // subgrid bathymetry (A 237 1): the velocity of the edge face (bc_setup: its friction)
+            if(b->sg!=nullptr)
+            {
+            const double uf = pdev->sub_edge_u(side,m);
+            if(side==1) fxU(i-1,j) = uf;
+            if(side==2) fxU(i,j) = uf;
+            if(side==3) fyU(i,j-1) = uf;
+            if(side==4) fyU(i,j) = uf;
+            }
         }
     }
 
@@ -94,7 +109,8 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     {
     std::vector<double> keep;
 
-        if(p->F50==2 || p->F50==3)
+        // (subgrid bathymetry: not the level of the outflow, sflow_eta::depth_update)
+        if((p->F50==2 || p->F50==3) && b->sg==nullptr)
         {
         double wsfout = p->phimean;
 
@@ -129,7 +145,13 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
 
     // ghost cells of the open edges (si_begin: inflow), the boundary faces (bc_setup)
     pflow->device_background(p);
-    b->qoset = false;     // the face discharges of the step stay on the device
+    b->qoset = !first && !bcf.empty();
+    b->qoface = 0.0;
+    for(size_t k=0; k<bcf.size(); ++k)
+    if(bcf[k].out)
+    b->qoface -= bcf[k].s*(theta*((bcf[k].cs==1 || bcf[k].cs==4) ? qx(bcf[k].fi,bcf[k].fj) : qy(bcf[k].fi,bcf[k].fj)) + (1.0-theta)*qbo[k])*bcf[k].ds;
+
+    io_faces(p,b);
     pflow->discharge2D(p,b,pgc);
     pflow->inflow2D(p,b,pgc,b->U,b->V,b->bed,b->eta);
 

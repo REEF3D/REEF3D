@@ -1,0 +1,17 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 60,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "openboundary"
+ ],
+ "covers": [
+  "nhflow_amr::rsi_bound: the eta system of all levels with an open water level (B 520 1 5)"
+ ],
+ "description": "the tide at the open edge (B 510, B 520 1 5) of a sloping bed of 200 x 24 columns of 50 m with a fixed patch in the middle, fixed time step of 20 s: the hydrostatic semi-implicit step (A 510 12).",
+ "architect": "Hans Bihs"
+}

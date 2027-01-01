@@ -1,0 +1,16 @@
+{
+ "base": "sflow_2d_ships_meeting_si",
+ "ctrl_add": [
+  "A 227 0.5"
+ ],
+ "same_as": "sflow_2d_ships_meeting_si",
+ "description": "sflow_2d_ships_meeting_si with A 227 0.5: bitwise sflow_2d_ships_meeting_si, theta not given in a run with ships (X 10 3) and no inflow is 0.5 (control_parse).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "ship"
+ ],
+ "architect": "Hans Bihs"
+}

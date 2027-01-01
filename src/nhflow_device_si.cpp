@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include"nhflow_curv.h"
 #include"sflow_curv.h"
 #include"patchBC_codes.h"
+#include"open_edge.h"
 #include"met_forcing.h"
 #include<chrono>
 #include<cmath>
@@ -71,8 +72,6 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     no(p->A510==1,"the one-step predictor (A 510 11; the device has A 510 12, 13)");
     if(p->A520>0)
     {
-    no(p->G1>0 || nhflow_momentum_SI::blockform(),
-       "the non-hydrostatic pressure in the semi-implicit step (A 520 > 0) on refined patches");
     no(p->A541>0.0,"dry walls (A 541) with the non-hydrostatic pressure in the semi-implicit step");
     no(p->A507!=0,"A 507");
     no(p->A630>0,"regions of the non-hydrostatic pressure (A 630)");
@@ -83,8 +82,6 @@ std::string nhflow_device::si_unsupported(lexer *p, fdm_nhf *d, bool mb)
     no(p->A560>0 && mb,"a turbulence model (A 560) on blocks or patches");
     no(p->A560>0 && p->A627_c>0.0,"the floor of the eddy viscosity of a turbulence model (A 627)");
     no(p->A519!=0 && p->A519!=1,"the wall friction A 519 2");
-    no((p->B98==2 || p->B99==1 || p->B99==2) && (p->G1>0 || nhflow_momentum_SI::blockform()),
-       "relaxation zones in the semi-implicit step on refined patches");
     no(p->A620>0 && p->A600==0,"the density (A 620) without tracers (A 600)");
     no(p->A623>0 && p->A600==0,"the stratified mixing (A 623) without tracers (A 600)");
     no(p->A550>0,"wave breaking (A 550)");
@@ -113,7 +110,7 @@ nhf_host_par nhflow_device::si_par(lexer *p)
     H.a546 = si!=nullptr ? si->thin_depth(p) : p->A546;
     H.a548 = p->A548;
     H.si = (sqini ? 1 : 0) | (svisc ? 2 : 0) | (((stl && !sblk) ? scvn : p->A539>=1) ? 4 : 0) | ((p->A519==1 || p->A519==2) ? 8 : 0)
-         | (stl ? 16 : 0) | ((stl && houx) ? 32 : 0) | ((stl && houy) ? 64 : 0) | (szon==2 ? 256 : 0);
+         | (stl ? 16 : 0) | (tlh ? 1024 : 0) | ((stl && houx) ? 32 : 0) | ((stl && houy) ? 64 : 0) | (szon==2 ? 256 : 0);
     return H;
 }
 
@@ -209,7 +206,6 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
     {
     const int inflow_open  = (p->B98>=3 || p->B60>=1) ? 1 : 0;
     const int outflow_open = (p->B99>=3 || p->B60>=1) ? 1 : 0;
-    const int open_side[5] = {0,p->open_xm,p->open_yp,p->open_ym,p->open_xp};
     std::vector<int> fl;
     std::vector<double> fg;
     int nother = 0;
@@ -237,7 +233,7 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
         // 0 wall, 1 discharge, 2 level, 3 Riemann, 4 Flather (bc_type of the CPU)
         int type = 0;
 
-        if(open_side[cs]==1 && m->method[cs]>0)
+        if(open_edge(p,cs,bc,i,j) && m->method[cs]>0)
         {
         const int me = m->method[cs];
         type = me==3 ? 3 : (me==4 ? 4 : (me==5 ? 2 : (me==6 ? 1 : 0)));
@@ -386,9 +382,13 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
         if(sblk)
         houx = houy = scvn = false;
 
-    si_tlwalls(p);
-    nh_attach(p);
     }
+
+    // (the coupled system of the refined grids, tp2: the walls of the slopes as well)
+    if(stl || cnh)
+    si_tlwalls(p);
+
+    nh_attach(p);
 
     // the roughness of the bed, the viscosities of the cells (static: VISC; EV 0 without A 547)
     {
@@ -444,6 +444,10 @@ void nhflow_device::si_push(lexer *p)
     put3(NA_TLAU,si->accU);
     put3(NA_TLAV,si->accV);
     put3(NA_TLAW,si->accW);
+    }
+
+    if(tlh)
+    {
     put2(NA_TLHX,si->nHxo.data());
     put2(NA_TLHY,si->nHyo.data());
     tlini = !std::isnan(si->nOmP[0]);
@@ -499,6 +503,10 @@ void nhflow_device::si_pull(lexer *p)
     get3(NA_TLAU,si->accU);
     get3(NA_TLAV,si->accV);
     get3(NA_TLAW,si->accW);
+    }
+
+    if(tlh)
+    {
     get2(NA_TLHX,si->nHxo.data());
     get2(NA_TLHY,si->nHyo.data());
     if(tlini)
@@ -754,7 +762,7 @@ void nhflow_device::si_begin(lexer *p)
     if(szon>0)
     si_zones(p);
 
-    if(stl)
+    if(tlh)
     si_tlbegin(p);
 }
 
@@ -896,7 +904,7 @@ void nhflow_device::si_tlbegin(lexer *p)
         tlini = true;
     }
 
-    if(p->geo_curv!=1 || houx)
+    if(stl && (p->geo_curv!=1 || houx))
     {
         nhf_host_par K = H;
         columns(K);
@@ -944,6 +952,16 @@ void nhflow_device::si_corrector(lexer *p)
     }
 
     si_omega(H,NA_TLDT);
+
+    // mid_depths: the depth of the gravity term with eta^{n+1} of the estimate
+    {
+        nhf_host_par K = H;
+        columns(K);
+        int *a = K.a;
+        a[0]=offF[NA_SHX]; a[1]=offF[NA_SHY]; a[2]=offF[NA_SWL0]; a[3]=offB[NB_FS4]; a[4]=offB[NB_WET]; a[5]=offB[NB_FS1];
+        a[6]=offB[NB_FS2]; a[7]=offF[NA_E0]; a[8]=offF[NA_DEP]; a[9]=offF[NA_SGE]; a[10]=offF[NA_SETI];
+        run(NHK_tlm,K);
+    }
 }
 
 // omega from the layer transport of the step and the change of the water level det (omega_update of the CPU)

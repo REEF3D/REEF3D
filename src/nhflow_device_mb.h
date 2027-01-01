@@ -50,8 +50,9 @@ struct nhflow_stage_obj;
 //  so that the cells around the blocks and the ring of the native grid take the values of the cells they stand for on the
 //  device (nhk_mbfill), and the patches their cells around them, the coarse faces next to them and the covered cells
 //  (nhk_lvfill, nhk_lvmatch, nhk_lvrest).  The parts of the step run on every grid in the order of nhflow_amr::si_step; the
-//  eta system of all grids and levels is one: without patches in single precision on one REEFMG device (gsolve), else solved by
-//  the host (nhflow_amr::si_solve with the rows of the devices).
+//  eta system of all grids and levels is one: without patches in single precision on one REEFMG device (gsolve), with
+//  patches by the solver of the coupled system with one unknown per column (ev_solve), else by the host (nhflow_amr::si_solve
+//  with the rows of the devices).
 class nhflow_device_mb
 {
 public:
@@ -80,6 +81,7 @@ public:
     double dxmin() const {return dxm;}
     bool vcycles_on() const {return vdev;}
     bool ksolve_on() const {return kmg!=nullptr;}
+    bool lev_on() const {return lve;}
     std::string failure() const;
 
 private:
@@ -102,6 +104,8 @@ private:
           S_SQXE, S_SQYE, S_SQXNS, S_SQYNS, S_SGX0, S_SGY0, S_SQX, S_SQY, S_STX, S_STY, S_SQXS, S_SQYS,
           // eta of the eta system (the solve on the GPU alone, gsolve)
           S_ETI,
+          // ... its face coefficients (the coarse faces next to the patches)
+          S_SAX, S_SAY,
           // the coupled system (A 520 > 0): the change of eta, phi
           S_CDE, S_CPH,
           S_TC0, S_TC1, S_TX0, S_TX1, S_N};
@@ -136,12 +140,12 @@ private:
                   std::vector<int> &LR, std::vector<double> &LW, std::string &err);
     void lv_fill(int l, int mode, std::initializer_list<int> slots);
     void lv_stage();                        // fill_stage of all levels, the ghost cells of the patches (bc_patch)
-    void lv_match(int what);                // 0 the fluxes, 1 the faces of the eta system, 2 the layer transport
+    void lv_match(int what);                // 0 the fluxes, 1 the faces of the eta system, 2 the layer transport, 3 ax, ay
     void lv_restrict();                     // the covered cells, the ghost cells of the native grid (halo0)
     void lv_out();
     bool lv_on() const {return maxlev>0;}
     void fill_state();                      // nhflow_amr::fill_level0 with bc_patch, and si_fillF
-    void solve(lexer*,ghostcell*);          // the eta system of all grids (the host)
+    void solve(lexer*,ghostcell*);          // the eta system of all grids (gsolve, ev_solve, else the host)
     //  single precision (N 60 1, 2): the V-cycles of the preconditioner of the eta system (reefamr::rsi_ras) on the
     //  REEFMG device of every grid (nhflow_device::srmg), the Krylov iteration of all grids on the host
     bool vdev = false;
@@ -220,11 +224,47 @@ private:
     std::vector<cring> cr;
     std::vector<std::array<int,4>> cbox;    // the own columns of every grid (i0, j0, nx, ny)
     int cnlev = 0;                          // the levels of the multigrid
-    std::vector<std::array<long,2>> cl;     // per level: the first entry of its list and their number
-    long cL = 0, cT = 0;                    // in I: the lists, the starts of the vectors and of the scalars per grid
+    //  the places of the lists of a solver with KB unknowns per column (cs[0] the coupled system, cs[1] the eta system alone)
+    struct cset
+    {
+        int KB = 1;
+        std::vector<std::array<long,2>> cl; // per level: the first entry of its list and their number
+        long cL = 0, cT = 0;                // in I: the lists, the starts of the vectors and of the scalars per grid
+        long oLI=0, oLT=0, oLF=0, oLC=0, oLD=0; // in I: the lists, the table of the grids; in F: the weights, the coefficients, the differences
+        long endI = 0, endF = 0;            // the first places behind them
+    };
+    cset cs[2];
     bool c_boxes(lexer*, std::string &err);
-    void c_attach();
+    void c_attach(cset&, long at, long atF);
+    void c_team(nhf_team&, int s);
     void nh_solve();
+    //  ... with refined patches (nhflow_device_mb_lv.cpp): the lists of the patches, made with their places in the vectors of the
+    //  solver before the memory is there (cl_lists), their places in I and F (cl_attach), the parts of the solve (cl_team)
+    std::vector<int> clI;                   // the lists, one behind the other
+    std::vector<double> clF;                // the weights of phi around the patches, of the children of the covered columns
+    std::vector<lvlist> clc, clr, clp, cls; // per level: copies from patches of the same level, the columns around the patches, the
+                                            // columns of the patches from the coarser level, the covered columns (w: their weights)
+    lvlist cla, clm;                        // the coarse columns next to the patches, the coarse faces
+    long clsrc=0, clw=0, clnf=0;            // the sources of phi and their weights, the coarse faces
+    bool cl_lists(const std::vector<int> &didx, const std::vector<int> &LR, const std::vector<double> &LW, std::string &err);
+    void cl_attach(cset&, long at, long atF);
+    void cl_team(nhf_team&, int s);
+    void cl_state();
+    void cl_around(int what);
+    //  the eta system of all grids and levels on the device alone (nhflow_device_mb_ev.cpp: the estimate of the coupled step, the
+    //  two solves of the hydrostatic step), as reefamr::rsi_solve: the solver of the coupled system with one unknown per column
+    //  (nhflow_device::ev).  REEF3D_NHFLOW_DEVICE_GSOLVE=0, or where it cannot be made (emsg): the host's
+    bool lve = false;
+    std::string emsg;
+    long eM = 0;                            // in I: the kinds of the columns of all grids (nhk_cest ..)
+    std::vector<long> eMn;                  // ... the first one of every grid
+    long ecap = 0;
+    long esolves = 0, eits = 0, epasses = 0, efail = 0;
+    double et = 0.0, eworst = 0.0;
+    double er0 = 0.0;                       // the residual of the start of the first solve of the step
+    bool ev_attach(long at, long atF, std::string &err);
+    bool ev_solve(lexer*);
+    bool ev_wpat(bool back);                // the wet pattern to the CPU objects (the checkpoints), or from them
     template<class R> void c_around(int what);
     template<class R> void c_islands();
 

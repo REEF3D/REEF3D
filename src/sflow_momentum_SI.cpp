@@ -51,6 +51,7 @@ Author: Hans Bihs
 #include"6DOF_sflow.h"
 #include"sflow_forcing.h"
 #include"patchBC_codes.h"
+#include"open_edge.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -101,7 +102,7 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
                                       rVH(p),rlc(p),rlx(p),rly(p),etaP(p,p->A233==1),owe(p,sflow_subgrid::on(p)),
                                       hkr(p,p->X10==3),hzd(p,p->X10==3),hdr(p,p->X10==3),he0(p,p->X10==3),
                                       kjx(p,p->A237==1),kjy(p,p->A237==1),
-                                      fwc(p),hst(p),qxs(p),qys(p)
+                                      fwc(p),hst(p),qxs(p),qys(p),thg(p)
 {
     check(p);
 
@@ -188,6 +189,9 @@ sflow_momentum_SI::sflow_momentum_SI(lexer *p, fdm2D *b, ghostcell *pgc, sflow_H
 
     if(fast)
     cout<<", stage state of fast flow (A 236 "<<p->A236<<")";
+
+    if(thg_on(p))
+    cout<<", theta of the gravity term from the Froude number (A 236 "<<p->A236<<")";
 
     if(nh)
     cout<<", non-hydrostatic quadratic pressure (A 220 "<<p->A220<<") coupled implicitly, alpha "<<adisp;
@@ -812,6 +816,9 @@ void sflow_momentum_SI::si_begin(lexer *p, fdm2D* b, ghostcell* pgc)
     if(fast)
     fast_begin(p,b,pgc);
 
+    // theta of the gravity term
+    fast_theta(p,b,pgc);
+
     // A 231: the cells at hydraulic jumps, from the state of t^n
     if(adiss>0.0 && p->j_dir==1 && b->sg==nullptr)
     jump_cells(p,b,pgc);
@@ -973,6 +980,59 @@ void sflow_momentum_SI::fast_begin(lexer *p, fdm2D *b, ghostcell *pgc)
     exchange4(p,pgc,fwc);
     exchange4(p,pgc,UH0);
     exchange4(p,pgc,VH0);
+}
+
+void sflow_momentum_SI::fast_theta(lexer *p, fdm2D *b, ghostcell *pgc)
+{
+    // theta of the gravity term of the cells (sflow_momentum_SI.h)
+    const bool on = thg_on(p) && !prheo->si_friction();
+    const double hd = MAX(10.0*p->A244,p->A232);
+
+    auto th = [&](int a, int c)
+    {
+        const int q = (a-p->imin)*p->jmax + c-p->jmin;
+        const double h = WL0(a,c);
+
+        if(!on || p->flagslice4[q]<=0 || p->wet[q]!=1 || h<=hd)
+        return theta;
+
+        return theta + gravity_theta(p,sqrt(UH0(a,c)*UH0(a,c) + VH0(a,c)*VH0(a,c))/(h*sqrt(g*h)));
+    };
+
+    if(amrgrid)
+    {
+        for(int a=p->imin; a<p->imin+p->imax; ++a)
+        for(int c=p->jmin; c<p->jmin+p->jmax; ++c)
+        thg(a,c) = th(a,c);
+
+    return;
+    }
+
+    SLICELOOP4
+    thg(i,j) = th(i,j);
+
+    exchange4(p,pgc,thg);
+}
+
+bool sflow_momentum_SI::thg_on(lexer *p)
+{
+    // the hydrostatic step (A 220 0), on its own grid
+    return p->A236>=1 && p->A226==1 && p->A220!=2 && p->A220!=3 && p->X10==0 && !sflow_subgrid::on(p);
+}
+
+double sflow_momentum_SI::gravity_theta(lexer *p, double fr)
+{
+    // what the gravity term gets on top of A 227 at the Froude number fr (sflow_momentum_SI.h)
+    const double wf = fast_weight(p,fr,1.0e20);
+    double d;
+
+    if(p->A210==1)
+    d = 0.6*fr*fr;
+
+    else
+    d = fr*(1.0 + 0.5*fr)/(1.0 + fr) - (p->A227 - 0.5)*(2.0 - fr*fr);
+
+    return MIN((1.0-wf)*MAX(d,0.0),MAX(1.0-p->A227,0.0));
 }
 
 void sflow_momentum_SI::fast_depth(lexer *p, fdm2D *b, ghostcell *pgc)
@@ -1883,7 +1943,6 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
     const int inflow_open  = (p->B98>=3 || p->B60>=1) ? 1 : 0;
     const int outflow_open = (p->B99>=3 || p->B60>=1) ? 1 : 0;
-    const int open_side[5] = {0,p->open_xm,p->open_yp,p->open_ym,p->open_xp};
 
     // B 77 5 (outflow_level.h): the faces of the outflow radiate, implicit in eta^{n+1}, with the invariant that enters of the
     // given level (etaB) and the discharge W 10. du: the velocity of W 10 at the given level less the mean of the section,
@@ -1969,12 +2028,13 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         qEf(f.fi,f.fj) = 0.0;
         gf(f.fi,f.fj) = 0.0;
 
-        // boundary type
+        // boundary type (open: an edge of B 520; the face of a solid inside the grid that faces the same way is a wall)
+        const bool open = open_edge(p,f.cs,bc,i,j);
         f.type = 0;
         f.section = false;
         f.out = (bc==2 || bc==7 || bc==8);
 
-        if(open_side[f.cs]==1 && method[f.cs]>0)
+        if(open && method[f.cs]>0)
         {
         if(method[f.cs]==3) f.type = bc_riemann;
         if(method[f.cs]==4) f.type = bc_flather;
@@ -2014,13 +2074,13 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         if(fall)
         f.type = bc_riemann;
 
-        const bool rad = radout && f.type==bc_level && f.out && !patch_bc(bc) && open_side[f.cs]!=1;
+        const bool rad = radout && f.type==bc_level && f.out && !patch_bc(bc) && !open;
 
         if(rad)
         f.type = bc_riemann;
 
         // B 98 4: generating-absorbing inflow (Flather with the wave of the ghost cell, sflow_momentum_SI::si_begin)
-        const bool wgen = !(open_side[f.cs]==1 && method[f.cs]>0) && (bc==1 || bc==6) && inflow_open==1 && p->B98==4 && p->B90>0;
+        const bool wgen = !(open && method[f.cs]>0) && (bc==1 || bc==6) && inflow_open==1 && p->B98==4 && p->B90>0;
 
         // wall: the face stays closed
         if(f.type==0)
@@ -2045,7 +2105,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
         // or below the bed (a free outfall of rain-on-grid) its wet flag is that of the film, not of its water
         // A water level at the edge above the bed of the cell floods it (a river, a surge that rises over dry land)
         // subgrid bathymetry: a dry boundary face of a Riemann or Flather edge is flooded by the level behind it as well
-        if(b->sg!=nullptr && (f.type==bc_riemann || f.type==bc_flather) && open_side[f.cs]==1 && method[f.cs]>0)
+        if(b->sg!=nullptr && (f.type==bc_riemann || f.type==bc_flather) && open && method[f.cs]>0)
         {
         const int dir = xf ? 1 : 2;
 
@@ -2085,7 +2145,7 @@ void sflow_momentum_SI::bc_setup(lexer *p, fdm2D *b, ghostcell *pgc)
 
         // subgrid bathymetry (A 237 1): the depth the discharge was shared with (ioflow_f::Qin2D)
         if(b->sg!=nullptr)
-        f.qin = ung*(open_side[f.cs]==1 && method[f.cs]>0 ? hi : b->hp(f.gi,f.gj));     // a discharge edge (B 520 6): the volume
+        f.qin = ung*(open && method[f.cs]>0 ? hi : b->hp(f.gi,f.gj));     // a discharge edge (B 520 6): the volume
 
             if(!qini)
             qf(f.fi,f.fj) = f.s*f.qin;
@@ -3103,7 +3163,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // face predictor (momentum interpolation: the mean of the cell predictors, which carry
     // no gravity term of this step), explicit part of the face discharge, eta-system
-    // coefficients a_f = theta dt (g theta dt alpha_f H_f + K_f)/dxp
+    // coefficients a_f = theta dt (g theta_g dt alpha_f H_f + K_f)/dxp, theta_g = tf that of the gravity term (fast_theta)
     // REEF3D::HYDRO rain and point sources (R 10, R 40, R 100 2): the face depth is that of the higher bed
     // (face_depth), and the mean is weighted by the water of each cell above that bed (face_weights): a deep
     // channel cell next to a bank whose bed lies above the channel level would give half its momentum to the thin
@@ -3143,6 +3203,8 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
     SLICELOOP1
     {
+    const double tf = 0.5*(thg(i,j) + thg(i+1,j));
+
         if(Hx(i,j)>0.0 && cv)
         {
         const double dn = fdn(p,1,i,j);
@@ -3151,17 +3213,17 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         // subgrid bathymetry (A 237 1): as the Cartesian grid below, the sources of the cells along the normal
         if(b->sg!=nullptr)
-        qxE(i,j) = alx(i,j)*(Hx(i,j)*fxV(i,j) + 0.5*dt*((FSx(i,j) + FSx(i+1,j))*nx + (FSy(i,j) + FSy(i+1,j))*ny) + dt*sub_wave(p,b,1,nx,ny) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
+        qxE(i,j) = alx(i,j)*(Hx(i,j)*fxV(i,j) + 0.5*dt*((FSx(i,j) + FSx(i+1,j))*nx + (FSy(i,j) + FSy(i+1,j))*ny) + dt*sub_wave(p,b,1,nx,ny) - dt*g*Hx(i,j)*(1.0-tf)*gx0(i,j));
 
         else
         if(hbed)
         {
         face_weights(p,b,1,i,j,wl,wr);
-        qxE(i,j) = alx(i,j)*(wl*(UHp(i,j)*nx + VHp(i,j)*ny) + wr*(UHp(i+1,j)*nx + VHp(i+1,j)*ny) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
+        qxE(i,j) = alx(i,j)*(wl*(UHp(i,j)*nx + VHp(i,j)*ny) + wr*(UHp(i+1,j)*nx + VHp(i+1,j)*ny) - dt*g*Hx(i,j)*(1.0-tf)*gx0(i,j));
         }
 
         else
-        qxE(i,j) = alx(i,j)*(0.5*(UHp(i,j) + UHp(i+1,j))*nx + 0.5*(VHp(i,j) + VHp(i+1,j))*ny - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
+        qxE(i,j) = alx(i,j)*(0.5*(UHp(i,j) + UHp(i+1,j))*nx + 0.5*(VHp(i,j) + VHp(i+1,j))*ny - dt*g*Hx(i,j)*(1.0-tf)*gx0(i,j));
 
         K = dissipation(p,b,1,i,j,qxn(i,j),Hx(i,j),dn,ej);
         kx(i,j) = K;
@@ -3171,7 +3233,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         qxE(i,j) += K/dn*ej;
 
-        ax(i,j) = theta*dt*(g*theta*dt*alx(i,j)*Hx(i,j) + K)/dn;
+        ax(i,j) = theta*dt*(g*tf*dt*alx(i,j)*Hx(i,j) + K)/dn;
         }
 
         else
@@ -3184,21 +3246,21 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         // subgrid bathymetry (A 237 1): the velocity of the face after the advection on its area, the sources of the cells
         if(b->sg!=nullptr)
-        qxE(i,j) = alx(i,j)*(Hx(i,j)*fxV(i,j) + 0.5*dt*(FSx(i,j) + FSx(i+1,j)) + dt*sub_wave(p,b,1,1.0,0.0) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
+        qxE(i,j) = alx(i,j)*(Hx(i,j)*fxV(i,j) + 0.5*dt*(FSx(i,j) + FSx(i+1,j)) + dt*sub_wave(p,b,1,1.0,0.0) - dt*g*Hx(i,j)*(1.0-tf)*gx0(i,j));
 
         else
         if(hbed)
         {
         face_weights(p,b,1,i,j,wl,wr);
-        qxE(i,j) = alx(i,j)*(wl*UHp(i,j) + wr*UHp(i+1,j) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
+        qxE(i,j) = alx(i,j)*(wl*UHp(i,j) + wr*UHp(i+1,j) - dt*g*Hx(i,j)*(1.0-tf)*gx0(i,j));
         }
 
         else
         if(ho_face(p,1,i,j))
-        qxE(i,j) = alx(i,j)*(ho_pred(p,1,UHp) - dt*g*Hx(i,j)*((1.0-theta)*gx0(i,j) + theta*cx0(i,j)));
+        qxE(i,j) = alx(i,j)*(ho_pred(p,1,UHp) - dt*g*Hx(i,j)*((1.0-tf)*gx0(i,j) + tf*cx0(i,j)));
 
         else
-        qxE(i,j) = alx(i,j)*(0.5*(UHp(i,j) + UHp(i+1,j)) - dt*g*Hx(i,j)*(1.0-theta)*gx0(i,j));
+        qxE(i,j) = alx(i,j)*(0.5*(UHp(i,j) + UHp(i+1,j)) - dt*g*Hx(i,j)*(1.0-tf)*gx0(i,j));
 
         K = dissipation(p,b,1,i,j,qxn(i,j),Hx(i,j),p->DXP[IP],ej);
         kx(i,j) = K;
@@ -3208,7 +3270,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         qxE(i,j) += K/p->DXP[IP]*ej;
 
-        ax(i,j) = theta*dt*(g*theta*dt*alx(i,j)*Hx(i,j) + K)/p->DXP[IP];
+        ax(i,j) = theta*dt*(g*tf*dt*alx(i,j)*Hx(i,j) + K)/p->DXP[IP];
         }
 
         else
@@ -3223,6 +3285,8 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
     if(p->j_dir==1)
     SLICELOOP2
     {
+    const double tf = 0.5*(thg(i,j) + thg(i,j+1));
+
         if(Hy(i,j)>0.0 && cv)
         {
         const double dn = fdn(p,2,i,j);
@@ -3230,17 +3294,17 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         gy0(i,j) = (b->eta(i,j+1) - b->eta(i,j))/dn;
 
         if(b->sg!=nullptr)
-        qyE(i,j) = aly(i,j)*(Hy(i,j)*fyV(i,j) + 0.5*dt*((FSx(i,j) + FSx(i,j+1))*nx + (FSy(i,j) + FSy(i,j+1))*ny) + dt*sub_wave(p,b,2,nx,ny) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
+        qyE(i,j) = aly(i,j)*(Hy(i,j)*fyV(i,j) + 0.5*dt*((FSx(i,j) + FSx(i,j+1))*nx + (FSy(i,j) + FSy(i,j+1))*ny) + dt*sub_wave(p,b,2,nx,ny) - dt*g*Hy(i,j)*(1.0-tf)*gy0(i,j));
 
         else
         if(hbed)
         {
         face_weights(p,b,2,i,j,wl,wr);
-        qyE(i,j) = aly(i,j)*(wl*(UHp(i,j)*nx + VHp(i,j)*ny) + wr*(UHp(i,j+1)*nx + VHp(i,j+1)*ny) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
+        qyE(i,j) = aly(i,j)*(wl*(UHp(i,j)*nx + VHp(i,j)*ny) + wr*(UHp(i,j+1)*nx + VHp(i,j+1)*ny) - dt*g*Hy(i,j)*(1.0-tf)*gy0(i,j));
         }
 
         else
-        qyE(i,j) = aly(i,j)*(0.5*(UHp(i,j) + UHp(i,j+1))*nx + 0.5*(VHp(i,j) + VHp(i,j+1))*ny - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
+        qyE(i,j) = aly(i,j)*(0.5*(UHp(i,j) + UHp(i,j+1))*nx + 0.5*(VHp(i,j) + VHp(i,j+1))*ny - dt*g*Hy(i,j)*(1.0-tf)*gy0(i,j));
 
         K = dissipation(p,b,2,i,j,qyn(i,j),Hy(i,j),dn,ej);
         ky(i,j) = K;
@@ -3250,7 +3314,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         qyE(i,j) += K/dn*ej;
 
-        ay(i,j) = theta*dt*(g*theta*dt*aly(i,j)*Hy(i,j) + K)/dn;
+        ay(i,j) = theta*dt*(g*tf*dt*aly(i,j)*Hy(i,j) + K)/dn;
         }
 
         else
@@ -3261,21 +3325,21 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         ho_gradient(p,b,2,gy0(i,j),cy0(i,j));
 
         if(b->sg!=nullptr)
-        qyE(i,j) = aly(i,j)*(Hy(i,j)*fyV(i,j) + 0.5*dt*(FSy(i,j) + FSy(i,j+1)) + dt*sub_wave(p,b,2,0.0,1.0) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
+        qyE(i,j) = aly(i,j)*(Hy(i,j)*fyV(i,j) + 0.5*dt*(FSy(i,j) + FSy(i,j+1)) + dt*sub_wave(p,b,2,0.0,1.0) - dt*g*Hy(i,j)*(1.0-tf)*gy0(i,j));
 
         else
         if(hbed)
         {
         face_weights(p,b,2,i,j,wl,wr);
-        qyE(i,j) = aly(i,j)*(wl*VHp(i,j) + wr*VHp(i,j+1) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
+        qyE(i,j) = aly(i,j)*(wl*VHp(i,j) + wr*VHp(i,j+1) - dt*g*Hy(i,j)*(1.0-tf)*gy0(i,j));
         }
 
         else
         if(ho_face(p,2,i,j))
-        qyE(i,j) = aly(i,j)*(ho_pred(p,2,VHp) - dt*g*Hy(i,j)*((1.0-theta)*gy0(i,j) + theta*cy0(i,j)));
+        qyE(i,j) = aly(i,j)*(ho_pred(p,2,VHp) - dt*g*Hy(i,j)*((1.0-tf)*gy0(i,j) + tf*cy0(i,j)));
 
         else
-        qyE(i,j) = aly(i,j)*(0.5*(VHp(i,j) + VHp(i,j+1)) - dt*g*Hy(i,j)*(1.0-theta)*gy0(i,j));
+        qyE(i,j) = aly(i,j)*(0.5*(VHp(i,j) + VHp(i,j+1)) - dt*g*Hy(i,j)*(1.0-tf)*gy0(i,j));
 
         K = dissipation(p,b,2,i,j,qyn(i,j),Hy(i,j),p->DYP[JP],ej);
         ky(i,j) = K;
@@ -3285,7 +3349,7 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
 
         qyE(i,j) += K/p->DYP[JP]*ej;
 
-        ay(i,j) = theta*dt*(g*theta*dt*aly(i,j)*Hy(i,j) + K)/p->DYP[JP];
+        ay(i,j) = theta*dt*(g*tf*dt*aly(i,j)*Hy(i,j) + K)/p->DYP[JP];
         }
 
         else
@@ -3344,8 +3408,8 @@ void sflow_momentum_SI::si_assemble(lexer *p, fdm2D *b, ghostcell *pgc)
         {
         const double up = b->sg!=nullptr ? Hf(f.fi,f.fj)*sub_edge(p,f)
                         : (p->geo_curv==1 ? UHp(i,j)*f.nx + VHp(i,j)*f.ny : Up(i,j));
-        qEf(f.fi,f.fj) = alf(f.fi,f.fj)*(up - dt*g*Hf(f.fi,f.fj)*(1.0-theta)*gf(f.fi,f.fj));
-        af(f.fi,f.fj) = theta*dt*g*theta*dt*alf(f.fi,f.fj)*Hf(f.fi,f.fj)/f.dxp;
+        qEf(f.fi,f.fj) = alf(f.fi,f.fj)*(up - dt*g*Hf(f.fi,f.fj)*(1.0-thg(i,j))*gf(f.fi,f.fj));
+        af(f.fi,f.fj) = theta*dt*g*thg(i,j)*dt*alf(f.fi,f.fj)*Hf(f.fi,f.fj)/f.dxp;
         }
 
         if(f.type==bc_flux)
@@ -3692,6 +3756,8 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
     {
         if(p->wet[IJ]==1)
         {
+        const double tc = thg(i,j);     // theta of the gravity term (fast_theta)
+
         we = (Hx(i,j)>0.0 && wn(i+1,j)) ? 1.0 : 0.0;
         ww = (Hx(i-1,j)>0.0 && wn(i-1,j)) ? 1.0 : 0.0;
         wsum = MAX(we+ww,1.0);
@@ -3721,14 +3787,14 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
         gn1 = (ww*hw*((etaI(i,j) - etaI(i-1,j))/p->DXP[IM1] + cx0(i-1,j)) + we*he*((etaI(i+1,j) - etaI(i,j))/p->DXP[IP] + cx0(i,j)))/wsum;
 
         if(ship)
-        gn1 += (ww*hw*(sps(i,j) - sps(i-1,j))/p->DXP[IM1] + we*he*(sps(i+1,j) - sps(i,j))/p->DXP[IP])/(wsum*theta);
+        gn1 += (ww*hw*(sps(i,j) - sps(i-1,j))/p->DXP[IM1] + we*he*(sps(i+1,j) - sps(i,j))/p->DXP[IP])/(wsum*tc);
 
-        b->UH(i,j) = alc(i,j)*(UHp(i,j) - dt*g*Hg(i,j)*(theta*gn1 + (1.0-theta)*gn) - dt*fw/wsum);
+        b->UH(i,j) = alc(i,j)*(UHp(i,j) - dt*g*Hg(i,j)*(tc*gn1 + (1.0-tc)*gn) - dt*fw/wsum);
 
         // fourth order (sflow_momentum_SI_ho.cpp): (-1, 9, 9, -1)/16 of H_f times the face gradient of four faces
         if(ho_cell(p,b,1,i,j))
         {
-        auto aF = [&](int f) { return Hx(f,j)*(theta*((etaI(f+1,j) - etaI(f,j))/p->DXP[f+marge] + cx0(f,j)) + (1.0-theta)*gx0(f,j)); };
+        auto aF = [&](int f) { const double tf = 0.5*(thg(f,j) + thg(f+1,j)); return Hx(f,j)*(tf*((etaI(f+1,j) - etaI(f,j))/p->DXP[f+marge] + cx0(f,j)) + (1.0-tf)*gx0(f,j)); };
         b->UH(i,j) = alc(i,j)*(UHp(i,j) - dt*g*(9.0*(aF(i-1) + aF(i)) - aF(i-2) - aF(i+1))/16.0);
         }
 
@@ -3755,13 +3821,13 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
             gn1 = (ww*hs*((etaI(i,j) - etaI(i,j-1))/p->DYP[JM1] + cy0(i,j-1)) + we*hn*((etaI(i,j+1) - etaI(i,j))/p->DYP[JP] + cy0(i,j)))/wsum;
 
             if(ship)
-            gn1 += (ww*hs*(sps(i,j) - sps(i,j-1))/p->DYP[JM1] + we*hn*(sps(i,j+1) - sps(i,j))/p->DYP[JP])/(wsum*theta);
+            gn1 += (ww*hs*(sps(i,j) - sps(i,j-1))/p->DYP[JM1] + we*hn*(sps(i,j+1) - sps(i,j))/p->DYP[JP])/(wsum*tc);
 
-            b->VH(i,j) = alc(i,j)*(VHp(i,j) - dt*g*Hg(i,j)*(theta*gn1 + (1.0-theta)*gn) - dt*fw/wsum);
+            b->VH(i,j) = alc(i,j)*(VHp(i,j) - dt*g*Hg(i,j)*(tc*gn1 + (1.0-tc)*gn) - dt*fw/wsum);
 
             if(ho_cell(p,b,2,i,j))
             {
-            auto aF = [&](int f) { return Hy(i,f)*(theta*((etaI(i,f+1) - etaI(i,f))/p->DYP[f+marge] + cy0(i,f)) + (1.0-theta)*gy0(i,f)); };
+            auto aF = [&](int f) { const double tf = 0.5*(thg(i,f) + thg(i,f+1)); return Hy(i,f)*(tf*((etaI(i,f+1) - etaI(i,f))/p->DYP[f+marge] + cy0(i,f)) + (1.0-tf)*gy0(i,f)); };
             b->VH(i,j) = alc(i,j)*(VHp(i,j) - dt*g*(9.0*(aF(j-1) + aF(j)) - aF(j-2) - aF(j+1))/16.0);
             }
             }
@@ -3795,7 +3861,7 @@ void sflow_momentum_SI::cell_update(lexer *p, fdm2D *b, ghostcell *pgc)
                 // a face between two wet deep cells with its own depth (mlflux_faces), as the Cartesian grid
                 const double mf = dir==1 ? mfx(fi,fj) : mfy(fi,fj);
                 const double hr = wf ? 1.0 : (mf>0.5 ? H/Hg(i,j) : fall(p,i,j,oi,oj,2*i-oi,2*j-oj));
-                const double G = wf ? (wo ? (FSx(i,j)*nx + FSy(i,j)*ny)/(g*Hg(i,j)) : 0.0) : hr*(theta*G1 + (1.0-theta)*G0);
+                const double G = wf ? (wo ? (FSx(i,j)*nx + FSy(i,j)*ny)/(g*Hg(i,j)) : 0.0) : hr*(tc*G1 + (1.0-tc)*G0);
 
                 if(dir==1)
                 {

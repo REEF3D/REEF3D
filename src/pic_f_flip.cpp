@@ -221,7 +221,7 @@ void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
         clear(p,ghi[c],-1.0e20);
         }
 
-        for(const pic_data &q : P)
+        for(const pic_data &q : dev_copy())
         scatter(-fmarg,p->knox+fmarg,q.x,q.y,q.z,q.vol,&q.u,q.b);
 
         const char *what[4] = {"volume at the faces","momentum at the faces","lowest velocity","highest velocity"};
@@ -561,6 +561,20 @@ double pic_f::column_weight(lexer *p, fdm *a, int i, int j, int k, int di, int d
     return std::max(0.0,std::min(1.0,1.0 - 0.5*(a->phi(i,j,k)+a->phi(i+di,j+dj,k))/(4.0*p->DXM)));
 }
 
+// a rotating tank (B 191: q 0, B 192: q 1): the acceleration of the rotation, as in ioflow_gravity, along the floor and
+// up; s and z the distance from the axis, v the velocity across
+inline double tank_s(const lexer *p, int q, double s, double z, double v)
+{
+    const double *r = p->tank_rot[q];
+    return r[2]*z + r[1]*r[1]*s + 2.0*r[1]*v;
+}
+
+inline double tank_z(const lexer *p, int q, double s, double z, double v)
+{
+    const double *r = p->tank_rot[q];
+    return -r[2]*s + r[1]*r[1]*z - 2.0*r[1]*v;
+}
+
 // per face of component c (i, j, k): its part of the difference, its water, that times column_weight; out: next to a
 // floating body, its column is left out
 void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int,int,double,double,double,bool)> &add)
@@ -630,7 +644,12 @@ void pic_f::column_sum(lexer *p, fdm *a, int c, const std::function<void(int,int
         {
             const double f0 = a->phi(i,j,k), f1 = a->phi(i+di,j+dj,k);
             const bool w0 = f0>=wet, w1 = f1>=wet;
-            const double d = e.V[n] - o.V[n] - dg;
+            // in a rotating tank also without the acceleration of the rotation
+            const double rt = c==0 ? (p->B192==1 ? tank_s(p,1,p->XN[i+1+marge]-p->B192_3,p->ZP[k+marge]-p->B192_4,
+                                                          0.25*(a->w(i,j,k)+a->w(i+1,j,k)+a->w(i,j,k-1)+a->w(i+1,j,k-1))) : 0.0)
+                                   : (p->B191==1 ? tank_s(p,0,p->YN[j+1+marge]-p->B191_3,p->ZP[k+marge]-p->B191_4,
+                                                          0.25*(a->w(i,j,k)+a->w(i,j+1,k)+a->w(i,j,k-1)+a->w(i,j+1,k-1))) : 0.0);
+            const double d = e.V[n] - o.V[n] - dg - rt*(dtvelocity>0.0 ? dtvelocity : p->dt);
 
             if(!w0 && !w1)
             s = -m*d;
@@ -670,20 +689,21 @@ void pic_f::g2p(lexer *p, fdm *a)
 
     // on the device (N 60), with the displacements for pic_f::move
     std::vector<pic_data> Q;
-    if(dev_check())
-    Q = P;
+    if(dev_check() && dev_use(p))
+    Q = dev_copy();
 
     if(dev_g2p(p,a,dtv))
     {
         if(dev_check())
         {
-        P.swap(Q);
-        each([&](size_t s, size_t e) { for(size_t n=s; n<e; ++n) g2p_one(p,a,P[n],dtv,far); });
-        P.swap(Q);
-        dev_say("faces to particles",P,Q);
+        for(auto &q : Q)
+        g2p_one(p,a,q,dtv,far);
+        dev_say("faces to particles",dev_copy(),Q);
         }
         return;
     }
+
+    dev_host();
 
     each([&](size_t s, size_t e)
     {
@@ -699,18 +719,33 @@ void pic_f::g2p_one(lexer *p, fdm *a, pic_data &q, double dtv, double far)
     // single phase (F 81 1): a particle more than 2 cells away from the water (spray, a drop) is
     // beyond the velocities extended into the air (3 layers, 0 beyond, pic_f::air_velocity): it
     // flies on under gravity with its own velocity (pic_f::move) until it comes back to the water
-    if(single ? value(p,a->phi,4,at)<far : ballistic(p,a,q))
+    if(single ? (q.d>0.0 || value(p,a->phi,4,at)<far) : ballistic(p,a,q))
     {
-    q.u += dtv*a->gi;
-    q.v = p->j_dir==1 ? q.v + dtv*a->gj : 0.0;
-    q.w += dtv*a->gk;
-    drop_stop(p,a,q);
+    const double qu = q.u, qv = q.v, qw = q.w;
+    q.u += dtv*(a->gi + tank_s(p,1,q.x-p->B192_3,q.z-p->B192_4,qw));
+    q.v = p->j_dir==1 ? q.v + dtv*(a->gj + tank_s(p,0,q.y-p->B191_3,q.z-p->B191_4,qw)) : 0.0;
+    q.w += dtv*(a->gk + tank_z(p,1,q.x-p->B192_3,q.z-p->B192_4,qu) + tank_z(p,0,q.y-p->B191_3,q.z-p->B191_4,qv));
+    const bool rest = drop_stop(p,a,q);
+
+        // the drops for pic_air: one lump of the water of the particle when it leaves the water
+        if(inair)
+        {
+        q.d = std::fabs(q.d);
+
+        if(q.d==0.0)
+        q.d = p->j_dir==1 ? std::cbrt(6.0*q.vol/PI) : std::sqrt(4.0*q.vol/PI);
+
+        if(rest)
+        q.d = -q.d;
+        }
 
         for(int m=0; m<9; ++m)
         q.b[m] = 0.0;
 
     return;
     }
+
+    q.d = 0.0;
 
     double un,vn,wn;
     if(single)
@@ -796,9 +831,10 @@ bool pic_f::drop_at_solid(lexer *p, fdm *a, const pic_data &q, const places &at,
 // floating body stays there: no velocity into it. Its position is held outside (pic_f::domain, slide, push_out), but
 // its velocity grew with gravity from step to step, and the time step went down with it (a drop left on the crest of
 // a low structure after the overtopping: 11 m/s after 1.2 s, 14 times smaller steps)
-void pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
+bool pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
 {
     const double h = 0.5*p->DXM;
+    bool rest = q.z-zglo_s<h;
 
     if(q.z-zglo_s<h)
     q.w = std::max(q.w,0.0);
@@ -819,7 +855,10 @@ void pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
     // (with the direct forcing of the solids, D 1 1, as with the cut cells, D 1 2: pic_f::slide holds the drop
     // outside of both)
     if(solid_distance(p,a,q.x,q.y,q.z,f,nn) && f<h)
+    {
     stop(nn);
+    rest = true;
+    }
 
     if((p->X10>0 || pic_dem_bodies(p)) && ipol(p,a->fb,4,q.x,q.y,q.z)<h)
     {
@@ -835,15 +874,18 @@ void pic_f::drop_stop(lexer *p, fdm *a, pic_data &q)
         nn[1] /= l;
         nn[2] /= l;
         stop(nn);
+        rest = true;
         }
     }
+
+    return rest;
 }
 
 // F 81 1: a particle more than 2 cells away from the water
 bool pic_f::ballistic(lexer *p, fdm *a, const pic_data &q) const
 {
     if(single)
-    return ipol(p,a->phi,4,q.x,q.y,q.z) < -2.0*p->DXM;
+    return q.d>0.0 || ipol(p,a->phi,4,q.x,q.y,q.z) < -2.0*p->DXM;
 
     // F 81 2: a drop too small for a face in the water, and away from the velocity of the water extended into the
     // air. With the velocity of the grid there, that of the air, it came back to the water with the speed of the air
