@@ -1,0 +1,27 @@
+{
+ "base": "cfd_2d_heave_between_bodies_onestep",
+ "np": 1,
+ "steps": 30,
+ "ctrl_add": [
+  "F 81 1"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "floating",
+  "pic",
+  "singlephase",
+  "onestep",
+  "bodies"
+ ],
+ "description": "cfd_2d_heave_between_bodies_onestep with PIC single phase (F 81 1): the added mass of the hull on the grid (X 14 11) comes on by itself as with F 41 1, with the estimate of X 197 a ship in a lock was thrown out of it (validation PICFSF/67).",
+ "covers": [
+  "driver_logic_cfd: X 14 11 with F 81 1",
+  "sixdof_obj_cfd::am_share_get"
+ ],
+ "architect": "Hans Bihs",
+ "ctrl_set": {
+  "F 41": "0"
+ }
+}

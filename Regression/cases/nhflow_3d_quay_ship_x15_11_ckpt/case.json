@@ -1,0 +1,10 @@
+{
+ "base": "nhflow_3d_quay_ship_x15_11",
+ "np": 2,
+ "steps": 40,
+ "ctrl_set": {"P 48": "10", "P 49": "0"},
+ "description": "nhflow_3d_quay_ship_x15_11 on 2 ranks with a checkpoint every 10 steps: the uninterrupted run of nhflow_3d_quay_ship_x15_11_restart.",
+ "tags": ["3d", "nhflow", "6dof", "ship", "solid", "mpi", "checkpoint"],
+ "covers": ["nhflow_bodyflux::ckpt_fields (openship) (write)"],
+ "architect": "Hans Bihs"
+}

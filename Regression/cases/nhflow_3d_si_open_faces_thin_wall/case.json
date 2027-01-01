@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_open_faces_thin_wall",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 100,
+ "ctrl_set": {
+  "A 510": "11"
+ },
+ "description": "nhflow_3d_open_faces_thin_wall with the semi-implicit step (A 510 11).",
+ "tags": [
+  "nhflow",
+  "3d",
+  "solid",
+  "semi_implicit",
+  "quick"
+ ],
+ "covers": [
+  "nhflow_solid_columns.h nhflow_solid_thin",
+  "nhflow_momentum_SI::cut_geometry"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,16 @@
+{
+ "base": "sflow_2d_ship_smoothed_quay",
+ "np": 4,
+ "same_as": "sflow_2d_ship_smoothed_quay",
+ "same_as_rtol": 1e-09,
+ "description": "sflow_2d_ship_smoothed_quay on four ranks: the land near the ship from all of them; the loads digit by digit.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "mpi"
+ ],
+ "architect": "Hans Bihs"
+}

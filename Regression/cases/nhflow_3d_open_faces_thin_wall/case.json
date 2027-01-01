@@ -1,0 +1,20 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 150,
+ "description": "Closed basin of 4 x 2 m with a wall of solid.stl (A 590 1) through it, one cell (0.1 m) thick, turned by 15 degrees, 0.6 m of water on one side and 0.4 m on the other: the wall holds the water. The open cell faces at fixed solids let it through (right side +86 mm in 5 s, semi-implicit +55 mm) before the columns of thin solids were taken as whole ones (nhflow_solid_thin).",
+ "tags": [
+  "nhflow",
+  "3d",
+  "solid",
+  "quick"
+ ],
+ "covers": [
+  "nhflow_solid_columns.h nhflow_solid_thin",
+  "nhflow_forcing::open_faces_ini"
+ ],
+ "architect": "Hans Bihs",
+ "files": [
+  "solid.stl"
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_ships_meeting_amr",
+ "ctrl_add": [
+  "X 411 3",
+  "A 218 1"
+ ],
+ "description": "sflow_2d_ships_meeting_amr with X 411 3 and friction: level 0 and the patches take their cells from the same smoothed hull.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "amr"
+ ],
+ "architect": "Hans Bihs"
+}
