@@ -99,7 +99,10 @@ exact. Where a law is steep (a gate about to drown) Newton steps can jump betwee
 the slopes are at least the secant slope between the iterates. A bridge below its low chord is an open face with the pier
 loss as additional friction of the face and of its two cells; above it the law of the deck takes over.
 Culverts and pumps connect two places: the discharge is a source in one and a sink in the other, found in the same
-iteration with the measured response of the two levels to it (secant).
+iteration with the measured response of the two levels to it (secant). The more goes through, the less the law gives at
+the new levels: the iterates on the two sides of the solution are a bracket. From the 4th one on (two levels that are
+nearly the same, where the law is a root of their difference; a pump that empties its intake) the next iterate is that of
+the secant inside the bracket (Illinois), and a bracket below the tolerance of the discharge is the solution.
 Momentum: over a line the water keeps the velocity of the cell it comes from; through culverts and pumps it has none
 
 Output: REEF3D_SFLOW_Log/REEF3D-SFLOW-Structure-<NAME>.dat, every step: time, discharge, the two levels, state
@@ -207,6 +210,8 @@ private:
         double Qs = 0.0, resp = 1.0;            // point structures: iterate, response of the level difference to Q
         double dz0 = 0.0, Q0 = 0.0;             // iterate before, for the secant
         bool have0 = false;
+        double qa = 0.0, ra = 0.0, qb = 0.0, rb = 0.0;  // the bracket: r(qa) > 0 > r(qb), r the law minus the iterate
+        int ha = 0, hb = 0, side = 0;
         double A1 = 1.0, A2 = 1.0;              // cell areas
         int r1 = 0, r2 = 0;                     // this rank holds the inlet, the outlet
         int i1 = 0, j1 = 0, i2 = 0, j2 = 0;
@@ -228,6 +233,7 @@ private:
     void cell(lexer*, ghostcell*, double x, double y, int &r, int &ci, int &cj, double &A, const std::string&) const;
     double level(lexer*, ghostcell*, slice &eta, int r, int ci, int cj) const;
     double law(const face&, double z1, double z2) const;
+    static bool bracket(structure&, double r);
     double point_law(const structure&, double z1, double z2) const;
     void derivatives(const face&, double z1, double z2, double &q, double &G1, double &G2) const;
     void clear(lexer*, slice&) const;

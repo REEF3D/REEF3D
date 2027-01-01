@@ -34,7 +34,8 @@ Author: Hans Bihs
 //   x0 y0 dx dy nx ny          raster point (i,j) at x0 + i dx, y0 + j dy, i = 0..nx-1, j = 0..ny-1
 //   ks(0,0) ks(1,0) ... ks(nx-1,0) ks(0,1) ...     nx*ny values, i fastest, free format
 //
-// Every rank reads the file once (ks_map::get). Used by NHFLOW (level 0 and the multi-block / AMR patches).
+// Every rank reads the file once (ks_map::get). Used by NHFLOW and SFLOW (level 0 and the multi-block / AMR patches).
+// SFLOW: Manning friction (A 218 1) with n = ks^(1/6)/20, NHFLOW: the log law with ks.
 
 class lexer;
 

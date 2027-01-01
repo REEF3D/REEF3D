@@ -35,9 +35,11 @@ Architect: Hans Bihs
 #include"fnpf_bed_update.h"
 #include"fnpf_laplace_cds2.h"
 #include"reefmg_core.h"
+#include"reefmg_composite.h"
 #include"fnpf_amr_fill.h"
 #include"fnpf_body.h"
 #include"fnpf_6DOF.h"
+#include"fnpf_prof.h"
 #include"6DOF_obj.h"
 #include<cmath>
 #include<algorithm>
@@ -245,16 +247,19 @@ fnpf_amr::fnpf_amr(lexer *p, fdm_fnpf *c, ghostcell *pgc) : reefamr(p,pgc)
     lap_it_total = lap_solves = 0;
     lap_it_last = 0;
     lap_res_last = 0.0;
-    for(int k=0; k<9; ++k)
+    for(int k=0; k<11; ++k)
     tm[k] = 0.0;
+    fnpf_prof::amr = tm;
 }
 
 fnpf_amr::~fnpf_amr()
 {
+    fnpf_prof::amr = nullptr;
     free_patches();
 
     for(auto v : kv0)
     delete [] v;
+    delete comp;
     delete mg0;
 }
 
@@ -1523,7 +1528,7 @@ void fnpf_amr::stage_surface(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &Se, s
         }
 
         if(body!=nullptr && !stage_ring())
-        body->amr_surface(pc->pp,pgc,id,sval(id,s,0),sval(id,s,1));
+        body->amr_surface(pc->pp,pgc,id,sval(id,s,0),sval(id,s,1),s);
     }
 
     auto sel = [&](int g, int m) -> slice& { return sval(g,s,m); };
@@ -1818,7 +1823,7 @@ void fnpf_amr::stage_damp_coast(int l, ghostcell *pgc, int s)
 
     if(body!=nullptr)
     for(int id : lev[l])
-    body->amr_surface(FP(id)->pp,pgc,id,sval(id,s,0),sval(id,s,1));
+    body->amr_surface(FP(id)->pp,pgc,id,sval(id,s,0),sval(id,s,1),s);
 }
 
 // A 350 1: the implicit damping of the stage value m (0 eta, 1 Fifsf) of stage s with the breaking

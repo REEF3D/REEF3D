@@ -36,6 +36,7 @@ class lexer;
 class fdm2D;
 class ghostcell;
 class ioflow;
+class sflow_subgrid;
 struct sfl_launch;
 
 //  SFLOW on a device (N 60): the explicit hydrostatic step with wetting
@@ -85,6 +86,7 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_MET,                            // curvilinear grid (G 50): SX1 SY1 LEN1 SX2 SY2 LEN2 AREA2D of the cells, 7 numbers each
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
                 SFA_FL,                             // 1 a cell of the fluid, 0 a solid and the halo (bytes)
+                SFA_EWT,                            // 1 a cell at an edge with a given level above its bed (set_edgewet)
                 SFA_N};
 
 //  arrays of the semi-implicit step (A 210 11/12/13), after the ones above.  It also uses, of the arrays above: ETA0/1 and
@@ -158,6 +160,14 @@ enum sfl_si_array {SIA_QX=SFA_N, SIA_QY,            // face discharges q^n
                    SIA_STC,                         // ... 4 numbers per cell next to them (i, j, dt gamma, 1 next to a closed face)
                    SIA_STS, SIA_STQ,                // ... the closed sides of the cells (bytes: 1 x-, 2 x+, 4 y-, 8 y+), their
                                                     //     source of the step [m/s]
+                   SIA_SGCI, SIA_SGCV, SIA_SGXI, SIA_SGXV, SIA_SGYI, SIA_SGYV,   // subgrid bathymetry (A 237 1, sflow_device_sub.cpp):
+                                                    //     the tables of the cells, the x- and the y-faces, 6 numbers per entry and
+                                                    //     3 per level (sflow_device_sub_kernels.h)
+                   SIA_SGW, SIA_SGO, SIA_SGD, SIA_SGM,       // ... the water V(eta) of the cells, what they owe from the last step,
+                                                    //     V(eta) - eta, the largest level of the run
+                   SIA_SGU, SIA_SGV, SIA_SGUS, SIA_SGVS,     // ... the velocities of the faces, those after the advection
+                   SIA_SGKX, SIA_SGKY, SIA_SGJX, SIA_SGJY,   // ... the mass flux dissipation (A 231): its coefficient over the
+                                                    //     distance of the cells, its difference of eta, then its flux
                    SIA_N};
 
 //  arrays of the non-hydrostatic pressure (A 220 2/3; sflow_device_nh.cpp), after the ones above; without it they are
@@ -223,8 +233,10 @@ struct sfl_host_par
     double adis=0.0;            // the semi-implicit step: the mass flux dissipation (A 231)
     int tu=0, tud=0, tup=0;     // turbulence (A 260; sflow_device_turb.cpp)
     int bri=0;                  // the explicit step: a free outfall at the outflow side of B 60
+    int ewt=0;                  // cells at an edge with a given level above their bed (set_edgewet)
     int nux=0;                  // the explicit diffusion A 212 1: the breaking viscosity up to the limit of the step
     double nbf=1.0;             // the semi-implicit step: the weights of the beach to this power
+    double sgq=1.0e-12, sge=1.0e-8;   // subgrid bathymetry (A 237 1; sflow_device_sub.cpp)
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -258,7 +270,9 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.rig=H.rig; Q.brl=H.brl;
     Q.adis=REAL(H.adis); Q.adpad=REAL(0.0);
     Q.tu=H.tu; Q.tud=H.tud; Q.tup=H.tup; Q.bri=H.bri; Q.nux=H.nux;
+    Q.ewt=H.ewt; Q.ewpad=0;
     Q.nbf=REAL(H.nbf); Q.nbpad=REAL(0.0);
+    Q.sgq=REAL(H.sgq); Q.sge=REAL(H.sge);
 }
 
 class sflow_device_backend
@@ -364,8 +378,14 @@ public:
     //  host sets the ghost cells of the step (sflow_f::device_edges), and that state to the device (edge_set:
     //  own = the level eg is held over the step, otherwise the ghost cells take the level of the cell)
     bool edge_open(int side) const;
-    //  ... 1 an open edge of B 520, 2 the inflow side of B 60, 3 its outflow side, 0 closed
-    int edge_kind(int side) const;
+    //  ... of the cell n along it: 1 an open edge of B 520, 2 the inflow of B 60, 3 its outflow, 4 a patch outlet, 5 a patch
+    //  inlet (B 440-442), 0 closed; edge_fsf: a patch with a given water level (B 413, B 422)
+    int edge_kind(int side,int n) const {return ekind[side].empty() ? 0 : ekind[side][n];}
+    bool edge_fsf(int side,int n) const {return !efsf[side].empty() && efsf[side][n]!=0;}
+    bool edge_patches() const {return epatch;}
+    //  the cells at an edge whose given level lies above their bed (fdm2D::edgewet, set with the ghost cells of the step):
+    //  they get wet from outside
+    void set_edgewet(const std::vector<int>&);
     int edge_cells(int side) const {return side<=2 ? ny : nx;}
     //  the cell n along an edge in the indices of the lexer
     void edge_lij(int side,int n,int &i,int &j) const {i=(side==1 ? 0 : side==2 ? nx-1 : n) + io; j=side==3 ? 0 : side==4 ? ny-1 : n;}
@@ -547,6 +567,7 @@ private:
     void si_sums(int part,int row,int slot);
     void si_dots(int a0,int a1,int slot);
     void si_rows(int pass,double pdry);
+    void si_levels();                       // the operators of the levels of the eta solve
     bool si_cg(double &rr0,int mode=0);
     long si_islands(long &dry);
     int si_la(int l,int k) const;
@@ -596,6 +617,9 @@ private:
     int srk=1;               // stages of the predictor: 1 (A 210 11), 2, 3 (SSP-RK, A 210 12/13)
     sfl_host_par P;
     int nx=0, ny=0, ni=0, nj=0, nb=0;
+    std::vector<int> ekind[5], efsf[5];   // the kinds of the cells along the edges (sfl_edge_kinds)
+    bool epatch=false;
+    std::vector<long> ewl;   // the cells of SFA_EWT
     int io=0;                // the cells of the lexer's grid left out at -i (tlo)
     bool tslaunched=false;   // si_timestep_launch has queued the reduction
     bool mxon=false;         // the maxima of the run on the device (P 112, P 115)
@@ -838,7 +862,25 @@ private:
     //  after the step (the device waited for), t the time of its end
     void struc_ini(lexer*,fdm2D*,ghostcell*);
     void struc_log(lexer*,ghostcell*,double t);
+
+    //  subgrid bathymetry (A 237 1, sflow_device_sub.cpp): the velocity of the edge face at cell n of a side, the water a cell
+    //  starts the step with (what it owes from the last one included), the largest level of the run to the host
+    bool subgrid() const {return sgh!=nullptr;}
+    double sub_edge_u(int side,int n) const;
+    double sub_edge_wl(int side,int n) const;
+    void sub_pull(fdm2D*);
   private:
+    const sflow_subgrid *sgh=nullptr;
+    long sgl[3]={0,0,0};     // the levels in the tables
+    int dpa() const {return sgh!=nullptr ? SIA_SGD : SFA_DEP;}      // the depth eta + depth = water of the kernels
+    long sub_bytes(int a,long w) const;
+    void sub_ini(lexer*,fdm2D*);
+    void sub_push(lexer*,fdm2D*);
+    void sub_step();
+    void sub_solve();
+    double sgr0=-1.0;        // the first residual of the step
+    void sub_ufaces(int E,int L,int En,int Ln);
+    std::vector<std::pair<size_t,size_t>> kept() const;      // the bytes of the arrays a checkpoint holds
     int hull=0;              // X 402 2/3
     struct struc_host;       // the structures on the host, their lists of faces and cells
     std::shared_ptr<struc_host> sth;

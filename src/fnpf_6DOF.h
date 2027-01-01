@@ -83,6 +83,7 @@ struct fnpf_6DOF_grid
     double *zero = nullptr;
     vector<int> hullcol;            // the columns (i, j) within 2 of one with a body node or a closed face
     vector<char> hullmark;
+    bool hullknown = false;         // hullcol of the current body nodes (hull_columns)
     vector<int> bodybox;            // the columns i0, i1, j0, j1 with a node of body nb [4*nb+..] (geometry)
     const int* box(int nb) const {return bodybox.empty() ? nullptr : &bodybox[4*size_t(nb)];}
     int *mark = nullptr;
@@ -142,7 +143,7 @@ public:
     void amr_grids(lexer*, ghostcell*) override;
     void amr_geometry(lexer*, fdm_fnpf*, ghostcell*) override;
     void amr_post_solve(lexer*, fdm_fnpf*, ghostcell*, double*) override;
-    void amr_surface(lexer*, ghostcell*, int, slice&, slice&) override;
+    void amr_surface(lexer*, ghostcell*, int, slice&, slice&, int) override;
     void amr_bodies(vector<sixdof_obj*>&) override;
     
     // mesh refinement with subcycling (fnpf_amr G 7 1, fnpf_6DOF_sub.cpp): the finest level
@@ -182,6 +183,9 @@ private:
     void close_pockets(fnpf_6DOF_grid&, ghostcell*, double *FBF);
     void body_velocities(fnpf_6DOF_grid&, ghostcell*);
     void hull_velocities(fnpf_6DOF_grid&);
+    void hull_columns(fnpf_6DOF_grid&);
+    bool deck_source(fnpf_6DOF_grid&, slice &eta, slice &Fifsf, int s);
+    int stage_now = 0;
     // the water around the bodies whose momentum gives the part rho/2 |u|^2 of the loads
     void momentum_zones(lexer*, ghostcell*);
     void ini(lexer*, fdm_fnpf*, ghostcell*);
@@ -262,7 +266,7 @@ private:
     void ext_connect(lexer*, ghostcell*);
     void motion_external(lexer*, fdm_fnpf*, ghostcell*, int, bool output=true);
     void ext_predict_copy(lexer*, ghostcell*, int, double, double);
-    void ext_loads(lexer*, double, bool, bool);
+    void ext_loads(lexer*, fdm_fnpf*, ghostcell*, double, bool, bool);
     void ext_stage_nodes(lexer*, int, double&, double&) const;
     sixdof_external *pext = nullptr;
     bool ext_checked = false;
@@ -291,6 +295,8 @@ private:
     // the force log with the loads from the accelerations: the loads of the first stage are due until they are
     // known (external dynamics: after the last stage)
     void print_forces(lexer*);
+    void deck_warning(lexer*, ghostcell*);
+    int deck_warned=0;     // bodies warned of (X 27 0)
     // the load on body i from the accelerations of the free DOFs of all bodies (oneway: of the one-way bodies of
     // the external dynamics only): - A_ii a_i - sum_j A_ij a_j
     Eigen::Matrix<double,6,1> acceleration_load(lexer*, int i, bool oneway) const;

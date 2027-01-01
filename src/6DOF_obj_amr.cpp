@@ -39,6 +39,8 @@ void sixdof_obj::amr_save()
     ext_w_amr_ = ext_w_;
     am_prev_amr_ = am_prev_;
     am_h_amr_ = am_h_;
+    lt_amr_.clear();
+    lt_state(lt_amr_);
     
     if(fish_!=nullptr)
     fish_t_amr_ = fish_->time();
@@ -76,6 +78,7 @@ void sixdof_obj::amr_restore(lexer *p, ghostcell *pgc)
     ext_w_ = ext_w_amr_;
     am_prev_ = am_prev_amr_;
     am_h_ = am_h_amr_;
+    lt_state_restore(lt_amr_,0);
     
     if(fish_!=nullptr)
     deform_time(fish_t_amr_);

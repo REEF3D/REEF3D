@@ -36,6 +36,9 @@ namespace fnpf_prof
     int active = N;
     int bpart = N;
     double bpart_t = 0.0;
+    const double *amr = nullptr;
+    double amr_device[4] = {0.0,0.0,0.0,0.0};
+    std::string amr_text;
     
     namespace
     {
@@ -209,6 +212,21 @@ namespace fnpf_prof
         rows(t,tstep,v);
         reduce(p,pgc,v,avg,mx);
         
+        // mesh refinement: the rows of the refined grids, differences of timers formed per rank
+        const int NR = 11;
+        double ra[NR] = {0.0}, rm[NR] = {0.0};
+        if(amr!=nullptr)
+        {
+            const double r[NR] = {amr[1], amr[7], amr[2], amr[9], amr[10], amr[2]-amr[9]-amr[10], amr[3],
+                                  amr[1]-amr[7]-amr[2]-amr[3], amr[6], amr[0], amr[4]};
+            for(int k=0; k<NR; ++k)
+            ra[k] = rm[k] = r[k];
+            pgc->globalsum(ra,NR);
+            pgc->globalmax(rm,NR);
+            for(int k=0; k<NR; ++k)
+            ra[k] /= double(p->mpi_size);
+        }
+        
         // at the end of the run every rank's rows to rank 0, for the table by rank below (where a rank
         // works longer than the others, the others wait at the next collective: the mean hides it)
         std::vector<double> all;
@@ -277,6 +295,25 @@ namespace fnpf_prof
         for(int k=bd_velocity; k<N; ++k)
         row(blabel[k-bd_velocity],avg[k],mx[k],0);
         row("all parts of the bodies",bsum,bsum,0);
+        std::cout<<std::endl;
+        }
+        
+        // the refined grids
+        if(rm[0]>0.0)
+        {
+        const char *rlabel[NR] = {"composite Laplace solve","assembly, coarse operators","preconditioner","V-cycles of level 0",
+                                  "V-cycles of the patches","between the levels, rest","operator products (A x)","reductions, vectors, rest",
+                                  "of the solves: psi (bodies)","free surface of the patches","regrid"};
+        const int rdepth[NR] = {0,1,1,2,2,2,1,1,0,0,0};
+        std::cout<<"FNPF mesh refinement, in the parts above  [ms/step, as above]"<<std::endl;
+        for(int k=0; k<NR; ++k)
+        if(k<8 || rm[k]>0.0)
+        row((amr_device[0]>0.0 && k==5) ? "on the device, transfers" : rlabel[k],ra[k],rm[k],rdepth[k]);
+        if(amr_device[0]>0.0)
+        std::cout<<"  on the device: "<<std::fixed<<std::setprecision(1)<<amr_device[0]/ns<<" solves per step, "
+                 <<amr_device[1]/amr_device[0]<<" FAC sweeps and "<<1000.0*amr_device[2]/amr_device[0]<<" ms per solve ("<<1000.0*amr_device[3]/amr_device[0]<<" ms busy)"<<std::endl;
+        if(final && !amr_text.empty())
+        std::cout<<amr_text<<std::endl;
         std::cout<<std::endl;
         }
         

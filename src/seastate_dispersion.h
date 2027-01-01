@@ -34,6 +34,15 @@ REEF3D::SEASTATE - linear dispersion relation sig^2 = g k tanh(k d)
                               n = 1/2 (1 + 2kd/sinh(2kd)), kd capped at 30
   seastate_refraction(sig,k,d) sig/sinh(2kd), the depth-refraction and
                               frequency-shift coefficient (0 for kd > 30)
+  seastate_on_current(om,d,u,k,cg)
+                              waves of the absolute frequency om on a current
+                              with the component u along them, om = sig(k)+k u:
+                              k (in: a start value, at rest), cg without the
+                              current. false where the current stops them, or
+                              next to it, cg+u < 0.15 cg
+  seastate_intrinsic(om,d,u)  their intrinsic frequency sig; where the current
+                              stops them, that of the largest part of it that
+                              does not
 
 No lexer dependency (unit test Regression/unit/seastate_test.cpp).
 --------------------------------------------------------------------*/
@@ -43,5 +52,7 @@ const double seastate_gravity = 9.81;
 double seastate_wavenumber(double sig, double d);
 double seastate_cg(double sig, double k, double d);
 double seastate_refraction(double sig, double k, double d);
+bool seastate_on_current(double om, double d, double u, double &k, double &cg);
+double seastate_intrinsic(double om, double d, double u);
 
 #endif

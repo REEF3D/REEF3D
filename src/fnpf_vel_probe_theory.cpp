@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"ghostcell.h"
 #include"output_folder.h"
+#include"reefckpt.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -51,7 +52,8 @@ fnpf_vel_probe_theory::fnpf_vel_probe_theory(lexer *p, fdm_fnpf *c) : probenum(p
 		sprintf(name,"./REEF3D_FNPF_ProbePoint/REEF3D-FNPF-Vel-Probe-Theory-%i.dat",n+1);
 		
 		output_folder_of(name);
-		pout[n].open(name);
+		if(!reefckpt_open(pout[n],name,p->I45))   // I 45: continued
+		continue;
         
 
 	    pout[n]<<"Vel Probe Theory ID:  "<<n<<endl<<endl;

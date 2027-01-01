@@ -27,6 +27,8 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"slice.h"
 #include"wave_interface.h"
+#include"wave_lib.h"
+#include"nhflow_device_waves.h"
 #include<cmath>
 #include<iostream>
 
@@ -337,6 +339,27 @@ void ioflow_amr_block::zone_columns(lexer *p, F &&fn)
         const double rb = zbch[q];
         fn(q,zgen[q],(beach_fac!=1.0 && rb>0.0 && rb<1.0) ? pow(rb,beach_fac) : rb,zgz[q],zbz[q]);
     }
+}
+
+// the weight of the zones on the velocities of a column (U_relax, V_relax), 1 outside
+bool ioflow_amr_block::relax_weight(lexer *p, slice &r)
+{
+    if(rzone.empty())
+    return false;
+
+    SLICEBASELOOP
+    r(i,j) = 1.0;
+
+    zone_columns(p,[&](size_t q, double rg, double rb, int zg, int zb)
+    {
+        if(zg>=0 && rg<1.0 && p->wet[IJ]==1 && p->deep[IJ]==1)
+        r(i,j) *= rg;
+
+        if(zb>=0 && rb<1.0)
+        r(i,j) *= rb;
+    });
+
+    return true;
 }
 
 void ioflow_amr_block::zone_cells(lexer *p, const std::function<void(int,int)> &f)
@@ -874,4 +897,151 @@ void ioflow_amr_block::zones_ini2D(lexer *p, fdm2D *b, ghostcell *pgc)
         b->eta_n(i,j) = b->eta(i,j);
         b->WL(i,j) = MAX(b->eta(i,j) + b->depth(i,j),0.0);
     });
+}
+
+// the zones of the block for the device (N 60): the columns with their weights and the waves as harmonics or components, as
+// iowave::nhflow_device_zones on the native grid; w nullptr: only why the device cannot run them
+std::string ioflow_amr_block::nhflow_device_zones(lexer *p, nhflow_device_waves *w)
+{
+    if(rzone.empty())
+    return std::string();
+
+    std::string s;
+    auto no = [&](bool c, const char *what){ if(c) s += (s.empty() ? "" : ", ") + std::string(what); };
+
+    for(const bc_zone &z : rzone)
+    {
+    no(z.bg>0,"a background (B 523) in the zones of a block");
+    no(!z.sources.empty(),"zones of a block with their own wave sources (B 524)");
+    }
+
+    wave_harm h;
+    wave_irr ir;
+    double wdepth = 0.0;
+    bool harm = false, irr = false;
+
+    if(gen_waves)
+    {
+        // (made without the ghostcell object where the step has not built them yet: only the theory is read)
+        no(p->B500>0,"additional wave sources (B 500) on blocks");
+        if(pwave!=nullptr)
+        {
+        harm = pwave->wave_harmonics_c(h,wdepth);
+        irr = !harm && pwave->wave_irregular_c(ir,wdepth);
+        no(!harm && !irr,"this wave theory on the blocks (the device has B 92 0, 2, 4, 5 and the first-order irregular waves)");
+        }
+        else
+        no(true,"the waves of a block before their initialisation");
+    }
+
+    if(!s.empty() || w==nullptr)
+    return s;
+
+    if(!zbuilt)
+    zones_build(p);
+
+    *w = nhflow_device_waves();
+    w->stage = gen_waves;
+    const double tpi = 2.0*PI;
+
+    for(size_t q=0; q<zcol.size(); ++q)
+    {
+        i = zcol[q]/p->jmax + p->imin;
+        j = zcol[q]%p->jmax + p->jmin;
+        const unsigned char f = (zgz[q]>=0 ? 1 : 0) | (zbz[q]>=0 ? 6 : 0);
+
+        if(f==0)
+        continue;
+
+        double xg, yg, kx = 0.0;
+        wave_frame(p,p->XC2D[IJ],p->YC2D[IJ],xg,yg);
+
+        if((f&1) && harm)
+        {
+        kx = fmod(h.k*xg,tpi);
+        if(kx<0.0)
+        kx += tpi;
+        }
+
+        if(irr)
+        for(int m=0; m<ir.M; ++m)
+        {
+        const double a = ir.k[m]*(ir.cb[m]*xg + ir.sb[m]*yg);
+        w->cs.push_back((f&1) ? cos(a) : 0.0);
+        w->ss.push_back((f&1) ? sin(a) : 0.0);
+        }
+
+        w->ci.push_back(i);
+        w->cj.push_back(j);
+        w->flag.push_back(f);
+        w->rg.push_back(zgen0[q]);
+        w->rb.push_back(zbch0[q]);
+        w->kx.push_back(kx);
+        w->bg_gen.push_back(-1);
+        w->bg_beach.push_back(-1);
+    }
+
+    w->nh = h.nh;
+    w->k = h.k;
+    w->omega = h.omega;
+    w->phase0 = h.phase0;
+    w->depth = h.depth;
+    w->cosg = h.cosg;
+    w->sing = h.sing;
+
+    for(int n=0; n<5; ++n)
+    {
+    w->E[n] = h.E[n];
+    w->A[n] = h.A[n];
+    }
+
+    w->phimean = p->phimean;
+    w->wD = wdepth;
+    w->irr = irr ? 1 : 0;
+    w->M = irr ? ir.M : 0;
+
+    if(irr)
+    {
+    w->depth = ir.d;
+    w->mu = ir.mu;
+    w->mv = ir.mv;
+
+    for(int m=0; m<ir.M; ++m)
+    {
+    const double em = exp(-2.0*ir.k[m]*ir.d);
+    const double c[9] = {ir.k[m], em, 1.0/(1.0 - em), ir.A[m], ir.w[m]*ir.A[m]*ir.cb[m], ir.w[m]*ir.A[m]*ir.sb[m],
+                         ir.w[m]*ir.A[m], ir.w[m], ir.e[m]};
+    w->comp.insert(w->comp.end(),c,c+9);
+    }
+    }
+
+    return s;
+}
+
+// the phase and the ramp of the targets at the time t (iowave::nhflow_device_zones_time)
+void ioflow_amr_block::nhflow_device_zones_time(lexer *p, double t, double &phase, double &rmp, int &on)
+{
+    phase = rmp = 0.0;
+    on = 0;
+
+    if(rzone.empty() || !gen_waves || pwave==nullptr)
+    return;
+
+    wave_harm h;
+    double wdepth = 0.0;
+    pwave->wave_harmonics_c(h,wdepth);
+
+    const double tpi = 2.0*PI;
+    phase = fmod(h.phase0 - h.omega*t,tpi);
+    if(phase<0.0)
+    phase += tpi;
+
+    wave_run l0;
+    wave_in(p,l0);
+    const double tw = p->wavetime;
+    p->wavetime = t;
+    rmp = wramp(p);
+    on = (t>=p->wts && t<=p->wte) ? 1 : 0;
+    p->wavetime = tw;
+    wave_out(p,l0);
 }

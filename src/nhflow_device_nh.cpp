@@ -21,8 +21,8 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_device.h"
-//  The non-hydrostatic pressure in the semi-implicit step (A 510 12/13 with A 520 > 0) on a device (N 60), one Cartesian
-//  grid: nhflow_momentum_SI::nh_solve with the kernels of nhflow_device_kernels_nh.h.  The last pass of the step
+//  The non-hydrostatic pressure in the semi-implicit step (A 510 12/13 with A 520 > 0) on a device (N 60), one grid, the
+//  blocks of a multi-block grid and refined patches as one system (nhf_team): nhflow_momentum_SI::nh_solve with the kernels of nhflow_device_kernels_nh.h.  The last pass of the step
 //  (si_pass) solves the coupled system of the free surface and the pressure instead of the eta system.
 //
 //  The system is solved for the correction of the start (eta^n and the pressure, extrapolated in time) with the residual
@@ -59,16 +59,13 @@ namespace
     }
 }
 
-// the levels of the multigrid (nhflow_si_nhmg::setup: both directions, only the closer one for stretched columns) and the
-// places of their arrays in NA_CMG; the length of NA_CMG
-long nhflow_device::nh_levels(lexer *p)
+// the mean normal distances of the columns (nhflow_momentum_SI::nh_spacing)
+void nhflow_device::nh_spacing(lexer *p, double &hx, double &hy)
 {
-    const long KB = p->knoz+1;
-    double hx=0.0, hy=0.0;
+    hx = hy = 0.0;
 
     if(p->geo_curv==1)
     {
-        // the mean normal distances of the columns (nhflow_momentum_SI::nh_spacing)
         int i,j;
         SLICELOOP4
         {
@@ -78,19 +75,63 @@ long nhflow_device::nh_levels(lexer *p)
 
         if(!std::isfinite(hx) || !std::isfinite(hy) || hx<=0.0 || hy<=0.0)
         hx = hy = 1.0;
+        return;
     }
 
-    else
-    {
     for(int q=0; q<p->knox; ++q)
     hx += p->DXN[q+p->marge]/double(p->knox);
 
     for(int q=0; q<p->knoy; ++q)
     hy += p->DYN[q+p->marge]/double(p->knoy);
+}
+
+namespace
+{
+    // one coarsening: both directions, only the closer one for stretched columns; false: 2 x 2 columns, no coarser level
+    bool nh_coarser(int ax, int ay, double hx, double hy, int &rx, int &ry)
+    {
+        rx = ry = 1;
+
+        if(ax<=2 && ay<=2)
+        return false;
+
+        rx = (ax>1 && (ay==1 || hx<1.5*hy)) ? 2 : 1;
+        ry = (ay>1 && (ax==1 || hy<1.5*hx)) ? 2 : 1;
+        return true;
+    }
+}
+
+int nhflow_device::nh_nlevels(lexer *p, const int box[4])
+{
+    double hx,hy;
+    nh_spacing(p,hx,hy);
+    int ax = box[2], ay = box[3], rx, ry, n = 1;
+
+    while(nh_coarser(ax,ay,hx,hy,rx,ry))
+    {
+    ax = (ax+rx-1)/rx;
+    ay = (ay+ry-1)/ry;
+    hx *= rx;
+    hy *= ry;
+    ++n;
     }
 
+    return n;
+}
+
+// the levels of the multigrid (nhflow_si_nhmg::setup) and the places of their arrays in NA_CMG; the length of NA_CMG.
+// Several grids (ar): the own columns of the grid, as many levels as the grid with the most (a grid of 2 x 2 columns stays)
+long nhflow_device::nh_levels(lexer *p, const nhf_arena *ar)
+{
+    const long KB = p->knoz+1;
+    double hx, hy;
+    nh_spacing(p,hx,hy);
+
     cl.clear();
-    int ax = p->knox, ay = p->knoy;
+    ci0 = ar!=nullptr ? ar->cbox[0] : 0;
+    cj0 = ar!=nullptr ? ar->cbox[1] : 0;
+    int ax = ar!=nullptr ? ar->cbox[2] : p->knox, ay = ar!=nullptr ? ar->cbox[3] : p->knoy;
+    const int nlev = ar!=nullptr ? ar->cnlev : 0;
     long o = 0;
 
     while(true)
@@ -98,14 +139,7 @@ long nhflow_device::nh_levels(lexer *p)
         nh_level l;
         l.nx = ax;
         l.ny = ay;
-        const bool more = ax>2 || ay>2;
-        const bool cx = ax>1 && (ay==1 || hx<1.5*hy), cy = ay>1 && (ax==1 || hy<1.5*hx);
-
-        if(more)
-        {
-        l.rx = cx ? 2 : 1;
-        l.ry = cy ? 2 : 1;
-        }
+        const bool more = nh_coarser(ax,ay,hx,hy,l.rx,l.ry);
 
         const long n = long(ax)*ay, v = long(ax+2)*(ay+2)*KB;
         l.D = o; o += nh_up(n*KB*KB);
@@ -115,7 +149,7 @@ long nhflow_device::nh_levels(lexer *p)
         l.x = o; o += nh_up(v);
         cl.push_back(l);
 
-        if(!more)
+        if((!more && int(cl.size())>=nlev) || nlev<0)
         break;
 
         ax = (ax+l.rx-1)/l.rx;
@@ -125,7 +159,7 @@ long nhflow_device::nh_levels(lexer *p)
     }
 
     // the vectors of FGMRES (V, Z), a vector of zeros, the partial sums, the scalars
-    const long v = long(p->knox+2)*(p->knoy+2)*KB;
+    const long v = long(cl[0].nx+2)*(cl[0].ny+2)*KB;
     cV.assign(cm+1,0);
     cZ.assign(cm,0);
 
@@ -142,6 +176,12 @@ long nhflow_device::nh_levels(lexer *p)
     }
 
     czero = o; o += nh_up(v);
+    cW = czero;
+    if(ar!=nullptr && ar->clv)
+    {
+    cW = o;
+    o += nh_up(v);
+    }
     cparts = (v+32*KB-1)/(32*KB);
     cpart = o; o += nh_up(5*(cparts+(cparts+95)/96));
     csc = o; o += 64;
@@ -209,40 +249,113 @@ void nhflow_device::nh_build()
     }
 }
 
-void nhflow_device::nh_vcycle(long b0, long x0)
+// one V-cycle: b vector vb, x vector vx from zero.  Several grids: one multigrid of all of them, the columns around the grids
+// take the new values of the columns they stand for after every half sweep on every level; the colours go on across the faces
+// of the grids where they can (c_attach)
+void nhflow_device::nh_vcycle(nhf_team &T, int vb, int vx)
 {
-    const int n = int(cl.size());
+    const int n = int(T.g[0]->cl.size());
+    auto each = [&](const std::function<void(nhflow_device&,lexer*)> &f) { if(T.maxlev>0) T.eachl(0,f); else T.each(f); };
 
-    auto half = [&](int l, long b, long x, int col, int first)
+    auto half = [&](int l, int col, int first)
     {
-        nh_run(NHK_csmo,l,{cl[l].O,cl[l].V,b,x},long((cl[l].ny+1)/2)*cl[l].nx,0,col,first);
+        each([&](nhflow_device &d, lexer*)
+        {
+        const nh_level &L = d.cl[l];
+        d.nh_run(NHK_csmo,l,{L.O,L.V,l==0 ? d.cvec(vb) : L.b,l==0 ? d.cvec(vx) : L.x},long((L.ny+1)/2)*L.nx,0,col^L.par,(first==1 && T.g.size()>1) ? 2 : first);
+        });
+        T.fill(l,vx);
     };
 
     for(int l=0; l<n; ++l)
     {
-        const long b = l==0 ? b0 : cl[l].b, x = l==0 ? x0 : cl[l].x;
-
         if(l==n-1)
         {
         for(int s=0; s<8; ++s)
         {
-        half(l,b,x,0,s==0 ? 1 : 0);
-        half(l,b,x,1,0);
+        half(l,0,s==0 ? 1 : 0);
+        half(l,1,0);
         }
         break;
         }
 
-        half(l,b,x,0,1);
-        half(l,b,x,1,0);
-        nh_run(NHK_crst,l,{cl[l].O,x,cl[l+1].b},long(cl[l+1].nx)*cl[l+1].ny);
+        half(l,0,1);
+        half(l,1,0);
+        each([&](nhflow_device &d, lexer*)
+        { d.nh_run(NHK_crst,l,{d.cl[l].O,l==0 ? d.cvec(vx) : d.cl[l].x,d.cl[l+1].b},long(d.cl[l+1].nx)*d.cl[l+1].ny,0,d.cl[l].par); });
     }
 
     for(int l=n-2; l>=0; --l)
     {
-        const long b = l==0 ? b0 : cl[l].b, x = l==0 ? x0 : cl[l].x;
-        nh_run(NHK_cprl,l,{cl[l+1].x,x},long((cl[l].ny+1)/2)*cl[l].nx);
-        half(l,b,x,0,0);
-        half(l,b,x,1,0);
+        each([&](nhflow_device &d, lexer*)
+        { d.nh_run(NHK_cprl,l,{d.cl[l+1].x,l==0 ? d.cvec(vx) : d.cl[l].x},long((d.cl[l].ny+1)/2)*d.cl[l].nx,0,d.cl[l].par); });
+        T.fill(l,vx);
+        half(l,0,0);
+        half(l,1,0);
+    }
+}
+
+// the preconditioner: a V-cycle; with refined patches the patches are finer levels of it.  The right-hand side of the covered
+// columns is the mean of that of their children; the V-cycle of the level-0 grids, covered columns included; then level by
+// level the patches: the correction of the coarser level interpolated, sweeps over the columns with the columns around the patches
+// from the coarser level
+void nhflow_device::nh_precond(nhf_team &T, int vb, int vx)
+{
+    if(T.maxlev==0)
+    {
+    nh_vcycle(T,vb,vx);
+    return;
+    }
+
+    const int nsw = 2;                          // (1: 4.5 iterations instead of 3.6, 3: 3.5)
+    const int VW = 2*cm+1;
+
+    T.each([&](nhflow_device &d, lexer*)
+    {
+    d.cy[0] = 1.0;
+    d.nh_run(NHK_cadd,0,{d.cW,d.cvec(vb),d.czero,d.czero,d.czero},long(d.cl[0].nx)*d.cl[0].ny,1,0,1);
+    });
+    T.covered(VW);
+
+    nh_vcycle(T,VW,vx);
+
+    for(int l=1; l<=T.maxlev; ++l)
+    {
+        T.prolong(l,vx);
+        T.ring(l,vx,3);
+
+        for(int s=0; s<2*nsw; ++s)
+        {
+        T.eachl(l,[&](nhflow_device &d, lexer*)
+        {
+        const nh_level &L = d.cl[0];
+        d.nh_run(NHK_csmo,0,{L.O,L.V,d.cW,d.cvec(vx)},long((L.ny+1)/2)*L.nx,0,(s&1)^L.par,0);
+        });
+        T.ring(l,vx,1);
+        }
+    }
+}
+
+// w = A v (form 0), b - A v (1), b + A v (2).  With refined patches the covered columns of v become the mean of their children,
+// the columns around the patches come from the coarser level, the coarse columns next to a patch have the discharges of its
+// faces, and w is 0 in the covered columns
+void nhflow_device::nh_product(nhf_team &T, int v, int w, int form)
+{
+    if(T.maxlev>0)
+    {
+    T.covered(v);
+    T.fill(0,v);
+    for(int l=1; l<=T.maxlev; ++l)
+    T.ring(l,v,3);
+    }
+
+    T.each([&](nhflow_device &d, lexer*)
+    { d.nh_run(NHK_capl,0,{d.cl[0].D,d.cl[0].O,d.cvec(v),d.cvec(w),d.cl[0].b},long(d.cl[0].nx)*d.cl[0].ny,form); });
+
+    if(T.maxlev>0)
+    {
+    T.match(v,w,form);
+    T.zero(w);
     }
 }
 
@@ -258,46 +371,90 @@ double nhflow_device::nh_scalar(int m) const
     return bits==64 ? ((const double*)F)[offF[NA_CMG]+csc+m] : double(((const float*)F)[offF[NA_CMG]+csc+m]);
 }
 
-// A x = b (b: level 0, cl[0].b), x (cl[0].x) from zero; r0, beta: the largest residual of a row and the 2-norm of b; stop: the
-// largest residual of a row at the end; refresh: a new hierarchy.  The iterations; -1 the solve failed
-int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, double &res)
+// the hierarchy if it is made new (refresh), V0 = b/|b| with the norm in slot 0, the V-cycle and the product of the first
+// iteration, queued behind the residual of the start
+void nhflow_device::nh_ahead(nhf_team &T, bool refresh)
 {
-    const long nc = long(cl[0].nx)*cl[0].ny;
-    const long D = cl[0].D, O = cl[0].O, b = cl[0].b, x = cl[0].x;
+    T.each([&](nhflow_device &d, lexer*)
+    {
+    if(refresh)
+    d.nh_build();
+    d.nh_run(NHK_cscl,0,{d.cl[0].b,d.cV[0],0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,1,0,0,0);
+    });
+
+    nh_precond(T,0,cm+1);
+    nh_product(T,cm+1,1,0);
+
+    T.g[0]->be->flush();
+}
+
+// A x = b (b: level 0, cl[0].b), x (cl[0].x) from zero; r0, beta: the largest residual of a row and the 2-norm of b; stop: the
+// largest residual of a row at the end; refresh: a new hierarchy.  The iterations; -1 the solve failed.
+// T: the grids of the system.  Several grids (the blocks of a multi-block grid): the vectors hold the own columns of every
+// grid and one column around them, which takes the values of the columns it stands for (T.fill) before a product and in the
+// V-cycle, on every level; the sums over the grids are added on the device (nhk_cgs).  The multigrid is one of all grids: two
+// and four blocks take the iterations of one grid (the additive Schwarz of nhflow_amr::si_nh_solve about twice as many)
+// ahead: nh_ahead has queued the first iteration.  The two passes of the Gram-Schmidt process of an iteration go to the device
+// at once, and behind them the V-cycle and the product of the next iteration where the solve of the step before took more
+// iterations: the device works on while the host waits for the scalars.  What is queued ahead does not change the result
+int nhflow_device::nh_krylov(nhf_team &T, double r0, double beta, double stop, bool refresh, bool ahead, double &res)
+{
+    nhflow_device &me = *T.g[0];
+    const int VB = -1, VX = -2, VZ = cm+1;          // b, x, the first Z (cvec)
     std::string err;
     int it = 0;
     bool fresh = false;
     double rlast = r0;
     std::vector<double> H((cm+1)*cm), cs(cm), sn(cm), g(cm+1), y(cm+4);
 
-    const long z4[4] = {czero,czero,czero,czero};
+    const int z4[4] = {-9,-9,-9,-9};                // (-9: the vector of zeros)
 
     // form 0: w.v0 .. w.v(nv-1) into the scalars from slot, 1: w.w and the largest |w| into slot, slot+1; 2: as 0, and w.w
     // into slot+4
-    auto dot = [&](long w, const long *v, int slot, int form, int nv)
+    auto dot = [&](int w, const int *v, int slot, int form, int nv)
     {
-        nh_run(NHK_cdot,0,{w,v[0],v[1],v[2],v[3],cpart,csc},cparts,form,0,nv,slot);
-        nh_sum(form==1 ? 2 : (form==2 ? 5 : nv),form,slot);
+        const int ns = form==1 ? 2 : (form==2 ? 5 : nv);
+        T.each([&](nhflow_device &d, lexer*)
+        {
+        d.nh_run(NHK_cdot,0,{d.cvec(w),d.cvec(v[0]),d.cvec(v[1]),d.cvec(v[2]),d.cvec(v[3]),d.cpart,d.csc},d.cparts,form,0,nv,slot);
+        d.nh_sum(ns,form,slot);
+        });
+        T.gsum(slot,ns,form);
     };
 
-    // the slots of the scalars: 0, 1 the norm and the maximum, nsub the norm after the last launch of nhk_csub, 8+l the
-    // products with the vectors l >= 4, n0s-4 .. n0s-1 those with the first four, n0s the norm before
-    const int nsub = 4, n0s = 8+cm+4;
+    auto build = [&]() { T.each([&](nhflow_device &d, lexer*){ d.nh_build(); }); };
+
+    // w = A v (form 0) or b - A v (form 1)
+    auto product = [&](int v, int w, int form) { nh_product(T,v,w,form); };
+
+    // the slots of the scalars: 0, 1 the norm and the maximum, 4, 5 those of the start with phi = 0 (nh_team_solve); of the two
+    // passes from s0: s0 the norm after the last launch of nhk_csub, s0+1 .. s0+4 the products with the first four vectors, s0+5
+    // the norm before, s0+2+l the products with the vectors l >= 4
+    const int s1 = 8, s2 = 8+2+cm;
 
     if(refresh)
     {
-    nh_build();
+        if(!ahead)
+        build();
+
     fresh = true;
     }
 
+    // the iterations of the solve of the step before
+    const int expect = me.clast[std::min(me.csolve,3)];
+
     res = r0;
-    long rv = b;                // the residual of the start of the cycle
+    int rv = VB;                // the residual of the start of the cycle
 
     for(int cyc=0; cyc<40; ++cyc)
     {
         // V0 = r/|r|: its norm from the sums on the device (slot 0)
+        if(!ahead)
+        {
         dot(rv,z4,0,1,0);
-        nh_run(NHK_cscl,0,{rv,cV[0],0,0,0,0,csc},nc,1,0,0,0);
+        T.each([&](nhflow_device &d, lexer*)
+        { d.nh_run(NHK_cscl,0,{d.cvec(rv),d.cV[0],0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,1,0,0,0); });
+        }
 
         const double target = 0.9*beta*stop/res;
         std::fill(g.begin(),g.end(),0.0);
@@ -306,57 +463,75 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
 
         while(jj<cm)
         {
-            nh_vcycle(cV[jj],cZ[jj]);
-            nh_run(NHK_capl,0,{D,O,cZ[jj],cV[jj+1],b},nc);
-
-            // classical Gram-Schmidt, four vectors per launch; again where the norm drops below 1/sqrt(2) of the one before
-            for(int l=0; l<=jj; ++l)
-            H[l*cm+jj] = 0.0;
-
-            double h1 = 0.0;
-
-            for(int pass=0; pass<2; ++pass)
+            if(!ahead)
             {
-                long v[4];
+            nh_precond(T,jj,VZ+jj);
+            product(VZ+jj,jj+1,0);
+            }
 
-                // the products with the vectors; the launch of the first four adds the norm (n0s)
+            ahead = false;
+
+            // classical Gram-Schmidt in two passes, four vectors per launch
+            for(int s0 : {s1,s2})
+            {
+                int v[4];
+                auto slot = [&](int l){ return l==0 ? s0+1 : s0+2+l; };
+
+                // the products with the vectors; the launch of the first four adds the norm
                 for(int l=0; l<=jj; l+=4)
                 {
                 for(int q=0; q<4; ++q)
-                v[q] = l+q<=jj ? cV[l+q] : czero;
-                dot(cV[jj+1],v,l==0 ? n0s-4 : 8+l,l==0 ? 2 : 0,std::min(4,jj+1-l));
+                v[q] = l+q<=jj ? l+q : -9;
+                dot(jj+1,v,slot(l),l==0 ? 2 : 0,std::min(4,jj+1-l));
                 }
 
                 // the last launch adds the norm of the result
                 for(int l=0; l<=jj; l+=4)
                 {
                 for(int q=0; q<4; ++q)
-                v[q] = l+q<=jj ? cV[l+q] : czero;
+                v[q] = l+q<=jj ? l+q : -9;
                 const bool last = l+4>jj;
-                nh_run(NHK_csub,0,{cV[jj+1],v[0],v[1],v[2],v[3],cpart,csc},cparts,last ? 1 : 0,0,std::min(4,jj+1-l),l==0 ? n0s-4 : 8+l);
+                T.each([&](nhflow_device &d, lexer*)
+                {
+                d.nh_run(NHK_csub,0,{d.cV[jj+1],d.cvec(v[0]),d.cvec(v[1]),d.cvec(v[2]),d.cvec(v[3]),d.cpart,d.csc},d.cparts,last ? 1 : 0,0,
+                         std::min(4,jj+1-l),slot(l));
 
                 if(last)
-                nh_sum(1,0,nsub);
+                d.nh_sum(1,0,s0);
+                });
+
+                if(last)
+                T.gsum(s0,1,0);
                 }
-
-                be->sync(err);
-                ++nsync;
-
-                if(!err.empty())
-                return -1;
-
-                for(int l=0; l<=jj; ++l)
-                H[l*cm+jj] += nh_scalar(l<4 ? n0s-4+l : 8+l);
-
-                const double n0 = nh_scalar(n0s), n1 = nh_scalar(nsub);
-                h1 = sqrt(std::max(n1,0.0));
-
-                if(!std::isfinite(n0) || !std::isfinite(n1))
-                return -1;
-
-                if(n1 > 0.5*n0)
-                break;
             }
+
+            const long mk = me.be->mark();
+            const bool look = cyc==0 && jj+1<cm && it+1<expect;
+
+            // the next iteration behind it
+            if(look)
+            {
+            T.each([&](nhflow_device &d, lexer*)
+            { d.nh_run(NHK_cscl,0,{d.cV[jj+1],0,0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,0,0,0,s2); });
+            nh_precond(T,jj+1,VZ+jj+1);
+            product(VZ+jj+1,jj+2,0);
+            me.be->flush();
+            ahead = true;
+            }
+
+            me.be->wait(mk,err);
+            ++me.nsync;
+
+            if(!err.empty())
+            return -1;
+
+            for(int l=0; l<=jj; ++l)
+            H[l*cm+jj] = me.nh_scalar(l<4 ? s1+1+l : s1+2+l) + me.nh_scalar(l<4 ? s2+1+l : s2+2+l);
+
+            const double n1 = me.nh_scalar(s2), h1 = sqrt(std::max(n1,0.0));
+
+            if(!std::isfinite(me.nh_scalar(s1+5)) || !std::isfinite(n1))
+            return -1;
 
             H[(jj+1)*cm+jj] = h1;
 
@@ -380,9 +555,12 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
             if(fabs(g[jj])<=target || h1<=0.0)
             break;
 
-            if(jj<cm)
-            nh_run(NHK_cscl,0,{cV[jj],0,0,0,0,0,csc},nc,0,0,0,nsub);
+            if(jj<cm && !ahead)
+            T.each([&](nhflow_device &d, lexer*)
+            { d.nh_run(NHK_cscl,0,{d.cV[jj],0,0,0,0,0,d.csc},long(d.cl[0].nx)*d.cl[0].ny,0,0,0,s2); });
         }
+
+        ahead = false;
 
         for(int l=jj-1; l>=0; --l)
         {
@@ -394,23 +572,28 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
 
         for(int l=0; l<jj; l+=4)
         {
+        T.each([&](nhflow_device &d, lexer*)
+        {
         long v[4];
         for(int q=0; q<4; ++q)
         {
-        v[q] = l+q<jj ? cZ[l+q] : czero;
-        cy[q] = l+q<jj ? y[l+q] : 0.0;
+        v[q] = l+q<jj ? d.cZ[l+q] : d.czero;
+        d.cy[q] = l+q<jj ? y[l+q] : 0.0;
         }
-        nh_run(NHK_cadd,0,{x,v[0],v[1],v[2],v[3]},nc,(cyc==0 && l==0) ? 1 : 0,0,std::min(4,jj-l));
+        d.nh_run(NHK_cadd,0,{d.cl[0].x,v[0],v[1],v[2],v[3]},long(d.cl[0].nx)*d.cl[0].ny,(cyc==0 && l==0) ? 1 : 0,0,std::min(4,jj-l));
+        });
         }
 
         // the true residual
-        nh_run(NHK_capl,0,{D,O,x,cV[cm],b},nc,1);
-        dot(cV[cm],z4,0,1,0);
-        be->sync(err);
-        ++nsync;
+        if(T.maxlev==0)
+        T.fill(0,VX);
+        product(VX,cm,1);
+        dot(cm,z4,0,1,0);
+        me.be->sync(err);
+        ++me.nsync;
 
-        beta = sqrt(std::max(nh_scalar(0),0.0));
-        res = nh_scalar(1);
+        beta = sqrt(std::max(me.nh_scalar(0),0.0));
+        res = me.nh_scalar(1);
 
         if(!err.empty() || !std::isfinite(res) || !std::isfinite(beta))
         return -1;
@@ -421,19 +604,19 @@ int nhflow_device::nh_krylov(double r0, double beta, double stop, bool refresh, 
         // stall: the hierarchy of an earlier step no longer fits
         if(jj==cm && !fresh && res>0.1*rlast)
         {
-        nh_build();
+        build();
         fresh = true;
-        ++creb;
+        ++me.creb;
         }
 
         rlast = res;
-        rv = cV[cm];
+        rv = cm;
     }
 
     if(fresh)
-    cfresh = true;
+    me.cfresh = true;
 
-    cwasfresh = fresh;
+    me.cwasfresh = fresh;
     return it;
 }
 
@@ -452,17 +635,26 @@ void nhflow_device::nh_faces(const nhf_host_par &H)
     int *k = K.a;
     k[0]=offF[x ? NA_SHX : NA_SHY]; k[1]=offF[x ? NA_CNX : NA_CNY]; k[2]=offF[NA_CPH]; k[3]=offF[NA_CPG]; k[4]=offF[NA_CWH];
     k[5]=offF[NA_BED]; k[6]=offF[NA_DZN]; k[7]=offF[NA_CZN]; k[8]=offF[x ? NA_DXP : NA_DYP]; k[9]=offF[NA_TLHC];
-    k[10]=offB[x ? NB_FS1 : NB_FS2]; k[11]=offB[NB_FS4]; k[12]=offF[NA_SGE]; k[13]=scvn ? int(offF[x ? NA_CCX : NA_CCY]) : -1;
+    k[10]=offB[x ? NB_FS1 : NB_FS2]; k[11]=offB[NB_FS4]; k[12]=offF[NA_SGE]; k[13]=(H.si&4)!=0 ? int(offF[x ? NA_CCX : NA_CCY]) : -1;
     run(NHK_cnq,K);
     }
+}
+
+// the launches over the columns of the solver
+void nhflow_device::nh_box(nhf_host_par &K) const
+{
+    K.ni = cl[0].nx;
+    K.nj = cl[0].ny;
+    K.i0 = ci0;
+    K.j0 = cj0;
+    K.n = K.ni*K.nj;
 }
 
 // the rows of the columns: the residual (nhk_cres) or the blocks (nhk_casm)
 void nhflow_device::nh_rows(const nhf_host_par &H, int kernel)
 {
     nhf_host_par K = H;
-    K.n = int(long(K.knox)*K.knoy);
-    K.nj = K.knoy;
+    nh_box(K);
     K.r[46] = 0.577350269189626;
     K.r[54] = bits==32 ? 1.0e-6 : 1.0e-14;
     int *k = K.a;
@@ -576,7 +768,7 @@ template<class R> int nhflow_device::nh_pattern(lexer *p)
     {
         const long q = long(a-p->imin)*p->jmax + (b-p->jmin);
 
-        if(fs[q]==0)
+        if(fs[q]==0 || (!cown.empty() && !cown[q]))
         continue;
 
         const bool coupled = Hx[q]>R(0) || Hx[q-p->jmax]>R(0) || Hy[q]>R(0) || Hy[q-1]>R(0);
@@ -705,16 +897,336 @@ void nhflow_device::nh_curv_corr(const nhf_host_par &H)
     }
 }
 
-// nh_solve: eta^{n+1} and the pressure of the step from the coupled system, the face discharges and the transport with them;
-// nco > 0: a further solve of the step
+// one grid
 void nhflow_device::nh_solve1(lexer *p, int nco)
 {
-    const double t0 = nh_now();
-    std::string err;
-    nhf_host_par H = si_par(p);
-    H.si |= 1|128;
-    H.r[45] = p->dt/std::max(p->dt_old,1.0e-20);
+    nhf_team T;
+    T.g.push_back(this);
+    T.p.push_back(p);
+    T.each = [this,p](const std::function<void(nhflow_device&,lexer*)> &f){ f(*this,p); };
+    T.fill = [](int,int){};
+    T.gsum = [](int,int,int){};
+    nh_team_solve(T,nco);
+}
 
+// nh_solve: eta^{n+1} and the pressure of the step from the coupled system, the face discharges and the transport with them;
+// nco > 0: a further solve of the step.  T: the grids of the system (nh_krylov); the state of the solve (the hierarchy, the
+// counts) is that of the first one
+void nhflow_device::nh_team_solve(nhf_team &T, int nco)
+{
+    const double t0 = nh_now();
+    nhflow_device &me = *T.g[0];
+    lexer *p = T.p[0];
+    const int ng = int(T.g.size());
+    const int bits = me.bits;
+    std::string err;
+    std::vector<nhf_host_par> HH(ng);
+
+    for(int n=0; n<ng; ++n)
+    {
+    T.g[n]->cteam = n;
+    HH[n] = T.g[n]->si_par(T.p[n]);
+    HH[n].si |= 1|128;
+    HH[n].r[45] = p->dt/std::max(p->dt_old,1.0e-20);
+    }
+
+    // nh_prepare, the start
+    T.each([&](nhflow_device &d, lexer *q){ d.nh_begin(q,HH[d.cteam],nco); });
+
+    if(T.maxlev>0)
+    T.state();
+
+    const int itwd = p->A537==1 ? 20 : 1;
+    bool dryreg = false, restarted = false, allhyd = false;
+    int its = 0, passes = 0, it1 = 0;
+    double tabs = 0.0;
+
+    auto reset = [&]() { for(nhflow_device *d : T.g) d->nh_reset(); };
+    auto allwet = [&]() { for(nhflow_device *d : T.g) d->nh_allwet(); };
+
+    // the last resort of the pattern: the step hydrostatic, from all wet (nh_solve)
+    auto allhydro = [&]()
+    {
+        reset();
+        allwet();
+        const size_t R = bits/8;
+        for(nhflow_device *d : T.g)
+        std::fill((char*)d->F+R*d->offF[NA_CAC],(char*)d->F+R*(d->offF[NA_CAC]+d->NS),0);
+        allhyd = restarted = true;
+        dryreg = false;
+        cout<<"NHFLOW semi-implicit non-hydrostatic: wetting and drying not settled in "<<passes<<" passes, hydrostatic step"<<endl;
+    };
+
+    // the wet pattern of the start: that of the estimate (its solve on the device or on the host); several grids: all wet
+    me.be->sync(err);
+    ++me.nsync;
+
+    if(ng==1)
+    me.nh_pattern0(p,itwd);
+    else
+    allwet();
+
+    for(int itw=0; itw<itwd; ++itw)
+    {
+        ++passes;
+
+        if(itwd>1 && !dryreg)
+        {
+            if(T.islands)
+            T.islands();
+            else
+            { if(bits==64) me.nh_islands<double>(p); else me.nh_islands<float>(p); }
+        }
+
+        if(dryreg)
+        for(nhflow_device *d : T.g)
+        d->nh_dryrows();
+
+        // hydrostatic next to the columns that are dry in the pattern of this pass
+        if(itwd>1)
+        {
+        for(int n=0; n<ng; ++n)
+        { if(bits==64) T.g[n]->nh_wdhyd<double>(T.p[n],itw>3); else T.g[n]->nh_wdhyd<float>(T.p[n],itw>3); }
+
+        if(T.around)
+        T.around(1);
+        }
+
+        // the hierarchy: as nh_solve_mg
+        auto lagpat = [&](bool set)
+        {
+            int c = 0;
+            long na = 0;
+            for(int n=0; n<ng; ++n)
+            c += bits==64 ? T.g[n]->nh_lagpat<double>(T.p[n],set,na) : T.g[n]->nh_lagpat<float>(T.p[n],set,na);
+            return c;
+        };
+
+        const int pchg = lagpat(false);
+        // (a further solve of the step has the matrix of the one before)
+        const bool refresh = !me.cfresh || pchg>0 || dryreg
+                             || (nco==0 && (me.clagc+1>=4 || fabs(p->dt/std::max(me.clagdt,1.0e-20) - 1.0)>0.1 || me.cit1>me.clagit+1));
+        const bool same = nco>0 && itw==0 && !refresh && me.cmat;
+
+        // the residual of the state: the face discharges with it, the rows
+        T.each([&](nhflow_device &d, lexer *q)
+        {
+        const nhf_host_par &H = HH[d.cteam];
+        d.nh_faces(H);
+        d.si_faces(q);
+        if(T.maxlev==0)
+        {
+        d.nh_rows(H,NHK_cres);
+        if(!same)
+        d.nh_rows(H,NHK_casm);
+        }
+        });
+
+        // the coarse faces next to the patches with the discharges of the fine ones, then the rows
+        if(T.maxlev>0)
+        {
+        T.faces();
+        T.each([&](nhflow_device &d, lexer*)
+        {
+        d.nh_rows(HH[d.cteam],NHK_cres);
+        d.nh_rows(HH[d.cteam],NHK_casm);
+        });
+        T.zero(-1);
+        T.coef();
+        }
+
+        T.each([&](nhflow_device &d, lexer*)
+        {
+        d.nh_run(NHK_cdot,0,{d.cl[0].b,d.czero,d.czero,d.czero,d.czero,d.cpart,d.csc},d.cparts,1);
+        d.nh_sum(2,1,0);
+        });
+        T.gsum(0,2,1);
+
+        // the first pass: the residual of the start with phi = 0, b + A (0, phi): the stop is relative to the smaller one of
+        // the two (nh_solve_mg)
+        const bool first = itw==0 && !dryreg;
+
+        if(first)
+        {
+        T.each([&](nhflow_device &d, lexer*)
+        {
+        nhf_host_par K = HH[d.cteam];
+        d.nh_box(K);
+        K.form = 1;
+        int *k = K.a;
+        k[0]=int(d.offF[NA_CMG]+d.cZ[0]); k[4]=d.offF[NA_CPH]; k[5]=d.offF[NA_CAC]; k[6]=d.offB[NB_FS4];
+        d.run(NHK_cupd,K);
+        });
+        if(T.maxlev==0)
+        T.fill(0,cm+1);
+        nh_product(T,cm+1,1,2);
+        T.each([&](nhflow_device &d, lexer*)
+        {
+        d.nh_run(NHK_cdot,0,{d.cV[1],d.czero,d.czero,d.czero,d.czero,d.cpart,d.csc},d.cparts,1);
+        d.nh_sum(2,1,4);
+        });
+        T.gsum(4,2,1);
+        }
+
+        me.cmat = true;
+        me.csolve = nco;
+
+        // the first iteration behind it, where the solve of the step before took one
+        const long mk = me.be->mark();
+        const bool ahead = first && me.clast[std::min(nco,3)]>0;
+
+        if(ahead)
+        nh_ahead(T,refresh);
+
+        me.be->wait(mk,err);
+        ++me.nsync;
+
+        if(first)
+        tabs = p->A506*me.nh_scalar(5);
+
+        const double beta = sqrt(std::max(me.nh_scalar(0),0.0)), r0 = me.nh_scalar(1);
+        bool ok = err.empty() && std::isfinite(beta) && std::isfinite(r0);
+        const double stop = tabs>0.0 ? std::min(tabs,p->A506*r0) : p->A506*r0;
+
+        if(first)
+        tabs = stop;
+
+        if(ok && r0>0.0)
+        {
+            double res = 0.0;
+            const int it = nh_krylov(T,r0,beta,stop,refresh,ahead,res);
+            ok = it>=0;
+
+            if(ok)
+            {
+            its += it;
+
+            if(me.cwasfresh)
+            lagpat(true);
+
+            if(itw==0 && nco==0)
+            {
+            it1 = it;
+
+                if(me.cwasfresh)
+                {
+                me.clagc = 0;
+                me.clagdt = p->dt;
+                me.clagit = it;
+                }
+
+                else
+                ++me.clagc;
+            }
+
+            me.cworst = std::max(me.cworst,res/r0);
+            if(res>stop)
+            ++me.cnconv;
+            }
+        }
+
+        if(!ok)
+        {
+        // (what was queued ahead)
+        std::string e;
+        me.be->sync(e);
+
+            if(itwd==1 || allhyd)
+            {
+            me.fail = "the coupled eta-phi system (A 520 > 0) has no finite solution";
+            break;
+            }
+
+            // singular with the wet area in the dry rows as well: the step hydrostatic
+            if(dryreg)
+            {
+            allhydro();
+            itw = -1;
+            continue;
+            }
+
+        dryreg = true;
+        --itw;
+        reset();
+        continue;
+        }
+
+        if(r0>0.0)
+        {
+        T.each([&](nhflow_device &d, lexer*)
+        {
+        nhf_host_par K = HH[d.cteam];
+        d.nh_box(K);
+        int *k = K.a;
+        k[0]=int(d.offF[NA_CMG]+d.cl[0].x); k[1]=d.offF[NA_CDE]; k[2]=d.offF[NA_SE0]; k[3]=d.offF[NA_SETI]; k[4]=d.offF[NA_CPH];
+        k[5]=d.offF[NA_CAC]; k[6]=d.offB[NB_FS4];
+        d.run(NHK_cupd,K);
+        });
+
+        if(T.state)
+        T.state();
+        }
+
+        if(itwd==1)
+        break;
+
+        me.be->sync(err);
+        ++me.nsync;
+        int change = 0;
+        for(int n=0; n<ng; ++n)
+        change += bits==64 ? T.g[n]->nh_pattern<double>(T.p[n]) : T.g[n]->nh_pattern<float>(T.p[n]);
+
+        if(T.around)
+        T.around(0);
+
+        if(change==0)
+        break;
+
+        // the pattern did not settle: from all wet and the start of the step
+        if(itw==3 && !restarted)
+        {
+        reset();
+        allwet();
+        restarted = true;
+        }
+
+        // not settled after all passes
+        if(itw==itwd-1 && !allhyd)
+        {
+        allhydro();
+        itw = -1;
+        }
+    }
+
+    if(nco==0)
+    me.cit1 = it1;
+
+    me.clast[std::min(nco,3)] = its/std::max(passes,1);
+
+    // the solution: the face discharges and the transport of the step
+    T.each([&](nhflow_device &d, lexer *q)
+    {
+    d.nh_faces(HH[d.cteam]);
+    d.si_faces(q,true);
+    });
+
+    if(T.maxlev>0)
+    T.faces();
+
+    me.siters_nh += its;
+    ++me.csolves;
+    me.cpasses += passes;
+    me.ctime += nh_now()-t0;
+}
+
+bool nhflow_device::sicorr(lexer *p) const
+{
+    return (stl && !sblk) ? scvn : (p->geo_curv==1 && p->A539>=1);
+}
+
+// the start of the solve of the step (nh_prepare; the levels of the start)
+void nhflow_device::nh_begin(lexer *p, const nhf_host_par &H, int nco)
+{
     // nh_prepare
     {
     nhf_host_par K = H;
@@ -723,7 +1235,7 @@ void nhflow_device::nh_solve1(lexer *p, int nco)
     k[0]=offF[NA_SWL0]; k[1]=offF[NA_CWH]; k[2]=offF[NA_CWO]; k[3]=offF[NA_CAC]; k[4]=offF[NA_CWS]; k[5]=offF[NA_OMF];
     k[6]=offF[NA_WH0]; k[7]=offF[NA_SWP]; k[8]=offF[NA_VISC]; k[9]=offF[NA_EV]; k[10]=offF[NA_DZN]; k[11]=offF[NA_DZP];
     k[12]=offB[NB_FS4]; k[13]=offB[NB_WET]; k[14]=offB[NB_DEEP];
-    k[15]=offF[NA_RZS];
+    k[15]=offF[NA_RZS]; k[16]=stl ? int(offF[NA_SETI]) : -1; k[17]=offF[NA_DEP];
     K.form = nco>0 ? 1 : 0;
     run(NHK_cprep,K);
     }
@@ -743,194 +1255,8 @@ void nhflow_device::nh_solve1(lexer *p, int nco)
     chist = true;
     }
 
-    if(scvn)
+    if(sicorr(p))
     nh_curv_corr(H);
-
-    const int itwd = p->A537==1 ? 20 : 1;
-    bool dryreg = false, restarted = false, allhyd = false;
-    int its = 0, passes = 0, it1 = 0;
-    double tabs = 0.0;
-
-    // the last resort of the pattern: the step hydrostatic, from all wet (nh_solve)
-    auto allhydro = [&]()
-    {
-        nh_reset();
-        nh_allwet();
-        const size_t R = bits/8;
-        std::fill((char*)F+R*offF[NA_CAC],(char*)F+R*(offF[NA_CAC]+NS),0);
-        allhyd = restarted = true;
-        dryreg = false;
-        cout<<"NHFLOW semi-implicit non-hydrostatic: wetting and drying not settled in "<<passes<<" passes, hydrostatic step"<<endl;
-    };
-
-    // the wet pattern of the start: that of the estimate (its solve on the device or on the host)
-    be->sync(err);
-    ++nsync;
-    nh_pattern0(p,itwd);
-
-    for(int itw=0; itw<itwd; ++itw)
-    {
-        ++passes;
-
-        if(itwd>1 && !dryreg)
-        { if(bits==64) nh_islands<double>(p); else nh_islands<float>(p); }
-
-        if(dryreg)
-        nh_dryrows();
-
-        // hydrostatic next to the columns that are dry in the pattern of this pass
-        if(itwd>1)
-        { if(bits==64) nh_wdhyd<double>(p,itw>3); else nh_wdhyd<float>(p,itw>3); }
-
-        // the residual of the state: the face discharges with it, the rows
-        nh_faces(H);
-        si_faces(p);
-        nh_rows(H,NHK_cres);
-        nh_rows(H,NHK_casm);
-        nh_run(NHK_cdot,0,{cl[0].b,czero,czero,czero,czero,cpart,csc},cparts,1);
-        nh_sum(2,1,0);
-
-        // the first pass: the residual of the start with phi = 0, b + A (0, phi): the stop is relative to the smaller one of
-        // the two (nh_solve_mg)
-        const bool first = itw==0 && !dryreg;
-
-        if(first)
-        {
-        nhf_host_par K = H;
-        K.n = int(long(K.knox)*K.knoy);
-        K.nj = K.knoy;
-        K.form = 1;
-        int *k = K.a;
-        k[0]=int(offF[NA_CMG]+cV[0]); k[4]=offF[NA_CPH]; k[5]=offF[NA_CAC]; k[6]=offB[NB_FS4];
-        run(NHK_cupd,K);
-        nh_run(NHK_capl,0,{cl[0].D,cl[0].O,cV[0],cV[1],cl[0].b},long(cl[0].nx)*cl[0].ny,2);
-        nh_run(NHK_cdot,0,{cV[1],czero,czero,czero,czero,cpart,csc},cparts,1);
-        nh_sum(2,1,4);
-        }
-
-        be->sync(err);
-        ++nsync;
-
-        if(first)
-        tabs = p->A506*nh_scalar(5);
-
-        const double beta = sqrt(std::max(nh_scalar(0),0.0)), r0 = nh_scalar(1);
-        bool ok = err.empty() && std::isfinite(beta) && std::isfinite(r0);
-        const double stop = tabs>0.0 ? std::min(tabs,p->A506*r0) : p->A506*r0;
-
-        if(first)
-        tabs = stop;
-
-        if(ok && r0>0.0)
-        {
-            // the hierarchy: as nh_solve_mg
-            long nact = 0;
-            const int pchg = bits==64 ? nh_lagpat<double>(p,false,nact) : nh_lagpat<float>(p,false,nact);
-            // (a further solve of the step has the matrix of the one before)
-            const bool refresh = !cfresh || pchg>0 || dryreg
-                                 || (nco==0 && (clagc+1>=4 || fabs(p->dt/std::max(clagdt,1.0e-20) - 1.0)>0.1 || cit1>clagit+1));
-            double res = 0.0;
-            const int it = nh_krylov(r0,beta,stop,refresh,res);
-            ok = it>=0;
-
-            if(ok)
-            {
-            its += it;
-
-            if(cwasfresh)
-            { if(bits==64) nh_lagpat<double>(p,true,nact); else nh_lagpat<float>(p,true,nact); }
-
-            if(itw==0 && nco==0)
-            {
-            it1 = it;
-
-                if(cwasfresh)
-                {
-                clagc = 0;
-                clagdt = p->dt;
-                clagit = it;
-                }
-
-                else
-                ++clagc;
-            }
-
-            cworst = std::max(cworst,res/r0);
-            if(res>stop)
-            ++cnconv;
-            }
-        }
-
-        if(!ok)
-        {
-            if(itwd==1 || allhyd)
-            {
-            fail = "the coupled eta-phi system (A 520 > 0) has no finite solution";
-            break;
-            }
-
-            // singular with the wet area in the dry rows as well: the step hydrostatic
-            if(dryreg)
-            {
-            allhydro();
-            itw = -1;
-            continue;
-            }
-
-        dryreg = true;
-        --itw;
-        nh_reset();
-        continue;
-        }
-
-        if(r0>0.0)
-        {
-        nhf_host_par K = H;
-        K.n = int(long(K.knox)*K.knoy);
-        K.nj = K.knoy;
-        int *k = K.a;
-        k[0]=int(offF[NA_CMG]+cl[0].x); k[1]=offF[NA_CDE]; k[2]=offF[NA_SE0]; k[3]=offF[NA_SETI]; k[4]=offF[NA_CPH];
-        k[5]=offF[NA_CAC]; k[6]=offB[NB_FS4];
-        run(NHK_cupd,K);
-        }
-
-        if(itwd==1)
-        break;
-
-        be->sync(err);
-        ++nsync;
-        const int change = bits==64 ? nh_pattern<double>(p) : nh_pattern<float>(p);
-
-        if(change==0)
-        break;
-
-        // the pattern did not settle: from all wet and the start of the step
-        if(itw==3 && !restarted)
-        {
-        nh_reset();
-        nh_allwet();
-        restarted = true;
-        }
-
-        // not settled after all passes
-        if(itw==itwd-1 && !allhyd)
-        {
-        allhydro();
-        itw = -1;
-        }
-    }
-
-    if(nco==0)
-    cit1 = it1;
-
-    // the solution: the face discharges and the transport of the step
-    nh_faces(H);
-    si_faces(p,true);
-
-    siters_nh += its;
-    ++csolves;
-    cpasses += passes;
-    ctime += nh_now()-t0;
 }
 
 // the wet area of the mass rows at the start of the solve
@@ -938,7 +1264,8 @@ void nhflow_device::nh_pattern0(lexer *p, int itwd)
 {
     nh_allwet();
 
-    if(itwd==1)
+    // (without the second-order time levels from all wet, as the CPU)
+    if(itwd==1 || !stl)
     return;
 
     if(sgstate==1 && bits==32)

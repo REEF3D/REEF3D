@@ -347,6 +347,91 @@ int main()
         check(l.size() == 1 && l[0].years > 10.0, str("fatigue life %.3g years", l.empty() ? 0.0 : l[0].years));
     }
 
+    std::printf("wrong input\n");
+    {
+        auto refused = [](const std::string &text) -> std::string
+        {
+            coral_case c;
+            c.msg_out = &quiet;
+            try {c.read_string(text);} catch(const std::exception &e) {return e.what();}
+            return "";
+        };
+        const std::string g = "gravity 0 0 -9.81\n", nt = "net_type t d 0.003 l 0.025 EA 1500 beta 0.01\n", body = "circular 0 0 R 8 top 0 depth 6 cone 2 2 n 24 2";
+        const std::string cf = "cloth_type f Et 5e5 mass 1.1\n", ct = COLLAR, net = "net a type t " + body;
+        check(refused(ct + nt + net + " attach c\n").empty(), "the net as it should be is read");
+        struct {std::string text, says, what;} q[] = {
+            {ct + nt + net + " attachx c\n", "is it 'attach'?", "a misspelt key"},
+            {g + cf + "bag b type f circular 0 0 R 8 top 0.3 depth 6 conex 3 2 n 24 4 head 0\n", "is it 'cone'?", "a bag that would have no floor"},
+            {g + "net_type t d 0.003 l 0.025 EA 1500 rho\n", "missing after 'rho'", "a value that is missing at the end"},
+            {g + "net_type t d 0.003 l EA 1500\n", "before 'EA'", "a value that is missing in between"},
+            {g + "net_type t d nan l 0.025 EA 1500\n", "not a finite number", "nan"},
+            {g + "net_type t d -0.003 l 0.025 EA 1500\n", "must be > 0", "a negative diameter"},
+            {g + nt + "net a type t circular 0 0 R 8 top 0 depth 6 n 24.5 2\n", "whole number", "half a mesh"},
+            {g + nt + "net a type t circular 0 0 R 8 top 0 depth 6 n 40000 50\n", "more than 1000000", "a net that does not fit into any memory"},
+            {ct + nt + net + " attach c attach ground\n", "given twice", "a key given twice"},
+            {g + "current 0.5 0 0 0.3\n", "belongs to nothing", "a number too many"},
+            {g + nt + net + "\ncurrent 0.5 0 0\ncurrent 0.7 0 0\n", "current is given twice", "two currents"},
+            {ct + nt + net + " attach c\n" + net + " attach c\n", "", "two nets of one name"},
+            {g + cf + "bag b type f circular 0 0 R 8 top 0.3 depth 6 cone 3 2 n 24 4 attach ground head 0 pump -1 10 5\n", "t1 lies before t0", "a pump that ends before it starts"},
+            {ct + nt + "net a type t circular 0 0 R 8 top 0 depth 6 n 24 2 attach c\nfeeding f net a rate 0.1 sink 0.1 tau 60 at 0 0\n", "open at the bottom", "feeding in a net without a bottom"}};
+        for(const auto &e : q)
+        {
+            const std::string w = refused(e.text);
+            check(!w.empty() && w.find(e.says) != std::string::npos, e.what + ": " + w);
+        }
+    }
+
+    std::printf("closed cage pumped dry\n");
+    {
+        coral_case c;
+        std::ostringstream told;
+        c.msg_out = &told;
+        c.read_string("gravity 0 0 -9.81\ncloth_type f Et 5e5 mass 1.1 rho 1300 beta 0.01 break 1e5\n"
+                      "bag b type f circular 0 0 R 4 top 0.3 depth 2.5 cone 1 2 n 12 2 attach ground head 0.02 pump -20 0 100\n");
+        const bool rest = static_solve(c.m, 0.0).converged;
+        const double V0 = channel(c, "b_Vwater", 0.0);
+        const bool ok = run(c, 0.0, 15.0, 0.05);
+        const double V = channel(c, "b_Vwater", 15.0), level = channel(c, "b_level", 15.0);
+        check(rest && ok && V >= 0.0 && V < 0.01*V0, str("%.1f m3 at the start, %.3f m3 after 15 s with 20 m3/s", V0, V));
+        check(level > -4.0 && level < 0.1, str("level inside %.2f m", level));
+        size_t n = 0;
+        for(size_t k = told.str().find("b: empty"); k != std::string::npos; k = told.str().find("b: empty", k + 1)) ++n;
+        check(n == 1, str("told %.0f time", (double)n));
+    }
+
+    std::printf("states that do not fit\n");
+    {
+        // the state of a net does not go into one with other meshes, nor cut off
+        const std::string head = "gravity 0 0 -9.81\nnet_type t d 0.003 l 0.025 EA 1500 beta 0.01\ncurrent 0.3 0 0\nnet a type t circular 0 0 R 4 top 0 depth 4 cone 1 2 n ";
+        coral_case a, b, d;
+        for(coral_case *c : {&a, &b, &d}) c->msg_out = &quiet;
+        a.read_string(head + "12 2 attach ground\n");
+        b.read_string(head + "12 2 attach ground\n");
+        d.read_string(head + "12 3 attach ground\n");
+        for(coral_case *c : {&a, &b, &d}) c->m.initialize(0.0);
+        run(a, 0.0, 0.5, 0.05);
+        std::vector<double> s;
+        a.nets[0]->save_state(s);
+        size_t k = 0;
+        check(b.nets[0]->load_state(s, k) && k == s.size(), "the state of the same net is taken");
+        k = 0;
+        check(!d.nets[0]->load_state(s, k), "that of a net with fewer meshes is refused");
+        s.resize(s.size()/2);
+        k = 0;
+        check(!b.nets[0]->load_state(s, k), "half a state is refused");
+    }
+
+    std::printf("a line that softens\n");
+    {
+        // T = EA (s + k2 s^2) with k2 < 0 rises to EA/(4 |k2|) and stays there
+        coral_case c;
+        c.msg_out = &quiet;
+        c.read_string("gravity 0 0 0\nrope_type r d 0.02 mass 0.4 EA 1e5 k2 -2\nrope l type r a ground 0 0 0 b ground 15 0 0 L 10 n 1\n");
+        c.m.initialize(0.0);
+        const double T = channel(c, "l_Ta", 0.0);
+        check(std::fabs(T/12.5e3 - 1.0) < 1.0e-6, str("50 %% strain: %.1f N, largest of its law 12500 N", T));
+    }
+
     std::printf(nfail ? "%d FAILED\n" : "all passed\n", nfail);
     return nfail ? 1 : 0;
 }

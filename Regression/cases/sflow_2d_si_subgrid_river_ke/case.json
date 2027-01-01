@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_si_subgrid_river",
+ "np": 1,
+ "steps": 50,
+ "ctrl_set": {
+  "A 238": "0"
+ },
+ "ctrl_add": [
+  "A 260 1",
+  "N 43 1e-12",
+  "N 44 1e-13"
+ ],
+ "description": "sflow_2d_si_subgrid_river without the structures, with the k-epsilon model (A 260 1): the eddy viscosity at the faces of the raster.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "turbulence"
+ ],
+ "covers": [
+  "sflow_momentum_SI::sub_velocity with the eddy viscosity"
+ ],
+ "architect": "Hans Bihs"
+}

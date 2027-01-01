@@ -41,6 +41,7 @@ Architect: Hans Bihs
 #include"sflow_device_kernels.h"
 #include"sflow_device_si_kernels.h"
 #include"sflow_structures.h"
+#include"sflow_subgrid.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -178,6 +179,20 @@ void sflow_device::struc_begin()
         const bool up=(!sfirst && fabs(qo)>qs) ? qo>0.0 : c1.en>=c2.en;
         const double h=(up ? c1.en : c2.en) + df, hc=up ? c1.en + d1 : c2.en + d2;
 
+        //  subgrid bathymetry (A 237 1): the flow area of the face (sflow_momentum_SI::face_depth_sub)
+        if(sgh!=nullptr)
+        {
+            const bool su=(!sfirst && fabs(qo)>P.sgq) ? qo>0.0 : c1.en>=c2.en;
+            const double eu=su ? c1.en : c2.en, lu=su ? sgh->low(c1.i,c1.j) : sgh->low(c2.i,c2.j), zf=sgh->face_bot(a.dir,a.i,a.j);
+
+            if(eu-zf>P.a244 && eu-lu>1.01*P.a244)
+            {
+                hf(a.i,a.j)=sgh->area(a.dir,a.i,a.j,std::min(c1.en,c2.en)>zf ? 0.5*(c1.en + c2.en) : eu);
+                qf(a.i,a.j)=sfirst ? 0.5*(get(M,c1.q) + get(M,c2.q)) : qo;
+            }
+        }
+
+        else
         if(h>P.a244 && hc>1.01*P.a244)
         {
             hf(a.i,a.j)=h;

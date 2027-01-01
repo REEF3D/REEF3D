@@ -96,7 +96,7 @@ void sixdof_obj::ckpt_state(lexer *p, std::vector<double> &v)
     part([&](std::vector<double> &s){ if(pnetinter!=nullptr) pnetinter->ckpt_state(s); });
 
     // the acceleration of the last stage of the stabilised CFD coupling (am_cfd_)
-    part([&](std::vector<double> &s){ if(am_cfd_>0.0) s.assign(am_prev_.data(),am_prev_.data()+6); });
+    part([&](std::vector<double> &s){ if(am_cfd_>0.0 || acfd_on_) s.assign(am_prev_.data(),am_prev_.data()+6); });
     
     // the deforming body (X 195): the time of the deformation (the checkpoint is read before the
     // time of the run), the power of the deformation, the discrete recoil correction (X 196 2) and
@@ -170,8 +170,13 @@ bool sixdof_obj::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double
 
     int nm=0;
     r.i(nm);
-    for(int q=0; q<nm && r.ok; ++q)
-    part([&](const std::vector<double> &s, size_t &j){ if(q<(int)pmooring.size()) pmooring[q]->ckpt_restore(s,j); });
+    if(!r.ok || nm!=(int)pmooring.size())
+    return false;
+    bool lines_ok = true;
+    for(int q=0; q<nm; ++q)
+    part([&](const std::vector<double> &s, size_t &j){ lines_ok = pmooring[q]->ckpt_restore(s,j) && lines_ok; });
+    if(!lines_ok)
+    return false;
 
     int nl=0;
     r.i(nl);
@@ -270,4 +275,46 @@ bool sixdof_obj::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double
     update_fbvel(p,pgc);
 
     return r.ok;
+}
+
+// the last step of sixdof_obj_cfd::loads_in_time (checkpoints, the predicted copy of G 7 1)
+void sixdof_obj::lt_state(std::vector<double> &s) const
+{
+    s.push_back(double(lt_n_));
+    for(int q=0; q<6; ++q)
+    s.push_back(lt_F_(q));
+    for(int q=0; q<6; ++q)
+    s.push_back(lt_D_(q));
+    for(int q=0; q<3; ++q)
+    s.push_back(lt_c_(q));
+    for(int q=0; q<9; ++q)
+    s.push_back(lt_R_(q/3,q%3));
+    s.push_back(lt_t_[0]);
+    s.push_back(lt_t_[1]);
+    for(int q=0; q<6; ++q)
+    s.push_back(lt_dF_(q));
+}
+
+void sixdof_obj::lt_state_restore(const std::vector<double> &s, size_t j)
+{
+    // (not in older checkpoints)
+    if(s.size()<j+27)
+    return;
+
+    lt_n_ = int(s[j++]);
+    for(int q=0; q<6; ++q)
+    lt_F_(q) = s[j++];
+    for(int q=0; q<6; ++q)
+    lt_D_(q) = s[j++];
+    for(int q=0; q<3; ++q)
+    lt_c_(q) = s[j++];
+    for(int q=0; q<9; ++q)
+    lt_R_(q/3,q%3) = s[j++];
+    lt_t_[0] = s[j++];
+    lt_t_[1] = s[j++];
+    
+    lt_dF_.setZero();
+    if(s.size()>=j+6)
+    for(int q=0; q<6; ++q)
+    lt_dF_(q) = s[j++];
 }

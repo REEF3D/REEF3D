@@ -1,0 +1,32 @@
+{
+ "base": "cfd_2d_utube_pocket_ckpt",
+ "np": 1,
+ "steps": 60,
+ "same_as": "cfd_2d_utube_pocket_ckpt",
+ "chain": [
+  {
+   "case": "cfd_2d_utube_pocket_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_CFD_WSF",
+    "REEF3D_CFD_PressureProbe"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "40"
+ },
+ "description": "the restart of cfd_2d_utube_pocket_ckpt from step 40 (I 45 40): the pressure, the volume and the mass of the closed air pockets go on (F 41 2); regression.py ranks: bitwise the uninterrupted run.",
+ "tags": [
+  "2d",
+  "levelset",
+  "singlephase",
+  "closed",
+  "checkpoint",
+  "restart"
+ ],
+ "covers": [
+  "cfd_pocket_ckpt_restore"
+ ],
+ "architect": "Hans Bihs"
+}

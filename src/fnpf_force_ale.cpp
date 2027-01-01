@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"fnpf_force_ale.h"
+#include"gauge_ckpt.h"
 #include"gradient.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
@@ -60,6 +61,17 @@ void fnpf_force_ale::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 	ystart = p->originy;
 	xend = p->endx;
 	yend = p->endy;
+    nk = p->knoz;
+}
+
+void fnpf_force_ale::ckpt_state(std::vector<double> &v, ghostcell *pgc)
+{
+    gauge_ckpt_put(v,pgc,here(),{{un,nk},{vn,nk},{&etan,1}});
+}
+
+void fnpf_force_ale::ckpt_restore(const std::vector<double> &v, size_t &k)
+{
+    gauge_ckpt_get(v,k,here(),{{un,nk},{vn,nk},{&etan,1}});
 }
 
 void fnpf_force_ale::start(lexer *p, fdm_fnpf *c, ghostcell *pgc)

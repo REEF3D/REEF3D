@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_si_tl2_mb_zones",
+ "ctrl_set": {
+  "B 92": "31"
+ },
+ "ctrl_add": [
+  "B 95 0.025",
+  "B 139 1"
+ ],
+ "steps": 160,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "multiblock",
+  "waves",
+  "relaxation_zones"
+ ],
+ "description": "nhflow_3d_si_tl2_mb_zones with first-order irregular waves (B 92 31, seed B 139 1) and the factors of the zones for the time step (B 95): the CPU run of the device cases `_n60_2`, `_n60_3`.",
+ "architect": "Hans Bihs"
+}

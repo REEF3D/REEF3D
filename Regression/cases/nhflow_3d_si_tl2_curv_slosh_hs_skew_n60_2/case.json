@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_3d_si_tl2_curv_slosh_hs_skew",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_tl2_curv_slosh_hs_skew",
+ "same_as_rtol": 0.01,
+ "description": "nhflow_3d_si_tl2_curv_slosh_hs_skew on the reference device in single precision (N 60 2): the semi-implicit step of one curvilinear grid on the device.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "device"
+ ],
+ "architect": "Hans Bihs"
+}

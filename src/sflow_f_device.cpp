@@ -559,7 +559,8 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     // step): the fields of the output as those of the CPU. The step itself takes the water column it kept
     // (sflow_momentum_SI::si_restore), on the CPU as on the device. The explicit step with B 60 sets it on the device
     // (in every stage and before the sweep at the end of the step)
-    if((p->F50==2 || p->F50==3) && !(p->B60>=1 && !pdev->semi_implicit()))
+    // (subgrid bathymetry: not the level of the outflow)
+    if((p->F50==2 || p->F50==3) && b->sg==nullptr && !(p->B60>=1 && !pdev->semi_implicit()))
     {
         double wsfout = p->phimean;
 
@@ -1282,23 +1283,34 @@ void sflow_f::device_edges(lexer *p, fdm2D *b, ghostcell *pgc)
     pflow->discharge2D(p,b,pgc);
     pflow->inflow2D(p,b,pgc,b->U,b->V,b->bed,b->eta);
 
-    if(p->B60>=1)
+    // (the cells the level of a patch floods: edgewet)
+    b->edgewet.clear();
+
+    if(p->B60>=1 || pdev->edge_patches())
     pflow->waterlevel2D(p,b,pgc,b->eta);
+
+    pdev->set_edgewet(b->edgewet);
 
     for(int side=1; side<=4; ++side)
     if(pdev->edge_open(side))
     {
         const int di = side==1 ? -1 : side==2 ? 1 : 0;
         const int dj = side==3 ? -1 : side==4 ? 1 : 0;
-        const int kind = pdev->edge_kind(side);
-
         for(n=0; n<pdev->edge_cells(side); ++n)
         {
         i = side==1 ? 0 : side==2 ? p->knox-1 : n;
         j = side==3 ? 0 : side==4 ? p->knoy-1 : n;
 
+        const int kind = pdev->edge_kind(side,n);
         double hg = 0.0;
-        bool own = pflow->device_edge_level(p,side,i,j,hg);
+        bool own = kind==1 && pflow->device_edge_level(p,side,i,j,hg);
+
+        // a patch with a given water level (B 413, B 422: patchBC_waterlevel2D)
+        if(pdev->edge_fsf(side,n))
+        {
+        own = true;
+        hg = b->eta(i+di,j+dj) + b->depth(i,j);
+        }
 
         // the outflow side of B 60 with F 50 2/3: the level of the ghost cells of a wet cell
         if(kind==3 && (p->F50==2 || p->F50==3) && p->wet[IJ]==1)

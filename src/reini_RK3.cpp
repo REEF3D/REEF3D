@@ -161,6 +161,13 @@ void reini_RK3::start(fdm *a, lexer *p, field &f, ghostcell *pgc, ioflow* pflow)
         m = keep.data();
     }
 
+    // F 99: the zero level of f is held
+    const bool hold = (p->F99==1 && p->count>0);
+    if(hold && !(going && !ls0.empty()))
+    ls0.assign(f.V,f.V+long(p->imax)*p->jmax*p->kmax);
+    prdisc_band->hold(hold ? ls0.data() : nullptr);
+    going = false;
+
     // F 49: all pseudo-time steps on a device (reini_RK3_device.cpp); the first reinitialisation and
     // what the device does not take stay here
     if(p->F49>0 && p->count>0 && p->amr_patch==0)

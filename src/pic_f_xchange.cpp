@@ -114,6 +114,8 @@ void pic_f::xchange(lexer *p, ghostcell *pgc)
     if(p->M10==1)
     return;
 
+    dev_host();
+
     for(int pass=0; pass<8; ++pass)
     {
         std::vector<double> sendbuf[6], recvbuf[6];
@@ -263,6 +265,8 @@ void pic_f::halo(lexer *p, ghostcell *pgc, std::vector<double> &H, bool vel)
             }
         };
 
+        dev_pull();
+
         for(const auto &q : P)
         {
         const double r[NH+12] = {q.x,q.y,q.z,q.vol,q.u,q.v,q.w,q.b[0],q.b[1],q.b[2],q.b[3],q.b[4],q.b[5],q.b[6],q.b[7],q.b[8]};
@@ -336,27 +340,44 @@ void pic_f::order(lexer *p)
 {
     pic_lap lap(pic_lap::ORDER);
 
-    if(p->j_dir==0 || p->count%20!=0 || P.empty())
+    if(p->j_dir==0 || p->count%20!=0 || number()==0)
     return;
+
+    // on the device (N 60) they are in order
+    if(pd!=nullptr && !dev_held())
+    return;
+
+    dev_host();
 
     const int n = p->knox*p->knoy*p->knoz;
     std::vector<int> first(size_t(n)+1,0), at(P.size());
 
-    for(size_t m=0; m<P.size(); ++m)
+    each([&](size_t s, size_t e)
+    {
+    for(size_t m=s; m<e; ++m)
     {
         const int ci = std::min(std::max(cell(p->XN,p->knox,P[m].x),0),p->knox-1);
         const int cj = std::min(std::max(cell(p->YN,p->knoy,P[m].y),0),p->knoy-1);
         const int ck = std::min(std::max(cell(p->ZN,p->knoz,P[m].z),0),p->knoz-1);
         at[m] = lid(p,ci,cj,ck);
-        ++first[at[m]+1];
     }
+    });
+
+    for(int l : at)
+    ++first[l+1];
 
     for(int l=0; l<n; ++l)
     first[l+1] += first[l];
 
     std::vector<pic_data> Q(P.size());
-    for(size_t m=0; m<P.size(); ++m)
-    Q[first[at[m]]++] = P[m];
+    for(int &l : at)
+    l = first[l]++;
+
+    each([&](size_t s, size_t e)
+    {
+    for(size_t m=s; m<e; ++m)
+    Q[at[m]] = P[m];
+    });
 
     P.swap(Q);
 }

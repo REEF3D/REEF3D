@@ -58,6 +58,10 @@ namespace coral
 {
     class solid_part;
 
+    // the pressure on a plane triangle below the water: p at its corners x, h their height above the water (> 0: dry); f: the
+    // forces on the corners. Returns the wet area
+    double wet_triangle(const Vec3 x[3], const double p[3], const double h[3], Vec3 f[3]);
+
     struct solid_water_settings
     {
         double rho = 1025.0, g = 9.81;

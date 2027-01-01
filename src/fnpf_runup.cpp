@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"fnpf_runup.h"
+#include"gauge_ckpt.h"
 #include"gradient.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
@@ -50,12 +51,23 @@ void fnpf_runup::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
     // Ini eta
 	etan = p->wd;
+    un = vn = 0.0;
 
     // Ini processor boundaries
 	xstart = p->originx;
 	ystart = p->originy;
 	xend = p->endx;
 	yend = p->endy;
+}
+
+void fnpf_runup::ckpt_state(std::vector<double> &v, ghostcell *pgc)
+{
+    gauge_ckpt_put(v,pgc,here(),{{&un,1},{&vn,1},{&etan,1}});
+}
+
+void fnpf_runup::ckpt_restore(const std::vector<double> &v, size_t &k)
+{
+    gauge_ckpt_get(v,k,here(),{{&un,1},{&vn,1},{&etan,1}});
 }
 
 void fnpf_runup::start(lexer *p, fdm_fnpf *c, ghostcell *pgc)

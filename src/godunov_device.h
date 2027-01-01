@@ -78,6 +78,10 @@ public:
     bool arrays(int c, cfd_device *&view, long &oun, long &oconv, long &bflag) const;
     void fetch(lexer*, fdm*, int ipol);
 
+    // PIC (F 81 1): no convection on the grid. The velocities and the flags of the loop go to the device as in start() and
+    // the result is 0 there, for the predictor. Nothing without keep_result
+    void still(lexer*, field&, int, field&, field&, field&);
+
     // the advecting velocities held on the device for the components of this step (hold): where they
     // lie, if they are the fields u, v, w - for a kernel of another scheme that reads the same
     // velocities (the cross terms of the diffusion)
@@ -85,8 +89,9 @@ public:
 
     // N 59: as godunov
     // kept here for the kernels and handed on to the CPU scheme, which takes over if the device fails
-    void consistent_set(field *phi, double dtu) override;
+    void consistent_set(field *phi, double dtu, bool mid=false) override;
     bool consistent() const override {return true;}
+    void lost_to(double *l) override;
 
     // the fields of the calls in between are sent once
     void hold(bool on) override;
@@ -109,10 +114,14 @@ private:
     lexer *plex = nullptr;
     bool holding = false, held = false;
     bool keepres = false, kept = false;
+    bool nil = false;               // the result on the device is 0 (still)
+    void loop_bytes(lexer*, int ipol);
     const double *hU = nullptr, *hV = nullptr, *hW = nullptr;
 
     field *cphi = nullptr;          // N 59: consistent_set
     double cdt = 0.0;
+    bool cmid = false;
+    double *lost = nullptr;         // N 70: lost_to (the CPU scheme)
 
     // the flags of the four loops as bytes, and the flags they were made from: written again only when
     // these change (writing the bytes waits for the kernels in the queue)

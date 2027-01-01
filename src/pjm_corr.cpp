@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"forcing_share.h"
 #include"solid_aperture.h"
 #include"lexer.h"
+#include"cfd_share.h"
 #include"cfd_ghost_device.h"
 #include"fdm.h" 
 #include"ghostcell.h"
@@ -53,12 +54,6 @@ Architect: Hans Bihs
 #include<array>
 #include<vector>
 
-namespace
-{
-    // the face densities of the projection that is running (one projection at a time)
-    face_density facedens;
-}
-
 // REEF3D_CFD_DEVICE_TIME=1: where the time of the projection goes (rank 0, at the steps of P 12)
 namespace
 {
@@ -78,7 +73,7 @@ namespace
     }
 }
  
-pjm_corr::pjm_corr(lexer* p, fdm *a, ghostcell *pgc, heat *&pheat, concentration *&pconc) : pcorr(p), pn(p), pressure_reference(p)
+pjm_corr::pjm_corr(lexer* p, fdm *a, ghostcell *pgc, heat *&pheat, concentration *&pconc) : pcorr(p), pn(p), pressure_reference(p), facedens(*new face_density)
 {
     comp_ini(p);
 
@@ -125,6 +120,10 @@ pjm_corr::pjm_corr(lexer* p, fdm *a, ghostcell *pgc, heat *&pheat, concentration
 
 pjm_corr::~pjm_corr()
 {
+    if(face_density::current==&facedens)
+    face_density::current = nullptr;
+
+    delete &facedens;
 }
 
 void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pgc, ioflow *pflow, field& uvel, field& vvel, field& wvel, double alpha)
@@ -173,6 +172,13 @@ void pjm_corr::start(fdm* a,lexer*p, poisson* ppois,solver* psolv, ghostcell* pg
 
 	if(p->mpirank==0 && (p->count%p->P12==0))
 	cout<<"piter: "<<p->solveriter<<"  ptime: "<<setprecision(3)<<ptime<<endl;
+}
+
+static void body_press_extend(lexer*, fdm*, ghostcell*, int);
+
+static bool body_press_on(const lexer *p)
+{
+    return p->X10>0 && p->X198==0 && (p->X49>0 || p->N40==5 || p->N40==6);
 }
 
 // The projection on the device (pjm_corr_device.h): the host sets the ghost cells of the velocities
@@ -257,6 +263,10 @@ bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, fi
     if(!gfm_single(p))
     reference_start(p,a,pgc);
     cfd_host_start4(p,pgc,a->press,gcval_press);
+
+    // (the pressure inside the floating bodies, as in amr_finish)
+    if(body_press_on(p))
+    body_press_extend(p,a,pgc,gcval_press);
     prj_lap(PT_PRESS);
 
     return true;
@@ -315,7 +325,15 @@ static void body_press_extend(lexer *p, fdm *a, ghostcell *pgc, int gcval)
     const bool single = gfm_single(p);
 
     std::vector<std::array<int,3>> cell;
-    LOOP
+    int b[6] = {0,p->knox,0,p->knoy,0,p->knoz};
+    // (N 60: only around the hull)
+    if(p->N60>0 && p->mpi_size==1 && p->amr_patch==0)
+    cfd_body_box::hull(a->fb.V,b);
+
+    for(i=b[0]; i<b[1]; ++i)
+    for(j=b[2]; j<b[3]; ++j)
+    for(k=b[4]; k<b[5]; ++k)
+    PCHECK
     if(a->fb(i,j,k)<0.0 && (!single || pic_gfm_water(p,a,i,j,k)))
     cell.push_back({i,j,k});
 
@@ -393,10 +411,14 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
     // (not with X 198: the bodies take their motion from the predicted velocity inside the hull, and the pressure there
     // is part of it.  Not with the stages of N 40 2, 3, 4 and the open projection: the light box stopped with them all the
     // same, later, and a swimming fish was 7 % slower, further from X 198 2)
-    if(p->X10>0 && p->X198==0 && (p->X49>0 || p->N40==5 || p->N40==6))
+    if(body_press_on(p))
     body_press_extend(p,a,pgc,gcval_press);
 
     prj_lap(PT_PRESS);
+
+    // mesh refinement: the cells around the grids may have been filled since amr_prepare
+    if(p->G1>0 && !facedens.made(p,a))
+    facedens.drop();
     
 	ucorr(p,a,uvel,alpha);
 	vcorr(p,a,vvel,alpha);
@@ -672,7 +694,7 @@ bool pjm_corr::device_projection(lexer *p)
 
 bool pjm_corr::pgrad_level_set(lexer *p)
 {
-    return p->F81!=1 && p->F41!=2 && p->j_dir==1 && p->G1==0 && dynamic_cast<density_f*>(pd)!=nullptr;
+    return p->F41!=2 && p->j_dir==1 && p->G1==0 && dynamic_cast<density_f*>(pd)!=nullptr;
 }
 
 void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)

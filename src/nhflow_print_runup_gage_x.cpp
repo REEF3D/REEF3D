@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include"wave_interface.h"
+#include"reefckpt.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -54,7 +55,8 @@ nhflow_print_runup_gage_x::nhflow_print_runup_gage_x(lexer *p, fdm_nhf *d, ghost
 		// open file
 		sprintf(name,"./REEF3D_NHFLOW_RUNUP/REEF3D-NHFLOW-runup-x.dat");
 
-		wsfout.open(name);
+		if(!reefckpt_open(wsfout,name,p->I45))   // I 45: continued
+		return;
 
 		wsfout<<"number of runup-probes:  "<<p->P133<<endl<<endl;
 		wsfout<<"line_No     y_coord"<<endl;

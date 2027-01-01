@@ -1,0 +1,18 @@
+{
+ "base": "nhflow_3d_si_tl2_curv_slosh_wavy",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_si_tl2_curv_slosh_wavy",
+ "same_as_rtol": 0.001,
+ "description": "nhflow_3d_si_tl2_curv_slosh_wavy on the reference device in double precision (N 60 3): the semi-implicit step of one curvilinear grid on the device.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "nonhydrostatic",
+  "device"
+ ],
+ "architect": "Hans Bihs"
+}

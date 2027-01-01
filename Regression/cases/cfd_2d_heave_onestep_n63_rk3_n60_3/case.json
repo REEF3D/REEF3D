@@ -4,7 +4,9 @@
   "N 60 3"
  ],
  "same_as": "cfd_2d_heave_onestep_n63_rk3",
- "description": "`cfd_2d_heave_onestep_n63_rk3` with N 60 3: the stages of the level set kept on the device (`weno_hj_df_device::ls_stages`) while the body moves, the lists of the cells that go back and forth made again when the flags change; `same_as` the CPU run bit for bit",
+ "same_as_rtol": 1e-06,
+ "same_as_atol": 1e-09,
+ "description": "`cfd_2d_heave_onestep_n63_rk3` with N 60 3: the stages of the level set kept on the device (`weno_hj_df_device::ls_stages`) while the body moves, the lists of the cells that go back and forth made again when the flags change; `same_as` the CPU run within 1e-6: the level set of the body is reinitialised in the cells around the hull only (sixdof_obj_cfd::cast_box)",
  "tags": [
   "2d",
   "6dof",

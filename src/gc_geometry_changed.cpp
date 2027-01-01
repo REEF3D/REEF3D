@@ -33,7 +33,7 @@ Author: Hans Bihs
 // only through these comparisons: solid, topo against 0 and against psi = -X41*dx (G5), fb against 0.
 // geometry_changed() stores them per cell and returns true when any of them changed on any rank
 // since the last call (always true on the first call), so the rebuild can be skipped otherwise.
-bool ghostcell::geometry_changed(lexer *p, fdm *a)
+bool ghostcell::geometry_changed(lexer *p, fdm *a, const int *box)
 {
     // the patches of the mesh refinement (rank-local work, comms off) share this ghostcell: no
     // signature per grid, always rebuild. A run on one rank has the exchanges off as well
@@ -52,6 +52,30 @@ bool ghostcell::geometry_changed(lexer *p, fdm *a)
     static std::vector<double> ks, kt, kf;
     static const fdm *kowner = nullptr;
     const size_t nb = size_t(size)*sizeof(double);
+
+    // one body that moves, no solids and no bed: the cells it has written since the last call (cfd_body_box)
+    if(box!=nullptr && (int)geo_sig.size()==size)
+    {
+        for(i=box[0]; i<box[1]; ++i)
+        for(j=box[2]; j<box[3]; ++j)
+        for(k=box[4]; k<box[5]; ++k)
+        PBASECHECK
+        {
+            const double f = a->fb.V[IJK];
+            const uint16_t sig = (geo_sig[IJK] & 0xff) | (f<0.0)<<8 | (f>0.0)<<9;
+
+            if(geo_sig[IJK]!=sig)
+            {
+            geo_sig[IJK]=sig;
+            changed=1;
+            }
+        }
+
+        // (the copies of the level sets are not kept up)
+        kowner = nullptr;
+
+    return changed>0;
+    }
 
     // nothing in the run moves them (N 60 on one rank)
     if(keepon && kowner==a && (int)geo_sig.size()==size && cfd_geometry_fixed(p))

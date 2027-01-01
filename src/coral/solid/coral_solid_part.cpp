@@ -602,6 +602,31 @@ void solid_part::add_surface_forces(const model &m, const std::vector<Vec3> &F, 
     if(nm_) q.segment(m.coord_dof(c0_), nm_) += g.tail(nm_);
 }
 
+VecX solid_part::interface_forces(const model &m) const
+{
+    std::vector<bstate> s;
+    gather(m, s);
+    VecX fb, fq;
+    compute(s, m.cq.segment(c0_, nm_), m.cv.segment(c0_, nm_), m.ca.segment(c0_, nm_), fb, fq);
+    return fb;
+}
+
+VecX solid_part::interface_forces(const model &m, const std::vector<Vec3> &F) const
+{
+    std::vector<bstate> s;
+    gather(m, s);
+    const Mat3 R = s[frame_].R*Rr_[frame_].transpose();
+    VecX fl(3*nsurface());
+    for(int k=0; k<nsurface(); ++k) fl.segment<3>(3*k) = R.transpose()*F[k];
+    VecX g = Us_.leftCols(nR_).transpose()*fl;
+    for(size_t i=0; i<ib_.size(); ++i)
+    {
+        g.segment<3>(6*i) = R*g.segment<3>(6*i);
+        g.segment<3>(6*i+3) = s[i].R.transpose()*(R*g.segment<3>(6*i+3));
+    }
+    return g;
+}
+
 int solid_part::surface_node(const Vec3 &p) const
 {
     int k = 0;

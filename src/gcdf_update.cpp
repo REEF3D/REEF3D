@@ -27,10 +27,28 @@ void gc_flag_periodic(lexer*,int*);
 #include"cfd_share.h"
 #include"fdm.h"
 #include"fieldint4.h"
+#include"solid_aperture.h"
+#include"wall_cut.h"
+#include"solid_closed.h"
 
-void ghostcell::gcdf_update(lexer *p, fdm *a)
+// box (cfd_body_box; one rank, one body that moves, no solids and no bed): the flags in the cells it has written, and
+// the lists from these cells and the ones around them, for there is no other surface
+void ghostcell::gcdf_update(lexer *p, fdm *a, const int *box)
 {
     cfd_flags_touched();
+
+    int b[6] = {0,p->knox,0,p->knoy,0,p->knoz}, g[6] = {0,p->knox,0,p->knoy,0,p->knoz};
+
+    if(box!=nullptr)
+    for(int d=0; d<3; ++d)
+    {
+        g[2*d]   = MAX(box[2*d]-1,0);
+        g[2*d+1] = MIN(box[2*d+1]+1,g[2*d+1]);
+        b[2*d]   = box[2*d];
+        b[2*d+1] = box[2*d+1];
+    }
+
+    #define GBOXLOOP(c) for(i=c[0]; i<c[1]; ++i) for(j=c[2]; j<c[3]; ++j) for(k=c[4]; k<c[5]; ++k) PBASECHECK
 
     gcbl_reset_all(p);
 
@@ -81,7 +99,7 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
 
     // -----------------------------------------------------------
     // FLAGSF
-    BASELOOP
+    GBOXLOOP(b)
     {
     if((a->fb(i,j,k)>0.0 || p->X10==0) && (a->solid(i,j,k)>0.0 || p->solidread==0) && (a->topo(i,j,k)>0.0 || p->toporead==0))
     p->flagsf4[IJK]=1;
@@ -111,7 +129,7 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
             && kk+p->origin_k>=0 && kk+p->origin_k<p->gknoz;
     };
 
-    if(!do_comms)
+    if(!do_comms && box==nullptr)
     for(i=p->imin; i<p->imin+p->imax; ++i)
     for(j=p->jmin; j<p->jmin+p->jmax; ++j)
     for(k=p->kmin; k<p->kmin+p->kmax; ++k)
@@ -124,7 +142,38 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     p->flagsf4[IJK]=-1;
     }
 
-    BASELOOP
+    // D 1 2: the walls of the velocity components are their closed faces (as DF1-3, solid_forcing_flag_update).  With the
+    // centre of the cell a face that is open but next to a cell with its centre in the solid was a wall: on a slope
+    // the wall law acted on the face above it, the diffusion between the two was cut, and the water in the cut cell
+    // slid along the wall without friction
+    if(p->D1==2 && (p->solidread>0 || p->topoforcing>0))
+    solid_aperture_update(p,a,this);
+
+    const bool cut = wall_cut_active(p,a);
+
+    auto closed = [&](double ap, int di, int dj, int dk)
+    {
+        if(ap==0.0)
+        return true;
+        for(int s=0; s<2; ++s)
+        {
+            const int ii = i+s*di, jj = j+s*dj, kk = k+s*dk;
+            if((p->X10==1 && a->fb(ii,jj,kk)<0.0) || (p->toporead>0 && p->topoforcing==0 && a->topo(ii,jj,kk)<0.0))
+            return true;
+        }
+        return false;
+    };
+
+    auto cutflags = [&]()
+    {
+        if(!cut)
+        return;
+        p->flagsf1[IJK] = closed(a->apx(i,j,k),1,0,0) ? -1 : 1;
+        p->flagsf2[IJK] = closed(a->apy(i,j,k),0,p->j_dir,0) ? -1 : 1;
+        p->flagsf3[IJK] = closed(a->apz(i,j,k),0,0,1) ? -1 : 1;
+    };
+
+    GBOXLOOP(g)
     {
     p->flagsf1[IJK]=p->flagsf4[IJK];
     p->flagsf2[IJK]=p->flagsf4[IJK];
@@ -138,6 +187,8 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     
     if(p->flagsf4[IJK]>0 && p->flagsf4[IJKp1]<0)
     p->flagsf3[IJK]=-1;
+
+    cutflags();
     }
     
     flagx(p,p->flagsf1);
@@ -149,7 +200,7 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     gc_flag_periodic(p,p->flagsf3);
     
     
-    if(!do_comms)
+    if(!do_comms && box==nullptr)
     for(i=p->imin; i<p->imin+p->imax; ++i)
     for(j=p->jmin; j<p->jmin+p->jmax; ++j)
     for(k=p->kmin; k<p->kmin+p->kmax; ++k)
@@ -167,6 +218,9 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
 
     if(p->flagsf4[IJK]>0 && k+1<p->kmin+p->kmax && p->flagsf4[IJKp1]<0)
     p->flagsf3[IJK]=-1;
+
+    if(i+1<p->imin+p->imax && j+1<p->jmin+p->jmax && k+1<p->kmin+p->kmax)
+    cutflags();
     }
 
     // -----------------------------------------------------------
@@ -175,7 +229,7 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     
     
     // gcdf count
-    BASELOOP
+    GBOXLOOP(g)
     if(p->flagsf4[IJK]>0)
     {
      
@@ -208,7 +262,7 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     // assign gcdf entries
     count=0;
     
-    BASELOOP
+    GBOXLOOP(g)
     if(p->flagsf4[IJK]>0)
     {
         if(p->flagsf4[Im1JK]<0)
@@ -272,39 +326,50 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
         }       
     }
     
-    fieldint4 cval(p);
-    
-    count=0;
+    // the numbers of the cells (one rank: kept, they change with flag4 only)
+    static std::vector<int> cvk;
+    static const fdm *cvo = nullptr;
+    const long size = long(p->imax)*p->jmax*p->kmax;
 
-    BASELOOP
-	{
-    cval(i,j,k)=count;
-    
-    ++count;
-	}
-    
-    GC4LOOP
+    if(box==nullptr || cvo!=a || long(cvk.size())!=size)
     {
-    i=p->gcb4[n][0];
-    j=p->gcb4[n][1];
-    k=p->gcb4[n][2];
-	p->gcb4[n][5]=cval(i,j,k);
-	}
-    
+        cvk.assign(size_t(size),0);
+        cvo = a;
+        count=0;
+
+        BASELOOP
+        {
+        cvk[size_t(IJK)]=count;
+
+        ++count;
+        }
+
+        GC4LOOP
+        {
+        i=p->gcb4[n][0];
+        j=p->gcb4[n][1];
+        k=p->gcb4[n][2];
+        p->gcb4[n][5]=cvk[size_t(IJK)];
+        }
+    }
 
     GCDF4LOOP
     {
     i=p->gcdf4[n][0];
     j=p->gcdf4[n][1];
     k=p->gcdf4[n][2];
-	p->gcdf4[n][5]=cval(i,j,k);
-	}
-    
-    
+    p->gcdf4[n][5]=cvk[size_t(IJK)];
+    }
+
+
     // -----------------------
     // flagsf1
     
-    BASELOOP
+    // (each list from 0: with the number of cells, or of the list before, left in it a list had that many entries too
+    // many, empty ones at first; after the faces became fewer, a moving bed or body, the last ones of before)
+    count=0;
+    
+    GBOXLOOP(g)
     if(p->flagsf1[IJK]>0)
     {
      
@@ -337,7 +402,7 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     // assign gcdf entries
     count=0;
     
-    BASELOOP
+    GBOXLOOP(g)
     if(p->flagsf1[IJK]>0)
     {
         if(p->flagsf1[Im1JK]<0)
@@ -403,7 +468,9 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     
     // -----------------------
     // flagsf2
-     BASELOOP
+    count=0;
+    
+    GBOXLOOP(g)
     if(p->flagsf2[IJK]>0)
     {
      
@@ -436,7 +503,7 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     // assign gcdf entries
     count=0;
     
-    BASELOOP
+    GBOXLOOP(g)
     if(p->flagsf2[IJK]>0)
     {
         if(p->flagsf2[Im1JK]<0)
@@ -502,8 +569,9 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     
     // -----------------------
     // flagsf3
+    count=0;
     
-    BASELOOP
+    GBOXLOOP(g)
     if(p->flagsf3[IJK]>0)
     {
      
@@ -536,7 +604,7 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
     // assign gcdf entries
     count=0;
     
-    BASELOOP
+    GBOXLOOP(g)
     if(p->flagsf3[IJK]>0)
     {
         if(p->flagsf3[Im1JK]<0)
@@ -600,5 +668,5 @@ void ghostcell::gcdf_update(lexer *p, fdm *a)
         }       
     }
 
-
+    #undef GBOXLOOP
 }

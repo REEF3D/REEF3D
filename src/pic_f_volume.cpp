@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"pic_gfm.h"
 #include"pjm_corr_device.h"
 #include"solid_closed.h"
+#include"cfd_ghost_device.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -116,10 +117,11 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
     if(vnorm.empty() || p->X10>0 || pic_dem_bodies(p))
     volume_support(p,a);
 
-    r.assign(vnorm.size(),0.0);
+    filled(r,vnorm.size(),0.0);
     const bool d3 = p->j_dir==1;
 
-    auto deposit = [&](double x, double y, double z, double vol)
+    // (to the cells lo ... hi-1 along x)
+    auto deposit = [&](int lo, int hi, double x, double y, double z, double vol) __attribute__((noinline))
     {
         // beyond an open boundary (F 76 1, B 60)
         if(x<xglo_s || x>=xglo_e)
@@ -128,6 +130,8 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
         int i0, j0=0, k0, in;
         double tx, ty=0.0, tz, tn;
         place(p,0,x,i0,tx,in,tn);
+        if(i0+1<lo || i0>=hi)
+        return;
         if(d3)
         place(p,1,y,j0,ty,in,tn);
         place(p,2,z,k0,tz,in,tn);
@@ -135,7 +139,7 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
         const double wx[2] = {1.0-tx, tx}, wy[2] = {1.0-ty, ty}, wz[2] = {1.0-tz, tz};
 
         for(int ia=0; ia<2; ++ia)
-        if(i0+ia>=0 && i0+ia<p->knox)
+        if(i0+ia>=lo && i0+ia<hi)
         for(int ib=0; ib<(d3 ? 2 : 1); ++ib)
         if(j0+ib>=0 && j0+ib<p->knoy)
         for(int ic=0; ic<2; ++ic)
@@ -143,22 +147,49 @@ void pic_f::volume_density(lexer *p, fdm *a, ghostcell *pgc, std::vector<double>
         r[lid(p,i0+ia,j0+ib,k0+ic)] += vol*(wx[ia]*wy[ib]*wz[ic]);
     };
 
-    for(const auto &q : P)
-    deposit(q.x,q.y,q.z,q.vol);
+    auto sums = [&]()
+    {
+    slabs(p,0,p->knox,2,0.0,[&](int lo, int hi, auto part)
+    {
+        part([&](const pic_data *q, const pic_data *e)
+        {
+            for(; q<e; ++q)
+            deposit(lo,hi,q->x,q->y,q->z,q->vol);
+        });
+    });
+    };
+
+    // on the device (N 60)
+    if(dev_density(p,r))
+    {
+        if(dev_check())
+        {
+        std::vector<double> d(r.size(),0.0);
+        d.swap(r);
+        sums();
+        dev_say("density",d,r);
+        d.swap(r);
+        }
+    }
+    else
+    sums();
 
     std::vector<double> H;
     halo(p,pgc,H);
 
     for(size_t m=0; m+NH<=H.size(); m+=NH)
-    deposit(H[m],H[m+1],H[m+2],H[m+3]);
+    deposit(0,p->knox,H[m],H[m+1],H[m+2],H[m+3]);
 
-    for(int ci=0; ci<p->knox; ++ci)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int ci=i0; ci<i1; ++ci)
     for(int cj=0; cj<p->knoy; ++cj)
     for(int ck=0; ck<p->knoz; ++ck)
     {
         const int l = lid(p,ci,cj,ck);
         r[l] = vnorm[l]>0.25*cellvolume(p,ci,cj,ck)*(porous ? std::min(1.0,a->porosity(ci,cj,ck)) : 1.0) ? r[l]/vnorm[l] : 1.0;
     }
+    });
 }
 
 void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
@@ -168,7 +199,7 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     if(!flipmode)
     return;
 
-    std::vector<double> r;
+    std::vector<double> &r = tmp_r;
     volume_density(p,a,pgc,r);
 
     // the matrix of the pressure in the water, with the density of the water everywhere
@@ -177,7 +208,7 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     LOOP
     q(i,j,k) = 0.0;
 
-    pgc->start4(p,q,40);
+    cfd_host_start4(p,pgc,q,40);
 
     const double N44 = p->N44;
     const double tol = std::max(N44,1.0e-3);
@@ -217,7 +248,7 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
     p->solveriter = iter;
     }
 
-    pgc->start4(p,q,40);
+    cfd_host_start4(p,pgc,q,40);
 
     pic_lap laps(pic_lap::SHIFT);
 
@@ -230,15 +261,22 @@ void pic_f::volume_correct(lexer *p, fdm *a, ghostcell *pgc)
         std::fill(wo->V+s,wo->V+e,0.0);
     });
 
-    ULOOP
-    (*uo)(i,j,k) = solid_face_closed(p,a,i,j,k,1,0,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,1,0,0,p->DXP[IP])/p->W1*facedarcy(p,a,0,i,j,k);
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    {
+        if(i<p->knox-p->ulast && p->flag1[IJK]>0)
+        (*uo)(i,j,k) = solid_face_closed(p,a,i,j,k,1,0,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,1,0,0,p->DXP[IP])/p->W1*facedarcy(p,a,0,i,j,k);
 
-    if(p->j_dir==1)
-    VLOOP
-    (*vo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,1,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,1,0,p->DYP[JP])/p->W1*facedarcy(p,a,1,i,j,k);
+        if(p->j_dir==1 && j<p->knoy-p->vlast && p->flag2[IJK]>0)
+        (*vo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,1,0) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,1,0,p->DYP[JP])/p->W1*facedarcy(p,a,1,i,j,k);
 
-    WLOOP
-    (*wo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,0,1) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,0,1,p->DZP[KP])/p->W1*facedarcy(p,a,2,i,j,k);
+        if(k<p->knoz-p->wlast && p->flag3[IJK]>0)
+        (*wo)(i,j,k) = solid_face_closed(p,a,i,j,k,0,0,1) ? 0.0 : -pic_gfm_grad(p,a,q,i,j,k,0,0,1,p->DZP[KP])/p->W1*facedarcy(p,a,2,i,j,k);
+    }
+    });
 
     for(int c=0; c<3; ++c)
     if(!carried[c].empty())
@@ -279,8 +317,31 @@ void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r, bool m
         return false;
     };
 
-    int n=0;
-    LOOP
+    // the rows of the planes
+    std::vector<int> row(p->knox+1,0);
+
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    if(p->flag4[IJK]>0)
+    ++row[i+1];
+    });
+
+    for(int i=0; i<p->knox; ++i)
+    row[i+1] += row[i];
+
+    inzone(p,p->XP[marge],p->YP[marge]);
+
+    planes(p,[&](int i0, int i1)
+    {
+    int n = row[i0];
+
+    for(int i=i0; i<i1; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    for(int k=0; k<p->knoz; ++k)
+    if(p->flag4[IJK]>0)
     {
         double s = 0.0;
 
@@ -307,59 +368,83 @@ void pic_f::volume_source(lexer *p, fdm *a, const std::vector<double> &r, bool m
         a->rhsvec.V[n] = s;
         ++n;
     }
+    });
 }
 
 // the particles by the displacement in uo, vo, wo
 void pic_f::volume_move(lexer *p, fdm *a)
 {
-    for(auto &t : P)
+    std::vector<pic_data> Q;
+    if(dev_check() && dev_use(p))
+    Q = dev_copy();
+
+    if(dev_shift(p,a))
     {
-        if(t.x<xglo_s)
-        continue;
-
-        const double x0=t.x, y0=t.y, z0=t.z;
-        const double por = pore(p,a,x0,y0,z0);
-        const places at = locate(p,x0,y0,z0);
-        double dx,dy,dz;
-        value3(p,*uo,*vo,*wo,at,dx,dy,dz);
-        dx /= por;
-        dy /= por;
-        dz /= por;
-        const double d = std::sqrt(dx*dx + dy*dy + dz*dz);
-
-        if(d<=0.0)
-        continue;
-
-        // at most half a cell
-        const double f = std::min(1.0, 0.5*p->DXM/d);
-        double x = x0+f*dx, y = y0+f*dy, z = z0+f*dz;
-
-        if(x>=xglo_e || x<xglo_s || !domain(p,x,y,z))
-        continue;
-
-        const places to = locate(p,x,y,z);
-
-        if(blocked(p,a,x,y,z,to))
-        continue;
-
-        // not a drop at a solid: with the few sub-cells of the fluid around it, it counts as water that is too dense, and was
-        // lifted in every step by as much as it fell, while its velocity grew
-        double fd, nd[3];
-
-        if(drop_at_solid(p,a,t,at,fd,nd))
-        continue;
-
-        t.x = x;
-        t.y = y;
-        t.z = z;
-
-        double u0,v0,w0,u1,v1,w1;
-        value3(p,*uw,*vw,*ww,at,u0,v0,w0);
-        value3(p,*uw,*vw,*ww,to,u1,v1,w1);
-
-        t.u += u1-u0;
-        if(p->j_dir==1)
-        t.v += v1-v0;
-        t.w += w1-w0;
+        if(dev_check())
+        {
+        for(auto &t : Q)
+        volume_move_one(p,a,t);
+        dev_say("volume shift",dev_copy(),Q);
+        }
+        return;
     }
+
+    dev_host();
+
+    each([&](size_t s, size_t e)
+    {
+    for(size_t n=s; n<e; ++n)
+    volume_move_one(p,a,P[n]);
+    });
+}
+
+void pic_f::volume_move_one(lexer *p, fdm *a, pic_data &t)
+{
+    if(t.x<xglo_s)
+    return;
+
+    const double x0=t.x, y0=t.y, z0=t.z;
+    const double por = pore(p,a,x0,y0,z0);
+    const places at = locate(p,x0,y0,z0);
+    double dx,dy,dz;
+    value3(p,*uo,*vo,*wo,at,dx,dy,dz);
+    dx /= por;
+    dy /= por;
+    dz /= por;
+    const double d = std::sqrt(dx*dx + dy*dy + dz*dz);
+
+    if(d<=0.0)
+    return;
+
+    // at most half a cell
+    const double f = std::min(1.0, 0.5*p->DXM/d);
+    double x = x0+f*dx, y = y0+f*dy, z = z0+f*dz;
+
+    if(x>=xglo_e || x<xglo_s || !domain(p,x,y,z))
+    return;
+
+    const places to = locate(p,x,y,z);
+
+    if(blocked(p,a,x,y,z,to))
+    return;
+
+    // not a drop at a solid: with the few sub-cells of the fluid around it, it counts as water that is too dense, and was
+    // lifted in every step by as much as it fell, while its velocity grew
+    double fd, nd[3];
+
+    if(drop_at_solid(p,a,t,at,fd,nd))
+    return;
+
+    t.x = x;
+    t.y = y;
+    t.z = z;
+
+    double u0,v0,w0,u1,v1,w1;
+    value3(p,*uw,*vw,*ww,at,u0,v0,w0);
+    value3(p,*uw,*vw,*ww,to,u1,v1,w1);
+
+    t.u += u1-u0;
+    if(p->j_dir==1)
+    t.v += v1-v0;
+    t.w += w1-w0;
 }

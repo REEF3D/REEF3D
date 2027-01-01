@@ -76,7 +76,9 @@ void pic_f::redistance(lexer *p, fdm *a, const std::vector<char> &inband)
             && p->flag4[cell_index(p,i,j,k)]>0;
     };
 
-    for(int i=ilo; i<=ihi; ++i)
+    auto closest = [&](int i0, int i1)
+    {
+    for(int i=ilo+i0; i<ilo+i1; ++i)
     for(int j=jlo; j<=jhi; ++j)
     for(int k=klo; k<=khi; ++k)
     {
@@ -151,12 +153,17 @@ void pic_f::redistance(lexer *p, fdm *a, const std::vector<char> &inband)
         for(int ax=0; ax<3; ++ax)
         cp[3*f+ax] = X[ax] - (gn>0.0 ? s*g[ax]/gn : 0.0);
     }
+    };
+
+    host_par_if(ihi-ilo+1,long(ihi-ilo+1)*p->jmax*p->kmax,[&](int s, int e) { one(closest,s,e); });
 
     // the band: the nearest closest point within S cells
     std::vector<double> out(p->knox*p->knoy*p->knoz,0.0);
     std::vector<char> set(out.size(),0);
 
-    for(int i=0; i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     {
@@ -197,8 +204,11 @@ void pic_f::redistance(lexer *p, fdm *a, const std::vector<char> &inband)
         set[l] = 1;
         }
     }
+    });
 
-    for(int i=0; i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     {
@@ -207,4 +217,5 @@ void pic_f::redistance(lexer *p, fdm *a, const std::vector<char> &inband)
         if(set[l])
         a->phi(i,j,k) = out[l];
     }
+    });
 }

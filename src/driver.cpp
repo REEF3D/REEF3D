@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"driver.h"
+#include"outflow_level.h"
 #include"nhflow_memory.h"
 #include"nhflow_device_runner.h"
 #include"regression_dump.h"
@@ -123,6 +124,16 @@ driver::driver(int& argc, char **argv)
         cout<<"!!! F 64 needs the level at the start, F 60: without it the level at the outflow is "<<p->F62<<" m (F 62) at once !!!"<<endl;
 
         cout<<endl;
+    }
+
+    // B 77 5: the long waves leave at the outflow (outflow_level.h)
+    if(p->B77==5)
+    {
+        if(outflow_open(p))
+        cout<<"B 77 5: outflow open for long waves, water level "<<p->F62<<" m (F 62) at the discharge "<<p->W10<<" m^3/s (W 10)"<<endl<<endl;
+
+        else
+        cout<<"!!! B 77 5 is for NHFLOW, SFLOW and CFD with a constant discharge (B 60 1, W 10) and the level F 62 (F 50 2; SFLOW: on one grid, no G 1, G 54, A 237; CFD: level set F 30): not used here !!!"<<endl<<endl;
     }
     }
 

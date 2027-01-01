@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_si_amr_nh_zones",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_amr_nh_zones",
+ "same_as_rtol": 0.01,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "waves",
+  "relaxation_zones",
+  "device"
+ ],
+ "covers": [
+  "nhflow_device: the relaxation zones on refined grids"
+ ],
+ "description": "nhflow_3d_si_amr_nh_zones on the reference device in single precision (N 60 2).",
+ "architect": "Hans Bihs"
+}

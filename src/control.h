@@ -361,6 +361,7 @@ public:
     int F30,F35,F37,F40,F41,F44,F46,F47,F49,F50,F150,F151;
     double F38,F42,F43,F45,F48;
     int F67;                     // F 41 1: the layers of cells in the air next to the water whose extended velocities are made free of divergence
+    int F99;                     // level set: 1 the reinitialisation holds the zero level (HCR-2)
     int F69;                     // level set: 1 the water a step loses against a conservative transport put back locally, where the surface is curved
     double F66;                  // F 41 1: a cell counts as water in the ghost fluid method from phi >= F 66 times the mean spacing
     double F51,F52,F53,F54,F55,F56;
@@ -486,7 +487,7 @@ public:
     double N56;
 
     // Numerical Options
-    int N10,N11,N12,N13,N14,N15,N16,N17,N18,N19,N40,N45,N46,N48,N59,N60,N62,N63,N64,N65,N67;
+    int N10,N11,N12,N13,N14,N15,N16,N17,N18,N19,N40,N45,N46,N48,N59,N60,N62,N63,N64,N65,N67,N70;
     int N20,N21,N22,N23,N25,N26,N27,N28;
     double N41,N43,N44,N47,N49,N50,N52,N53,N54,N55,N57,N58,N61,N66;
 

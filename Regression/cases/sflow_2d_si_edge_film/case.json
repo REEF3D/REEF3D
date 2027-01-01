@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_edge_film",
+ "np": 1,
+ "steps": 110,
+ "ctrl_set": {
+  "A 210": "13",
+  "N 41": "600.0"
+ },
+ "ctrl_add": [
+  "A 228 0.5"
+ ],
+ "description": "sflow_2d_edge_film with the semi-implicit step (A 210 13), time step at most 0.5 s.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "patch",
+  "wetting_drying"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_setup: b->edgewet"
+ ],
+ "architect": "Hans Bihs"
+}

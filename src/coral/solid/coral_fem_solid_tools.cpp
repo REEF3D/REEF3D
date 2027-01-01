@@ -344,6 +344,10 @@ bool fem_solid::settle(int maxsteps,double tol,double* residual,bool supported_o
     std::fill(v.begin(),v.end(),Vec3::Zero());
     double res = 1.0e30;
     bool conv = false;
+    // from rest half a step first: a whole one doubles the amplitude of the shortest waves at every stop, and when the stops follow
+    // each other closely they grow without end (on holders only: elsewhere the results stay as they were)
+    const double first = hold.empty() ? 1.0 : 0.5;
+    double part = first;
 
     for(int n=0; n<maxsteps; ++n)
     {
@@ -375,7 +379,7 @@ bool fem_solid::settle(int maxsteps,double tol,double* residual,bool supported_o
             if(plane_strain) F(1) = 0.0;
             r2 += F.squaredNorm();
 
-            v[i] += dts*F/m[i];
+            v[i] += (part*dts)*F/m[i];
             for(int d=0; d<3; ++d)
             if(fixed[i] & (1<<d)) v[i](d) = 0.0;
             if(plane_strain) v[i](1) = 0.0;
@@ -383,10 +387,12 @@ bool fem_solid::settle(int maxsteps,double tol,double* residual,bool supported_o
             ke += 0.5*m[i]*v[i].squaredNorm();
         }
 
+        part = 1.0;
         if(ke<ke_prev)
         {
             std::fill(v.begin(),v.end(),Vec3::Zero());
             ke_prev = 0.0;
+            part = first;
         }
         else
         ke_prev = ke;
@@ -464,13 +470,13 @@ void fem_solid::update_utilisation()
                 S = mt.lambda*Ee.trace()*I + 2.0*mt.mu*Ee;
             }
             else
-            if(mt.type==MAT_CONCRETE && mt.reinforced())
+            if(mt.type==MAT_CONCRETE && (mt.reinforced() || mt.agg>0.0))
             {
                 // reinforced concrete: unilateral damage as in stress()
                 const Mat3 S0 = mt.lambda*E.trace()*I + 2.0*mt.mu*E;
                 double dt = 0.0, dc = 0.0;
-                if(mt.ft>0.0) {const double e0 = mt.ft/mt.E; dt = damage_exp(st.kt,e0,0.5*e0 + mt.Gf/(mt.ft*G.h));}
-                if(mt.fc>0.0) {const double e0 = mt.fc/mt.E; dc = damage_exp(st.kc,e0,0.5*e0 + mt.Gc/(mt.fc*G.h));}
+                if(mt.ft>0.0) {const double e0 = mt.ft/mt.E; dt = damage_exp(st.kt,st.gt*e0,(st.gt-0.5)*e0 + mt.Gf/(mt.ft*G.h));}
+                if(mt.fc>0.0) {const double e0 = mt.fc/mt.E; dc = damage_exp(st.kc,st.gc*e0,(st.gc-0.5)*e0 + mt.Gc/(mt.fc*G.h));}
                 Eigen::SelfAdjointEigenSolver<Mat3> ev;
                 ev.computeDirect(S0,Eigen::ComputeEigenvectors);
                 S.setZero();

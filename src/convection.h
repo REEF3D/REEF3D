@@ -42,8 +42,11 @@ virtual void start(lexer*,fdm*,field&,int,field&,field&,field&)=0;
     // N 59 (godunov, godunov_device): the level set of the density at the start of the update (nullptr:
     // a->phi) and the time of the update (<= 0: dt); consistent(): the scheme carries the momentum with
     // the mass flux and takes these
-    virtual void consistent_set(field*, double) {}
+    virtual void consistent_set(field*, double, bool=false) {}
     virtual bool consistent() const {return false;}
+    // N 70: the momentum (rho* - rho) u* the level set takes or adds, per volume, of every control volume of the
+    // start() calls until the next lost_to (an array of the grid, or nullptr); momentum_rk::column_return
+    virtual void lost_to(double*) {}
 
     // a scheme on a device (N 60). hold(true) .. hold(false): the velocities U, V, W of the calls of
     // start() in between, the level set a->phi and that of consistent_set do not change, a device

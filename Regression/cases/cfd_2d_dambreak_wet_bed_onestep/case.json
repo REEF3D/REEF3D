@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 300,
+ "description": "dam break of 0.3 m onto 0.1 m of water, no friction, 50 mm cells, N 40 5: a bore, whose front takes its momentum back from the column (N 70 1, by itself). Without it the bore is 5 % too slow (validation PICFSF/58).",
+ "tags": [
+  "quick",
+  "2d",
+  "dambreak",
+  "levelset",
+  "closed"
+ ],
+ "covers": [
+  "momentum_rk::column_return",
+  "godunov::start: the density after the mass flux against that of the level set"
+ ]
+}

@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -44,8 +45,8 @@ void fnpf_force_ale::print_ini(lexer* p, fdm_fnpf *c, ghostcell *pgc)
         // open force_ale file
         sprintf(name,"./REEF3D_FNPF_Force_ALE/REEF3D_FNPF_ALE_Force-%i.dat",ID+1);
         
-        fout.open(name);
-
+        if(reefckpt_open(fout,name,p->I45))   // I 45: continued
+        {
         fout<<"x \t y \t Cd \t Cm"<<endl;
 
         fout<<p->Xout(p->P85_x[ID],p->P85_y[ID])<<" \t "<<p->Yout(p->P85_x[ID],p->P85_y[ID])<<" \t "<<p->P85_cd[ID]<<" \t "<<p->P85_cm[ID] <<endl;
@@ -54,5 +55,6 @@ void fnpf_force_ale::print_ini(lexer* p, fdm_fnpf *c, ghostcell *pgc)
         fout<<"it \t time \t Fx \t Fy ";
 
         fout<<endl;
+        }
 	}
 }

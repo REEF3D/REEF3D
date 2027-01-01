@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"gcsl_side.h"
 #include"sflow_f.h"
+#include"ks_map.h"
 #include"sflow_level_file.h"
 #include"lexer.h"
 #include"driver.h"
@@ -299,6 +300,14 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     {
     b->ks(i,j) = p->B50;
     b->cl(i,j) = 0.0;
+    }
+
+    // B 58 1: the bed roughness from the map ./ks-map.dat (ks_map.h) at the cell centroids, as NHFLOW
+    if(p->B58==1)
+    {
+    const ks_map &km = ks_map::get(p);
+    SLICELOOP4
+    b->ks(i,j) = km.at(p->XC2D[IJ],p->YC2D[IJ],p->B50);
     }
     
     // a roughness without bed friction (A 218 0): B 50 then acts only in the turbulence models and the sediment

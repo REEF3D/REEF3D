@@ -70,7 +70,8 @@ Diffraction from an FNPF transfer function (A 718 3, seastate_transfer)
                  Without the current because K does not know it: with it
                  the refraction of the waves towards a rip current would
                  cancel in E/G, only the breaking there would remain, and
-                 the waves would drive the rip instead of slowing it
+                 the waves would drive the rip instead of slowing it. K of
+                 A 718 4 knows the current, and the companion has it too
                  The loss of the surroundings (loss_...) for the
                  cells in the shadow follows
   wake           Phase 48: the corrected waves carried on around the box, a
@@ -89,6 +90,7 @@ Diffraction from an FNPF transfer function (A 718 3, seastate_transfer)
 
 void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
 {
+    transfer_clear();
     ptrans = new seastate_transfer;
     std::string err;
 
@@ -135,6 +137,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     // the cells of the companion solution: the box and two wet cells around it (mask); the cells outside the box are not
     // solved (thold)
     std::vector<int> mask(size_t(p->imax)*p->jmax,0);
+    const int *act = p->A718==4 ? e->wet0.V : e->wet.V;     // with the cells that the host can flood
     thold = new sliceint4(p);
     if(ok)
     {
@@ -146,7 +149,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
             if(in)
             for(int a=std::max(i-2,p->imin); a<=std::min(i+2,p->imin+p->imax-1); ++a)
             for(int b=std::max(j-2,p->jmin); b<=std::min(j+2,p->jmin+p->jmax-1); ++b)
-            if(e->wet.V[(a-p->imin)*p->jmax + (b-p->jmin)]>0)
+            if(act[(a-p->imin)*p->jmax + (b-p->jmin)]>0)
             mask[size_t(a-p->imin)*p->jmax + (b-p->jmin)] = 1;
         }
 
@@ -218,7 +221,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     p0A741 = p->A741_gamma;
 
     tG = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nbin,p->A704);
-    tG->build(tpat.empty() ? mask.data() : e->wet.V);
+    tG->build(tpat.empty() ? mask.data() : act);
     ptsolv = new seastate_implicit(p,e);
     ptsolv->geographic_order(p->A796);
     ptsolv->threads(p->A798);
@@ -227,6 +230,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     ptsolv->hold(thold);
 
     // Phase 48: the waves around the box
+    if(whold==nullptr)
     whold = new sliceint4(p);
     double nout = 0.0, nheld = 0.0;
     transfer_hold(p);
@@ -244,14 +248,14 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
     nheld = pgc->globalsum(nheld);
     const bool carry = nout>0.0 && nheld>0.0 && p->A776==0;
 
-        if(carry)
+        if(carry && tW==nullptr)
         {
         tW = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nbin,p->A704);
-        tW->build(e->wet.V);
+        tW->build(act);
             if(N0!=nullptr)
             {
             tW0 = new seastate_store(p->imin,p->jmin,p->imax,p->jmax,e->grid->nbin,p->A704);
-            tW0->build(e->wet.V);
+            tW0->build(act);
             }
         pwsolv = new seastate_implicit(p,e);
         if(psrc!=nullptr)
@@ -262,9 +266,15 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
         if(kba)
         pwsolv->pipeline(p,pgc);
         }
+        else if(!carry)
+        {
+        delete tW;
+        delete tW0;
+        tW = tW0 = nullptr;
+        }
     patches_stores(carry,tW0!=nullptr);
 
-    if(p->mpirank==0)
+    if(p->mpirank==0 && msn<2)
     {
     const double pi = 3.14159265358979323846;
     const streamsize pr = cout.precision();
@@ -274,7 +284,7 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
         <<(ptrans->th0+double(ptrans->nd-1)*ptrans->dth)*180.0/pi<<" deg; "<<setprecision(8)<<nin<<" wet cells in the box, "<<nref<<" of "
         <<ptrans->xref.size()<<" reference points; ";
     if(p->A740==1)
-    cout<<"Hs at most "<<setprecision(4)<<p->A741_gamma<<" d (A 741)"<<endl;
+    cout<<"Hs at most "<<setprecision(4)<<(p->A718==4 ? std::sqrt(2.0) : 1.0)*p->A741_gamma<<" d (A 741)"<<endl;
     else
     cout<<"no limit by breaking (A 740 0)"<<endl;
     if(carry)
@@ -284,6 +294,24 @@ void seastate_f::transfer_ini(lexer *p, ghostcell *pgc)
         <<(p->A776>0 ? " (the GSE closure A 776)" : " (no cell of the box with the full weight)")<<endl;
     cout.precision(pr);
     }
+}
+
+// the transfer function away with all that belongs to its box, before another one; the waves around the box stay
+void seastate_f::transfer_clear()
+{
+    delete ptrans;
+    delete tG;
+    delete ptsolv;
+    delete thold;
+    ptrans = nullptr;
+    tG = nullptr;
+    ptsolv = nullptr;
+    thold = nullptr;
+    tref_i.clear();
+    tref_j.clear();
+    tzl = -1.0e30;
+    tbox[0] = tbox[1] = 1.0e30;
+    tbox[2] = tbox[3] = -1.0e30;
 }
 
 // the cells held at the corrected spectra (wake)
@@ -325,6 +353,8 @@ void seastate_f::transfer_level(lexer *p, ghostcell *pgc, bool ini)
 
     if(!ini)
     {
+        if(p->A718==4)
+        return;
     const double z0 = tlev.empty() ? ptrans->zlev : tlev.front()->zlev, z1 = tlev.empty() ? ptrans->zlev : tlev.back()->zlev;
         if(!tzwarn && tzdm>0.0 && (z<z0-0.03*tzdm || z>z1+0.03*tzdm))
         {
@@ -503,7 +533,24 @@ void seastate_f::companion(lexer *p, ghostcell *pgc)
     IMALOOP
     JMALOOP
     if((*thold)(i,j)==1 && e->wet(i,j)==1 && tG->spec(i,j)!=nullptr)
-    edge_waves(*ptrans,Nin,c0,i+p->margin,j+p->jmargin,ptrans->offshore(p->XP[IP],p->YP[JP]),e->cg->spec(i,j),e->N->spec(i,j),tG->spec(i,j));
+    {
+    const bool off = ptrans->offshore(p->XP[IP],p->YP[JP]);
+    const int gi = i+p->origin_i, gj = j+p->origin_j;
+    const bool on = (p->A712_xm==2 && gi<4) || (p->A712_xp==2 && gi>=p->gknox-4) || (p->A712_ym==2 && gj<4) || (p->A712_yp==2 && gj>=p->gknoy-4);
+        // A 718 4: the box is the domain, and at a side with zero gradient the coast goes on beyond it, for K as well. The run
+        // has the waves there, turned and broken on the way: the share of them that K covers. At the other sides K has the
+        // incident waves, and what the run lacks of them (no waves come in through an open side) is taken off in E/G
+        if(p->A718==4 && on && !off)
+        {
+        const float *N = e->N->spec(i,j);
+        float *M = tG->spec(i,j);
+            for(int l=0; l<g.nsig; ++l)
+            for(int m=0; m<g.ndir; ++m)
+            M[g.bin(l,m)] = float(ptrans->share[l]*double(N[g.bin(l,m)]));
+        continue;
+        }
+    edge_waves(*ptrans,Nin,c0,i+p->margin,j+p->jmargin,off,e->cg->spec(i,j),e->N->spec(i,j),tG->spec(i,j));
+    }
     patches_edges(Nin,c0);
 
     // the transport of the run on the companion field (the spectra swapped), until its Hs settles
@@ -656,7 +703,12 @@ const float *seastate_f::spectrum(lexer *p, int ii, int jj)
     if(!ptrans->covers(ii+p->margin,jj+p->jmargin))
     return W;
 
-    ptrans->merge(*e->grid,ii+p->margin,jj+p->jmargin,N,tG->spec(ii,jj),W,p->A740==1 ? p->A741_gamma*e->depth(ii,jj) : 0.0,tspec);
+    // the limit by breaking. With A 718 4 K holds the breaking itself, and gamma d would cut the inner surf zone of a beach, where
+    // Hs of SEASTATE goes on to Hrms = gamma d: there as high as the waves of the run
+    double lim = p->A740==1 ? p->A741_gamma*e->depth(ii,jj) : 0.0;
+    if(p->A718==4 && lim>0.0)
+    lim = std::max(lim,std::min(std::sqrt(2.0)*lim,seastate_param::hs(*e->grid,N)));
+    ptrans->merge(*e->grid,ii+p->margin,jj+p->jmargin,N,tG->spec(ii,jj),W,lim,tspec);
     return tspec.data();
 }
 
@@ -684,6 +736,8 @@ void seastate_f::transfer_report(lexer *p)
     cout<<setprecision(4)<<"SEASTATE diffraction (A 718 "<<p->A718<<"): Hs "<<4.0*std::sqrt(ptrans->mt)<<" m at the reference points, "<<100.0*share
         <<" % of the energy in the band and the directions of the transfer function (the rest is without it); the companion solution in the box: "
         <<tit<<" iterations in the last step";
+    if(msn>1)
+    cout<<"; solved "<<msn<<" times, "<<msagain<<" times one of these again";
     if(tW!=nullptr)
     cout<<"; the waves around the box: "<<wit_w<<" iterations";
     cout<<endl;

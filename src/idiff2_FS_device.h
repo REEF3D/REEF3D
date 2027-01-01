@@ -60,7 +60,7 @@ using namespace std;
 // solids and the bed as in diff_forced: the kernel has their level set at the velocity nodes (aPHI, first 1).
 //
 // Everything else is idiff2_FS (held here): the scalars, and, with the reason printed by
-// use(), the wall law (B 10) with D 22 2, D 24 > 0, a porous medium, the mesh refinement; a system that the sweeps do
+// use(), the wall law (B 10) with D 22 2 beside solids or a bed, D 24 > 0, a porous medium, the mesh refinement; a system that the sweeps do
 // not solve in SWEEPMAX sweeps goes to the solver of the host.
 class godunov_device;
 
@@ -130,7 +130,7 @@ public:
     // The wall law of the momentum in the predictor (cfk_gwall): the faces of component c, made by the caller for
     // the state walls_key; predict() applies them, and F of the host is not sent (nullptr in predict_send)
     // the state walls_key: the loops and the faces the list was made from
-    long walls_key(lexer*, int c) const;
+    long walls_key(lexer*, int c);
     bool walls_known(int c, long key) const {return wkey[c]==key;}
     bool walls_ok(int c) const {return wok[c];}
     bool walls_set(int c, long key, cfd_wall_list &L);
@@ -163,7 +163,17 @@ public:
     // cells again. The largest force goes to p->fbmax (and a->maxF, G, H in the first steps) with flush().
     // false: nothing done (the ghost cells are those of the host, or there is no room)
     bool force(lexer*, fdm*, const std::vector<int>* const l[3], const double* const w[3], long gen);
+    // ... of a body that moves: u += w (ub - u) in the cells l, w and ub in the order of the list
+    bool force_body(lexer*, fdm*, const std::vector<int>* const l[3], const std::vector<double>* const w[3], const std::vector<double>* const ub[3]);
+    // the held velocities in the cells l to their fields
+    void held_list(const std::vector<int> &l, field&, field&, field&);
     void held_ghost(lexer*, int c);
+    // for work on the held velocities after the projection (cfd_singlephase_device), with device_ghosts(): the ghost
+    // cells as the host has them after a projection (gcv 10, 11, 12); is a cell one flush() brings to the host; the cells
+    // l of component c from the field of the host (put) or to it
+    void held_ghost_end(lexer *p, int c) {ghost_launch(p,c,0,hoff[c]);}
+    bool back_has(int c, long q) const {return back[c][size_t(q)]!=0;}
+    void held_cells(int c, const std::vector<int> &l, bool put);
     void held_read(int c);
     void held_done();
     bool flush();      // true: with the ghost cells (gcv 10, 11, 12)
@@ -206,6 +216,13 @@ private:
     std::vector<unsigned char> mask[3], in[3];
     std::vector<int> sfl[3], sdf[3];      // the flags the byte was made from: made again when they change
     std::vector<int> pull[3], push[3];
+
+    // the direct-forcing faces of a floating body: a copy of the lists, the count of their changes; D 22 2 with the wall
+    // law: the cells with a face cut by it, the state of the lists they were found for
+    std::vector<int> sgcdf[3], wlcell[3];
+    long dfgen[3] = {0,0,0}, wlgen[3] = {-1,-1,-1};
+    long faces_gen(lexer*, int c);
+    void wall_faces(lexer*, int c);
 
     // D 22 2: the level set of the solids and the bed at the velocity nodes (diff_forced), what it was made from
     bool wphi = false;
@@ -276,6 +293,7 @@ private:
     long capf[3] = {0,0,0}, fgen = -1, nbyte = 0;
     fdm *fforced = nullptr;                        // the largest force of the held velocities is still on the device
     void force_max();
+    void force_run(lexer*, fdm*, bool body);
 
     // the wall law
     ghost_place wm[3];

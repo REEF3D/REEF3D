@@ -1,0 +1,30 @@
+{
+ "base": "sflow_2d_si_subgrid_tide",
+ "np": 1,
+ "steps": 100,
+ "ctrl_add": [
+  "W 200 1",
+  "W 201 15.0 40",
+  "W 211 1",
+  "W 212 1.0e-4",
+  "A 260 4",
+  "N 43 1e-12"
+ ],
+ "description": "sflow_2d_si_subgrid_tide with uniform wind (W 200 1), the Coriolis force (W 211 1) and the Smagorinsky viscosity (A 260 4): the wind acts on the wet share of the cells.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "tide",
+  "met",
+  "wind",
+  "coriolis",
+  "turbulence"
+ ],
+ "covers": [
+  "met_forcing::source_sflow with the wet share"
+ ],
+ "architect": "Hans Bihs"
+}

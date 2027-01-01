@@ -641,8 +641,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a=NA_SE0; a<=NA_SETB; ++a)
     len[a] = sion ? NS : 0;
     len[NA_SGE] = sion ? NHF_SG*NS : 0;
-    // the second-order time levels of one grid, Cartesian or curvilinear (nhflow_momentum_SI: tl2)
-    stl = sion && ar==nullptr && p->geo_mb==0 && p->G1==0 && !nhflow_momentum_SI::blockform();
+    // the second-order time levels of one grid, Cartesian or curvilinear, and of the blocks (nhflow_momentum_SI: tl2)
+    sblk = ar!=nullptr;
+    stl = sion && p->G1==0 && !nhflow_momentum_SI::blockform();
     for(int a : {NA_TLAU,NA_TLAV,NA_TLAW,NA_TLFX,NA_TLFY})
     len[a] = stl ? N : 0;
     len[NA_TLOM] = stl ? NF : 0;
@@ -651,7 +652,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_TLWD] = stl ? 4*NS : 0;
     // the relaxation zones of the step
     // (A 505 1 on a Cartesian grid only)
-    szon = (stl && nz>0) ? (p->A505==1 && p->geo_curv!=1 ? 2 : 1) : 0;
+    szon = (sion && nz>0) ? (p->A505==1 && p->geo_curv!=1 ? 2 : 1) : 0;
     szf = -1.0;
     szg = zw.rg;
     szb = zw.rb;
@@ -660,7 +661,17 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_RZD] = szon>0 ? NS : 0;
     len[NA_RZG] = len[NA_RZB] = szon>0 ? nz : 0;
     // the coupled system of eta and the non-hydrostatic pressure (A 520 > 0)
-    cnh = stl && p->A520>0;
+    // (on refined grids, tp2, without the acceleration of the step before in the slopes: TLAU, TLAV stay 0)
+    cnh = sion && p->A520>0;
+    tlh = stl || cnh;
+    if(cnh && !stl)
+    {
+    len[NA_TLAU] = len[NA_TLAV] = N;
+    len[NA_TLWD] = 4*NS;
+    len[NA_TLOM] = NF;
+        for(int a : {NA_TLMX,NA_TLMY,NA_TLHX,NA_TLHY})
+        len[a] = NS;
+    }
     for(int a : {NA_CWH,NA_CWO,NA_CAC,NA_CPW,NA_CDE,NA_CEP})
     len[a] = cnh ? NS : 0;
     for(int a : {NA_CWS,NA_CPH,NA_CPO,NA_CPG,NA_CNX,NA_CNY})
@@ -668,7 +679,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a : {NA_CCX,NA_CCY})                       // the explicit part of a grid that is not orthogonal
     len[a] = (cnh && p->geo_curv==1) ? N : 0;
     len[NA_CZN] = cnh ? p->knoz+1 : 0;
-    len[NA_CMG] = cnh ? nh_levels(p) : 0;
+    len[NA_CMG] = cnh ? nh_levels(p,ar) : 0;
     len[NA_SRED] = sion ? 8L*p->knox*NHF_RED : 0;
     if(sion)
     len[NA_VISC] = len[NA_EV] = N;

@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_dambreak_onestep",
+ "np": 1,
+ "ctrl_set": {
+  "N 70": "1"
+ },
+ "description": "cfd_2d_dambreak_onestep with the momentum of breaking fronts back to its columns (N 70 1), the default of N 40 5 with two phases on the CPU. The CPU cases the device (N 60) is compared with have N 70 0.",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "closed"
+ ],
+ "covers": [
+  "N 70 1 at a violent free surface"
+ ]
+}

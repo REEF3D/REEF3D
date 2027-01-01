@@ -81,7 +81,7 @@ SEASTATE (A 750 1, 2): the wave force on the faces with the wet share of the fac
          vortex force (A 751 2) the Stokes transport through the faces (sub_stokes), so that no water is made or lost. The
          waves get the volume per area of the cells; on a wave grid finer than the cells their own bed below the level
 Not with mesh refinement, the non-hydrostatic pressure, wave generation (B 92, B 98) and relaxation zones, surfbeat (A 770 1),
-sediment, the device (N 60); groundwater (R 130 1) not on multi-block grids
+sediment; groundwater (R 130 1) not on multi-block grids. On the device (N 60, sflow_device_sub.cpp) on Cartesian grids
 --------------------------------------------------------------------*/
 
 class sflow_subgrid : public increment
@@ -129,6 +129,12 @@ public:
     void finish(lexer*, ghostcell*, const std::vector<std::pair<lexer*,fdm2D*>>&, const std::function<bool(int,int,int)> &own);
 
     void set_datum(double w) {wd = w;}
+
+    // SFLOW on a device (N 60, sflow_device_sub.cpp): the tables of the cells (0), the x-faces (1) and the y-faces (2), the
+    // entry of a cell or face in them (the grid with one cell around it; faces from -1 in their direction), the datum
+    const sflow_subgrid_table& table(int dir) const {return dir==0 ? cells : tab(dir);}
+    int entry(int dir, int ii, int jj) const {return dir==0 ? id(ii,jj) : fid(dir,ii,jj);}
+    double datum() const {return wd;}
 
     // open edges (B 520 methods 3-6, ioflow_amr_block::edges2D, iowave::sflow_open_edges), the edge towards (di,dj) of the
     // cell (i,j): the mean depth of the wet part of the boundary face at eta (0: dry), and the level behind the edge of the

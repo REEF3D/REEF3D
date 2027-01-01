@@ -26,6 +26,9 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"ioflow.h"
 #include<algorithm>
+#include<atomic>
+#include<mutex>
+#include<utility>
 #include<cmath>
 #include<mpi.h>
 
@@ -78,7 +81,7 @@ bool pic_f::inzone(lexer *p, double x, double y)
 // went up to the lid and fell back at 3 m/s (linear waves of 5 cm height)
 void pic_f::reservoir(lexer *p, fdm *a, std::vector<int> &want)
 {
-    want.assign(size_t(p->knox)*p->knoy*p->knoz,-1);
+    filled(want,size_t(p->knox)*p->knoy*p->knoz,-1);
 
     if(!relaxzones || p->B98!=2)
     return;
@@ -113,10 +116,10 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
     const int n = p->knox*p->knoy*p->knoz;
     const int ny = p->j_dir==1 ? npd : 1;
 
-    std::vector<int> count(n,0);
-    std::vector<int> where(P.size(),-1);
-    std::vector<std::vector<char> > used;
-    std::vector<int> slot(n,-1);
+    std::vector<int> &count = tmp_count;
+    std::vector<char> &used = tmp_used;
+    filled(count,size_t(n),0);
+    filled(used,size_t(n)*npc,char(0));
 
     auto deep = [&](int ci, int cj, int ck)
     {
@@ -131,84 +134,177 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
         return a->phi(ci,cj,ck) > h;
     };
 
-    // the particles of each cell and the sub-cells they are in
-    for(size_t q=0; q<P.size(); ++q)
+    // the cell of a particle, -1 outside of the zones (those are left as they are)
+    inzone(p,p->XP[marge],p->YP[marge]);
+
+    auto where = [&](const pic_data &q, int &ci, int &cj, int &ck)
     {
-        const int ci = cell(p->XN,p->knox,P[q].x);
-        const int cj = p->j_dir==1 ? cell(p->YN,p->knoy,P[q].y) : 0;
-        const int ck = cell(p->ZN,p->knoz,P[q].z);
+        ci = cell(p->XN,p->knox,q.x);
+        cj = p->j_dir==1 ? cell(p->YN,p->knoy,q.y) : 0;
 
-        if(ci<0 || ci>=p->knox || cj<0 || cj>=p->knoy || ck<0 || ck>=p->knoz)
-        continue;
+        if(ci<0 || ci>=p->knox || cj<0 || cj>=p->knoy || zcol.empty() || !zcol[size_t(ci)*p->knoy + cj])
+        return -1;
 
-        const int l = lid(p,ci,cj,ck);
-        where[q] = l;
-        ++count[l];
+        ck = cell(p->ZN,p->knoz,q.z);
 
-        if(slot[l]<0)
+        return ck<0 || ck>=p->knoz ? -1 : lid(p,ci,cj,ck);
+    };
+
+    std::vector<int> &want = tmp_want;
+    reservoir(p,a,want);
+
+    // on the device (N 60) they are sorted by cells
+    const bool ondev = dev_use(p) && dev_build(p);
+
+    if(ondev)
+    planes(p,[&](int i0, int i1)
+    {
+        for(int ci=i0; ci<i1; ++ci)
+        for(int cj=0; cj<p->knoy; ++cj)
+        if(!zcol.empty() && zcol[size_t(ci)*p->knoy + cj])
+        for(int ck=0; ck<p->knoz; ++ck)
         {
-        slot[l] = int(used.size());
-        used.emplace_back(npc,0);
+            const int l = lid(p,ci,cj,ck);
+            long n0, n1;
+            dev_cell(p,l,n0,n1);
+            count[l] = int(n1-n0);
+
+            // (the sub-cells only where particles may be missing)
+            if(want[l]>=0 || 4*count[l]<npc)
+            for(long m=n0; m<n1; ++m)
+            {
+            double x[3];
+            dev_in(m,x);
+            used[size_t(l)*npc + (std::min(npd-1,int(double(npd)*x[0]))*ny + std::min(ny-1,int(double(ny)*x[1])))*npd + std::min(npd-1,int(double(npd)*x[2]))] = 1;
+            }
         }
+    });
+    else
+    {
+    dev_host();
+
+    // the particles of each cell and the sub-cells they are in: numbers and marks, in any order
+    each([&](size_t s, size_t e)
+    {
+    for(size_t q=s; q<e; ++q)
+    {
+        int ci,cj,ck;
+        const int l = where(P[q],ci,cj,ck);
+
+        if(l<0)
+        continue;
 
         const int qi = std::min(npd-1, int(double(npd)*(P[q].x - p->XN[ci+marge])/p->DXN[ci+marge]));
         const int qj = p->j_dir==1 ? std::min(npd-1, int(double(npd)*(P[q].y - p->YN[cj+marge])/p->DYN[cj+marge])) : 0;
         const int qk = std::min(npd-1, int(double(npd)*(P[q].z - p->ZN[ck+marge])/p->DZN[ck+marge]));
-        used[slot[l]][(std::max(qi,0)*ny + std::max(qj,0))*npd + std::max(qk,0)] = 1;
-    }
 
-    std::vector<int> want;
-    reservoir(p,a,want);
+        __atomic_fetch_add(&count[l],1,__ATOMIC_RELAXED);
+        __atomic_store_n(&used[size_t(l)*npc + (std::max(qi,0)*ny + std::max(qj,0))*npd + std::max(qk,0)],char(1),__ATOMIC_RELAXED);
+    }
+    });
+    }
 
     // more particles than allowed: twice those of the seeding, in the reservoir half more than wanted
     auto crowded = [&](int l) { return want[l]>=0 ? 2*count[l]>3*want[l]+1 : count[l]>2*npc; };
 
     // crowded cells in the water: the particles with the largest ids go
-    std::vector<char> drop(P.size(),0);
-    long long mine_removed = 0;
+    std::vector<size_t> drop;
 
     if(interior)
     {
-        std::vector<std::vector<size_t> > members(n);
+        // how many a crowded cell keeps
+        std::vector<int> &keep = tmp_keep;
+        filled(keep,size_t(n),-1);
+        std::atomic<bool> any{false};
 
-        for(size_t q=0; q<P.size(); ++q)
-        if(where[q]>=0 && crowded(where[q]))
-        members[where[q]].push_back(q);
-
-        for(int ci=0; ci<p->knox; ++ci)
+        planes(p,[&](int i0, int i1)
+        {
+        for(int ci=i0; ci<i1; ++ci)
         for(int cj=0; cj<p->knoy; ++cj)
+        if(!zcol.empty() && zcol[size_t(ci)*p->knoy + cj])
         for(int ck=0; ck<p->knoz; ++ck)
         {
             const int l = lid(p,ci,cj,ck);
-            auto &m = members[l];
-            const size_t keep = want[l]>=0 ? want[l] : 2*npc;
 
-            if(m.empty() || (want[l]<0 && !deep(ci,cj,ck)))
+            if(!crowded(l) || (want[l]<0 && !deep(ci,cj,ck)))
             continue;
 
-            // not twice
-            m.erase(std::remove_if(m.begin(),m.end(),[&](size_t s){ return drop[s]!=0; }),m.end());
+            keep[l] = want[l]>=0 ? want[l] : 2*npc;
+            any = true;
+        }
+        });
 
-            if(m.size()<=keep)
-            continue;
+        // their particles, by cells
+        std::vector<std::pair<int,size_t> > members;
 
-            std::sort(m.begin(), m.end(), [&](size_t s, size_t t){ return P[s].id > P[t].id; });
-
-            for(size_t r=0; r<m.size()-keep; ++r)
+        if(any && ondev)
+        {
+            for(int l=0; l<n; ++l)
+            if(keep[l]>=0)
             {
-            drop[m[r]] = 1;
-            ++mine_removed;
+            long n0, n1;
+            dev_cell(p,l,n0,n1);
+            for(long m=n0; m<n1; ++m)
+            members.push_back(std::make_pair(l,size_t(m)));
             }
         }
+        else
+        if(any)
+        {
+            std::mutex lock;
+
+            each([&](size_t s, size_t e)
+            {
+                std::vector<std::pair<int,size_t> > mine;
+
+                for(size_t q=s; q<e; ++q)
+                {
+                int ci,cj,ck;
+                const int l = where(P[q],ci,cj,ck);
+
+                if(l>=0 && keep[l]>=0)
+                mine.push_back(std::make_pair(l,q));
+                }
+
+                std::lock_guard<std::mutex> g(lock);
+                members.insert(members.end(),mine.begin(),mine.end());
+            });
+
+            std::sort(members.begin(),members.end());
+        }
+
+        for(size_t a=0, b=0; a<members.size(); a=b)
+        {
+            const int l = members[a].first;
+
+            for(b=a; b<members.size() && members[b].first==l; ++b);
+
+            if(b-a<=size_t(keep[l]))
+            continue;
+
+            std::vector<size_t> m;
+            for(size_t r=a; r<b; ++r)
+            m.push_back(members[r].second);
+
+            std::sort(m.begin(), m.end(), [&](size_t s, size_t t){ return ondev ? dev_id(long(s))>dev_id(long(t)) : P[s].id>P[t].id; });
+            drop.insert(drop.end(), m.begin(), m.end()-keep[l]);
+        }
+
+        std::sort(drop.begin(),drop.end());
     }
+
+    const long long mine_removed = (long long)drop.size();
 
     // sparse cells in the water: new particles in the empty sub-cells
     const double idbase = double(p->gknox)*double(p->gknoy)*double(p->gknoz)*double(npc);
     const double gcells = double(p->gknox)*double(p->gknoy)*double(p->gknoz);
-    std::vector<pic_data> fresh;
+    std::vector<std::vector<pic_data> > made(p->knox);
 
-    for(int ci=0; ci<p->knox; ++ci)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int ci=i0; ci<i1; ++ci)
     for(int cj=0; cj<p->knoy; ++cj)
+    if(!zcol.empty() && zcol[size_t(ci)*p->knoy + cj])
     for(int ck=0; ck<p->knoz; ++ck)
     {
         const int l = lid(p,ci,cj,ck);
@@ -228,7 +324,7 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
         {
             const int s = (qi*ny + qj)*npd + qk;
 
-            if(slot[l]>=0 && used[slot[l]][s])
+            if(used[size_t(l)*npc + s])
             continue;
 
             pic_data q;
@@ -248,22 +344,47 @@ void pic_f::reseed(lexer *p, fdm *a, ghostcell *pgc, bool interior)
             velocity(p,a,q.x,q.y,q.z,q.u,q.v,q.w);
             if(apic)
             affine(p,q,locate(p,q.x,q.y,q.z));
-            fresh.push_back(q);
+            made[ci].push_back(q);
             ++have;
         }
     }
+    });
 
+    if(ondev)
+    dev_change(p,drop,made);
+    else
+    // out of the list: with N 60 the last ones to their places (as in pic_f::move_all), else the others stay in their order
+    if(p->N60>0 && p->M10==1)
+    {
+        for(size_t r=drop.size(); r-->0;)
+        {
+        P[drop[r]] = P.back();
+        P.pop_back();
+        }
+    }
+    else
     if(mine_removed>0)
     {
-        size_t w=0;
-        for(size_t q=0; q<P.size(); ++q)
-        if(!drop[q])
+        size_t w=drop[0], r=0;
+        for(size_t q=w; q<P.size(); ++q)
+        {
+        if(r<drop.size() && drop[r]==q)
+        {
+        ++r;
+        continue;
+        }
         P[w++] = P[q];
+        }
         P.resize(w);
     }
 
-    const long long mine_added = (long long)fresh.size();
-    P.insert(P.end(), fresh.begin(), fresh.end());
+    long long mine_added = 0;
+    for(const auto &f : made)
+    {
+    if(!ondev)
+    P.insert(P.end(), f.begin(), f.end());
+    mine_added += (long long)f.size();
+    }
 
     long long loc[2] = {mine_added, mine_removed}, glob[2] = {0,0};
     MPI_Allreduce(loc,glob,2,MPI_LONG_LONG,MPI_SUM,pgc->mpi_comm);

@@ -266,7 +266,8 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
             // the patch-local cycles stay on the CPU.  A 2D grid solves level 0 exactly (xz0), no device
             if(sy!=0)
             {
-                mg0->set_device(reefmg_core::vcycle_device(reefmg_core::device_key(p0->N16,-1)));   // N 16 2, 4: the V-cycle device
+                // (N 16 2-5: the solves on all grids on the device, comp, where it can; mg0 with its Krylov vectors)
+                mg0->set_device(comp_kind()>0 ? comp_kind() : reefmg_core::vcycle_device(reefmg_core::device_key(p0->N16,-1)));
                 mg0->set_device_cycle(p0->N17,p0->N19);
                 mg0->set_device_precision(p0->N21);
             }
@@ -281,13 +282,15 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
             cout<<"FNPF AMR: level-0 multigrid: "<<(sy!=0 ? mg0->device_status() : string("the exact x-z solve of a 2D grid, N 16 not used"))<<endl;
         }
 
+        comp_setup();
+
         lap_layout = layout_id;
         tm[5] += MPI_Wtime()-ts;
     }
 
     // the rows of the last preparation: with a body (psi solves) or Picard passes (A 324) a stage
     // has several solves with the same rows
-    if((body!=nullptr || p0->A324>0) && lap_same(pgc,wkey))
+    if((body!=nullptr || p0->A324>0) && comprows==comp_now() && lap_same(pgc,wkey))
     {
         ++lap_kept;
         return;
@@ -307,6 +310,9 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
     {
         lgrid &L = lg[g+1];
         const matrix_diag &M = gfd(g)->M;
+        // (without a body: all rows, those of the last solve of the layout)
+        if(!hasbody && M.xcol.empty() && L.leaf.empty() && L.lq.size()==L.aq.size() && !L.aq.empty())
+        continue;
         L.lq.clear();
         L.lr.clear();
         for(size_t n=0; n<L.aq.size(); ++n)
@@ -361,6 +367,15 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
         std::fill(L.u.begin(),L.u.end(),0.0); std::fill(L.f.begin(),L.f.end(),0.0);
         std::fill(L.act.begin(),L.act.end(),0);
     };
+
+    // the solve on the device: the rows of all grids there
+    comprows = comp_now();
+    if(comprows)
+    {
+        comp_rows(pgc);
+        return;
+    }
+    compnew = true;
 
     // level 0: all rows of the rank grid, 7-point part (X 36, a window without level 0: none)
     if(!lap_nol0 && !(sy==0 && xz_keep(xz0key,xz0on,wkey)))
@@ -701,10 +716,12 @@ void fnpf_amr::lap_local(int id, int kr, int kz)
         L.f[lq] = r[qq] - az;
     }
 
+    const double tv = MPI_Wtime();
     if(sy==0)
     c->xz.solve(L,L.f,L.u);
     else
     c->mg->vcycle(0,PSWEEP,PSWEEP);
+    tm[10] += MPI_Wtime()-tv;
 
     for(int ii=EXT; ii<EXT+c->nx; ++ii)
     for(int jj=EY; jj<EY+c->ny; ++jj)
@@ -721,10 +738,12 @@ void fnpf_amr::lap_local(int id, int kr, int kz)
 void fnpf_amr::lap_l0solve()
 {
     sc_level &L = mg0->fine();
+    const double tv = MPI_Wtime();
     if(xz0on)
     xz0.solve(L,L.f,L.u);
     else
     mg0->vcycle(0,1,1);
+    tm[9] += MPI_Wtime()-tv;
 }
 
 // z = M^-1 r: one multiplicative FAC sweep
@@ -932,7 +951,14 @@ struct lap_space
     fnpf_amr *a;
     void apply(int x, int y) { a->lap_apply(x,y,true); }
     void prec(int r, int z) { a->lap_prec(r,z); }
-    double dot(int x, int y) { return a->lap_dot(x,y); }
+    double r0 = -1.0;               // |r|^2 of the start value
+    double dot(int x, int y)
+    {
+        const double v = a->lap_dot(x,y);
+        if(r0<0.0 && x==R && y==R)
+        r0 = v;
+        return v;
+    }
     void op_start() { a->lap_start(); }
     void op_p(double beta, double om) { a->lap_p(beta,om); }
     void op_s(double alp) { a->lap_s(alp); }
@@ -989,7 +1015,26 @@ void fnpf_amr::lap_core(lexer *p, ghostcell *pgc)
     // phi solves keep the full steps: there an earlier stop changes the iterates within N 44, which
     // the breaking detection of the AMR breaking cases turns into differences of up to 1e-3
     const bool half = (lap_kind==1);
-    int it = reefamr_bicgstab(sp,tol,p->N46,bn,rn,&tm[2],&tm[3],&lap_restarts,STAGTOL*tol,&lap_stalls,half);
+    int it = 0;
+    bool done = false;
+    if(comprows)
+    {
+        done = comp_solve(tol,p->N46,it,bn,rn,sp.r0);
+        // (not to the tolerance: from there on the CPU)
+        if(!done)
+        {
+            lmr.clear();
+            compon = false;
+            lap_prepare(pgc);
+            compon = true;
+            lap_apply(-1,NVV);
+        }
+    }
+    if(!done)
+    it += reefamr_bicgstab(sp,tol,p->N46,bn,rn,&tm[2],&tm[3],&lap_restarts,STAGTOL*tol,&lap_stalls,half);
+
+    if(bn>0.0)
+    start_result(sv_kind,it,sqrt(MAX(sp.r0,0.0))/bn);
 
     const double res = bn>0.0 ? rn/bn : 0.0;
     lap_it_total += it;
@@ -1020,6 +1065,8 @@ void fnpf_amr::lap_core(lexer *p, ghostcell *pgc)
             <<" reached, res "<<setprecision(3)<<res<<" (N 44 = "<<p->N44<<")"<<endl;
     }
 
+    // (the device: x is that of the last residual, whose product has filled them)
+    if(!done)
     lap_sync(-1);
 }
 
@@ -1061,6 +1108,11 @@ void fnpf_amr::lap_picard(lexer *p, fdm_fnpf *c, ghostcell *pgc, fnpf_fsf *pf, A
                 pold[g+1].assign(ltgt[g+1],ltgt[g+1]+(size_t)q->imax*q->jmax*(q->kmax+2));
             }
         }
+
+        if(qo==0)
+        start_values(p,sv_kind,sv_time);
+        else
+        sv_form = -1;
 
         lap_core(p,pgc);
 
@@ -1128,6 +1180,8 @@ void fnpf_amr::lap_solve(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, f
     // rows: level 0 with its own solver, the patches; A 324 > 0: assembled again with the new
     // iterate (Picard on the explicit sigma cross-derivatives, as fnpf_laplace_cds2)
     lap_kind = 0;
+    sv_kind = stg;
+    sv_time = p->simtime + (stg==1 ? 0.5 : 1.0)*p->dt;
     lap_picard(p,c,pgc,pf,[&]()
     {
         plap0->assemble_only = true;
@@ -1145,6 +1199,9 @@ void fnpf_amr::lap_solve(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, f
     // body band
     if(body!=nullptr)
     body->amr_post_solve(p,c,pgc,f);
+
+    start_store(p,sv_kind,sv_time);
+    sv_kind = -1;
 
     // the patches: wall nodes, vertical velocity at the free surface
     {
@@ -1164,13 +1221,15 @@ void fnpf_amr::lap_solve(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, f
 }
 
 // a psi solve of the body loads on all grids, with the operator of the current sigma grids
-void fnpf_amr::lap_solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf, double **f, slice **D)
+void fnpf_amr::lap_solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psolv, fnpf_fsf *pf, double **f, slice **D, int slot, double t)
 {
     const double t0 = MPI_Wtime();
 
     ltgt.assign(f,f+P.size()+1);
 
     lap_kind = 1;
+    sv_kind = start_kind(slot);
+    sv_time = t;
     lap_picard(p,c,pgc,pf,[&]()
     {
         plap0->assemble_only = true;
@@ -1185,6 +1244,9 @@ void fnpf_amr::lap_solve_psi(lexer *p, fdm_fnpf *c, ghostcell *pgc, solver *psol
         }
     });
     lap_kind = 0;
+
+    start_store(p,sv_kind,t);
+    sv_kind = -1;
 
     tm[1] += MPI_Wtime()-t0;
     tm[6] += MPI_Wtime()-t0;

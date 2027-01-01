@@ -192,6 +192,9 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     sfirst=true;
 
     nh_ini(p);
+
+    if(sgh!=nullptr)
+    sub_ini(p,b);
 }
 
 //  the state of the host; a cell with no more than the film is dry, its level at the bed (si_restore)
@@ -218,6 +221,9 @@ void sflow_device::si_push(lexer *p,fdm2D *b)
     if(nh)
     nh_push(p,b);
 
+    if(sgh!=nullptr)
+    sub_push(p,b);
+
     le=0;
     sfirst=true;
 }
@@ -235,6 +241,8 @@ void sflow_device::si_edge_get(int side,int n,double &eta,double &wl,double &u,d
     uh=get(SFA_UH0,c);
     vh=get(SFA_VH0,c);
     wet=((const unsigned char*)(base+off[SFA_WET0+wc]))[c];
+    if(sgh!=nullptr)
+    wl=sub_edge_wl(side,n);
     if(wet==0)
     u=v=uh=vh=0.0;
     q=side==1 ? get(SIA_QX,c-nj) : side==2 ? get(SIA_QX,c) : side==3 ? get(SIA_QY,c-1) : get(SIA_QY,c);
@@ -387,7 +395,12 @@ void sflow_device::si_rows(int pass,double pdry)
      launch(SIK_WDROWS,a,15,ny,nx);}
     P.pass=0;
     P.a=0.0;
+    si_levels();
+}
 
+//  ... the diagonal and the operators of the levels from the rows
+void sflow_device::si_levels()
+{
     {const int a[4]={SIA_AXS,SIA_AYS,SIA_RR,SIA_DG}; launch(SIK_DIAG,a,4,ny,nx);}
 
     for(int l=1;l<(int)slx.size();++l)
@@ -765,6 +778,16 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
     const int E=SFA_ETA0+le, L=SFA_EL0+le, W=SFA_WET0+wc;
     std::function<void()> mid=mid0;
 
+    //  subgrid bathymetry (A 237 1): a step of its own (sflow_device_sub.cpp)
+    if(sgh!=nullptr)
+    {
+        tu_begin();
+        lxp=p;
+        sub_step();
+        tu_step(SFA_ETA0+le,SFA_EL0+le,SFA_WET0+wc);
+        return;
+    }
+
     //  the viscosity of the breaking cells under a ship (A 246 2) is of its position at the end of the step
     //  ... and the friction of the hulls
     if(mid && (P.nub>0.0 || hull_fric))
@@ -1033,12 +1056,12 @@ void sflow_device::si_stage_f(int s)
     const int UHs=us[s], VHs=vs[s];
     const int UHo=(s==srk-1) ? SFA_UH1 : us[s+1], VHo=(s==srk-1) ? SFA_VH1 : vs[s+1];
 
-    {const int a[20]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX,
-                      VHs,SFA_VH0,SFA_MET,SIA_CG};
-     launch(SIK_XFLUXR,a,20,ny,nx+1);}
-    {const int a[20]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY,
-                      UHs,SFA_UH0,SFA_MET,SIA_CG};
-     launch(SIK_YFLUXR,a,20,ny+1,nx);}
+    {const int a[21]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX,
+                      VHs,SFA_VH0,SFA_MET,SIA_CG,SFA_EDX};
+     launch(SIK_XFLUXR,a,21,ny,nx+1);}
+    {const int a[21]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY,
+                      UHs,SFA_UH0,SFA_MET,SIA_CG,SFA_EDY};
+     launch(SIK_YFLUXR,a,21,ny+1,nx);}
     jump_exchange();
     if(idiff)
     diffusion(p,E,L,W,UHs,VHs);
@@ -1075,6 +1098,12 @@ void sflow_device::si_assemble()
 //  6. the eta system for the increment of the level (hydrostatic)
 void sflow_device::si_solve()
 {
+    if(sgh!=nullptr)
+    {
+        sub_solve();
+        return;
+    }
+
     const int E=SFA_ETA0+le, L=SFA_EL0+le;
     const long w=bits/8;
 
@@ -1242,8 +1271,8 @@ void sflow_device::si_end()
     {const int a[4]={SIA_STF,SIA_STV,SIA_QX,SIA_QY}; launch(SIK_STRUC_Q,a,4,P.nst,1);}
 
     P.nofilm=1;
-    {const int a[6]={En,Ln,SFA_DEP,W,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
-    {const int a[7]={En,Ln,SFA_DEP,W,SFA_TMP,Wn,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
+    {const int a[7]={En,Ln,SFA_DEP,W,SFA_TMP,SFA_FL,SFA_EWT}; launch(SFK_WETDRY_A,a,7);}
+    {const int a[8]={En,Ln,SFA_DEP,W,SFA_TMP,Wn,SFA_FL,SFA_EWT}; launch(SFK_WETDRY_B,a,8);}
     P.nofilm=0;
 
     //  ... the flags of the output, their persistence (A 248) with eta^{n+1} and eta^n
@@ -1310,8 +1339,8 @@ void sflow_device::si_sweep()
     if(nout>0)
     {const int a[6]={SIA_OL,En,Ln,Wn,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,a,6,nout,1);}
     P.nofilm=1;
-    {const int a[6]={En,Ln,SFA_DEP,Wn,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
-    {const int a[7]={En,Ln,SFA_DEP,Wn,SFA_TMP,W,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
+    {const int a[7]={En,Ln,SFA_DEP,Wn,SFA_TMP,SFA_FL,SFA_EWT}; launch(SFK_WETDRY_A,a,7);}
+    {const int a[8]={En,Ln,SFA_DEP,Wn,SFA_TMP,W,SFA_FL,SFA_EWT}; launch(SFK_WETDRY_B,a,8);}
     P.nofilm=0;
     if(nout>0)
     {const int a[4]={SIA_OL,En,Ln,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}
@@ -1337,7 +1366,7 @@ void sflow_device::si_timestep_launch()
     {const int a[6]={SIA_OL,SFA_ETA0+le,SFA_EL0+le,SFA_WET0+1-wc,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,a,6,nout,1);}
 
     {
-        const int a[15]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_ETA0+1-le,SFA_EL0+1-le,SIA_D,SIA_AX,SIA_AY,
+        const int a[15]={SFA_ETA0+le,SFA_EL0+le,dpa(),SFA_U,SFA_V,SFA_WET0+wc,SFA_ETA0+1-le,SFA_EL0+1-le,SIA_D,SIA_AX,SIA_AY,
                          SFA_RDX,SFA_RDY,SIA_RED,SFA_MET};
         launch(SIK_REDUCE,a,15,nb,nx);
     }

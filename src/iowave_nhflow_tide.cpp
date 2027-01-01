@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"wave_lib.h"
 #include"nhflow_device_waves.h"
+#include"reefckpt.h"
 #include<algorithm>
 #include<iomanip>
 
@@ -1010,7 +1011,8 @@ void iowave::nhflow_mass_balance(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         if(p->mpirank==0)
         {
-            mb_out.open("./REEF3D_Log/REEF3D-NHFLOW-iowave-mass-balance.dat");
+            if(reefckpt_open(mb_out,"./REEF3D_Log/REEF3D-NHFLOW-iowave-mass-balance.dat",p->I45))
+            {
             mb_out<<"# iowave edge mass balance (B 529 "<<p->B529<<"): flux into the domain [m3/s], mean over the interval"<<std::endl;
             mb_out<<"# residual = dV/dt - sum of the edges: relaxation / beach zones and time discretisation"<<std::endl;
             mb_out<<"# t  V  dV/dt";
@@ -1018,6 +1020,7 @@ void iowave::nhflow_mass_balance(lexer *p, fdm_nhf *d, ghostcell *pgc)
             if(zones.open_edge(side)!=nullptr && edge_open(p,side)==1)
             mb_out<<"  Q_edge"<<side<<"(zone "<<zones.open_edge(side)->id<<")";
             mb_out<<"  sum  residual"<<std::endl;
+            }
         }
         
         mb_t = mb_t0 = t;

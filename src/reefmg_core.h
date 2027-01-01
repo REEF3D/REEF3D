@@ -330,7 +330,7 @@ public:
     //  Silicon Mac, for a uniform 3D grid of at least limit cells (the
     //  caller gives its cells; -1: a solver the default leaves on the CPU -
     //  the 2D solver of SFLOW and the level-0 multigrids of the mesh
-    //  refinement).  Otherwise 0, the CPU, without a message.
+    //  refinement of CFD and NHFLOW).  Otherwise 0, the CPU, without a message.
     //  N 16 5 is the Metal GPU whatever the solver and the size (as N 16 1
     //  was before it became the default); 2, 3, 4, 5 are returned as they are.
     //
@@ -344,6 +344,9 @@ public:
     //  cells than NHFLOW and CFD.
     static constexpr long device_auto_cells=2500000;        // NHFLOW, CFD and any other solver
     static constexpr long device_auto_cells_fnpf=1250000;   // FNPF
+    //  FNPF with mesh refinement (the solves of all grids on the GPU, reefmg_composite; cells: level 0 and the patches),
+    //  the step against that on the CPU (validation/44_amr_device_2): 0.71 M: 2.4   1.63 M: 3.3   4.5 M: 3.3
+    static constexpr long device_auto_cells_amr=700000;
     static int device_key(int n,long cells,long limit=device_auto_cells)
     {
         if(n!=1)
@@ -450,6 +453,7 @@ public:
                                  const std::vector<double> &b) const;
 
 private:
+    friend class reefmg_composite;
 
     void line_gs(sc_level &L,int l,int sweeps,int dir);   // dir 0 fwd, 1 bwd, 2 symmetric
     template<class C> void line_gs_t(sc_level &L,int sweeps,int dir);
@@ -498,6 +502,7 @@ private:
     bool devfull=true;       // device_precondition: write the whole block of the right-hand side once (fine_activity)
     bool devclear=false;     // device_upload: clear the fine level on the device (fine_activity)
     int devgx,devgy;         // global fine extent
+    double devhx=1.0,devhy=1.0;   // its mean cell widths
     int devox,devoy;         // offset of this rank's block in it
     int devnlev;             // levels of the device hierarchy
     int devcycles,devsweeps; // see set_device_cycle()

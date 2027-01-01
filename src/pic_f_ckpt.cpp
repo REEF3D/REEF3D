@@ -175,12 +175,15 @@ void pic_f::ckpt_mine(const std::vector<std::vector<double> > &r, std::vector<pi
 
 void pic_f::ckpt_state(lexer *p, std::vector<double> &g, std::vector<double> &r)
 {
+    dev_pull();
     ckpt_counters(p,g);
     put_grid(r,KEY0,P);
 }
 
 bool pic_f::ckpt_restore(lexer *p, fdm *a, ghostcell *pgc, const std::vector<double> &g, const std::vector<std::vector<double> > &r, bool same)
 {
+    dev_host();
+
     size_t k = 0;
     int bad = ckpt_counters_restore(p,g,k) ? 0 : 1;
 

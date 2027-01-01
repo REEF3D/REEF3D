@@ -1,0 +1,14 @@
+{
+ "np": 1,
+ "steps": 60,
+ "description": "dam break of 0.3 m onto 0.1 m of water along y, 4 cells across, N 40 5: the columns of v (N 70 1).",
+ "tags": [
+  "3d",
+  "dambreak",
+  "levelset",
+  "closed"
+ ],
+ "covers": [
+  "column_return, c 1"
+ ]
+}

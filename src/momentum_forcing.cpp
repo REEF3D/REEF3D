@@ -17,7 +17,7 @@ for more details.
 You should have received a copy of the GNU General Public License
 along with this program; if not, see <http://www.gnu.org/licenses/>.
 --------------------------------------------------------------------
-Author: Hans Bihs
+Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"cfd_device.h"
@@ -37,6 +37,10 @@ Author: Hans Bihs
 #include"dem.h"
 #include"sediment.h"
 #include"6DOF_void.h"
+#include"6DOF_cfd.h"
+#include"6DOF_obj_cfd.h"
+#include"cfd_share.h"
+#include"host_threads.h"
 #include"dem_void.h"
 
 momentum_forcing::momentum_forcing(lexer* p) : prodtree(nullptr), pfem(nullptr)
@@ -53,11 +57,12 @@ momentum_forcing::~momentum_forcing()
 }
 
 // no body, mooring, net or fish (momentum_sink), no structure, rod tree or FEM solid, no DEM and no particle sediment
-static bool forcing_no_bodies(lexer *p, sixdof *p6dof, dem *pdem, bool sed)
+// (body: but one floating body)
+static bool forcing_no_bodies(lexer *p, sixdof *p6dof, dem *pdem, bool sed, bool body=false)
 {
     static const bool on = [](){const char *e=getenv("REEF3D_FORCING_QUIET"); return !(e!=nullptr && e[0]=='0');}();
 
-    return on && dynamic_cast<sixdof_void*>(p6dof)!=nullptr && p->X310==0 && p->X320==0 && p->X340==0
+    return on && (body || dynamic_cast<sixdof_void*>(p6dof)!=nullptr) && p->X310==0 && p->X320==0 && p->X340==0
         && p->Z10==0 && p->Z20==0 && p->Z30==0 && !momentum_sink::any()
         && (pdem==nullptr || dynamic_cast<dem_void*>(pdem)!=nullptr) && !sed;
 }
@@ -69,6 +74,9 @@ bool momentum_forcing::quiet(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, fs
 
 int momentum_forcing::forcing_state(lexer *p, fdm *a, ghostcell *pgc, sixdof *p6dof, fsi*)
 {
+    if(sixdof_cfd *pb = dynamic_cast<sixdof_cfd*>(p6dof))
+    return (pb->boxed(p,a) && forcing_no_bodies(p,p6dof,pdem,psed!=nullptr || amr_psed,true)) ? BODY : FORCES;
+
     if(!forcing_no_bodies(p,p6dof,pdem,psed!=nullptr || amr_psed))
     return FORCES;
 
@@ -94,9 +102,12 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
     
         // Forcing: zero everywhere, halos included (only the interior is applied to u/v/w below,
         // the forcing modules that spread into fx/fy/fz update the halos themselves)
-        std::fill(fx.V, fx.V + p->imax*p->jmax*p->kmax, 0.0);
-        std::fill(fy.V, fy.V + p->imax*p->jmax*p->kmax, 0.0);
-        std::fill(fz.V, fz.V + p->imax*p->jmax*p->kmax, 0.0);
+        host_range(long(p->imax)*p->jmax*p->kmax,[&](long q0, long q1)
+        {
+        std::fill(fx.V+q0, fx.V+q1, 0.0);
+        std::fill(fy.V+q0, fy.V+q1, 0.0);
+        std::fill(fz.V+q0, fz.V+q1, 0.0);
+        });
         lap(0);
          
         // nothing forces (REEF3D_FORCING_QUIET=0: the loops as before): the forces stay 0, the
@@ -116,13 +127,58 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         hd->flush();
         }
 
+        // one body that moves, in a box around its hull (no solids, no bed). The velocities on the device: the host
+        // takes those its loads read, and gives the list of the forcing
+        sixdof_cfd *pbox = dynamic_cast<sixdof_cfd*>(p6dof);
+        if(pbox!=nullptr && !pbox->boxed(p,a))
+        pbox = nullptr;
+
+        idiff2_FS_device *hbody = nullptr;
+
+        if(quiet_pre==BODY)
+        {
+            hbody = idiff2_FS_device::holding(u.V,v.V,w.V);
+
+            if(hbody!=nullptr && !(pbox!=nullptr && hbody->device_ghosts()))
+            {
+            hbody->flush();
+            hbody = nullptr;
+            }
+
+            if(hbody!=nullptr)
+            hbody->held_list(pbox->object(0)->forcing_shell(),u,v,w);
+        }
+
         quiet_pre = -1;
 
-        if(!idle && !fdev)
+        if(!idle && !fdev && pbox==nullptr)
         pgc->solid_forcing(p,a,alpha,u,v,w,fx,fy,fz);         
         lap(1);
         
+        if(pbox!=nullptr)
+        pbox->list_only = hbody!=nullptr;
+
+        pgc->flags_made = nullptr;
         p6dof->start_cfd(p,a,pgc,iter,u,v,w,fx,fy,fz,final);
+
+        if(hbody!=nullptr)
+        {
+            sixdof_obj_cfd *b = pbox->object(0);
+            const std::vector<int> *l[3] = {&b->forcing_cells(0),&b->forcing_cells(1),&b->forcing_cells(2)};
+            const std::vector<double> *wb[3] = {&b->forcing_weights(0),&b->forcing_weights(1),&b->forcing_weights(2)};
+            const std::vector<double> *ub[3] = {&b->forcing_velocities(0),&b->forcing_velocities(1),&b->forcing_velocities(2)};
+
+            fdev = hbody->force_body(p,a,l,wb,ub);
+
+            if(!fdev)
+            {
+            hbody->flush();
+            hbody = nullptr;
+            b->forcing_fields(p,u,v,w,fx,fy,fz,iter);
+            }
+
+            pbox->list_only = false;
+        }
         
         // nets and fish: their forces on the water, for the momentum of the next stage (the patches of the mesh
         // refinement: cfd_amr::net_forces)
@@ -201,14 +257,25 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
         
         
     // ghostcell update: the flags depend on the geometry only (solid, topo, fb), rebuild when it changed
-    const bool newflags = pgc->geometry_changed(p,a);
+    // (a body in a box: only the cells it has written since the last time)
+    int bbox[6];
+    const int *box = (pbox!=nullptr && cfd_body_box::changed(a->fb.V,bbox)) ? bbox : nullptr;
+
+    const bool newflags = pgc->geometry_changed(p,a,box);
     
     if(newflags)
     {
-    pgc->solid_forcing_flag_update(p,a);
-    pgc->gcdf_update(p,a);
+    // (a patch of the mesh refinement whose bodies have just made them: nothing has moved since)
+    if(pgc->flags_made!=a || p->Z10>0 || p->Z30>0 || pdem!=nullptr)
+    {
+    pgc->solid_forcing_flag_update(p,a,box);
+    pgc->gcdf_update(p,a,box);
+    }
     pgc->gcb_velflagio(p,a);
     }
+
+    if(pbox!=nullptr)
+    cfd_body_box::done();
     lap(5);
 
     // ghost cells of the forced velocities: the implicit diffusion (combine first, then solve)
@@ -218,13 +285,14 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
     // (forced on the device: idiff2_FS_device::force has set them there)
     // Nothing forced and the flags as before, velocities the diffusion holds on the device: it set these ghost
     // cells last, from the values that are still there
-    // (new flags: the host sets them, from the velocities of the host)
-    if(newflags)
+    // (new flags: the host sets them, from the velocities of the host. Those of a body do not touch the ghost cells of
+    // the velocities)
+    if(newflags && hbody==nullptr)
     if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
     if(hd->device_ghosts())
     hd->flush();
 
-    if((!idle && !fdev) || newflags || idiff2_FS_device::holding(u.V,v.V,w.V)==nullptr)
+    if((!idle && !fdev) || (newflags && hbody==nullptr) || idiff2_FS_device::holding(u.V,v.V,w.V)==nullptr)
     {
     pgc->start1(p,u,gcval_u);
     pgc->start2(p,v,gcval_v);

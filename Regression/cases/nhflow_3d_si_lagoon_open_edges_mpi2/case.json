@@ -1,0 +1,23 @@
+{
+  "base": "nhflow_3d_si_lagoon_open_edges",
+  "description": "nhflow_3d_si_lagoon_open_edges on two ranks, a wall of the lagoon in the ghost cells of the cut.",
+  "tags": [
+    "quick",
+    "3d",
+    "nhflow",
+    "si",
+    "tide",
+    "mpi",
+    "solid"
+  ],
+  "covers": [
+    "open_edge.h on ranks"
+  ],
+  "ctrl_set": {
+    "M 10": "2"
+  },
+  "control_set": {
+    "M 10": "2"
+  },
+  "np": 2
+}

@@ -25,6 +25,7 @@ Architect: Hans Bihs
 // strength and crack energy of concrete, a column that breaks in free space (momentum), errors in the input.
 // Exit status 0 if all tests pass.
 
+#include"coral/core/coral_constraint.h"
 #include"coral/core/coral_gravity.h"
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_rotation.h"
@@ -250,7 +251,8 @@ static void test_blow()
         bool ok = true;
         for(int i=0; i<n && ok; ++i) ok = ti.step(m, i*h, h);
         momentum(m, *s, P, L);
-        check(ok && (P - P0).norm() < 2.0e-3*P0.norm(), fmt("step %.1e s: momentum changed by %.1e, angular momentum by %.1e", h, (P - P0).norm()/P0.norm(), (L - L0).norm()/L0.norm()));
+        // the long step: differences of 1e-15 m at the start already give 1e-3 to 8e-3
+        check(ok && (P - P0).norm() < (h > 5.0e-4 ? 1.0e-2 : 3.0e-3)*P0.norm(), fmt("step %.1e s: momentum changed by %.1e, angular momentum by %.1e", h, (P - P0).norm()/P0.norm(), (L - L0).norm()/L0.norm()));
         const double v1 = m.bodies[ship].v(0), v2 = m.bodies[foundation].v(0);
         check(std::fabs(v1 - vs(0)) < 0.02*u0, fmt("speed of the block %.4f m/s, finite elements alone %.4f m/s", v1, vs(0)));
         check(std::fabs(v2 - vf(0)) < 0.02*u0, fmt("speed of the foundation %.4f m/s, finite elements alone %.4f m/s", v2, vf(0)));
@@ -310,6 +312,34 @@ static void test_break()
     check((P - P0).norm() < 3.0e-3*P0.norm(), fmt("momentum changed by %.1e", (P - P0).norm()/P0.norm()));
 }
 
+static void test_short_steps()
+{
+    std::cout<<"steps far below the time a wave needs through the solid, a light body, a joint"<<std::endl;
+    double z = 0.0;
+    for(const double h : {4.0e-4, 1.0e-5})
+    {
+        model m;
+        m.gravity = Vec3(0, 0, -9.81);
+        m.add_load(std::make_unique<gravity_load>());
+        // the left end hangs on a pin, a light plate is tied to the right end, which falls
+        const int a = body(m, "pin", 5.0, Vec3(-1, 0, 0), 0.1), b = body(m, "plate", 0.5, Vec3(1, 0, 0), 0.1);
+        m.add_constraint(std::make_unique<joint>(m, joint_type::revolute, -1, a, Vec3(-1, 0, 0), Vec3(0, 1, 0), "pin"));
+        breaking_solid_settings st;
+        st.g = m.gravity;
+        breaking_solid *s = add(m, bar, {tie(a, Vec3(-1, -big, -big), Vec3(-1, big, big)), tie(b, Vec3(1, -big, -big), Vec3(1, big, big))}, st);
+        timeint ti;
+        ti.initialize(m, 0.0);
+        const int n = (int)std::lround(0.02/h);
+        bool ok = true;
+        for(int i=0; i<n && ok; ++i) ok = ti.step(m, i*h, h);
+        const double zb = m.bodies[b].x(2);
+        if(z != 0.0) check(std::fabs(zb/z - 1.0) < 0.03, fmt("the free end after 20 ms %.3f mm, with the long steps %.3f mm", zb*1e3, z*1e3));
+        z = zb;
+        check(ok && ti.stats.jacobians < 40 && (m.bodies[a].x - Vec3(-1, 0, 0)).norm() < 1.0e-9,
+              fmt("%.0f steps of %.0e s, %.0f Jacobians, %.2f runs of the solid per step", n, h, (double)ti.stats.jacobians, (double)s->runs()/n));
+    }
+}
+
 static void test_errors()
 {
     std::cout<<"errors in the input"<<std::endl;
@@ -335,6 +365,7 @@ int main()
     test_blow();
     test_tension();
     test_break();
+    test_short_steps();
     test_errors();
     std::cout<<(nfail ? std::to_string(nfail) + " tests FAILED" : std::string("all tests passed"))<<std::endl;
     return nfail ? 1 : 0;

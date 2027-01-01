@@ -152,6 +152,7 @@ public:
             base[m] = double(s[m]);
         });
     }
+    double largest_where(long off,const unsigned char *in,long n) override {return cfd_host_largest(F.data()+off,in,n);}
     double sum(long off,long n) override
     {
         const REAL *s = F.data()+off;
@@ -162,6 +163,7 @@ public:
     }
 
     unsigned char* bytes() override {return B.data();}
+    void* numbers() override {return F.data();}
 
     void launch(int kernel,const cfd_host_par &H) override
     {
@@ -200,6 +202,7 @@ public:
     void put_list(long off,const int *idx,long n,const double *base) override {root_->put_list(rb+off,idx,n,base);}
     void get_list(long off,const int *idx,long n,double *base) override {root_->get_list(rb+off,idx,n,base);}
     void get_where(long off,const unsigned char *in,long n,double *base) override {root_->get_where(rb+off,in,n,base);}
+    double largest_where(long off,const unsigned char *in,long n) override {return root_->largest_where(rb+off,in,n);}
     double sum(long off,long n) override {return root_->sum(rb+off,n);}
     unsigned char* bytes() override {return root_->bytes()+bbs;}
 

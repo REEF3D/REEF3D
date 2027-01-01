@@ -1,0 +1,22 @@
+{
+ "base": "sflow_2d_si_subgrid_river_ckpt",
+ "np": 1,
+ "steps": 50,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "description": "sflow_2d_si_subgrid_river_ckpt on the reference device (N 60 3): the uninterrupted run of sflow_2d_si_subgrid_river_n60_3_restart (needs patch Metal GPU/SFLOW/0095).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "structures",
+  "checkpoint",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::save, restore, kept"
+ ],
+ "architect": "Hans Bihs"
+}

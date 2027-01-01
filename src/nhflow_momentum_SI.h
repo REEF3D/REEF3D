@@ -368,6 +368,7 @@ private:
     void stage_arrays(int, double*&, double*&, double*&, double*&, double*&, double*&, double&);
     solver2D* new_solver2D(lexer*, ghostcell*);
     void advection(lexer*, fdm_nhf*, ghostcell*, nhflow_reconstruct*);
+    void mid_depths(lexer*, fdm_nhf*, ghostcell*);
     void si_corrector(lexer*, fdm_nhf*, ghostcell*);
     void omega_step(lexer*, fdm_nhf*, ghostcell*);   // tl2: omega from the transport of the estimate pass
     void advection_bcg(lexer*, fdm_nhf*, ghostcell*, double*, double*, double*);
@@ -392,6 +393,15 @@ private:
     void eta_update(lexer*, fdm_nhf*, ghostcell*, nhflow_fsf*);
     void cell_update(lexer*, fdm_nhf*, ghostcell*);
     void relax(lexer*, fdm_nhf*, ghostcell*);
+public:
+    // the numerical beach once per step: how many times its weights count, so that it damps as much per time as in the
+    // explicit step (beach_factor); dte: the step of the explicit scheme on still water (beach_dt), of level 0 for the blocks too
+    static double beach_factor(double dt, double dte);
+    static double beach_step_explicit(lexer*, fdm_nhf*, ghostcell*);
+private:
+    static double beach_dt(lexer*, fdm_nhf*, ghostcell*);
+    static double beach_dte;
+    void beach_weights(lexer*, fdm_nhf*, ghostcell*);
     // A 505 1: the relaxation zones inside the step, an implicit damping term sigma (target - f) of the momentum of the faces
     // and cells and of the water level (the eta system), sigma dt = -ln r of the zone weight r of the step (B 95)
     bool rzimp = false;
@@ -452,7 +462,7 @@ private:
     bool nh = false;
     double *NQx = nullptr, *NQy = nullptr, *WHS = nullptr, *PHI = nullptr, *PHIo = nullptr, *NSX = nullptr, *NSY = nullptr;
     // hMx, hMy: the face depths of the mass flux of the predictor (mlflux_faces, nh_begin)
-    std::vector<double> nWLh, nWLo, nHxo, nHyo, hMx, hMy;
+    std::vector<double> nWLh, nWLo, nWLm, nHxo, nHyo, hMx, hMy;
     // [u . grad z] with the geometry of t^{n+1} from the solve (nh_prepare, nh_residual, nh_assemble): the cells of the
     // centred interface slopes (offsets east, west / north, south; -9 none) and their distance; NSFx, NSFy: 1 where
     // the slope takes the change of eta (not at its limit)
@@ -531,6 +541,12 @@ private:
     void nh_residual(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero=false, bool rows=true);
     void nh_load(lexer*, ghostcell*, const std::vector<double>&);       // nh_residual in two parts: x into etaI, PHI
     void nh_eval(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&, bool zero, bool rows);
+    void nh_rows(lexer*, fdm_nhf*, ghostcell*, const std::vector<double>&, std::vector<double>&);
+    // a patch next to coarser cells (nhflow_amr::si_nh_solve): the layer discharges of a face that are linear in (eta, phi),
+    // from the fields etaI and PHI, and the change of the rows of a column with a change of its layer discharges mCx, mCy
+    void nh_flux_lin(lexer*, int dir, int fi, int fj, double *f);
+    void nh_flux_row(lexer*, int ii, int jj, double *r);
+    std::vector<double> mCx, mCy;
     // the coupled system on the level-0 grids of a multi-block grid (nhflow_amr::si_nh_solve, nhflow_amr_si_nh.cpp)
     void nh_mb_begin(lexer*, fdm_nhf*, ghostcell*);
     // A 630: the regions of the non-hydrostatic pressure (nh_region): the weight of a column (0 hydrostatic, the ramp to 1
@@ -786,9 +802,9 @@ private:
     double theta, g;
     int rk, wd_iter, wd_cells, gcval_eta;
     bool onestep = false;
-    bool tl2 = false;          // second-order time levels of the nonlinear terms (one grid, no A 549 1)
-    bool tp2 = false;          // the estimate pass for the advecting transport without tl2 (multi-block and
-                               // refined grids): the passes of tl2 with the other time levels of the step before
+    bool tl2 = false;          // second-order time levels of the nonlinear terms (one grid, blocks; no G 1, no A 549 1)
+    bool tp2 = false;          // the estimate pass for the advecting transport without tl2 (refined
+                               // grids): the passes of tl2 with the other time levels of the step before
     double *accU = nullptr, *accV = nullptr, *accW = nullptr;    // tl2: the implicit acceleration of the step before
     double *vaU = nullptr, *vaV = nullptr, *vaW = nullptr;       // A 510 11 with tl2: its vertical-advection part (col_va)
     double *FSx = nullptr, *FSy = nullptr;    // tl2: the sources of the last predictor stage (wind, Coriolis, ...; the wall sides)

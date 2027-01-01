@@ -1,0 +1,19 @@
+{
+ "base": "nhflow_3d_si_nh_curv_slosh_shear39",
+ "ctrl_set": {
+  "A 510": "13"
+ },
+ "steps": 100,
+ "description": "sloshing on a grid sheared by 39 deg, non-hydrostatic (A 520 2), three coupled solves per step with the non-orthogonal parts of the gradients from the solve before: the CPU run of the device cases `_n60_2`, `_n60_3`.",
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "curvilinear",
+  "nonhydrostatic"
+ ],
+ "covers": [
+  "nhflow_momentum_SI: the second-order time levels on one curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

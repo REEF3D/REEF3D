@@ -475,7 +475,8 @@ void sflow_eta::depth_update(lexer *p, fdm2D *b , ghostcell *pgc, slice &WL)
         wsfout=outflow_level(p,p->F62);
     }
     
-    if(p->F50==2 || p->F50==3)
+    // B 77 5: the cell keeps the level of the step (waterlevel2D; semi-implicit: its own water)
+    if((p->F50==2 || p->F50==3) && !outflow_open(p))
     for(n=0;n<p->gcslout_count;n++)
     {
     i=p->gcslout[n][0];

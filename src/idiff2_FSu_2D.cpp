@@ -86,6 +86,7 @@ void idiff2_FS_2D::assemble_u(lexer* p, fdm* a, ghostcell *pgc, field &u_in, fie
 	n=0;
 
 	// D 24 > 0: the dynamic form, mu = rho (nu + nu_t) and 1/rho at the velocity node (diff_dynamic.h)
+    const bool cutc = diff_walllaw::cut(p);
     pdyn->update(p,a);
     field &vi = pdyn->visc(a);
     field &ed = pdyn->eddyv(a);
@@ -130,7 +131,7 @@ void idiff2_FS_2D::assemble_u(lexer* p, fdm* a, ghostcell *pgc, field &u_in, fie
 				   + visc_ddz_m/(p->DZP[KM1]*p->DZN[KP]))*ir
 				   + CPOR1/(alpha*p->dt);
 				  
-	a->rhsvec.V[n] += (((w(i+1,j,k)-w(i,j,k))*visc_ddz_p - (w(i+1,j,k-1)-w(i,j,k-1))*visc_ddz_m)/(p->DXP[IP]*p->DZN[KP]))*ir
+	a->rhsvec.V[n] += ((((cutc && diff_walllaw::shut(a->apx(i,j,k),a->apx(i,j,k+1),a->apz(i,j,k),a->apz(i+1,j,k))) ? 0.0 : w(i+1,j,k)-w(i,j,k))*visc_ddz_p - ((cutc && diff_walllaw::shut(a->apx(i,j,k-1),a->apx(i,j,k),a->apz(i,j,k-1),a->apz(i+1,j,k-1))) ? 0.0 : w(i+1,j,k-1)-w(i,j,k-1))*visc_ddz_m)/(p->DXP[IP]*p->DZN[KP]))*ir
 
 						 + (CPOR1*u_in(i,j,k))/(alpha*p->dt);
 

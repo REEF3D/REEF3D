@@ -1,0 +1,16 @@
+{
+ "description": "REEF3D::SEASTATE with its own diffraction (A 718 4) on a current: a breakwater with a gap on a flat bed, an opposing current that grows to 1 m/s (A 720 1, A 721), breaking: the mild-slope equation with the current, the absolute frequencies of its bands, the companion solution with the current, the breaking by the steepness of the shorter waves. Validation in Dropbox SEASTATE/validation/111_diffraction_current.",
+ "solver": "seastate",
+ "np": 1,
+ "steps": 1,
+ "tags": [
+  "quick",
+  "2d",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_mildslope",
+  "seastate_f_mildslope",
+  "seastate_transfer"
+ ]
+}

@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"ghostcell.h"
 #include"output_folder.h"
+#include"reefckpt.h"
 #include<sys/stat.h>
 #include<sys/types.h>
 
@@ -50,7 +51,8 @@ nhflow_probe_press::nhflow_probe_press(lexer *p, fdm_nhf *d) : probenum(p->P64)
 		sprintf(name,"./REEF3D_NHFLOW_ProbePoint/REEF3D-NHFLOW-Probe_Press-%i.dat",n+1);
 		
 		output_folder_of(name);
-		pout[n].open(name);
+		if(!reefckpt_open(pout[n],name,p->I45))   // I 45: continued
+		continue;
         
 	    pout[n]<<"Pressure Probe ID:  "<<n+1<<endl<<endl;
 		pout[n]<<"x_coord     y_coord     z_coord"<<endl;

@@ -36,10 +36,103 @@ void sixdof_obj_cfd::hydrodynamic_forces_cfd(lexer* p, fdm *a, ghostcell *pgc,fi
     if(p->X60==2)
     forces_lsm(p,a,pgc,uvel,vvel,wvel,iter,finalize);
     
+    // X 14 11: the loads of the last projection to the time of this step
+    if(p->X14==11 && p->N40==5 && p->X60==1)
+    loads_in_time(p,a,pgc,uvel,vvel,wvel,iter);
+    
     // X 198: the fluid-momentum coupling fits the rigid-body motion to the predicted velocity in
     // the hull region (the loads above for the output)
     if(p->X198>0 && amr_loads==nullptr)
     momentum_fit(p,a,pgc,uvel,vvel,wvel,iter);
+}
+
+// N 40 5, X 14 11: the loads of the step from t^n are taken from the pressure of the last projection, which belongs
+// to t^(n-1).  Two parts of them are at the right time all the same: the buoyancy, for the pressure is read at the
+// hull where it is now, and the reaction to the acceleration of the body, -A a (lagged_added_mass).  The rest, the
+// load of the waves and of the flow, came a step late.  The load of the radiated waves is a damping, -B U; one step late
+// it is -B U + B dt a, as if the body had the mass B dt less: the heave period of a box was 3 % too short with 80 steps
+// per period, 6 % with 40, and a prescribed heave showed the lag, exactly one step.
+// The pressure of the last projection is therefore read on the hull of the last step as well.  Against the loads there with
+// the pressure before (kept), without the reactions -A a, this is the change of the loads in time with the hull at
+// rest, and the loads are taken on by it over the time step.  The log of the loads (forces_stl) is without it
+void sixdof_obj_cfd::loads_in_time(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &vvel, field &wvel, int iter)
+{
+    bool free_dof = false;
+    for(int n=0; n<6; ++n)
+    if(!p_fixed_dof(p,n))
+    free_dof = true;
+    
+    // (a deforming body X 195 has no hull of the last step; the strips are those of an external solver.  There is no
+    // pressure before the first projection)
+    if(!acfd_on_ || !free_dof || fish_!=nullptr || external_strips_on() || (p->count<=1 && p->I40==0))
+    {
+    lt_n_ = 0;
+    return;
+    }
+    
+    typedef Eigen::Matrix<double,6,1> Vec6;
+    auto loads = [&](){ return (Vec6()<<Xe,Ye,Ze,Ke,Me,Ne).finished(); };
+    
+    // the loads of the same time once more (mesh refinement: after the synchronisation of G 7 1, cfd_amr::sync_loads, and
+    // at the end of its small steps): taken on as before
+    if(lt_n_>0 && p->simtime<=lt_t_[0])
+    {
+    Xe += lt_dF_(0);
+    Ye += lt_dF_(1);
+    Ze += lt_dF_(2);
+    Ke += lt_dF_(3);
+    Me += lt_dF_(4);
+    Ne += lt_dF_(5);
+    return;
+    }
+    
+    const Vec6 F = loads(), R = Acfd_*am_prev_;
+    Vec6 dF = Vec6::Zero();
+    
+    if(lt_n_>1)
+    {
+        const Eigen::Vector3d c0 = c_;
+        const Eigen::Matrix3d R0 = R_;
+        
+        c_ = lt_c_;
+        R_ = lt_R_;
+        geom.transform(R_,c_);
+        forces_stl(p,a,pgc,uvel,vvel,wvel,iter,false);
+        
+        c_ = c0;
+        R_ = R0;
+        geom.transform(R_,c_);
+        
+        const double dt1 = lt_t_[0] - lt_t_[1];
+        
+        // the change per time.  Only where it has the sign of the one of the step before, and the smaller of the two: a
+        // jump of a single step (a hull that touches down or lies almost on the bed) is not carried on
+        const Vec6 D = dt1>0.0 ? Vec6((loads() + R - lt_F_)/dt1) : Vec6(Vec6::Zero());
+        
+        for(int n=0; n<6; ++n)
+        if(D(n)*lt_D_(n)>0.0)
+        dF(n) = MIN(p->simtime-lt_t_[0],2.0*dt1)*(fabs(D(n))<fabs(lt_D_(n)) ? D(n) : lt_D_(n));
+        
+        lt_D_ = D;
+    }
+    
+    else
+    lt_D_.setZero();
+    
+    Xe = F(0) + dF(0);
+    Ye = F(1) + dF(1);
+    Ze = F(2) + dF(2);
+    Ke = F(3) + dF(3);
+    Me = F(4) + dF(4);
+    Ne = F(5) + dF(5);
+    
+    lt_F_ = F + R;
+    lt_dF_ = dF;
+    lt_c_ = c_;
+    lt_R_ = R_;
+    lt_t_[1] = lt_t_[0];
+    lt_t_[0] = p->simtime;
+    lt_n_ = MIN(lt_n_+1,2);
 }
 
 void sixdof_obj::update_forces(lexer *p)

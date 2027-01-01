@@ -23,8 +23,12 @@ Authors: Hans Bihs, Tobias Martin
 #ifndef SIXDOF_OBJ_CFD_H_
 #define SIXDOF_OBJ_CFD_H_
 
+#include<array>
+#include<map>
 #include"6DOF_obj.h"
 #include"amr_grid_lookup.h"
+#include<functional>
+#include<vector>
 
 class reinidisc_f;
 class solver;
@@ -65,11 +69,22 @@ public:
     // add up to 1 at most (a body that reaches into a solid or into another body)
     field *sfh[3] = {nullptr,nullptr,nullptr};
     void hydrodynamic_forces_cfd(lexer*, fdm*, ghostcell*,field&,field&,field&,int,bool);
+    void loads_in_time(lexer*, fdm*, ghostcell*, field&, field&, field&, int);
     void update_position_3D(lexer*, fdm*, ghostcell*, bool);
     
     // X 14 11: the added mass of the hull on the grid, after the projection of the step with its matrix
     // (6DOF_obj_cfd_addedmass.cpp)
     void added_mass_cfd(lexer*, fdm*, ghostcell*, solver*);
+    // ... with a solve of its own (cfd_amr::body_added_mass: over all grids of the mesh refinement)
+    typedef std::function<double(double,double,double,int)> am_unit;    // the unit motion: velocity c at (x,y,z)
+    typedef std::function<int(int,const am_unit&)> am_solve;
+    typedef std::function<field&(int,fdm*)> am_pres;
+    void added_mass_run(lexer*, fdm*, ghostcell*, const am_solve&, const am_pres&);
+    // ... several bodies (X 20 > 1), this one with a free degree of freedom: the shares of the faces that this body took in
+    // the forcing of the stage on each grid (update_forcing; fbw1-3 is the sum over the bodies)
+    bool am_several(lexer*);
+    void am_share_get(lexer*, const fdm*, int, field&);     // into a field, 0 elsewhere
+    void am_share_clean(const std::vector<const fdm*>&);    // only the grids that are there are kept
     
     // lateral line (X 194): pressure and velocity relative to the hull at the probes, printed with
     // the body output
@@ -107,6 +122,19 @@ public:
     // added to the forcing terms fx, fy, fz of the stage (water part of the cells outside the body)
     void actuator_forcing(lexer*, fdm*, ghostcell*, field&, field&, field&);
     
+    // N 60 on one rank, no solids and no bed: the body in a box of cells around the hull (6DOF_obj_cfd_box.cpp). ready: the
+    // fields of the whole grid have been made once. The forcing of the stage: the faces, the weights w, the velocities of
+    // the body ub, u += w (ub - u); shell: the cells whose velocities the loads read
+    bool box_on(lexer*) const;
+    bool box_ready(lexer*, fdm*) const;
+    void box_forced(lexer *p) {if(box_state==1) box_state = 2;}
+    void forcing_box(lexer*, fdm*, ghostcell*);
+    void forcing_fields(lexer*, field&, field&, field&, field&, field&, field&, int iter);
+    const std::vector<int>& forcing_cells(int d) const {return flist_[d];}
+    const std::vector<double>& forcing_weights(int d) const {return fwgt_[d];}
+    const std::vector<double>& forcing_velocities(int d) const {return fvel_[d];}
+    const std::vector<int>& forcing_shell() const {return shell_;}
+
     using sixdof_obj::print_vtp;
 
     // mesh refinement (cfd_amr, 6DOF_obj_cfd_amr.cpp): the level set of the body on the grid of a
@@ -127,21 +155,31 @@ public:
     // pressure of the finest level (cfd_amr::sync_loads: begin, the loads again, end)
     void amr_sync_begin();
     void amr_sync_end();
-    void amr_sync_zero() { amr_sync_.setZero(); }
+    void amr_sync_zero() { lt_F_ -= amr_sync_; amr_sync_.setZero(); }
 
 private:
     
     // G 7 1: the loads of the pressure of the last synchronisation; the loads before the one that is made
     Eigen::Matrix<double,6,1> amr_sync_ = Eigen::Matrix<double,6,1>::Zero();
     Eigen::Matrix<double,6,1> amr_sync_before_ = Eigen::Matrix<double,6,1>::Zero();
+    Eigen::Matrix<double,6,1> amr_sync_last_ = Eigen::Matrix<double,6,1>::Zero();
 
     // X 14 11: the loads of the pressure of a unit acceleration, the face velocities of the unit motion, the
     // pressures of the last solves and the log
-    void added_mass_loads(lexer*, fdm*, ghostcell*, field&, int, double*);
+    int added_mass_solve(lexer*, fdm*, ghostcell*, solver*, int, const am_unit&);
+    void added_mass_loads(lexer*, fdm*, ghostcell*, const am_pres&, int, double*);
+    void amr_loads_mine(lexer*, std::vector<char>&);
     field1 *am_u_ = nullptr;
     field2 *am_v_ = nullptr;
     field3 *am_w_ = nullptr;
     field4 *am_p_[6] = {nullptr,nullptr,nullptr,nullptr,nullptr,nullptr};
+    struct am_face
+    {
+        int q;          // the face in the array of the field
+        double w;
+    };
+    typedef std::array<std::vector<am_face>,3> am_faces;
+    std::map<const fdm*,am_faces> am_share_;
     ofstream amout_;
     
     void externalForces_cfd(lexer*, fdm*, ghostcell*, double, bool);
@@ -170,6 +208,20 @@ private:
     vector<double> fbc_tri, fbc_v;
     const fdm *fbc_a = nullptr;
     
+    void box_place(lexer*, int*, int*);
+    bool box_sides(lexer*, const int*) const;
+    void box_begin(lexer*, fdm*);
+    void box_shell(lexer*, fdm*);
+    void cast_box(lexer*, fdm*, ghostcell*);
+    void reini_box(lexer*, fdm*, ghostcell*);
+    int box_b[6] = {0,0,0,0,0,0}, box_h[6] = {0,0,0,0,0,0};     // band and hull now
+    int box_w[6] = {0,0,0,0,0,0};                               // the hull now and before: the cells to write
+    int box_state = 0;                                          // 1: the cast of the whole grid is made, 2: its forcing too
+    const fdm *box_a = nullptr;
+    std::vector<int> rcell_, shell_, flist_[3];
+    std::vector<double> rval_, fwgt_[3], fvel_[3];
+    std::vector<unsigned char> mark_;
+
     fieldint5 cutl,cutr,fbio;
     reinidisc *prdisc;
     field4a f, frk1, L, dt;

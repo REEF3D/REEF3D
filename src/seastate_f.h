@@ -26,6 +26,7 @@ Architect: Hans Bihs
 #include"seastate.h"
 #include"increment.h"
 #include<fstream>
+#include<array>
 #include<string>
 #include<vector>
 
@@ -213,8 +214,11 @@ public:
     // the spectrum given out for a cell: that of the solver, with a transfer function (A 718 3) the corrected one, in its
     // box and around it; the pointer holds until the next call
     const float *spectrum(lexer*, int ii, int jj);
-    bool transferred() const {return ptrans!=nullptr;}
+    bool transferred() const {return ptrans!=nullptr || town;}
     bool transferred(lexer*, int ii, int jj) const;     // the cell lies in the box
+    // the breaking dissipation D/E [1/s] of the waves given out for a cell: r, that of its spectrum in the depth of now, with
+    // A 718 4 the one of the solutions, which the flux of these waves has lost
+    double breaking(lexer*, int ii, int jj, double r) const;
 
     const seastate_source *source() const {return psrc;}
     seastate_vtp *printer() {return pprint;}
@@ -355,7 +359,33 @@ private:
     void transfer_ini(lexer*, ghostcell*);
     void transfer_losses(lexer*, ghostcell*);   // the losses that this K holds, for the companion solution
     std::vector<float> tloss;
-    void transfer_solve(lexer*, ghostcell*);    // A 718 4: the transfer function by SEASTATE itself (seastate_f_mildslope.cpp)
+    // A 718 4: the transfer function by SEASTATE itself (seastate_f_mildslope.cpp), again when the water level or the sea has
+    // changed
+    struct own_solution
+    {
+        std::string file;               // K, format of seastate_transfer
+        double time = 0.0;
+        double sea[3] = {0.0,0.0,0.0};  // energy, mean frequency and direction of the sea it was solved for
+        std::vector<double> depth;      // and the depths, of the cells of this rank
+        std::vector<double> energy;     // at its points, the last entry Hs^2 of the incident sea: where another one starts
+        std::vector<double> breaking;   // the breaking dissipation D/E at its points; empty: none
+        std::array<double,5> frame = {{0.0,0.0,1.0,0.0,1.0}};   // of the points: origin, cos and sin of the first axis, spacing
+        int nx = 0, ny = 0, turns = 0;
+        std::vector<float> u, v;        // the current, of the cells of this rank
+        double u0 = 0.0, v0 = 0.0;      // at its reference points
+        std::vector<float> flow;        // with a current: U, V and the depth of the cells with the halo
+    };
+    void transfer_flow(lexer*);
+    void transfer_solve(lexer*, ghostcell*, own_solution&);
+    void transfer_renew(lexer*, ghostcell*);
+    double transfer_distance(lexer*, ghostcell*, const own_solution&, const double q[3], double &deep, double &sea) const;
+    void transfer_clear();
+    void transfer_sea(ghostcell*, double q[3]) const;
+    bool town = false;
+    std::vector<own_solution> msall;
+    int msnow = -1, msfrom = -1;        // the one in use, the closest one to start from
+    int msn = 0, msagain = 0;           // solved, taken again
+    std::string mswhy;
     std::string tname = "seastate-transfer.r3k";
     void transfer(lexer*, ghostcell*);
     void companion(lexer*, ghostcell*);     // the waves of the transfer function as SEASTATE carries them through the box

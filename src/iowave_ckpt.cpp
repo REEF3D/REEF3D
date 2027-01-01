@@ -28,6 +28,7 @@ Author: Hans Bihs
 #include"iowave.h"
 #include"lexer.h"
 #include"wave_lib.h"
+#include"reefckpt.h"
 #include<iomanip>
 
 namespace
@@ -154,6 +155,9 @@ void iowave::ckpt_state(lexer *p, std::vector<double> &v)
             wa.vd(*q);
             wa.d(double(S.mn));
         }
+        for(const lateral_side &S : lat)
+        wa.vd(S.fs);
+        wa.vd(lat_di);
     }
     w.vd(a);
     for(int e=1; e<5; ++e)
@@ -260,8 +264,8 @@ void iowave::ckpt_restore(lexer *p, const std::vector<double> &v)
 
     // the edge mass balance (B 529) continues its file
     if(mb_t>=0.0 && p->mpirank==0 && !mb_out.is_open())
-    mb_out.open(p->A10==2 ? "./REEF3D_SFLOW_Log/REEF3D-SFLOW-iowave-mass-balance.dat"
-                          : "./REEF3D_Log/REEF3D-NHFLOW-iowave-mass-balance.dat",std::ios::app);
+    reefckpt_open(mb_out,p->A10==2 ? "./REEF3D_SFLOW_Log/REEF3D-SFLOW-iowave-mass-balance.dat"
+                                   : "./REEF3D_Log/REEF3D-NHFLOW-iowave-mass-balance.dat",1);
 
     if(!r.ok && p->mpirank==0)
     std::cout<<"I 45: the state of iowave in the checkpoint is incomplete"<<std::endl;
@@ -289,6 +293,12 @@ void iowave::nhflow_lateral_restore(lexer *p)
         for(std::vector<double> *q : {&S.sb,&S.r,&S.ph,&S.st,&S.mw,&S.mm,&S.lv,&S.wn,&S.hw,&S.hh,&S.hn})
         r.vd(*q);
         S.mn = int(r.d());
+    }
+    if(r.k<lat_ck.size())
+    {
+        for(lateral_side &S : lat)
+        r.vd(S.fs);
+        r.vd(lat_di);
     }
     lat_ck.clear();
 }

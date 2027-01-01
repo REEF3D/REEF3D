@@ -262,9 +262,14 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
     // The Heaviside fields fbh (particles, level set of the direct forcing) are set as before
     const bool walls = p->D1==2;
 
+    // no solids and no bed of the direct forcing: H is 0 in every cell (Hsolidface), no force, and the
+    // Heaviside fields stay the zero they have been reset to
+    const bool solids = p->topoforcing>0 || p->solidread>0;
+
     if(p->B21==0)
     {
         
+    if(solids)
     ULOOP
     {
         uf = 0.0;
@@ -275,6 +280,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         a->fbh1(i,j,k) = min(a->fbh1(i,j,k) + H, 1.0); 
     }
     
+    if(solids)
     VLOOP
     {
         vf = 0.0;
@@ -285,6 +291,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         a->fbh2(i,j,k) = min(a->fbh2(i,j,k) + H, 1.0); 
     }
     
+    if(solids)
     WLOOP
     {
         wf = 0.0;
@@ -295,6 +302,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         a->fbh3(i,j,k) = min(a->fbh3(i,j,k) + H, 1.0); 
     }
     
+    if(solids)
     LOOP
     {
         H = Hsolidface(p,a,0,0,0);
@@ -324,6 +332,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
     if(p->B21==1)
     {
         
+    if(solids)
     ULOOP
     {
         uf = 0.0;
@@ -370,6 +379,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         a->fbh1(i,j,k) = min(a->fbh1(i,j,k) + H, 1.0); 
     }
     
+    if(solids)
     VLOOP
     {
         vf = 0.0;
@@ -417,6 +427,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         a->fbh2(i,j,k) = min(a->fbh2(i,j,k) + H , 1.0); 
     }
 	
+    if(solids)
     WLOOP
     {
         wf = 0.0;
@@ -465,6 +476,7 @@ void ghostcell::solid_forcing(lexer *p, fdm *a, double alpha, field& uvel, field
         a->fbh3(i,j,k) = min(a->fbh3(i,j,k) + H , 1.0); 
     }
     
+    if(solids)
     LOOP
     {
         H = Hsolidface(p,a,0,0,0);

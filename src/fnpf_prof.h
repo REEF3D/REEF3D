@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #define FNPF_PROF_H_
 
 #include<mpi.h>
+#include<string>
 
 class lexer;
 class ghostcell;
@@ -97,6 +98,14 @@ namespace fnpf_prof
     // a part nested in the Laplace scope (no effect outside it)
     inline void sub(id k, double v) {if(active==laplace) t[k] += v;}
     inline bool in_laplace() {return active==laplace;}
+    
+    // mesh refinement (G 1): the timings of fnpf_amr (tm, summed over the run), nullptr without; report() prints
+    // them in a table of their own (they lie in the RK stages above)
+    extern const double *amr;
+    // the solves of all grids on a device (fnpf_amr_device.cpp), rank 0: their number, the FAC sweeps, the time [s], the time
+    // the device was busy; amr_text: its time by kernel (REEFMG_DEVICE_PROFILE=1)
+    extern double amr_device[4];
+    extern std::string amr_text;
     
     void step_end(double steptime);
     void step_line(lexer*, ghostcell*);

@@ -55,6 +55,7 @@ Architect: Hans Bihs
 #include <string>
 #include <vector>
 #include <chrono>
+#include <algorithm>
 
 namespace
 {
@@ -536,6 +537,57 @@ NHF_KERNELS(NHF_NAME)
             }
         }
 
+        //  a wait for the command buffers committed before mark() alone; the later ones go on
+        long mark() override
+        {
+            flush();
+            return nrel+long(done.size());
+        }
+
+        bool wait(long m, std::string &e) override
+        {
+            const long n=std::min(m-nrel,long(done.size()));
+
+            if(n>0)
+            {
+                pool p;
+
+                if(spin)
+                {
+                    const auto t0=std::chrono::steady_clock::now();
+                    while(msg<long>(done[n-1],NHF_SEL("status"))<MTL_CB_STATUS_COMPLETED)
+                    if(std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()>0.2)
+                    break;
+                }
+
+                finish(n);
+            }
+
+            if(failed)
+            e=fail;
+            return !failed;
+        }
+
+        //  the first n committed command buffers waited for and released
+        void finish(long n)
+        {
+            for(long q=0; q<n; ++q)
+            {
+                obj c=done[q];
+                msg<void>(c,NHF_SEL("waitUntilCompleted"));
+                gpu+=msg<double>(c,NHF_SEL("GPUEndTime"))-msg<double>(c,NHF_SEL("GPUStartTime"));
+                if(msg<long>(c,NHF_SEL("status"))==MTL_CB_STATUS_ERROR && !failed)
+                {
+                    fail="command buffer failed: "+describe(msg<obj>(c,NHF_SEL("error")));
+                    failed=true;
+                }
+                release(c);
+            }
+
+            done.erase(done.begin(),done.begin()+n);
+            nrel+=n;
+        }
+
         bool sync(std::string &e) override
         {
             if(pre)
@@ -561,19 +613,7 @@ NHF_KERNELS(NHF_NAME)
                     break;
                 }
 
-                for(obj c : done)
-                {
-                    msg<void>(c,NHF_SEL("waitUntilCompleted"));
-                    gpu+=msg<double>(c,NHF_SEL("GPUEndTime"))-msg<double>(c,NHF_SEL("GPUStartTime"));
-                    if(msg<long>(c,NHF_SEL("status"))==MTL_CB_STATUS_ERROR && !failed)
-                    {
-                        fail="command buffer failed: "+describe(msg<obj>(c,NHF_SEL("error")));
-                        failed=true;
-                    }
-                    release(c);
-                }
-
-                done.clear();
+                finish(long(done.size()));
             }
             pof=0;
             if(failed)
@@ -608,6 +648,7 @@ NHF_KERNELS(NHF_NAME)
         void *bmap=nullptr;          // the memory of bb (mmap)
         size_t bmaplen=0;
         std::vector<obj> done;      //  committed command buffers not waited for yet (flush)
+        long nrel=0;                //  those waited for so far (mark, wait)
         obj ps[NHK_N]={};
         obj psb[NHK_N]={};           //  the batch entries kb_ (launch_batch)
         obj pb=nullptr;              //  the ring of the parameters of the batches

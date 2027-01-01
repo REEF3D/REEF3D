@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"fnpf_print_kinematics.h"
+#include"gauge_ckpt.h"
 #include"gradient.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
@@ -49,6 +50,7 @@ void fnpf_print_kinematics::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 	ystart = p->originy;
 	xend = p->endx;
 	yend = p->endy;
+    nk = p->knoz+1;
 
     // Read cylinder force input - xc,yc,rc,cd,cm
     xc = p->P88_x[ID];
@@ -66,6 +68,16 @@ void fnpf_print_kinematics::ini(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 
     // Ini eta
 	etan=p->wd;
+}
+
+void fnpf_print_kinematics::ckpt_state(std::vector<double> &v, ghostcell *pgc)
+{
+    gauge_ckpt_put(v,pgc,here(),{{un,nk},{vn,nk},{&etan,1}});
+}
+
+void fnpf_print_kinematics::ckpt_restore(const std::vector<double> &v, size_t &k)
+{
+    gauge_ckpt_get(v,k,here(),{{un,nk},{vn,nk},{&etan,1}});
 }
 
 void fnpf_print_kinematics::start(lexer *p, fdm_fnpf *c, ghostcell *pgc)

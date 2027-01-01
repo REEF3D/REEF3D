@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_structures_onestep",
+ "np": 1,
+ "steps": 300,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_si_structures_onestep",
+ "same_as_rtol": 1e-06,
+ "same_as_atol": 1e-08,
+ "description": "sflow_2d_si_structures_onestep on the reference device in double precision (N 60 3): hydraulic structures (A 238 1), the one-step predictor (A 210 11) over structures; within 1e-06 of the CPU run (needs patch Metal GPU/SFLOW/0090).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "structures",
+  "device"
+ ],
+ "covers": [
+  "sflow_device_struc.cpp: the structures of the CPU step on the cells next to them, sis_struc_f, sis_struc_c, sis_struc_u, sis_struc_q"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -95,6 +95,7 @@ rmg_kern::rmg_tp reefmg_device::tp(int l) const
     T.sd=sides>0? sides : 0;
     T.wx=(sides>=0 && l<(int)wlx.size())? wlx[l] : 0.5f;
     T.wy=(sides>=0 && l<(int)wly.size())? wly[l] : 0.5f;
+    T.ed=(l==0)? edges : 0;
     return T;
 }
 
@@ -472,7 +473,7 @@ bool reefmg_device::gated()
 {
     if(kgate<0)
     return false;
-    const float *ks=(gsel==1)? df_scalars() : (const float*)arr(0,RMG_KD)+2*RMG_DOTG;
+    const float *ks=(gsel==1)? df_scalars() : (const float*)mst->arr(0,RMG_KD)+2*RMG_DOTG;
     return ks[kgate]==0.0f;
 }
 
@@ -533,6 +534,16 @@ void reefmg_device::queue_min(int nuse,int pre,int post,int sweepstyle,int coars
     k_axpy3k_dot(0,R,V,V,R,RMG_KS_CR);
     kgate=-1;
     k_kred(RMG_KOP_MR,0,0.0f,0.0f,false);
+}
+
+void reefmg_device::start_from(const std::function<void(float*)> &x0)
+{
+    using namespace rmg_kern;
+    x0((float*)arr(0,RMG_KY));
+    kgate=-1;
+    k_axpy3(0,RMG_KT,0.0f,RMG_F,1.0f,RMG_F,0.0f);
+    k_apply(0,-1,RMG_KY,RMG_KV);
+    k_axpy3(0,RMG_F,1.0f,RMG_KV,-1.0f,RMG_KV,0.0f);
 }
 
 int reefmg_device::krylov_gpu(int nuse,int pre,int post,int sweepstyle,int coarse_sweeps,int ncycle,
@@ -954,6 +965,15 @@ namespace
 
         bool sync(std::string &) override {return true;}
 
+        void join(reefmg_device *m) override {mst=m;}
+
+        void* aux(int id,long bytes) override
+        {
+            if(id>=(int)auxm.size()) auxm.resize(id+1);
+            if((long)auxm[id].size()<bytes) auxm[id].assign((size_t)bytes,0);
+            return auxm[id].data();
+        }
+
         long memory_bytes() const override
         {
             return blockbytes+(own0? lay[0].bytes : 0);
@@ -1099,6 +1119,37 @@ namespace
                                 F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B));
         }
 
+        void k_kadd(reefmg_device *s) override
+        {
+            float *d=(float*)arr(0,RMG_KD);
+            const float *p=(const float*)s->arr(0,RMG_KD);
+            for(int t=0;t<2*RMG_DOTG;++t)
+            rmg_kern::rmg_kadd(t,d,p);
+        }
+
+        void k_apply_mask(int f,int u,int y,int im) override
+        {
+            if(gated()) return;
+            const rmg_kern::rmg_lp P=lp(0);
+            const int mode=(f>=0)? 1 : 0;
+            const unsigned char *lf=(im>=0)? (const unsigned char*)aux(im,0) : A(0);
+            for(int k=0;k<P.nz;++k)
+            for(int r=0;r<2*P.nx;++r)
+            for(int m=0;m<P.hh;++m)
+            rmg_kern::rmg_apply_mask(P,m,r,k,mode,F(0,(f>=0)? f : u),F(0,u),F(0,y),F(0,RMG_P),F(0,RMG_N),F(0,RMG_S),
+                                     F(0,RMG_W),F(0,RMG_E),F(0,RMG_T),F(0,RMG_B),lf);
+        }
+
+        void k_gather(int a,reefmg_device *s,int b,int il,int n,int nm,int mode) override
+        {
+            if(gated()) return;
+            reefmg_device_ref *S=static_cast<reefmg_device_ref*>(s);
+            const rmg_kern::rmg_gp G={n,nm,mode,(int)lay[0].sk,(int)S->lay[0].sk};
+            for(int k=0;k<desc[0].nz;++k)
+            for(int t=0;t<n;++t)
+            rmg_kern::rmg_gather(G,t,k,F(0,a),S->F(0,b),(const int*)aux(il,0),(const float*)aux(il+1,0));
+        }
+
         void k_axpy3(int l,int w,float c0,int a,float c1,int b,float c2) override
         {
             if(gated()) return;
@@ -1153,7 +1204,7 @@ namespace
             rmg_kern::rmg_vp V;
             V.c0=V.c1=V.c2=0.0f; V.n=(int)(lay[l].sk*desc[l].nz); V.g=RMG_DOTG; V.ks=ks;
             float *pw=F(l,w);
-            const float *pa=F(l,a), *pb=F(l,b), *k=F(0,RMG_KD)+2*RMG_DOTG;
+            const float *pa=F(l,a), *pb=F(l,b), *k=(const float*)mst->arr(0,RMG_KD)+2*RMG_DOTG;
             for(int t=0;t<V.n;++t)
             rmg_kern::rmg_axpy3k(V,(unsigned)t,pw,pa,pb,k);
         }
@@ -1165,7 +1216,7 @@ namespace
             V.c0=V.c1=V.c2=0.0f; V.n=(int)(lay[l].sk*desc[l].nz); V.g=RMG_DOTG; V.ks=ks;
             float *part=F(l,RMG_KD), *pw=F(l,w);
             for(int t=0;t<V.g;++t)
-            rmg_kern::rmg_axpy3k_dot(V,(unsigned)t,pw,F(l,a),F(l,b),F(l,h),part,part+2*RMG_DOTG);
+            rmg_kern::rmg_axpy3k_dot(V,(unsigned)t,pw,F(l,a),F(l,b),F(l,h),part,(const float*)mst->arr(0,RMG_KD)+2*RMG_DOTG);
         }
 
         void k_zero(int l,int a) override
@@ -1249,6 +1300,7 @@ namespace
         }
 
         std::vector<char*> base;
+        std::vector<std::vector<char> > auxm;   // aux()
         char *own0=0, *block=0;
         long blockbytes=0;
     };

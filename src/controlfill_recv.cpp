@@ -1722,6 +1722,8 @@ void control::ctrlrecv()
     ii++;
     F69 = ictrl[ii];
     ii++;
+    F99 = ictrl[ii];
+    ii++;
     F42 = dctrl[dd];
     dd++;
     F43 = dctrl[dd];
@@ -2192,6 +2194,8 @@ void control::ctrlrecv()
     N66 = dctrl[dd];
     dd++;
     N67 = ictrl[ii];
+    ii++;
+    N70 = ictrl[ii];
     ii++;
     N60 = ictrl[ii];
     ii++;

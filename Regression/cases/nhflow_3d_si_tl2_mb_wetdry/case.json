@@ -1,0 +1,23 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 80,
+ "files": [
+  "blocks.dat"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "multiblock",
+  "wetdry"
+ ],
+ "covers": [
+  "nhflow_momentum_SI, nhflow_amr::si_step: the second-order time levels on the blocks",
+  "nhflow_amr::si_nh_solve, si_islands: wetting and drying over the block faces"
+ ],
+ "description": "a dam break (0.8 m) onto a beach (slope 0.12) with bumps of 5 cm, four blocks of 32 x 8 columns, 8 layers, non-hydrostatic semi-implicit step (A 510 13, A 520 2), wetting and drying over the block faces: the CPU run of the device cases `_n60_2`, `_n60_3`.",
+ "architect": "Hans Bihs"
+}

@@ -43,6 +43,7 @@ void control::read_control(lexer* p)
     char c;
     int numint;
     int count=0;
+    int nX322_lines=0;
     double xtemp;
 
     std::ifstream control("ctrl.txt", std::ios_base::in);
@@ -2254,6 +2255,9 @@ void control::read_control(lexer* p)
                 case 69: control>>F69;
                          clear(c,numint);
                          break;
+                case 99: control>>F99;
+                         clear(c,numint);
+                         break;
                 case 46: control>>F46;
                          clear(c,numint);
                          break;
@@ -2999,6 +3003,9 @@ void control::read_control(lexer* p)
                          clear(c,numint);
                          break;
                 case 67: control>>N67;
+                         clear(c,numint);
+                         break;
+                case 70: control>>N70;
                          clear(c,numint);
                          break;
                 case 68: cout<<endl<<"!!! N 68 is no longer a key: N 60 switches every model between the CPU and a device (0 CPU, 1 Metal GPU, 2 reference device, 3 reference device in double) !!!"<<endl<<endl;
@@ -5123,6 +5130,9 @@ void control::read_control(lexer* p)
                 case  321: ++X321;
                          clear(c,numint);
                          break;
+                case  322: ++nX322_lines;
+                         clear(c,numint);
+                         break;
                 case  323: control>>X323_m>>X323_d>>X323_l;
                          clear(c,numint);
                          break;
@@ -6300,6 +6310,26 @@ void control::read_control(lexer* p)
     Darray(X164_x8,X164);
     Darray(X164_y8,X164);
     Darray(X164_z8,X164);
+
+    // the lines of nets and moorings that belong together: their arrays have one size
+    auto x300 = [&](bool good, const char *what)
+    {
+        if(good)
+        return;
+
+        cout<<"!!! ctrl.txt: "<<what<<" !!!"<<endl;
+        exit(1);
+    };
+
+    if(X320>0)
+    x300(X320==X321 && X320==nX322_lines, "one X 320, one X 321 and one X 322 for each net");
+
+    if(X310>0)
+    {
+    x300(X310<=4, "X 310: 1 or 2 (catenary), 3 (dynamic line) or 4 (spring)");
+    x300(X310==4 ? X312>0 : X311>0, X310==4 ? "X 310 4 (spring lines) needs their X 312" : "X 310 1, 2 and 3 need their lines X 311");
+    x300(X311==0 || X312==0, "X 311 (catenary, dynamic line) and X 312 (spring) together: X 310 is for all lines");
+    }
 
     if (X311 > 0)
     {

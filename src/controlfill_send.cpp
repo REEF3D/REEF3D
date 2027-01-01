@@ -1727,6 +1727,8 @@ void control::ctrlsend()
     ii++;
     ictrl[ii] = F69;
     ii++;
+    ictrl[ii] = F99;
+    ii++;
     dctrl[dd] = F42;
     dd++;
     dctrl[dd] = F43;
@@ -2198,6 +2200,8 @@ void control::ctrlsend()
     dctrl[dd] = N66;
     dd++;
     ictrl[ii] = N67;
+    ii++;
+    ictrl[ii] = N70;
     ii++;
     ictrl[ii] = N60;
     ii++;

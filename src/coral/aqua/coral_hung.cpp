@@ -50,8 +50,7 @@ void hung_system::start(double t0, bool static_shape)
     xs1_ = xs_;
     F_.assign(sup_.size(), Vec3::Zero());
     t_ = t0;
-    if(static_shape)
-        static_solve(m_, t0);
+    rested_ = !static_shape || static_solve(m_, t0).converged;
     ti_.initialize(m_, t0);
     forces(t0);
 }

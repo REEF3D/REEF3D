@@ -1,0 +1,21 @@
+{
+ "base": "nhflow_1d_si_nh_relax_implicit",
+ "steps": 200,
+ "ctrl_set": {
+  "A 505": "0",
+  "B 95": null
+ },
+ "description": "nhflow_1d_si_nh_relax_implicit with the relaxation zones after the solve (A 505 0) and no B 95: the numerical beach (B 99 1) takes its weights to the power 3/2 dt/dte, so that it damps as much per time as in the explicit step (dt 0.05 s, gravity-wave Courant number 2.2, f 6.6); with the weights of one step the waves came back from it.",
+ "tags": [
+  "quick",
+  "1d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "iowave"
+ ],
+ "covers": [
+  "nhflow_momentum_SI::beach_weights with A 505 0 (iowave::beach_step)"
+ ],
+ "architect": "Hans Bihs"
+}

@@ -1,0 +1,17 @@
+{
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 30,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr"
+ ],
+ "covers": [
+  "nhflow_amr::si_nh_solve with patches (si_nh_restrict, si_nh_prolong, si_nh_match)"
+ ],
+ "description": "a standing wave (2 m long, 1 m deep) and a step of the water level in a closed basin of 64 x 32 columns, 8 layers, with a fixed patch in the middle: the non-hydrostatic semi-implicit step (A 510 13, A 520 2), one coupled system of eta and the pressure over the leaf columns of all grids.",
+ "architect": "Hans Bihs"
+}

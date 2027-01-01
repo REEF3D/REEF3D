@@ -891,3 +891,20 @@ void fnpf_fsfbc_wd::wd_reset(lexer *p, fdm_fnpf *c, ghostcell *pgc, slice &eta, 
 
     wd_flagcount = -1;
 }
+
+void fnpf_fsfbc_wd::wd_ckpt_fields(lexer *p, const std::function<void(const char*, char, double*)> &fd, const std::function<void(const char*, char, int*)> &fi)
+{
+    if(p->A343>=2)
+    {
+        fi("wd_age",'S',wetage.V);
+        fi("wd_front",'S',wdfront.V);
+        fi("wd_conn",'S',wdconn.V);
+        fi("wd_ref",'S',wdref.V);
+    }
+    
+    if(p->A343==1 && p->A326>0.0)
+    {
+        fd("wd_eta_ref",'S',eta_ref.V);
+        fd("wd_fi_ref",'S',fi_ref.V);
+    }
+}

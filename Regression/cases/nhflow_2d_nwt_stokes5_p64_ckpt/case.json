@@ -1,0 +1,24 @@
+{
+ "base": "nhflow_2d_nwt_stokes5_p64",
+ "np": 1,
+ "steps": 40,
+ "ctrl_set": {
+  "P 48": "17",
+  "P 49": "0"
+ },
+ "ctrl_add": [
+  "P 66 30.0 0.025 2.0"
+ ],
+ "description": "nhflow_2d_nwt_stokes5_p64 with a checkpoint every 17 steps and a probe of the wave theory (P 66): the uninterrupted run of nhflow_2d_nwt_stokes5_p64_restart.",
+ "tags": [
+  "2d",
+  "nhflow",
+  "waves",
+  "probes",
+  "checkpoint"
+ ],
+ "covers": [
+  "reefckpt_open (sizes of the outputs in the checkpoint)"
+ ],
+ "architect": "Hans Bihs"
+}

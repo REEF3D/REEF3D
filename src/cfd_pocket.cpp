@@ -31,6 +31,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"increment.h"
 #include"reef3d_mpmd.h"
+#include"reefckpt.h"
 #include<mpi.h>
 #include<map>
 #include<set>
@@ -77,12 +78,12 @@ inline void cell_w(lexer *p, int i, int j, int k, double *w)
     w[2] = p->DZN[k+m];
 }
 
-// the stats of a component: volume, that of its cells in the air, their number, the flux of the
+// the stats of a component: volume, that of its cells in the air, their number, those with a solid above (nc), the flux of the
 // water out of it (dV/dt) and the area of its faces to the water, the overlaps of its cells in the
 // air with the pockets of the last labelling (-1: the atmosphere)
 struct comp
 {
-    double V = 0.0, Va = 0.0, n = 0.0, Q = 0.0, A = 0.0;
+    double V = 0.0, Va = 0.0, n = 0.0, nc = 0.0, Q = 0.0, A = 0.0;
     std::map<double,double> ov;
 };
 
@@ -476,6 +477,8 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
                 C.V += fr*dv;
                 C.Va += fr*dv;
                 C.n += 1.0;
+                if((p->solidread>0 && a->solid(i,j,k+1)<0.0) || (p->topoforcing>0 && a->topo(i,j,k+1)<0.0))
+                C.nc += 1.0;
                 const double o = pid(i,j,k);
                 if(o>=-1.0)
                 C.ov[o] += fr*dv;
@@ -540,6 +543,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
         sd.push_back(kv.second.V);
         sd.push_back(kv.second.Va);
         sd.push_back(kv.second.n);
+        sd.push_back(kv.second.nc);
         sd.push_back(kv.second.Q);
         sd.push_back(kv.second.A);
         sd.push_back(double(kv.second.ov.size()));
@@ -564,10 +568,11 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
         C.V += ad[q+1];
         C.Va += ad[q+2];
         C.n += ad[q+3];
-        C.Q += ad[q+4];
-        C.A += ad[q+5];
-        const int no = (int)ad[q+6];
-        q += 7;
+        C.nc += ad[q+4];
+        C.Q += ad[q+5];
+        C.A += ad[q+6];
+        const int no = (int)ad[q+7];
+        q += 8;
         for(int o=0; o<no; ++o)
         {
             C.ov[ad[q]] += ad[q+1];
@@ -585,6 +590,13 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
         atm = kv.first;
     }
     const double nmin = (jd==1) ? 125.0 : 25.0;
+    const double ncmin = (jd==1) ? 9.0 : 3.0;
+    // PIC: air under a ceiling (a solid above at least a quarter of its cells: under a deck, a parapet) stays closed
+    // down to ncmin cells (cfd_pocket.h)
+    const auto closed = [&](long long l, const comp &C)
+    {
+        return l!=atm && C.V>0.0 && (C.n>=nmin || (p0->F81==1 && C.n>=ncmin && 4.0*C.nc>=C.n));
+    };
 
     // the overlaps of each pocket of the last labelling over all components
     std::map<double,double> tot;
@@ -599,7 +611,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
     if(p0->F81==1)
     {
         for(const auto &kv : T)
-        if(kv.first!=atm && kv.second.n>=nmin && kv.second.V>0.0)
+        if(closed(kv.first,kv.second))
         {
             const int k = (int)pno.size();
             pno[kv.first] = k;
@@ -621,7 +633,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
     for(const auto &kv : T)
     {
         const comp &C = kv.second;
-        if(kv.first==atm || C.n<nmin || C.V<=0.0)
+        if(!closed(kv.first,C))
         continue;
 
         // the shares of the pockets of the last labelling; the air of the atmosphere (or of a pocket
@@ -763,7 +775,7 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
     {
         if(!plog.is_open())
         {
-            plog.open("./REEF3D_Log/REEF3D_CFD_Pockets.dat");
+            if(reefckpt_open(plog,"./REEF3D_Log/REEF3D_CFD_Pockets.dat",p0->I45))   // I 45: continued
             plog<<"# F 41 2: the closed air pockets. time, number, then for the five largest: volume of the level set [m3], volume [m3], pressure [Pa]"<<std::endl;
         }
         std::vector<pocket> v;
@@ -778,4 +790,30 @@ void cfd_pocket_core(lexer *p0, std::vector<cfd_pocket_grid> &G, const std::vect
         if(p0->count%p0->P12==0 && !v.empty())
         std::cout<<"F 41 2: "<<v.size()<<" air pockets, the largest "<<std::setprecision(4)<<v[0].Vk<<" m3 at "<<v[0].p<<" Pa"<<std::endl;
     }
+}
+
+void cfd_pocket_ckpt_state(std::vector<double> &v)
+{
+    v = {stamp,dt_last};
+    
+    for(const auto &q : last)
+    {
+        const double a[5] = {q.first,q.second.m,q.second.Vk,q.second.p,q.second.V};
+        v.insert(v.end(),a,a+5);
+    }
+}
+
+void cfd_pocket_ckpt_restore(const std::vector<double> &v)
+{
+    last.clear();
+    
+    // (a checkpoint without them: every pocket starts with p = 0)
+    if(v.size()<2)
+    return;
+    
+    stamp = v[0];
+    dt_last = v[1];
+    
+    for(size_t q=2; q+5<=v.size(); q+=5)
+    last[v[q]] = {v[q+1],v[q+2],v[q+3],v[q+4]};
 }

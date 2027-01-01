@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_si_edge_film",
+ "np": 1,
+ "steps": 110,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_si_edge_film",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 1e-05,
+ "description": "sflow_2d_si_edge_film on the reference device in single precision (N 60 2): a dry bed flooded from the water level of a patch (B 422); within 1e-03 of the CPU run (needs patch Metal GPU/SFLOW/0093).",
+ "tags": [
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "patch",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::set_edgewet, sfl_wetdry_a, sfl_wetdry_b: dry cells at an edge with a given water level"
+ ],
+ "architect": "Hans Bihs"
+}

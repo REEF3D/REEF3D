@@ -78,7 +78,7 @@ neighbours the mean of the two cells, to rigid cells and walls no flux, to open 
 of this velocity rises from 0 at theta_d to 1 at theta_d - 0.1 theta_0 (cv); the rest keeps the vertical velocity
 of 4. (the jam). A bed at rest has no divergence and keeps w = 0.
 
-Q 95 1 (with Q 88): transfer of the grains to the grid with their velocity gradient (validation 89). The mean of the
+Q 95 1 (default, with Q 88): transfer of the grains to the grid with their velocity gradient (validation 89). The mean of the
 grains of a cell and the interpolation back to them smooth the velocity a little at every sub-step, which acts as a
 viscosity that grows with the number of sub-steps. A layer on a 40 degree slope (5 mm cells, 5 cm thick) should
 accelerate at 1.57 m/s2 after the friction law; it did so at 0.78 m/s2, with a fifth of the sub-step at 0.21 m/s2, and

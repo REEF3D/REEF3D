@@ -70,9 +70,51 @@ void gc_flag_periodic(lexer *p, int *f)
     }
 }
 
-void ghostcell::solid_forcing_flag_update(lexer *p, fdm *a)
+void ghostcell::solid_forcing_flag_update(lexer *p, fdm *a, const int *b)
 {
     cfd_flags_touched();
+
+    // one body that moves, no solids and no bed: DF in the cells it has written, and the faces of these cells
+    if(b!=nullptr)
+    {
+        for(i=b[0]; i<b[1]; ++i)
+        for(j=b[2]; j<b[3]; ++j)
+        for(k=b[4]; k<b[5]; ++k)
+        PCHECK
+        {
+            const int v = a->fb.V[IJK]<0.0 ? -1 : 1;
+            p->DF[IJK] = v;
+
+            // (as startintV)
+            if(p->flag4[Im1JK]<0) p->DF[Im1JK] = v;
+            if(p->flag4[Ip1JK]<0) p->DF[Ip1JK] = v;
+            if(p->flag4[IJm1K]<0) p->DF[IJm1K] = v;
+            if(p->flag4[IJp1K]<0) p->DF[IJp1K] = v;
+            if(p->flag4[IJKm1]<0) p->DF[IJKm1] = v;
+            if(p->flag4[IJKp1]<0) p->DF[IJKp1] = v;
+        }
+
+        for(i=MAX(b[0]-1,0); i<b[1]; ++i)
+        for(j=MAX(b[2]-1,0); j<b[3]; ++j)
+        for(k=MAX(b[4]-1,0); k<b[5]; ++k)
+        {
+            const int v = p->DF[IJK];
+
+            if(i<p->knox-p->ulast)
+            UCHECK
+            p->DF1[IJK] = (v>0 && p->DF[Ip1JK]<0) ? -1 : v;
+
+            if(j<p->knoy-p->vlast)
+            VCHECK
+            p->DF2[IJK] = (v>0 && p->DF[IJp1K]<0) ? -1 : v;
+
+            if(k<p->knoz-p->wlast)
+            WCHECK
+            p->DF3[IJK] = (v>0 && p->DF[IJKp1]<0) ? -1 : v;
+        }
+
+        return;
+    }
    
     // Update DF
     LOOP

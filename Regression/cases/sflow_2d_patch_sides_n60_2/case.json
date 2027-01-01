@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_patch_sides",
+ "np": 1,
+ "steps": 300,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "sflow_2d_patch_sides",
+ "same_as_rtol": 0.001,
+ "same_as_atol": 1e-05,
+ "description": "sflow_2d_patch_sides on the reference device in single precision (N 60 2): in- and outflow over parts of the four sides (B 440): 6 m3/s in at x-, a water level at x+, a free outlet at y+, 1.5 m3/s in at y-; within 1e-03 of the CPU run (needs patch Metal GPU/SFLOW/0093).",
+ "tags": [
+  "2d",
+  "sflow",
+  "explicit",
+  "patch",
+  "device"
+ ],
+ "covers": [
+  "sflow_device: sfl_kind, the kind of the boundary per cell of a side (edge_kind, edges)"
+ ],
+ "architect": "Hans Bihs"
+}

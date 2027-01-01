@@ -235,11 +235,17 @@ void sixdof_obj_cfd::amr_sync_begin()
     Eigen::Matrix<double,6,1> F;
     F << Xe, Ye, Ze, Ke, Me, Ne;
     amr_sync_before_ = F - amr_sync_;
+    amr_sync_last_ = amr_sync_;
     amr_sync_.setZero();
 }
 
 void sixdof_obj_cfd::amr_sync_end()
 {
+    // (X 14 11: the loads of loads_in_time are kept without the synchronisation of this step: with it from now on)
+    lt_F_ -= amr_sync_last_;
+    
     amr_sync_ << Xe, Ye, Ze, Ke, Me, Ne;
     amr_sync_ -= amr_sync_before_;
+    
+    lt_F_ += amr_sync_;
 }

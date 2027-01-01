@@ -351,6 +351,12 @@ void sflow_reconstruct_weno::blend_row(int n, const double *r2, const double *r3
     }
 }
 
+// f, not outside the values a and b
+static inline __attribute__((always_inline)) double between(const double a, const double b, const double f)
+{
+    return MIN(MAX(f,MIN(a,b)),MAX(a,b));
+}
+
 // Left and right states of the x-faces of the SLICELOOP1 cells. The WENO values of a whole row of faces are
 // computed without branches (sflow_weno_row_x), then stored where the face is active; next to dry cells
 // (prepare) the cell value or the central stencil replaces them. The same values as the cell by cell
@@ -439,6 +445,14 @@ void sflow_reconstruct_weno::reconstruct_x(lexer* p, ghostcell *pgc, fdm2D*, sli
             ws[jj] = r3[jj] + qf[1][0]*(r4[jj]-r3[jj]) - qf[1][1]*(r2[jj]-r3[jj]);
 
             else
+            if(dl[jj]==3)
+            ws[jj] = r3[jj];
+
+            else
+            if(dl[jj]==4)
+            ws[jj] = between(r3[jj],r4[jj],r4[jj] + qf[0][0]*(r3[jj]-r4[jj]) - qf[0][1]*(r5[jj]-r4[jj]));
+
+            else
             ws[jj] = L[jj];
 
             if(dr[jj]==1)
@@ -447,6 +461,14 @@ void sflow_reconstruct_weno::reconstruct_x(lexer* p, ghostcell *pgc, fdm2D*, sli
             else
             if(dr[jj]==2)
             wn[jj] = r4[jj] + qf[4][0]*(r3[jj]-r4[jj]) - qf[4][1]*(r5[jj]-r4[jj]);
+
+            else
+            if(dr[jj]==3)
+            wn[jj] = between(r3[jj],r4[jj],r3[jj] + qf[5][0]*(r4[jj]-r3[jj]) - qf[5][1]*(r2[jj]-r3[jj]));
+
+            else
+            if(dr[jj]==4)
+            wn[jj] = r4[jj];
 
             else
             wn[jj] = R[jj];
@@ -550,6 +572,14 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
             we[jj] = r[jj] + qf[1][0]*(r[jj+1]-r[jj]) - qf[1][1]*(r[jj-1]-r[jj]);
 
             else
+            if(dl[jj]==3)
+            we[jj] = r[jj];
+
+            else
+            if(dl[jj]==4)
+            we[jj] = between(r[jj],r[jj+1],r[jj+1] + qf[0][0]*(r[jj]-r[jj+1]) - qf[0][1]*(r[jj+2]-r[jj+1]));
+
+            else
             we[jj] = L[jj];
 
             if(dl[jj+1]==1)
@@ -558,6 +588,14 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
             else
             if(dl[jj+1]==2)
             ww[jj] = r[jj+1] + qf[4][0]*(r[jj]-r[jj+1]) - qf[4][1]*(r[jj+2]-r[jj+1]);
+
+            else
+            if(dl[jj+1]==3)
+            ww[jj] = between(r[jj],r[jj+1],r[jj] + qf[5][0]*(r[jj+1]-r[jj]) - qf[5][1]*(r[jj-1]-r[jj]));
+
+            else
+            if(dl[jj+1]==4)
+            ww[jj] = r[jj+1];
 
             else
             ww[jj] = R[jj];
@@ -577,9 +615,18 @@ void sflow_reconstruct_weno::reconstruct_y(lexer* p, ghostcell *pgc, fdm2D*, sli
 //     the central stencil alone. WENO-Z (A 213 1, the default) measures the smoothness with |IS1 - IS3|, which vanishes
 //     for the same jump on both sides: the linear fifth-order stencil then ran across both banks (a bank 6 m above the
 //     water: 0.1 m in the face levels; the channel had lateral level differences of 0.3 m and no steady state)
+//  3: only (c-2,c-1,c) is wet, a dry cell at c+1: this stencil alone for the face on the wet side, not outside the values
+//     of the two cells of the face (without the limit, spurious waves grew along a long shoreline); the face on the dry
+//     side is closed
+//  4: only (c,c+1,c+2) is wet, a dry cell at c-1: as 3
+//     3 and 4 on slopes up to 1:1. At a wall in deep water the shallow cell next to it took the discharge of the deep
+//     cell in (40 m of water against dry land: 35 m/s), there as before. And up to a Froude number of 2: a thin film
+//     running ahead of a flood front became twice as fast (8 instead of 4 m/s)
+//     The level of a dry cell is its ground and its velocity is zero. Next to a shoreline the jump is small, the weights
+//     of WENO-Z took the dry cell in, and small waves lost their energy at the shoreline
 // All other cells are unchanged. Solids hold the wet flag of their fluid neighbour (gcsl_start4Vint) and mirrored
 // values: not dry.
-void sflow_reconstruct_weno::prepare(lexer *p, ghostcell *pgc)
+void sflow_reconstruct_weno::prepare(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     drs = false;
     
@@ -612,6 +659,21 @@ void sflow_reconstruct_weno::prepare(lexer *p, ghostcell *pgc)
     
     auto isdry = [&](int q) { return p->wet[q]==0 && flag[q]>0; };
     
+    // the bed between the cells q and m not steeper than 1:1
+    const double *const depth = b->depth.V;
+    auto mild = [&](int q, int m)
+    {
+        return fabs(depth[m]-depth[q])<=hypot(p->XC2D[m]-p->XC2D[q],p->YC2D[m]-p->YC2D[q]);
+    };
+    
+    // the Froude number of the cell up to 2
+    const double *const U = b->U.V, *const V = b->V.V, *const Hw = b->WL.V;
+    const double gFr = 4.0*fabs(p->W22);
+    auto slow = [&](int q)
+    {
+        return U[q]*U[q] + V[q]*V[q] <= gFr*Hw[q];
+    };
+    
     int any = 0;
     
     for(int a=2; a<ni-2; ++a)
@@ -633,6 +695,14 @@ void sflow_reconstruct_weno::prepare(lexer *p, ghostcell *pgc)
         else
         if(d1 && d3)
         code = 2;
+        
+        else
+        if(d1 && d2 && mild(q,q-nj) && mild(q-nj,q-2*nj) && slow(q) && slow(q-nj))
+        code = 3;
+        
+        else
+        if(d2 && d3 && mild(q,q+nj) && mild(q+nj,q+2*nj) && slow(q) && slow(q+nj))
+        code = 4;
         }
     
     drx[q] = code;
@@ -657,6 +727,14 @@ void sflow_reconstruct_weno::prepare(lexer *p, ghostcell *pgc)
         else
         if(d1 && d3)
         code = 2;
+        
+        else
+        if(d1 && d2 && mild(q,q-1) && mild(q-1,q-2) && slow(q) && slow(q-1))
+        code = 3;
+        
+        else
+        if(d2 && d3 && mild(q,q+1) && mild(q+1,q+2) && slow(q) && slow(q+1))
+        code = 4;
         }
     
     dry[q] = code;

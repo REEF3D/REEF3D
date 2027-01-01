@@ -909,8 +909,17 @@ bool net_system::load_state(const std::vector<double> &v, size_t &k)
     }
     k = in.k;
     ++gen_;
-    if(!in.ok || xc_.size() != nn || bar_.size() != nb || bags_.size() != ng || Sn_.size() != panel_.size())
+    // everything has the size of this system, the factors of the wakes and the means over the waves that or none
+    const size_t np = panel_.size();
+    auto fits = [&](const std::vector<double> &a, size_t s) {return a.empty() || a.size() == s;};
+    if(!in.ok || xc_.size() != nn || bar_.size() != nb || bags_.size() != ng || Sn_.size() != np || df_.size() != np || mf_.size() != np
+       || vf_.size() != np || !fits(sh_, np) || !fits(cd_, np) || !fits(mean_, 5*np) || !fits(bl_, np) || !fits(cdw_, np) || !fits(gain_, np)
+       || !fits(shc_, np) || !fits(cdc_, np) || wear_.size() != part_.size() || !(side_.empty() || side_.size() == 2*nb)
+       || !(imp_.empty() || imp_.size() == np + rope_.size() + cloth_.size() + own_.size()) || ns_ < 1)
         return false;
+    for(const touch_t &q : touch_)
+        if(q.i < 0 || q.j < 0 || !(q.type == 1 ? q.i < (int)nn && q.j < (int)tubes_.size() : q.type == 2 && q.i < (int)nb && q.j < (int)np))
+            return false;
     lump();
     for(auto &b : blocks_) b.reset();
     tt_ = std::numeric_limits<double>::quiet_NaN();

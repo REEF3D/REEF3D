@@ -1,0 +1,17 @@
+{
+ "description": "REEF3D::SEASTATE coupled with SFLOW (A 750 1), diffraction by SEASTATE itself (A 718 4) behind a breakwater on a beach 1:33 that both go on beyond the sides with zero gradient (A 712 2), short-crested oblique waves that break, a tide of 1 m runs: the diffraction is solved again when the depths have changed, the radiation stress takes the breaking of its solutions. Validation in Dropbox SEASTATE/validation/109_diffraction_coupled.",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 300,
+ "tags": [
+  "2d",
+  "sflow",
+  "seastate"
+ ],
+ "covers": [
+  "seastate_f::transfer_renew, transfer_solve, breaking",
+  "seastate_f::companion at sides with zero gradient",
+  "seastate_coupling::own_breaking",
+  "seastate_mildslope with a coast that goes on beyond the sides"
+ ]
+}

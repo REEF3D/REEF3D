@@ -24,6 +24,7 @@ Authors: Hans Bihs, Tobias Martin
 #define SIXDOF_OBJ_FNPF_H_
 
 #include"6DOF_obj.h"
+#include"fnpf_deck_layer.h"
 #include<vector>
 
 //  Fluid access of the load models (ship module) in REEF3D::FNPF: velocity of the potential flow
@@ -217,6 +218,32 @@ private:
     // when a crest floods it
     bool freeboard(lexer*, double, double, double) const;
     double c0z=0.0;   // z of the centre of gravity at the start
+    
+public:
+    // X 27 0: the highest water over a deck with freeboard so far (ray_cast_fnpf); -1: warned of it (fnpf_6DOF::deck_warning)
+    double deck_water=0.0;
+    
+    // X 27: the water on the decks with freeboard and its load (6DOF_obj_fnpf_deck.cpp), once per time step
+    void deck_step(lexer*, fdm_fnpf*, ghostcell*, const double *psi0);
+    // what runs onto the deck leaves the waves around it, what runs off comes back: the change of a stage value
+    void deck_source(lexer*, fdm_fnpf*, slice &eta, slice &Fifsf, double dt, bool l0);
+    bool deck_exchange() const {return !dk_s.empty();}     // alike on all ranks
+    double deck_volume() {const double v=dk_max; dk_max=0.0; return v;}    // the largest since the last call
+    
+private:
+    void deck_ini(lexer*, ghostcell*);
+    void deck_strips();
+    void deck_source_ini(lexer*, fdm_fnpf*, ghostcell*, const std::vector<char> &wall, const std::vector<Eigen::Vector3d> &P, const std::vector<double> &ho, double dt);
+    template<class F> void deck_samples(lexer*, fdm_fnpf*, F);
+    fnpf_deck_layer dk;
+    bool dk_ini=false;
+    std::vector<double> dk_h, dk_hu, dk_hv;     // the layer of a checkpoint until deck_ini
+    std::vector<double> dk_w;                              // the load on every cell of the deck (deck_strips)
+    struct deck_face { double x, y, ox, oy, len, L, q; };  // a face of the rim, outwards, its length, the width and the volume rate of the source
+    std::vector<deck_face> dk_s;
+    std::vector<double> dk_S;                              // the source on level 0 [m/s]
+    double dk_F[6]={0.0,0.0,0.0,0.0,0.0,0.0}, dk_lim[4]={0.0,0.0,0.0,0.0}, dk_t=-1.0e20, dk_max=0.0;
+    Eigen::Matrix<double,6,1> dk_v = Eigen::Matrix<double,6,1>::Zero();
     
     bool hull_par=false, hull_odd=false;   // hull_threads
     

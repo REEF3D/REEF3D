@@ -62,6 +62,19 @@ void fnpf_6DOF::grid_fields(fnpf_6DOF_grid *G, const ckpt_fd &fd, const ckpt_fi 
     fd("fb_eta_ext",'S',G!=nullptr ? G->eta_ext->V : nullptr);
     fd("fb_fi_ext",'S',G!=nullptr ? G->fi_ext->V : nullptr);
     
+    // the speed of the waterline: the first stage after a restart limits the jet at the hull with it before the next
+    // geometry (fnpf_breaking::hull_jet)
+    fdm_fnpf *c = G!=nullptr ? G->c : nullptr;
+    if(c!=nullptr && !c->hullq)
+    {
+    c->hullq = std::make_unique<slice4>(G->p);
+    c->hulls = std::make_unique<slice4>(G->p);
+    c->hullw = std::make_unique<slice4>(G->p);
+    }
+    fd("fb_hullq",'S',c!=nullptr ? c->hullq->V : nullptr);
+    fd("fb_hulls",'S',c!=nullptr ? c->hulls->V : nullptr);
+    fd("fb_hullw",'S',c!=nullptr ? c->hullw->V : nullptr);
+    
     // the body nodes may come from the checkpoint: the columns of the bodies are not known until the next geometry
     if(G!=nullptr)
     G->bodybox.clear();
@@ -295,8 +308,12 @@ bool fnpf_6DOF::ckpt_restore(lexer *p, ghostcell *pgc, const std::vector<double>
     initialized = true;
     
     g0.bodybox.clear();
+    g0.hullknown = false;
     for(auto &G : gp)
+    {
     G.bodybox.clear();
+    G.hullknown = false;
+    }
     
     // the body grids of the patches: those with the arrays of the checkpoint as they were, the
     // others set up at the restored pose

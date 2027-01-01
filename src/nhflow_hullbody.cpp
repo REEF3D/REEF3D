@@ -211,7 +211,10 @@ nhflow_hullbody::nhflow_hullbody(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof_ob
     d->MPROJ = 1;
 
     if(d->thinbody==nullptr)
+    {
     d->thinbody = new nhflow_thinbody(p,d,pgc);
+    d->thinbody->slopes = false;
+    }
 
     tb = d->thinbody;
     

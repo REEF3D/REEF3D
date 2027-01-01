@@ -1825,17 +1825,21 @@ void cfd_amr::timestep(lexer *p, fdm *a, ghostcell *pgc)
     // criterion was that of the velocity alone (a step up to twice too large after a regrid with all
     // patches of the finest level new).  It takes the largest terms of the patches that have stepped,
     // and when there are none (all patches new) those of the step before.
+    // (New is a patch that has not stepped, not one with terms of zero: with N 54 they are zero without a source, and
+    // the terms of the first 10 steps, in which the forcing of bodies and solids counts, stayed for the whole run)
     {
-        double acc[3] = {0.0,0.0,0.0};
+        double acc[4] = {0.0,0.0,0.0,0.0};
         for(int id=0; id<npat; ++id)
+        if(CP(id)->stepped)
         {
+            acc[3] = 1.0;
             fdm *fa = CP(id)->a;
             acc[0] = MAX(acc[0],fabs(fa->maxF));
             acc[1] = MAX(acc[1],fabs(fa->maxG));
             acc[2] = MAX(acc[2],fabs(fa->maxH));
         }
-        MPI_Allreduce(MPI_IN_PLACE,acc,3,MPI_DOUBLE,MPI_MAX,reef3d_comm());
-        if(acc[0]>0.0 || acc[1]>0.0 || acc[2]>0.0)
+        MPI_Allreduce(MPI_IN_PLACE,acc,4,MPI_DOUBLE,MPI_MAX,reef3d_comm());
+        if(acc[3]>0.0)
         for(int d=0; d<3; ++d)
         ts_acc[d] = acc[d];
     }
@@ -1845,7 +1849,7 @@ void cfd_amr::timestep(lexer *p, fdm *a, ghostcell *pgc)
         cfd_amr_patch *c = CP(id);
         lexer *pp = c->pp;
         fdm *fa = c->a;
-        if(fa->maxF==0.0 && fa->maxG==0.0 && fa->maxH==0.0)
+        if(!c->stepped)
         {
             fa->maxF = ts_acc[0];
             fa->maxG = ts_acc[1];
@@ -1884,6 +1888,11 @@ void cfd_amr::timestep(lexer *p, fdm *a, ghostcell *pgc)
             }
         }
 
+
+        // the bodies (X 10), as on level 0: the water has their speed only once they have touched it
+        umax = MAX(umax,p->ufbmax);
+        vmax = MAX(vmax,p->vfbmax);
+        wmax = MAX(wmax,p->wfbmax);
 
         const double mF = MAX3(fa->maxF,fa->maxG,fa->maxH);
         double vel = sqrt(umax*umax + vmax*vmax + wmax*wmax);
@@ -1945,6 +1954,7 @@ void cfd_amr::timestep(lexer *p, fdm *a, ghostcell *pgc)
         dtg = MIN(dtg,cfd_gravitywave_dt(p->N54,p->W20,p->W21,p->W22,dxg)*(sub ? double(1<<c->lev) : 1.0));
 
         fa->maxF = fa->maxG = fa->maxH = 0.0;
+        c->stepped = true;
     }
 
     double g = -cu;
@@ -2801,6 +2811,8 @@ void cfd_amr::step_comp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, sixdof 
         tm[1] += tc-tb;
 
         pr_project(p,pgc,s);
+
+        body_added_mass(p,pgc);
 
         lbar();
         tm[2] += MPI_Wtime()-tc;

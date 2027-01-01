@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"slide2D.h"
 #include"gcsl_yskip.h"
 #include"gcsl_side.h"
+#include"open_edge.h"
 #include"sflow_amr.h"
 #include"sediment_rows.h"
 #include"lexer.h"
@@ -582,7 +583,7 @@ void sflow_momentum_func::reconstruct(lexer *p, fdm2D *b, ghostcell *pgc, slice 
     starttime=pgc->timer();
     
     // the wet and dry cells of the stage for the reconstruction
-    precon->prepare(p,pgc);
+    precon->prepare(p,b,pgc);
     
     // eta and face water depth
     if(b->pbhon==0)
@@ -976,7 +977,8 @@ void sflow_momentum_func::vel_bc(lexer *p, fdm2D *b, ghostcell *pgc, slice &u, s
     continue;
     
         // iowave Riemann / Flather / clamped edges (B 520 methods 3-6): ghost cells set by ioflow
-        if((cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1))
+        // (the faces of solids inside the grid are walls, open_edge.h)
+        if(open_edge(p,cs,bc,i,j))
         continue;
         
         // patch inlets: velocities set by patchBC (w zero gradient), patch outlets: zero gradient
@@ -1087,6 +1089,12 @@ void sflow_momentum_func::ghostcells(lexer *p, fdm2D *b, ghostcell *pgc, slice &
     // velocities
     vel_bc(p,b,pgc,b->U,b->V,b->W);
     
+    // explicit scheme: a cell at the film (its velocity is zero there, velcalc) beside a patch whose water level lies above
+    // its bed: the ghost velocity from the discharge of the cell. Without it the water beyond the edge comes in only
+    // where the depth of the film is above A 244 by round-off
+    if(p->A226!=1 && !b->edgewet.empty())
+    film_edge(p,b,UH,VH,WL);
+    
     // REEF3D::SEASTATE surfbeat: long-wave boundary (A 770 1)
     if(b->wave!=nullptr)
     b->wave->ghostcells(p,b);
@@ -1137,6 +1145,26 @@ void sflow_momentum_func::ghostcells(lexer *p, fdm2D *b, ghostcell *pgc, slice &
             mx[c] = U[c]*wlg;
             my[c] = V[c]*wlg;
             }
+        }
+    }
+}
+
+void sflow_momentum_func::film_edge(lexer *p, fdm2D *b, slice &UH, slice &VH, slice &WL)
+{
+    GCSL4LOOP
+    if(p->gcbsl4[n][4]==PATCH_OUTLET_FSF)
+    {
+    i = p->gcbsl4[n][0];
+    j = p->gcbsl4[n][1];
+    const int cs = p->gcbsl4[n][3];
+    const int di = (cs==1) ? -1 : (cs==4) ? 1 : 0;
+    const int dj = (cs==3) ? -1 : (cs==2) ? 1 : 0;
+    
+        if(WL(i,j)<=p->A244)
+        for(q=1;q<=3;++q)
+        {
+        b->U(i+q*di,j+q*dj) = UH(i,j)/p->A244;
+        b->V(i+q*di,j+q*dj) = VH(i,j)/p->A244*p->y_dir;
         }
     }
 }

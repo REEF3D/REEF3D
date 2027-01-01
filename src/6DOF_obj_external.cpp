@@ -24,6 +24,7 @@ Architect: Hans Bihs
 // loads of the fluid go to it.
 
 #include"6DOF_obj.h"
+#include"6DOF_load.h"
 #include"lexer.h"
 #include<algorithm>
 #include<cmath>
@@ -42,6 +43,7 @@ void sixdof_obj::external_set_state(const Eigen::Vector3d &c, const Eigen::Matri
     rb.c = c;
     rb.e = e;
     rb.quat_matrices();
+    rb.euler_angles();
     rb.p = rb.mass*v;
     rb.h = rb.I*(rb.R.transpose()*w);
     rb.dc = v;
@@ -64,6 +66,76 @@ void sixdof_obj::external_fluid_load(lexer *p, Eigen::Matrix<double,6,1> &F) con
     // ... and the contacts with the particles of REEF3D::DEM
     for(int qn=0; qn<6; ++qn)
     F(qn) += Fcon[qn];
+}
+
+// The load models of the body (sixdof_load: the ship module X 350 with friction, cross-flow drag, roll damping, constant
+// thrust, propeller, rudder, MMG hull and approach phase) belong to the loads as in update_forces: evaluated with the
+// state the loads of the fluid were integrated at (that of the last external_set_state) and at their time t, so that they
+// go to the external solver as part of the same sample, provisional or committed. The rudder machine and the autopilot of
+// the ship advance once per time of the loads.
+//   F: the loads of the fluid come in; those a model replaces (fluid_mask, mmg_fluid 0: surge, sway, yaw) are taken out
+//   A: the added mass that goes over with F. The rows of the loads that are replaced are taken out too, the added mass of the
+//      models (MMG) is added: the external solver has both implicit in its equations of motion, as the 6DOF kernel.
+//      Empty (the coupling has none): made if a model has one; with keep it stays empty (the external solver holds the last)
+void sixdof_obj::external_load_models(lexer *p, double t, sixdof_fluid *fluid, Eigen::Matrix<double,6,1> &F,
+                                      std::vector<Eigen::Matrix<double,6,6>> &A, int N, bool keep)
+{
+    if(pload.empty())
+    return;
+    
+    double Fl[6] = {0.0,0.0,0.0,0.0,0.0,0.0};
+    double w[6] = {1.0,1.0,1.0,1.0,1.0,1.0};
+    Eigen::Matrix<double,6,6> Ab = Eigen::Matrix<double,6,6>::Zero();
+    bool am = false;
+    
+    const double ts = p->simtime;
+    p->simtime = t;
+    
+    for(size_t ql=0; ql<pload.size(); ++ql)
+    pload[ql]->add_load(p,rb,geom,fluid,Fl);
+    
+    p->simtime = ts;
+    
+    for(size_t ql=0; ql<pload.size(); ++ql)
+    {
+    pload[ql]->fluid_mask(w);
+    am = pload[ql]->added_mass(rb,Ab) || am;
+    }
+    
+    for(int n=0; n<6; ++n)
+    F(n) = w[n]*F(n) + Fl[n];
+    
+    if(A.empty() && am && !keep)
+    A.assign(N*N,Eigen::Matrix<double,6,6>::Zero());
+    
+    if(A.empty())
+    return;
+    
+    for(int m=0; m<N; ++m)
+    for(int n=0; n<6; ++n)
+    A[n6DOF*N+m].row(n) *= w[n];
+    
+    // body frame -> inertial frame
+    if(am)
+    {
+    Eigen::Matrix<double,6,6> T = Eigen::Matrix<double,6,6>::Zero();
+    T.block<3,3>(0,0) = rb.R;
+    T.block<3,3>(3,3) = rb.R;
+    A[n6DOF*N+n6DOF] += T*Ab*T.transpose();
+    }
+}
+
+// keys of the equations of motion that the external solver takes over
+void sixdof_obj::external_unused(lexer *p, const char *solver) const
+{
+    if(p->mpirank!=0)
+    return;
+    
+    if(!pload.empty())
+    cout<<"6DOF "<<solver<<": the loads of the ship module (X 350, ship.dat) go to the external dynamics with those of the fluid"<<endl;
+    
+    if(rb.Cdamp_t[0]!=0.0 || rb.Cdamp_t[1]!=0.0 || rb.Cdamp_t[2]!=0.0 || rb.Cdamp_r[0]!=0.0 || rb.Cdamp_r[1]!=0.0 || rb.Cdamp_r[2]!=0.0)
+    cout<<"6DOF "<<solver<<": the linear damping X 25, X 26 is not used with external dynamics (damping in the external model: linear6)"<<endl;
 }
 
 void sixdof_obj::external_properties(double &m, Eigen::Vector3d &c, Eigen::Matrix3d &R, Eigen::Matrix3d &I) const

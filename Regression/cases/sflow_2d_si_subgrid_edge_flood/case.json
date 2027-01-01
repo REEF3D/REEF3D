@@ -1,0 +1,24 @@
+{
+ "description": "a dry valley with a raster (A 237 1) flooded from the water level of a patch at its lower edge (B 440, B 422).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 100,
+ "files": [
+  "geo.dat",
+  "hydrograph_FSF_1.dat",
+  "subgrid-topo.asc"
+ ],
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "patch",
+  "wetting_drying"
+ ],
+ "covers": [
+  "sflow_momentum_SI::bc_setup: a level over a dry edge with the section of the raster"
+ ],
+ "architect": "Hans Bihs"
+}

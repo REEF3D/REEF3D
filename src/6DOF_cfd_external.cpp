@@ -177,19 +177,29 @@ void sixdof_cfd::ext_connect(lexer *p, ghostcell *pgc)
         cout<<"6DOF CFD: the mooring X 310 is not used with external dynamics (mooring in the external model)"<<endl;
         }
 
+        for(int nb=0; nb<number6DOF; ++nb)
+        if(ext_drives(nb))
+        fb_obj[nb]->external_unused(p,"CFD");
+
         if(n1>0)
         cout<<"6DOF CFD: the loads of "<<n1<<(n1>1?" bodies go":" body goes")<<" one-way to the external solver"<<endl;
     }
 }
 
-void sixdof_cfd::ext_loads(lexer *p, double t, bool provisional)
+void sixdof_cfd::ext_loads(lexer *p, fdm *a, ghostcell *pgc, double t, bool provisional)
 {
     std::vector<sixdof_external::vec6> F(number6DOF);
     std::vector<sixdof_external::mat6> A;
 
+    // the load models (ship module) sample the CFD velocity; the added mass of their MMG model goes over with them
+    sixdof_fluid_cfd fluid(p,a,pgc);
+
     for(int nb=0; nb<number6DOF; ++nb)
     {
     fb_obj[nb]->external_fluid_load(p,F[nb]);
+
+    if(ext_drives(nb))
+    fb_obj[nb]->external_load_models(p,t,&fluid,F[nb],A,number6DOF);
 
     // the strips of the distributed loads (committed loads only)
     if(!provisional && fb_obj[nb]->external_strips_on())
@@ -199,7 +209,7 @@ void sixdof_cfd::ext_loads(lexer *p, double t, bool provisional)
     pext->fluid_loads(t,F,A,provisional);
 }
 
-void sixdof_cfd::ext_stage(lexer *p, int iter)
+void sixdof_cfd::ext_stage(lexer *p, fdm *a, ghostcell *pgc, int iter)
 {
     // the loads of this stage were just integrated (start_cfd)
     const double t0 = p->simtime;
@@ -212,7 +222,7 @@ void sixdof_cfd::ext_stage(lexer *p, int iter)
     // first stage: the committed loads of t^n (one-way bodies too)
     if(iter==0)
     {
-        ext_loads(p,t0,false);
+        ext_loads(p,a,pgc,t0,false);
 
         if(!pc && ext_twoway)
         pext->advance(t0,t1);
@@ -221,7 +231,7 @@ void sixdof_cfd::ext_stage(lexer *p, int iter)
     // second stage with the predictor: its loads at the predicted pose, then the external step
     if(iter==1 && pc && ext_twoway)
     {
-        ext_loads(p,t0 + cs*p->dt,true);
+        ext_loads(p,a,pgc,t0 + cs*p->dt,true);
         pext->advance(t0,t1);
     }
 

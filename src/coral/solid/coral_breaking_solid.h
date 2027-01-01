@@ -34,7 +34,7 @@ Architect: Hans Bihs
 // the bodies, so the coupling neither drives nor damps an oscillation (a force taken at the end of the step does: the fast vibrations of
 // the solid then grow). Newton's method asks for the forces at many trial states. Between two runs they are linear,
 //   Fm = F_run + G (x - x_run),
-// G first from the elastic stiffness of the mesh (solid_part, no modes), then corrected with the difference that every further
+// G at the start from runs with the interfaces moved a little, one by one, then corrected with the difference that every further
 // run shows (Broyden), so it follows the damage. A step is run again when the state has moved so far from the last run that the error of
 // the straight line exceeds the tolerance (relative to the largest force so far or the weight), at most max_runs times. What is
 // left of it is carried to the next step, so that no impulse is lost.
@@ -42,16 +42,27 @@ Architect: Hans Bihs
 //
 // The static equilibrium of the model takes the elastic stiffness (solid_part). At the start the solid is put into its elastic
 // equilibrium under its weight between the interfaces; a solid that is overloaded by it cracks in the first steps.
-// Not in it: water on the solid and on fragments (no buoyancy), checkpoints.
+//
+// Water (set_water; coral_breaking_water.h): pressure on the surface as it is, buoyancy of the parts that break off, flooding through the
+// holes. Taken once per step in the middle of it, where the solid goes with its present velocity; the water that has come in acts on the
+// bodies with its weight, by its pressure, and with its mass.
+//
+// After the damage ('freeze', or 'freeze_quiet': nothing has failed for a while) the finite elements can stop: what hangs on the
+// interfaces goes on as an elastic part (solid_part) with the stiffness of the damaged elements, E (1 - d), none for the failed ones, and the
+// forces that it had at rest in that position. Water and flooding go on; parts that have broken off are left behind, and the contact
+// between the parts of the solid ends, so the striking ship should be clear of it. So the damaged floater can be followed for minutes.
+// Not in it: checkpoints.
 
 #ifndef CORAL_BREAKING_SOLID_H_
 #define CORAL_BREAKING_SOLID_H_
 
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
+#include"coral/solid/coral_breaking_water.h"
 #include"coral/solid/coral_solid_part.h"
 #include<array>
 #include<functional>
+#include<limits>
 #include<memory>
 #include<ostream>
 #include<string>
@@ -60,6 +71,7 @@ Architect: Hans Bihs
 namespace coral
 {
     class fem_solid;
+    class solid_water;
 
     struct breaking_solid_settings
     {
@@ -68,6 +80,8 @@ namespace coral
         double rho_inf = 0.8;       // of the time integration of the model
         Vec3 g = Vec3::Zero();
         std::ostream *msg = nullptr;
+        double freeze = std::numeric_limits<double>::infinity();            // the finite elements stop at this time
+        double freeze_quiet = std::numeric_limits<double>::infinity();      // or when nothing has failed for so long after the first failure
     };
 
     class breaking_solid : public load
@@ -91,6 +105,11 @@ namespace coral
         void channel_values(const model&, double t, std::vector<double>&) const override;
         bool load_state(const std::vector<double>&, size_t&) override {return false;}
 
+        // before the run; waves null: still water
+        void set_water(std::shared_ptr<const wave_kinematics>, const breaking_water_settings&);
+        const breaking_water *water() const {return water_.get();}
+        bool frozen() const {return frozen_ != nullptr;}
+        void kinematics_points(const model&, const void *source, std::vector<Vec3>&) const override;
         void integrator(double rho_inf);                        // when it is known later than the constructor
         const fem_solid &solid() const {return *base_;}         // at the last step
         const solid_part &elastic() const {return *twin_;}
@@ -109,10 +128,20 @@ namespace coral
         // force (global) and moment (axes that turn with the body since the reference) on every interface, mean over the step
         VecX mean_forces(const fem_solid&, double h) const;
         VecX forces_turned(const VecX&, const Mat3&) const;     // the forces times R
+        void probe(double h) const;                             // G_ from runs with the interfaces moved a little, one by one
         void run(const std::vector<pose>&, double t) const;
         VecX mean_now(const model&, double t) const;
         void at_end(const VecX &Fm, VecX &a1, VecX &f1) const;
         Mat3 frame(const std::vector<pose>&) const;             // rotation of G since the reference
+        struct tied {double m = 0.0; Vec3 s = Vec3::Zero(); Mat3 J = Mat3::Zero();};    // body axes, about its centre
+        std::vector<breaking_water::pose> water_poses(const std::vector<pose>&) const;
+        void load_water(fem_solid&, double t, double h) const;  // the loads for the step from t to t + h
+        void inertia(const model&, const std::vector<tied>&, VecX &f) const;
+        void water_mass(const std::vector<pose>&);
+        void freeze(const model&, double t);
+        void frozen_positions(const model&, std::vector<Vec3>&) const;
+        VecX frozen_forces(const model&, double t) const;       // on the interfaces: force global, moment in body axes
+        void frozen_eval(const model&, double t, VecX &f) const;
 
         std::string name_;
         breaking_solid_settings set_;
@@ -122,8 +151,8 @@ namespace coral
         std::vector<Mat3> Rr_;
         int frame_ = 0;
         double L_ = 1.0, weight_ = 0.0, mass_ = 0.0;
-        struct tied {double m = 0.0; Vec3 s = Vec3::Zero(); Mat3 J = Mat3::Zero();};    // body axes, about its centre
-        std::vector<tied> tied_;
+        std::vector<tied> tied_, tiedw_;                        // the nodes; these and the water inside
+        std::vector<solid_interface> si_;
         std::unique_ptr<solid_part> twin_;
         std::unique_ptr<fem_solid> base_;                       // at the last converged step
         mutable std::unique_ptr<fem_solid> trial_;              // at the end of the last run
@@ -139,10 +168,27 @@ namespace coral
         mutable std::vector<pose> prun_;
         mutable VecX Frun_;
         mutable MatX G_;
+        VecX D_;                                                // weights of the motions in its corrections
+        mutable double hG_ = -1.0;                              // step and number of the step of the last probe()
+        mutable long nG_ = 0;
         mutable double miss_ = 1.0, Fmax_ = 0.0;
         mutable long total_runs_ = 0;
         long nstep_ = 0;
         int step_runs_ = 0, neroded_ = 0, nfrag_ = 0;
+
+        std::unique_ptr<breaking_water> water_;
+        std::unique_ptr<solid_water> twater_;                   // on the elastic twin: the static equilibrium
+        int wversion_ = -1;                                     // surface version that water_ knows
+        mutable VecX lid_;                                      // mean forces of the water on the interfaces themselves
+        mutable double tw_ = 0.0;                               // time of the sea in the frozen state
+
+        // after the damage
+        std::unique_ptr<solid_part> frozen_;
+        std::vector<int> fnode_;                                // its surface nodes in the finite elements
+        std::vector<Vec3> fperm_;                               // lasting displacement of these, axes of the frame
+        VecX foff_;                                             // the forces at rest: force (axes of the frame), moment (body axes)
+        std::vector<Vec3> xf_;                                  // positions of all nodes at the last step
+        double tquiet_ = 0.0, Dquiet_ = 0.0;
     };
 }
 

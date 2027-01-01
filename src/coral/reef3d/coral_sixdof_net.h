@@ -86,6 +86,7 @@ private:
     void log(lexer*);
 
     const int n_;
+    ghostcell *pgc_ = nullptr;
     Eigen::Vector3d o_;                         // the still water level: the zero of the net's frame
     std::unique_ptr<coral::hung_system> h_;
     std::unique_ptr<momentum_sink> sink_;

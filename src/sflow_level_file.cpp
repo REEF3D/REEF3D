@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
+#include"reefckpt.h"
 #include<fstream>
 #include<iomanip>
 #include<sys/stat.h>
@@ -258,7 +259,7 @@ void sflow_release::step(lexer *p, fdm2D *b, ghostcell *pgc)
         if(!logout.is_open())
         {
         mkdir("./REEF3D_SFLOW_Log",0777);
-        logout.open("./REEF3D_SFLOW_Log/REEF3D_SFLOW_release.dat");
+        if(reefckpt_open(logout,"./REEF3D_SFLOW_Log/REEF3D_SFLOW_release.dat",p->I45))   // I 45: continued
         logout<<"# time  V_flow  V_bed (not yet released)  V_flow + V_bed  (m3; F 74)"<<endl;
         }
         

@@ -113,7 +113,7 @@ private:
     nhflow_print_timeavg_wsfline_y *ptimeavgwsfline_y;
     nhflow_timeavg_vel_profile *ptimeavgvelprofile;
     nhflow_print_runup_gage_x *prunupx;
-    nhflow_print_runup_max_gage_x *prunupmaxx;
+    nhflow_print_runup_max_gage_x *prunupmaxx = nullptr;
     nhflow_profile_u *puprofile;
     nhflow_depavg_vel_lineprobe *pdepavgline;
     nhflow_depandtime_avg_vel_lineprobe *pdepandtimeavgline;
@@ -130,6 +130,8 @@ private:
     nhflow_print_Hs *phs;
     nhflow_force **pforce;
     nhflow_force_ale **pforce_ale;
+    int nale = 0;
+    ghostcell *pg = nullptr;
     lagoon_output *plagoon = nullptr;  // P 18: LAGOON store of the volume
 
 };

@@ -73,6 +73,16 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
         if(side==2) qx(i,j) = q;
         if(side==3) qy(i,j-1) = q;
         if(side==4) qy(i,j) = q;
+
+            // subgrid bathymetry (A 237 1): the velocity of the edge face (bc_setup: its friction)
+            if(b->sg!=nullptr)
+            {
+            const double uf = pdev->sub_edge_u(side,m);
+            if(side==1) fxU(i-1,j) = uf;
+            if(side==2) fxU(i,j) = uf;
+            if(side==3) fyU(i,j-1) = uf;
+            if(side==4) fyU(i,j) = uf;
+            }
         }
     }
 
@@ -94,7 +104,8 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     {
     std::vector<double> keep;
 
-        if(p->F50==2 || p->F50==3)
+        // (subgrid bathymetry: not the level of the outflow, sflow_eta::depth_update)
+        if((p->F50==2 || p->F50==3) && b->sg==nullptr)
         {
         double wsfout = p->phimean;
 
@@ -136,6 +147,9 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     dev_strips = true;
     bc_setup(p,b,pgc);
     dev_strips = false;
+
+    // the cells the level of an edge floods
+    pdev->set_edgewet(b->edgewet);
 
     // to the device: a wall where bc_setup left none
     std::vector<double> E[5];

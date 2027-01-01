@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"nhflow_device.h"
 #include<vector>
 #include<utility>
+#include<array>
 
 class lexer;
 class fdm_nhf;
@@ -42,12 +43,15 @@ struct nhf_arena;
 struct nhflow_stage_obj;
 
 //  NHFLOW on a device (N 60) on the multi-block grid (G 50 1 with the blocks of DIVEMesh R 20 1) and with refined patches
-//  (G 1, static boxes G 10): the hydrostatic semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank.  Every grid
+//  (G 1, static boxes G 10): the semi-implicit step (A 510 12/13) of nhflow_amr::si_step on one rank, on the blocks with the
+//  second-order time levels, the non-hydrostatic pressure (A 520 > 0: one coupled system of eta and phi for all blocks,
+//  nhflow_device::nh_team_solve) and the relaxation and beach zones of the blocks (B 522 methods 1, 2).  Every grid
 //  (the native grid, the blocks 1.., the patches of the levels 1..) has its own nhflow_device, all in one memory (nhf_arena),
 //  so that the cells around the blocks and the ring of the native grid take the values of the cells they stand for on the
 //  device (nhk_mbfill), and the patches their cells around them, the coarse faces next to them and the covered cells
 //  (nhk_lvfill, nhk_lvmatch, nhk_lvrest).  The parts of the step run on every grid in the order of nhflow_amr::si_step; the
-//  eta system of all grids and levels is one, solved by the host (nhflow_amr::si_solve with the rows of the devices).
+//  eta system of all grids and levels is one: without patches in single precision on one REEFMG device (gsolve), else solved by
+//  the host (nhflow_amr::si_solve with the rows of the devices).
 class nhflow_device_mb
 {
 public:
@@ -98,6 +102,8 @@ private:
           S_SQXE, S_SQYE, S_SQXNS, S_SQYNS, S_SGX0, S_SGY0, S_SQX, S_SQY, S_STX, S_STY, S_SQXS, S_SQYS,
           // eta of the eta system (the solve on the GPU alone, gsolve)
           S_ETI,
+          // the coupled system (A 520 > 0): the change of eta, phi
+          S_CDE, S_CPH,
           S_TC0, S_TC1, S_TX0, S_TX1, S_N};
     long nfill=0, offL=0, offT=0;
     bool hasP=false;                        // the pressure array (the projection)
@@ -183,8 +189,9 @@ private:
     //  cells from the arrays of the grids into level 0 (nhk_krows), the Krylov solve of kmg from the residual of the start,
     //  the correction added to eta (nhk_kupd), the cells around the grids filled (S_ETI) and the ghost cells of the faces of
     //  the open water level set (nhk_kbcl), all queued; the host waits for the device before the solve and, with the wetting
-    //  and drying iteration (A 537 1), after each pass for the new wet pattern.  Made from the own cells of the first solve
-    //  (the host's, glists); REEF3D_NHFLOW_DEVICE_GSOLVE=0: the host's solve with kmg as before
+    //  and drying iteration (A 537 1), after each pass for the new wet pattern.  The lists are made before the first solve
+    //  (gfirst, glists), the wet pattern goes into the checkpoints (gwpat); REEF3D_NHFLOW_DEVICE_GSOLVE=0: the host's solve
+    //  with kmg as before
     long gcap = 0, gbcap = 0;               // the room of the lists (create)
     long gI = 0, gT = 0, gBI = 0;           // in I: the entries (4 each), the table of the grids (8 each), the ghost cells (2)
     long gF = 0, gW = 0, gBV = 0;           // in F: the face factors (4 each), the wet pattern, the levels of the ghost cells
@@ -197,6 +204,8 @@ private:
     struct gbcell { int n, i, j; };
     std::vector<gbcell> gbc;
     void glists(std::vector<reefamr::rsi_kgrid>&);
+    void gfirst();
+    bool gwpat(bool back);
     bool gsolve(lexer*);
     void gwet(lexer*, int pass, std::vector<int> &chg);
     long gsolves = 0, gits = 0, gpasses = 0, gfail = 0;
@@ -204,6 +213,34 @@ private:
     double gtp[5] = {0.0,0.0,0.0,0.0,0.0}; // the rows queued and the wait, the levels of the ghost cells, krylov_gpu, the update, the wet pattern
     double gr0 = 0.0;                      // the residual of the start of the first solve of the step
     std::string gmsg;
+
+    //  the coupled system of eta and the pressure (A 520 > 0) of all level-0 grids (nhflow_device::nh_team_solve), as
+    //  nhflow_amr::si_nh_solve: the columns around the grids and those they stand for (nhk_cfill), their places in I
+    struct cring { int sn; long sq, sc; int dn; long dq, dc; };   // the source (sn -1: none) and the target: grid, slice, layers
+    std::vector<cring> cr;
+    std::vector<std::array<int,4>> cbox;    // the own columns of every grid (i0, j0, nx, ny)
+    int cnlev = 0;                          // the levels of the multigrid
+    std::vector<std::array<long,2>> cl;     // per level: the first entry of its list and their number
+    long cL = 0, cT = 0;                    // in I: the lists, the starts of the vectors and of the scalars per grid
+    bool c_boxes(lexer*, std::string &err);
+    void c_attach();
+    void nh_solve();
+    //  ... with refined patches (nhflow_device_mb_lv.cpp): the lists of the patches, made with their places in the vectors of the
+    //  solver before the memory is there (cl_lists), their places in I and F (cl_attach), the parts of the solve (cl_team)
+    std::vector<int> clI;                   // the lists, one behind the other
+    std::vector<double> clF;                // the weights of phi around the patches, of the children of the covered columns
+    std::vector<lvlist> clc, clr, clp, cls; // per level: copies from patches of the same level, the columns around the patches, the
+                                            // columns of the patches from the coarser level, the covered columns (w: their weights)
+    lvlist cla, clm;                        // the coarse columns next to the patches, the coarse faces
+    long clsrc=0, clw=0, clnf=0;            // the sources of phi and their weights, the coarse faces
+    long oLI=0, oLT=0, oLF=0, oLC=0, oLD=0; // in I: the lists, the table of the grids; in F: the weights, the coefficients, the differences
+    bool cl_lists(const std::vector<int> &didx, const std::vector<int> &LR, const std::vector<double> &LW, std::string &err);
+    void cl_attach(long at);
+    void cl_team(nhf_team&);
+    void cl_state();
+    void cl_around(int what);
+    template<class R> void c_around(int what);
+    template<class R> void c_islands();
 
     //  the launches of every grid in one part of the step as one dispatch per kernel (nhf_rec; REEF3D_NHFLOW_DEVICE_NOBATCH:
     //  one per kernel and grid, as before)

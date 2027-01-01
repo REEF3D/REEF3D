@@ -1,0 +1,18 @@
+{
+ "base": "cfd_2d_spray_wind_pic1",
+ "np": 2,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "d1_2",
+  "mpi"
+ ],
+ "description": "cfd_2d_spray_wind_pic1 on 2 ranks: the air is the same on all ranks, the lumps at the subdomain boundary.",
+ "covers": [
+  "pic_air::start: the drops of all ranks in one air"
+ ],
+ "architect": "Hans Bihs",
+ "check_rtol": 0.0001
+}

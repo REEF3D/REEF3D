@@ -283,29 +283,38 @@ struct host_ghosts
 };
 }
 
-void cfd_host_start4(lexer *p, ghostcell *pgc, field &f, int gcv)
+void cfd_host_start(lexer *p, ghostcell *pgc, field &f, int gcv, int c, const char *mark, char what)
 {
-    static std::map<int,host_ghosts> maps;
+    static std::map<std::pair<int,int>,host_ghosts> maps;
     static const lexer *owner = nullptr;
+
+    auto host = [&]()
+    {
+        if(c==0) pgc->start1(p,f,gcv);
+        if(c==1) pgc->start2(p,f,gcv);
+        if(c==2) pgc->start3(p,f,gcv);
+        if(c==3) pgc->start4(p,f,gcv);
+    };
 
     if(!host_par_on() || p->M10>1 || p->G1>0 || p->amr_patch!=0 || p->X10>0 || p->S10>0 || p->Z10>0 || p->Z30>0 || p->Z40>0
        || p->periodic1>0 || p->periodic2>0 || p->periodic3>0 || (owner!=nullptr && owner!=p))
     {
-    pgc->start4(p,f,gcv);
+    host();
     return;
     }
 
     owner = p;
-    host_ghosts &h = maps[gcv];
+    host_ghosts &h = maps[std::make_pair(c,gcv)];
     const long ncell = long(p->imax)*p->jmax*p->kmax;
+    const int count = c==0 ? p->gcb1_count : (c==1 ? p->gcb2_count : (c==2 ? p->gcb3_count : p->gcb4_count));
 
-    if(h.step!=p->count || h.count!=p->gcb4_count)
+    if(h.step!=p->count || h.count!=count)
     {
-        if(!cfd_flags_same(h.flag,p->flag4,size_t(ncell),h.gen) || h.count!=p->gcb4_count)
+        if(!cfd_flags_same(h.flag,p->flag4,size_t(ncell),h.gen) || h.count!=count)
         {
         h.flag.assign(p->flag4,p->flag4+ncell);
-        h.count = p->gcb4_count;
-        h.ok = h.M.build(p,pgc,3,gcv);
+        h.count = count;
+        h.ok = h.M.build(p,pgc,c,gcv);
         }
 
         h.step = p->count;
@@ -313,7 +322,7 @@ void cfd_host_start4(lexer *p, ghostcell *pgc, field &f, int gcv)
 
     if(!h.ok)
     {
-    pgc->start4(p,f,gcv);
+    host();
     return;
     }
 
@@ -331,6 +340,10 @@ void cfd_host_start4(lexer *p, ghostcell *pgc, field &f, int gcv)
         const double *t = T + long(cfd_ghost_map::TYPE)*(b[4] + 256*b[5]);
         const long s = long(t[0]);
         const int mask = int(t[1]);
+
+        if(mark!=nullptr && mark[q]!=what && mark[q-s]!=what && mark[q-2*s]!=what)
+        continue;
+
         const double x0 = V[q], x1 = V[q-s], x2 = V[q-2*s];
 
         for(int g=0; g<3; ++g)
@@ -343,7 +356,17 @@ void cfd_host_start4(lexer *p, ghostcell *pgc, field &f, int gcv)
 
     // the edges between two sides
     if(p->Y40==1 || p->Y40==3)
-    pgc->dgcpol(p,f,p->dgc4,p->dgc4_count);
+    {
+        if(c==0) pgc->dgcpol(p,f,p->dgc1,p->dgc1_count);
+        if(c==1) pgc->dgcpol(p,f,p->dgc2,p->dgc2_count);
+        if(c==2) pgc->dgcpol(p,f,p->dgc3,p->dgc3_count);
+        if(c==3) pgc->dgcpol(p,f,p->dgc4,p->dgc4_count);
+    }
+}
+
+void cfd_host_start4(lexer *p, ghostcell *pgc, field &f, int gcv)
+{
+    cfd_host_start(p,pgc,f,gcv,3);
 }
 
 void cfd_waterlevel(lexer *p, fdm *a)

@@ -177,6 +177,16 @@ int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double
             }
         }
         
+        // without X 27 the column opens: the height of the water over the deck, for the warning of fnpf_6DOF::geometry
+        else if(deck_water>=0.0)
+        {
+            k = p->knoz;
+            const double ztop = *std::max_element(h.begin(),h.end());
+            
+            if(p->flag7[FIJK]>0 && p->ZSN[FIJK]>ztop && freeboard(p,p->XP[IP],p->YP[JP],ztop))
+            deck_water = MAX(deck_water,p->ZSN[FIJK]-ztop);
+        }
+        
         k = p->knoz;
         if(fabs(FBF[FIJK]-id)<0.5)
         foot(i,j) = id;
@@ -921,6 +931,16 @@ void sixdof_obj_fnpf::forces_fnpf_set(lexer *p, ghostcell *pgc, fnpf_force_sum &
         
         strip_q_.clear();
     }
+    
+    // X 27: the water on the decks
+    for(int m=0; m<3; ++m)
+    {
+    F[m]  += dk_F[m];
+    Mo[m] += dk_F[3+m];
+    }
+    
+    if(p->mpirank==0)
+    deck_strips();
     
     if(p->j_dir==0)
     F[1] = Mo[0] = Mo[2] = 0.0;

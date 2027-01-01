@@ -99,6 +99,22 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
     double dirac;
     
     H=Ht=0.0;
+    
+    // X 14 11 with several bodies: the shares of this one, for its added mass
+    am_faces *own = am_several(p) ? &am_share_[a] : nullptr;
+    
+    if(own!=nullptr)
+    for(auto &v : *own)
+    v.clear();
+    
+    auto take = [&](int d, field &fbw, double w)
+    {
+        const double w0 = fbw(i,j,k);
+        fbw(i,j,k) = min(w0 + w, 1.0);
+        
+        if(own!=nullptr && fbw(i,j,k)>w0)
+        (*own)[d].push_back({IJK,fbw(i,j,k)-w0});
+    };
   
     if(p->X14==0)
     {
@@ -268,7 +284,7 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
             uf += deform_vel(p->pos1_x(),p->pos1_y(),p->pos1_z())(0);
             
             fx(i,j,k) += H*(uf - uvel(i,j,k))/(alpha[iter]*p->dt);
-            a->fbw1(i,j,k) = min(a->fbw1(i,j,k) + H, 1.0);
+            take(0,a->fbw1,H);
             }
         continue;
         }
@@ -316,8 +332,10 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
 		if(p->X46<1 && phival_fb>0.0)
 		wgt = fabs(nx)*H;
 
+		wgt = forcing_share_whole(p,wgt);
+
 		fx(i,j,k) += wgt*(uf - uvel(i,j,k))/(alpha[iter]*p->dt);
-		a->fbw1(i,j,k) = min(a->fbw1(i,j,k) + wgt, 1.0);
+		take(0,a->fbw1,wgt);
 		}
             
 
@@ -339,7 +357,7 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
             vf += deform_vel(p->pos2_x(),p->pos2_y(),p->pos2_z())(1);
             
             fy(i,j,k) += H*(vf - vvel(i,j,k))/(alpha[iter]*p->dt);
-            a->fbw2(i,j,k) = min(a->fbw2(i,j,k) + H, 1.0);
+            take(1,a->fbw2,H);
             }
         continue;
         }
@@ -387,8 +405,10 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
 		if(p->X46<1 && phival_fb>0.0)
 		wgt = fabs(ny)*H;
 
+		wgt = forcing_share_whole(p,wgt);
+
 		fy(i,j,k) += wgt*(vf - vvel(i,j,k))/(alpha[iter]*p->dt);
-		a->fbw2(i,j,k) = min(a->fbw2(i,j,k) + wgt, 1.0);
+		take(1,a->fbw2,wgt);
 		}
 
 
@@ -409,7 +429,7 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
             wf += deform_vel(p->pos3_x(),p->pos3_y(),p->pos3_z())(2);
             
             fz(i,j,k) += H*(wf - wvel(i,j,k))/(alpha[iter]*p->dt);
-            a->fbw3(i,j,k) = min(a->fbw3(i,j,k) + H, 1.0);
+            take(2,a->fbw3,H);
             }
         continue;
         }
@@ -458,8 +478,10 @@ void sixdof_obj_cfd::update_forcing(lexer *p, fdm *a, ghostcell *pgc,field& uvel
 		if(p->X46<1 && phival_fb>0.0)
 		wgt = fabs(nz)*H;
 
+		wgt = forcing_share_whole(p,wgt);
+
 		fz(i,j,k) += wgt*(wf - wvel(i,j,k))/(alpha[iter]*p->dt);
-		a->fbw3(i,j,k) = min(a->fbw3(i,j,k) + wgt, 1.0);
+		take(2,a->fbw3,wgt);
 		}
 
 

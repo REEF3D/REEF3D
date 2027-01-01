@@ -312,6 +312,7 @@ public:
 	double printouttime;
 	double phimean,phiout,phiin;
     double fsfin,fsfout;
+    double fsfopen;             // CFD, B 77 5: what the level at the outflow gives way for the long waves
     double fsfinval,fsfoutval;
 	double pcnorm,ucnorm,vcnorm,wcnorm;
     double alpha;

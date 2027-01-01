@@ -113,9 +113,10 @@ bool coral_farm_link::restart(const std::vector<double> &v, size_t &k)
 {
     if(k >= v.size())
         return false;
-    const size_t n = (size_t)v[k++];
-    if(k + 2*n > v.size())
+    const double m = v[k++];
+    if(!(m >= 0.0 && 2.0*m <= (double)(v.size() - k)))
         return false;
+    const size_t n = (size_t)m;
     x_.assign(v.begin() + k, v.begin() + k + n);
     f_.assign(v.begin() + k + n, v.begin() + k + 2*n);
     k += 2*n;

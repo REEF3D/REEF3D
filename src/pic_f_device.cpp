@@ -1,0 +1,1278 @@
+/*--------------------------------------------------------------------
+REEF3D
+Copyright 2008-2026 Hans Bihs
+
+This file is part of REEF3D.
+
+REEF3D is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see <http://www.gnu.org/licenses/>.
+--------------------------------------------------------------------
+Architect: Hans Bihs
+--------------------------------------------------------------------*/
+
+#include"pic_f.h"
+#include"cfd_device.h"
+#include"cfd_device_kernels.h"
+#include"cfd_share.h"
+#include"levelset_solid_extend.h"
+#include"cell_index.h"
+#include"field.h"
+#include"lexer.h"
+#include"fdm.h"
+#include<algorithm>
+#include<atomic>
+#include<climits>
+#include<cmath>
+#include<cstdlib>
+#include<iostream>
+#include<type_traits>
+
+// N 60 on one rank: the loops over the particles by the kernels of a device (cfk_pmove to cfk_ppair, cfd_device_kernels.h).
+//
+// The particles live in the memory of the device, which the host shares, sorted by cells: the cell, the place in it (0 to 1, which
+// keeps the digits of single precision), velocity and gradients, and next to them on the host the id and the volume in
+// double. Kernels and the loops of the host (sort, relaxation zones, reseeding) work on them there. pic_f::P is a copy for
+// everything else (output, checkpoint, redistribution, solids that move): dev_pull writes it where it is read, dev_host where
+// it is changed; then the next loop on the device takes the particles from P again (dev_build). A particle a kernel cannot
+// do (next to a solid, in the air away from the water, out of the grid) is marked and done by the function of the host.
+//
+// Not with: 2D, F 81 2, FLIP, floating bodies, inflow and outflow with particles, porous layers, periodic sides, mesh refinement.
+// These run in the threads of the host. REEF3D_CFD_DEVICE_PIC=0: all of it. REEF3D_CFD_DEVICE_PIC_CHECK=1: the host does every
+// loop too, and the largest differences are printed.
+
+struct pic_dev
+{
+    cfd_device *dev = nullptr;
+    bool failed = false, checked = false, usable = false;
+    long cap = 0, nf = 0, nc = 0;
+    long oX[2]={0,0}, oC[2]={0,0}, oV[2]={0,0};     // two sets of the particles, cur is the one in use, the sort writes the other
+    int cur = 0;
+    long oD=0, oS=0, oO=0, oR=0, oU[3]={0,0,0}, oW[3]={0,0,0}, oPHI=0, oOUT=0, oN[3]={0,0,0}, oP[3]={0,0,0};
+    long bNEAR=0, bSKIP=0;
+
+    bool devok = false;             // the particles on the device are right
+    bool hostok = true;             // those of pic_f::P are. Both can be, one always is
+    bool moved = false;             // the displacements of the step are there (dev_g2p)
+    bool near = false;              // the cells next to solids are marked
+    long np = 0;
+    std::vector<double> id[2], vol[2];  // (the volume in double: four of eight particles are half of a cell in pic_f::phi_deep)
+    std::vector<int> idx;           // both right: the particle of P at a place of the device
+    std::vector<long> col;          // the first particle of a column
+    std::vector<double> vc;         // the water of the particles per cell
+    std::vector<int> in, at, list, num;     // dev_sort: column and k of a particle; the particles by columns; those of each part
+
+    // REEF3D_CFD_DEVICE_TIME=1
+    double tbuild=0.0, tsend=0.0, tkern=0.0, tread=0.0;
+    long nbuild=0, nhost=0;
+
+    lexer *plex = nullptr;
+
+    long first(int c, int k, int nz)
+    {
+        if(dev->precision()==2)
+        return col[c]+long(static_cast<double*>(dev->numbers())[oO+long(c)*(nz+1)+k]);
+        return col[c]+long(static_cast<float*>(dev->numbers())[oO+long(c)*(nz+1)+k]);
+    }
+};
+
+namespace
+{
+bool pic_check()
+{
+    static const bool v = [](){const char *e=getenv("REEF3D_CFD_DEVICE_PIC_CHECK"); return e!=nullptr && e[0]=='1';}();
+    return v;
+}
+
+double tick(double &sum, double t)
+{
+    const double n = cfd_device_clock::now();
+    sum += n-t;
+    return n;
+}
+
+void say(const char *what, double d, double v)
+{
+    std::cout<<"PIC check "<<what<<": device - host "<<d<<" of "<<v<<std::endl;
+}
+}
+
+void pic_f::dev_free()
+{
+    if(pd!=nullptr)
+    delete pd->dev;
+    delete pd;
+    pd = nullptr;
+}
+
+// the particles there are
+size_t pic_f::number() const
+{
+    return pd!=nullptr && !pd->hostok ? size_t(pd->np) : P.size();
+}
+
+bool pic_f::dev_check() const
+{
+    return pic_check();
+}
+
+bool pic_f::dev_use(lexer *p)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_PIC"); return !(e!=nullptr && e[0]=='0');}();
+
+    if(!on || p->N60<=0 || p->M10!=1 || amr || patch || porous || number()==0)
+    return false;
+
+    if(pd==nullptr)
+    pd = new pic_dev;
+
+    if(!pd->checked)
+    {
+        pd->checked = true;
+        pd->plex = p;
+        pd->usable = p->j_dir==1 && p->N40==5 && single && apic && p->F77==1 && p->X10==0 && !pic_dem_bodies(p) && !inflowsrc && !outflowsrc
+                     && !wavein && !per[0] && !per[1] && !per[2] && p->knox>=8 && p->knoy>=8 && p->knoz>=8;
+    }
+
+    return pd->usable && !pd->failed;
+}
+
+// the arrays, for the particles there are and a fifth more
+bool pic_f::dev_open(lexer *p)
+{
+    const long np = long(number());
+
+    if(pd->dev!=nullptr && np<=pd->cap)
+    return true;
+
+    if(pd->dev==nullptr)
+    {
+        std::string err;
+        pd->dev = cfd_device::create(p->N60,err);
+
+        if(pd->dev==nullptr)
+        {
+        std::cout<<"N 60 "<<p->N60<<": "<<err<<" - the particles run on the CPU"<<std::endl;
+        pd->failed = true;
+        return false;
+        }
+
+        std::cout<<"N 60 "<<p->N60<<": the loops over the particles on the device: "<<pd->dev->name()<<std::endl;
+    }
+
+    pd->cap = np + np/5 + 1024;
+    pd->nf = long(p->imax)*p->jmax*p->kmax;
+    pd->nc = long(p->knox)*p->knoy*p->knoz;
+    const long ncol = long(p->knox)*p->knoy;
+    const long len[3] = {p->knox+2L*marge+1, p->knoy+2L*marge+1, p->knoz+2L*marge+1};
+
+    long o = 0;
+    auto take = [&](long n) { const long at = o; o += n; return at; };
+
+    for(int q=0; q<2; ++q)
+    {
+    pd->oX[q] = take(4*pd->cap);
+    pd->oC[q] = take(2*pd->cap);
+    pd->oV[q] = take(12*pd->cap);
+    }
+    pd->cur = 0;
+    pd->oD = take(4*pd->cap);
+    pd->oS = take(2*ncol);
+    pd->oO = take(ncol*(p->knoz+1));
+    pd->oR = take(pd->nc);
+    for(int c=0; c<3; ++c)
+    pd->oU[c] = take(pd->nf);
+    for(int c=0; c<3; ++c)
+    pd->oW[c] = take(pd->nf);
+    pd->oPHI = take(pd->nf);
+    pd->oOUT = take(4*pd->nf);
+    for(int d=0; d<3; ++d)
+    {
+    pd->oN[d] = take(len[d]);
+    pd->oP[d] = take(len[d]);
+    }
+
+    if(o>=long(INT_MAX))
+    {
+    std::cout<<"N 60 "<<p->N60<<": too many particles for the device, they run on the CPU"<<std::endl;
+    pd->failed = true;
+    return false;
+    }
+
+    pd->bNEAR = 0;
+    pd->bSKIP = pd->nc;
+    pd->dev->build(o,2*pd->nc);
+    pd->devok = pd->moved = pd->near = false;
+
+    if(pd->dev->numbers()==nullptr)
+    {
+    std::cout<<"N 60 "<<p->N60<<": no memory for the particles on the device, they run on the CPU"<<std::endl;
+    pd->failed = true;
+    return false;
+    }
+
+    // widths of the cells, distances of the centres, by the number of the cell + marge
+    const double *N[3] = {p->XN,p->YN,p->ZN}, *C[3] = {p->XP,p->YP,p->ZP};
+    for(int d=0; d<3; ++d)
+    {
+        std::vector<double> w(len[d],1.0), s(len[d],1.0);
+
+        for(long m=0; m<len[d]-1; ++m)
+        w[m] = N[d][m+1]-N[d][m];
+        for(long m=0; m<len[d]-2; ++m)
+        s[m] = C[d][m+1]-C[d][m];
+
+        pd->dev->put(pd->oN[d],w.data(),len[d]);
+        pd->dev->put(pd->oP[d],s.data(),len[d]);
+    }
+
+    // the kernel radius squared
+    std::vector<double> r2(pd->nc);
+    for(long l=0; l<pd->nc; ++l)
+    r2[l] = crad[l]*crad[l];
+    pd->dev->put(pd->oR,r2.data(),pd->nc);
+
+    return true;
+}
+
+// dev_sort: the columns c0 ... c1-1 into the other set, by cells, those of a cell in the order they had
+template<class REAL> void pic_f::dev_place(lexer *p, int c0, int c1)
+{
+    REAL *F = static_cast<REAL*>(pd->dev->numbers());
+    const int a = pd->cur, b = 1-a, nz = p->knoz;
+    const REAL *Xa = F+pd->oX[a], *Va = F+pd->oV[a];
+    REAL *Xb = F+pd->oX[b], *Cb = F+pd->oC[b], *Vb = F+pd->oV[b];
+    std::vector<int> at(nz+1);
+
+    for(int c=c0; c<c1; ++c)
+    {
+        const long n0 = pd->col[c], n1 = pd->col[c+1];
+        REAL *S = F+pd->oS+2*long(c), *O = F+pd->oO+long(c)*(nz+1);
+        double *w = &pd->vc[long(c)*nz];
+
+        std::fill(at.begin(),at.end(),0);
+        std::fill(w,w+nz,0.0);
+
+        for(long l=n0; l<n1; ++l)
+        ++at[pd->at[pd->list[l]]+1];
+
+        for(int k=0; k<nz; ++k)
+        at[k+1] += at[k];
+
+        for(int k=0; k<=nz; ++k)
+        O[k] = REAL(at[k]);
+
+        S[0] = REAL(n0/4096);
+        S[1] = REAL(n0%4096);
+
+        for(long l=n0; l<n1; ++l)
+        {
+            const int n = pd->list[l], k = pd->at[n];
+            const long m = n0+at[k]++;
+
+            for(int d=0; d<4; ++d)
+            Xb[4*m+d] = Xa[4*size_t(n)+d];
+            for(int d=0; d<12; ++d)
+            Vb[12*m+d] = Va[12*size_t(n)+d];
+
+            Cb[2*m] = REAL(c);
+            Cb[2*m+1] = REAL(k);
+            pd->id[b][m] = pd->id[a][n];
+            pd->vol[b][m] = pd->vol[a][n];
+            pd->idx[m] = n;
+            w[k] += pd->vol[a][n];
+        }
+    }
+}
+
+// the particles 0 ... n-1 of the set in use sorted by cells: by columns first, then in each column. at(m,c,k) gives the
+// column and k of one and may change its place in the cell; false: it is no longer there
+template<class T> void pic_f::dev_sort(lexer *p, long n, T &&at)
+{
+    double t = cfd_device_clock::now();
+
+    const long ncol = long(p->knox)*p->knoy;
+    const int nt = host_par_on() && n>=131072 ? 48 : 1;     // parts of the threads
+    std::vector<int> &in = pd->in, &num = pd->num;
+
+    in.resize(n);
+    pd->at.resize(n);
+    pd->list.resize(n);
+    pd->idx.resize(n);
+    pd->col.resize(ncol+1);
+    pd->vc.resize(pd->nc);
+    filled(num,size_t(nt*ncol),0);
+
+    for(int q=0; q<2; ++q)
+    {
+    pd->id[q].resize(pd->cap);
+    pd->vol[q].resize(pd->cap);
+    }
+
+    host_par(nt,[&](int t0, int t1)
+    {
+        for(int q=t0; q<t1; ++q)
+        {
+        int *h = &num[q*ncol];
+
+        for(long m=n*q/nt; m<n*(q+1)/nt; ++m)
+        {
+            int c = 0, k = 0;
+
+            if(!at(m,c,k))
+            {
+            in[m] = -1;
+            continue;
+            }
+
+            in[m] = c;
+            pd->at[m] = k;
+            ++h[c];
+        }
+        }
+    });
+
+    long sum = 0;
+    for(long c=0; c<ncol; ++c)
+    {
+    pd->col[c] = sum;
+        for(int q=0; q<nt; ++q)
+        {
+        const int m = num[q*ncol+c];
+        num[q*ncol+c] = int(sum);
+        sum += m;
+        }
+    }
+    pd->col[ncol] = sum;
+
+    host_par(nt,[&](int t0, int t1)
+    {
+        for(int q=t0; q<t1; ++q)
+        {
+        int *h = &num[q*ncol];
+
+        for(long m=n*q/nt; m<n*(q+1)/nt; ++m)
+        if(in[m]>=0)
+        pd->list[h[in[m]]++] = int(m);
+        }
+    });
+
+    // the columns, in parts with about the same number of particles
+    const int nq = nt>1 ? 4*nt : 1;
+    host_par(nq,[&](int q0, int q1)
+    {
+        auto from = [&](int q) { return q>=nq ? int(ncol) : (q<=0 ? 0 : int(std::lower_bound(pd->col.begin(),pd->col.begin()+ncol,sum*q/nq)-pd->col.begin())); };
+
+        for(int q=q0; q<q1; ++q)
+        if(pd->dev->precision()==2)
+        dev_place<double>(p,from(q),from(q+1));
+        else
+        dev_place<float>(p,from(q),from(q+1));
+    });
+
+    pd->cur = 1-pd->cur;
+    pd->np = sum;
+    pd->devok = true;
+    pd->moved = false;
+    tick(pd->tbuild,t);
+    ++pd->nbuild;
+}
+
+// the particle m of the device as one of the host
+pic_data pic_f::dev_get(lexer *p, long m)
+{
+    pic_data q;
+
+    dev_with(0,[&](auto *F)
+    {
+        const auto *X = F+pd->oX[pd->cur]+4*m, *C = F+pd->oC[pd->cur]+2*m, *V = F+pd->oV[pd->cur]+12*m;
+        const int c = int(C[0]), i = c/p->knoy, j = c%p->knoy, k = int(C[1]);
+
+        q.x = p->XN[i+marge] + double(X[0])*p->DXN[i+marge];
+        q.y = p->YN[j+marge] + double(X[1])*p->DYN[j+marge];
+        q.z = p->ZN[k+marge] + double(X[2])*p->DZN[k+marge];
+        q.u = double(V[0]);
+        q.v = double(V[1]);
+        q.w = double(V[2]);
+        for(int b=0; b<9; ++b)
+        q.b[b] = double(V[3+b]);
+    });
+
+    q.xn[0] = q.x;
+    q.xn[1] = q.y;
+    q.xn[2] = q.z;
+    q.id = pd->id[pd->cur][m];
+    q.vol = pd->vol[pd->cur][m];
+    return q;
+}
+
+// the other way, with the column and k (not written to the cells: for dev_sort). One beyond the grid by rounding: its edge
+void pic_f::dev_set(lexer *p, long m, const pic_data &q, int &c, int &k)
+{
+    const int i = std::min(std::max(cellat(p,0,q.x),0),p->knox-1);
+    const int j = std::min(std::max(cellat(p,1,q.y),0),p->knoy-1);
+    k = std::min(std::max(cellat(p,2,q.z),0),p->knoz-1);
+    c = i*p->knoy+j;
+
+    dev_with(0,[&](auto *F)
+    {
+        typedef typename std::remove_pointer<decltype(F)>::type REAL;
+        REAL *X = F+pd->oX[pd->cur]+4*m, *V = F+pd->oV[pd->cur]+12*m;
+
+        X[0] = REAL(std::min(std::max((q.x-p->XN[i+marge])/p->DXN[i+marge],0.0),1.0));
+        X[1] = REAL(std::min(std::max((q.y-p->YN[j+marge])/p->DYN[j+marge],0.0),1.0));
+        X[2] = REAL(std::min(std::max((q.z-p->ZN[k+marge])/p->DZN[k+marge],0.0),1.0));
+        X[3] = REAL(q.vol);
+        V[0] = REAL(q.u);
+        V[1] = REAL(q.v);
+        V[2] = REAL(q.w);
+        for(int b=0; b<9; ++b)
+        V[3+b] = REAL(q.b[b]);
+    });
+
+    pd->id[pd->cur][m] = q.id;
+    pd->vol[pd->cur][m] = q.vol;
+}
+
+// the particles on the device: taken from P if they are not
+bool pic_f::dev_build(lexer *p)
+{
+    if(pd->devok)
+    return true;
+
+    std::string err;
+
+    if(!dev_open(p) || !pd->dev->sync(err))
+    return false;
+
+    std::atomic<bool> bad{false};
+
+    each([&](size_t a, size_t b)
+    {
+        for(size_t n=a; n<b && !bad; ++n)
+        {
+        const int i = cellat(p,0,P[n].x), j = cellat(p,1,P[n].y), k = cellat(p,2,P[n].z);
+
+        if(i<0 || i>=p->knox || j<0 || j>=p->knoy || k<0 || k>=p->knoz)
+        bad = true;
+        }
+    });
+
+    // a particle beyond the grid: the host
+    if(bad)
+    return false;
+
+    for(int q=0; q<2; ++q)
+    {
+    pd->id[q].resize(pd->cap);
+    pd->vol[q].resize(pd->cap);
+    }
+
+    dev_sort(p,long(P.size()),[&](long m, int &c, int &k)
+    {
+        dev_set(p,m,P[m],c,k);
+        return true;
+    });
+
+    return true;
+}
+
+// P is the one that is right
+bool pic_f::dev_held() const
+{
+    return pd==nullptr || pd->hostok;
+}
+
+// P right, to be read
+void pic_f::dev_pull()
+{
+    if(pd==nullptr || pd->hostok)
+    return;
+
+    double t = cfd_device_clock::now();
+    lexer *p = pd->plex;
+
+    P.resize(size_t(pd->np));
+    pd->idx.resize(size_t(pd->np));
+
+    host_range(pd->np,[&](long a, long b)
+    {
+    for(long m=a; m<b; ++m)
+    {
+    P[m] = dev_get(p,m);
+    pd->idx[m] = int(m);
+    }
+    });
+
+    pd->hostok = true;
+    tick(pd->tread,t);
+}
+
+// P right, to be changed: the device takes the particles from it again
+void pic_f::dev_host()
+{
+    dev_pull();
+
+    if(pd!=nullptr)
+    pd->devok = pd->moved = false;
+}
+
+std::vector<pic_data> pic_f::dev_copy()
+{
+    if(pd==nullptr || pd->hostok)
+    return P;
+
+    std::vector<pic_data> Q(size_t(pd->np));
+    for(long m=0; m<pd->np; ++m)
+    Q[m] = dev_get(pd->plex,m);
+    return Q;
+}
+
+// by the displacement d in the grid: the place x in the cell i of n cells of widths w. false: not within the grid
+namespace
+{
+template<class REAL> bool step_cell(REAL &x, double d, int &i, int n, const double *w)
+{
+    double f = double(x) + d/w[i];
+
+    while(f>=1.0)
+    {
+        if(i+1>=n)
+        return false;
+
+        f = (f-1.0)*w[i]/w[i+1];
+        ++i;
+    }
+
+    while(f<0.0)
+    {
+        if(i<=0)
+        return false;
+
+        f = 1.0 + f*w[i]/w[i-1];
+        --i;
+    }
+
+    x = REAL(f);
+
+    if(x>=REAL(1) && i+1<n)
+    {
+    x = REAL(0);
+    ++i;
+    }
+
+    return !(i==0 && x<=REAL(0)) && !(i==n-1 && x>=REAL(1));
+}
+}
+
+// the water of the particles per cell (pic_f::phi_deep)
+const std::vector<double>* pic_f::dev_water(lexer *p)
+{
+    return dev_use(p) && dev_build(p) ? &pd->vc : nullptr;
+}
+
+// the cells with a solid in one of the 27 cells around them: their particles are for the host
+void pic_f::dev_near(lexer *p, fdm *a)
+{
+    if(pd->near && cfd_geometry_fixed(p))
+    return;
+
+    unsigned char *near = pd->dev->bytes()+pd->bNEAR;
+    const int nx = p->knox, ny = p->knoy, nz = p->knoz;
+    const bool ts = p->solidread>0, tt = p->toporead>0 || intopo;
+    double h = 0.0;
+
+    for(int i=0; i<nx; ++i)
+    h = std::max(h,p->DXN[i+marge]);
+
+    std::vector<unsigned char> m(size_t(pd->nf),0);
+    std::atomic<bool> any{false};
+
+    host_par_if(nx+2,pd->nf,[&](int i0, int i1)
+    {
+    for(int i=i0-1; i<i1-1; ++i)
+    for(int j=-1; j<=ny; ++j)
+    for(int k=-1; k<=nz; ++k)
+    {
+        const int q = cell_index(p,i,j,k);
+        const bool in = i>=0 && i<nx && j>=0 && j<ny && k>=0 && k<nz;
+
+        if((in && p->flag4[q]<0) || (ts && a->solid.V[q]<=1.001*h) || (tt && a->topo.V[q]<=1.001*h))
+        {
+        m[q] = 1;
+        any = true;
+        }
+    }
+    });
+
+    const int si = p->jmax*p->kmax, sj = p->kmax;
+
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
+    for(int j=0; j<ny; ++j)
+    for(int k=0; k<nz; ++k)
+    {
+        int f = 0;
+
+        if(any)
+        {
+        const unsigned char *q = &m[cell_index(p,i,j,k)];
+        for(int di=-1; di<=1; ++di)
+        for(int dj=-1; dj<=1; ++dj)
+        for(int dk=-1; dk<=1; ++dk)
+        f |= q[di*si+dj*sj+dk];
+        }
+
+        near[lid(p,i,j,k)] = (unsigned char)(f);
+    }
+    });
+
+    pd->near = true;
+}
+
+void pic_f::dev_par(lexer *p, cfd_host_par &H)
+{
+    H.imin=p->imin; H.jmin=p->jmin; H.kmin=p->kmin;
+    H.imax=p->imax; H.jmax=p->jmax; H.kmax=p->kmax;
+    H.si=p->jmax*p->kmax; H.sj=p->kmax;
+    H.knox=p->knox; H.knoy=p->knoy; H.knoz=p->knoz;
+    H.jdir=1; H.mg=marge;
+    H.pi=3.14159265358979;
+    H.ni=int(pd->np);
+    H.aX0=int(pd->oX[pd->cur]); H.aED=int(pd->oC[pd->cur]); H.aXI=int(pd->oV[pd->cur]); H.aYO=int(pd->oD);
+    H.aRF=int(pd->oS); H.aRX=int(pd->oO); H.aVI=int(pd->oR);
+    H.aU=int(pd->oU[0]); H.aV=int(pd->oU[1]); H.aW=int(pd->oU[2]);
+    H.aUC=int(pd->oW[0]); H.aVC=int(pd->oW[1]); H.aWC=int(pd->oW[2]);
+    H.aPHI=int(pd->oPHI); H.aOUT=int(pd->oOUT);
+    H.bFLAG=int(pd->bNEAR); H.bM=int(pd->bSKIP);
+    H.aN0=int(pd->oN[0]); H.aN1=int(pd->oN[1]); H.aN2=int(pd->oN[2]);
+    H.aP0=int(pd->oP[0]); H.aP1=int(pd->oP[1]); H.aP2=int(pd->oP[2]);
+}
+
+bool pic_f::dev_run(lexer *p, int kernel, const cfd_host_par &H)
+{
+    double t = cfd_device_clock::now();
+    std::string err;
+    pd->dev->launch(kernel,H);
+
+    if(!pd->dev->sync(err))
+    {
+    std::cout<<"N 60 "<<p->N60<<": "<<err<<" - the particles run on the CPU"<<std::endl;
+    pd->failed = true;
+    return false;
+    }
+
+    tick(pd->tkern,t);
+    return true;
+}
+
+// the numbers of the device from off, REAL(double) or double(REAL) as its precision needs it
+template<class T> void pic_f::dev_with(long off, T &&f)
+{
+    if(pd->dev->precision()==2)
+    f(static_cast<double*>(pd->dev->numbers())+off);
+    else
+    f(static_cast<float*>(pd->dev->numbers())+off);
+}
+
+// particles to faces: the sums of the three components (pic_f::p2g_sums)
+bool pic_f::dev_faces(lexer *p)
+{
+    if(!dev_use(p) || !dev_build(p))
+    return false;
+
+    double t;
+    cfd_host_par H;
+    dev_par(p,H);
+    H.i0 = H.j0 = H.k0 = -1;
+    H.ni = p->knox+2;
+    H.nj = p->knoy+2;
+    H.nk = p->knoz+2;
+    H.q1 = 1.0e20;
+
+    for(int c=0; c<3; ++c)
+    {
+        H.ipol = c;
+
+        if(!dev_run(p,CFK_pface,H))
+        return false;
+
+        t = cfd_device_clock::now();
+        std::vector<double> *to[4] = {&gsw[c],&gsv[c],&glo[c],&ghi[c]};
+        const double none[4] = {0.0,0.0,1.0e20,-1.0e20};
+
+        // the kernel writes the faces from -1 to knox etc.; no particle reaches those beyond
+        for(int n=0; n<4; ++n)
+        {
+        to[n]->resize(pd->nf);
+        double *h = to[n]->data();
+
+        dev_with(pd->oOUT+n*pd->nf,[&](const auto *D)
+        {
+            host_par_if(p->imax,pd->nf,[&](int i0, int i1)
+            {
+            for(int i=i0; i<i1; ++i)
+            for(int j=0; j<p->jmax; ++j)
+            {
+            const int ci = i+p->imin, cj = j+p->jmin;
+            const long q = (long(i)*p->jmax+j)*p->kmax;
+            const bool in = ci>=-1 && ci<=p->knox && cj>=-1 && cj<=p->knoy;
+
+            for(int k=0; k<p->kmax; ++k)
+            h[q+k] = in && k+p->kmin>=-1 && k+p->kmin<=p->knoz ? double(D[q+k]) : none[n];
+            }
+            });
+        });
+        }
+
+        tick(pd->tread,t);
+    }
+
+    return true;
+}
+
+// faces to particles, and the displacements of the step (pic_f::g2p, move_all)
+bool pic_f::dev_g2p(lexer *p, fdm *a, double dtv)
+{
+    // (the drops of pic_air on their own within the water: on the host)
+    if(inair || !dev_use(p) || !dev_build(p))
+    return false;
+
+    dev_near(p,a);
+
+    double t = cfd_device_clock::now();
+    field *U[3] = {uw,vw,ww};
+
+    for(int c=0; c<3; ++c)
+    pd->dev->put(pd->oU[c],U[c]->V,pd->nf);
+    pd->dev->put(pd->oPHI,a->phi.V,pd->nf);
+    tick(pd->tsend,t);
+
+    const double far = -2.0*p->DXM;
+
+    cfd_host_par H;
+    dev_par(p,H);
+    H.q0 = far+1.0e-4*p->DXM;
+    H.q1 = p->dt;
+
+    if(!dev_run(p,CFK_pmove,H))
+    return false;
+
+    t = cfd_device_clock::now();
+    std::atomic<long> nh{0};
+    pd->hostok = false;
+
+    dev_with(0,[&](auto *F)
+    {
+        typedef typename std::remove_pointer<decltype(F)>::type REAL;
+        REAL *V = F+pd->oV[pd->cur];
+        const REAL *D = F+pd->oD;
+
+        host_range(pd->np,[&](long s, long e)
+        {
+            long h = 0;
+
+            for(long m=s; m<e; ++m)
+            if(D[4*m+3]!=0)
+            {
+            pic_data q = dev_get(p,m);
+            g2p_one(p,a,q,dtv,far);
+
+            REAL *v = V+12*m;
+            v[0] = REAL(q.u);
+            v[1] = REAL(q.v);
+            v[2] = REAL(q.w);
+            for(int b=0; b<9; ++b)
+            v[3+b] = REAL(q.b[b]);
+            ++h;
+            }
+
+            nh += h;
+        });
+    });
+
+    pd->nhost += nh;
+    pd->moved = true;
+    tick(pd->tread,t);
+    return true;
+}
+
+// the displacements of dev_g2p, and the particles sorted again. left: those that left the domain
+bool pic_f::dev_move(lexer *p, fdm *a, long long &left)
+{
+    if(pd==nullptr || !pd->moved || !pd->devok)
+    return false;
+
+    dev_with(0,[&](auto *F)
+    {
+        auto *X = F+pd->oX[pd->cur];
+        const auto *C = F+pd->oC[pd->cur], *D = F+pd->oD;
+
+        dev_sort(p,pd->np,[&](long m, int &c, int &k)
+        {
+            const auto *d = D+4*m;
+            c = int(C[2*m]);
+            k = int(C[2*m+1]);
+
+            if(d[3]==0)
+            {
+                int i = c/p->knoy, j = c%p->knoy, l = k;
+                auto x = X[4*m], y = X[4*m+1], z = X[4*m+2];
+
+                if(step_cell(x,double(d[0]),i,p->knox,p->DXN+marge) && step_cell(y,double(d[1]),j,p->knoy,p->DYN+marge)
+                && step_cell(z,double(d[2]),l,p->knoz,p->DZN+marge))
+                {
+                X[4*m] = x;
+                X[4*m+1] = y;
+                X[4*m+2] = z;
+                c = i*p->knoy+j;
+                k = l;
+                return true;
+                }
+            }
+
+            pic_data q = dev_get(p,m);
+
+            if(!move_one(p,a,q))
+            return false;
+
+            dev_set(p,m,q,c,k);
+            return true;
+        });
+
+        left = pd->num.empty() ? 0 : (long long)(pd->in.size())-pd->np;
+    });
+
+    return true;
+}
+
+// the sums of the water fraction at the cells that are not deep in the water (pic_f::phi_band)
+bool pic_f::dev_fraction(lexer *p, std::vector<double> &sw, int reach)
+{
+    if(!dev_use(p) || !dev_build(p))
+    return false;
+
+    double t = cfd_device_clock::now();
+    unsigned char *skip = pd->dev->bytes()+pd->bSKIP;
+
+    host_range(pd->nc,[&](long s, long e)
+    {
+    for(long l=s; l<e; ++l)
+    skip[l] = (crad[l]<=0.0 || (!deep.empty() && deep[l])) ? 1 : 0;
+    });
+    tick(pd->tsend,t);
+
+    cfd_host_par H;
+    dev_par(p,H);
+    H.n56 = reach;
+
+    if(!dev_run(p,CFK_pfrac,H))
+    return false;
+
+    t = cfd_device_clock::now();
+    pd->dev->get(pd->oOUT,sw.data(),pd->nc);
+    tick(pd->tread,t);
+    return true;
+}
+
+// the volume of the particles at the cell centres (pic_f::volume_density)
+bool pic_f::dev_density(lexer *p, std::vector<double> &r)
+{
+    if(!dev_use(p) || !dev_build(p))
+    return false;
+
+    cfd_host_par H;
+    dev_par(p,H);
+
+    if(!dev_run(p,CFK_pdens,H))
+    return false;
+
+    double t = cfd_device_clock::now();
+    pd->dev->get(pd->oOUT,r.data(),pd->nc);
+    tick(pd->tread,t);
+    return true;
+}
+
+// the particles by the displacement in uo, vo, wo (pic_f::volume_move)
+bool pic_f::dev_shift(lexer *p, fdm *a)
+{
+    if(!dev_use(p) || !dev_build(p))
+    return false;
+
+    dev_near(p,a);
+
+    double t = cfd_device_clock::now();
+    field *U[3] = {uw,vw,ww}, *W[3] = {uo,vo,wo};
+
+    for(int c=0; c<3; ++c)
+    {
+    pd->dev->put(pd->oU[c],U[c]->V,pd->nf);
+    pd->dev->put(pd->oW[c],W[c]->V,pd->nf);
+    }
+    tick(pd->tsend,t);
+
+    cfd_host_par H;
+    dev_par(p,H);
+    H.q0 = 0.5*p->DXM;
+
+    // the change of the velocity to the other set, which is free
+    const long oDV = pd->oV[1-pd->cur];
+    H.aXI = int(oDV);
+
+    if(!dev_run(p,CFK_pshift,H))
+    return false;
+
+    pd->hostok = false;
+
+    dev_with(0,[&](auto *F)
+    {
+        auto *X = F+pd->oX[pd->cur], *V = F+pd->oV[pd->cur];
+        const auto *C = F+pd->oC[pd->cur], *D = F+pd->oD, *W = F+oDV;
+
+        dev_sort(p,pd->np,[&](long m, int &c, int &k)
+        {
+            const auto *d = D+4*m;
+            c = int(C[2*m]);
+            k = int(C[2*m+1]);
+
+            if(d[3]==0)
+            {
+                int i = c/p->knoy, j = c%p->knoy, l = k;
+                auto x = X[4*m], y = X[4*m+1], z = X[4*m+2];
+
+                if(step_cell(x,double(d[0]),i,p->knox,p->DXN+marge) && step_cell(y,double(d[1]),j,p->knoy,p->DYN+marge)
+                && step_cell(z,double(d[2]),l,p->knoz,p->DZN+marge))
+                {
+                X[4*m] = x;
+                X[4*m+1] = y;
+                X[4*m+2] = z;
+                for(int b=0; b<3; ++b)
+                V[12*m+b] += W[12*m+b];
+                c = i*p->knoy+j;
+                k = l;
+                return true;
+                }
+            }
+
+            pic_data q = dev_get(p,m);
+            volume_move_one(p,a,q);
+            dev_set(p,m,q,c,k);
+            return true;
+        });
+    });
+
+    return true;
+}
+
+// the relaxation zones (pic_f::zone_stretch): z to zn(g,z) in the columns of the zones, sorted in the column
+bool pic_f::dev_stretch(lexer *p, fdm *a)
+{
+    if(!dev_use(p) || !dev_build(p))
+    return false;
+
+    dev_near(p,a);
+
+    double t = cfd_device_clock::now();
+    const unsigned char *near = pd->dev->bytes()+pd->bNEAR;
+    const int nz = p->knoz;
+    pd->hostok = false;
+
+    dev_with(0,[&](auto *F)
+    {
+    typedef typename std::remove_pointer<decltype(F)>::type REAL;
+    REAL *X = F+pd->oX[pd->cur], *C = F+pd->oC[pd->cur], *V = F+pd->oV[pd->cur];
+    std::vector<double> &id = pd->id[pd->cur], &vol = pd->vol[pd->cur];
+
+    planes(p,[&](int i0, int i1)
+    {
+    std::vector<int> at(nz+1), to;
+    std::vector<REAL> T;
+    std::vector<double> Td;
+
+    for(int i=i0; i<i1; ++i)
+    for(int j=0; j<p->knoy; ++j)
+    {
+        const int c = i*p->knoy+j;
+
+        if(zcol.empty() || !zcol[c])
+        continue;
+
+        const size_t g = size_t(i+p->origin_i)*p->gknoy + (j+p->origin_j);
+        const double ep = etap[g], zb = zbot[g];
+
+        if(ep>1.0e29 || etar[g]>1.0e29 || zb>1.0e29 || ep-zb<=0.0 || etar[g]-zb<=0.0)
+        continue;
+
+        const double er = std::max(ep-0.5*p->DXM, std::min(ep+0.5*p->DXM, etar[g]));
+        const long n0 = pd->col[c], n1 = pd->col[c+1];
+        bool any = false;
+
+        for(long m=n0; m<n1; ++m)
+        {
+            int k = int(C[2*m+1]);
+            const double z = p->ZN[k+marge] + double(X[4*m+2])*p->DZN[k+marge];
+
+            // a drop above the surface is not part of the column
+            if(z>ep+p->DXM)
+            continue;
+
+            const double zn = zb + (z-zb)*(er-zb)/(ep-zb);
+            REAL x = X[4*m+2];
+            int kn = k;
+
+            if(!step_cell(x,zn-z,kn,nz,p->DZN+marge))
+            continue;
+
+            if((near[long(c)*nz+k] || near[long(c)*nz+kn])
+            && blocked(p,a,p->XN[i+marge]+double(X[4*m])*p->DXN[i+marge],p->YN[j+marge]+double(X[4*m+1])*p->DYN[j+marge],zn))
+            continue;
+
+            X[4*m+2] = x;
+
+            if(kn!=k)
+            {
+            C[2*m+1] = REAL(kn);
+            any = true;
+            }
+        }
+
+        if(!any)
+        continue;
+
+        // those of the column by k again
+        const long n = n1-n0;
+        std::fill(at.begin(),at.end(),0);
+        for(long m=n0; m<n1; ++m)
+        ++at[int(C[2*m+1])+1];
+        for(int k=0; k<nz; ++k)
+        at[k+1] += at[k];
+
+        REAL *O = F+pd->oO+long(c)*(nz+1);
+        for(int k=0; k<=nz; ++k)
+        O[k] = REAL(at[k]);
+
+        T.resize(size_t(n)*16);
+        Td.resize(size_t(n)*2);
+        to.resize(n);
+
+        for(long m=0; m<n; ++m)
+        {
+        to[m] = at[int(C[2*(n0+m)+1])]++;
+        std::copy(X+4*(n0+m),X+4*(n0+m)+4,T.begin()+16*m);
+        std::copy(V+12*(n0+m),V+12*(n0+m)+12,T.begin()+16*m+4);
+        Td[2*m] = id[n0+m];
+        Td[2*m+1] = vol[n0+m];
+        }
+
+        double *w = &pd->vc[long(c)*nz];
+        std::fill(w,w+nz,0.0);
+
+        for(long m=0; m<n; ++m)
+        {
+        const long q = n0+to[m];
+        std::copy(T.begin()+16*m,T.begin()+16*m+4,X+4*q);
+        std::copy(T.begin()+16*m+4,T.begin()+16*m+16,V+12*q);
+        id[q] = Td[2*m];
+        vol[q] = Td[2*m+1];
+        }
+
+        for(int k=0; k<nz; ++k)
+        for(long q=n0+long(O[k]); q<n0+long(O[k+1]); ++q)
+        {
+        C[2*q+1] = REAL(k);
+        w[k] += vol[q];
+        }
+    }
+    });
+    });
+
+    tick(pd->tbuild,t);
+    return true;
+}
+
+// the particles of a cell, n0 ... n1-1
+void pic_f::dev_cell(lexer *p, int l, long &n0, long &n1)
+{
+    n0 = pd->first(l/p->knoz,l%p->knoz,p->knoz);
+    n1 = pd->first(l/p->knoz,l%p->knoz+1,p->knoz);
+}
+
+double pic_f::dev_id(long m) const
+{
+    return pd->id[pd->cur][m];
+}
+
+// the place in the cell
+void pic_f::dev_in(long m, double *x)
+{
+    dev_with(pd->oX[pd->cur]+4*m,[&](auto *X)
+    {
+    for(int d=0; d<3; ++d)
+    x[d] = double(X[d]);
+    });
+}
+
+// the reseeding: those of drop (ascending) away, those of made in
+void pic_f::dev_change(lexer *p, const std::vector<size_t> &drop, const std::vector<std::vector<pic_data> > &made)
+{
+    size_t add = 0;
+    for(const auto &f : made)
+    add += f.size();
+
+    if(drop.empty() && add==0)
+    return;
+
+    // no room: by way of P
+    if(pd->np+long(add)>pd->cap)
+    {
+        dev_host();
+
+        for(size_t r=drop.size(); r-->0;)
+        {
+        P[drop[r]] = P.back();
+        P.pop_back();
+        }
+
+        for(const auto &f : made)
+        P.insert(P.end(),f.begin(),f.end());
+        return;
+    }
+
+    const long n = pd->np;
+    std::vector<int> cn(add), kn(add);
+    size_t r = 0;
+
+    for(const auto &f : made)
+    for(const pic_data &q : f)
+    {
+    dev_set(p,n+long(r),q,cn[r],kn[r]);
+    ++r;
+    }
+
+    pd->hostok = false;
+
+    dev_with(pd->oC[pd->cur],[&](auto *C)
+    {
+        for(size_t q : drop)
+        C[2*q] = -1;
+
+        dev_sort(p,n+long(add),[&](long m, int &c, int &k)
+        {
+            if(m>=n)
+            {
+            c = cn[m-n];
+            k = kn[m-n];
+            return true;
+            }
+
+            c = int(C[2*m]);
+            k = int(C[2*m+1]);
+            return c>=0;
+        });
+    });
+}
+
+// the sums of the repulsion of the neighbours (pic_f::redist_iter), f: three numbers per particle
+bool pic_f::dev_pairs(lexer *p, std::vector<double> &f, int reach)
+{
+    if(!dev_use(p) || !dev_build(p))
+    return false;
+
+    double t = cfd_device_clock::now();
+
+    dev_with(pd->oD,[&](auto *D)
+    {
+        each([&](size_t s, size_t e)
+        {
+        for(size_t m=s; m<e; ++m)
+        D[4*m+3] = rmobile[pd->idx[m]] ? 1 : 0;
+        });
+    });
+    tick(pd->tsend,t);
+
+    cfd_host_par H;
+    dev_par(p,H);
+    H.n56 = reach;
+    H.q0 = 1.0/(double(npd)*double(npd));
+
+    if(!dev_run(p,CFK_ppair,H))
+    return false;
+
+    t = cfd_device_clock::now();
+
+    dev_with(pd->oD,[&](auto *D)
+    {
+        each([&](size_t s, size_t e)
+        {
+        for(size_t m=s; m<e; ++m)
+        for(int c=0; c<3; ++c)
+        f[3*size_t(pd->idx[m])+c] = double(D[4*m+c]);
+        });
+    });
+    tick(pd->tread,t);
+    return true;
+}
+
+void pic_f::dev_say(const char *what, const std::vector<double> &d, const std::vector<double> &h)
+{
+    double m = 0.0, v = 0.0;
+
+    for(size_t n=0; n<h.size() && n<d.size(); ++n)
+    if(std::fabs(h[n])<1.0e19)
+    {
+    m = std::max(m,std::fabs(d[n]-h[n]));
+    v = std::max(v,std::fabs(h[n]));
+    }
+
+    say(what,m,v);
+}
+
+// the largest difference of the particles to those of Q, positions, velocities, gradients
+void pic_f::dev_say(const char *what, std::vector<pic_data> D, std::vector<pic_data> Q)
+{
+    auto less = [](const pic_data &a, const pic_data &b) { return a.id<b.id; };
+    std::sort(D.begin(),D.end(),less);
+    std::sort(Q.begin(),Q.end(),less);
+
+    double m[3] = {0.0,0.0,0.0}, v[3] = {0.0,0.0,0.0};
+
+    if(D.size()!=Q.size())
+    {
+    std::cout<<"PIC check "<<what<<": "<<D.size()<<" particles, host "<<Q.size()<<std::endl;
+    return;
+    }
+
+    for(size_t n=0; n<Q.size(); ++n)
+    for(int c=0; c<15; ++c)
+    {
+    const double a = c<3 ? (&D[n].x)[c] : (c<6 ? (&D[n].u)[c-3] : D[n].b[c-6]), b = c<3 ? (&Q[n].x)[c] : (c<6 ? (&Q[n].u)[c-3] : Q[n].b[c-6]);
+    const int g = c<3 ? 0 : (c<6 ? 1 : 2);
+    m[g] = std::max(m[g],std::fabs(a-b));
+    v[g] = std::max(v[g],std::fabs(b));
+    }
+
+    std::cout<<"PIC check "<<what<<": device - host position "<<m[0]<<" m, velocity "<<m[1]<<" of "<<v[1]<<", gradient "<<m[2]<<" of "<<v[2]<<std::endl;
+}
+
+void pic_f::dev_time(lexer *p, long steps)
+{
+    if(pd==nullptr || pd->dev==nullptr || steps<=0)
+    return;
+
+    const double s = double(steps);
+    std::cout<<"PIC time on the device: per step sort "<<pd->tbuild/s<<" ("<<double(pd->nbuild)/s<<" times) + send "<<pd->tsend/s
+             <<" + kernels "<<pd->tkern/s<<" + read "<<pd->tread/s<<" s; particles left to the host "<<double(pd->nhost)/s<<std::endl;
+
+    pd->tbuild = pd->tsend = pd->tkern = pd->tread = 0.0;
+    pd->nbuild = pd->nhost = 0;
+}

@@ -103,6 +103,8 @@ private:
     long lU = 0, lV = 0, lW = 0, lVI = 0;   // where the kernels read the velocities and the viscosity
     int kcount[3] = {-1,-1,-1};
     std::vector<unsigned char> take[3];     // the cells of k, omega and nu_t that come back
+    std::vector<unsigned char> cells;       // the cells of the loop
+    double big[2] = {-1.0,-1.0};            // the largest k and omega in them (-1: not known)
 
     // the pairs of sweeps of the last step (k, omega); from the start again with each checkpoint, as in a restart
     int plan[2] = {2,2};

@@ -1,0 +1,20 @@
+{
+ "base": "cfd_2d_dambreak_wet_bed_onestep",
+ "np": 1,
+ "steps": 150,
+ "ctrl_add": [
+  "G 1 1",
+  "G 15 4.0 6.0 0.0 1.0 0.0 0.5"
+ ],
+ "description": "cfd_2d_dambreak_wet_bed_onestep with a refined box the bore runs into: the columns of the patch.",
+ "tags": [
+  "2d",
+  "dambreak",
+  "levelset",
+  "closed",
+  "amr"
+ ],
+ "covers": [
+  "column_return on a patch"
+ ]
+}

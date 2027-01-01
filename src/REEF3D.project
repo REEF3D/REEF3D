@@ -86,6 +86,7 @@
     <VirtualDirectory Name="Solver">
       <VirtualDirectory Name="REEFMG">
         <File Name="reefmg.h"/>
+        <File Name="reefmg_composite.h"/>
         <File Name="reefmg_core.h"/>
         <File Name="reefmg2D.h"/>
         <File Name="reefmg_device.h"/>
@@ -205,6 +206,7 @@
           </VirtualDirectory>
           <VirtualDirectory Name="Discharge">
             <File Name="gage_discharge_x.h"/>
+            <File Name="gauge_ckpt.h"/>
             <File Name="gage_discharge_section.h"/>
             <File Name="gage_discharge_window_x.h"/>
           </VirtualDirectory>
@@ -279,6 +281,7 @@
             <File Name="poisson_regions.h"/>
             <File Name="diff_wallghost.h"/>
             <File Name="diff_walllaw.h"/>
+            <File Name="wall_cut.h"/>
             <File Name="diff_dynamic.h"/>
             <File Name="diff_forced.h"/>
             <File Name="bc_noflux.h"/>
@@ -559,6 +562,7 @@
           <File Name="sflow_device_waves.h"/>
           <File Name="sflow_device_si_kernels.h"/>
           <File Name="sflow_device_turb_kernels.h"/>
+          <File Name="sflow_device_sub_kernels.h"/>
           <File Name="sflow.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FSF">
@@ -767,6 +771,7 @@
           <VirtualDirectory Name="Poisson">
             <File Name="nhflow_poisson_pcorr.h"/>
             <File Name="nhflow_xwall.h"/>
+            <File Name="open_edge.h"/>
             <File Name="nhflow_poisson.h"/>
             <File Name="nhflow_poisson_cross.h"/>
           </VirtualDirectory>
@@ -886,6 +891,7 @@
         <VirtualDirectory Name="FNPF">
           <File Name="fnpf_theta.h"/>
           <File Name="fnpf_RK3.h"/>
+          <File Name="fnpf_deck_layer.h"/>
           <File Name="fnpf_device.h"/>
           <File Name="fnpf_device_kernels.h"/>
           <File Name="fnpf_device_waves.h"/>
@@ -1140,6 +1146,7 @@
           <File Name="coral/soil/README.md"/>
           <File Name="coral/soil/coral_soil.h"/>
           <File Name="coral/solid/coral_breaking_solid.h"/>
+          <File Name="coral/solid/coral_breaking_water.h"/>
           <File Name="coral/solid/coral_fem_solid.h"/>
           <File Name="coral/solid/coral_solid_mesh.h"/>
           <File Name="coral/solid/coral_solid_part.h"/>
@@ -1248,10 +1255,12 @@
       <VirtualDirectory Name="PIC">
         <File Name="pic.h"/>
         <File Name="pic_void.h"/>
+        <File Name="pic_air.h"/>
         <File Name="pic_f.h"/>
         <File Name="pic_f_amr.h"/>
         <File Name="pic_gfm.h"/>
         <File Name="cfd_singlephase.h"/>
+        <File Name="cfd_singlephase_device.h"/>
         <File Name="cfd_pocket.h"/>
         <File Name="cfd_press_time.h"/>
         <File Name="cfd_ghost_device.h"/>
@@ -1479,6 +1488,7 @@
         <File Name="6DOF_obj_fnpf.h"/>
         <File Name="6DOF_nhflow.h"/>
         <File Name="6DOF_cfd.h"/>
+        <File Name="6DOF_probe.h"/>
         <File Name="6DOF_prof.h"/>
         <File Name="6DOF_sflow.h"/>
         <File Name="6DOF_sflow_cross.h"/>
@@ -1792,6 +1802,8 @@
         <File Name="fnpf_amr_sub.cpp"/>
         <File Name="fnpf_amr_print.cpp"/>
         <File Name="fnpf_amr_lap.cpp"/>
+        <File Name="fnpf_amr_device.cpp"/>
+        <File Name="fnpf_amr_start.cpp"/>
         <File Name="fnpf_amr_theta.cpp"/>
         <File Name="fnpf_amr.cpp"/>
         <File Name="fnpf_amr_ckpt.cpp"/>
@@ -1843,6 +1855,7 @@
     <VirtualDirectory Name="Solver">
       <VirtualDirectory Name="REEFMG">
         <File Name="reefmg.cpp"/>
+        <File Name="reefmg_composite.cpp"/>
         <File Name="reefmg_core.cpp"/>
         <File Name="reefmg2D.cpp"/>
         <File Name="reefmg_device.cpp"/>
@@ -2254,6 +2267,7 @@
             <File Name="poisson_regions.cpp"/>
             <File Name="diff_wallghost.cpp"/>
             <File Name="diff_walllaw.cpp"/>
+            <File Name="wall_cut.cpp"/>
             <File Name="diff_dynamic.cpp"/>
             <File Name="diff_forced.cpp"/>
             <File Name="bc_noflux.cpp"/>
@@ -2272,6 +2286,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Momentum">
           <File Name="momentum_void.cpp"/>
+          <File Name="momentum_column.cpp"/>
           <File Name="momentum_rk.cpp"/>
           <File Name="momentum_sink.cpp"/>
           <File Name="momentum_RK3_PLIC.cpp"/>
@@ -2366,6 +2381,7 @@
         <File Name="sflow_device_ex.cpp"/>
         <File Name="sflow_device_hull.cpp"/>
         <File Name="sflow_device_struc.cpp"/>
+        <File Name="sflow_device_sub.cpp"/>
         <File Name="sflow_device_nh.cpp"/>
         <File Name="sflow_device_metal.cpp"/>
         <VirtualDirectory Name="Turbulence">
@@ -2683,6 +2699,7 @@
             <File Name="nhflow_device_tr.cpp"/>
             <File Name="nhflow_device_mb.cpp"/>
             <File Name="nhflow_device_mb_eta.cpp"/>
+            <File Name="nhflow_device_mb_lv.cpp"/>
             <File Name="nhflow_device_metal.cpp"/>
           </VirtualDirectory>
           <File Name="fdm_nhf.cpp"/>
@@ -2872,6 +2889,7 @@
           <File Name="fnpf_RK4.cpp"/>
           <File Name="fnpf_RK3.cpp"/>
           <File Name="fnpf_RK3_device.cpp"/>
+          <File Name="fnpf_deck_layer.cpp"/>
           <File Name="fnpf_device.cpp"/>
           <File Name="fnpf_device_theta.cpp"/>
           <File Name="fnpf_device_metal.cpp"/>
@@ -3113,6 +3131,7 @@
         <VirtualDirectory Name="Soil">
           <File Name="coral/soil/coral_soil.cpp"/>
           <File Name="coral/solid/coral_breaking_solid.cpp"/>
+          <File Name="coral/solid/coral_breaking_water.cpp"/>
           <File Name="coral/solid/coral_fem_solid.cpp"/>
           <File Name="coral/solid/coral_fem_solid_contact.cpp"/>
           <File Name="coral/solid/coral_fem_solid_dist.cpp"/>
@@ -3136,6 +3155,7 @@
           <File Name="coral/io/coral_input.cpp"/>
           <File Name="coral/io/coral_input_expand.cpp"/>
           <File Name="coral/io/coral_input_farm.cpp"/>
+          <File Name="coral/io/coral_input_farm_check.cpp"/>
           <File Name="coral/io/coral_input_dp.cpp"/>
           <File Name="coral/io/coral_input_heli.cpp"/>
           <File Name="coral/io/coral_input_plan.cpp"/>
@@ -3230,6 +3250,7 @@
         <File Name="nhflow_particle_f_move.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="PIC">
+        <File Name="pic_air.cpp"/>
         <File Name="pic_f.cpp"/>
         <File Name="pic_f_seed.cpp"/>
         <File Name="pic_f_move.cpp"/>
@@ -3260,6 +3281,7 @@
         </VirtualDirectory>
         <File Name="pic_gfm.cpp"/>
         <File Name="cfd_singlephase.cpp"/>
+        <File Name="cfd_singlephase_device.cpp"/>
         <File Name="cfd_pocket.cpp"/>
         <File Name="cfd_press_time.cpp"/>
         <File Name="pic_f_flip.cpp"/>
@@ -3267,6 +3289,7 @@
         <File Name="pic_f_redistribute.cpp"/>
         <File Name="pic_f_relax.cpp"/>
         <File Name="pic_f_inflow.cpp"/>
+        <File Name="pic_f_device.cpp"/>
         <File Name="pic_f_volume.cpp"/>
         <File Name="pic_f_waves.cpp"/>
         <File Name="pic_f_amr.cpp"/>
@@ -3639,6 +3662,7 @@
           <VirtualDirectory Name="Forces FNPF">
             <File Name="6DOF_obj_amr.cpp"/>
             <File Name="6DOF_obj_fnpf.cpp"/>
+            <File Name="6DOF_obj_fnpf_deck.cpp"/>
             <File Name="6DOF_obj_fnpf_faces.cpp"/>
             <File Name="6DOF_obj_fnpf_forces.cpp"/>
             <File Name="6DOF_obj_fnpf_momentum.cpp"/>
@@ -3659,6 +3683,7 @@
             <File Name="6DOF_obj_forcing_nhflow_wavemaker.cpp"/>
             <File Name="6DOF_obj_forcing.cpp"/>
             <File Name="6DOF_obj_cfd_amr.cpp"/>
+            <File Name="6DOF_obj_cfd_box.cpp"/>
             <File Name="6DOF_obj_forcing_sflow.cpp"/>
             <File Name="6DOF_obj_forcing_nhflow.cpp"/>
             <File Name="6DOF_obj_forcing_2D.cpp"/>

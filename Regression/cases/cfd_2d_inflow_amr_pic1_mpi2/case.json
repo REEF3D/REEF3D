@@ -1,0 +1,22 @@
+{
+ "base": "cfd_2d_inflow_amr_pic1",
+ "np": 2,
+ "steps": 400,
+ "control_set": {
+  "M 10": "2"
+ },
+ "description": "cfd_2d_inflow_amr_pic1 on 2 ranks: the partition through the refined box, the inflow on one of them.",
+ "tags": [
+  "quick",
+  "2d",
+  "inflow",
+  "pic",
+  "singlephase",
+  "amr",
+  "mpi"
+ ],
+ "covers": [
+  "pic_f_amr::place: the inflow with several ranks"
+ ],
+ "architect": "Hans Bihs"
+}

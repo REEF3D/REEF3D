@@ -68,7 +68,8 @@ using namespace std;
 // N 59 2: the face density of the mass flux from the level set at the half step of its own transport,
 // rho((phi_start + phi)/2) on the faces (validation 84), where the level set has already been moved
 // with the advecting velocity of the update: N 40 5 with the level set kept before its last
-// transport (phi_start, momentum_rk), the full step of N 40 6 (phi(n), phi(n+1)). The mass flux then
+// transport (phi_start, momentum_rk); in the full step of N 40 6 the level set is that of the middle
+// of the step already (phi(n+1/2), mid), the density of phi(n) belongs to u(n). The mass flux then
 // moves the water as the level set (with N 63 its WENO stages) did, time-centred and without a
 // reconstruction of the density; in the normal direction the faces of the control volume are the
 // centres of the cells, in the others the mean of the four cells of the edge. Elsewhere (the first
@@ -82,9 +83,11 @@ public:
 	void start(lexer*,fdm*,field&,int,field&,field&,field&) override final;
 
     // N 59: the level set of the density at the start of the update (nullptr: a->phi) and the time
-    // of the update (<= 0: dt); set by momentum_rk for the steps of N 40 6
-    void consistent_set(field *phi, double dtu) override {cphi=phi; cdt=dtu;}
+    // of the update (<= 0: dt); set by momentum_rk for the steps of N 40 6. mid: a->phi is the level
+    // set in the middle of the step already (the full step of N 40 6)
+    void consistent_set(field *phi, double dtu, bool mid=false) override {cphi=phi; cdt=dtu; cmid=mid;}
     bool consistent() const override {return true;}
+    void lost_to(double *l) override {lost=l;}
 
 private:
     // the velocities on the two faces of the control volume (i,j,k) of the variable ipol in x, y, z
@@ -108,6 +111,8 @@ private:
     std::vector<double> rf, rx, ry, rz, rtx, rty, rtz;
     field *cphi = nullptr;
     double cdt = 0.0;
+    bool cmid = false;
+    double *lost = nullptr;         // N 70: lost_to
     int i0, j0, k0, ni, nj, nk;
     inline int id(int ii, int jj, int kk) const {return ((ii-i0)*nj + (jj-j0))*nk + (kk-k0);}
 };

@@ -21,10 +21,13 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_device.h"
+#include"outflow_level.h"
+#include"sflow_subgrid.h"
 #include"seastate_sflow.h"
 #include"sflow_curv.h"
 #include"sflow_device_si_kernels.h"
 #include"lexer.h"
+#include"patchBC_codes.h"
 #include"host_threads.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -158,47 +161,84 @@ static int sfl_neumann_sides(lexer *p)
     return m;
 }
 
-//  in- and outflow (B 60): the kind of each side (k[cs], cs 1 x-, 2 y+, 3 y-, 4 x+): 2 the inflow side (boundary
-//  condition 1, 6), 3 the outflow side (2, 7, 8), 0 neither; false if a side is that over part of its length only
-static bool sfl_io_sides(lexer *p,int k[5])
+//  a boundary condition of B 60: 2 inflow, 3 outflow, 0 neither
+static int sfl_iobc(int bc)
 {
-    int in[5]={0,0,0,0,0}, out[5]={0,0,0,0,0}, all[5]={0,0,0,0,0};
+    return (bc==1 || bc==6) ? 2 : ((bc==2 || bc==7 || bc==8) ? 3 : 0);
+}
 
-    for(int c=0;c<5;++c)
-    k[c]=0;
+static bool sfl_open_side(lexer *p,int cs)
+{
+    return (cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1);
+}
 
-    if(p->B60<1)
-    return true;
+//  the kinds of the cells along the edges (sflow_device::edge_kind) of the sides 1 x-, 2 x+, 3 y-, 4 y+: 0 a wall, 1 an open
+//  edge of B 520, 2 the inflow (boundary condition 1, 6) and 3 the outflow (2, 7, 8) of B 60, 4 a patch outlet and 5 a patch
+//  inlet (B 440-442, patchBC_codes.h); f: the patches with a given water level.  io the cells left out at -i, nx, ny the
+//  grid of the device.  Per side: its kind, or 9 a side with several of them
+static void sfl_edge_kinds(lexer *p,int io,int nx,int ny,std::vector<int> k[5],std::vector<int> f[5],int ks[5])
+{
+    const int sd[5]={0,1,4,3,2};
+    const int open[5]={0,p->open_xm,p->open_xp,p->open_ym,p->open_yp};
+    std::vector<char> in[5];
 
-    const bool ysk=(p->j_dir==0);
+    for(int s=1;s<=4;++s)
+    {
+        k[s].assign(s<=2 ? ny : nx,open[s]==1 ? 1 : 0);
+        f[s].assign(k[s].size(),0);
+        in[s].assign(k[s].size(),0);
+    }
 
     for(int n=0;n<p->gcbsl4_count;++n)
     {
-        const int cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
+        const int i=p->gcbsl4[n][0]-io, j=p->gcbsl4[n][1], cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
 
-        if(cs<1 || cs>4 || (ysk && (cs==2 || cs==3)))
+        if(cs<1 || cs>4)
         continue;
 
-        ++all[cs];
-        if(bc==1 || bc==6)
-        ++in[cs];
-        if(bc==2 || bc==7 || bc==8)
-        ++out[cs];
+        const int s=sd[cs], m=s<=2 ? j : i;
+
+        //  (not a solid inside the grid)
+        if(m<0 || m>=(int)k[s].size() || (s==1 && i!=0) || (s==2 && i!=nx-1) || (s==3 && j!=0) || (s==4 && j!=ny-1))
+        continue;
+
+        in[s][m]=1;
+
+        if(open[s]==1)
+        continue;
+
+        if(patch_bc(bc))
+        {
+            k[s][m]=patch_inlet(bc) ? 5 : 4;
+            f[s][m]=patch_fsf(bc) ? 1 : 0;
+        }
+        else
+        if(p->B60>=1 && (bc==1 || bc==6))
+        k[s][m]=2;
+        else
+        if(p->B60>=1 && (bc==2 || bc==7 || bc==8))
+        k[s][m]=3;
     }
 
-    for(int cs=1;cs<=4;++cs)
+    for(int s=1;s<=4;++s)
     {
-        if(in[cs]>0 && in[cs]==all[cs])
-        k[cs]=2;
-        else
-        if(out[cs]>0 && out[cs]==all[cs])
-        k[cs]=3;
-        else
-        if(in[cs]>0 || out[cs]>0)
-        return false;
-    }
+        ks[s]=open[s]==1 ? 1 : -1;
 
+        for(size_t m=0;m<k[s].size() && ks[s]!=9;++m)
+        if(in[s][m]==1)
+        ks[s]=ks[s]<0 ? k[s][m] : (ks[s]==k[s][m] ? ks[s] : 9);
+
+        ks[s]=std::max(ks[s],0);
+    }
+}
+
+static bool sfl_patches(lexer *p)
+{
+    for(int n=0;n<p->gcbsl4_count;++n)
+    if(patch_bc(p->gcbsl4[n][4]))
     return true;
+
+    return false;
 }
 
 std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
@@ -211,6 +251,8 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "ice floes (A 380)";
     if(p->P167>0)
     return "discharge gauges (P 167)";
+    if(outflow_open(p))
+    return "the outflow B 77 5";
     //  the semi-implicit step (sflow_device_si.cpp)
     const bool sim=(p->A226==1);
 
@@ -256,6 +298,14 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "the mass flux dissipation A 231 of the semi-implicit step with the non-hydrostatic pressure";
     if(sim && p->W120!=0)
     return "the rheology core (W 120)";
+    //  subgrid bathymetry (A 237 1; sflow_device_sub.cpp)
+    if(p->A237==1)
+    {
+        if(p->geo_curv==1 || p->geo_mb>0)
+        return "subgrid bathymetry (A 237 1) on curvilinear and multi-block grids (G 50)";
+        if(p->A750>0)
+        return "subgrid bathymetry (A 237 1) with REEF3D::SEASTATE (A 750)";
+    }
     //  turbulence and the horizontal diffusion (sflow_device_turb.cpp)
     if(p->A260<0 || p->A260>4)
     return "the turbulence model A 260 "+std::to_string(p->A260);
@@ -296,8 +346,9 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
         return "curvilinear grids (G 50) with solids inside the grid";
 
         //  B 60: the inflow on the x- side, the outflow on the x+ side (vel_bc: ioside_in, ioside_out)
-        int k[5];
-        if(p->B60>0 && sfl_io_sides(p,k) && (k[2]!=0 || k[3]!=0 || k[4]==2 || k[1]==3))
+        if(p->B60>0)
+        for(int n=0;n<p->gcbsl4_count;++n)
+        if((sfl_iobc(p->gcbsl4[n][4])==2 && p->gcbsl4[n][3]!=1) || (sfl_iobc(p->gcbsl4[n][4])==3 && p->gcbsl4[n][3]!=4))
         return "curvilinear grids (G 50) with in- or outflow (B 60) other than the inflow at x- and the outflow at x+";
     }
     if(p->j_dir!=1 || p->knox<4 || p->knoy<4)
@@ -320,18 +371,37 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     return "sediment transport (S 10) with bodies and ships (X 10)";
     if(p->S98>0.0)
     return "the dispersion by the spiral flow (S 98)";
-    //  in- and outflow (B 60): the discharge and the ghost cells of the inflow side from the host (ioflow_f), whole sides
+    //  in- and outflow (B 60) and the patches (B 440-442): the discharge and the ghost cells of the inflow from the host
+    //  (ioflow_f, patchBC_2D)
     if(p->B60>0)
     {
-        int k[5];
         if(p->B90>0)
         return "in- and outflow (B 60) with waves (B 90)";
         if(p->A220!=0 && !sim)
         return "in- and outflow (B 60) with the explicit step and the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
-        if(!sfl_io_sides(p,k))
-        return "in- and outflow (B 60) over part of a side";
-        if((k[1]!=0 && p->open_xm==1) || (k[4]!=0 && p->open_xp==1) || (k[3]!=0 && p->open_ym==1) || (k[2]!=0 && p->open_yp==1))
+        for(int n=0;n<p->gcbsl4_count;++n)
+        if(sfl_iobc(p->gcbsl4[n][4])!=0 && sfl_open_side(p,p->gcbsl4[n][3]))
         return "in- and outflow (B 60) on an open edge (B 520)";
+    }
+    if(sfl_patches(p))
+    {
+        if(p->B90>0 || p->B98>0)
+        return "patch in- and outlets (B 440-442) with waves (B 90)";
+        if(p->A220!=0 && !sim)
+        return "patch in- and outlets (B 440-442) with the explicit step and the non-hydrostatic pressure (A 220 "+std::to_string(p->A220)+")";
+        if(p->geo_mb>0)
+        return "patch in- and outlets (B 440-442) on multi-block grids (G 50 1)";
+        if(p->S10>0)
+        return "patch in- and outlets (B 440-442) with sediment transport (S 10)";
+        for(int n=0;n<p->gcbsl4_count;++n)
+        if(patch_bc(p->gcbsl4[n][4]))
+        {
+            const int i=p->gcbsl4[n][0], j=p->gcbsl4[n][1], cs=p->gcbsl4[n][3];
+            if(sfl_open_side(p,cs))
+            return "patch in- and outlets (B 440-442) on an open edge (B 520)";
+            if((cs==1 && i!=0) || (cs==4 && i!=p->knox-1) || (cs==3 && j!=0) || (cs==2 && j!=p->knoy-1))
+            return "patch in- and outlets (B 440-442) on a solid inside the grid";
+        }
     }
 
     //  waves and tides (B 90): the open edges are in
@@ -360,9 +430,9 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
     for(int n=0;n<p->gcbsl4_count;++n)
     {
         const int cs=p->gcbsl4[n][3], bc=p->gcbsl4[n][4];
-        //  open: an open edge of B 520 or a side of B 60 (sfl_io_sides)
+        //  open: an open edge of B 520 or the in- and outflow of B 60
         const bool open=(cs==1 && p->open_xm==1) || (cs==4 && p->open_xp==1) || (cs==3 && p->open_ym==1) || (cs==2 && p->open_yp==1)
-                     || (p->B60>=1 && (bc==1 || bc==6 || bc==2 || bc==7 || bc==8));
+                     || (p->B60>=1 && (bc==1 || bc==6 || bc==2 || bc==7 || bc==8)) || patch_bc(bc);
         //  an in- or outflow side that is not open (no B 98 3+, B 99 3+, B 60): a wall, as the CPU (vel_bc, bc_setup)
         const bool ioin=(bc==1 || bc==6) && p->B98<3 && p->B60<1;
         const bool ioout=(bc==2 || bc==7 || bc==8) && p->B99<3 && p->B60<1;
@@ -681,6 +751,18 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     //  hydraulic structures (A 238 1): their faces and cells
     if(si && b->struc!=nullptr)
     struc_lists(p,b);
+    //  subgrid bathymetry (A 237 1): the levels of its tables, one more for the entries without any
+    if(si && b->sg!=nullptr)
+    {
+        sgh=b->sg;
+        for(int d=0;d<3;++d)
+        {
+            const sflow_subgrid_table &t=sgh->table(d);
+            sgl[d]=1;
+            for(int c=0;c<t.size();++c)
+            sgl[d]+=t.levels(c);
+        }
+    }
     xnh=!si && (p->A220==2 || p->A220==3);
     P.xps=(!si && p->X10==3 && p->X402>=1) ? 1 : 0;
     P.rig=(!si && p->X10==3 && p->X402>=2) ? 1 : 0;
@@ -792,6 +874,9 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         ol.push_back((double)((long)(i+3)*nj + j+3));
         olq.push_back((long)(i+3)*nj + j+3);
     }
+    //  subgrid bathymetry (A 237 1): the level of the outflow acts at the face only (sflow_eta::depth_update)
+    if(sgh!=nullptr)
+    ol.clear();
     nout=(int)ol.size();
 
     //  the explicit step: the arrays above and the lists of the ghost cells of the solids (the other arrays of the
@@ -954,6 +1039,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SIA_STS) n=N;
             if(a==SIA_STQ) n=N*w;
             }
+            //  subgrid bathymetry (A 237 1)
+            if(a>=SIA_SGCI && a<=SIA_SGJY) n=sub_bytes(a,w);
             if(a==SIA_SEX) n=28L*ny*w;
             if(a==SIA_SEY) n=28L*nx*w;
             if(a==SIA_RED) n=8L*nx*nb*w;
@@ -1043,14 +1130,12 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.cor=(b->met!=nullptr && b->met->coriolis) ? 1 : 0;
     P.mw=((b->met!=nullptr && b->met->wind) ? (1 | (b->met->pressure ? 2 : 0)) : 0) | (P.wvf!=0 ? 4 : 0) | ((p->X10==3 && p->A218==1) ? 8 : 0);
     P.oxm=p->open_xm; P.oxp=p->open_xp; P.oym=p->open_ym; P.oyp=p->open_yp;
-    //  in- and outflow (B 60): its sides are open edges of kind 2 (inflow) and 3 (outflow)
+    //  in- and outflow (B 60) and the patches (B 440-442): open edges of other kinds, a side with several of them is 9
     {
         int k[5];
-        sfl_io_sides(p,k);
-        if(k[1]!=0) P.oxm=k[1];
-        if(k[4]!=0) P.oxp=k[4];
-        if(k[3]!=0) P.oym=k[3];
-        if(k[2]!=0) P.oyp=k[2];
+        sfl_edge_kinds(p,io,nx,ny,ekind,efsf,k);
+        P.oxm=k[1]; P.oxp=k[2]; P.oym=k[3]; P.oyp=k[4];
+        epatch=sfl_patches(p);
         P.io=(p->B60>=1) ? 1 : 0;
         P.curv=(p->geo_curv==1) ? 1 : 0;
         P.a232=p->A232;
@@ -1119,6 +1204,13 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     std::memset(base+off[SFA_WET0],1,(size_t)N);
     std::memset(base+off[SFA_WET1],1,(size_t)N);
     std::memset(base+off[SFA_TMP],1,(size_t)N);
+    std::memset(base+off[SFA_EWT],0,(size_t)N);
+
+    //  the kinds of the cells of a side with several of them, before the host sets its edges
+    for(int side=1;side<=4;++side)
+    if((side==1 ? P.oxm : side==2 ? P.oxp : side==3 ? P.oym : P.oyp)==9)
+    for(int n=0;n<edge_cells(side);++n)
+    edge_set(side,n,0,0.0,0.0,0.0);
 
     //  the cells of the fluid (solids and the halo 0); a solid is dry for good (sflow_eta::wetdry)
     {
@@ -1228,16 +1320,38 @@ void sflow_device::save(std::vector<double> &v)
     v.insert(v.end(),h,h+10);
     sfl_pack(v,&P,sizeof(sfl_host_par));
 
-    //  without the phases of an irregular wave: the restart forms them again (set_gen)
-    const size_t s0=gwn>0 ? size_t(off[SIA_GWP]) : size_t(bytes), s1=gwn>0 ? size_t(off[SIA_GWK]) : size_t(bytes);
-    sfl_pack(v,base,s0);
-    sfl_pack(v,base+s1,size_t(bytes)-s1);
+    for(const auto &r : kept())
+    sfl_pack(v,base+r.first,r.second-r.first);
+}
+
+//  the arrays a checkpoint holds: without the phases of an irregular wave, which the restart forms again (set_gen), and the tables
+//  of the subgrid bathymetry, which it has from the raster (sub_ini)
+std::vector<std::pair<size_t,size_t>> sflow_device::kept() const
+{
+    std::vector<std::pair<size_t,size_t>> r;
+    size_t o=0;
+
+    if(gwn>0)
+    {
+        r.push_back({o,size_t(off[SIA_GWP])});
+        o=size_t(off[SIA_GWK]);
+    }
+    if(sgh!=nullptr)
+    {
+        r.push_back({o,size_t(off[SIA_SGCI])});
+        o=size_t(off[SIA_SGW]);
+    }
+    r.push_back({o,size_t(bytes)});
+    return r;
 }
 
 bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
 {
-    const size_t hp=(sizeof(sfl_host_par)+7)/8, s0=gwn>0 ? size_t(off[SIA_GWP]) : size_t(bytes),
-                 s1=gwn>0 ? size_t(off[SIA_GWK]) : size_t(bytes), h0=(s0+7)/8, hb=h0 + (size_t(bytes)-s1+7)/8;
+    const std::vector<std::pair<size_t,size_t>> kr=kept();
+    const size_t hp=(sizeof(sfl_host_par)+7)/8;
+    size_t hb=0;
+    for(const auto &r : kr)
+    hb+=(r.second-r.first+7)/8;
 
     if(v.size()<10 || v[0]!=1.0)
     {
@@ -1260,9 +1374,13 @@ bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
     le=int(v[7]);
     sfirst=(v[8]!=0.0);
     std::memcpy(&P,&v[10],sizeof(sfl_host_par));
-    std::memcpy(base,&v[10+hp],s0);
-    if(s1<size_t(bytes))
-    std::memcpy(base+s1,&v[10+hp+h0],size_t(bytes)-s1);
+    size_t o=10+hp;
+    for(const auto &r : kr)
+    if(r.second>r.first)
+    {
+        std::memcpy(base+r.first,&v[o],r.second-r.first);
+        o+=(r.second-r.first+7)/8;
+    }
     return true;
 }
 
@@ -1433,12 +1551,31 @@ void sflow_device::edges(int lv,int pass)
 //  ------------------------------------------------------------ open edges
 bool sflow_device::edge_open(int side) const
 {
-    return edge_kind(side)!=0;
+    return (side==1 ? P.oxm : side==2 ? P.oxp : side==3 ? P.oym : P.oyp)!=0;
 }
 
-int sflow_device::edge_kind(int side) const
+void sflow_device::set_edgewet(const std::vector<int> &c)
 {
-    return side==1 ? P.oxm : side==2 ? P.oxp : side==3 ? P.oym : P.oyp;
+    unsigned char *w=(unsigned char*)(base+off[SFA_EWT]);
+
+    for(long q : ewl)
+    w[q]=0;
+
+    ewl.clear();
+
+    //  (the index of the lexer, that of the device without the cells left out at -i)
+    for(int l : c)
+    {
+        const long q=l - (long)io*nj;
+
+        if(q>=0 && q<N)
+        {
+            w[q]=1;
+            ewl.push_back(q);
+        }
+    }
+
+    P.ewt=ewl.empty() ? 0 : (si ? 2 : 1);
 }
 
 //  cell n along the edge
@@ -1466,7 +1603,9 @@ void sflow_device::edge_set(int side,int n,int own,double eg,double ug,double vg
     const long o=5L*((side-1)%2)*m + n;
     const bool two=(P.mode&2)!=0;
 
-    set(a,o,double(own));
+    //  (a side with several kinds: the kind of the cell with it, sfl_kind)
+    const int ks=side==1 ? P.oxm : side==2 ? P.oxp : side==3 ? P.oym : P.oyp;
+    set(a,o,double(own + (ks==9 ? 4*edge_kind(side,n) : 0)));
     set(a,o+m,eg);
     set(a,o+2*m,two ? eg - get(a,o+m) : 0.0);
     set(a,o+3*m,ug);
@@ -1495,10 +1634,10 @@ void sflow_device::stage(int in,int out,double a)
     ex_pre(in);
 
     {
-        const int ax[17]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET,shl()};
-        launch(SFK_XFACE,ax,17);
-        const int ay[17]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET,shl()};
-        launch(SFK_YFACE,ay,17);
+        const int ax[18]={E+in,L+in,SFA_U,UH+in,VH+in,SFA_DEP,W,SFA_CX,SFA_FEX,SFA_FUX,SFA_FVX,SFA_FL,SFA_DWX,shp(),SFA_V,SFA_MET,shl(),SFA_EDX};
+        launch(SFK_XFACE,ax,18);
+        const int ay[18]={E+in,L+in,SFA_V,UH+in,VH+in,SFA_DEP,W,SFA_CY,SFA_FEY,SFA_FUY,SFA_FVY,SFA_FL,SFA_DWY,shp(),SFA_U,SFA_MET,shl(),SFA_EDY};
+        launch(SFK_YFACE,ay,18);
     }
 
     //  A 212 1/2 (sflow_ediff, sflow_idiff): the stage momenta with the diffusion of the stage velocities, as increments of
@@ -1541,10 +1680,10 @@ void sflow_device::stage(int in,int out,double a)
     edges(out,1);
 
     {
-        const int aa[6]={E+out,L+out,SFA_DEP,W,SFA_TMP,SFA_FL};
-        launch(SFK_WETDRY_A,aa,6);
-        const int ab[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
-        launch(SFK_WETDRY_B,ab,7);
+        const int aa[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,SFA_FL,SFA_EWT};
+        launch(SFK_WETDRY_A,aa,7);
+        const int ab[8]={E+out,L+out,SFA_DEP,W,SFA_TMP,Wn,SFA_FL,SFA_EWT};
+        launch(SFK_WETDRY_B,ab,8);
 
         //  wave breaking: the rise of the level over the stage (sflow_eta::breaking)
         if(brk>0)
@@ -1704,10 +1843,10 @@ void sflow_device::step_sweep()
         //  a cell whose level lies at its bed); without B 60 after it as before (the outflow cells stay wet there)
         if(P.io!=0 && nout>0)
         {const int ao[6]={SIA_OL,SFA_ETA0,SFA_EL0,W,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,ao,6,nout,1);}
-        const int aa[6]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,SFA_FL};
-        launch(SFK_WETDRY_A,aa,6);
-        const int ab[7]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,Wn,SFA_FL};
-        launch(SFK_WETDRY_B,ab,7);
+        const int aa[7]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,SFA_FL,SFA_EWT};
+        launch(SFK_WETDRY_A,aa,7);
+        const int ab[8]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,Wn,SFA_FL,SFA_EWT};
+        launch(SFK_WETDRY_B,ab,8);
         const int ad[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,Wn};
         launch(SFK_DRY,ad,5);
 
@@ -1934,6 +2073,9 @@ void sflow_device::pull(lexer *p,fdm2D *b,bool pre)
     else
     pull_range<double>(p,b,0,nx-1,0,ny-1,pre);
 
+    if(sgh!=nullptr)
+    sub_pull(b);
+
     //  (B 60: the level is set in every stage and before the sweep at the end of the step, the fields as they are)
     if(!si && nout>0 && P.io==0)
     {
@@ -1998,8 +2140,8 @@ void sflow_device::bed_sweep()
     if(nout>0)
     {const int a[6]={SIA_OL,E,L,SFA_WET0+wc,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,a,6,nout,1);}
     P.nofilm=1;
-    {const int a[6]={E,L,SFA_DEP,SFA_WET0+wc,SFA_TMP,SFA_FL}; launch(SFK_WETDRY_A,a,6);}
-    {const int a[7]={E,L,SFA_DEP,SFA_WET0+wc,SFA_TMP,SFA_WET0+1-wc,SFA_FL}; launch(SFK_WETDRY_B,a,7);}
+    {const int a[7]={E,L,SFA_DEP,SFA_WET0+wc,SFA_TMP,SFA_FL,SFA_EWT}; launch(SFK_WETDRY_A,a,7);}
+    {const int a[8]={E,L,SFA_DEP,SFA_WET0+wc,SFA_TMP,SFA_WET0+1-wc,SFA_FL,SFA_EWT}; launch(SFK_WETDRY_B,a,8);}
     P.nofilm=0;
     if(nout>0)
     {const int a[4]={SIA_OL,E,L,SIA_OLV}; launch(SFK_OUTRS,a,4,nout,1);}
@@ -2177,7 +2319,7 @@ void sflow_device::max_step(double t,double dtw,bool start,double p114,double yd
     set(SIA_SC,26,start ? 1.0 : 0.0);
     set(SIA_SC,27,p114);
     set(SIA_SC,28,ydir);
-    const int a[20]={SFA_ETA0+le,SFA_EL0+le,SFA_DEP,SFA_U,SFA_V,SFA_WET0+wc,SFA_FL,SIA_SC,
+    const int a[20]={SFA_ETA0+le,SFA_EL0+le,dpa(),SFA_U,SFA_V,SFA_WET0+wc,SFA_FL,SIA_SC,
                      SIA_MXE,SIA_MXTE,SIA_MXH,SIA_MXU,SIA_MXTU,SIA_MXD,SIA_MXDL,SIA_MXF,SIA_MXC,SIA_MUV,SIA_MXW,SIA_MXPA};
     launch(SIK_MAX,a,20,ny,nx);
 }
@@ -2245,6 +2387,7 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
     const R *E=(const R*)(base+off[SFA_ETA0+le]), *L=(const R*)(base+off[SFA_EL0+le]), *D=(const R*)(base+off[SFA_DEP]);
     const R *dUH=(const R*)(base+off[SFA_UH0]), *dVH=(const R*)(base+off[SFA_VH0]);
     const R *dU=(const R*)(base+off[SFA_U]), *dV=(const R*)(base+off[SFA_V]);
+    const R *SW=sgh!=nullptr ? (const R*)(base+off[SIA_SGW]) : nullptr;
     const R *dWH=(nh || xnh) ? (const R*)(base+off[NHA_WH]) : nullptr, *dP=(nh || xnh) ? (const R*)(base+off[NHA_P]) : nullptr;
     const double *depth=b->depth.V+qo;
     double *beta=b->eta.V+qo, *bWL=b->WL.V+qo, *bhp=b->hp.V+qo, *bUH=b->UH.V+qo, *bVH=b->VH.V+qo, *bWH=b->WH.V+qo;
@@ -2271,6 +2414,11 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
             double eta=double(E[q]) + double(L[q]);
             double wl=std::max((double(E[q]) + double(D[q])) + double(L[q]),0.0);
 
+            //  subgrid bathymetry (A 237 1): the water of the cell, no film
+            if(SW!=nullptr)
+            wl=double(SW[q]);
+
+            else
             //  the semi-implicit step keeps the water of a cell that dries; the fields of the CPU step show the film
             //  there (the wetting and drying sweep after the step: sflow_eta::wetdry)
             if(sifin)
@@ -2282,7 +2430,7 @@ template<class R> void sflow_device::pull_range(lexer *p,fdm2D *b,int i0,int i1,
                 wl=P.wdc;
             }
 
-            if(w==0)
+            if(w==0 && SW==nullptr)
             eta=wl - d;
 
             beta[q]=eta;

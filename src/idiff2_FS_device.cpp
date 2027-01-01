@@ -29,6 +29,7 @@ Architect: Hans Bihs
 #include"diff_forced.h"
 #include"cfd_device_kernels.h"
 #include"cfd_ghost_device.h"
+#include"diff_walllaw.h"
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -72,8 +73,8 @@ bool idiff2_FS_device::use(lexer *p)
 
     if(p->D22!=1 && p->D22!=2)
     why = "the wall treatment D 22 other than 1 and 2 is not on the device";
-    else if(p->D22==2 && p->B10!=0)
-    why = "the wall law (B 10) with D 22 2 is not on the device";
+    else if(p->D22==2 && p->B10!=0 && diff_forced::active(p))
+    why = "the wall law (B 10) with D 22 2 and solids or a bed that do not move is not on the device";
     else if(p->D24>0)
     why = "the dynamic form D 24 is not on the device";
     else if(p->G1>0)
@@ -404,6 +405,23 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
             }
         }
 
+        // the direct forcing of a body that moves: the cells in and next to it, with room for a hull that goes under
+        if(p->mpi_size==1 && p->X10>0 && p->solidread==0 && p->toporead==0)
+        {
+            long nf = 0;
+
+            LOOP
+            if(a->fb(i,j,k)<2.0*MAX3(p->DXN[IP],p->DYN[JP],p->DZN[KP]))
+            ++nf;
+
+            for(int d=0; d<3; ++d)
+            {
+            capf[d] = nf + nf/2 + 4096;
+            fm[d].b = nb; nb += 4*capf[d];
+            fm[d].t = o;  o += 3*capf[d];
+            }
+        }
+
         // the direct forcing of solids and the bed: the cells within their band (Hsolidface: X 41)
         if(p->mpi_size==1 && (p->solidread>0 || p->toporead>0))
         {
@@ -613,8 +631,12 @@ void idiff2_FS_device::refresh(lexer *p, fdm *a, int c)
         }
     }
 
-    if(!cfd_flags_same(sfl[c],fl,size_t(ncell),flgen[c],false) || !cfd_flags_same(sdf[c],DF,size_t(ncell),flgen[c]) || solof[c]!=solgen)
+    // (D 22 2 without solids and bed: the byte does not depend on DF, the cells inside the bodies)
+    const bool usedf = (p->D22!=2 || wphi);
+
+    if(!cfd_flags_same(sfl[c],fl,size_t(ncell),flgen[c],!usedf) || (usedf && !cfd_flags_same(sdf[c],DF,size_t(ncell),flgen[c])) || solof[c]!=solgen)
     {
+    wlgen[c] = -1;
     solof[c] = solgen;
     sfl[c].assign(fl,fl+ncell);
     sdf[c].assign(DF,DF+ncell);
@@ -633,6 +655,84 @@ void idiff2_FS_device::refresh(lexer *p, fdm *a, int c)
     for(long n=0; n<ncell; ++n)
     fb[n] = mask[c][n];
     }
+
+    if(p->D22==2 && p->B10!=0 && !wphi)
+    wall_faces(p,c);
+}
+
+// counts the changes of the direct-forcing faces gcdf of a component (a floating body)
+long idiff2_FS_device::faces_gen(lexer *p, int c)
+{
+    int **g = (c==0) ? p->gcdf1 : ((c==1) ? p->gcdf2 : p->gcdf3);
+    const int num = (c==0) ? p->gcdf1_count : ((c==1) ? p->gcdf2_count : p->gcdf3_count);
+    std::vector<int> &s = sgcdf[c];
+    bool same = (dfgen[c]>0 && s.size()==4*size_t(num));
+
+    for(int q=0; q<num && same; ++q)
+    for(int e=0; e<4; ++e)
+    same = same && s[4*size_t(q)+e]==g[q][e];
+
+    if(!same)
+    {
+        s.resize(4*size_t(num));
+
+        for(int q=0; q<num; ++q)
+        for(int e=0; e<4; ++e)
+        s[4*size_t(q)+e] = g[q][e];
+
+        ++dfgen[c];
+    }
+
+    return dfgen[c];
+}
+
+// D 22 2 with the wall law (B 10): zero gradient through the faces that carry it, tangential to the component
+// (diff_walllaw::rows): a cut face of the kernel. The faces of the bodies move, the bytes of the other cells stay
+void idiff2_FS_device::wall_faces(lexer *p, int c)
+{
+    const long gen = faces_gen(p,c);
+
+    if(wlgen[c]==gen)
+    return;
+
+    // nothing of the device is at work on the bytes
+    std::string err;
+    dev->root()->sync(err);
+
+    unsigned char *fb = dev->bytes() + long(c)*ncell;
+
+    for(const int q : wlcell[c])
+    {
+    mask[c][size_t(q)] &= (128+64);
+    fb[q] = mask[c][size_t(q)];
+    }
+    wlcell[c].clear();
+
+    diff_walllaw W;
+    W.update(p,c);
+
+    // the bits of the kernel (x-, x+, y-, y+, z-, z+) of the sides 1 x-, 2 y+, 3 y-, 4 x+, 5 z-, 6 z+
+    static const int bit[7] = {0,1,8,4,2,16,32};
+
+    auto cell = [&](int **g, int num)
+    {
+        for(int q=0; q<num; ++q)
+        {
+            const long m = (long(g[q][0]-p->imin)*p->jmax + g[q][1]-p->jmin)*p->kmax + g[q][2]-p->kmin;
+
+            if(g[q][3]<1 || g[q][3]>6 || m<0 || m>=ncell || mask[c][size_t(m)]<128 || !W.face(p,g[q][0],g[q][1],g[q][2],g[q][3]))
+            continue;
+
+            mask[c][size_t(m)] |= bit[g[q][3]];
+            fb[m] = mask[c][size_t(m)];
+            wlcell[c].push_back(int(m));
+        }
+    };
+
+    cell((c==0) ? p->gcb1 : ((c==1) ? p->gcb2 : p->gcb3),(c==0) ? p->gcb1_count : ((c==1) ? p->gcb2_count : p->gcb3_count));
+    cell((c==0) ? p->gcdf1 : ((c==1) ? p->gcdf2 : p->gcdf3),(c==0) ? p->gcdf1_count : ((c==1) ? p->gcdf2_count : p->gcdf3_count));
+
+    wlgen[c] = gen;
 }
 
 bool idiff2_FS_device::pgrad_send(lexer *p, fdm *a, ghostcell *pgc, int c, const double *press, const double *rx, const double *ry, const double *rz,
@@ -936,6 +1036,17 @@ void idiff2_FS_device::held_ghost(lexer *p, int c)
     dev->put_list(hoff[c],push[c].data(),long(push[c].size()),hfld[c]);
 }
 
+void idiff2_FS_device::held_cells(int c, const std::vector<int> &l, bool put)
+{
+    if(l.empty())
+    return;
+
+    if(put)
+    dev->put_list(hoff[c],l.data(),long(l.size()),hfld[c]);
+    else
+    dev->get_list(hoff[c],l.data(),long(l.size()),hfld[c]);
+}
+
 void idiff2_FS_device::held_read(int c)
 {
     dev->get_where(hoff[c],in[c].data(),ncell,hfld[c]);
@@ -1046,6 +1157,97 @@ bool idiff2_FS_device::force(lexer *p, fdm *a, const std::vector<int>* const l[3
         said = true;
     }
 
+    force_run(p,a,false);
+
+    return true;
+}
+
+bool idiff2_FS_device::force_body(lexer *p, fdm *a, const std::vector<int>* const l[3], const std::vector<double>* const w[3], const std::vector<double>* const ub[3])
+{
+    if(dev==nullptr || failed || !device_ghosts())
+    return false;
+
+    for(int c=0; c<3; ++c)
+    if(long(l[c]->size())>capf[c])
+    {
+        static bool said = false;
+        if(!said && p->mpirank==0)
+        cout<<"N 60 "<<p->N60<<": the direct forcing of the body on the host (more cells than at the start)"<<endl;
+        said = true;
+
+        return false;
+    }
+
+    fgen = -1;
+
+    for(int c=0; c<3; ++c)
+    {
+        const std::vector<int> &q = *l[c];
+        fm[c].n = long(q.size());
+
+        if(fm[c].n==0)
+        continue;
+
+        dev->put(fm[c].t,w[c]->data(),fm[c].n);
+        dev->put(fm[c].t+2*capf[c],ub[c]->data(),fm[c].n);
+
+        unsigned char *b = dev->bytes() + fm[c].b;
+        host_range(fm[c].n,[&](long m0, long m1)
+        {
+            for(long m=m0; m<m1; ++m)
+            for(int r=0; r<4; ++r)
+            b[4*m+r] = (unsigned char)((q[size_t(m)]>>(8*r))&255);
+        });
+    }
+
+    static bool said = false;
+    if(!said && p->mpirank==0)
+    cout<<"N 60 "<<p->N60<<": the direct forcing of the body on the device, "<<fm[0].n<<" + "<<fm[1].n<<" + "<<fm[2].n<<" cells"<<endl;
+    said = true;
+
+    force_run(p,a,true);
+
+    return true;
+}
+
+void idiff2_FS_device::held_list(const std::vector<int> &l, field &u, field &v, field &w)
+{
+    field *f[3] = {&u,&v,&w};
+
+    if(l.empty())
+    return;
+
+    // (with their ghost cells, which the solve leaves to who needs them)
+    for(int c=0; c<3; ++c)
+    if(hgc[c])
+    ghost_launch(hp,c,0,hoff[c]);
+
+    // as flush(): only what the solve and the ghost kernel make, a face on a wall is that of the host
+    std::vector<int> t;
+
+    for(int c=0; c<3; ++c)
+    {
+        const unsigned char *ok = hgc[c] ? back[c].data() : in[c].data();
+        t.clear();
+
+        for(const int q : l)
+        if(ok[q])
+        t.push_back(q);
+
+        if(!t.empty())
+        dev->get_list(hoff[c],t.data(),long(t.size()),f[c]->V);
+    }
+
+    if(device_ghosts() && (hp->Y40==1 || hp->Y40==3))
+    {
+    hpgc->dgcpol(hp,u,hp->dgc1,hp->dgc1_count);
+    hpgc->dgcpol(hp,v,hp->dgc2,hp->dgc2_count);
+    hpgc->dgcpol(hp,w,hp->dgc3,hp->dgc3_count);
+    }
+}
+
+void idiff2_FS_device::force_run(lexer *p, fdm *a, bool body)
+{
     const long db = dev->view_base();
 
     for(int c=0; c<3; ++c)
@@ -1053,6 +1255,8 @@ bool idiff2_FS_device::force(lexer *p, fdm *a, const std::vector<int>* const l[3
     {
         cfd_host_par H;
         H.pi=PI;
+        H.first=body ? 1 : 0;
+        H.aF=int(db+fm[c].t+(body ? 2*capf[c] : 0));
         H.ni=int(fm[c].n);
         H.aU=int(db+hoff[c]);
         H.aX0=int(db+fm[c].t);
@@ -1065,8 +1269,6 @@ bool idiff2_FS_device::force(lexer *p, fdm *a, const std::vector<int>* const l[3
     }
 
     fforced = a;
-
-    return true;
 }
 
 // the largest force |w u|/dt of force() for the time step, as momentum_forcing_start takes it on the host
@@ -1529,10 +1731,10 @@ bool idiff2_FS_device::sweeps_queued(lexer *p, ghostcell *pgc, int c, cfd_device
     return false;
 }
 
-long idiff2_FS_device::walls_key(lexer *p, int c) const
+long idiff2_FS_device::walls_key(lexer *p, int c)
 {
     const long nb = (c==0) ? p->gcb1_count : ((c==1) ? p->gcb2_count : p->gcb3_count);
-    const long nd = (c==0) ? p->gcdf1_count : ((c==1) ? p->gcdf2_count : p->gcdf3_count);
+    const long nd = faces_gen(p,c);
 
     return (nb*1000003L + nd)*1000003L + cgen[c];
 }

@@ -580,9 +580,9 @@ void momentum_rk::amr_twoproj_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *
         pdiff->apply_w(p,a,pgc,DC(2),urk1,vrk1,wrk1);
     }
 
-    // N 59: the full step from the density of phi(n)
+    // N 59: the full step from the density of phi(n), a->phi is that of the middle of the step
     if(pgod!=nullptr)
-    pgod->consistent_set(frk1,p->dt);
+    pgod->consistent_set(frk1,p->dt,true);
 
     pconvec->hold(true);
     for(int c=0; c<3; ++c)
@@ -733,6 +733,7 @@ void momentum_rk::amr_ls_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool pi
 void momentum_rk::amr_ls_reini(lexer *p, fdm *a, ghostcell *pgc, int s, int iters)
 {
     p->reini_iter = iters;
+    preini->resume();
     preini->start(a,p,amr_phi_out(s),pgc,pflow);
 }
 
@@ -762,6 +763,8 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     if(pgod!=nullptr)
     pgod->consistent_set(frk1,0.0);
 
+    columns = (p->N70>0 && pgod!=nullptr && !conservative);
+
     // N 60, one step on one rank with the projection on the device and nothing that forces: the
     // velocities stay on the device from the diffusion to the projection (idiff2_FS_device::hold). Between
     // the two the host has them in the cells next to ghost cells only, which is all the ghost cell
@@ -770,7 +773,7 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     static const bool holdenv = [](){const char *e=getenv("REEF3D_CFD_DEVICE_HOLD"); return !(e!=nullptr && e[0]=='0');}();
     idiff2_FS_device *hd = nullptr;
 
-    if(holdenv && forcing==1 && stages==1 && !conservative && devpred_ok(p,pvrans,s) && turb_nosource(p,pturb) && p->B240==0
+    if(holdenv && !columns && forcing==1 && stages==1 && !conservative && devpred_ok(p,pvrans,s) && turb_nosource(p,pturb) && p->B240==0
        && dynamic_cast<godunov_device*>(pconvec)!=nullptr && ppress->device_projection(p))
     hd = dynamic_cast<idiff2_FS_device*>(pdiff);
 
@@ -782,7 +785,7 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
 
         quiet_pre = forcing_state(p,a,pgc,p6dof,pfsi);
 
-        if(quiet_pre!=QUIET && !(quiet_pre==STATIC && fon))
+        if(quiet_pre!=QUIET && !((quiet_pre==STATIC || quiet_pre==BODY) && fon))
         hd = nullptr;
     }
 
@@ -810,6 +813,12 @@ void momentum_rk::amr_momentum(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans, 
     field &uout = velout(a,0,s);
     field &vout = velout(a,1,s);
     field &wout = velout(a,2,s);
+
+    if(columns)
+    {
+    column_return(p,a,pgc,0,uout,lost[0]);
+    column_return(p,a,pgc,1,vout,lost[1]);
+    }
 
     if(conservative)
     {
@@ -1613,7 +1622,16 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
         gd->keep_result(true);
         }
 
+        if(columns && c<2)
+        {
+        lost[c].assign(size_t(p->imax)*p->jmax*p->kmax,0.0);
+        pconvec->lost_to(lost[c].data());
+        }
+
         convection_start(p,a,c,uin,U,V,W);
+
+        if(columns)
+        pconvec->lost_to(nullptr);
 
         if(gd!=nullptr)
         gd->keep_result(false);
@@ -2248,8 +2266,14 @@ void momentum_rk::convection_start(lexer *p, fdm *a, int c, field &f, field &U, 
     // next to the water (by the mean of phi, as for F 81 2, the faces from the water to the air
     // got the convection with the extended velocities: 0.2 % more decay per period in the sloshing
     // tank), and those in the air are extended from the water after the projection (pic_f::air_velocity)
+    // N 60: the predictor of the device takes the velocities from the scheme of the convection, and 0 for the term
     if(ppic!=nullptr && ppic->singlephase())
-    return;
+    {
+        if(godunov_device *gd = dynamic_cast<godunov_device*>(pconvec))
+        gd->still(p,f,c+1,U,V,W);
+
+        return;
+    }
 
     if(ppic!=nullptr && ppic->flip())
     {
@@ -2354,12 +2378,18 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
 
     // velocities the diffusion holds on the device, corrected by the projection there: the relaxation
     // zones on the device too where the flow has them as a kernel, then to the host
-    bool relaxed = false, ghosts = false;
+    bool relaxed = false, ghosts = false, air = false;
 
     if(idiff2_FS_device *hd = idiff2_FS_device::holding(u.V,v.V,w.V))
     {
     relaxed = pflow->vel_relax_device(p,a,pgc,hd);
     lap(0);
+
+    // the single phase: the velocity into the air there too
+    if(psingle!=nullptr && relaxed)
+    air = psingle->air_velocity_device(p,a,hd);
+    lap(5);
+
     ghosts = hd->flush() && relaxed;
     lap(1);
     }
@@ -2405,7 +2435,7 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
     }
 
     // the velocities of the device are no longer those of the host
-    if(psingle!=nullptr || ppic!=nullptr)
+    if((psingle!=nullptr && !air) || ppic!=nullptr)
     idiff2_FS_device::mirror_end();
 
     // PIC single phase (F 81 1): the faces in the air from the water
@@ -2413,8 +2443,11 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
     ppic->air_velocity(p,a,pgc,u,v,w);
 
     // the single-phase level set (F 41 1): the faces in the air from the water
-    if(psingle!=nullptr)
+    if(psingle!=nullptr && !air)
     psingle->air_velocity(p,a,pgc,u,v,w);
+
+    if(psingle!=nullptr && air)
+    psingle->air_check(p,a,pgc,u,v,w);
 
     // (in the line above from the next step on)
     lap(5);
@@ -2562,7 +2595,7 @@ bool momentum_rk::devpred_ok(lexer *p, vrans *pv, int s)
     static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_PREDICTOR"); return !(e!=nullptr && e[0]=='0');}();
 
     return on && p->N60>0 && stages==1 && s==0 && !conservative && pwall==nullptr
-        && (ppic==nullptr || (!ppic->singlephase() && !ppic->flip()))
+        && (ppic==nullptr || ppic->singlephase() || !ppic->flip())
         && dynamic_cast<vrans_f*>(pv)==nullptr;
 }
 

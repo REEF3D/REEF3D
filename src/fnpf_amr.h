@@ -114,6 +114,20 @@ using namespace std;
 //  A 324 (Picard on the cross-derivatives) and A 328 1 (in the rows), 3D and 2D grids (Cartesian).
 //  No refinement in the relaxation zones (B 96) and next to in- and outflow boundaries.
 
+// the solutions kept on a grid for the start values of the composite solves, by the kind of the solve
+// (fnpf_amr_start.cpp): SVM fields in single precision, each relative to its constant c
+struct fnpf_amr_startgrid
+{
+    static const int SVM = 4;
+    struct field
+    {
+        int n = 0;
+        vector<float> f[SVM];
+        double c[SVM] = {0.0,0.0,0.0,0.0};
+    };
+    vector<field> h;
+};
+
 struct fnpf_amr_patch : public reefamr_patch
 {
     fdm_fnpf *c = nullptr;
@@ -145,10 +159,13 @@ struct fnpf_amr_patch : public reefamr_patch
     vector<int> fill1;              // the entries of fill next to the patch (the reach of the Laplace rows)
     vector<int> fill2;              // the entries of fill within two columns of the patch (the stencils of the prolongation into the next finer level)
 
+    fnpf_amr_startgrid sv;          // the solutions kept for the start values
+
     fnpf_amr_theta *th = nullptr;   // theta-Robin (A 310 5): the state of the step on the patch (fnpf_amr_theta.cpp)
 };
 
 class reefckpt;
+class reefmg_composite;
 
 class fnpf_amr : public reefamr, public amr_column_lookup, public fnpf_crest_patches
 {
@@ -216,7 +233,8 @@ public:
     void lap_solve(lexer*, fdm_fnpf*, ghostcell*, solver*, fnpf_fsf*, double*, slice&);
     // a psi solve of the body loads on all grids: targets f[g+1] with free-surface data D[g+1];
     // boundary data are set by the caller
-    void lap_solve_psi(lexer*, fdm_fnpf*, ghostcell*, solver*, fnpf_fsf*, double**, slice**);
+    // (slot: the kind of the solve, fnpf_6DOF::psi_slot, at the time t, for the start value; -1 none)
+    void lap_solve_psi(lexer*, fdm_fnpf*, ghostcell*, solver*, fnpf_fsf*, double**, slice**, int slot=-1, double t=0.0);
     // X 36: a unit-mode psi solve of one body on the patches of its window only (out[id] 1: patch id is
     // outside the window): level 0 and the patches outside hold 0 (their targets f[g+1] are read only),
     // the columns at the edge of the window are 0.  key: the window (the body), with the layout it keys
@@ -374,7 +392,44 @@ private:
     };
     vector<lgrid> lg;               // [g+1]
     vector<double*> kv0;            // level-0 Krylov vectors
+
+    // the start values of the solves from the solutions of the steps before (fnpf_amr_start.cpp)
+    typedef fnpf_amr_startgrid startgrid;
+    static const int SVM = startgrid::SVM;
+    static const int SVPSI = 14;    // psi kinds kept: psi_0 of the stages, the unit modes of the first body
+    struct startkind
+    {
+        int n = 0, slot[SVM] = {0,1,2,3};
+        double t[SVM] = {0.0,0.0,0.0,0.0};
+        int form = 0, k = 0, m[2] = {0,0};
+        double it[2] = {0.0,0.0}, lr[2] = {0.0,0.0};
+    };
+    vector<startkind> sv;           // 0-2 phi of the stages, 3 on psi
+    startgrid sv0;                  // level 0
+    int sv_kind = -1, sv_form = -1;
+    double sv_time = 0.0;
+    int start_kind(int slot) const;
+    void start_values(lexer*, int kind, double t);
+    void start_result(int kind, int it, double r0);
+    void start_store(lexer*, int kind, double t);
     reefmg_core *mg0 = nullptr;     // level-0 multigrid of the preconditioner
+
+    // N 16 2-5: the solves on all grids on a device (reefmg_composite), the residual and the convergence test here
+    reefmg_composite *comp = nullptr;
+    int comp_layout = -1;           // the layout of comp; compon: it could be set up
+    bool compon = false, comprows = false;  // comprows: the last preparation wrote the rows of comp, not those of the multigrids
+    bool comp_again = false;
+    bool compnew = true;            // the core of level 0 used the memory of the device since the last rows of comp
+    double comp_scale[2] = {1.0,1.0};       // 1 / |b| of the last solve (phi, psi): the residuals are written with it
+    vector<vector<int>> comp_lq;    // [g+1]: the leaf unknowns of comp_map
+    vector<vector<int>> comp_map;   // [g+1]: the places of the leaf unknowns lg.lq in comp
+    vector<int> comp_id;            // patch of this rank -> its number in comp
+    int comp_kind();                // the device of N 16 (reefmg_core::set_device), 0 none
+    int comp_auto = -1;             // N 16 1: the GPU where it pays, decided with the first layout
+    bool comp_now() const;          // this solve on the device
+    void comp_setup();
+    void comp_rows(ghostcell*);
+    bool comp_solve(double tol, int maxit, int &it, double &bn, double &rn, double &r0);
     reefamr_xzlu xz0;               // a 2D grid: the exact level-0 solve instead of the V-cycle
     bool xz0on = false;
     long xz0key[3] = {-1,-1,-1};
@@ -531,8 +586,8 @@ private:
     int printcount_amr;
     // timings: 0 patch stages, 1 Laplace (all solves), 2 preconditioner, 3 operator, 4 regrid,
     // 5 setup of a layout, 6 psi solves (of 1), 7 assembly and coarsening of the solves (of 1),
-    // 8 of which psi solves (of 6)
-    double tm[9];
+    // 8 of which psi solves (of 6), 9 the V-cycles of level 0 (of 2), 10 those of the patches (of 2)
+    double tm[11];
 };
 
 #endif

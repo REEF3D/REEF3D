@@ -62,6 +62,7 @@ Architect: Hans Bihs
 #include"nhflow_forcing.h"
 #include"nhflow_fsf_body.h"
 #include"nhflow_ice.h"
+#include"open_edge.h"
 #include<cstring>
 #include<sys/stat.h>
 #include<sys/types.h>
@@ -264,17 +265,17 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     // A 510 11, and every predictor with the non-hydrostatic pressure: the vertical advection of the column operator
     // Crank-Nicolson (with omega at t^{n+1/2}, nh_begin)
     // second-order time levels of the nonlinear terms (every predictor, hydrostatic or not) on one grid, Cartesian or
-    // curvilinear: the
+    // curvilinear, and on the blocks of a multi-block grid (nhflow_amr::si_step, the cells around the blocks filled): the
     // advecting transport of the step from an estimate pass (step_single), the face depths and omega at t^{n+1/2}
     // (nh_begin), the acceleration of the step in the advected velocities (the BCG source of A 510 11, the stage
-    // velocities of SSP-RK), Crank-Nicolson vertical advection in the column operator. Multi-block and
-    // refined grids and A 549 1 keep the other time levels of the step before (first order in time for the nonlinear
+    // velocities of SSP-RK), Crank-Nicolson vertical advection in the column operator. Refined
+    // grids (G 1) and A 549 1 keep the other time levels of the step before (first order in time for the nonlinear
     // terms). On a curvilinear grid the acceleration and the free surface terms of the step before are Cartesian
     // vectors of the cells, so they are used as they are; the wall sides of the cell terms as in the Cartesian branch
     // (cell_update, nh_cell_faces_curv). Without them a dam break on a turned grid was 13 % off its Cartesian twin in
     // the sum of eta^2 after 30 steps (1 % with them), a sloshing wave 6e-4 (3e-6)
-    tl2 = elm_mode(p)==0 && p->geo_mb==0 && p->G1==0 && !patch && !blockform();
-    // the estimate pass of the advecting transport also where tl2 is not available (multi-block and refined
+    tl2 = elm_mode(p)==0 && p->G1==0 && !blockform();
+    // the estimate pass of the advecting transport also where tl2 is not available (refined
     // grids, not A 549 1): advected with the transport of the step before (one pass) the short waves in a current grew
     // from about theta - 1/2 < Fr (flume, h 0.109 m, U 0.42 m/s, theta 0.55, 0.5 - 4 % per step from flow Courant
     // numbers 0.25 on, curvilinear grid 4 - 29 mm noise; linear analysis of the hydrostatic step: the lag of the
@@ -300,7 +301,7 @@ nhflow_momentum_SI::nhflow_momentum_SI(lexer *p, fdm_nhf *d, ghostcell *pgc, six
     cvE_n = cvE ? 1 : 0;
     nhco_n = cvE ? 2 : 1;
 
-    // A 510 11 without tl2 (multi-block and refined grids): Crank-Nicolson vertical advection with
+    // A 510 11 without tl2 (refined grids): Crank-Nicolson vertical advection with
     // omega at t^{n+1/2} (nh_begin), as with tl2
     if(onestep)
     thv = 0.5;
@@ -552,8 +553,9 @@ void nhflow_momentum_SI::check(lexer *p)
     {
         // (one curvilinear grid, G 50 2: nhflow_momentum_SI_nhcurv.cpp; the level-0 grids of a multi-block grid, G 50 1:
         // nhflow_amr::si_nh_solve)
-        if(p->G1>0)
-        msg("the non-hydrostatic pressure (A 520 > 0) on refined grids (G 1) is");
+        // (the refined grids G 1 with fixed patches: the same system over the leaf columns of all grids)
+        if(p->G1>0 && p->G2>0)
+        msg("the non-hydrostatic pressure (A 520 > 0) with adaptive refinement (G 1 with G 2 > 0) is");
 
         if(elm_mode(p)>0)
         msg("the non-hydrostatic pressure (A 520 > 0) with the semi-Lagrangian advection (A 549 1) is");
@@ -1002,6 +1004,61 @@ void nhflow_momentum_SI::si_corrector(lexer *p, fdm_nhf *d, ghostcell *pgc)
     qx(i,j) = qxn(i,j);
     qy(i,j) = qyn(i,j);
     }
+
+    if(tl2)
+    mid_depths(p,d,pgc);
+}
+
+// The depths of the gravity term (Hx, Hy) and of the non-hydrostatic pressure (nWLh, nh_levels) of the second pass of tl2:
+// the mean of those of t^n and of eta^{n+1} of the estimate. g H_f d(eta)/dn with eta at t^{n+1/2} is then a difference
+// of g h^2/2, and a wave train of constant height has no mean force on the water. Extrapolated from t^n and t^{n-1}
+// (nh_begin, which the estimate keeps) the depth is out of phase with the wave by (omega dt)^3/4: a mean force of
+// g a^2/2 k (omega dt)^3/4 per unit area against the waves, most of it from the short waves of a spectrum
+void nhflow_momentum_SI::mid_depths(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    const double hd = p->A545*p->A544;
+
+    // the depth of t^{n+1/2} of the wet and deep cells, of those of the neighbouring ranks as well; -1 elsewhere
+    SLICEBASELOOP
+    tS(i,j) = -1.0;
+
+    SLICELOOP4
+    if(p->wet[IJ]==1 && WL0(i,j)>hd)
+    {
+    const double h1 = etaI(i,j) + d->depth(i,j);
+
+        if(h1>hd)
+        tS(i,j) = 0.5*(WL0(i,j) + h1);
+    }
+
+    if(!nWLh.empty())
+    SLICELOOP4
+    nWLm[IJ] = tS(i,j);
+
+    exchange4(p,pgc,tS);
+
+    // not the faces whose depth a steep bed step limits (mlflux_faces)
+    SLICELOOP1
+    if(Hx(i,j)>0.0 && p->flagslice4[Ip1J]>0 && tS(i,j)>0.0 && tS(i+1,j)>0.0)
+    {
+    const double hm = 0.5*(tS(i,j) + tS(i+1,j));
+
+        if(hm<step_depth(p,d,1,i,j))
+        Hx(i,j) = hm;
+    }
+
+    if(p->j_dir==1)
+    SLICELOOP2
+    if(Hy(i,j)>0.0 && p->flagslice4[IJp1]>0 && tS(i,j)>0.0 && tS(i,j+1)>0.0)
+    {
+    const double hm = 0.5*(tS(i,j) + tS(i,j+1));
+
+        if(hm<step_depth(p,d,2,i,j))
+        Hy(i,j) = hm;
+    }
+
+    exchange1(p,pgc,Hx);
+    exchange2(p,pgc,Hy);
 }
 
 void nhflow_momentum_SI::omega_step(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -2050,7 +2107,6 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     const int inflow_open  = (p->B98>=3 || p->B60>=1) ? 1 : 0;
     const int outflow_open = (p->B99>=3 || p->B60>=1) ? 1 : 0;
-    const int open_side[5] = {0,p->open_xm,p->open_yp,p->open_ym,p->open_xp};
     const bool surfb = d->wave!=nullptr && d->wave->surfbeat();
 
     GCSL4LOOP
@@ -2104,10 +2160,11 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
         auto Qface = [&](int kk) -> double& { return Qf[PIX(f.fi,f.fj,kk)]; };
         auto cidx = [&](int ii, int jj, int kk) { return (ii-p->imin)*p->jmax*p->kmax + (jj-p->jmin)*p->kmax + kk-p->kmin; };
 
-        // boundary type
+        // boundary type (open: an edge of B 520; the face of a solid inside the grid that faces the same way is a wall)
+        const bool open = open_edge(p,f.cs,bc,i,j);
         f.type = 0;
 
-        if(open_side[f.cs]==1 && method[f.cs]>0)
+        if(open && method[f.cs]>0)
         {
         if(method[f.cs]==3) f.type = bc_riemann;
         if(method[f.cs]==4) f.type = bc_flather;
@@ -2156,7 +2213,7 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
         // Svendsen 1997; seastate_coupling::longwave_bc), u_g = q_b/h - sqrt(g/h) (eta_1 - zeta_b) in the ghost cells
         // (si_begin): with them the Flather face is q_in = q_b + sqrt(g h) zeta_b - sqrt(g h) eta^{n+1}, implicit in
         // eta^{n+1}; the level of the ghost cells is that of the first cell
-        if(surfb && f.cs==1 && p->wet[IJ]==1 && WL0(i,j)>p->A705)
+        if(surfb && f.cs==1 && p->origin_i+i==0 && !patch_bc(bc) && p->wet[IJ]==1 && WL0(i,j)>p->A705)
         {
         f.type = bc_flather;
         WLb(f.gi,f.gj) = WL0(f.i,f.j);
@@ -2175,7 +2232,7 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
         }
 
         // the open side of a coast (B 520 1, edges 3 and 4)
-        auto coast = [&](int cs) { return open_side[cs]==1 && ((cs==3 && pflow->open_coast(3)) || (cs==2 && pflow->open_coast(4))); };
+        const bool coast = open && ((f.cs==3 && pflow->open_coast(3)) || (f.cs==2 && pflow->open_coast(4)));
 
         // interior and ghost state of t^n
         const double hi = WL0(i,j);
@@ -2282,7 +2339,7 @@ void nhflow_momentum_SI::bc_setup(lexer *p, fdm_nhf *d, ghostcell *pgc)
             // difference in level, as the fluxes of the explicit step: without a mean of its own. The invariant of the
             // ghost column with the level inside, h_i (u_g + 2 c_g - 2 c_i), has a mean outflow of about
             // sqrt(g/h) (var(eta) - cov(eta_i,eta_g)) at both sides, which took the undertow with it
-            if(f.type==bc_riemann && coast(f.cs))
+            if(f.type==bc_riemann && coast)
             {
             const double cm = 0.5*sqrt(g*0.5*(hi+hg));
 
@@ -5040,6 +5097,9 @@ void nhflow_momentum_SI::rz_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(p->B95!=0.0)
     pflow->wavegen_stage_nhflow(p,d,pgc,p->simtime+p->dt);
 
+    // a beach without a generation zone (B 98 2): its strength per time (rz_auto acts through the generation zone)
+    beach_weights(p,d,pgc);
+
     const int N = p->imax*p->jmax*(p->kmax+2);
     const size_t NC = (size_t)p->imax*p->jmax;
 
@@ -5139,6 +5199,61 @@ void nhflow_momentum_SI::rz_targets(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pexchC(p,pgc,rzVH.data());
 }
 
+// The numerical beach (B 99 1/2, B 107, B 520 1/2) multiplies the level and the velocities with its weights r once per step
+// here, but in every stage of the explicit step. A large step would damp less per time: a wave of 10 s in 0.5 m water came back
+// from the beach with 27 % of its height at dt 0.2 s and 50 % at 0.4 s, 0.2 % in the explicit step (validation 72). The weights
+// are therefore taken to the power
+//   f = 3/2 dt/dte,
+// dte the explicit step at the Courant number 0.5, 3/2 the share of the two stages of RK2: r (1 + r)/2 = 1 - 3/2 (1-r) + ..;
+// not below 1. As in SFLOW (sflow_momentum_SI::beach_factor); not with B 95 and a generation zone B 98 2, which have their own factor
+double nhflow_momentum_SI::beach_dte = 0.0;
+
+double nhflow_momentum_SI::beach_factor(double dt, double dte)
+{
+    return dte>0.0 ? MAX(1.0,1.5*dt/dte) : 1.0;
+}
+
+double nhflow_momentum_SI::beach_dt(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    double s = 0.0;
+
+    for(int ii=0; ii<p->knox; ++ii)
+    for(int jj=0; jj<p->knoy; ++jj)
+    {
+        if(p->flagslice4[(ii-p->imin)*p->jmax + jj-p->jmin]<=0)
+        continue;
+
+        const double c = sqrt(fabs(p->W22)*MAX(d->depth(ii,jj),0.0));
+
+        if(p->geo_curv==1)
+        s = MAX(s,c*sqrt(2.0*sflow_curv::inv2(p,ii,jj)));
+
+        else
+        s = MAX(s,c/p->DXN[ii+marge] + (p->j_dir==1 ? c/p->DYN[jj+marge] : 0.0));
+    }
+
+    s = pgc->globalmax(s);
+
+    return s>0.0 ? 0.5/s : 0.0;
+}
+
+// ... kept from the first step; the bed moves (S 10): of every step, so that a restart has the same
+double nhflow_momentum_SI::beach_step_explicit(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(beach_dte<=0.0 || p->S10>0)
+    beach_dte = beach_dt(p,d,pgc);
+
+    return beach_dte;
+}
+
+void nhflow_momentum_SI::beach_weights(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(!patch)
+    beach_step_explicit(p,d,pgc);
+
+    pflow->beach_step(p,(p->B95!=0.0 && p->B98==2) ? 1.0 : beach_factor(p->dt,beach_dte));
+}
+
 void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     // relaxation zones (B 98 2, B 99 1/2, B 520 1/2), once per step: WL, then U, V, W with the
@@ -5157,8 +5272,30 @@ void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(p->B95!=0.0)
     pflow->wavegen_stage_nhflow(p,d,pgc,p->simtime+p->dt);
 
+    beach_weights(p,d,pgc);
+
+    // the weight of the zones on the velocities of a column (tE), for the face discharges below
+    const bool rf = pflow->relax_weight(p,tE);
+
+    if(rf)
+    {
+        std::fill(dUH,dUH+lN,0.0);
+        std::fill(dVH,dVH+lN,0.0);
+
+        LOOP
+        {
+        dUH[PIJK] = -tE(i,j)*d->UH[IJK];
+        dVH[PIJK] = -tE(i,j)*d->VH[IJK];
+        }
+
+        exchange4(p,pgc,tE);
+    }
+
+    else
+    {
     lset(p,dUH,d->UH);
     lset(p,dVH,d->VH);
+    }
 
     SLICELOOP4
     tS(i,j) = d->WL(i,j);
@@ -5189,11 +5326,15 @@ void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     SLICELOOP4
     vrelax += (d->WL(i,j) - tS(i,j))*carea(p,i,j);
 
-    // the layer face discharges follow the change of the cell discharges
+    // The layer face discharges: relaxed as the cells, with the mean weight r and the mean target part (1-r) T of the two cells
+    // (dUH, dVH), Q = r Q + (1-r) T. Before, they followed the change of the cell discharges, Q += mean((r-1) UH + (1-r) T): of a
+    // pattern of a few cells the mean of the cells is less than the face has, the face kept the rest, and with theta 0.5
+    // it grew: across a flume of four cells, in front of the wave maker, 12 % per step from round-off at a gravity Courant number
+    // of 4.4 (validation 74). With filters in the zones (B 98 6, B 99 6, open sides of a coast) as before
     LOOP
     {
-    dUH[PIJK] = d->UH[IJK] - dUH[PIJK];
-    dVH[PIJK] = (d->VH[IJK] - dVH[PIJK])*p->y_dir;
+    dUH[PIJK] = rf ? d->UH[IJK] + dUH[PIJK] : d->UH[IJK] - dUH[PIJK];
+    dVH[PIJK] = (rf ? d->VH[IJK] + dVH[PIJK] : d->VH[IJK] - dVH[PIJK])*p->y_dir;
     }
 
     pexchC(p,pgc,dUH);
@@ -5205,11 +5346,13 @@ void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(Hx(i,j)>0.0)
     {
     fnorm(p,1,i,j,nx,ny);
+    const double rq = rf ? 0.5*(tE(i,j) + tE(i+1,j)) : 1.0;
+    const double ct = rf ? cutx(i,j) : 1.0;
     qx(i,j) = 0.0;
 
         for(k=0;k<p->knoz;++k)
         {
-        Qx[PIJK] += 0.5*(dUH[PIJK] + dUH[PIp1JK])*nx + 0.5*(dVH[PIJK] + dVH[PIp1JK])*ny;
+        Qx[PIJK] = rq*Qx[PIJK] + ct*(0.5*(dUH[PIJK] + dUH[PIp1JK])*nx + 0.5*(dVH[PIJK] + dVH[PIp1JK])*ny);
         qx(i,j) += p->DZN[KP]*Qx[PIJK];
         }
     }
@@ -5219,11 +5362,13 @@ void nhflow_momentum_SI::relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     if(Hy(i,j)>0.0)
     {
     fnorm(p,2,i,j,nx,ny);
+    const double rq = rf ? 0.5*(tE(i,j) + tE(i,j+1)) : 1.0;
+    const double ct = rf ? cuty(i,j) : 1.0;
     qy(i,j) = 0.0;
 
         for(k=0;k<p->knoz;++k)
         {
-        Qy[PIJK] += 0.5*(dUH[PIJK] + dUH[PIJp1K])*nx + 0.5*(dVH[PIJK] + dVH[PIJp1K])*ny;
+        Qy[PIJK] = rq*Qy[PIJK] + ct*(0.5*(dUH[PIJK] + dUH[PIJp1K])*nx + 0.5*(dVH[PIJK] + dVH[PIJp1K])*ny);
         qy(i,j) += p->DZN[KP]*Qy[PIJK];
         }
     }

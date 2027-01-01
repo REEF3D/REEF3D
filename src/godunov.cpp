@@ -400,12 +400,14 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
     // N 59 2, 3: the face density of the mass flux from the level set at the half step of its own
     // transport, (phi_start + phi)/2, where the level set has already been moved with the advecting
     // velocity of this update (cphi: the level set before that transport; N 40 5 with the level set
-    // kept before its last transport, the full step of N 40 6); otherwise the Godunov states of N 59 1
+    // kept before its last transport); in the full step of N 40 6 phi is that of the middle of the step
+    // already (cmid; its mean with phi_start would be the level set a quarter into the step). Otherwise
+    // the Godunov states of N 59 1
     const bool hls = cons && p->N59>=2 && cphi!=nullptr;
 
     auto phh = [&](int ii, int jj, int kk) -> double
     {
-        return 0.5*((*cphi)(ii,jj,kk) + a->phi(ii,jj,kk));
+        return cmid ? a->phi(ii,jj,kk) : 0.5*((*cphi)(ii,jj,kk) + a->phi(ii,jj,kk));
     };
 
     // the density on the upper face in direction d of the control volume (ii,jj,kk): in the direction
@@ -462,6 +464,13 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
         return m*us;
 
         return vn*(ru*us + (r-ru)*uq);
+    };
+
+    // N 70: the momentum that goes with the difference between the density after the mass flux and that of the level set
+    auto away = [&](int ii, int jj, int kk, double r, double us)
+    {
+        if(lost!=nullptr)
+        lost[(ii-p->imin)*aI + (jj-p->jmin)*aJ + kk-p->kmin] = (r - rho_cv(p,a->phi,ipol,ii,jj,kk))*us;
     };
 
     auto term_cons = [&](int ii, int jj, int kk) -> double
@@ -528,7 +537,10 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
             const double un = (rf[q]*sf[q] - dtu*(Du - rf[q]*sf[q]*Dv))/rnew;
 
             if(un >= umin && un <= umax)
+            {
+            away(ii,jj,kk,rnew,un);
             return (un - sf[q])/dtu;
+            }
         }
 
         // otherwise (a light control volume next to a heavy one, whose reconstructed outflow density
@@ -569,7 +581,10 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
             const double rnew1 = rf[q] - dtu*(Dm1 - rf[q]*Dv);
 
             if(rnew1 >= rmin)
+            {
+            away(ii,jj,kk,rnew1,(rf[q]*sf[q] - dtu*(Du1 - rf[q]*sf[q]*Dv))/rnew1);
             return ((rf[q]*sf[q] - dtu*(Du1 - rf[q]*sf[q]*Dv))/rnew1 - sf[q])/dtu;
+            }
         }
 
         return term(ii,jj,kk);

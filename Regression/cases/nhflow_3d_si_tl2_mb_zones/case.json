@@ -1,0 +1,25 @@
+{
+ "base": "nhflow_3d_si_mb_relax_beach",
+ "ctrl_set": {
+  "A 510": "13",
+  "A 520": "2",
+  "N 49": "0.025"
+ },
+ "steps": 160,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "multiblock",
+  "waves",
+  "relaxation_zones"
+ ],
+ "covers": [
+  "nhflow_momentum_SI, nhflow_amr::si_step: the second-order time levels on the blocks",
+  "ioflow_amr_block::nhflow_device_zones"
+ ],
+ "description": "waves (B 92 2) from a relaxation zone on the face of one block into a beach zone on the face of another (B 522 methods 1, 2), non-hydrostatic semi-implicit step (A 510 13, A 520 2): the CPU run of the device cases `_n60_2`, `_n60_3`.",
+ "architect": "Hans Bihs"
+}

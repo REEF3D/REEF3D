@@ -22,6 +22,9 @@ Architect: Hans Bihs
 
 #include"pic_f.h"
 #include"cell_index.h"
+#include"cfd_ghost_device.h"
+#include<cstdint>
+#include<cstring>
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
@@ -46,6 +49,22 @@ Architect: Hans Bihs
 // marks of the faces of the ghost cells come from the neighbours, so the layers do not depend on the
 // decomposition (marked from phi in the ghost cells alone, the third layer at a subdomain boundary
 // lacked the cells beyond the margin).
+
+// eight marks at once
+namespace
+{
+inline uint64_t get8(const char *c)
+{
+    uint64_t w;
+    std::memcpy(&w,c,8);
+    return w;
+}
+
+inline bool any8(const char *c)
+{
+    return get8(c)!=0;
+}
+}
 
 void pic_f::water_velocity(lexer *p, fdm *a, ghostcell *pgc)
 {
@@ -90,15 +109,71 @@ void pic_f::wall_velocity(lexer *p, fdm *a, ghostcell *pgc)
         e.V[q.first] = q.second;
 
         if(c==0)
-        pgc->start1(p,e,10);
+        cfd_host_start(p,pgc,e,10,0);
         if(c==1)
-        pgc->start2(p,e,11);
+        cfd_host_start(p,pgc,e,11,1);
         if(c==2)
-        pgc->start3(p,e,12);
+        cfd_host_start(p,pgc,e,12,2);
     }
 
     wall_ghost(p);
     inflow_ghost(p,a);
+}
+
+// component m of the velocity at the closed face (i,j,k) of component c: the mean of the four faces of m around it. Those
+// closed and not next to an open face at the water lie deeper in the solid and have no velocity of the water (layers 2, 3 of
+// the extension), but one of the four is such a face at every wall across the grid. With it the part taken out as the normal
+// one was off by up to a tenth of the velocity along the wall. The particles at the wall took this over in every step,
+// with the same sign in all cells of a wall at 45 degrees: a sheet of 2 cells went down it 15 % too slow to 22 % too fast.
+// In its place the value that makes the four linear: at 45 degrees v is then the mean of the two at the same distance
+void pic_f::wall_mean(lexer *p, fdm *a, int i, int j, int k, int c, int m, double &v)
+{
+    const field &e = ext(m);
+    const int C[3] = {c==0, c==1, c==2}, M[3] = {m==0, m==1, m==2};
+    const double wet = PIC_GFM_WET*p->DXM;
+
+    // the face of component m of cell (x,y,z) is in the water
+    auto open = [&](int x, int y, int z)
+    {
+        return !solid_face_closed(p,a,x,y,z,M[0],M[1],M[2])
+            && (a->phi(x,y,z)>=wet || a->phi(x+M[0],y+M[1],z+M[2])>=wet);
+    };
+
+    double val[2][2];
+    bool use[2][2];
+    int cnt=0;
+
+    // the cells on both sides of the face, their faces at the low and the high side in m
+    for(int q=0; q<2; ++q)
+    for(int r=0; r<2; ++r)
+    {
+        const int x = i+q*C[0]-(1-r)*M[0], y = j+q*C[1]-(1-r)*M[1], z = k+q*C[2]-(1-r)*M[2];
+
+        val[q][r] = e.V[cell_index(p,x,y,z)];
+        use[q][r] = !solid_face_closed(p,a,x,y,z,M[0],M[1],M[2])
+                 || open(x-1,y,z) || open(x+1,y,z) || open(x,y,z-1) || open(x,y,z+1)
+                 || (p->j_dir==1 && (open(x,y-1,z) || open(x,y+1,z)));
+        cnt += use[q][r];
+    }
+
+    if(cnt==0 || cnt==4)
+    return;
+
+    const double w1 = c==0 ? 0.5*p->DXN[i+marge]/p->DXP[i+marge]
+                   : (c==1 ? 0.5*p->DYN[j+marge]/p->DYP[j+marge] : 0.5*p->DZN[k+marge]/p->DZP[k+marge]);
+    const double w[2] = {0.5*(1.0-w1), 0.5*w1};
+
+    double sum=0.0, sw=0.0;
+
+    for(int q=0; q<2; ++q)
+    for(int r=0; r<2; ++r)
+    if(use[q][r] || cnt==3)
+    {
+        sum += w[q]*(use[q][r] ? val[q][r] : val[1-q][r] + val[q][1-r] - val[1-q][1-r]);
+        sw += w[q];
+    }
+
+    v = sum/sw;
 }
 
 // the velocities along the wall at the closed faces: index and value per component.
@@ -114,8 +189,11 @@ void pic_f::wall_values(lexer *p, fdm *a, std::vector<std::pair<int,double>> *va
         continue;
 
         const int di = c==0, dj = c==1, dk = c==2;
+        std::vector<std::vector<std::pair<int,double>>> row(p->knox);
 
-        for(int i=0; i<p->knox; ++i)
+        planes(p,[&](int i0, int i1)
+        {
+        for(int i=i0; i<i1; ++i)
         for(int j=0; j<p->knoy; ++j)
         for(int k=0; k<p->knoz; ++k)
         {
@@ -133,14 +211,22 @@ void pic_f::wall_values(lexer *p, fdm *a, std::vector<std::pair<int,double>> *va
             double v[3];
             velocity(p,a,X[0],X[1],X[2],v[0],v[1],v[2]);
 
+            for(int m=0; m<3; ++m)
+            if(m!=c && (m!=1 || p->j_dir==1))
+            wall_mean(p,a,i,j,k,c,m,v[m]);
+
             double vn = v[0]*n[0] + v[1]*n[1] + v[2]*n[2];
 
             // the cell on the side of the fluid
             if(a->phi.V[n[c]>0.0 ? cell_index(p,i+di,j+dj,k+dk) : g]<PIC_GFM_WET*p->DXM)
             vn = std::min(vn,0.0);
 
-            val[c].push_back(std::make_pair(g,v[c]-vn*n[c]));
+            row[i].push_back(std::make_pair(g,v[c]-vn*n[c]));
         }
+        });
+
+        for(const auto &r : row)
+        val[c].insert(val[c].end(),r.begin(),r.end());
     }
 }
 
@@ -275,12 +361,8 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         known[n] = km.V[n]>0.5 ? 1 : 0;
         }
 
-        if(c==0)
-        pgc->start1(p,dst,10);
-        if(c==1)
-        pgc->start2(p,dst,11);
-        if(c==2)
-        pgc->start3(p,dst,12);
+        // (after the first layer only the faces of the new one have changed)
+        cfd_host_start(p,pgc,dst,10+c,c,L>0 ? layer[c].data() : nullptr,char(L+1));
     }
 
     if(!zero && &dst==&ext(c))
@@ -320,11 +402,11 @@ void pic_f::extend(lexer *p, fdm *a, ghostcell *pgc, field &src, field &dst, int
         ext_rest(p,dst,c);
 
         if(c==0)
-        pgc->start1(p,dst,10);
+        cfd_host_start(p,pgc,dst,10,0);
         if(c==1)
-        pgc->start2(p,dst,11);
+        cfd_host_start(p,pgc,dst,11,1);
         if(c==2)
-        pgc->start3(p,dst,12);
+        cfd_host_start(p,pgc,dst,12,2);
     }
 }
 
@@ -372,10 +454,35 @@ void pic_f::ext_known(lexer *p, fdm *a, field &src, field &dst, int c, bool zero
     std::vector<char> &known = kn1;
     clear(p,known,char(0));
 
-    for(int i=-fm; i<p->knox+fm-di; ++i)
+    const int ni = p->knox+2*fm-di;
+
+    host_par_if(ni,long(ni)*p->jmax*p->kmax,[&](int i0, int i1)
+    {
+    for(int i=i0-fm; i<i1-fm; ++i)
     for(int j=jlo; j<=jhi-(p->j_dir==1 ? dj : 0); ++j)
     {
         const int row = cell_index(p,i,j,0);
+
+        // all but the patches of the mesh refinement
+        if(!patch)
+        {
+            const double *f0 = phi+row, *f1 = phi+row+up;
+            char *kn = known.data()+row;
+
+            if(zero)
+            for(int k=-fm; k<p->knoz+fm-dk; ++k)
+            kn[k] = char((f0[k]>=wet) | (f1[k]>=wet));
+            else
+            for(int k=-fm; k<p->knoz+fm-dk; ++k)
+            kn[k] = char(0.5*(f0[k]+f1[k])>=0.0);
+
+            if(walls)
+            for(int k=-fm; k<p->knoz+fm-dk; ++k)
+            if(kn[k] && solid_face_closed(p,a,i,j,k,di,dj,dk))
+            kn[k] = 0;
+
+            continue;
+        }
 
         for(int k=-fm; k<p->knoz+fm-dk; ++k)
         {
@@ -395,10 +502,23 @@ void pic_f::ext_known(lexer *p, fdm *a, field &src, field &dst, int c, bool zero
             known[row+k] = 1;
         }
     }
+    });
 
     // single phase: what the particles gave to the faces around the water (see below)
     if(zero && !carried[c].empty())
-    copy(p,dst.V,ext0);
+    {
+        ext0.resize(size_t(p->imax)*p->jmax*p->kmax);
+        const char *cr = carried[c].data();
+
+        rows(p,[&](int s, int e)
+        {
+        for(int n=s; n<e; n+=8)
+        if(n+8>e || any8(cr+n))
+        for(int m=n; m<std::min(n+8,e); ++m)
+        if(cr[m])
+        ext0[m] = dst.V[m];
+        });
+    }
 
     clear(p,layer[c],char(0));
 }
@@ -423,18 +543,32 @@ void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
     const double dmax = 0.2*std::sqrt(std::sqrt(p->W20*p->W20 + p->W21*p->W21 + p->W22*p->W22)*p->DXM);
 
     // the faces of this subdomain; those of the ghost cells, value and mark, from the neighbours
-    for(int i=0; i<p->knox; ++i)
+    // (it writes the faces that are not known, and takes values of known ones only)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     {
         const int row = cell_index(p,i,j,0);
 
-        for(int k=0; k<p->knoz; ++k)
+        // eight faces at once: those not known with a known neighbour, a byte each
+        for(int k8=0; k8<p->knoz; k8+=8)
         {
-            const int f = row+k;
-            const char *kn = known.data()+f;
+        const char *kn = known.data()+row+k8;
+        uint64_t w = get8(kn-sx) | get8(kn+sx) | get8(kn-sz) | get8(kn+sz);
 
-            if(*kn || !(kn[-sx] | kn[sx] | kn[-sz] | kn[sz] | (nd==6 ? (kn[-sy] | kn[sy]) : 0)))
+        if(nd==6)
+        w |= get8(kn-sy) | get8(kn+sy);
+
+        w &= ~get8(kn);
+
+        for(int b=0; w!=0 && b<8 && k8+b<p->knoz; ++b, w>>=8)
+        {
+            if((w&255)==0)
             continue;
+
+            const int k = k8+b;
+            const int f = row+k;
 
             double sum=0.0;
             int cnt=0;
@@ -470,7 +604,9 @@ void pic_f::ext_layer(lexer *p, field &dst, int c, int L, bool zero)
             next[f] = 1;
             layer[c][f] = L+1;
         }
+        }
     }
+    });
 
     known.swap(next);
 }
@@ -483,11 +619,19 @@ void pic_f::ext_carried(lexer *p, fdm *a, field &dst, int c, bool sol)
     const bool walls = sol && solid_walls(p);
     const int di = c==0, dj = c==1, dk = c==2;
 
-    for(int i=0; i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0, row=cell_index(p,i,j,0); k<p->knoz; ++k)
     {
         const int f = row+k;
+
+        if(k+8<=p->knoz && k%8==0 && (!any8(carried[c].data()+f) || !any8(layer[c].data()+f)))
+        {
+        k += 7;
+        continue;
+        }
 
         if(!carried[c][f] || layer[c][f]==0)
         continue;
@@ -498,17 +642,23 @@ void pic_f::ext_carried(lexer *p, fdm *a, field &dst, int c, bool sol)
         if(!walls || !solid_face_closed(p,a,i,j,k,di,dj,dk))
         dst.V[f] = ext0[f];
     }
+    });
 }
 
 void pic_f::ext_rest(lexer *p, field &dst, int c)
 {
-    for(int i=0; i<p->knox; ++i)
+    planes(p,[&](int i0, int i1)
+    {
+    for(int i=i0; i<i1; ++i)
     for(int j=0; j<p->knoy; ++j)
     {
         const int row = cell_index(p,i,j,0);
 
-        for(int f=row; f<row+p->knoz; ++f)
-        if(!kn1[f] && (carried[c].empty() || !carried[c][f]))
-        dst.V[f] = 0.0;
+        const char *kn = kn1.data()+row, *cr = carried[c].empty() ? kn : carried[c].data()+row;
+        double *D = dst.V+row;
+
+        for(int k=0; k<p->knoz; ++k)
+        D[k] = (kn[k] | cr[k]) ? D[k] : 0.0;
     }
+    });
 }

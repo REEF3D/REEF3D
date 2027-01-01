@@ -1,0 +1,17 @@
+{
+ "np": 1,
+ "steps": 100,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "periodic",
+  "tilted"
+ ],
+ "description": "A sheet of water 1.6 cells deep on a wall along the grid, gravity tilted (W 20), without friction: the surface inside a cell, the velocity is W 20 t.",
+ "covers": [
+  "pic_f::column_sum: the body force along the component"
+ ],
+ "architect": "Hans Bihs"
+}

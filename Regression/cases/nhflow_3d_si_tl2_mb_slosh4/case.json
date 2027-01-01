@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_mb_nh_split4",
+ "ctrl_set": {
+  "A 510": "13"
+ },
+ "steps": 60,
+ "same_as": "nhflow_3d_si_tl2_mb_slosh2",
+ "same_as_rtol": 1e-06,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "curvilinear",
+  "multiblock"
+ ],
+ "covers": [
+  "nhflow_momentum_SI, nhflow_amr::si_step: the second-order time levels on the blocks"
+ ],
+ "description": "nhflow_3d_si_tl2_mb_slosh2 as four blocks: the same solution to the tolerance of the solve: the CPU run of the device cases `_n60_2`, `_n60_3`.",
+ "architect": "Hans Bihs"
+}

@@ -38,6 +38,8 @@ Architect: Hans Bihs
 // added mass, as from FNPF, and has it implicit in its equations of motion. With the other forcings NHFLOW has no
 // instantaneous added mass: light bodies need the artificial added mass of the external solver (fluid_body ...
 // added_mass).
+// The ship module (X 350, ship.dat): its loads go over with those of the fluid, the added mass of its MMG model with A
+// (external_load_models); without X 15 11 that A is the MMG one alone, and the external solver drops its artificial added mass.
 // One-way (fluid_body ... one_way, fluid_member): the kernel moves the body (fixed with X 11 0, or
 // prescribed), the loads at the end of the step go to the external solver.
 // Both: the loads of the initialisation (X 10 1) are the first committed sample. The PTO (X 500) and
@@ -85,7 +87,7 @@ double sixdof_nhflow::ext_node(lexer *p, int iter) const
     return 1.0;
 }
 
-void sixdof_nhflow::ext_connect(lexer *p, ghostcell *pgc)
+void sixdof_nhflow::ext_connect(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     ext_checked = true;
 
@@ -167,6 +169,10 @@ void sixdof_nhflow::ext_connect(lexer *p, ghostcell *pgc)
         cout<<"6DOF NHFLOW: the loads of "<<number6DOF<<(number6DOF>1?" bodies go":" body goes")<<" one-way to the external solver"<<endl;
     }
 
+    for(int nb=0; nb<number6DOF; ++nb)
+    if(ext_drives(nb))
+    fb_obj[nb]->external_unused(p,"NHFLOW");
+
     // the loads of the initialisation (floating bodies, X 10 1): the first committed sample (no strips yet);
     // not on a restart from a checkpoint (I 45 1), the external model has its samples
     if(p->X10!=1 || p->I45==1)
@@ -175,8 +181,15 @@ void sixdof_nhflow::ext_connect(lexer *p, ghostcell *pgc)
     std::vector<sixdof_external::vec6> F(number6DOF);
     std::vector<sixdof_external::mat6> A;
 
+    sixdof_fluid_nhflow fluid(p,d,pgc);
+
     for(int nb=0; nb<number6DOF; ++nb)
+    {
     fb_obj[nb]->external_fluid_load(p,F[nb]);
+
+    if(ext_drives(nb))
+    fb_obj[nb]->external_load_models(p,p->simtime,&fluid,F[nb],A,number6DOF);
+    }
 
     pext->fluid_loads(p->simtime,F,A,false);
 }
@@ -212,6 +225,9 @@ void sixdof_nhflow::ext_ship_connect(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     if(twoway && p->A510!=2 && p->A510!=3)
     why = "two-way with the explicit schemes (A 510 2, 3) only";
+
+    if(p->X350==1 && p->mpirank==0)
+    cout<<"6DOF NHFLOW: the ship module X 350 is not used with ship waves (X 10 3): propeller, rudder and drag in the external model"<<endl;
 
     pext = e;
     ext_time = p->simtime;
@@ -350,7 +366,7 @@ void sixdof_nhflow::ext_stage(lexer *p, int iter)
     }
 }
 
-void sixdof_nhflow::ext_loads(lexer *p, double t, bool provisional)
+void sixdof_nhflow::ext_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, double t, bool provisional)
 {
     std::vector<sixdof_external::vec6> F(number6DOF);
     std::vector<sixdof_external::mat6> A;
@@ -360,12 +376,18 @@ void sixdof_nhflow::ext_loads(lexer *p, double t, bool provisional)
     if(implicit)
     A.assign(number6DOF*number6DOF,sixdof_external::mat6::Zero());
 
+    // the load models (ship module) sample the NHFLOW velocity
+    sixdof_fluid_nhflow fluid(p,d,pgc);
+
     for(int nb=0; nb<number6DOF; ++nb)
     {
     fb_obj[nb]->external_fluid_load(p,F[nb]);
 
     if(implicit && ext_drives(nb) && fb_obj[nb]->external_implicit())
     fb_obj[nb]->external_load_implicit(F[nb],A[nb*number6DOF+nb]);
+
+    if(ext_drives(nb))
+    fb_obj[nb]->external_load_models(p,t,&fluid,F[nb],A,number6DOF);
 
     // the strips of the distributed loads (committed loads only)
     if(!provisional && fb_obj[nb]->external_strips_on())
@@ -394,7 +416,7 @@ void sixdof_nhflow::ext_predict_copy(lexer *p, int iter)
 void sixdof_nhflow::amr_body_stage(lexer *p, fdm_nhf *d, ghostcell *pgc, int s, bool predict)
 {
     if(!ext_checked)
-    ext_connect(p,pgc);
+    ext_connect(p,d,pgc);
     
     if(ext_twoway)
     {
@@ -409,17 +431,17 @@ void sixdof_nhflow::amr_body_stage(lexer *p, fdm_nhf *d, ghostcell *pgc, int s, 
     fb_obj[nb]->amr_stage(p,d,pgc,s,predict,ext_drives(nb));
 }
 
-void sixdof_nhflow::amr_body_loads(lexer *p, ghostcell *pgc, int s, int ns)
+void sixdof_nhflow::amr_body_loads(lexer *p, fdm_nhf *d, ghostcell *pgc, int s, int ns)
 {
     if(pext==nullptr)
     return;
     
     if(ext_twoway && s==0 && pext->predictor())
     {
-        ext_loads(p,p->simtime + ext_node(p,0)*p->dt,true);
+        ext_loads(p,d,pgc,p->simtime + ext_node(p,0)*p->dt,true);
         pext->advance(p->simtime,p->simtime + p->dt);
     }
     
     if(s==ns-1)
-    ext_loads(p,p->simtime + p->dt,false);
+    ext_loads(p,d,pgc,p->simtime + p->dt,false);
 }

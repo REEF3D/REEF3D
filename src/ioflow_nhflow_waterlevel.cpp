@@ -27,6 +27,35 @@ Author: Hans Bihs
 #include"ghostcell.h"
 #include"patchBC_interface.h"
 
+// B 77 5: the level at the outflow for which the long waves leave the domain (outflow_level.h), from the cells next to it
+double ioflow_f::outflow_open_level(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, double level)
+{
+    outflow_section S;
+    
+    for(n=0;n<p->gcslout_count;n++)
+    {
+        i=p->gcslout[n][0];
+        j=p->gcslout[n][1];
+        
+        if(p->wet[IJ]==1 && p->wet[Im1J]==1)
+        {
+        const double b = p->geo_curv==1 ? p->LEN1[IJ] : p->DYN[JP];
+        const double h = MAX(WL(i-1,j) + d->bed(i-1,j) - d->bed(i,j),0.0);
+        double qn=0.0;
+        
+        KLOOP
+        if(p->DF[Im1JK]>0)
+        qn += p->DZN[KP]*(p->geo_curv==1 ? d->U[Im1JK]*p->SX1[IJ] + d->V[Im1JK]*p->SY1[IJ] : d->U[Im1JK]*b);
+        
+        S.add(b,d->bed(i,j),h,h*qn);
+        }
+    }
+    
+    S.sum(pgc);
+    
+    return S.open_level(p,level,p->A544);
+}
+
 void ioflow_f::fsfinflow_nhflow(lexer *p, fdm_nhf* d, ghostcell* pgc, slice &WL)
 {
     // -------------------------------------
@@ -113,6 +142,9 @@ void ioflow_f::fsfinflow_nhflow(lexer *p, fdm_nhf* d, ghostcell* pgc, slice &WL)
     if(p->F62>-1.0e19)
     {
         wsfout=outflow_level(p,p->F62);
+        
+        if(outflow_open(p))
+        wsfout=outflow_open_level(p,d,pgc,WL,wsfout);
     }
     
     for(n=0;n<p->gcslout_count;n++)

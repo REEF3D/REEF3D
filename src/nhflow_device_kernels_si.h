@@ -49,9 +49,10 @@ Architect: Hans Bihs
 //    nhk_seta    eta_update: WL^{n+1} from the divergence of the layer transport, eta, deta/dt
 //    nhk_scell   cell_update: the cell momenta (gravity term from the open faces, column operator)
 //    nhk_srz     rz_targets: the rates and targets of the relaxation zones (A 505 1); relax: the zones after the solve (A 505 0)
-//    nhk_srzf    relax: the layer face discharges follow the cells
+//    nhk_srzf    relax: the layer face discharges in the zones
 //    nhk_scup    curv_corr_update: the non-orthogonal part of the gradient from the solve before; nhk_sdry dry_level
 //    nhk_tlf     nh_begin: the face depths at t^{n+1/2} (the second-order time levels of one grid, tl2)
+//    nhk_tlm     mid_depths: those of the gravity term in the second pass, from eta^{n+1} of the estimate
 //    nhk_tlo     nh_begin: omega at t^{n+1/2}
 //    nhk_tlc     ho_begin: the cells of the fourth-order stencils
 //    nhk_tld     omega_step: deta/dt of the transport of the estimate
@@ -506,7 +507,7 @@ NHF_INL void nhk_smlf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
     if(i<P.knox-P.ulast && B[P.a[5]+q]>0)
     {
-    if((P.si&16)!=0)
+    if((P.si&1024)!=0)
     F[P.a[10]+q] = -1.0f;
 
     if(F[P.a[0]+q]>0.0f && nhf_sdeep(P,F,B,q) && nhf_sdeep(P,F,B,q+P.jmax))
@@ -515,14 +516,14 @@ NHF_INL void nhk_smlf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const sfr hs = nhf_sstep(eta[q],eta[q+P.jmax],dep[q],dep[q+P.jmax],nhf_sg(F,P.a[9],q,0));
     F[P.a[0]+q] = nhf_min(hm,hs);
 
-    if((P.si&16)!=0 && hs<hm)
+    if((P.si&1024)!=0 && hs<hm)
     F[P.a[10]+q] = hs;
     }
     }
 
     if(P.jdir==1 && j<P.knoy-P.vlast && B[P.a[6]+q]>0)
     {
-    if((P.si&16)!=0)
+    if((P.si&1024)!=0)
     F[P.a[11]+q] = -1.0f;
 
     if(F[P.a[1]+q]>0.0f && nhf_sdeep(P,F,B,q) && nhf_sdeep(P,F,B,q+1))
@@ -531,7 +532,7 @@ NHF_INL void nhk_smlf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     const sfr hs = nhf_sstep(eta[q],eta[q+1],dep[q],dep[q+1],nhf_sg(F,P.a[9],q,1));
     F[P.a[1]+q] = nhf_min(hm,hs);
 
-    if((P.si&16)!=0 && hs<hm)
+    if((P.si&1024)!=0 && hs<hm)
     F[P.a[11]+q] = hs;
     }
     }
@@ -578,6 +579,42 @@ NHF_INL void nhk_tlf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
         if(h>0.0f && ho>0.0f)
         F[P.a[d]+q] = nhf_max(h + 0.5f*P.r[42]*(h - ho),P.a544);
         F[P.a[14+d]+q] = h;
+    }
+}
+
+//  mid_depths: the depth of the gravity term in the second pass, the mean of t^n and of eta^{n+1} of the estimate
+//  a: [0] Hx, [1] Hy, [2] WL (t^n); b: [3] flagslice4 > 0, [4] wet, [5] flagslice1 > 0, [6] flagslice2 > 0; a: [7] eta,
+//  [8] depth, [9] the geometry, [10] etaI
+NHF_INL void nhk_tlm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
+{
+    const int j = g%P.nj + P.j0;
+    const int i = g/P.nj + P.i0;
+    const int q = nhf_s(P,i,j);
+    const device sfr *WL = F + P.a[2];
+    const device sfr *eta = F + P.a[7];
+    const device sfr *dep = F + P.a[8];
+    const device sfr *eI = F + P.a[10];
+
+    for(int d=0; d<2; ++d)
+    {
+        if(d==0 ? !(i<P.knox-P.ulast && B[P.a[5]+q]>0) : !(P.jdir==1 && j<P.knoy-P.vlast && B[P.a[6]+q]>0))
+        continue;
+
+        const int s = q + (d==0 ? P.jmax : 1);
+
+        if(!(F[P.a[d]+q]>0.0f) || !nhf_sdeep(P,F,B,q) || !nhf_sdeep(P,F,B,s))
+        continue;
+
+        const sfr h0 = eI[q] + dep[q];
+        const sfr h1 = eI[s] + dep[s];
+
+        if(!(h0>P.a545 && h1>P.a545))
+        continue;
+
+        const sfr hm = 0.5f*(0.5f*(WL[q] + h0) + 0.5f*(WL[s] + h1));
+
+        if(hm<nhf_sstep(eta[q],eta[s],dep[q],dep[s],nhf_sg(F,P.a[9],q,d)))
+        F[P.a[d]+q] = hm;
     }
 }
 
@@ -1865,8 +1902,8 @@ NHF_INL void nhk_sasm(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     sfr fl = 0.5f, fr = 0.5f;
     const sfr hl = F[P.a[3]+q], hr = F[P.a[3]+q+st];
 
-        // the second-order time levels: the face depth hMx, hMy of the mass flux (nhk_tlf), -1 none
-        if((P.si&16)!=0)
+        // the second-order time levels, the non-hydrostatic pressure: the face depth hMx, hMy of the mass flux (nhk_tlf), -1 none
+        if((P.si&1024)!=0)
         {
         const sfr hm = F[P.a[26]+q];
 
@@ -2274,7 +2311,8 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 
     const sfr wr = (Hf[q]>0.0f && (d==0 ? wnE : wnN)) ? 1.0f : 0.0f;
     const sfr wl = (Hf[q-st]>0.0f && (d==0 ? wnW : wnS)) ? 1.0f : 0.0f;
-    const sfr ws = nhf_max(wr + wl + wall[0] + wall[1],1.0f);
+    // (a wall side counts with the second-order time levels)
+    const sfr ws = nhf_max(wr + wl + ((P.si&16)!=0 ? wall[0] + wall[1] : 0.0f),1.0f);
 
         for(int k=0; k<K; ++k)
         {
@@ -2579,7 +2617,7 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
     }
 
     // (with the non-hydrostatic pressure the depth of w* of the constraint, nhk_cprep)
-    if(nhc)
+    if(nhc && (P.si&16)!=0)
     hc = (h0>10.0f*P.a544 && F[P.a[39]+q]>10.0f*P.a544) ? F[P.a[39]+q] : h0;
 
     nhf_snu(P,F+P.a[17],F+P.a[18],c,c,nu);
@@ -2692,7 +2730,7 @@ NHF_INL void nhk_scell(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, 
 //  one column of the zones (a list): the targets of the wave (nhk_wtarget) and of the background.
 //  P.form 0, A 505 1 (rz_targets): the rates sigma dt of the column [15] (4 per column: u, v, the level; the target of eta) and
 //  the targets of UH, VH [16], [17]; the factors of the zones r are exp(-sigma dt) (iowave: (1-r) target + r state)
-//  P.form 1, A 505 0 (relax, after the solve): the level, the momenta of the cells relaxed; [16], [17] the change of UH, VH
+//  P.form 1, A 505 0 (relax, after the solve): the level, the momenta of the cells relaxed; [16], [17] their target part
 //  i: [0] i, [1] j of the columns; b: [2] their flags; a: [3] relax4_wg, [4] relax4_nb, [5] eta of the wave, [6] u, [7] v,
 //  [8] w of the wave (z knoz + k), [9] depth, [10] UH, [11] VH, [12] WH; b: [13] wet, [14] deep; a: [18] the background
 //  levels (2 z), [19] its velocities (4 (z knoz + k)), [20] -ln relax4_wg, [21] -ln relax4_nb, [22] eta, [23] WL
@@ -2783,6 +2821,9 @@ NHF_INL void nhk_srz(const nhf_par P, int z, device sfr *F, device nhf_u8 *B, de
     device sfr *WH = F + P.a[12] + c;
     S[0] = 1.0f;
 
+    // the weight of the zones on the velocities, for the face discharges (nhk_srzf)
+    S[1] = (gu ? rg : 1.0f)*(bu ? rb : 1.0f);
+
     for(int k=0; k<K; ++k)
     {
     const int t = z*K + k;
@@ -2808,13 +2849,13 @@ NHF_INL void nhk_srz(const nhf_par P, int z, device sfr *F, device nhf_u8 *B, de
         WH[k] = rb*WH[k];
         }
 
-    TU[k] = UH[k] - u0;
-    TV[k] = P.jdir==1 ? VH[k] - v0 : 0.0f;
+    TU[k] = UH[k] - S[1]*u0;
+    TV[k] = P.jdir==1 ? VH[k] - S[1]*v0 : 0.0f;
     }
 }
 
-//  relax: the layer face discharges follow the change of the cell discharges in the zones (P.form 1 the x-faces, 2 the y-faces)
-//  a: [0] H, [1] the marks of nhk_srz, [2] the change of UH or VH, [3] Q, [4] q, [5] DZN; b: [6] flagslice1 / 2
+//  relax: the layer face discharges relaxed as the cells in the zones, Q = r Q + (1-r) T (P.form 1 the x-faces, 2 the y-faces)
+//  a: [0] H, [1] the marks and the weight of nhk_srz, [2] the target part of UH or VH, [3] Q, [4] q, [5] DZN; b: [6] flagslice1 / 2
 NHF_INL void nhk_srzf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, device int *I)
 {
     const int j = g%P.nj + P.j0;
@@ -2836,7 +2877,10 @@ NHF_INL void nhk_srzf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
     device sfr *Q = F + P.a[3] + c;
     sfr s = 0.0f;
 
-    // a curvilinear grid: along the normal of the face (a[7] the geometry, a[2] the change of UH, a[8] that of VH)
+    // the mean weight and the mean target part of the two cells (nhflow_momentum_SI::relax)
+    const sfr r = 0.5f*((F[P.a[1]+4*q]>0.0f ? F[P.a[1]+4*q+1] : 1.0f) + (F[P.a[1]+4*(q+st)]>0.0f ? F[P.a[1]+4*(q+st)+1] : 1.0f));
+
+    // a curvilinear grid: along the normal of the face (a[7] the geometry, a[2] the target part of UH, a[8] that of VH)
     if(P.cv>=0)
     {
     const sfr nx = nhf_sg(F,P.a[7],q,xf ? 5 : 7);
@@ -2845,7 +2889,7 @@ NHF_INL void nhk_srzf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
         for(int k=0; k<P.knoz; ++k)
         {
-        Q[k] += 0.5f*(D[k] + D[k+sc])*nx + 0.5f*(V[k] + V[k+sc])*ny;
+        Q[k] = r*Q[k] + 0.5f*(D[k] + D[k+sc])*nx + 0.5f*(V[k] + V[k+sc])*ny;
         s += F[P.a[5]+k+P.mg]*Q[k];
         }
 
@@ -2855,7 +2899,7 @@ NHF_INL void nhk_srzf(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, d
 
     for(int k=0; k<P.knoz; ++k)
     {
-    Q[k] += 0.5f*(D[k] + D[k+sc]);
+    Q[k] = r*Q[k] + 0.5f*(D[k] + D[k+sc]);
     s += F[P.a[5]+k+P.mg]*Q[k];
     }
 
