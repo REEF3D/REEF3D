@@ -169,6 +169,68 @@ void godunov::vz(int ipol, int ii, int jj, int kk, field &w, double &v1, double 
     }
 }
 
+namespace
+{
+// one of two values, both worked out: no branch in the loops over a row
+inline __attribute__((always_inline)) double sel(const bool c, const double x, const double y) { return c ? x : y; }
+
+// A row of n control volumes along z in one direction: the limited slope s (godunov::mc) and the transverse term t, the
+// upwind slope times the velocity c; c the mean of the velocities on the two faces (godunov::vx, vy, vz: the values w + o[0..3],
+// mean: the faces are means of two values).  dl(k), dr(k): the distances to the centres on the two sides.  The operations are
+// those of a control volume alone
+template<class DL, class DR>
+inline __attribute__((always_inline)) void godunov_row(const int n, const double *__restrict const f, const long st, const DL &dl, const DR &dr,
+                        const double *__restrict const w, const long *const o, const bool mean,
+                        double *__restrict const c, double *__restrict const s, double *__restrict const t)
+{
+    const double *__restrict const w0 = w+o[0], *__restrict const w1 = w+o[1], *__restrict const w2 = w+o[2], *__restrict const w3 = w+o[3];
+
+    if(mean)
+    #pragma omp simd
+    for(int k=0; k<n; ++k)
+    c[k] = 0.5*(0.5*(w0[k]+w1[k]) + 0.5*(w2[k]+w3[k]));
+
+    else
+    #pragma omp simd
+    for(int k=0; k<n; ++k)
+    c[k] = 0.5*(w0[k]+w2[k]);
+
+    #pragma omp simd
+    for(int k=0; k<n; ++k)
+    {
+        const double l = (f[k]-f[k-st])/dl(k);
+        const double r = (f[k+st]-f[k])/dr(k);
+        const double al = 2.0*fabs(l), ar = 2.0*fabs(r), am = 0.5*fabs(l+r);
+        const double m1 = sel(ar<al,ar,al);
+        const double m2 = sel(am<m1,am,m1);
+        s[k] = sel(l*r<=0.0, 0.0, sel(l>0.0,1.0,-1.0)*m2);
+        t[k] = c[k]*sel(c[k]>0.0,l,r);
+    }
+}
+
+// the offsets of the velocity component d on the two faces of a control volume of the variable ipol; S: the strides
+inline void godunov_offsets(const int ipol, const int d, const long *const S, long *const o)
+{
+    const int s = ipol-1;
+
+    if(ipol==4)
+    {
+    o[0] = o[1] = -S[d];
+    o[2] = o[3] = 0;
+    }
+    else if(d==s)
+    {
+    o[0] = 0; o[1] = -S[d];
+    o[2] = 0; o[3] = S[d];
+    }
+    else
+    {
+    o[0] = -S[d]; o[1] = -S[d]+S[s];
+    o[2] = 0;     o[3] = S[s];
+    }
+}
+}
+
 void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, field &W)
 {
     if(ipol==2 && p->j_dir==0)
@@ -186,9 +248,6 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
     k0 = -2; nk = p->knoz+4;
     const size_t n = size_t(ni)*nj*nk;
 
-    for(std::vector<double> *v : {&sf,&sx,&sy,&sz,&uc,&vc,&wc,&tx,&ty,&tz})
-    v->assign(n,0.0);
-
     // the faces in the air of the single phase that are left out (air_skip.h), and the control volumes that
     // no other one reads: those whose neighbours are left out as well
     const unsigned char *const skip = (ipol<=3 && p->N59==0) ? air_skip : nullptr;
@@ -198,11 +257,89 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
         return skip[c] && skip[c-1] && skip[c+1] && skip[c-aI] && skip[c+aI] && (!ydir || (skip[c-aJ] && skip[c+aJ]));
     };
 
+    // (0 in the control volumes that are left out, and in 2D across the plane; the others are all set)
+    for(std::vector<double> *v : {&sf,&sx,&sz,&uc,&wc,&tx,&tz})
+    if(skip!=nullptr)
+    v->assign(n,0.0);
+    else
+    v->resize(n);
+
+    for(std::vector<double> *v : {&sy,&vc,&ty})
+    if(skip!=nullptr || !ydir)
+    v->assign(n,0.0);
+    else
+    v->resize(n);
+
+    // all control volumes, a row along z at once
+    if(skip==nullptr)
+    {
+        const long S[3] = {aI,aJ,1};
+        long ox[4], oy[4], oz[4];
+        godunov_offsets(ipol,0,S,ox);
+        godunov_offsets(ipol,1,S,oy);
+        godunov_offsets(ipol,2,S,oz);
+        const bool mean = (ipol<=3);
+
+        rowd.resize(size_t(3)*nk);
+        double *const zl = rowd.data(), *const zr = zl+nk, *const wz = zr+nk;
+        for(int kk=0; kk<nk; ++kk)
+        {
+        zl[kk] = pos(p,ipol,2,k0+kk)-pos(p,ipol,2,k0+kk-1);
+        zr[kk] = pos(p,ipol,2,k0+kk+1)-pos(p,ipol,2,k0+kk);
+        wz[kk] = width(p,ipol,2,k0+kk);
+        }
+
+        // N 56: the momentum first-order upwind in the air further than N56 cells from the free
+        // surface (the slopes zero, the transverse terms kept)
+        const bool far = (ipol<=3 && p->N56>0.0 && p->F30>0);
+
+        for(int ii=i0; ii<i0+ni; ++ii)
+        for(int jj=j0; jj<j0+nj; ++jj)
+        {
+            const long c = (ii-p->imin)*aI + (jj-p->jmin)*aJ + k0-p->kmin;
+            const int q = id(ii,jj,k0);
+            const double *const F = f.V+c;
+
+            {
+            const double dl = pos(p,ipol,0,ii)-pos(p,ipol,0,ii-1), dr = pos(p,ipol,0,ii+1)-pos(p,ipol,0,ii);
+            godunov_row(nk,F,aI,[=](int){return dl;},[=](int){return dr;},U.V+c,ox,mean,&uc[q],&sx[q],&tx[q]);
+            }
+
+            if(ydir)
+            {
+            const double dl = pos(p,ipol,1,jj)-pos(p,ipol,1,jj-1), dr = pos(p,ipol,1,jj+1)-pos(p,ipol,1,jj);
+            godunov_row(nk,F,aJ,[=](int){return dl;},[=](int){return dr;},V.V+c,oy,mean,&vc[q],&sy[q],&ty[q]);
+            }
+
+            godunov_row(nk,F,1,[=](int k){return zl[k];},[=](int k){return zr[k];},W.V+c,oz,mean,&wc[q],&sz[q],&tz[q]);
+
+            if(far)
+            {
+                const double *const ph = a->phi.V+c, *const pn = ph+S[ipol-1];
+                const double hx = width(p,ipol,0,ii), hy = ydir ? width(p,ipol,1,jj) : 0.0, n56 = p->N56;
+                double *const s1 = &sx[q], *const s2 = &sy[q], *const s3 = &sz[q];
+
+                for(int k=0; k<nk; ++k)
+                {
+                    double h = std::min(hx,wz[k]);
+                    if(ydir)
+                    h = std::min(h,hy);
+
+                    if(0.5*(ph[k]+pn[k]) < -n56*h)
+                    s1[k] = s2[k] = s3[k] = 0.0;
+                }
+            }
+
+            std::copy(F,F+nk,&sf[q]);
+        }
+    }
+
+    else
     for(int ii=i0; ii<i0+ni; ++ii)
     for(int jj=j0; jj<j0+nj; ++jj)
     for(int kk=k0; kk<k0+nk; ++kk)
     {
-        if(skip!=nullptr && unread((ii-p->imin)*aI + (jj-p->jmin)*aJ + kk-p->kmin))
+        if(unread((ii-p->imin)*aI + (jj-p->jmin)*aJ + kk-p->kmin))
         continue;
 
         const int q = id(ii,jj,kk);
@@ -261,18 +398,26 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
     // width would be read beyond the ghost cells)
     const bool cons = (ipol<=3 && p->N59>0 && p->F30>0);
 
+    // (N 59 2, 3 with the level set before its transport: the face density from the level set, hface below)
+    const bool hls = cons && p->N59>=2 && cphi!=nullptr;
+
     if(cons)
     {
         field &ph = (cphi!=nullptr) ? *cphi : a->phi;
 
-        for(std::vector<double> *v : {&rf,&rx,&ry,&rz,&rtx,&rty,&rtz})
-        v->assign(n,0.0);
+        rf.resize(n);
 
         for(int ii=i0; ii<i0+ni; ++ii)
         for(int jj=j0; jj<j0+nj; ++jj)
         for(int kk=k0; kk<k0+nk; ++kk)
         rf[id(ii,jj,kk)] = rho_cv(p,ph,ipol,std::min(ii,p->knox),ydir ? std::min(jj,p->knoy) : jj,std::min(kk,p->knoz));
 
+        // the slopes, where the face states are made of them (rstate)
+        if(!hls)
+        for(std::vector<double> *v : {&rx,&ry,&rz,&rtx,&rty,&rtz})
+        v->assign(n,0.0);
+
+        if(!hls)
         for(int ii=i0+1; ii<i0+ni-1; ++ii)
         for(int jj=(ydir ? j0+1 : j0); jj<(ydir ? j0+nj-1 : j0+nj); ++jj)
         for(int kk=k0+1; kk<k0+nk-1; ++kk)
@@ -331,17 +476,34 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
         return 0.5*(fa+fb);
     };
 
+    // The values on the upper face of the last control volume in every direction: the lower face of the next one, to the last
+    // bit (every face was worked out twice).  at: the control volume it belongs to
+    fmem.assign(size_t(nj)*nk+nk+1,face_mem());
+    face_mem *const memx = fmem.data(), *const memy = memx+size_t(nj)*nk, *const memz = memy+nk;
+
     auto term = [&](int ii, int jj, int kk) -> double
     {
         const int q = id(ii,jj,kk);
         double v1, v2, L = 0.0;
+        // (after term_cons of this control volume the memory has its faces)
+        const bool mem = !cons;
+        auto lower = [&](face_mem &c, int d, int qm, double wl, double w, double vn, double up) -> double
+        {
+            const double r = (mem && c.at==qm) ? c.u : state(d,qm,q,wl,w,vn);
+            if(mem)
+            {
+            c.at = q;
+            c.u = up;
+            }
+            return r;
+        };
 
         // x
         {
         vx(ipol,ii,jj,kk,U,v1,v2);
         const double w = width(p,ipol,0,ii), wl = width(p,ipol,0,ii-1), wr = width(p,ipol,0,ii+1);
         const double fe = state(0,q,id(ii+1,jj,kk),w,wr,v2);
-        const double fw = state(0,id(ii-1,jj,kk),q,wl,w,v1);
+        const double fw = lower(memx[(jj-j0)*nk+kk-k0],0,id(ii-1,jj,kk),wl,w,v1,fe);
         L -= 0.5*(v1+v2)*(fe-fw)/w;
         }
 
@@ -351,7 +513,7 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
         vy(ipol,ii,jj,kk,V,v1,v2);
         const double w = width(p,ipol,1,jj), wl = width(p,ipol,1,jj-1), wr = width(p,ipol,1,jj+1);
         const double fn = state(1,q,id(ii,jj+1,kk),w,wr,v2);
-        const double fs = state(1,id(ii,jj-1,kk),q,wl,w,v1);
+        const double fs = lower(memy[kk-k0],1,id(ii,jj-1,kk),wl,w,v1,fn);
         L -= 0.5*(v1+v2)*(fn-fs)/w;
         }
 
@@ -360,7 +522,7 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
         vz(ipol,ii,jj,kk,W,v1,v2);
         const double w = width(p,ipol,2,kk), wl = width(p,ipol,2,kk-1), wr = width(p,ipol,2,kk+1);
         const double ft = state(2,q,id(ii,jj,kk+1),w,wr,v2);
-        const double fb = state(2,id(ii,jj,kk-1),q,wl,w,v1);
+        const double fb = lower(*memz,2,id(ii,jj,kk-1),wl,w,v1,ft);
         L -= 0.5*(v1+v2)*(ft-fb)/w;
         }
 
@@ -403,8 +565,7 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
     // kept before its last transport); in the full step of N 40 6 phi is that of the middle of the step
     // already (cmid; its mean with phi_start would be the level set a quarter into the step). Otherwise
     // the Godunov states of N 59 1
-    const bool hls = cons && p->N59>=2 && cphi!=nullptr;
-
+    // (hls, above)
     auto phh = [&](int ii, int jj, int kk) -> double
     {
         return cmid ? a->phi(ii,jj,kk) : 0.5*((*cphi)(ii,jj,kk) + a->phi(ii,jj,kk));
@@ -484,10 +645,17 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
         vx(ipol,ii,jj,kk,U,v1,v2);
         const int qe = id(ii+1,jj,kk), qw = id(ii-1,jj,kk);
         const double w = width(p,ipol,0,ii), wl = width(p,ipol,0,ii-1), wr = width(p,ipol,0,ii+1);
-        const double m2 = v2*(hls ? hface(0,ii,jj,kk) : rstate(0,q,qe,w,wr,v2));
-        const double m1 = v1*(hls ? hface(0,ii-1,jj,kk) : rstate(0,qw,q,wl,w,v1));
+        face_mem &c = memx[(jj-j0)*nk+kk-k0];
+        const bool had = (c.at==qw);
+        const double h2 = hls ? hface(0,ii,jj,kk) : rstate(0,q,qe,w,wr,v2);
+        const double h1 = had ? c.h : (hls ? hface(0,ii-1,jj,kk) : rstate(0,qw,q,wl,w,v1));
+        const double m2 = v2*h2;
+        const double m1 = v1*h1;
         Dm += (m2-m1)/w;
-        const double u2 = state(0,q,qe,w,wr,v2), u1 = state(0,qw,q,wl,w,v1);
+        const double u2 = state(0,q,qe,w,wr,v2), u1 = had ? c.u : state(0,qw,q,wl,w,v1);
+        c.at = q;
+        c.h = h2;
+        c.u = u2;
         umin = std::min(umin,std::min(u1,u2));  umax = std::max(umax,std::max(u1,u2));
         Du += (mflux(m2,v2,v2<0.0,qe,ii+1,jj,kk,u2,sf[q]) - mflux(m1,v1,v1>0.0,qw,ii-1,jj,kk,u1,sf[q]))/w;
         Dv += (v2-v1)/w;
@@ -499,10 +667,17 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
         vy(ipol,ii,jj,kk,V,v1,v2);
         const int qn = id(ii,jj+1,kk), qs = id(ii,jj-1,kk);
         const double w = width(p,ipol,1,jj), wl = width(p,ipol,1,jj-1), wr = width(p,ipol,1,jj+1);
-        const double m2 = v2*(hls ? hface(1,ii,jj,kk) : rstate(1,q,qn,w,wr,v2));
-        const double m1 = v1*(hls ? hface(1,ii,jj-1,kk) : rstate(1,qs,q,wl,w,v1));
+        face_mem &c = memy[kk-k0];
+        const bool had = (c.at==qs);
+        const double h2 = hls ? hface(1,ii,jj,kk) : rstate(1,q,qn,w,wr,v2);
+        const double h1 = had ? c.h : (hls ? hface(1,ii,jj-1,kk) : rstate(1,qs,q,wl,w,v1));
+        const double m2 = v2*h2;
+        const double m1 = v1*h1;
         Dm += (m2-m1)/w;
-        const double u2 = state(1,q,qn,w,wr,v2), u1 = state(1,qs,q,wl,w,v1);
+        const double u2 = state(1,q,qn,w,wr,v2), u1 = had ? c.u : state(1,qs,q,wl,w,v1);
+        c.at = q;
+        c.h = h2;
+        c.u = u2;
         umin = std::min(umin,std::min(u1,u2));  umax = std::max(umax,std::max(u1,u2));
         Du += (mflux(m2,v2,v2<0.0,qn,ii,jj+1,kk,u2,sf[q]) - mflux(m1,v1,v1>0.0,qs,ii,jj-1,kk,u1,sf[q]))/w;
         Dv += (v2-v1)/w;
@@ -513,10 +688,17 @@ void godunov::start(lexer *p, fdm *a, field &f, int ipol, field &U, field &V, fi
         vz(ipol,ii,jj,kk,W,v1,v2);
         const int qt = id(ii,jj,kk+1), qb = id(ii,jj,kk-1);
         const double w = width(p,ipol,2,kk), wl = width(p,ipol,2,kk-1), wr = width(p,ipol,2,kk+1);
-        const double m2 = v2*(hls ? hface(2,ii,jj,kk) : rstate(2,q,qt,w,wr,v2));
-        const double m1 = v1*(hls ? hface(2,ii,jj,kk-1) : rstate(2,qb,q,wl,w,v1));
+        face_mem &c = *memz;
+        const bool had = (c.at==qb);
+        const double h2 = hls ? hface(2,ii,jj,kk) : rstate(2,q,qt,w,wr,v2);
+        const double h1 = had ? c.h : (hls ? hface(2,ii,jj,kk-1) : rstate(2,qb,q,wl,w,v1));
+        const double m2 = v2*h2;
+        const double m1 = v1*h1;
         Dm += (m2-m1)/w;
-        const double u2 = state(2,q,qt,w,wr,v2), u1 = state(2,qb,q,wl,w,v1);
+        const double u2 = state(2,q,qt,w,wr,v2), u1 = had ? c.u : state(2,qb,q,wl,w,v1);
+        c.at = q;
+        c.h = h2;
+        c.u = u2;
         umin = std::min(umin,std::min(u1,u2));  umax = std::max(umax,std::max(u1,u2));
         Du += (mflux(m2,v2,v2<0.0,qt,ii,jj,kk+1,u2,sf[q]) - mflux(m1,v1,v1>0.0,qb,ii,jj,kk-1,u1,sf[q]))/w;
         Dv += (v2-v1)/w;

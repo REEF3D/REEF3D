@@ -199,6 +199,7 @@ private:
     void update_trimesh_3D(lexer*, fdm*, ghostcell*, bool);
     void ray_cast(lexer*, fdm*, ghostcell*);
     void reini_RK2(lexer*, fdm*, ghostcell*, field&);
+    void hull_cells(lexer*, ghostcell*, int, int*);      // the cells around the hull that reini_RK2 needs
     
     // the level set of the body (fb) after its last ray cast and reinitialisation on the grid fbc_a,
     // with the triangles of that cast: a body that has not moved (a fixed body, X 11 0 0 0 0 0 0)
