@@ -356,6 +356,7 @@ void sflow_f::device_probes(lexer *p, fdm2D *b, ghostcell *pgc)
             b->Q(i,j) = (p->wet[IJ]==1 && p->wet[IJp1]==1) ? 0.5*(b->V(i,j) + b->V(i,j+1)) : 0.0;
         }
 
+    pdev->faces_before(p,b,ic-3,ic+2,jc-3,jc+2);
     pdev->pull_box(p,b,ic-3,ic+3,jc-3,jc+3,false);
     }
 }
@@ -552,6 +553,9 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
 
     device_fields(p,b,pgc,pass==0 || !pdev->semi_implicit());
     }
+
+    // explicit step: the same for the faces next to cells the sweep wetted or dried
+    pdev->faces_before(p,b,0,p->knox-1,0,p->knoy-1);
 
     device_turb(p,b,pgc,false);
 

@@ -1876,6 +1876,7 @@ void sflow_device::step_sweep()
         if(xnh && nout>0)
         ex_wghost(0);
         wc=1-wc;
+        swept=true;
     }
 
     solid_ghosts_e(0);
@@ -1921,7 +1922,8 @@ void sflow_device::mb_copy(const sflow_device &src,const std::vector<long> &dq,c
 
 void sflow_device::mb_cells(const std::vector<long> &q,std::vector<double> &u,std::vector<double> &v,std::vector<int> &w) const
 {
-    const unsigned char *wn=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
+    //  the flags of the end of the last stage: the explicit step has not made its sweep yet, the semi-implicit one has
+    const unsigned char *wn=(const unsigned char*)(base+off[SFA_WET0+(si ? 1-wc : wc)]);
     u.resize(q.size());
     v.resize(q.size());
     w.resize(q.size());
@@ -2187,6 +2189,39 @@ void sflow_device::bed_sweep()
     wait();
     std::copy(wp,wp+N,w);
     std::copy(keep.begin(),keep.end(),wp);
+}
+
+//  Explicit step: the face velocities of the outputs are those of the end of the last stage, before the sweep at the end of
+//  the step (sflow_momentum_func::face_velocities, sflow_eta::depth_update).  The faces of the cells whose flag the sweep
+//  changed, with the flags before it: a cell that dried in the sweep had got wet in the last stage and has no velocity,
+//  the velocities of the others are as they were
+void sflow_device::faces_before(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1)
+{
+    if(si || !swept)
+    return;
+
+    const unsigned char *w=(const unsigned char*)(base+off[SFA_WET0+wc]), *wp=(const unsigned char*)(base+off[SFA_WET0+1-wc]);
+    i0=std::max(i0,0); i1=std::min(i1,nx-1);
+    j0=std::max(j0,0); j1=std::min(j1,ny-1);
+
+    host_par_if(i1-i0+1,8L*(i1-i0+1)*(j1-j0+1),[&](int n0,int n1)
+    {
+    for(int i=i0+n0;i<i0+n1;++i)
+    {
+        long q=(long)(i+3)*nj + j0+3;
+
+        for(int j=j0;j<=j1;++j,++q)
+        {
+            const long h=q+qo;
+
+            if(i<nx-1 && p->flagslice1[h]>0 && (w[q]!=wp[q] || w[q+nj]!=wp[q+nj]))
+            b->P.V[h]=(wp[q]==1 && wp[q+nj]==1) ? 0.5*(b->U.V[h] + b->U.V[h+nj]) : 0.0;
+
+            if(j<ny-1 && p->flagslice2[h]>0 && (w[q]!=wp[q] || w[q+1]!=wp[q+1]))
+            b->Q.V[h]=(wp[q]==1 && wp[q+1]==1) ? 0.5*(b->V.V[h] + b->V.V[h+1]) : 0.0;
+        }
+    }
+    });
 }
 
 void sflow_device::pull_box(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1,bool pre)

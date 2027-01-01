@@ -429,6 +429,7 @@ public:
     //  with the device waited for, the host sets the edges (sflow_momentum_SI::device_edges): si_edge_get gives the
     //  cell n along side (1: x-, 2: x+, 3: y-, 4: y+) and the discharge of its edge face, si_edge_set takes the 14
     //  numbers of the edge at that cell (sflow_device_si_kernels.h)
+    void faces_before(lexer*,fdm2D*,int i0,int i1,int j0,int j1);              // explicit step: P and Q with the wet flags before the sweep at its end
     bool semi_implicit() const {return si;}
     bool si_first() const {return sfirst;}
     void si_edge_get(int side,int n,double &eta,double &wl,double &u,double &v,double &uh,double &vh,int &wet,double &q) const;
@@ -631,6 +632,7 @@ private:
     long mnw=0;              // ... the nodes of the window of a record
     int mrec[2]={-2,-2};     // ... the records on the device
     class met_forcing *mfo=nullptr;
+    bool swept=false;        // the sweep at the end of an explicit step has run: the flags before it are in the other array
     long qo=0;               // io*nj: the lexer's index of the device's cell q is q + qo
     double tsg=0.0;          // timestep(): the largest signal speed per cell size
     long N=0;
