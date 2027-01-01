@@ -749,6 +749,17 @@ private:
 public:
     int si_islands(std::vector<std::vector<char>> &pw, const std::function<bool(int ig, int dir, long q)> &open);
 private:
+    // the adaptive refinement with A 520 > 0: the state of the semi-implicit step across a regrid (the face discharges, the
+    // transport, phi and the levels of the step before)
+    void si_regrid_cover(ghostcell*);               // the covered faces of the coarser grids from the patches
+    void si_regrid_state(ghostcell*, int l, vector<reefamr_patch*>&);      // the new patches of level l
+    bool si_regrids();
+    //  the faces of the new patches without a depth of the step before (-2 in nHxo, nHyo): the change of the depth over the
+    //  step, made the depth of the step before with the depth of t^{n+1} (si_new_faces, after the regrid)
+    std::vector<std::vector<double>> si_hxd, si_hyd;
+    bool si_fresh = false;
+    void si_new_faces(ghostcell*);
+    void si_regrid_step(lexer*, ghostcell*);        // the end of si_step: regrid_step and the fills after it
     void si_nh_restrict();                          // the parts next to the patches
     void si_nh_prolong(int l, const std::function<double*(int,int,int)>&);
     void si_nh_match(const std::function<double*(int,int,int)>&);

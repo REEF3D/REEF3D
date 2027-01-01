@@ -2559,6 +2559,9 @@ void nhflow_amr::regrid_prepare(ghostcell *pgc)
     fill_level0(pgc,-1);
     for(int l=1; l<=maxlev; ++l)
     fill_stage(pgc,l,-1);
+
+    if(si_regrids())
+    si_regrid_cover(pgc);
 }
 
 void nhflow_amr::regrid_static(ghostcell *pgc)
@@ -2803,6 +2806,10 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
         // A 550 3, 4, 5: their breaking events
         if(brk_ken)
         kennedy_regrid(l,oldP);
+
+        // the semi-implicit step with the non-hydrostatic pressure: its state
+        if(si_regrids())
+        si_regrid_state(pgc,l,oldP);
     }
 }
 
