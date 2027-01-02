@@ -24,8 +24,10 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"ghostcell.h"
 #include<cmath>
+#include<cstring>
+#include<algorithm>
 
-diff_wallghost::diff_wallghost(lexer *p) : P(p), gcb(nullptr), gcb_count(0)
+diff_wallghost::diff_wallghost(lexer *p) : P(p), gcb(nullptr), gcb_count(0), gcv_probe(0)
 {
 }
 
@@ -96,6 +98,49 @@ void diff_wallghost::probe(lexer *p, ghostcell *pgc, int c, int *flag, int mode,
     }
 }
 
+// What the ghost cells of a probe field depend on: the boundary faces of the component (cell, side, type, distance), the kernel
+// their type stands for and the cells of the component.  true: one of them is another one than at the last call, on any rank
+// (the probe exchanges its ghost cells, so that all ranks make it or none), or the outflow kernel is among them, which
+// depends on the time step
+bool diff_wallghost::changed(lexer *p, ghostcell *pgc, int c, const int *flag)
+{
+    weights &S = set[c];
+    cur = c;
+
+    const double *const gcd = c==0 ? p->gcd1 : (c==1 ? p->gcd2 : p->gcd3);
+    const size_t nc = size_t(p->imax)*size_t(p->jmax)*size_t(p->kmax);
+
+    int ch = (S.flag.size()!=nc || S.face.size()!=size_t(8)*gcb_count) ? 1 : 0;
+
+    S.flag.resize(nc);
+    S.face.resize(size_t(8)*gcb_count);
+
+    if(ch==0 && memcmp(S.flag.data(),flag,nc*sizeof(int))!=0)
+    ch = 1;
+
+    if(ch==1)
+    std::copy(flag,flag+nc,S.flag.begin());
+
+    for(int q=0; q<gcb_count; ++q)
+    {
+        const int lab = c==0 ? pgc->gceval1(p,gcv_probe,gcb[q][4],gcb[q][3]) : (c==1 ? pgc->gceval2(p,gcv_probe,gcb[q][4],gcb[q][3]) : pgc->gceval3(p,gcv_probe,gcb[q][4],gcb[q][3]));
+        const double v[8] = {double(gcb[q][0]),double(gcb[q][1]),double(gcb[q][2]),double(gcb[q][3]),double(gcb[q][4]),double(gcb[q][5]),gcd[q],double(lab)};
+
+        if(lab==6)
+        ch = 1;
+
+        for(int m=0; m<8; ++m)
+        if(!(S.face[size_t(8)*q+m]==v[m]))
+        {
+        S.face[size_t(8)*q+m] = v[m];
+        ch = 1;
+        }
+    }
+
+    // a patch of the mesh refinement has no exchange
+    return (p->amr_patch==0 ? pgc->globalimax(ch) : ch)>0;
+}
+
 void diff_wallghost::update(lexer *p, ghostcell *pgc, int c, int gcv)
 {
     int *flag;
@@ -122,6 +167,14 @@ void diff_wallghost::update(lexer *p, ghostcell *pgc, int c, int gcv)
     }
 
     gcv_probe = gcv;
+
+    // the weights of the last call if the boundary faces, their labels and the cells are still those
+    if(!changed(p,pgc,c,flag))
+    return;
+
+    std::vector<int> &owner = set[c].owner;
+    std::vector<double> &w1 = set[c].w1, &w2 = set[c].w2;
+    std::vector<char> &valid = set[c].valid;
 
     // which face writes which ghost cell
     owner.assign(size_t(p->imax)*size_t(p->jmax)*size_t(p->kmax),-1);
@@ -194,6 +247,10 @@ bool diff_wallghost::coef(lexer *p, int ii, int jj, int kk, int cs, double &c1, 
 
     if(g<0)
     return false;
+
+    const std::vector<int> &owner = set[cur].owner;
+    const std::vector<double> &w1 = set[cur].w1, &w2 = set[cur].w2;
+    const std::vector<char> &valid = set[cur].valid;
 
     int q = owner[g];
 

@@ -25,6 +25,7 @@ Author: Hans Bihs
 
 #include"gradient.h"
 #include"diffusion.h"
+#include<vector>
 
 using namespace std;
 
@@ -47,6 +48,7 @@ public:
 
 private:
 
+	std::vector<double> work;
 	double D;
 	int count,n;
 	double b_ijk,ev_ijk,visc_ijk;

@@ -42,6 +42,8 @@ Architect: Hans Bihs
 #include"6DOF_prof.h"
 #include"cfd_share.h"
 #include"host_threads.h"
+#include"cfd_rowloop.h"
+#include"porosity_row.h"
 #include"dem_void.h"
 
 momentum_forcing::momentum_forcing(lexer* p) : prodtree(nullptr), pfem(nullptr)
@@ -217,36 +219,42 @@ void momentum_forcing::momentum_forcing_start(fdm* a, lexer* p, ghostcell *pgc, 
  
         if(!idle && !fdev)
         {
-        ULOOP
+        field *const vel[3] = {&u,&v,&w}, *const frc[3] = {&fx,&fy,&fz};
+        double *const mx[3] = {&a->maxF,&a->maxG,&a->maxH};
+        const porosity_row cpor(p);
+        const double adt = alpha*p->dt;
+
+        for(int c=0; c<3; ++c)
         {
-        u(i,j,k) += alpha*p->dt*CPOR1*fx(i,j,k);
-        
-        if(p->count<10)
-        a->maxF = MAX(fabs(alpha*CPOR1*fx(i,j,k)), a->maxF);
-        
-        p->fbmax = MAX(fabs(alpha*CPOR1*fx(i,j,k)), p->fbmax);
+            if(c==1 && p->j_dir==0 && p->knoy<=p->vlast)
+            continue;
+
+            const cfd_rows R(p,c);
+            const long st = c==0 ? R.si : (c==1 ? R.sj : 1);
+            double big = 0.0;
+
+            R.columns([&](int, int, long q)
+            {
+                const int *__restrict const fl = R.flag+q;
+                const double *__restrict const por = a->porosity.V+q, *__restrict const f = frc[c]->V+q;
+                double *__restrict const x = vel[c]->V+q;
+
+                #pragma omp simd reduction(max:big)
+                for(int kk=0; kk<R.nk; ++kk)
+                {
+                const double cp = cpor(0.5*(por[kk+st]+por[kk]));
+                const double v = x[kk] + adt*cp*f[kk];
+                const double s = fl[kk]>0 ? fabs(alpha*cp*f[kk]) : 0.0;
+                x[kk] = fl[kk]>0 ? v : x[kk];
+                big = s>big ? s : big;
+                }
+            });
+
+            if(p->count<10)
+            *mx[c] = MAX(big,*mx[c]);
+
+            p->fbmax = MAX(big,p->fbmax);
         }
-        
-        VLOOP
-        {
-        v(i,j,k) += alpha*p->dt*CPOR2*fy(i,j,k);
-        
-        if(p->count<10)
-        a->maxG = MAX(fabs(alpha*CPOR2*fy(i,j,k)), a->maxG);
-        
-        p->fbmax = MAX(fabs(alpha*CPOR2*fy(i,j,k)), p->fbmax);
-        }
-        
-        WLOOP
-        {
-        w(i,j,k) += alpha*p->dt*CPOR3*fz(i,j,k);
-        
-        if(p->count<10)
-        a->maxH = MAX(fabs(alpha*CPOR3*fz(i,j,k)), a->maxH);
-        
-        p->fbmax = MAX(fabs(alpha*CPOR3*fz(i,j,k)), p->fbmax);
-        }
-        
         }
 
         p->fbtime+=pgc->timer()-starttime;

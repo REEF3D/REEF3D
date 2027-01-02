@@ -82,6 +82,13 @@ void weno_hj_df_nug::start(lexer* p, fdm* a, field& b, int ipol, field& uvel, fi
     a->H(i,j,k)+=aij(p,a,b,3,uvel,vvel,wvel,p->DXP,p->DYP,p->DZN);
     }
 
+    // by rows (weno_hj_df_nug_rows.cpp): the plain divided differences (X 45 0), the weights of WENO-JS, without porous media
+    if(ipol==4 && p->X45==0 && wtype==0 && p->B200==0 && p->S10!=2)
+    {
+    rows4(p,a,b,uvel,vvel,wvel,levelset_band_active);
+    return;
+    }
+
     // F 48: the level set in its narrow band only (levelset_band.h)
     if(ipol==4 && levelset_band_active!=nullptr)
     {

@@ -45,6 +45,9 @@ public:
     double face_value(lexer*, fdm*, field &b, field &vel, int d, int i, int j, int k, double vel_face);
 
 private:
+    bool start_rows(lexer*, fdm*, field&, int, field&, field&, field&);
+    std::vector<double> rwork;
+
     double aij(lexer*, fdm*, field&, int,field&,field&,field&,double*,double*,double*);
 
     // The face values of the last cells, to take the value at the lower face of a cell from its

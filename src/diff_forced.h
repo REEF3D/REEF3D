@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #define DIFF_FORCED_H_
 
 #include"increment.h"
+#include<vector>
 
 class lexer;
 class fdm;
@@ -81,6 +82,10 @@ private:
     double phi(lexer*, fdm*, int c, int di, int dj, int dk) const;
     void link(double &m, double &diag, double phi0, double phin) const;
     void row(lexer*, fdm*, matrix_diag&, int n, int c);
+    void columns(lexer*, fdm*, matrix_diag&, int c);
+
+    std::vector<double> win;    // columns: the level set at the velocity nodes of three slices
+    std::vector<int> near;
 };
 
 #endif

@@ -97,6 +97,12 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
     const bool ydir = (p->y_dir!=0.0);
     const face_density *fd = (face_density::current!=nullptr && face_density::current->ok(a)) ? face_density::current : nullptr;
 
+    // by columns with the face densities of the projection (face_density.h), else cell by cell
+    if(fd!=nullptr && (!ydir || fd->ymade))
+    matrix_rows(p,a,*fd);
+
+    else
+    {
     n=0;
     LOOP
 	{
@@ -133,7 +139,7 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
 	
 	++n;
 	}
-    
+    }
 
     // X 49: the share of a face that the direct forcing took to its target velocity (solids, bed,
     // 6DOF bodies) is not corrected (forcing_share.h): the coefficient of the face times the open
@@ -257,9 +263,18 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
     int pin_side=0;
     double pin_coef=0.0;
 
-    n=0;
-	LOOP
+    // patch outlets: see below
+    bc_noflux_mask(p,outlet,BC_PATCH_OUTLET);
+
+    // the cells at a boundary: the other rows stay
+    edge_cells(p);
+
+	for(const edge_cell &ec : edge)
 	{
+        i = ec.i;
+        j = ec.j;
+        k = ec.k;
+        n = ec.n;
         int nf = noflux[IJK];
         double *coef[6] = {&a->M.s[n],&a->M.w[n],&a->M.e[n],&a->M.n[n],&a->M.b[n],&a->M.t[n]};   // cs = 1..6
         bool ghost[6] = {p->flag4[Im1JK]<0 && (i+p->origin_i>0 || p->periodic1==0),
@@ -290,7 +305,6 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
             else
             ++ndirichlet;
         }
-    ++n;
     }
 
     // closed domain (no inflow/outflow/open boundary anywhere): the Neumann problem is singular,
@@ -321,11 +335,12 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
     // Dirichlet value of the correction = patch pressure - cell pressure, so that the pressure next
     // to the outlet relaxes to the patch pressure (the boundary face velocity is not part of the
     // momentum step, the ghost pressure alone would have no effect)
-    bc_noflux_mask(p,outlet,BC_PATCH_OUTLET);
-
-    n=0;
-	LOOP
+	for(const edge_cell &ec : edge)
 	{
+        i = ec.i;
+        j = ec.j;
+        k = ec.k;
+        n = ec.n;
         int pf = outlet[IJK];
 
         if(pf!=0)
@@ -392,7 +407,6 @@ void poisson_pcorr::start(lexer* p, fdm *a, field &press)
 		a->rhsvec.V[n] -= a->M.t[n]*press(i,j,k+1);
 		a->M.t[n] = 0.0;
 		}
-	++n;
 	}
     
   

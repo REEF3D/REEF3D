@@ -32,6 +32,8 @@ Author: Hans Bihs
 #include"turb_single.h"
 #include"air_skip.h"
 #include"komega_device.h"
+#include"cfd_rowloop.h"
+#include<algorithm>
 
 komega_IM1::komega_IM1(lexer* p, fdm* a, ghostcell *pgc) : komega_func(p,a,pgc),kn(p),en(p)
 {
@@ -182,24 +184,65 @@ void komega_IM1::etimesave(lexer *p, fdm* a, ghostcell *pgc)
 
 void komega_IM1::timesource(lexer* p, fdm* a, field& fn)
 {
-    count=0;
-    LOOP
+    const cfd_rows R(p,3);
+    const double odt = 1.0/p->dt, dt = p->dt;
+    int n0 = 0;
+
+    R.columns([&](int, int, long q)
     {
-        a->M.p[count] += 1.0/p->dt;
+        const int *__restrict const fl = R.flag+q;
+        const double *__restrict const L = a->L.V+q, *__restrict const f = fn.V+q;
+        double *__restrict const P = &a->M.p[n0], *__restrict const rh = &a->rhsvec.V[n0];
+        int m = 0;
 
-        a->rhsvec.V[count] += a->L(i,j,k) + fn(i,j,k)/p->dt;
+        #pragma omp simd reduction(+:m)
+        for(int kk=0; kk<R.nk; ++kk)
+        m += fl[kk]>0 ? 1 : 0;
 
-	++count;
-    }
+        if(m==R.nk)
+        #pragma omp simd
+        for(int kk=0; kk<R.nk; ++kk)
+        {
+        P[kk] += odt;
+        rh[kk] += L[kk] + f[kk]/dt;
+        }
+
+        else
+        {
+            int r = 0;
+            for(int kk=0; kk<R.nk; ++kk)
+            if(fl[kk]>0)
+            {
+            P[r] += odt;
+            rh[r] += L[kk] + f[kk]/dt;
+            ++r;
+            }
+        }
+
+        n0 += m;
+    });
+
+    count = n0;
 }
 
 void komega_IM1::clearrhs(lexer* p, fdm* a)
 {
-    count=0;
-    LOOP
+    const cfd_rows R(p,3);
+    R.set(a->L.V,0.0);
+
+    int n0 = 0;
+    R.columns([&](int, int, long q)
     {
-    a->rhsvec.V[count]=0.0;
-	a->L(i,j,k)=0.0;
-	++count;
-    }
+        const int *__restrict const fl = R.flag+q;
+        int m = 0;
+
+        #pragma omp simd reduction(+:m)
+        for(int kk=0; kk<R.nk; ++kk)
+        m += fl[kk]>0 ? 1 : 0;
+
+        n0 += m;
+    });
+
+    std::fill(a->rhsvec.V.begin(),a->rhsvec.V.begin()+n0,0.0);
+    count = n0;
 }

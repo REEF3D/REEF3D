@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #define REINIDISC_F_H_
 
 #include"reinidisc.h"
+#include"weno_row.h"
 #include"ddweno_nug.h"
 #include"field.h"
 #include<vector>
@@ -59,11 +60,13 @@ private:
 	// L of a cell, and of the row of cells i,j,k0..k1-1 into rL (the same values; after row_begin)
 	double lval(lexer*, fdm*, field&);
 	double lval_at(lexer*, const double *F, int i, int j, int k) const;
-	void row_begin(lexer*);
+	void row_begin(lexer*, const field&, int k0, int k1);
 	void lrow(lexer*, field&, int k0, int k1);
 	bool flat_row(lexer*, const double*, int n);
 	template<class W, class O> void column(lexer*, field&, int k0, int k1, const W &want, const O &out);
 	std::vector<double> rL, rwork, rcz;
+	bool zsame = false;
+	weno_row::differences diff;
     
     const bool fixed_interface;
     const double *held=nullptr;

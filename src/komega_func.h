@@ -47,6 +47,11 @@ public:
 	double starttime;
     
 private:
+    // by columns (komega_rows.cpp)
+    void eddyvisc_rows(lexer*,fdm*);
+    void source_rows(lexer*,fdm*,bool);
+    std::vector<double> rwork;
+
     double epsi;
 	double dirac,dxm;
 };

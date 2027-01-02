@@ -81,6 +81,14 @@ void komega_func::eddyvisc(lexer* p, fdm* a, ghostcell* pgc, vrans* pvrans)
 	int n;
 	
         
+        // by columns (komega_rows.cpp), not with URANS
+        const bool rows = (p->T10!=22 && (p->T34==0 || p->T34==1));
+
+        if(rows)
+        eddyvisc_rows(p,a);
+
+        else
+        {
         if(p->T34==0)
 		LOOP
 		if(!AIRSKIP)
@@ -137,6 +145,8 @@ void komega_func::eddyvisc(lexer* p, fdm* a, ghostcell* pgc, vrans* pvrans)
     a->eddyv(i,j,k) = MAX(MIN(eddyv0(i,j,k), MAX(kin(i,j,k)/((eps(i,j,k))>(1.0e-20)?(eps(i,j,k)):(1.0e20)),0.0)
                                              *stab_ratio(p,a,p->cmu*kw_alpha/kw_beta)),
                           0.0001*a->visc(i,j,k));
+
+        }
 
     if(p->B98==3||p->B98==4||p->B99==3||p->B99==4||p->B99==5)
     {
@@ -200,16 +210,7 @@ void komega_func::kinsource(lexer *p, fdm* a, vrans* pvrans)
 {	
     int count=0;
 
-    LOOP
-    {
-        if(!AIRSKIP && wallf(i,j,k)==0)
-        {
-        a->M.p[count] += p->cmu * MAX(eps(i,j,k),0.0);
-        a->rhsvec.V[count]  += pk(p,a,a->eddyv);
-        }
-        
-	++count;
-    }
+    source_rows(p,a,true);
     
     count=0;
     
@@ -236,35 +237,14 @@ void komega_func::kinsource(lexer *p, fdm* a, vrans* pvrans)
 
 void komega_func::epssource(lexer *p, fdm* a, vrans* pvrans, field &kin)
 {
-    count=0;
-    double dirac;
-
-        LOOP
-        {
-        if(AIRSKIP)
-        {
-        ++count;
-        continue;
-        }
-
-		a->M.p[count] += kw_beta * MAX(eps(i,j,k),0.0);
-
-        // production of omega alpha S^2, S^2 = 2 Sij Sij: the form with the unlimited nu_t = k/omega
-        // (Wilcox 1988; Menter's SST). With the limited eddy viscosity, alpha omega/k nu_t0 S^2, the production
-        // was proportional to omega wherever the limiter T 34 was active (omega < S/T31): omega could not grow
-        // from a small value, k had no dissipation and grew at the rate T31 S (free surface, start from rest)
-        const double pk0 = pk(p,a,eddyv0);
-
-        // (where omega was not above 0 when nu_t0 was taken, nu_t0 is 0 and pk0/nu_t0 0/0: the production
-        // alpha S^2 itself. With the quotient the right-hand side was not a number and the solve of omega
-        // left omega as it was: the weir of validation CFD AMR speed/31, a level-1 cell next to the sill)
-        if(eddyv0(i,j,k)>0.0)
-        a->rhsvec.V[count] +=  kw_alpha * pk0/eddyv0(i,j,k);
-        else
-        a->rhsvec.V[count] +=  kw_alpha * Sij2(p,a);
-
-        ++count;
-        }
+    // production of omega alpha S^2, S^2 = 2 Sij Sij: the form with the unlimited nu_t = k/omega
+    // (Wilcox 1988; Menter's SST). With the limited eddy viscosity, alpha omega/k nu_t0 S^2, the production
+    // was proportional to omega wherever the limiter T 34 was active (omega < S/T31): omega could not grow
+    // from a small value, k had no dissipation and grew at the rate T31 S (free surface, start from rest)
+    // (where omega was not above 0 when nu_t0 was taken, nu_t0 is 0 and pk0/nu_t0 0/0: the production
+    // alpha S^2 itself. With the quotient the right-hand side was not a number and the solve of omega
+    // left omega as it was: the weir of validation CFD AMR speed/31, a level-1 cell next to the sill)
+    source_rows(p,a,false);
 
     pvrans->omega_source(p,a,kin,eps);
 }

@@ -49,6 +49,7 @@ Architect: Hans Bihs
 #include"rheology_cfd_3phase.h"
 #include"cfd_device.h"
 #include"face_density.h"
+#include"cfd_rowloop.h"
 #include"pjm_corr_device.h"
 #include"idiff2_FS_device.h"
 #include<array>
@@ -431,6 +432,9 @@ void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &
 
 void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
 {
+    if(correct_rows(p,a,0,uvel,alpha))
+    return;
+
     // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface; X 49 as below, the
     // open share of the face as in the matrix (poisson_pcorr)
     if(gfm_single(p))
@@ -463,6 +467,9 @@ void pjm_corr::ucorr(lexer* p, fdm* a, field& uvel,double alpha)
 
 void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
 {
+    if(p->j_dir==1 && correct_rows(p,a,1,vvel,alpha))
+    return;
+
     if(gfm_single(p))
     {
     if(p->j_dir==1)
@@ -495,6 +502,9 @@ void pjm_corr::vcorr(lexer* p, fdm* a, field& vvel,double alpha)
 
 void pjm_corr::wcorr(lexer* p, fdm* a, field& wvel,double alpha)
 {
+    if(correct_rows(p,a,2,wvel,alpha))
+    return;
+
     if(gfm_single(p))
     {
     WLOOP
@@ -534,22 +544,14 @@ void pjm_corr::presscorr(lexer* p, fdm* a, field& uvel, field& vvel, field& wvel
     return;
     }
 
-    LOOP
-    a->press(i,j,k) += pcorr(i,j,k); 
+    cfd_rows(p,3).add(a->press.V,1.0,pcorr.V);
 }
  
 void pjm_corr::rhs(lexer *p, fdm* a, ghostcell *pgc, field &u, field &v, field &w,double alpha)
 {
 	
-    count=0;
-    LOOP
-    {
-	a->rhsvec.V[count]=0.0;
-    ++count;
-    }
-    
-    LOOP
-    pcorr(i,j,k)=0.0;
+    // (rhsvec: every row is set below)
+    cfd_rows(p,3).set(pcorr.V,0.0);
     
     pgc->start4(p,pcorr,1);
 
@@ -599,17 +601,7 @@ void pjm_corr::rhs(lexer *p, fdm* a, ghostcell *pgc, field &u, field &v, field &
     }
     }
     else
-    {
-    count=0;
-    LOOP
-    {
-    a->rhsvec.V[count] =  -(u.V[IJK] - u.V[Im1JK])/(alpha*p->dt*p->DXN[IP])
-                          -(v.V[IJK] - v.V[IJm1K])/(alpha*p->dt*p->DYN[JP])*p->y_dir
-                          -(w.V[IJK] - w.V[IJKm1])/(alpha*p->dt*p->DZN[KP]);
-                           
-    ++count;
-    }
-    }
+    divergence_rows(p,a,u,v,w,alpha);
     
     // CPM two-way coupling: mixture continuity, div(u) = -div(theta u_p)
     if(CPM::coupled!=nullptr)
@@ -644,6 +636,9 @@ void pjm_corr::vel_setup(lexer *p, fdm* a, ghostcell *pgc, field &u, field &v, f
 
 void pjm_corr::upgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
 {
+    if(gradient_rows(p,a,0,a->F))
+    return;
+
     // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface, as in
     // the correction (pjm_corr::ucorr), so that the pressure is 0 at the surface after it
     if(gfm_single(p))
@@ -700,6 +695,9 @@ bool pjm_corr::pgrad_level_set(lexer *p)
 
 void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
 {
+    if(p->j_dir==1 && gradient_rows(p,a,1,a->G))
+    return;
+
     // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface, as in
     // the correction (pjm_corr::vcorr), so that the pressure is 0 at the surface after it
     if(gfm_single(p))
@@ -723,6 +721,9 @@ void pjm_corr::vpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
 
 void pjm_corr::wpgrad(lexer*p,fdm* a, slice &eta, slice &eta_n)
 {
+    if(gradient_rows(p,a,2,a->H))
+    return;
+
     // PIC single phase (F 81 1): the gradient of the ghost fluid method at the free surface, as in
     // the correction (pjm_corr::wcorr), so that the pressure is 0 at the surface after it
     if(gfm_single(p))

@@ -92,6 +92,8 @@ void idiff2_FS::assemble_u(lexer* p, fdm* a, ghostcell *pgc, field &u_in, field 
     field &ed = pdyn->eddyv(a);
     double ir;
 
+    // by columns (idiff2_FS_rows.cpp), or cell by cell
+    if(!assemble_rows(p,a,0,u_in,u,v,w,alpha))
     ULOOP // 
 	{
     // the air of the single phase: the face keeps the velocity it has (air_skip.h)
@@ -239,86 +241,8 @@ void idiff2_FS::assemble_u(lexer* p, fdm* a, ghostcell *pgc, field &u_in, field 
     if(p->D22==2)
     {
     // walls: couple the ghost cell to the new values (instead of the old stage field)
-    double c1,c2;
     pwall->update(p,pgc,0,gcval_u);
-
-    n=0;
-	ULOOP
-	{
-		if(p->flag1[Im1JK]<0 && (i+p->origin_i>0 || p->periodic1==0))
-		{
-		if(pwall->coef(p,i,j,k,1,c1,c2) && (c2==0.0 || p->flag1[Ip1JK]>0))
-		{
-		a->M.p[n] += a->M.s[n]*c1;
-		a->M.n[n] += a->M.s[n]*c2;
-		}
-		else
-		a->rhsvec.V[n] -= a->M.s[n]*u(i-1,j,k);
-		a->M.s[n] = 0.0;
-		}
-		
-		if(p->flag1[Ip1JK]<0 && (i+p->origin_i<p->gknox-1 || p->periodic1==0))
-		{
-		if(pwall->coef(p,i,j,k,4,c1,c2) && (c2==0.0 || p->flag1[Im1JK]>0))
-		{
-		a->M.p[n] += a->M.n[n]*c1;
-		a->M.s[n] += a->M.n[n]*c2;
-		}
-		else
-		a->rhsvec.V[n] -= a->M.n[n]*u(i+1,j,k);
-		a->M.n[n] = 0.0;
-		}
-		
-		if(p->flag1[IJm1K]<0 && (j+p->origin_j>0 || p->periodic2==0))
-		{
-		if(pwall->coef(p,i,j,k,3,c1,c2) && (c2==0.0 || p->flag1[IJp1K]>0))
-		{
-		a->M.p[n] += a->M.e[n]*c1;
-		a->M.w[n] += a->M.e[n]*c2;
-		}
-		else
-		a->rhsvec.V[n] -= a->M.e[n]*u(i,j-1,k);
-		a->M.e[n] = 0.0;
-		}
-		
-		if(p->flag1[IJp1K]<0 && (j+p->origin_j<p->gknoy-1 || p->periodic2==0))
-		{
-		if(pwall->coef(p,i,j,k,2,c1,c2) && (c2==0.0 || p->flag1[IJm1K]>0))
-		{
-		a->M.p[n] += a->M.w[n]*c1;
-		a->M.e[n] += a->M.w[n]*c2;
-		}
-		else
-		a->rhsvec.V[n] -= a->M.w[n]*u(i,j+1,k);
-		a->M.w[n] = 0.0;
-		}
-		
-		if(p->flag1[IJKm1]<0 && (k+p->origin_k>0 || p->periodic3==0))
-		{
-		if(pwall->coef(p,i,j,k,5,c1,c2) && (c2==0.0 || p->flag1[IJKp1]>0))
-		{
-		a->M.p[n] += a->M.b[n]*c1;
-		a->M.t[n] += a->M.b[n]*c2;
-		}
-		else
-		a->rhsvec.V[n] -= a->M.b[n]*u(i,j,k-1);
-		a->M.b[n] = 0.0;
-		}
-		
-		if(p->flag1[IJKp1]<0 && (k+p->origin_k<p->gknoz-1 || p->periodic3==0))
-		{
-		if(pwall->coef(p,i,j,k,6,c1,c2) && (c2==0.0 || p->flag1[IJKm1]>0))
-		{
-		a->M.p[n] += a->M.t[n]*c1;
-		a->M.b[n] += a->M.t[n]*c2;
-		}
-		else
-		a->rhsvec.V[n] -= a->M.t[n]*u(i,j,k+1);
-		a->M.t[n] = 0.0;
-		}
-
-	++n;
-	}
+    wall_rows(p,a,0,u);
     }
 
     // the solids and the bed of the direct forcing (diff_forced.h)
@@ -338,23 +262,5 @@ void idiff2_FS::apply_u(lexer* p, fdm* a, ghostcell *pgc, field &D, field &u, fi
 
     assemble_u(p,a,pgc,u,u,v,w,1.0);
 
-    q=0;
-    ULOOP
-    {
-    D(i,j,k) = (a->rhsvec.V[q] - (a->M.p[q]*u(i,j,k)
-                + a->M.s[q]*u(i-1,j,k)
-                + a->M.n[q]*u(i+1,j,k)
-                + a->M.e[q]*u(i,j-1,k)
-                + a->M.w[q]*u(i,j+1,k)
-                + a->M.b[q]*u(i,j,k-1)
-                + a->M.t[q]*u(i,j,k+1)))/CPOR1;
-    ++q;
-    }
-
-    q=0;
-    ULOOP
-    {
-    a->rhsvec.V[q]=0.0;
-    ++q;
-    }
+    apply_rows(p,a,0,D,u);
 }

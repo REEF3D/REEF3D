@@ -60,6 +60,12 @@ private:
     void assemble_u(lexer*, fdm*, ghostcell*, field&, field&, field&, field&, double);
     void assemble_v(lexer*, fdm*, ghostcell*, field&, field&, field&, field&, double);
     void assemble_w(lexer*, fdm*, ghostcell*, field&, field&, field&, field&, double);
+
+    // by columns (idiff2_FS_rows.cpp)
+    bool assemble_rows(lexer*, fdm*, int c, field &in, field&, field&, field&, double);
+    void wall_rows(lexer*, fdm*, int c, field&);
+    void apply_rows(lexer*, fdm*, int c, field &D, field&);
+    std::vector<double> drow;
    
 	double D;
 	double time,starttime,endtime;

@@ -82,6 +82,12 @@ private:
     // the face densities of this grid, for its projection and its pressure gradient (face_density.h)
     face_density &facedens;
 
+    // by columns (pjm_corr_rows.cpp)
+    bool gradient_rows(lexer*,fdm*,int c,field&);
+    bool correct_rows(lexer*,fdm*,int c,field&,double);
+    void divergence_rows(lexer*,fdm*,field&,field&,field&,double);
+    std::vector<double> drow;
+
     // N 60: the projection on the device (pjm_corr_device.h); false: the projection of the host
     bool device_start(fdm*,lexer*,poisson*,ghostcell*,field&,field&,field&,double);
     pjm_corr_device *pdev = nullptr;
