@@ -323,7 +323,15 @@ bool iowave::vel_relax_start_device(lexer *p, fdm *a, ghostcell *pgc)
 
     starttime=pgc->timer();
 
+    // REEF3D_CFD_DEVICE_TIME=1: line 'N 60 time relaxation zones'
+    static double tr[3] = {0.0,0.0,0.0};
+    static long nr = 0, nthere = 0;
+    const bool tm = cfd_device_clock::on();
+    double t0 = tm ? cfd_device_clock::now() : 0.0;
+    auto lap = [&](int q){if(tm){const double t=cfd_device_clock::now(); tr[q]+=t-t0; t0=t;}};
+
     iowave_relax_send(R,p,a,relax1_wg,relax1_nb,relax2_wg,relax2_nb,relax4_wg,relax4_nb,eta);
+    lap(0);
 
     // the level set of the step for the convection and the projection too (one step per time step: it stays as it is
     // until its transport)
@@ -333,6 +341,19 @@ bool iowave::vel_relax_start_device(lexer *p, fdm *a, ghostcell *pgc)
     const long b = R.dev->view_base();
     const double *wv[3] = {uval, vval, wval};
     double *vel[3] = {a->u.V, a->v.V, a->w.V};
+
+    // the velocities the last flush brought to the host are on the device still (idiff2_FS_device::mirror): relaxed
+    // there, so that the next step can take them from there; else the cells of the zones are sent
+    long at[3] = {b+R.oVEL[0], b+R.oVEL[1], b+R.oVEL[2]};
+    const bool there = idiff2_FS_device::mirror(p,a->u.V,a->v.V,a->w.V,R.dev->root(),at,p->count-1);
+
+    if(!there)
+    {
+    idiff2_FS_device::mirror_end();
+
+    for(int c=0; c<3; ++c)
+    at[c] = b+R.oVEL[c];
+    }
 
     for(int c=0; c<3; ++c)
     {
@@ -346,13 +367,15 @@ bool iowave::vel_relax_start_device(lexer *p, fdm *a, ghostcell *pgc)
         R.dev->put_list(R.oUV[c],R.list[c].data(),ng,R.val.data());
         }
 
-        if(!R.zone[c].empty())
+        if(!there && !R.zone[c].empty())
         R.dev->put_list(R.oVEL[c],R.zone[c].data(),long(R.zone[c].size()),vel[c]);
     }
 
+    lap(1);
+
     for(int c=0; c<3; ++c)
     if(!R.zone[c].empty())
-    relax_dev_launch(p,c,b+R.oVEL[c],0);
+    relax_dev_launch(p,c,at[c],0);
 
     // REEF3D_CFD_DEVICE_WAVE_CHECK=1: the host relaxes too (u_relax, v_relax, w_relax with the wave theory of
     // the precalc), the largest difference to the device is printed; the velocities of the device are kept
@@ -367,7 +390,7 @@ bool iowave::vel_relax_start_device(lexer *p, fdm *a, ghostcell *pgc)
         {
         dv[c].assign(size_t(R.ncell),0.0);
         if(!R.zone[c].empty())
-        R.dev->get_list(R.oVEL[c],R.zone[c].data(),long(R.zone[c].size()),dv[c].data());
+        R.dev->root()->get_list(at[c],R.zone[c].data(),long(R.zone[c].size()),dv[c].data());
         }
 
         u_relax(p,a,pgc,a->u);
@@ -390,7 +413,25 @@ bool iowave::vel_relax_start_device(lexer *p, fdm *a, ghostcell *pgc)
 
     for(int c=0; c<3; ++c)
     if(!R.zone[c].empty())
-    R.dev->get_list(R.oVEL[c],R.zone[c].data(),long(R.zone[c].size()),vel[c]);
+    R.dev->root()->get_list(at[c],R.zone[c].data(),long(R.zone[c].size()),vel[c]);
+    lap(2);
+
+    if(tm)
+    {
+        ++nr;
+        nthere += there ? 1 : 0;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            const double n = double(nr);
+
+            cout<<"N 60 time relaxation zones: per step level set and factors sent "<<tr[0]/n<<" + velocities sent "<<tr[1]/n
+                <<" + kernels and read "<<tr[2]/n<<" s; velocities on the device already in "<<nthere<<" of "<<nr<<" steps"<<endl;
+
+            tr[0] = tr[1] = tr[2] = 0.0;
+            nr = nthere = 0;
+        }
+    }
 
     p->wavecalctime+=pgc->timer()-starttime;
 

@@ -80,6 +80,7 @@ public:
     // false: nothing is changed, the caller relaxes on the host
     virtual bool vel_relax_device(lexer*,fdm*,ghostcell*,idiff2_FS_device*) {return false;}
     virtual bool vel_relax_start_device(lexer*,fdm*,ghostcell*) {return false;}
+    virtual bool vel_relax_none(lexer*) {return false;}     // u_relax, v_relax, w_relax change nothing
     virtual void v_relax(lexer*,fdm*,ghostcell*,field&)=0;
     virtual void w_relax(lexer*,fdm*,ghostcell*,field&)=0;
     virtual void p_relax(lexer*,fdm*,ghostcell*,field&)=0;

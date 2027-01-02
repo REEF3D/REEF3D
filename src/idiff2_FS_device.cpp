@@ -1804,6 +1804,37 @@ bool idiff2_FS_device::walls_body(int c, cfd_wall_list &L)
     return true;
 }
 
+void idiff2_FS_device::mirror_start(lexer *p, const double *u, const double *v, const double *w,
+                                    const double *us, const double *vs, const double *ws)
+{
+    static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_MIRROR_START"); return !(e!=nullptr && e[0]=='0');}();
+    idiff2_FS_device *d = mholder;
+
+    scount = -1;
+
+    // not where something else writes velocities between two steps
+    if(!on || cfd_share_mode()==0 || d==nullptr || d->mcount!=p->count-1 || d->mfld[0]!=u || d->mfld[1]!=v || d->mfld[2]!=w
+       || p->N40!=5 || p->M10>1 || p->G1>0 || p->amr_patch!=0 || p->S10>0 || p->Z10>0 || p->Z30>0 || p->Z40>0 || p->W140>0
+       || p->S200>0 || p->E10>0 || p->A380>0 || p->F81>0)
+    return;
+
+    sfld[0] = us; sfld[1] = vs; sfld[2] = ws;
+    scount = p->count;
+
+    // the ghost cells of the host once more: those of an inflow are new
+    d->mrest = true;
+}
+
+bool idiff2_FS_device::mirror_take(lexer *p, const double *us, const double *vs, const double *ws, cfd_device *r, long at[3])
+{
+    if(scount!=p->count || sfld[0]!=us || sfld[1]!=vs || sfld[2]!=ws || mholder==nullptr)
+    return false;
+
+    scount = -1;
+
+    return mirror(p,mholder->mfld[0],mholder->mfld[1],mholder->mfld[2],r,at,p->count-1);
+}
+
 bool idiff2_FS_device::mirror(lexer *p, const double *u, const double *v, const double *w, cfd_device *r, long at[3], int step)
 {
     static const bool on = [](){const char *e=getenv("REEF3D_CFD_DEVICE_MIRROR"); return !(e!=nullptr && e[0]=='0');}();

@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"godunov_device.h"
 #include"host_threads.h"
 #include"cfd_share.h"
+#include"idiff2_FS_device.h"
 #include"godunov.h"
 #include"cfd_device.h"
 #include"cfd_device_kernels.h"
@@ -389,12 +390,21 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     else
     dev->put(oF,f.V,ncell);
 
+    // on the device already from the end of the step before: copied there, in front of the kernels below (the
+    // solves write where they are)
+    long from[3] = {0,0,0};
+    const bool there = !reuse && ipol<=3 && dev->root()!=dev && dev->view_base()+oW+ncell<long(INT_MAX)
+                       && idiff2_FS_device::mirror_take(p,U.V,V.V,W.V,dev->root(),from);
+
     if(!reuse)
+    {
+    if(!there)
     {
     dev->put(oU,U.V,ncell);
     if(ydir)
     dev->put(oV,V.V,ncell);
     dev->put(oW,W.V,ncell);
+    }
     if(n56 || cons)
     if(!cfd_share::take(cfd_share::PHI,a->phi.V,dev,ncell,p->count,lPHI))
     {
@@ -468,6 +478,17 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     }
 
     const double t1 = tm ? cfd_device_clock::now() : 0.0;
+
+    if(there)
+    for(int c=0; c<3; ++c)
+    if(c!=1 || ydir)
+    {
+    cfd_host_par K = H;
+    K.ni = int(ncell);
+    K.aXI = int(from[c]);
+    K.aYO = int(dev->view_base() + (c==0 ? oU : (c==1 ? oV : oW)));
+    dev->root()->launch(CFK_acopy,K);
+    }
 
     dev->launch(CFK_gslope,H);
 

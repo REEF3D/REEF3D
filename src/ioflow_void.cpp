@@ -494,6 +494,11 @@ bool ioflow_v::vel_relax_device(lexer *p, fdm*, ghostcell*, idiff2_FS_device *hd
     return hd!=nullptr && p->W41==0;
 }
 
+bool ioflow_v::vel_relax_none(lexer *p)
+{
+    return p->W41==0;
+}
+
 void ioflow_v::u_relax(lexer *p, fdm *a, ghostcell *pgc, field &uvel)
 {
 	double H;
