@@ -35,6 +35,13 @@ void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     genzone4_build(p,pgc);
     gdist = 0;
     }
+
+    // the columns of an open side of a coast: nhflow_lateral_targets sets their targets at the end, so the wave theory
+    // is not evaluated there
+    if(!lat_built)
+    nhflow_lateral_build(p,d,pgc);
+
+    auto lateral = [&]() { return lat_on && lat_col[IJ]>=0; };
     
     // the evaluation spread over the ranks (iowave_gendist.cpp); the cost of a column: eta and u, v, w at
     // its active cells
@@ -51,7 +58,7 @@ void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
             PCHECK
             ++nc;
             
-            w[q] = 1.0 + double(nc);
+            w[q] = lateral() ? 0.01 : 1.0 + double(nc);
         }
 
         // the probe: as below for column q
@@ -97,10 +104,13 @@ void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         i = gen_i[q];
         j = gen_j[q];
-        
+
+        if(lateral())
+        continue;
+
         if(zsel)
         select_sources(gen_src[q]);
-        
+
         PSLICECHECK4
         {
         eta(i,j) = wave_eta_c(p,pgc,int(q));
@@ -128,9 +138,18 @@ void iowave::nhflow_precalc_relax(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         i = gen_i[q];
         j = gen_j[q];
-        
+
+        if(lateral())
+        {
+            KLOOP
+            PCHECK
+            ++count;
+
+            continue;
+        }
+
         const double hval = eta(i,j) + d->depth(i,j);
-        
+
         if(zsel)
         select_sources(gen_src[q]);
         
@@ -198,7 +217,8 @@ void iowave::nhflow_precalc_relax_dist(lexer *p, fdm_nhf *d, ghostcell *pgc)
         i = gen_i[q];
         j = gen_j[q];
         
-        const bool act = p->flagslice4[IJ]>0;
+        const bool lc = lat_on && lat_col[IJ]>=0;     // set by nhflow_lateral_targets
+        const bool act = p->flagslice4[IJ]>0 && !lc;
         ncol += act ? 1 : 0;
         gd_sbuf.push_back(act ? 1.0 : 0.0);
         
@@ -206,6 +226,7 @@ void iowave::nhflow_precalc_relax_dist(lexer *p, fdm_nhf *d, ghostcell *pgc)
         gd_sbuf.push_back(0.0);
         
         int nc=0;
+        if(!lc)
         KLOOP
         PCHECK
         {
@@ -305,7 +326,10 @@ void iowave::nhflow_precalc_relax_dist(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         i = gen_i[q];
         j = gen_j[q];
-        
+
+        if(lat_on && lat_col[IJ]>=0)
+        continue;
+
         PSLICECHECK4
         eta(i,j) = gd_rbuf[size_t(gd_off[q])];
     }
@@ -318,7 +342,16 @@ void iowave::nhflow_precalc_relax_dist(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         i = gen_i[q];
         j = gen_j[q];
-        
+
+        if(lat_on && lat_col[IJ]>=0)
+        {
+            KLOOP
+            PCHECK
+            ++count;
+
+            continue;
+        }
+
         const double hval = eta(i,j) + d->depth(i,j);
         const double *b = gd_rbuf.data() + size_t(gd_off[q]) + 1;
         

@@ -1027,20 +1027,22 @@ void iowave::nhflow_lateral_tables(lexer *p, lateral_side &S, bool vel)
 
 namespace
 {
-    // the sum of a b in eight parts (the compiler makes vectors of it; the same for every machine)
+    // the sum of a b in 32 parts (the compiler makes vectors of it, eight of four parts that do not wait for each other;
+    // the same for every machine)
     inline double lat_dot(const float *a, const float *b, int n)
     {
-        float s[8] = {0.0f,0.0f,0.0f,0.0f,0.0f,0.0f,0.0f,0.0f};
+        constexpr int P=32;
+        float s[P] = {};
         int m=0;
-        for(; m+8<=n; m+=8)
-        for(int q=0; q<8; ++q)
+        for(; m+P<=n; m+=P)
+        for(int q=0; q<P; ++q)
         s[q] += a[m+q]*b[m+q];
 
         double r=0.0;
         for(; m<n; ++m)
         r += double(a[m]*b[m]);
 
-        for(int q=0; q<8; ++q)
+        for(int q=0; q<P; ++q)
         r += double(s[q]);
 
         return r;

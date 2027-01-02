@@ -131,6 +131,23 @@ inline void solver_line_solve(const solver_rows &rows, double *f, const double *
     }
 }
 
+// sum[0 .. N-1] += the sums over the cells, fn(q,s) adds those of cell q to s.  Each run has sums of its own: the additions
+// of different runs do not wait for each other
+template<int N, class F>
+inline void solver_run_sums(const solver_rows &rows, double *sum, F &&fn)
+{
+    for(const solver_run &rr : rows.r)
+    {
+        double s[N] = {};
+
+        for(long q=rr.q, qe=rr.q+rr.len; q<qe; ++q)
+        fn(q,s);
+
+        for(int l=0; l<N; ++l)
+        sum[l] += s[l];
+    }
+}
+
 // q: the array index, m: the row
 #define ROWLOOP for(const solver_run &rr : rows.r) \
                 for(long q=rr.q, qe=rr.q+rr.len, m=rr.n; q<qe; ++q, ++m)

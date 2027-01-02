@@ -262,55 +262,40 @@ void nhflow_sigma::sigma_update(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
     const double dyy = d->By(i,j)*d->Ey(i,j);
     const double wl2 = pow(wl,2.0);
     
-        for(k=0; k<p->knoz+1; ++k)
-        if(p->flag7[FIJK]>0)
+    k=0;
+    const int q7 = FIJK, q4 = IJK, nk = p->knoz+1;
+    const int *__restrict f7 = p->flag7+q7;
+    const double *__restrict sg = p->sig+q7;
+    const auto *sol = d->SOLID+q4;
+    double *__restrict sgx = p->sigx+q7, *__restrict sgy = p->sigy+q7, *__restrict sgt = p->sigt+q7, *__restrict sgxx = p->sigxx+q7;
+
+        // sigx, sigy, sigt, sigxx
+        if(wet!=1)
+        for(int c=0; c<nk; ++c)
+        if(f7[c]>0)
         {
-        const double sig = p->sig[FIJK];
-        
-        // sigx, sigy
-        if(wet==0)
-        {
-        p->sigx[FIJK] = 0.0;
-        p->sigy[FIJK] = 0.0;
+            if(wet==0)
+            sgx[c] = sgy[c] = 0.0;
+
+        sgt[c] = -(sg[c]/wl)*dedt;
+        sgxx[c] = 0.0;
         }
-        
+
         if(wet==1)
+        for(int c=0; c<nk; ++c)
+        if(f7[c]>0)
         {
-        p->sigx[FIJK] = (1.0 - sig)*bxw - sig*exw;
-        p->sigy[FIJK] = (1.0 - sig)*byw - sig*eyw;
-        }
-        
-        // sigt
-        p->sigt[FIJK] = -(sig/wl)*dedt;
-        
-        // sigxx
-        p->sigxx[FIJK] = 0.0;
-    
-            if(wet==1 && d->SOLID[IJK]>0 && d->SOLID[IJKm1]>0) 
-            {
-            const double sigxv = p->sigx[FIJK];
-            const double sigyv = p->sigy[FIJK];
-            
-            p->sigxx[FIJK] = ((1.0 - sig)/wl)*axx // xx
-            
-                          - (sig/wl)*bxx
-                          
-                          - (sigxv/wl)*cxx
-                          
-                          - ((1.0 - 2.0*sig)/wl2)*dxx
-                          
-                          
-                          + ((1.0 - sig)/wl)*ayy // yy
-            
-                          - (sig/wl)*byy
-                          
-                          - (sigyv/wl)*cyy
-                          
-                          - ((1.0 - 2.0*sig)/wl2)*dyy;
-            }
+        const double sig = sg[c];
+        const double sv = (1.0 - sig)*bxw - sig*exw, tv = (1.0 - sig)*byw - sig*eyw;
+        const double a1 = (1.0 - sig)/wl, a2 = sig/wl, a3 = (1.0 - 2.0*sig)/wl2;
+        sgx[c] = sv;
+        sgy[c] = tv;
+        sgt[c] = -a2*dedt;
+        sgxx[c] = (sol[c]>0 && sol[c-1]>0) ? a1*axx - a2*bxx - (sv/wl)*cxx - a3*dxx
+                                           + a1*ayy - a2*byy - (tv/wl)*cyy - a3*dyy : 0.0;
         }
     }
-    
+
     // sig BC
     SLICELOOP4
     {
@@ -371,51 +356,46 @@ void nhflow_sigma::sigma_update(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL)
     }
     
     
-    FLOOP
-    p->ZSN[FIJK] = p->ZN[KP]*WL(i,j) + d->bed(i,j);
-    
-    LOOP
-    p->ZSP[IJK]  = p->ZP[KP]*WL(i,j) + d->bed(i,j);
-    
     pgc->start7S(p,p->sigx,1);
     if(ydir)
     pgc->start7S(p,p->sigy,1);
     pgc->start7S(p,p->sigxx,1);
     pgc->start7S(p,p->sigt,1);
-    pgc->start7S(p,p->ZSN,1);
-    pgc->start5V(p,p->ZSP,1);
     pgc->gcslparaxijk(p, p->sigz, 1);
     
     
+    // the heights of the cell faces and centres
     SLICELOOP4
     {
-        k=0;
+    const double wl = WL(i,j), zb = d->bed(i,j);
+    k=0;
+    double *__restrict zn = p->ZSN + FIJK, *__restrict zp = p->ZSP + IJK;
+    const double *__restrict sn = p->ZN + marge, *__restrict sp = p->ZP + marge;
 
-            p->ZSN[FIJKm1] = p->ZN[KM1]*WL(i,j) + d->bed(i,j);
-            if(k-2>=p->kmin) p->ZSN[FIJKm2] = p->ZN[KM2]*WL(i,j) + d->bed(i,j);
-            if(k-3>=p->kmin) p->ZSN[FIJKm3] = p->ZN[KM3]*WL(i,j) + d->bed(i,j);
-        
-        k=p->knoz;
+        for(int c=0; c<=p->knoz; ++c)
+        zn[c] = sn[c]*wl + zb;
 
-            p->ZSN[FIJKp1] = p->ZN[KP1]*WL(i,j) + d->bed(i,j);
-            if(k+2<p->kmin+p->kmaxF) p->ZSN[FIJKp2] = p->ZN[KP2]*WL(i,j) + d->bed(i,j);
-            if(k+3<p->kmin+p->kmaxF) p->ZSN[FIJKp3] = p->ZN[KP3]*WL(i,j) + d->bed(i,j);
+        for(int c=0; c<p->knoz; ++c)
+        zp[c] = sp[c]*wl + zb;
     }
-    
-    
+
+    pgc->start7S(p,p->ZSN,1);
+    pgc->start5V(p,p->ZSP,1);
+
     SLICELOOP4
     {
-        k=0;
+    // (the vertical ghost cells again: start7S and start5V copy the first and last value)
+    const double wl = WL(i,j), zb = d->bed(i,j);
+    k=0;
+    double *zn = p->ZSN + FIJK, *zp = p->ZSP + IJK;
 
-            p->ZSP[IJKm1] = p->ZP[KM1]*WL(i,j) + d->bed(i,j);
-            if(k-2>=p->kmin) p->ZSP[IJKm2] = p->ZP[KM2]*WL(i,j) + d->bed(i,j);
-            if(k-3>=p->kmin) p->ZSP[IJKm3] = p->ZP[KM3]*WL(i,j) + d->bed(i,j);
-        
-        k=p->knoz-1;
-
-            p->ZSP[IJKp1] = p->ZP[KP1]*WL(i,j) + d->bed(i,j);
-            if(k+2<p->kmin+p->kmax) p->ZSP[IJKp2] = p->ZP[KP2]*WL(i,j) + d->bed(i,j);
-            if(k+3<p->kmin+p->kmax) p->ZSP[IJKp3] = p->ZP[KP3]*WL(i,j) + d->bed(i,j);
+        for(int m=1; m<=3; ++m)
+        {
+        if(-m>=p->kmin) zn[-m] = p->ZN[marge-m]*wl + zb;
+        if(-m>=p->kmin) zp[-m] = p->ZP[marge-m]*wl + zb;
+        if(p->knoz+m<p->kmin+p->kmaxF) zn[p->knoz+m] = p->ZN[marge+p->knoz+m]*wl + zb;
+        if(p->knoz-1+m<p->kmin+p->kmax) zp[p->knoz-1+m] = p->ZP[marge+p->knoz-1+m]*wl + zb;
+        }
     }
 }
 

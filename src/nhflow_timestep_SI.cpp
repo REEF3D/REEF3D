@@ -48,16 +48,32 @@ double nhflow_timestep_SI::limit(lexer *p, fdm_nhf *d, ghostcell *pgc, double &d
 
     p->umax=p->vmax=p->wmax=p->viscmax=p->omegamax=0.0;
 
-    LOOP
-    WETDRY
+    // the largest value of a column first: the comparisons of different columns do not wait for each other
+    auto colmax = [&](const double *f, const int *fl, int n)
     {
-	p->umax=MAX(p->umax,fabs(d->U[IJK]));
-	p->vmax=MAX(p->vmax,fabs(d->V[IJK]));
-	p->wmax=MAX(p->wmax,fabs(d->W[IJK]));
-    }
+        double m=0.0;
+        for(int c=0; c<n; ++c)
+        {
+        const double v = fl[c]>0 ? fabs(f[c]) : 0.0;
+        m = v>m ? v : m;
+        }
+        return m;
+    };
 
-    FLOOP
-	p->omegamax=MAX(p->omegamax,fabs(d->omegaF[FIJK]));
+    SLICEBASELOOP
+    {
+    k=0;
+    const int q = IJK, qF = FIJK;
+
+        if(p->wet[IJ]==1)
+        {
+        p->umax = MAX(p->umax,colmax(d->U+q,p->flag4+q,p->knoz));
+        p->vmax = MAX(p->vmax,colmax(d->V+q,p->flag4+q,p->knoz));
+        p->wmax = MAX(p->wmax,colmax(d->W+q,p->flag4+q,p->knoz));
+        }
+
+    p->omegamax = MAX(p->omegamax,colmax(d->omegaF+qF,p->flag7+qF,p->knoz+1));
+    }
 
     // advective limit per cell (horizontal; the vertical advection is implicit), largest water depth
     LOOP

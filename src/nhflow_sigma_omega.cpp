@@ -35,25 +35,46 @@ Author: Hans Bihs
 
 void nhflow_sigma::omega_update(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL, double *U, double *V, double *W)
 { 
-    FLOOP
-    d->omegaF[FIJK] = 0.0;
-        
-        
     if(p->geo_curv==1)
-    LOOP
-    d->omegaF[FIJKp1] =   d->omegaF[FIJK]
-                        - p->DZN[KP]*(d->detadt(i,j) + nhflow_curv::divh(p,d->FEx,d->FEy,i,j,k));
-    
-    if(p->geo_curv==0)
-    LOOP
     {
-    d->omegaF[FIJKp1] =   d->omegaF[FIJK]
-                            
-                        - p->DZN[KP]*(d->detadt(i,j) 
-                            
-                        + (d->FEx[IJK] - d->FEx[Im1JK])/p->DXN[IP]  + (d->FEy[IJK] - d->FEy[IJm1K])/p->DYN[JP]*p->y_dir);
+        FLOOP
+        d->omegaF[FIJK] = 0.0;
+
+        LOOP
+        d->omegaF[FIJKp1] =   d->omegaF[FIJK]
+                            - p->DZN[KP]*(d->detadt(i,j) + nhflow_curv::divh(p,d->FEx,d->FEy,i,j,k));
     }
-    
+
+    if(p->geo_curv==0)
+    {
+    const int K = p->knoz;
+    const int si = p->jmax*p->kmax, sj = p->kmax;
+
+        SLICEBASELOOP
+        {
+        k=0;
+        const int q = IJK;
+        const int *fl = p->flag4+q, *f7 = p->flag7+FIJK;
+        const double *__restrict fx = d->FEx+q, *__restrict fw = d->FEx+q-si, *__restrict fy = d->FEy+q, *__restrict fs = d->FEy+q-sj;
+        const double *__restrict dz = p->DZN+marge;
+        double *__restrict o = d->omegaF+FIJK;
+        const double dx = p->DXN[IP], dy = p->DYN[JP], yd = p->y_dir, et = d->detadt(i,j);
+
+            for(int c=0; c<=K; ++c)
+            if(f7[c]>0)
+            o[c] = 0.0;
+
+        double w = o[0];
+
+            for(int c=0; c<K; ++c)
+            {
+            if(fl[c]>0)
+            o[c+1] = w - dz[c]*(et + (fx[c] - fw[c])/dx + (fy[c] - fs[c])/dy*yd);
+            w = o[c+1];
+            }
+        }
+    }
+
     // ship lock (lock.txt): the water of the ports leaves its layer through the faces above
     if(d->lock!=nullptr)
     d->lock->omega(p,d);
@@ -111,47 +132,39 @@ void nhflow_sigma::omega_update(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &WL,
     
     pgc->start7S(p,d->omegaF,17);
     
-    // ZSN
-    FLOOP
-    p->ZSN[FIJK] = p->ZN[KP]*WL(i,j) + d->bed(i,j);
-    
-    LOOP
-    p->ZSP[IJK]  = p->ZP[KP]*WL(i,j) + d->bed(i,j);
-    
+    // the heights of the cell faces and centres
+    SLICELOOP4
+    {
+    const double wl = WL(i,j), zb = d->bed(i,j);
+    k=0;
+    double *__restrict zn = p->ZSN + FIJK, *__restrict zp = p->ZSP + IJK;
+    const double *__restrict sn = p->ZN + marge, *__restrict sp = p->ZP + marge;
+
+        for(int c=0; c<=p->knoz; ++c)
+        zn[c] = sn[c]*wl + zb;
+
+        for(int c=0; c<p->knoz; ++c)
+        zp[c] = sp[c]*wl + zb;
+    }
+
     pgc->start7S(p,p->ZSN,1);
     pgc->start5V(p,p->ZSP,1);
-    
+
     SLICELOOP4
     {
-        k=0;
+    // (the vertical ghost cells again: start7S and start5V copy the first and last value)
+    const double wl = WL(i,j), zb = d->bed(i,j);
+    k=0;
+    double *zn = p->ZSN + FIJK, *zp = p->ZSP + IJK;
 
-            p->ZSN[FIJKm1] = p->ZN[KM1]*WL(i,j) + d->bed(i,j);
-            if(k-2>=p->kmin) p->ZSN[FIJKm2] = p->ZN[KM2]*WL(i,j) + d->bed(i,j);
-            if(k-3>=p->kmin) p->ZSN[FIJKm3] = p->ZN[KM3]*WL(i,j) + d->bed(i,j);
-        
-        k=p->knoz;
-
-            p->ZSN[FIJKp1] = p->ZN[KP1]*WL(i,j) + d->bed(i,j);
-            if(k+2<p->kmin+p->kmaxF) p->ZSN[FIJKp2] = p->ZN[KP2]*WL(i,j) + d->bed(i,j);
-            if(k+3<p->kmin+p->kmaxF) p->ZSN[FIJKp3] = p->ZN[KP3]*WL(i,j) + d->bed(i,j);
+        for(int m=1; m<=3; ++m)
+        {
+        if(-m>=p->kmin) zn[-m] = p->ZN[marge-m]*wl + zb;
+        if(-m>=p->kmin) zp[-m] = p->ZP[marge-m]*wl + zb;
+        if(p->knoz+m<p->kmin+p->kmaxF) zn[p->knoz+m] = p->ZN[marge+p->knoz+m]*wl + zb;
+        if(p->knoz-1+m<p->kmin+p->kmax) zp[p->knoz-1+m] = p->ZP[marge+p->knoz-1+m]*wl + zb;
+        }
     }
-    
-    
-    SLICELOOP4
-    {
-        k=0;
-
-            p->ZSP[IJKm1] = p->ZP[KM1]*WL(i,j) + d->bed(i,j);
-            if(k-2>=p->kmin) p->ZSP[IJKm2] = p->ZP[KM2]*WL(i,j) + d->bed(i,j);
-            if(k-3>=p->kmin) p->ZSP[IJKm3] = p->ZP[KM3]*WL(i,j) + d->bed(i,j);
-        
-        k=p->knoz-1;
-
-            p->ZSP[IJKp1] = p->ZP[KP1]*WL(i,j) + d->bed(i,j);
-            if(k+2<p->kmin+p->kmax) p->ZSP[IJKp2] = p->ZP[KP2]*WL(i,j) + d->bed(i,j);
-            if(k+3<p->kmin+p->kmax) p->ZSP[IJKp3] = p->ZP[KP3]*WL(i,j) + d->bed(i,j);
-    }
-    
 }
 
 

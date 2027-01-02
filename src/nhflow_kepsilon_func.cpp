@@ -30,6 +30,7 @@ Author: Hans Bihs
 
 nhflow_kepsilon_func::nhflow_kepsilon_func(lexer* p, fdm_nhf *d, ghostcell *pgc) : nhflow_rans_io(p,d), nhflow_kepsilon_bc(p)
 {
+    walls = &wcell;
     sst_a1 = 0.31;
 }
 
@@ -102,15 +103,20 @@ void nhflow_kepsilon_func::eddyvisc(lexer* p, fdm_nhf *d, ghostcell* pgc, vrans_
     // A564 1: + realizability,  nu_t <= T31 k/S   (same bound as k-omega A564 1)
     // A564 2: + SST/Bradshaw,   nu_t <= a1 k/(F2 S), with omega = eps/(cmu k)
     // SST: distance to the side walls with a wall function for F2 (computed once, nhflow_rans_io::walldist_h)
+    // the strain and rotation of Pk_update (the velocities of the same step)
+    if(p->A559==0)
+    strain_fields(p,d);
+
     if(p->A564==2)
     walldist_h(p,d,pgc);
 
     if(p->A560==1 || p->A560==21)
     LOOP
+    WETDRY
     {
         const double kval = MAX(KIN[IJK],0.0);
         // HLES split (A 561 1): the limiters with the vertical shear, as the production (Pk_update)
-        const double Sval = (p->A561==1) ? strainterm_v(p,d) : strainterm(p,d);
+        const double Sval = (p->A561==1) ? strainterm_v(p,d) : sqrt(SF[IJK]);
 
         double ev = EPS[IJK]>1.0e-20 ? p->cmu*kval*kval/EPS[IJK] : 0.0;
 
@@ -150,21 +156,26 @@ void nhflow_kepsilon_func::eddyvisc(lexer* p, fdm_nhf *d, ghostcell* pgc, vrans_
     // stabilization (Larsen & Fuhrman type): nu_t <= cmu k^2/eps * c1e Omega^2/(lambda2 c2e S^2)
     if(p->A565==0)
     LOOP
+    WETDRY
     d->EV[IJK] = d->EV0[IJK];
 
     if(p->A565==1)
     LOOP
+    WETDRY
     {
-    double Sij2_val = Sij2(p,d);
+    const double Sr = sqrt(SF[IJK]), Qr = sqrt(RF[IJK]);
+    const double Sij2_val = Sr*Sr;
 
 	if(Sij2_val>1.0e-20)
     d->EV[IJK] = MIN(d->EV0[IJK], p->cmu*MAX(KIN[IJK]*KIN[IJK]
                      /((EPS[IJK])>(1.0e-20)?(EPS[IJK]):(1.0e20)),0.0)
-                     *(ke_c_1e*Qij2(p,d))/(p->T42*ke_c_2e*Sij2_val));
+                     *(ke_c_1e*(Qr*Qr))/(p->T42*ke_c_2e*Sij2_val));
 
     else
     d->EV[IJK] = d->EV0[IJK];
     }
+
+    sf_on = false;      // new velocities in the next step
 
     // VRANS: eddy viscosity treatment inside porous structures (B 295 2)
     pvrans->eddyv_func(p,d);
@@ -183,7 +194,7 @@ void nhflow_kepsilon_func::kinsource(lexer *p, fdm_nhf *d, vrans_nhflow* pvrans)
 {	
     int count=0;
 
-    LOOP
+    NHFLOW_WETROWS(count)
     {
         if(WALLF[IJK]==0)
         {
@@ -240,7 +251,7 @@ void nhflow_kepsilon_func::epssource(lexer *p, fdm_nhf *d, vrans_nhflow* pvrans)
 {
     count=0;
     
-        LOOP
+        NHFLOW_WETROWS(count)
         {
         // destruction c2 eps/k eps with the same lower bound of k as the k equation. It was zero for k <= 1e-10: where k was
         // clipped to zero in one step (large implicit time steps), eps kept its value and took all k that came in by

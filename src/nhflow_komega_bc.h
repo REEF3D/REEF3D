@@ -25,8 +25,10 @@ Author: Hans Bihs
 
 #include"increment.h"
 #include"roughness.h"
+#include<vector>
 class fdm_nhf;
 class lexer;
+struct nhflow_wallcell;
 
 using namespace std;
 
@@ -41,6 +43,8 @@ public:
 	void wall_law_kin(lexer*,fdm_nhf*,double*,double*);
     void wall_law_kin_diss(lexer*,fdm_nhf*,double*);
 	void wall_law_omega(lexer*,fdm_nhf*,double*,double*);
+
+    const std::vector<nhflow_wallcell> *walls = nullptr;     // the cells with a wall function of this step (wallf_update)
 
 private:
 	double uplus,ks_plus,dist,ks,ustar,u_abs,eps_star,tau;

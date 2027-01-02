@@ -65,82 +65,233 @@ nhflow_strain::~nhflow_strain()
 
 void nhflow_strain::wallf_update(lexer *p, fdm_nhf *d, ghostcell *pgc, int *WALLF)
 {
-    double dist,ks,ut;
-    
-	LOOP
-	WALLF[IJK]=0;
-    
+    nhflow_wallcell w;
+    const double kappa=0.4;
+
+    wcell.clear();
+
     // wall cells: production and dissipation come from the wall function there (nhflow_wall.h:
     // the bed always, side and top walls with A519 2, none with B11 0)
     LOOP
-    if(nhflow_turb_wall(p,d,i,j,k,dist,ks,ut)==1)
-    WALLF[IJK]=1;
+    WALLF[IJK]=0;
+
+    w.n=0;
+    // (with the floor of k of A 623 also in the dry columns: epsilon, omega there are those of a column that gets wet)
+    ILOOP
+    JLOOP
+    if(N2S!=nullptr || nhflow_row_wet(p,i,j,w.n))
+    KLOOP
+    PCHECK
+    {
+        if(nhflow_turb_wall(p,d,i,j,k,w.dist,w.ks,w.ut)==1)
+        {
+        WALLF[IJK]=1;
+        w.i=i;
+        w.j=j;
+        w.k=k;
+        w.dk = 30.0*w.dist<w.ks ? w.ks/30.0 : w.dist;
+        w.up = (1.0/kappa)*MAX(1.0,log(30.0*(w.dk/w.ks)));
+        wcell.push_back(w);
+        }
+
+    ++w.n;
+    }
+}
+
+void nhflow_strain::strain_fields(lexer *p, fdm_nhf *d)
+{
+    if(sf_on)
+    return;
+
+    sf_on = true;
+
+    if(SF==nullptr)
+    {
+    p->Darray(SF,p->imax*p->jmax*(p->kmax+2));
+    p->Darray(RF,p->imax*p->jmax*(p->kmax+2));
+    }
+
+    SLICEBASELOOP
+    if(p->wet[IJ]!=0)
+    {
+        k=0;
+        const int q = IJK;
+
+        // a column of a Cartesian grid at once, the other columns cell by cell
+        if(p->geo_curv==0 && nhflow_col_cells(p,q)==p->knoz)
+        {
+        strain_column(p,d,q);
+        continue;
+        }
+
+        KLOOP
+        PCHECK
+        {
+        const double s = strainterm(p,d), r = rotationterm(p,d);
+        SF[IJK] = s*s;
+        RF[IJK] = r*r;
+        }
+    }
+}
+
+// SF and RF of the column i, j (q: its cell k = 0): the derivatives of nhflow_gradient as loops over the layers
+void nhflow_strain::strain_column(lexer *p, fdm_nhf *d, int q)
+{
+    const int K = p->knoz;
+    const int si = p->jmax*p->kmax, sj = p->kmax;
+    const int qF = ((i-p->imin)*p->jmax + (j-p->jmin))*p->kmaxF - p->kmin;
+    const bool yd = p->j_dir==1;
+
+    const double *__restrict sx = p->sigx + qF, *__restrict sy = p->sigy + qF;
+    const double *__restrict zp = p->DZP + marge, *__restrict zm = p->DZP + marge - 1;
+    const double sz = p->sigz[IJ];
+    const double ax = p->DXP[IP]+p->DXP[IM1], ay = p->DYP[JP]+p->DYP[JM1];
+    double *__restrict S = SF+q, *__restrict R = RF+q;
+
+    // the bed cell of the wall-function bed: d/dsigma from the log law (dfdsig_bed), b f
+    k=0;
+    const bool bed = bedwall(d->U);
+    double bn = 1.0;
+    const double WLval = d->WL(i,j);
+
+    if(bed)
+    {
+        const double kappa=0.4;
+        double ks = d->ks(i,j);
+
+        if(ks<=0.0)
+        ks=0.0001;
+
+        double z = 0.5*p->DZN[KP]*WLval;
+
+        if(30.0*z<ks)
+        z=ks/30.0;
+
+        bn = kappa*z*((1.0/kappa)*MAX(1.0,log(30.0*(z/ks))));
+    }
+
+    const double *__restrict U = d->U+q, *__restrict V = d->V+q, *__restrict W = d->W+q;
+
+    for(k=0; k<K; ++k)
+    {
+        const int c = k;
+        const double dz = zp[c]+zm[c];
+        const double gx = 0.5*(sx[c]+sx[c+1]);
+
+        double us = (U[c+1]-U[c-1])/dz;
+        double uz = sz*(U[c+1]-U[c-1])/dz;
+        double wz = sz*(W[c+1]-W[c-1])/dz;
+
+        if(c==0)
+        {
+        uz = sz*(U[c]-U[c-1])/zm[c];
+        wz = sz*(W[c]-W[c-1])/zm[c];
+
+            if(bed)
+            {
+            us = WLval*U[c]/bn;
+            uz = sz*us;
+            }
+        }
+
+        const double e11 = (U[c+si]-U[c-si])/ax + gx*us;
+        const double wx = (W[c+si]-W[c-si])/ax + gx*(W[c+1]-W[c-1])/dz;
+        const double e13 = uz + wx, o13 = uz - wx;
+
+        if(yd)
+        {
+        const double gy = 0.5*(sy[c]+sy[c+1]);
+        double vs = (V[c+1]-V[c-1])/dz;
+        double vz = sz*(V[c+1]-V[c-1])/dz;
+
+            if(c==0)
+            {
+            vz = sz*(V[c]-V[c-1])/zm[c];
+
+                if(bed)
+                {
+                vs = WLval*V[c]/bn;
+                vz = sz*vs;
+                }
+            }
+
+        const double e22 = (V[c+sj]-V[c-sj])/ay + gy*vs;
+        const double uy = (U[c+sj]-U[c-sj])/ay + gy*us;
+        const double vx = (V[c+si]-V[c-si])/ax + gx*vs;
+        const double wy = (W[c+sj]-W[c-sj])/ay + gy*(W[c+1]-W[c-1])/dz;
+        const double e12 = uy + vx, e23 = vz + wy, o12 = uy - vx, o23 = vz - wy;
+
+        S[c] = 2.0*e11*e11 + 2.0*e22*e22 + 2.0*wz*wz + e12*e12 + e13*e13 + e23*e23;
+        R[c] = o12*o12 + o13*o13 + o23*o23;
+        }
+
+        else
+        {
+        S[c] = 2.0*e11*e11 + 2.0*wz*wz + e13*e13;
+        R[c] = o13*o13;
+        }
+    }
 }
 
 void nhflow_strain::Pk_update(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
-    LOOP
+    sf_on = false;
+
+    // HLES split (A 561 1): the RANS model carries the 3D (bed-generated) turbulence, its production comes from
+    // the vertical shear only; the horizontal shear is mixed by the resolved eddies and nu_sgs (hles_update)
+    if(p->A561==1)
     {
-        if(p->j_dir==1)
+        LOOP
         {
-        s11 = dudx(d->U);
-        s22 = dvdy(d->V);
-        s33 = dwdz(d->W);
-        s12 = (dudy(d->U) + dvdx(d->V));
-        s13 = (dudz(d->U) + dwdx(d->W));
-        s23 = (dvdz(d->V) + dwdy(d->W));
-        }
-        
-        if(p->j_dir==0)
-        {
-        s11 = dudx(d->U);
-        s22 = 0.0;
-        s33 = dwdz(d->W);
-        s12 = 0.0;
-        s13 = (dudz(d->U) + dwdx(d->W));
-        s23 = 0.0;
-        }
-        
-        // HLES split (A 561 1): the RANS model carries the 3D (bed-generated) turbulence, its production comes from
-        // the vertical shear only; the horizontal shear is mixed by the resolved eddies and nu_sgs (hles_update)
-        if(p->A561==1)
-        {
-        s11 = s22 = s33 = s12 = 0.0;
         s13 = dudz(d->U);
         s23 = (p->j_dir==1) ? dvdz(d->V) : 0.0;
-        }
 
-        PK0[IJK] = d->EV0[IJK]*(2.0*s11*s11 + 2.0*s22*s22 + 2.0*s33*s33 + s12*s12 + s13*s13 + s23*s23);
-        PK[IJK]  =  d->EV[IJK]*(2.0*s11*s11 + 2.0*s22*s22 + 2.0*s33*s33 + s12*s12 + s13*s13 + s23*s23);
-        
-        // A 543: the energy the breaking viscosity vb (A 550) takes out of the mean flow becomes turbulence: the share
-        // A 543 of vb (2 s11^2 + 2 s22^2 + s12^2) as production of k (and of eps/omega through PK0). vb acts along
-        // the layers (A 556 < 1), so only the horizontal strain; the vertical mixing, the sediment diffusivity
-        // (EV0) and the bed shear of S 16 2 then come from k
-        if(p->A543>0.0 && p->A550>0 && p->A561!=1)
+        PK0[IJK] = d->EV0[IJK]*(s13*s13 + s23*s23);
+        PK[IJK]  =  d->EV[IJK]*(s13*s13 + s23*s23);
+        }
+    }
+
+    else
+    {
+    strain_fields(p,d);
+
+        LOOP
+        WETDRY
         {
+        PK0[IJK] = d->EV0[IJK]*SF[IJK];
+        PK[IJK]  =  d->EV[IJK]*SF[IJK];
+        }
+    }
+
+    // A 543: the energy the breaking viscosity vb (A 550) takes out of the mean flow becomes turbulence: the share
+    // A 543 of vb (2 s11^2 + 2 s22^2 + s12^2) as production of k (and of eps/omega through PK0). vb acts along
+    // the layers (A 556 < 1), so only the horizontal strain; the vertical mixing, the sediment diffusivity
+    // (EV0) and the bed shear of S 16 2 then come from k
+    if(p->A543>0.0 && p->A550>0 && p->A561!=1)
+    LOOP
+    {
         const double vbl = nhflow_vb_layer(p,d,i,j,k);
-        
-            if(vbl>0.0)
-            {
-            const double hs = dudx(d->U);
-            const double vs = (p->j_dir==1) ? dvdy(d->V) : 0.0;
-            const double cs = (p->j_dir==1) ? (dudy(d->U) + dvdx(d->V)) : 0.0;
-            const double pb = p->A543*vbl*(2.0*hs*hs + 2.0*vs*vs + cs*cs);
-            
-            PK[IJK]  += pb;
-            PK0[IJK] += pb;
-            }
-        }
 
-        // phase-averaged waves (SEASTATE, A 750 1): the energy of the breaking waves near the surface
-        if(d->wave!=nullptr)
+        if(vbl>0.0)
         {
-        const double pb = d->wave->production(p,d,i,j,k);
+        const double hs = dudx(d->U);
+        const double vs = (p->j_dir==1) ? dvdy(d->V) : 0.0;
+        const double cs = (p->j_dir==1) ? (dudy(d->U) + dvdx(d->V)) : 0.0;
+        const double pb = p->A543*vbl*(2.0*hs*hs + 2.0*vs*vs + cs*cs);
 
         PK[IJK]  += pb;
         PK0[IJK] += pb;
         }
+    }
+
+    // phase-averaged waves (SEASTATE, A 750 1): the energy of the breaking waves near the surface
+    if(d->wave!=nullptr)
+    LOOP
+    {
+        const double pb = d->wave->production(p,d,i,j,k);
+
+        PK[IJK]  += pb;
+        PK0[IJK] += pb;
     }
 }
 

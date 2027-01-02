@@ -76,4 +76,46 @@ inline double wave_exp(double x)
     return s*sc;
 }
 
+// sin(x) and cos(x), branch-free as wave_exp: x = n pi/2 + r with pi/2 in three parts, |r| <= pi/4, the Taylor series of
+// sin to r^15 and cos to r^16, the quadrant from the low bits of n. |x| < 1e6 (no check): absolute error within 2e-16
+// plus the 1e-16 |x| of the argument itself
+inline void wave_sincos(double x, double &sn, double &cs)
+{
+    const double shift = 6755399441055744.0;           // 1.5 * 2^52
+    const double kd = x*0.63661977236758134308 + shift;
+    const double n = kd - shift;
+    const double r = ((x - n*1.57079632673412561417e+00) - n*6.07710050630396597660e-11) - n*2.02226624879595063154e-21;
+    const double r2 = r*r;
+
+    double s = -1.0/1307674368000.0;
+    s = s*r2 + 1.0/6227020800.0;
+    s = s*r2 - 1.0/39916800.0;
+    s = s*r2 + 1.0/362880.0;
+    s = s*r2 - 1.0/5040.0;
+    s = s*r2 + 1.0/120.0;
+    s = s*r2 - 1.0/6.0;
+    s = r + r*r2*s;
+
+    double c = 1.0/20922789888000.0;
+    c = c*r2 - 1.0/87178291200.0;
+    c = c*r2 + 1.0/479001600.0;
+    c = c*r2 - 1.0/3628800.0;
+    c = c*r2 + 1.0/40320.0;
+    c = c*r2 - 1.0/720.0;
+    c = c*r2 + 1.0/24.0;
+    c = c*r2 - 0.5;
+    c = 1.0 + r2*c;
+
+    // n mod 4: odd: sin and cos exchanged; the signs: sin from bit 1, cos from bit 1 of n+1
+    std::uint64_t ki,is,ic;
+    std::memcpy(&ki,&kd,sizeof(ki));
+    std::memcpy(&is,&s,sizeof(is));
+    std::memcpy(&ic,&c,sizeof(ic));
+    const std::uint64_t odd = 0u - (ki & 1u);
+    const std::uint64_t a = ((ic & odd) | (is & ~odd)) ^ ((ki & 2u) << 62);
+    const std::uint64_t b = ((is & odd) | (ic & ~odd)) ^ (((ki + 1u) & 2u) << 62);
+    std::memcpy(&sn,&a,sizeof(sn));
+    std::memcpy(&cs,&b,sizeof(cs));
+}
+
 #endif

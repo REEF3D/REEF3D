@@ -25,6 +25,7 @@ Author: Hans Bihs
 #include"fdm_nhf.h"
 #include"nhflow_scalar_advec_CDS2.h"
 #include"nhflow_curv.h"
+#include"nhflow_turb_rows.h"
 
 
 // curvilinear grid (G 50): the face velocities along the face normals (as nhflow_scalar_advec_CDS2: the
@@ -147,6 +148,87 @@ void nhflow_scalar_ifou::start_advective(lexer* p, fdm_nhf *d, double *F, int ip
     // Written as per-face upwind flux divergence minus F*div(face velocities):
     //   M.p = (u1+ - u2-)/dx + ...,  M.s = -u1+/dx,  M.n = u2-/dx
     // -> row sum zero (constants preserved), M-matrix (positivity), no spurious F*dD/dt source.
+    // one Cartesian grid: the rows of a column at once (every cell of it a fluid cell), the face velocities of
+    // nhflow_scalar_advec_CDS2
+    if(p->geo_curv==0)
+    {
+    const int K = p->knoz;
+    const int si = p->jmax*p->kmax, sj = p->kmax;
+    const bool yd = p->j_dir==1;
+    bool all = true;
+
+        SLICEBASELOOP
+        {
+        k=0;
+        const int m = nhflow_col_cells(p,IJK);
+        all = all && (m==K || m==0);
+        }
+
+        if(all)
+        {
+        double *Mp=d->M.p.data(), *Mn=d->M.n.data(), *Ms=d->M.s.data(), *Mw=d->M.w.data(), *Me=d->M.e.data();
+        double *Mt=d->M.t.data(), *Mb=d->M.b.data();
+        const auto *DF = p->DF;
+
+            count=0;
+            SLICEBASELOOP
+            {
+            k=0;
+            const int q = IJK;
+
+                if(nhflow_col_cells(p,q)==0)
+                continue;
+
+                // a dry column: the identity in the end (nhflow_turb_matrix_bc)
+                if(p->wet[IJ]==0)
+                {
+                count += K;
+                continue;
+                }
+
+            const double *__restrict u = U+q, *__restrict v = V+q, *__restrict w = W+FIJK;
+            const auto *df = DF+q;
+            double *__restrict mp = Mp+count, *__restrict mn = Mn+count, *__restrict ms = Ms+count, *__restrict mw = Mw+count;
+            double *__restrict me = Me+count, *__restrict mt = Mt+count, *__restrict mb = Mb+count;
+            const double *__restrict zn = p->DZN+marge;
+            const double dx = p->DXN[IP], dy = p->DYN[JP], h = p->WL[IJ]>1.0e-20 ? p->WL[IJ] : 1.0e20;
+
+            // no flux into solid or dry neighbours inside the domain; the global x boundaries stay open
+            const bool xs = i+p->origin_i>0, xn = i+p->origin_i<p->gknox-1;
+            const bool ye = j+p->origin_j==0 && p->periodic2==0, yw = j+p->origin_j==p->gknoy-1 && p->periodic2==0;
+
+                for(int c=0; c<K; ++c)
+                {
+                const double u1 = 0.5*(u[c]+u[c-si]), u2 = 0.5*(u[c]+u[c+si]);
+                const double up = (u1>0.0 && !(xs && df[c-si]<0)) ? u1 : 0.0;
+                const double um = (u2<0.0 && !(xn && df[c+si]<0)) ? u2 : 0.0;
+                const double dz = zn[c]*h;
+                const double wp = w[c]>0.0 ? w[c] : 0.0, wm = w[c+1]<0.0 ? w[c+1] : 0.0;
+
+                    double vp=0.0, vm=0.0;
+
+                    if(yd)
+                    {
+                    const double v1 = 0.5*(v[c]+v[c-sj]), v2 = 0.5*(v[c]+v[c+sj]);
+                    vp = (v1>0.0 && !(ye || df[c-sj]<0)) ? v1 : 0.0;
+                    vm = (v2<0.0 && !(yw || df[c+sj]<0)) ? v2 : 0.0;
+                    }
+
+                mp[c] = (up - um)/dx + (vp - vm)/dy + (wp - wm)/dz;
+                ms[c] = -up/dx;
+                mn[c] =  um/dx;
+                me[c] = -vp/dy;
+                mw[c] =  vm/dy;
+                mb[c] = -wp/dz;
+                mt[c] =  wm/dz;
+                }
+
+            count += K;
+            }
+        return;
+        }
+    }
+
     double up1,um2,vp1,vm2,wp1,wm2;
     double dxc,dyc,dzc;
     

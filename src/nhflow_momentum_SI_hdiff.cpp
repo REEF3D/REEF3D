@@ -119,6 +119,19 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
         return sqrt(2.0)*h/sqrt(h*h*h*h + hv4)*uh;
     };
 
+    // the rows of the systems by columns: fn(q), q the index (IJK) of the cell k = 0; the wet columns only (a dry one has
+    // no open face: its row is W x = 0)
+    const int si = p->jmax*p->kmax, sj = p->j_dir==1 ? p->kmax : 0;
+    auto columns = [&](auto &&fn)
+    {
+        SLICELOOP4
+        if(p->wet[IJ]==1)
+        {
+        k=0;
+        fn((size_t)(IJK));
+        }
+    };
+
     // the cell area (the weight of a row) and the face lengths
     auto area = [&]() { return curv ? p->AREA2D[IJ] : p->DXN[IP]*(p->j_dir==1 ? p->DYN[JP] : 1.0); };
 
@@ -128,8 +141,13 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
     const bool open = fl(i,j) && fl(i+1,j);
     const double r = open ? dt*(curv ? p->LEN1[IJ] : (p->j_dir==1 ? p->DYN[JP] : 1.0))/fdn(p,1,i,j) : 0.0;
 
-        for(k=0;k<K;++k)
-        fx[IJK] = open ? r*0.5*(d->VISC[IJK] + EVh[IJK] + d->VISC[Ip1JK] + EVh[Ip1JK]) : 0.0;
+    k=0;
+    const int q = IJK;
+    const double *__restrict v = d->VISC+q, *__restrict e = EVh+q;
+    double *__restrict f = fx.data()+q;
+
+        for(int c=0;c<K;++c)
+        f[c] = open ? r*0.5*(v[c] + e[c] + v[c+si] + e[c+si]) : 0.0;
     }
 
     if(p->j_dir==1)
@@ -138,8 +156,13 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
     const bool open = fl(i,j) && fl(i,j+1);
     const double r = open ? dt*(curv ? p->LEN2[IJ] : p->DXN[IP])/fdn(p,2,i,j) : 0.0;
 
-        for(k=0;k<K;++k)
-        fy[IJK] = open ? r*0.5*(d->VISC[IJK] + EVh[IJK] + d->VISC[IJp1K] + EVh[IJp1K]) : 0.0;
+    k=0;
+    const int q = IJK;
+    const double *__restrict v = d->VISC+q, *__restrict e = EVh+q;
+    double *__restrict f = fy.data()+q;
+
+        for(int c=0;c<K;++c)
+        f[c] = open ? r*0.5*(v[c] + e[c] + v[c+sj] + e[c+sj]) : 0.0;
     }
 
     exchangeF(p,pgc,fx.data());
@@ -150,32 +173,62 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
     std::vector<char> on(ns,1);
 
     SLICELOOP4
+    if(p->wet[IJ]==1)
     {
     const double W = area();
     const bool ac = act();
 
-        for(k=0;k<K;++k)
-        {
-        D[IJK] = W + fx[IJK] + fx[Im1JK] + (p->j_dir==1 ? fy[IJK] + fy[IJm1K] : 0.0);
+    k=0;
+    const size_t q = IJK;
+    const double h = WL0(i,j);
+    // (the factor of vel in a film)
+    const double sf = h>=ht ? 1.0 : sqrt(2.0)*h/sqrt(h*h*h*h + hv4);
+    {
+    const double *__restrict fe = fx.data()+q, *__restrict fw = fx.data()+q-si, *__restrict fn = fy.data()+q, *__restrict fs = fy.data()+q-sj;
+    double *__restrict Dq = D.data()+q;
+    const bool yd = p->j_dir==1;
+    for(int c=0;c<K;++c)
+    Dq[c] = W + fe[c] + fw[c] + (yd ? fn[c] + fs[c] : 0.0);
+    }
 
-            for(int a=0; a<nc; ++a)
-            hdX[a][IJK] = ac ? vel(comp[cl[a]][PIJK]) : 0.0;
+        for(int a=0; a<nc; ++a)
+        {
+        const double *__restrict A = comp[cl[a]] + PIJK;
+        double *__restrict X = hdX[a].data()+q;
+
+            if(!ac)
+            for(int c=0;c<K;++c)
+            X[c] = 0.0;
+
+            else if(h>=ht)
+            for(int c=0;c<K;++c)
+            X[c] = A[c]/h;
+
+            else
+            for(int c=0;c<K;++c)
+            X[c] = sf*A[c];
         }
     }
 
     // A x: W x + sum_f c_f (x - x_nb); x with its halo
-    auto apply = [&](const std::vector<double> &x, std::vector<double> &y)
+    auto apply = [&](const std::vector<double> &xv, std::vector<double> &yv)
     {
-        SLICELOOP4
-        for(k=0;k<K;++k)
+        const bool yd = p->j_dir==1;
+
+        columns([&](size_t q)
         {
-        double s = D[IJK]*x[IJK] - fx[IJK]*x[Ip1JK] - fx[Im1JK]*x[Im1JK];
+        const double *__restrict x = xv.data()+q, *__restrict Dq = D.data()+q;
+        const double *__restrict fe = fx.data()+q, *__restrict fw = fx.data()+q-si, *__restrict fn = fy.data()+q, *__restrict fs = fy.data()+q-sj;
+        double *__restrict y = yv.data()+q;
 
-            if(p->j_dir==1)
-            s -= fy[IJK]*x[IJp1K] + fy[IJm1K]*x[IJm1K];
+            if(yd)
+            for(int c=0;c<K;++c)
+            y[c] = Dq[c]*x[c] - fe[c]*x[c+si] - fw[c]*x[c-si] - (fn[c]*x[c+sj] + fs[c]*x[c-sj]);
 
-        y[IJK] = s;
-        }
+            else
+            for(int c=0;c<K;++c)
+            y[c] = Dq[c]*x[c] - fe[c]*x[c+si] - fw[c]*x[c-si];
+        });
     };
 
     for(int a=0; a<nc; ++a)
@@ -184,21 +237,25 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
     exchangeC(p,pgc,hdX[a].data());
     apply(hdX[a],Ap);
 
-        SLICELOOP4
+    double *__restrict sb = &bb[a*K], *__restrict sz = &rz[a*K], *__restrict sr = &red[a*K];
+
+        columns([&](size_t q)
         {
         const double W = area();
+        const double *__restrict x = hdX[a].data()+q, *__restrict y = Ap.data()+q, *__restrict Dq = D.data()+q;
+        double *__restrict R = hdR[a].data()+q, *__restrict P = hdP[a].data()+q;
 
-            for(k=0;k<K;++k)
+            for(int c=0;c<K;++c)
             {
-            const double b = W*hdX[a][IJK];
-            const double r = b - Ap[IJK];
-            hdR[a][IJK] = r;
-            hdP[a][IJK] = r/D[IJK];
-            bb[a*K+k] += b*b;
-            rz[a*K+k] += r*r/D[IJK];
-            red[a*K+k] += r*r;
+            const double b = W*x[c];
+            const double r = b - y[c];
+            R[c] = r;
+            P[c] = r/Dq[c];
+            sb[c] += b*b;
+            sz[c] += r*r/Dq[c];
+            sr[c] += r*r;
             }
-        }
+        });
     }
 
     // (b.b, r.r, r.z): one reduction
@@ -235,9 +292,14 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
         exchangeC(p,pgc,hdP[a].data());
         apply(hdP[a],hdA[a]);
 
-            SLICELOOP4
-            for(k=0;k<K;++k)
-            pap[a*K+k] += hdP[a][IJK]*hdA[a][IJK];
+        double *__restrict sp = &pap[a*K];
+
+            columns([&](size_t q)
+            {
+            const double *__restrict P = hdP[a].data()+q, *__restrict A = hdA[a].data()+q;
+            for(int c=0;c<K;++c)
+            sp[c] += P[c]*A[c];
+            });
         }
 
         MPI_Allreduce(MPI_IN_PLACE,pap.data(),ns,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
@@ -252,16 +314,23 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
         {
         const std::vector<double> &Ap = hdA[a];
 
-            SLICELOOP4
-            for(k=0;k<K;++k)
+        const double *__restrict al = &alpha[a*K];
+        double *__restrict sr = &rr[a*K], *__restrict sz = &rzn[a*K];
+
+            columns([&](size_t q)
             {
-            const double al = alpha[a*K+k];
-            hdX[a][IJK] += al*hdP[a][IJK];
-            const double r = hdR[a][IJK] - al*Ap[IJK];
-            hdR[a][IJK] = r;
-            rr[a*K+k] += r*r;
-            rzn[a*K+k] += r*r/D[IJK];
-            }
+            const double *__restrict P = hdP[a].data()+q, *__restrict A = Ap.data()+q, *__restrict Dq = D.data()+q;
+            double *__restrict X = hdX[a].data()+q, *__restrict R = hdR[a].data()+q;
+
+                for(int c=0;c<K;++c)
+                {
+                X[c] += al[c]*P[c];
+                const double r = R[c] - al[c]*A[c];
+                R[c] = r;
+                sr[c] += r*r;
+                sz[c] += r*r/Dq[c];
+                }
+            });
         }
 
         {
@@ -284,18 +353,21 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
         if(on[s] && rr[s]<=p->N44*p->N44*bb[s])
         on[s] = 0;
 
+        for(int s=0; s<ns; ++s)
+        pap[s] = rz[s]>0.0 ? rzn[s]/rz[s] : 0.0;        // beta
+
         for(int a=0; a<nc; ++a)
-        SLICELOOP4
-        for(k=0;k<K;++k)
         {
-        const int s = a*K+k;
-            if(on[s])
+        const double *__restrict beta = &pap[a*K];
+        const char *__restrict onk = &on[a*K];
+
+            columns([&](size_t q)
             {
-            const double beta = rz[s]>0.0 ? rzn[s]/rz[s] : 0.0;
-            hdP[a][IJK] = hdR[a][IJK]/D[IJK] + beta*hdP[a][IJK];
-            }
-            else
-            hdP[a][IJK] = 0.0;
+            const double *__restrict R = hdR[a].data()+q, *__restrict Dq = D.data()+q;
+            double *__restrict P = hdP[a].data()+q;
+            for(int c=0;c<K;++c)
+            P[c] = onk[c] ? R[c]/Dq[c] + beta[c]*P[c] : 0.0;
+            });
         }
 
         for(int s=0; s<ns; ++s)
@@ -309,10 +381,19 @@ void nhflow_momentum_SI::hdiffusion_implicit(lexer *p, fdm_nhf *d, ghostcell *pg
 
         SLICELOOP4
         if(act())
-        for(k=0;k<K;++k)
         {
-        const double u0 = vel(A[PIJK]);
-        A[PIJK] += WL0(i,j)*(hdX[a][IJK] - u0);
+        k=0;
+        const double h = WL0(i,j);
+        const double *__restrict X = hdX[a].data() + IJK;
+        double *__restrict Aq = A + PIJK;
+
+            if(h>=ht)
+            for(int c=0;c<K;++c)
+            Aq[c] += h*(X[c] - Aq[c]/h);
+
+            else
+            for(int c=0;c<K;++c)
+            Aq[c] += h*(X[c] - vel(Aq[c]));
         }
     }
 

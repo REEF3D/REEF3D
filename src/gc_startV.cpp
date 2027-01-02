@@ -90,6 +90,35 @@ void gcbl_reset_all(lexer *p)
     p->gcbl_count[n]=-2;
 }
 
+// a column of types 4, 5, 7 without a flagged horizontal neighbour (and without a cell that is not fluid) has only its
+// bed and top cells in the lists (true: added); flag, kmax, nk: flag4 and the cells or flag7 and the cell faces
+static bool gcbl_inner(const lexer *p, const int *flag, int kmax, int nk, bool ydir, std::vector<int> &L, int i, int j)
+{
+    const int sj = kmax, si = p->jmax*kmax;
+    const int *f = flag + (i-p->imin)*si + (j-p->jmin)*sj - p->kmin;
+    int ns=0;
+
+    for(int k=0; k<nk; ++k)
+    ns |= (f[k]<=0) | (f[k-si]<0) | (f[k+si]<0);
+
+    if(ydir)
+    for(int k=0; k<nk; ++k)
+    ns |= (f[k-sj]<0) | (f[k+sj]<0);
+
+    if(ns!=0)
+    return false;
+
+    const bool lo = f[-1]<0, up = f[nk]<0;
+
+    if(lo || (up && nk==1))
+    L.insert(L.end(),{i,j,0,0});
+
+    if(up && nk>1)
+    L.insert(L.end(),{i,j,nk-1,0});
+
+    return true;
+}
+
 static void gcbl_build_impl(lexer *p, int type, int &i, int &j, int &k)
 {
     // during initialisation (count==0) flags may still change: always rebuild
@@ -124,7 +153,10 @@ static void gcbl_build_impl(lexer *p, int type, int &i, int &j, int &k)
     }
 
     if(type==4)
-    LOOP
+    SLICEBASELOOP
+    if(!gcbl_inner(p,p->flag4,p->kmax,p->knoz,true,L,i,j))
+    KLOOP
+    PCHECK
     {
     const int h = (p->flag4[Im1JK]<0 || p->flag4[Ip1JK]<0 || p->flag4[IJm1K]<0 || p->flag4[IJp1K]<0) ? 1 : 0;
     if(h==1 || p->flag4[IJKm1]<0 || p->flag4[IJKp1]<0)
@@ -132,7 +164,10 @@ static void gcbl_build_impl(lexer *p, int type, int &i, int &j, int &k)
     }
 
     if(type==7)
-    FLOOP
+    SLICEBASELOOP
+    if(!gcbl_inner(p,p->flag7,p->kmaxF,p->knoz+1,true,L,i,j))
+    FKLOOP
+    FPCHECK
     {
     const int h = (p->flag7[FIm1JK]<0 || p->flag7[FIp1JK]<0 || p->flag7[FIJm1K]<0 || p->flag7[FIJp1K]<0) ? 1 : 0;
     if(h==1 || p->flag7[FIJKm1]<0 || p->flag7[FIJKp1]<0)
@@ -143,7 +178,10 @@ static void gcbl_build_impl(lexer *p, int type, int &i, int &j, int &k)
     // V-type sweeps that use it (start4V, start5V) are skipped for j_dir 0, so a cell with only flagged y neighbours
     // (in 1D every cell) has nothing to do but the vertical ones: the same assignments in the same order
     if(type==5)
-    LOOP
+    SLICEBASELOOP
+    if(!gcbl_inner(p,p->flag4,p->kmax,p->knoz,false,L,i,j))
+    KLOOP
+    PCHECK
     {
     const int h = (p->flag4[Im1JK]<0 || p->flag4[Ip1JK]<0) ? 1 : 0;
     if(h==1 || p->flag4[IJKm1]<0 || p->flag4[IJKp1]<0)
@@ -152,7 +190,27 @@ static void gcbl_build_impl(lexer *p, int type, int &i, int &j, int &k)
 
     // type 6: the copies of start7S as (ghost, cell) index pairs, in the order of the sweep over the type 7 list
     if(type==6)
-    FLOOP
+    SLICEBASELOOP
+    {
+    // (a column as in gcbl_inner: the cells below the bed and above the surface alone)
+    std::vector<int> bt;
+
+        if(gcbl_inner(p,p->flag7,p->kmaxF,p->knoz+1,true,bt,i,j))
+        {
+        k=0;
+        const int c = FIJK;
+
+            if(p->flag7[c-1]<0)
+            L.insert(L.end(),{c-1,c});
+
+            if(p->flag7[c+p->knoz+1]<0)
+            L.insert(L.end(),{c+p->knoz+1,c+p->knoz});
+
+        continue;
+        }
+
+    FKLOOP
+    FPCHECK
     {
     const int c = FIJK;
     const int nb[6] = {FIm1JK, FIp1JK, FIJm1K, FIJp1K, FIJKm1, FIJKp1};
@@ -160,6 +218,7 @@ static void gcbl_build_impl(lexer *p, int type, int &i, int &j, int &k)
         for(int m=0; m<6; ++m)
         if(p->flag7[nb[m]]<0 && (m>3 || nhflow_solid_map::nearest(p,c/p->kmaxF,nb[m]/p->kmaxF)))
         {L.push_back(nb[m]); L.push_back(c);}
+    }
     }
 
     p->gcbl_count[type]=p->count;

@@ -529,9 +529,8 @@ void wave_lib_irregular_1st::group_k()
     shm.assign(M,0.0);
 }
 
-// cosh / sinh ratios at z of the distinct k (uch, ush) and, unless every component has its own
-// k, of the components (chm, shm); returns the arrays per component
-void wave_lib_irregular_1st::vertical_c(double z, const double *&ch, const double *&sh)
+// cosh / sinh ratios at z of the distinct k (uch, ush)
+void wave_lib_irregular_1st::vertical_u(double z)
 {
     const int U=int(uK.size());
     const double *K=uK.data(), *em=uem.data(), *inv=uinv.data();
@@ -556,14 +555,22 @@ void wave_lib_irregular_1st::vertical_c(double z, const double *&ch, const doubl
         c[j] = (e + r)*inv[j];
         s[j] = (e - r)*inv[j];
     }
-    
+}
+
+// the ratios of vertical_u per component: unless every component has its own k, expanded to chm, shm
+void wave_lib_irregular_1st::vertical_c(double z, const double *&ch, const double *&sh)
+{
+    vertical_u(z);
+
+    const double *c=uch.data(), *s=ush.data();
+
     if(u_id)
     {
         ch = c;
         sh = s;
         return;
     }
-    
+
     const int M=Nw;
     const int *g=iu.data();
     for(int m=0;m<M;++m)
@@ -718,50 +725,60 @@ void wave_lib_irregular_1st::wave_uvw_c(lexer *p, int q, double z, double &u, do
 
 void wave_lib_irregular_1st::uvw_c(int q, double z, bool jd, double &u, double &v, double &w)
 {
-    const int M=Nw;
-    const float *cs=&cS[size_t(q)*M], *ss=&sS[size_t(q)*M];
-    const double *ch, *sh;
-    vertical_c(z,ch,sh);
+    const int U=int(uK.size());
 
-    // phases of the column, once for its levels
-    if(q!=ph_q || cache_t!=ph_t)
+    // the column once for its levels: the amplitudes times the phases, summed over the components with the same k (the
+    // directions of a directional sea). The sum at a level then runs over the distinct k alone, e.g. 36 of them instead
+    // of 36 x 9 components
+    if(q!=ph_q || cache_t!=ph_t || int(ph_u.size())!=U)
     {
-        ph_c.resize(M);
-        ph_s.resize(M);
-        
+        const int M=Nw;
+        const float *cs=&cS[size_t(q)*M], *ss=&sS[size_t(q)*M];
+        const double *A1=Au.data(), *A2=Av.data(), *A3=Aw.data();
+        const int *g=iu.data();
+
+        ph_u.assign(U,0.0);
+        ph_v.assign(U,0.0);
+        ph_w.assign(U,0.0);
+
         for(int m=0;m<M;++m)
         {
-        ph_c[m] = cs[m]*cT[m] - ss[m]*sT[m];
-        ph_s[m] = ss[m]*cT[m] + cs[m]*sT[m];
+        const double pc = cs[m]*cT[m] - ss[m]*sT[m];
+        const double ps = ss[m]*cT[m] + cs[m]*sT[m];
+        ph_u[g[m]] += A1[m]*pc;
+        ph_v[g[m]] += A2[m]*pc;
+        ph_w[g[m]] += A3[m]*ps;
         }
-        
+
         ph_q = q;
         ph_t = cache_t;
     }
-    const double *pc=ph_c.data(), *ps=ph_s.data();
-    const double *A1=Au.data(), *A2=Av.data(), *A3=Aw.data();
+
+    vertical_u(z);
+
+    const double *c=uch.data(), *s=ush.data();
+    const double *pu=ph_u.data(), *pv=ph_v.data(), *pw=ph_w.data();
 
     double au=0.0, av=0.0, aw=0.0;
-    
+
     if(jd)
     {
         #pragma omp simd reduction(+:au,av,aw)
-        for(int m=0;m<M;++m)
+        for(int j=0;j<U;++j)
         {
-            const double c = ch[m]*pc[m];
-            au += A1[m]*c;
-            av += A2[m]*c;
-            aw += A3[m]*sh[m]*ps[m];
+            au += c[j]*pu[j];
+            av += c[j]*pv[j];
+            aw += s[j]*pw[j];
         }
     }
     else
     {
         // 2D: v is not used (iowave)
         #pragma omp simd reduction(+:au,aw)
-        for(int m=0;m<M;++m)
+        for(int j=0;j<U;++j)
         {
-            au += A1[m]*ch[m]*pc[m];
-            aw += A3[m]*sh[m]*ps[m];
+            au += c[j]*pu[j];
+            aw += s[j]*pw[j];
         }
     }
 
@@ -859,14 +876,48 @@ void wave_lib_irregular_1st::wave_comp_update()
     if(!foc_x.empty())
     cache_t = -1.0e300;   // the time phases hold ei, which follows k
     
-    for(int q=0;q<N;++q)
+    {
+    // k cos(beta), k sin(beta)
+    std::vector<double> kx(M), ky(M);
+    double kmax=0.0, rmax=0.0;
     for(int m=0;m<M;++m)
     {
-        const double a = ki[m]*(cosbeta[m]*cache_x[q] + sinbeta[m]*cache_y[q]);
-        cS[size_t(q)*M+m] = float(cos(a));
-        sS[size_t(q)*M+m] = float(sin(a));
+        kx[m] = ki[m]*cosbeta[m];
+        ky[m] = ki[m]*sinbeta[m];
+        kmax = fmax(kmax,fabs(ki[m]));
     }
-    
+    for(int q=0;q<N;++q)
+    rmax = fmax(rmax,fabs(cache_x[q])+fabs(cache_y[q]));
+
+    const double *kxp=kx.data(), *kyp=ky.data();
+    const bool fast = kmax*rmax<1.0e6;     // the range of wave_sincos
+
+    for(int q=0;q<N;++q)
+    {
+        const double xq=cache_x[q], yq=cache_y[q];
+        float *c=&cS[size_t(q)*M], *s=&sS[size_t(q)*M];
+
+        if(fast)
+        {
+            #pragma omp simd
+            for(int m=0;m<M;++m)
+            {
+            double sn,cs;
+            wave_sincos(kxp[m]*xq + kyp[m]*yq,sn,cs);
+            c[m] = float(cs);
+            s[m] = float(sn);
+            }
+        }
+        else
+        for(int m=0;m<M;++m)
+        {
+            const double a = kxp[m]*xq + kyp[m]*yq;
+            c[m] = float(cos(a));
+            s[m] = float(sin(a));
+        }
+    }
+    }
+
     for(int m=0;m<M;++m)
     {
         em2kd[m]  = exp(-2.0*ki[m]*wdt);

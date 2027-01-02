@@ -76,7 +76,7 @@ public:
     
     lexer *p;
     
-private:
+protected:
     bool bedwall(const double*);
     double dfdsig_bed(const double*);
     double dfdsig_c(const double*);

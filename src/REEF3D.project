@@ -643,6 +643,7 @@
           <VirtualDirectory Name="SST"/>
           <VirtualDirectory Name="Strain">
             <File Name="nhflow_strain.h"/>
+            <File Name="nhflow_turb_rows.h"/>
             <File Name="nhflow_wall.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="LES">
