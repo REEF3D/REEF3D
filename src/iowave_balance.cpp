@@ -52,10 +52,19 @@ Architect: Hans Bihs
 //
 // Called by a free surface that knows its water (PIC, pic_f::water_balance).
 
+// the wave period; waves reconstructed from a record (B 92 51 to 53) need no B 93: the middle of their frequencies
+static double balance_period(lexer *p)
+{
+    if(p->wT>0.0)
+    return p->wT;
+
+    return p->ww_s+p->ww_e>0.0 ? 4.0*PI/(p->ww_s+p->ww_e) : 0.0;
+}
+
 bool iowave::balance_applies(lexer *p) const
 {
-    // periodic and irregular waves; a solitary wave brings its water, paddles and coupled waves their own motion
-    const bool wave = (p->B92>=1 && p->B92<=8) || p->B92==11 || p->B92==70 || (p->B92>=31 && p->B92<=33);
+    // periodic and irregular waves, also from a record; a solitary wave brings its water, paddles and coupled waves their own motion
+    const bool wave = (p->B92>=1 && p->B92<=8) || p->B92==11 || p->B92==70 || (p->B92>=31 && p->B92<=33) || (p->B92>=51 && p->B92<=53);
 
     return p->B90>0 && p->B98>=2 && p->B98<=4 && p->B89==0 && wave
         && p->B99==0 && beach_relax==0                      // closed at the other end
@@ -96,7 +105,7 @@ void iowave::water_balance(lexer *p, ghostcell *pgc, double surplus, double area
 
     if(s1>0.0)
     {
-        bal_t = MIN(bal_t+p->dt, 20.0*p->wT);
+        bal_t = MIN(bal_t+p->dt, 20.0*balance_period(p));
         bal_q += (s0/s1 - bal_q)*MIN(p->dt/bal_t,1.0);
     }
 
@@ -108,7 +117,7 @@ void iowave::water_balance(lexer *p, ghostcell *pgc, double surplus, double area
     {
         // the water goes up and down with every wave: mean over about three periods, a steady current
         const double um = 0.05*sqrt(9.81*p->wd);
-        bal_mean += (surplus-bal_mean)*MIN(p->dt/MIN(3.0*p->wT,0.5*T),1.0);
+        bal_mean += (surplus-bal_mean)*MIN(p->dt/MIN(3.0*balance_period(p),0.5*T),1.0);
         bal_cur += MAX(-um, MIN(um,-bal_mean/(bal_width*p->wd*T)));
     }
 
@@ -147,8 +156,9 @@ void iowave::water_balance_state(std::vector<double> &v, bool restore)
 // B 98 3, 4: the mass transport of the wave theory at the boundary, mean over one period, or 64 of the spectrum
 double iowave::balance_transport(lexer *p, ghostcell *pgc)
 {
-    const bool irr = p->B92>30 && p->B92<40;
-    const double T0 = irr ? 64.0*p->wTp : p->wT;
+    const bool rec = p->B92>50 && p->B92<54;
+    const bool irr = (p->B92>30 && p->B92<40) || rec;
+    const double T0 = rec ? 64.0*balance_period(p) : (irr ? 64.0*p->wTp : p->wT);
     const int nt = irr ? 1024 : 64;
     const int nz = 16;
     double q = 0.0;
