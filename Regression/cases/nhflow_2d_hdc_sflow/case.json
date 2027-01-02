@@ -1,0 +1,26 @@
+{
+ "description": "hydrodynamic coupling SFLOW -> NHFLOW: sflow_hdc_source on 0-40 m, DIVEMesh H 10 2 for the 10-30 m NHFLOW grid, this run reads eta, u, w (B 92 61). Gauges at 20 m and 25 m follow the SFLOW gauges. Before the state main header of SFLOW was the one DIVEMesh reads, the water stayed still.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 1700,
+ "chain": [
+  {
+   "case": "sflow_hdc_source",
+   "copy": [
+    "REEF3D_SFLOW_STATE"
+   ]
+  }
+ ],
+ "tags": [
+  "2d",
+  "nhflow",
+  "waves",
+  "iowave",
+  "hdc"
+ ],
+ "covers": [
+  "sflow_state_mainheader",
+  "wave_lib_hdc (NHFLOW) from an SFLOW source",
+  "DIVEMesh HDC 2"
+ ]
+}

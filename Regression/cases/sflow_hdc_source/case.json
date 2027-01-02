@@ -1,0 +1,21 @@
+{
+ "description": "stage for nhflow_2d_hdc_sflow: SFLOW, regular waves H = 0.05 m, T = 4 s in 0.5 m of water on 0-40 m; writes state files with velocities (P 40 1, P 44 1).",
+ "solver": "sflow",
+ "np": 1,
+ "steps": 1150,
+ "tags": [
+  "2d",
+  "sflow",
+  "waves",
+  "hdc-stage"
+ ],
+ "covers": [
+  "sflow_state",
+  "sflow_state_mainheader"
+ ],
+ "keep_keys": [
+  "P 40",
+  "P 41",
+  "P 44"
+ ]
+}
