@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_si_mb_nh_split4_amr",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_mb_nh_split4_amr",
+ "same_as_rtol": 0.001,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "curvilinear",
+  "multiblock",
+  "device"
+ ],
+ "covers": [
+  "nhflow_device_mb::ho_setup, ho_fill"
+ ],
+ "description": "nhflow_3d_si_mb_nh_split4_amr on the reference device in single precision (N 60 2).",
+ "architect": "Hans Bihs"
+}

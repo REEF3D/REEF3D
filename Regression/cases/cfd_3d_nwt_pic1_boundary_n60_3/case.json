@@ -1,0 +1,21 @@
+{
+ "base": "cfd_3d_nwt_pic1_boundary",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "cfd_3d_nwt_pic1_boundary",
+ "same_as_rtol": 0.01,
+ "same_as_atol": 0.0001,
+ "description": "`cfd_3d_nwt_pic1_boundary` with N 60 3: the particles on the reference device in double, the rows behind the boundary on the host (pic_dev::out); `same_as` the CPU run within 1e-2",
+ "tags": [
+  "3d",
+  "cfd",
+  "device",
+  "waves",
+  "pic"
+ ],
+ "covers": [
+  "pic_f_device.cpp: dev_outside, dev_beside, dev_rows, dev_rename"
+ ],
+ "architect": "Hans Bihs"
+}

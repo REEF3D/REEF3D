@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_si_amr_nh_adaptive",
+ "ctrl_set": {
+  "A 510": "11",
+  "P 48": "10",
+  "P 49": "0"
+ },
+ "steps": 20,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "adaptive",
+  "checkpoint"
+ ],
+ "covers": [
+  "nhflow_amr::si_regrid_acc, si_regrid_acc_cover, si_fill_acc: the acceleration of the step before across a regrid"
+ ],
+ "description": "nhflow_3d_si_amr_nh_adaptive with the one-step predictor A 510 11, 20 steps, a checkpoint every 10 steps (at a regrid): the uninterrupted run of nhflow_3d_si_amr_nh_adaptive_onestep_restart.",
+ "architect": "Hans Bihs"
+}

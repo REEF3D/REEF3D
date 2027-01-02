@@ -1,0 +1,28 @@
+{
+ "base": "nhflow_3d_si_mb_nh_split4",
+ "ctrl_set": {
+  "A 510": "12"
+ },
+ "ctrl_add": [
+  "G 1 1",
+  "G 2 0",
+  "G 3 2",
+  "G 4 8",
+  "G 10 2.0 6.0 0.0 1.0"
+ ],
+ "same_as": null,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "curvilinear",
+  "multiblock"
+ ],
+ "covers": [
+  "nhflow_amr::si_ho_begin, si_fill2: the fourth-order operators across the edges of blocks and patches"
+ ],
+ "description": "nhflow_3d_si_mb_nh_split4 (four blocks of one uniform grid) with the predictor A 510 12 and patches across the faces of the blocks: fourth-order operators across blocks and patches, second order at the edge of the level.",
+ "architect": "Hans Bihs"
+}

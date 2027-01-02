@@ -1,0 +1,15 @@
+{
+ "np": 1,
+ "steps": 60,
+ "description": "3D: waves of the PIC single phase (F 81 1, N 40 5) generated and absorbed at the boundary (B 98 3, B 99 3), the redistribution of the particles every 20 steps (F 78): the CPU twin of cfd_3d_nwt_pic1_boundary_n60_3 (Metal GPU/PIC patch 0019)",
+ "tags": [
+  "3d",
+  "cfd",
+  "waves",
+  "pic"
+ ],
+ "covers": [
+  "pic_f_waves.cpp: wave_rows at x-min and x-max in 3D"
+ ],
+ "architect": "Hans Bihs"
+}
