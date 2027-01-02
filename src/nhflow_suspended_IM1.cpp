@@ -849,6 +849,11 @@ kbr: the turbulence of the breaking waves at the bed. Measured in the 0.85 m wav
 is 0.1 of 0.3 rho k at 0.3 h, as its mean over the waves, less the part of k that the bed makes itself (the log law of the
 first cell, linear to zero at the surface): 0 where the waves do not break. Not k of the first cells: the wall function
 takes most of the k that comes from above, and what is left depends on the thickness of the cell.
+In deep water less of it reaches the bed: times 5/(exp(h/H) - 1), 1 below h = 1.8 H, the decay of Roelvink and Stive (1989)
+with H = H_rms of the incoming waves (B 93), the size of the breakers. Not the local wave height: behind a bar the waves are
+small, but the turbulence comes from the large ones that broke there. The turbulence model does not see the decay, it brings
+0.4 of k at the surface to 0.3 h in any depth: where the waves of LIP 11D test 1B begin to break, h = 2.6 H, they lifted
+three times the measured sand.
 wvs: the share of the waves in the near-bed velocity squared. Of the wave part of the skin friction 0.3 is used for the
 pick-up (van Rijn's efficiency of the waves, there about 0.1 to 0.35), of the current all.
 The factors 0.1 and 0.3 are set with that flume (offshore of the bar 0.1 to 1 kg/m3, over it more than 1, behind it 1 to
@@ -871,6 +876,7 @@ void nhflow_suspended_IM1::breaking_stir(lexer *p, fdm_nhf *d, sediment_fdm *s)
     const double hmin = MAX(p->A544, 1.0e-3);
     const double sk = 0.3;
     const double al = 0.1;
+    const double Hin = p->wHs>0.0 ? p->wHs/sqrt(2.0) : p->wH;
 
     auto ema = [&](double &m, double &v, double x)
     {
@@ -921,7 +927,10 @@ void nhflow_suspended_IM1::breaking_stir(lexer *p, fdm_nhf *d, sediment_fdm *s)
         const double uw = BUV(i,j) + BVV(i,j);
         const double u2 = uw + BUM(i,j)*BUM(i,j) + BVM(i,j)*BVM(i,j);
 
-        s->kbr(i,j) = al*MAX(BSM(i,j),0.0);
+        // share that reaches the bed in deep water
+        const double br = Hin>0.0 ? MIN(5.0/(exp(MIN(h/Hin,50.0))-1.0),1.0) : 1.0;
+
+        s->kbr(i,j) = al*br*MAX(BSM(i,j),0.0);
         s->wvs(i,j) = u2>1.0e-12 ? uw/u2 : 0.0;
     }
 }
