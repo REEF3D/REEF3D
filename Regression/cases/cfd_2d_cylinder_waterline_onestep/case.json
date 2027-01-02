@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 12,
+ "description": "a horizontal cylinder (r = 0.1 m, 10 cells per diameter) held 50 mm above the height at which it is half submerged, two phases, N 40 5: the buoyancy on a hull that is not vertical at the waterline, 1.20 N for the displaced water. 1.196 N with the pressure of the sharp free surface (6DOF_waterline.h), 1.224 N before patch CFD AMR speed/0234 (validation CFD AMR speed/60).",
+ "tags": [
+  "quick",
+  "2d",
+  "6dof",
+  "levelset",
+  "onestep"
+ ],
+ "covers": [
+  "6DOF_waterline: sixdof_press_excess, sixdof_density_way",
+  "6DOF_obj_forces_stl: X 34 3 at the waterline"
+ ]
+}

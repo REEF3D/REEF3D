@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -168,6 +168,7 @@ Architect: Hans Bihs
 //    cfk_kdamp    one cell: the lower bound of omega at the free surface (T 36); first 9: k not below 0 (T 45)
 //    cfk_kedv     one cell: the eddy viscosity (T 34) into aED, and with the factor of its column into aYO
 //    cfk_kcopy    one pair of a list (eight bytes at bM): the value of one cell of the field aU into another
+//    cfk_acopy    one entry of a field with its ghost cells (ni of them): aXI to aYO
 //
 //    cfk_rsum     one column: the sum of aOUT over its cells into the slice aF (the residual of a sweep)
 //
@@ -1323,6 +1324,43 @@ CFK_INL void cfk_prow(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
     c[4] = 1/(cfk_pfg(P,F,i,j,k,0,0,1)*F[P.aP2 + k+P.mg]*dzn);
     c[5] = 1/(cfk_pfg(P,F,i,j,k,0,0,-1)*F[P.aP2 + k-1+P.mg]*dzn);
 
+    // closed solids and bed (D 32, D 1 2): the open fraction of the faces to the cells of the domain
+    const device sfr *ax = F + P.aSX + q;
+    const device sfr *ay = F + P.aSY + q;
+    const device sfr *az = F + P.aSZ + q;
+
+    if(P.dapp==1)
+    {
+    sfr o[6];
+    o[0] = ax[0];
+    o[1] = ax[-P.si];
+    o[2] = ay[0];
+    o[3] = ay[-P.sj];
+    o[4] = az[0];
+    o[5] = az[-1];
+    int open = 0;
+
+        for(int m=0; m<6; ++m)
+        if((((mn|md)>>m)&1)==0)
+        {
+        c[m] = c[m]*o[m];
+
+        if(o[m]>0)
+        open = 1;
+        }
+
+        // no open face to a cell of the domain: the row 1 x = 0
+        if(open==0)
+        {
+        G[P.rP + r] = 1;
+        for(int m=1; m<7; ++m)
+        G[P.rP + m*P.rD + r] = 0;
+        G[P.rF + r] = 0;
+        A[r] = 0;
+        return;
+        }
+    }
+
     sfr d = c[0] + c[1] + c[2] + c[3] + c[4] + c[5];
 
     for(int m=0; m<6; ++m)
@@ -1358,6 +1396,15 @@ CFK_INL void cfk_prow(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
     if(P.first==1)
     {
     G[P.rF + r] = float(F[P.aX0 + q]);
+    return;
+    }
+
+    if(P.dapp==1)
+    {
+    const sfr da = (ax[0]*F[P.aU + q] - ax[-P.si]*F[P.aU + q-P.si])/dxn + (ay[0]*F[P.aV + q] - ay[-P.sj]*F[P.aV + q-P.sj])/dyn
+                 + (az[0]*F[P.aW + q] - az[-1]*F[P.aW + q-1])/dzn;
+
+    G[P.rF + r] = float(-da*P.rdt);
     return;
     }
 
@@ -1410,18 +1457,28 @@ CFK_INL void cfk_pvel(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
     F[P.aPG + q] = F[P.aPG + q] + pc;
     }
 
+    // (a closed face, D 32, D 1 2: 0)
+    if((mc&2)==2 && P.dapp==1 && F[P.aSX + q]<=0)
+    F[P.aU + q] = 0;
+    else
     if((mc&2)==2)
     {
     const sfr pe = G[P.rU + cfk_prm(P,i+1,j,k)];
     F[P.aU + q] = F[P.aU + q] - P.dtu*((P.pgr==3) ? cfk_ggr(P,f[0],f[P.si],pc,pe) : pe-pc)/(F[P.aP0 + i+P.mg]*cfk_pfg(P,F,i,j,k,1,0,0));
     }
 
+    if((mc&4)==4 && P.dapp==1 && F[P.aSY + q]<=0)
+    F[P.aV + q] = 0;
+    else
     if((mc&4)==4)
     {
     const sfr pe = G[P.rU + cfk_prm(P,i,j+1,k)];
     F[P.aV + q] = F[P.aV + q] - P.dtu*((P.pgr==3) ? cfk_ggr(P,f[0],f[P.sj],pc,pe) : pe-pc)/(F[P.aP1 + j+P.mg]*cfk_pfg(P,F,i,j,k,0,1,0));
     }
 
+    if((mc&8)==8 && P.dapp==1 && F[P.aSZ + q]<=0)
+    F[P.aW + q] = 0;
+    else
     if((mc&8)==8)
     {
     const sfr pe = G[P.rU + cfk_prm(P,i,j,k+1)];
@@ -2187,6 +2244,11 @@ CFK_INL void cfk_kcopy(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const int s = B[o+4] + 256*(B[o+5] + 256*(B[o+6] + 256*B[o+7]));
 
     F[P.aU + q] = F[P.aU + s];
+}
+
+CFK_INL void cfk_acopy(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
+{
+    F[P.aYO + g] = F[P.aXI + g];
 }
 
 CFK_INL void cfk_rsum(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
@@ -3426,7 +3488,7 @@ CFK_INL void cfk_pput(CFK_TP P, int c, device sfr *F, const device cfk_u8 *B)
 #undef device
 
 //  the kernels: name
-#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pout) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(breini) X(krow) X(kwall) X(kjac) X(kdamp) X(kedv) X(kcopy) X(rsum) X(smark) X(slayer) X(scol) X(scon) X(sumax) X(ssor) X(sgrad) X(srow) X(sstate) X(pmove) X(pshift) X(pface) X(pfrac) X(pdens) X(ppair) X(pmobile) X(pgo) X(pleave) X(pcount) X(pput) X(pcopy) X(pwater)
+#define CFK_KERNELS(X) X(gslope) X(gterm) X(grho) X(grslope) X(gtermc) X(lshj) X(lscomb) X(djac) X(mpred) X(prow) X(pout) X(pvel) X(vrelax) X(gface) X(gwall) X(force) X(breini) X(krow) X(kwall) X(kjac) X(kdamp) X(kedv) X(kcopy) X(rsum) X(smark) X(slayer) X(scol) X(scon) X(sumax) X(ssor) X(sgrad) X(srow) X(sstate) X(pmove) X(pshift) X(pface) X(pfrac) X(pdens) X(ppair) X(pmobile) X(pgo) X(pleave) X(pcount) X(pput) X(pcopy) X(pwater) X(acopy)
 
 enum cfk_kernel {
 #define CFK_ENUM(name) CFK_##name,
@@ -3506,7 +3568,7 @@ inline long cfk_items(int kernel,const cfd_host_par &H)
 
     if(kernel==CFK_gface || kernel==CFK_gwall || kernel==CFK_force || kernel==CFK_breini || kernel==CFK_kwall || kernel==CFK_kcopy || kernel==CFK_pout
        || kernel==CFK_pmove || kernel==CFK_pshift || kernel==CFK_ppair || kernel==CFK_pmobile || kernel==CFK_pgo || kernel==CFK_pcopy
-       || kernel==CFK_pfrac)
+       || kernel==CFK_pfrac || kernel==CFK_acopy)
     return long(H.ni);
 
     if(kernel==CFK_srow)
@@ -3551,6 +3613,7 @@ inline void cfk_run(int kernel,const cfk_par &P,sfr *F,cfk_u8 *B,long g0,long g1
     case CFK_kdamp:   for(long g=g0;g<g1;++g) cfk_kdamp(P,int(g),F,B); break;                  \
     case CFK_kedv:    for(long g=g0;g<g1;++g) cfk_kedv(P,int(g),F,B); break;                   \
     case CFK_kcopy:   for(long g=g0;g<g1;++g) cfk_kcopy(P,int(g),F,B); break;                  \
+    case CFK_acopy:   for(long g=g0;g<g1;++g) cfk_acopy(P,int(g),F,B); break;                  \
     case CFK_rsum:   for(long g=g0;g<g1;++g) cfk_rsum(P,int(g),F,B); break;                  \
     case CFK_smark: for(long g=g0;g<g1;++g) cfk_smark(P,int(g),F,B); break;                  \
     case CFK_slayer: for(long g=g0;g<g1;++g) cfk_slayer(P,int(g),F,B); break;                \

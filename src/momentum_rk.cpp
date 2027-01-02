@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"godunov_device.h"
 #include"idiff2_FS_device.h"
+#include"cfd_share.h"
 #include"vrans_f.h"
 #include<cstdlib>
 #include"momentum_rk.h"
@@ -694,6 +695,8 @@ void momentum_rk::amr_step_begin(lexer *p, fdm *a, ghostcell *pgc)
     host_range(long(nn),[&](long q0, long q1){std::copy(a->u.V+q0,a->u.V+q1,urk1.V+q0);});
     host_range(long(nn),[&](long q0, long q1){std::copy(a->v.V+q0,a->v.V+q1,vrk1.V+q0);});
     host_range(long(nn),[&](long q0, long q1){std::copy(a->w.V+q0,a->w.V+q1,wrk1.V+q0);});
+
+    idiff2_FS_device::mirror_start(p,a->u.V,a->v.V,a->w.V,urk1.V,vrk1.V,wrk1.V);
     }
 
     if(stages==3 || twoproj)
@@ -707,6 +710,10 @@ void momentum_rk::amr_step_begin(lexer *p, fdm *a, ghostcell *pgc)
 // face density of the stage (conservative form) and the level-set transport into the stage output
 void momentum_rk::amr_ls_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
+    // N 60: the level sets the schemes have on the device are those before the transport
+    cfd_share::drop(cfd_share::PHI);
+    cfd_share::drop(cfd_share::PHIN);
+
     // face density of the stage, before the level set is advanced
     if(conservative)
     {
@@ -962,6 +969,9 @@ field4& momentum_rk::amr_phi_out(int s)
 // phi_k+1 = a_k phi(n) + b_k (phi_k + dt L(phi_k)); phi(n) in lsrk, the stages in ls
 void momentum_rk::ls_rk_begin(lexer *p, fdm *a)
 {
+    cfd_share::drop(cfd_share::PHI);
+    cfd_share::drop(cfd_share::PHIN);
+
     // N 59 with N 40 5: the level set before the transport, as amr_ls_transport keeps it (the stages
     // of the mesh refinement start here and do not pass amr_ls_transport)
     if(keepold)
@@ -1165,13 +1175,41 @@ void momentum_rk::levelset_finish(lexer *p, fdm *a, ghostcell *pgc, int s, bool 
     lvc_before(p,fout);
     lvc_r0_set = false;
 
+    // REEF3D_CFD_DEVICE_TIME=1: where the time of the level set finish goes (rank 0, per step)
+    static double tlf[4] = {0.0,0.0,0.0,0.0};
+    static long nlf = 0;
+    const bool tm = cfd_device_clock::on();
+    double t0 = tm ? cfd_device_clock::now() : 0.0;
+    auto lap = [&](int q){if(tm){const double t=cfd_device_clock::now(); tlf[q]+=t-t0; t0=t;}};
+
     pflow->phi_relax(p,pgc,fout);
+    lap(0);
 
     cfd_host_start4(p,pgc,fout,gcval_phi);
+    lap(1);
     pflow->fsfoutflow(p,fout);      // B 77 2: the ghost cells at the outflow at the level there
 
     // the level set inside the solids of the direct forcing from the fluid around (X 48 2)
+    lap(2);
     levelset_solid_extend(p,a,pgc,fout,gcval_phi);
+    lap(3);
+
+    if(tm && final)
+    {
+        ++nlf;
+
+        if(p->mpirank==0 && p->P12>0 && p->count%p->P12==0)
+        {
+            const double n = double(nlf);
+
+            cout<<"N 60 time level set finish: per step relaxation zones "<<tlf[0]/n<<" + ghost cells "<<tlf[1]/n
+                <<" + outflow "<<tlf[2]/n<<" + level set inside the solids and bodies "<<tlf[3]/n<<" s"<<endl;
+
+            for(int q=0; q<4; ++q)
+            tlf[q] = 0.0;
+            nlf = 0;
+        }
+    }
 
     if(final && p->F69>0)
     {
@@ -2514,8 +2552,9 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
         }
     }
 
-    // the velocities of the device are no longer those of the host
-    if((psingle!=nullptr && !air) || ppic!=nullptr)
+    // the velocities of the device are no longer those of the host (ppic is there without particles too, pic_void:
+    // asked by the key)
+    if((psingle!=nullptr && !air) || p->F81>0)
     idiff2_FS_device::mirror_end();
 
     // PIC single phase (F 81 1): the faces in the air from the water

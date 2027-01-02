@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D (port of the DIVEMesh decomposition, dmpart).
 

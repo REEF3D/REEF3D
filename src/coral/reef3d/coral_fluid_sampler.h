@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -87,16 +87,19 @@ private:
     const amr_column_lookup *amr_;
 };
 
-// NHFLOW: cell-centred velocities of the sigma grid, free surface WL + bed
+// NHFLOW: cell-centred velocities of the sigma grid, free surface WL + bed. fill: NHFLOW on a device (N 60) brings the
+// cells around the points to the host first
 class coral_sampler_nhflow : public coral_fluid_sampler
 {
 public:
-    coral_sampler_nhflow(lexer *p, fdm_nhf *d) : p_(p), d_(d) {}
+    using filler = std::function<void(const std::vector<double> &xyz)>;
+    coral_sampler_nhflow(lexer *p, fdm_nhf *d, filler fill = nullptr) : p_(p), d_(d), fill_(std::move(fill)) {}
     void sample(const std::vector<double>&, std::vector<double>&) override;
     const char* name() const override {return "NHFLOW";}
 private:
     lexer *p_;
     fdm_nhf *d_;
+    filler fill_;
 };
 
 // CFD: velocities of the staggered grid of level 0 (under a patch of the mesh refinement the restricted ones). The free

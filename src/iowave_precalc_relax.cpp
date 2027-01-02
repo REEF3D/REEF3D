@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -36,14 +36,12 @@ void iowave::wavegen_precalc_relax(lexer *p, ghostcell *pgc)
     if(!gen_built) cfd_genzone_build(p,pgc);
     const bool zsel = zones.has_sources();
     
-    // pre-calc every iteration
-    count=0;
-    SLICELOOP4
+    // pre-calc every iteration: the columns of the zones (zonecol_build, in the order of SLICELOOP4)
+    if(!zc_built) zonecol_build(p);
+    
+    ZSLICELOOP4
     {
-        xg = xgen(p);
-        yg = ygen(p);
         dg = distgen(p);
-        db = distbeach(p);
 		
 		// Wave Generation
         if(p->B98==2 && h_switch==1)
@@ -67,30 +65,19 @@ void iowave::wavegen_precalc_relax(lexer *p, ghostcell *pgc)
     if(!relax_dev_wave(p,pgc))
     wavegen_precalc_relax_vel(p,pgc);
     
-    count=0;
-    if(!zc_built) zonecol_build(p);
-    ZLOOP
-    {
-        xg = xgen(p);
-        yg = ygen(p);
-        dg = distgen(p);
-        db = distbeach(p);
-
-		// Wave Generation
-        if(p->B98==2 && h_switch==1)
-        {
-            // Zone 1
-            if(dg<1.0e20)
-            {
-            select_zone_at(p);   // zone sources (B 524)
-            lsval[count] = eta(i,j)+p->phimean+bal_lev-p->pos_z();
-            
-            ++count;
-            }
-		}
-    }
+    // the level set of the wave in the cells of the generation zone is this number of the column less z of the
+    // cell: taken in phi_relax (before, lsval of every cell was made here)
+    zc_level.assign(zc_i.size(),0.0);
     
-    count=0;
+    if(p->B98==2 && h_switch==1)
+    ZCOLLOOP
+    {
+        if(distgen(p)<1.0e20)
+        {
+        select_zone_at(p);   // zone sources (B 524)
+        zc_level[zcn] = eta(i,j)+p->phimean+bal_lev;
+        }
+    }
     
     count=0;
     if(p->A10==3)
@@ -164,6 +151,7 @@ void iowave::wavegen_precalc_relax(lexer *p, ghostcell *pgc)
     
 
     count=0;
+    if(f_switch==1)
     SLICELOOP4
     {
 		

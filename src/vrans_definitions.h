@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -38,7 +38,7 @@ Author: Hans Bihs
 
 // a porosity that the flow of NHFLOW passes: VRANS structures (B 200 1), or the particles of REEF3D::DEM (E 28, explicit steps), for
 // the wave speeds and the time step (B 206) and the sigma grid that moves through the pores (B 221)
-#define PORFLOWNH  (p->B200==1 || (p->E10==1 && p->E28>0 && p->A510<10))
+#define PORFLOWNH  (p->B200==1 || (p->E10==1 && p->E28>0 && p->A534!=1))
 
 #define PORVALNH1  (0.5*(d->POR[IJK] + d->POR[Ip1JK]))
 #define PORVALNH2  (0.5*(d->POR[IJK] + d->POR[IJp1K]))

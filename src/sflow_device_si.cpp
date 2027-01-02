@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -808,6 +808,7 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
         lxp=p;
         sub_step();
         hydro_sink(SFA_ETA0+le,SFA_EL0+le);
+        hydro_here(false);
         tu_step(SFA_ETA0+le,SFA_EL0+le,SFA_WET0+wc);
         return;
     }
@@ -1275,6 +1276,7 @@ void sflow_device::si_finish()
 
     //  REEF3D::HYDRO: evaporation, infiltration, abstraction
     hydro_sink(SFA_ETA0+1-le,SFA_EL0+1-le);
+    hydro_here(true);
 
     //  turbulence (A 260)
     tu_step(SFA_ETA0+1-le,SFA_EL0+1-le,SFA_WET0+1-wc);
@@ -1807,6 +1809,29 @@ void sflow_device::mb_xr_tol(int slot,double ctol)
     P.slot=slot;
     {const int a[5]={SIA_SC,SIA_PP,SIA_AP,SIA_D,SIA_R}; launch(SIK_XR,a,5,ny,nx);}
     P.ctol=0.0;
+}
+
+void sflow_device::mb_xcopy_swept(const sflow_device &src,long at,long n)
+{
+    if(n<=0)
+    return;
+
+    const int lx=P.lx, ly=P.ly, col=P.col;
+    P.lx=(int)at;
+    P.ly=(int)n;
+    P.col=1;
+    const sflow_device *dv[6]={this,this,this,&src,this,&src};
+    const int arr[6]={SIA_XQD,SIA_XQS,SFA_WET0+1-wc,SFA_WET0+src.wc,SFA_WET0+1-wc,SFA_WET0+src.wc};
+    xlaunch(SIK_XCPB,6,dv,arr,(int)n,1);
+    P.lx=lx; P.ly=ly; P.col=col;
+}
+
+void sflow_device::mb_copy_swept(const sflow_device &src,const std::vector<long> &dq,const std::vector<long> &sq)
+{
+    unsigned char *d=(unsigned char*)(base+off[SFA_WET0+1-wc]);
+    const unsigned char *s=(const unsigned char*)(src.base+src.off[SFA_WET0+src.wc]);
+    for(size_t m=0;m<dq.size();++m)
+    d[dq[m]]=s[sq[m]];
 }
 
 void sflow_device::mb_copy_arrays(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,

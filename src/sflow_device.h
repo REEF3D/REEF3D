@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include <vector>
 
 #include<vector>
+#include<array>
 #include<functional>
 
 class lexer;
@@ -88,6 +89,8 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_HSR,                            // REEF3D::HYDRO: 2 numbers per cell, 1 in the fluid, its sources without
                                                     //     the uniform rain (sflow_device_hydro.cpp)
                 SFA_HYP,                            // ... its losses, 11 numbers per cell (sfl_hsink)
+                SFA_HXC,                            // ... the cells that exchange water with the pipe network (R 120): 4 numbers
+                                                    //     each, i, j, the change of their water [m], the factor of their momentum
                 SFA_QOS, SFA_QOA,                   // the explicit step, in- and outflow (B 60): the faces of the outflow side
                                                     //     (7 numbers each, sfl_qout), their discharge over the step
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
@@ -489,6 +492,11 @@ public:
     void mb_share(sflow_device &lead);
     void mb_xlist(const std::vector<long> &dq,const std::vector<long> &sq,long at);
     void mb_xcopy(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,long at,long n);
+
+    //  ... the flags the sweep at the end of the semi-implicit step has left on the source as those this grid's sweep starts
+    //  from (the ring of the native grid): launched, and on the host
+    void mb_xcopy_swept(const sflow_device &src,long at,long n);
+    void mb_copy_swept(const sflow_device &src,const std::vector<long> &dq,const std::vector<long> &sq);
     void mb_xfill_pp(const sflow_device &src,long at,long n,int col,int slot);
     static void mb_xsum(const std::vector<sflow_device*> &D,int s0,int s1);
     void mb_cgini(double r0);
@@ -519,6 +527,11 @@ public:
     //  the device is at that point when it is called; bed_pull: the fields there; bed_set: the still water depth of
     //  b to the device, the water column of the cells is kept
     std::function<void()> bed_step;
+    //  REEF3D::HYDRO, the pipe network (R 120): host work after the losses of the step; hydro_get: the water, UH, VH and WH
+    //  of a cell there, hydro_add: the changes of the cells (i, j, water [m], factor of the momentum), queued
+    std::function<void()> hydro_step;
+    void hydro_get(int i,int j,double *v) const;
+    void hydro_add(const std::vector<std::array<double,4>> &c);
     void bed_pull(lexer*,fdm2D*);
     void mild_beds(lexer*,fdm2D*);
     void bed_set(lexer*,fdm2D*);
@@ -934,7 +947,9 @@ private:
     void hydro_ini(lexer*,fdm2D*);
     long hydro_bytes(int a,long w) const;
     void hydro_sink(int E,int L);
+    void hydro_here(bool flip);
     bool hyd=false, hloss=false;    // REEF3D::HYDRO, its losses (also an abstraction)
+    int nhx=0;                      // ... the cells of the pipe network
     std::vector<double> har;        // ... the areas of the fluid cells
 };
 

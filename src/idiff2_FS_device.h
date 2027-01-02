@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -96,6 +96,12 @@ public:
     // device r of the rank. The ghost cells no kernel sets are sent. mirror_end(): the host changed them
     static bool mirror(lexer*, const double *u, const double *v, const double *w, cfd_device *r, long at[3], int step=-1);
     static void mirror_end() {mholder = nullptr;}
+
+    // The same velocities at the start of the next step (N 40 5), where nothing has changed them on the host but the
+    // relaxation zones, and these did it on the device as well (ioflow::vel_relax_start_device). mirror_start: the host
+    // has copied a->u, a->v, a->w to us, vs, ws; mirror_take: once per step, before the first solve, at as above
+    static void mirror_start(lexer*, const double *u, const double *v, const double *w, const double *us, const double *vs, const double *ws);
+    static bool mirror_take(lexer*, const double *us, const double *vs, const double *ws, cfd_device *r, long at[3]);
 
     // N 60 asks for the device and the run is one the kernel covers; if not, the reason once on rank 0
     static bool use(lexer*);
@@ -244,7 +250,7 @@ private:
     // components whose gradient the kernel makes, and whether every cell of the loop of a component
     // has its face density in the arrays (with the flags of the level set loop it was found for)
     long oPR = 0, oRF[3] = {0,0,0};
-    long oPH = 0, oSP[3] = {0,0,0};        // the level set of the face densities, the sums of the spacings
+    long oPH = 0, lPH = 0, oSP[3] = {0,0,0};        // the level set of the face densities, the sums of the spacings
     bool pgls = false;                     // the face densities from the level set in the kernel
     long pgcount = -1;
     long maskgen = 0;
@@ -315,6 +321,8 @@ private:
     bool mrest = false;
     long moff[3] = {-1,-1,-1}, mcount = -1;
     double *mfld[3] = {nullptr,nullptr,nullptr};
+    inline static const double *sfld[3] = {nullptr,nullptr,nullptr};   // the copies of mirror_start, and its step
+    inline static long scount = -1;
     inline static idiff2_FS_device *dholder = nullptr;
     bool fzero = false;                            // the array of F holds zeros
 

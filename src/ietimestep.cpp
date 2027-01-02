@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -77,6 +77,9 @@ void ietimestep::start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb)
 // by columns (cfd_rowloop.h)
     const cfd_rows R4(p,3);
     
+    // the smallest cell sizes in y and z of each slice in i (1e30: it has no cell), for the limits below
+    std::vector<double> sy(size_t(R4.ni),1.0e30), sz(size_t(R4.ni),1.0e30);
+    
     {
     const double *u=a->u.V, *v=a->v.V, *w=a->w.V, *vi=a->visc.V, *ev=a->eddyv.V, *pr=a->press.V;
     
@@ -84,10 +87,91 @@ void ietimestep::start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb)
     p->vmax = cfd_rows(p,1).largest(p->vmax,[&](long q, int kk){return fabs(v[q+kk]);});
     p->wmax = cfd_rows(p,2).largest(p->wmax,[&](long q, int kk){return fabs(w[q+kk]);});
     
-    p->viscmax = R4.largest(p->viscmax,[&](long q, int kk){return vi[q+kk]+ev[q+kk];});
+    // the cells in one pass: the viscosity, the largest and the smallest pressure and the smallest cell sizes of
+    // each slice in i (1e30: it has no cell)
+    std::mutex m0;
+    double vism=p->viscmax, prmax=p->pressmax, prmin=-p->pressmin;
     
-    p->pressmax = R4.largest(p->pressmax,[&](long q, int kk){return pr[q+kk];});
-    p->pressmin = -R4.largest(-p->pressmin,[&](long q, int kk){return -pr[q+kk];});
+    host_par_if(R4.ni,long(R4.ni)*R4.nj*R4.nk,[&](int i0, int i1)
+    {
+        constexpr int L = 8;
+        const double *__restrict dzn = p->DZN + marge;
+        double rv[L], rx[L], rn[L];
+        
+        for(int l=0; l<L; ++l)
+        {
+        rv[l] = p->viscmax;
+        rx[l] = p->pressmax;
+        rn[l] = -p->pressmin;
+        }
+        
+        for(int ic=i0; ic<i1; ++ic)
+        {
+        double ys=1.0e30, zs=1.0e30;
+        
+        for(int jc=0; jc<R4.nj; ++jc)
+        {
+        const long q = R4.q0 + ic*R4.si + jc*R4.sj;
+        const int *__restrict fl = R4.flag + q;
+        const double *__restrict vq = vi + q, *__restrict eq = ev + q, *__restrict pq = pr + q;
+        double r[L];
+        
+        for(int l=0; l<L; ++l)
+        r[l] = 1.0e30;
+        
+        auto cells = [&](int kc, int n)
+        {
+            for(int l=0; l<n; ++l)
+            {
+            const bool in = fl[kc+l]>0;
+            const double xv = in ? vq[kc+l]+eq[kc+l] : rv[l];
+            const double xx = in ? pq[kc+l] : rx[l];
+            const double xn = in ? -pq[kc+l] : rn[l];
+            const double xs = in ? dzn[kc+l] : 1.0e30;
+            rv[l] = rv[l]>xv ? rv[l] : xv;
+            rx[l] = rx[l]>xx ? rx[l] : xx;
+            rn[l] = rn[l]>xn ? rn[l] : xn;
+            r[l] = r[l]<xs ? r[l] : xs;
+            }
+        };
+        
+        int kc = 0;
+        
+        for(; kc+L<=R4.nk; kc+=L)
+        cells(kc,L);
+        
+        if(kc<R4.nk)
+        cells(kc,R4.nk-kc);
+        
+        double dzc = r[0];
+        
+        for(int l=1; l<L; ++l)
+        dzc = MIN(dzc,r[l]);
+        
+        if(dzc<1.0e30)
+        {
+        ys = MIN(ys,p->DYN[jc+marge]);
+        zs = MIN(zs,dzc);
+        }
+        }
+        
+        sy[size_t(ic)] = ys;
+        sz[size_t(ic)] = zs;
+        }
+        
+        std::lock_guard<std::mutex> lock(m0);
+        
+        for(int l=0; l<L; ++l)
+        {
+        vism = MAX(vism,rv[l]);
+        prmax = MAX(prmax,rx[l]);
+        prmin = MAX(prmin,rn[l]);
+        }
+    });
+    
+    p->viscmax = vism;
+    p->pressmax = prmax;
+    p->pressmin = -prmin;
     }
     
     // no turbulence model: its values are 0 in every cell
@@ -189,54 +273,6 @@ void ietimestep::start(fdm *a, lexer *p, ghostcell *pgc, turbulence *pturb)
     // the limits below grow with the size of the cell: the smallest of all cells is that of the smallest size
     // among the cells of the grid (1e30: the rank has none)
     double dxs=1.0e30, dys=1.0e30, dzs=1.0e30, dms=1.0e30;
-    
-    // the smallest cell sizes in y and z of each slice in i (1e30: it has no cell)
-    std::vector<double> sy(size_t(R4.ni),1.0e30), sz(size_t(R4.ni),1.0e30);
-    
-    host_par_if(R4.ni,long(R4.ni)*R4.nj*R4.nk,[&](int i0, int i1)
-    {
-        for(int ic=i0; ic<i1; ++ic)
-        {
-        double ys=1.0e30, zs=1.0e30;
-        
-        for(int jc=0; jc<R4.nj; ++jc)
-        {
-        const int *fl = R4.flag + R4.q0 + ic*R4.si + jc*R4.sj;
-        const double *dzn = p->DZN + marge;
-        double r[8];
-        
-        for(int l=0; l<8; ++l)
-        r[l] = 1.0e30;
-        
-        int kc = 0;
-        
-        for(; kc+8<=R4.nk; kc+=8)
-        for(int l=0; l<8; ++l)
-        {
-        const double x = fl[kc+l]>0 ? dzn[kc+l] : 1.0e30;
-        r[l] = r[l]<x ? r[l] : x;
-        }
-        
-        for(; kc<R4.nk; ++kc)
-        if(fl[kc]>0)
-        r[0] = MIN(r[0],dzn[kc]);
-        
-        double dzc = r[0];
-        
-        for(int l=1; l<8; ++l)
-        dzc = MIN(dzc,r[l]);
-        
-        if(dzc<1.0e30)
-        {
-        ys = MIN(ys,p->DYN[jc+marge]);
-        zs = MIN(zs,dzc);
-        }
-        }
-        
-        sy[size_t(ic)] = ys;
-        sz[size_t(ic)] = zs;
-        }
-    });
     
     for(int ic=0; ic<R4.ni; ++ic)
     if(sz[size_t(ic)]<1.0e30)

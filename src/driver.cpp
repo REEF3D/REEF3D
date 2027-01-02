@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -58,8 +58,8 @@ driver::driver(int& argc, char **argv)
 
 	if(p->mpirank==0)
     {
-    cout<<endl<<"REEF3D (c) 2008-2026 Hans Bihs"<<endl;
-    sprintf(version,"v_261230");
+    cout<<endl<<"REEF3D (c) 2008-2027 Hans Bihs"<<endl;
+    sprintf(version,"v_270102");
     cout<<endl<<":: Open-Source Hydrodynamics" <<endl;
     cout<<endl<<version<<endl;
     cout<<endl<<"github branch: "<<BRANCH<<endl;
@@ -168,6 +168,15 @@ driver::driver(int& argc, char **argv)
     {
         if(p->mpirank==0)
         cout<<endl<<"A 10 4: REEF3D::PTF has been removed, use REEF3D::FNPF (A 10 3) or REEF3D::CFD (A 10 6)."<<endl<<endl;
+
+        pgc->final(true);
+    }
+
+    // DEM (E 10): only CFD and NHFLOW have it, the others ran on without the particles and without a word
+    if(p->E10>0 && p->A10!=5 && p->A10!=6)
+    {
+        if(p->mpirank==0)
+        cout<<endl<<"E 10: REEF3D::DEM works with REEF3D::CFD (A 10 6) and REEF3D::NHFLOW (A 10 5) only."<<endl<<endl;
 
         pgc->final(true);
     }
@@ -416,7 +425,12 @@ void driver::coral_ini()
         pcoral->set_sampler(new coral_sampler_fnpf(p,c,pgc,pfamr));
         
         if(p->A10==5)
-        pcoral->set_sampler(new coral_sampler_nhflow(p,d));
+        pcoral->set_sampler(new coral_sampler_nhflow(p,d,[this](const std::vector<double> &xyz)
+        {
+            // NHFLOW on a device (N 60): the water around the points from the device
+            if(pnhfstep->pdev!=nullptr)
+            pnhfstep->pdev->points_host(p,d,pgc,xyz);
+        }));
         
         if(p->A10==6)
         pcoral->set_sampler(new coral_sampler_cfd(p,a,pgc));

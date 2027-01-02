@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -49,6 +49,7 @@ Architect: Hans Bihs
 #include"nhflow_breaking_profile.h"
 #include"nhflow_curv.h"
 #include"nhflow_momentum_SI.h"
+#include"momentum_sink.h"
 #include<cmath>
 #include<cstdlib>
 #include<cstring>
@@ -233,7 +234,14 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->X310>0 || p->X320>0,"moorings and nets (X 310, X 320)");
     no(p->A581>0 || p->A583>0 || p->A584>0 || p->A585>0 || p->A586>0 || p->A587>0 || p->A588>0 || p->A589>0 || p->A590>0
        || (p->A580==1 && p->gridgeo!=nullptr) || p->A599==1,"direct forcing solids (A 580-590, A 599)");
-    no(p->Z30>0 || p->Z40>0,"FEM structures and CORAL (Z 30, Z 40)");
+    no(p->Z20>0,"rod trees (Z 20)");
+    no(p->Z30>0,"FEM structures (Z 30)");
+    // CORAL (Z 40) on the host beside the device: its points take the water of the device, its nets act on it (net_forces,
+    // points); floating bodies, walls in the water and the stones of DEM are refused with X 10, the thin walls and E 10
+    no(p->Z40>0 && (mb || p->geo_curv==1),"CORAL (Z 40) on refined, multi-block or curvilinear grids");
+    no(p->Z40>0 && p->A534==1 && momentum_sink::any(),"the nets of CORAL (Z 40) in the semi-implicit step");
+    no(p->Z40>0 && (p->X340>0 || p->X193>0),"fish (X 340, X 193) in the nets of CORAL");
+    no(p->Z40>0 && d->wall!=nullptr,"walls of CORAL in the water (bag, skirt)");
     no(p->Z50>0,"people in the flood (Z 50)");
     no((p->G1>0 || p->geo_mb>0) && !mb,"mesh refinement and blocks (G 1, G 50 1)");
     // the curvilinear grid (G 50): the explicit hydrostatic step on one block, the semi-implicit step (nhflow_device_si.cpp)
@@ -257,7 +265,7 @@ std::string nhflow_device::unsupported(lexer *p, fdm_nhf *d, ioflow *pflow, bool
     no(p->P133>0 || p->P134>0,"run-up output (P 133, P 134)");
     no(p->P186>0,"averaged surface output (P 186)");
     no(p->P167>0,"discharge gauges (P 167)");
-    no(d->Fext!=nullptr || d->Gext!=nullptr || d->Hext!=nullptr,"external momentum sources");
+    no(p->Z40==0 && (d->Fext!=nullptr || d->Gext!=nullptr || d->Hext!=nullptr),"external momentum sources");
     no(p->A380>0,"ice floes (A 380)");
     no(d->zeta!=nullptr || d->hull!=nullptr,"a hull on the water (X 13 2)");
     // met_forcing with the Coriolis force only (W 211 without W 200): on the device
@@ -664,6 +672,10 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_CG] = curv ? NHF_CG*NS : 0;
     fcon = pd->met!=nullptr && pd->met->coriolis;
     len[NA_FC] = fcon ? NS : 0;
+    // the forces of CORAL's nets
+    xnets = p->Z40>0 && momentum_sink::any();
+    for(int a=NA_XU0; a<=NA_XW1; ++a)
+    len[a] = xnets ? N : 0;
     // the semi-implicit step (A 510 12/13: A 534 1)
     {
     const bool sion = p->A534==1;
@@ -2415,6 +2427,156 @@ void nhflow_device::pull(lexer *p, fdm_nhf *d, bool all)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// REEF3D::CORAL (Z 40) on the host beside the device
+// ---------------------------------------------------------------------------------------------------------------------
+
+// the columns of the cells within w around those of the points, as IJ
+void nhflow_device::around(lexer *p, const std::vector<double> &xyz, int w, std::vector<int> &c) const
+{
+    std::vector<unsigned char> m(NS,0);
+    int i,j;
+
+    for(size_t q=0; q+2<xyz.size(); q+=3)
+    {
+        const int ii = p->posc_i(xyz[q]), jj = p->j_dir==1 ? p->posc_j(xyz[q+1]) : 0;
+
+        // (the ghost columns next to the grid: the interpolation at a side)
+        for(i=std::max(ii-w,-1); i<=std::min(ii+w,p->knox); ++i)
+        for(j=p->j_dir==1 ? std::max(jj-w,-1) : 0; j<=(p->j_dir==1 ? std::min(jj+w,p->knoy) : 0); ++j)
+        m[IJ] = 1;
+    }
+
+    c.clear();
+    for(long q=0; q<NS; ++q)
+    if(m[q]!=0)
+    c.push_back(int(q));
+}
+
+// U, V, W of the columns c and the heights of their cells at the level of the input of the last stage, which the CPU step
+// leaves in ZSP (sigma_update of phase_F); the semi-implicit step and a turbulence model: at the level of the state
+template<class R> void nhflow_device::get_points(lexer *p, fdm_nhf *d, const std::vector<int> &c)
+{
+    const R *const f[3] = {(const R*)F + offF[NA_U], (const R*)F + offF[NA_V], (const R*)F + offF[NA_W]};
+    double *const v[3] = {d->U,d->V,d->W};
+    const R *const e = si==nullptr && tm==0 ? (const R*)F + offF[NA_E0+rk-1] : nullptr;
+    const int kd = p->kmax;
+    int k;
+
+    for(int q : c)
+    {
+        const long at = long(q)*kd;
+
+        for(int m=0; m<3; ++m)
+        for(int kk=0; kk<kd; ++kk)
+        v[m][at+kk] = double(f[m][at+kk]);
+
+        const double wl = e!=nullptr ? double(e[q]) + d->depth.V[q] : d->WL.V[q];
+        for(k=-1; k<=p->knoz; ++k)
+        p->ZSP[at+k-p->kmin] = p->ZP[k+increment::marge]*wl + d->bed.V[q];
+    }
+}
+
+void nhflow_device::points(lexer *p, fdm_nhf *d, const std::vector<double> &xyz)
+{
+    // all ghost cells of the velocities (pull)
+    if(!gfull)
+    {
+    ghost(NG_U,NA_U,true);
+    ghost(NG_V,NA_V,true);
+    pair(NA_U,NA_V);
+    ghost(NG_W,NA_W,true);
+    }
+
+    // waits for the step; the level
+    pull(p,d,false);
+
+    around(p,xyz,2,xco);
+
+    if(bits==64)
+    get_points<double>(p,d,xco);
+    else
+    get_points<float>(p,d,xco);
+}
+
+// the set x of the forces: first 0 in the cells of its last values
+template<class R> void nhflow_device::put_nets(const std::vector<double> *x)
+{
+    for(int m=0; m<3; ++m)
+    {
+        R *f = (R*)F + offF[NA_XU0+3*xset+m];
+
+        for(const auto &c : xce[xset])
+        std::fill(f+c.first,f+c.first+c.second,R(0));
+
+        for(const auto &c : xcn)
+        for(int q=c.first; q<c.first+c.second; ++q)
+        f[q] = R(x[m][q]);
+    }
+}
+
+void nhflow_device::net_forces(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(!xnets)
+    return;
+
+    // nothing of the last step may still read the set (the time step control has waited for it)
+    std::string err;
+    be->sync(err);
+
+    for(auto &x : xfo)
+    if(x.empty())
+    x.assign(N,0.0);
+
+    // the heights of the cells at the level of the step around the points
+    momentum_sink::nhflow_points(xpt);
+    around(p,xpt,4,xco);
+    int k;
+    for(int q : xco)
+    {
+        const long at = long(q)*p->kmax;
+        for(k=0; k<p->knoz; ++k)
+        p->ZSP[at+k-p->kmin] = p->ZP[k+increment::marge]*d->WL.V[q] + d->bed.V[q];
+    }
+
+    // the forces on the cells, in arrays of their own (the check mode: fdm_nhf holds those of the CPU step)
+    double *const e[3] = {d->Fext,d->Gext,d->Hext};
+    d->Fext = xfo[0].data();
+    d->Gext = xfo[1].data();
+    d->Hext = xfo[2].data();
+    momentum_sink::nhflow(p,d,pgc);
+    d->Fext = e[0];
+    d->Gext = e[1];
+    d->Hext = e[2];
+    momentum_sink::nhflow_cells(xcn);
+
+    xset = 1-xset;
+
+    if(bits==64)
+    put_nets<double>(xfo);
+    else
+    put_nets<float>(xfo);
+
+    for(auto &x : xfo)
+    for(const auto &c : xcn)
+    std::fill(x.begin()+c.first,x.begin()+c.first+c.second,0.0);
+
+    xce[xset] = xcn;
+
+    // after a restart (I 45) there is no step before: its first stage takes the forces of the checkpoint too
+    if(xfirst && p->I45==1)
+    {
+        xset = 1-xset;
+        for(int m=0; m<3; ++m)
+        if(bits==64)
+        std::copy_n((double*)F+offF[NA_XU0+3*(1-xset)+m],N,(double*)F+offF[NA_XU0+3*xset+m]);
+        else
+        std::copy_n((float*)F+offF[NA_XU0+3*(1-xset)+m],N,(float*)F+offF[NA_XU0+3*xset+m]);
+        xce[xset] = xcn;
+    }
+    xfirst = false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // the step
 // ---------------------------------------------------------------------------------------------------------------------
 
@@ -3085,6 +3247,12 @@ void nhflow_device::stage(lexer *p, int s)
     a[44] = tm>0 ? int(offF[s==rk-1 ? NA_WL : NA_WLN]) : 0;
     a[45]=offF[NA_DZP]; a[46]=offF[NA_SGZ]; a[47] = tm>0 ? int(offF[NA_TC]) : 0;
     a[48] = fcon ? int(offF[NA_FC]) : -1;
+    // the forces of CORAL's nets: the first stage takes those of the step before
+    {
+    const int xs = s==0 ? 1-xset : xset;
+    for(int m=0; m<3; ++m)
+    a[60+m] = xnets ? int(offF[NA_XU0+3*xs+m]) : -1;
+    }
 
     // ... with the velocities in the same pass (nhk_momv), unless the implicit diffusion comes in between
     if(fuse && !dif)

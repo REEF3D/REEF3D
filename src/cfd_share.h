@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -73,7 +73,8 @@ struct cfd_body_box
 
 struct cfd_share
 {
-    enum {PHI, PRESS, VISC, EDDY, N};
+    // PHIN: the level set before its last transport (momentum_rk::frk1 with N 40 5)
+    enum {PHI, PRESS, VISC, EDDY, PHIN, N};
 
     // the field V of the host is at the entry off of the view dev, ghost cells too; step: the step it is good for
     // (-1: until it is dropped)

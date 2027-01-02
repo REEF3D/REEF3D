@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"godunov_device.h"
 #include"host_threads.h"
 #include"cfd_share.h"
+#include"idiff2_FS_device.h"
 #include"godunov.h"
 #include"cfd_device.h"
 #include"cfd_device_kernels.h"
@@ -389,20 +390,40 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     else
     dev->put(oF,f.V,ncell);
 
+    // on the device already from the end of the step before: copied there, in front of the kernels below (the
+    // solves write where they are)
+    long from[3] = {0,0,0};
+    const bool there = !reuse && ipol<=3 && dev->root()!=dev && dev->view_base()+oW+ncell<long(INT_MAX)
+                       && idiff2_FS_device::mirror_take(p,U.V,V.V,W.V,dev->root(),from);
+
     if(!reuse)
+    {
+    if(!there)
     {
     dev->put(oU,U.V,ncell);
     if(ydir)
     dev->put(oV,V.V,ncell);
     dev->put(oW,W.V,ncell);
+    }
     if(n56 || cons)
     if(!cfd_share::take(cfd_share::PHI,a->phi.V,dev,ncell,p->count,lPHI))
     {
     dev->put(oPHI,a->phi.V,ncell);
     lPHI = oPHI;
+
+    // (one step per time step: the level set does not change before its transport)
+    if(ipol<=3 && p->N40==5)
+    cfd_share::give(cfd_share::PHI,a->phi.V,dev,oPHI,p->count);
     }
     if(cons && cphi!=nullptr)
+    if(!cfd_share::take(cfd_share::PHIN,cphi->V,dev,ncell,p->count,lCPH))
+    {
     dev->put(oCPH,cphi->V,ncell);
+    lCPH = oCPH;
+
+    if(p->N40==5)
+    cfd_share::give(cfd_share::PHIN,cphi->V,dev,oCPH,p->count);
+    }
 
     held = holding && ipol<=3;
     hU = U.V; hV = V.V; hW = W.V;
@@ -443,8 +464,8 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     H.aRF=int(oR);           H.aRX=int(oR+ncell);    H.aRY=int(oR+2*ncell);  H.aRZ=int(oR+3*ncell);
     H.aRTX=int(oR+4*ncell);  H.aRTY=int(oR+5*ncell); H.aRTZ=int(oR+6*ncell);
     H.aPHN=int(lPHI);
-    H.aCPH=int(oCPH);
-    H.aPH0=(cphi!=nullptr) ? int(oCPH) : int(lPHI);
+    H.aCPH=int(lCPH);
+    H.aPH0=(cphi!=nullptr) ? int(lCPH) : int(lPHI);
     H.aNX=int(oN[0]); H.aNY=int(oN[1]); H.aNZ=int(oN[2]);
     H.aPX=int(oP[0]); H.aPY=int(oP[1]); H.aPZ=int(oP[2]);
     H.psirho=p->psi_rho;
@@ -457,6 +478,17 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     }
 
     const double t1 = tm ? cfd_device_clock::now() : 0.0;
+
+    if(there)
+    for(int c=0; c<3; ++c)
+    if(c!=1 || ydir)
+    {
+    cfd_host_par K = H;
+    K.ni = int(ncell);
+    K.aXI = int(from[c]);
+    K.aYO = int(dev->view_base() + (c==0 ? oU : (c==1 ? oV : oW)));
+    dev->root()->launch(CFK_acopy,K);
+    }
 
     dev->launch(CFK_gslope,H);
 

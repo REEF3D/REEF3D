@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -535,6 +535,7 @@ private:
     // generation or beach zone, in ILOOP / JLOOP order, so the count sequence is unchanged
     std::vector<int> zc_i, zc_j;
     bool zc_built=false;
+    std::vector<double> zc_level;   // eta + phimean of the wave in the columns of the zones (empty: lsval has the cells)
     struct iowave_relax_dev *rdv=nullptr;   // the relaxation of held velocities on the device (iowave_relax_device.cpp)
     bool velpre_valid=true;                 // uval, vval, wval hold the wave theory of this step (false: the device has it)
     void wavegen_precalc_relax_vel(lexer*,ghostcell*);

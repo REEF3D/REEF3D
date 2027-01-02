@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -1066,7 +1066,7 @@ kernel void k_tadd(constant sdt_par &T [[buffer(0)]], const device float *G [[bu
             const size_t ns = size_t(K.nsig);
             boff = buffer(size_t(swn)*4,err);
             boff0 = buffer(size_t(swn)*4,err);
-            bnb = buffer(12*size_t(swn)*4,err);      //  4 per slot: the neighbours; 8: the cells of A 796 2
+            bnb = buffer(size_t(nbs)*swn*4,err);     //  4 per slot: the neighbours; 8: the cells of A 796 2 (0165: refined grid 4, 8, 8)
             bneed = buffer(size_t(swn)*4,err);
             bscg = buffer(size_t(swn+xrow)*ns*4,err);
             bsk = buffer(size_t(swn)*ns*4,err);

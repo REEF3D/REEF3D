@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -58,6 +58,7 @@ public:
     bool turb_step(lexer*,fdm_nhf*,ghostcell*,solver*,solver*) override;
     void dt_device(lexer*,fdm_nhf*,ghostcell*) override;
     void state_host(lexer*,fdm_nhf*,ghostcell*) override;
+    void points_host(lexer*,fdm_nhf*,ghostcell*,const std::vector<double> &xyz) override;
 
 private:
     nhflow_device_runner() = default;
@@ -84,6 +85,7 @@ private:
     long steps = 0;
     long fulls = 0;
     double tstep = 0.0, twait = 0.0, tpull = 0.0;
+    double tpoint = 0.0, tnet = 0.0;    // CORAL: the water at its points, the forces of its nets
     double tstart = 0.0;
     long regrids = 0;            // the regrids with new patches, the time of all of them: the fields, the patches, the devices
     double trg = 0.0, trg1 = 0.0, trg2 = 0.0;

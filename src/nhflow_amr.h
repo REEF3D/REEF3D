@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -256,6 +256,7 @@ public:
     bool ckpt_read(reefckpt&, std::string&);
     void flush_outputs() { gaugeout.flush(); logout.flush(); }   // a rebalance stop (G 46)
     // the output on the finest grid (amr_grid_lookup.h): the finest patch of this rank at (x,y)
+    amr_rim block_rim() const override { return native_rim(); }
     int finest_column(double x, double y, lexer *&q, void *&f) const override
     {
         int id;

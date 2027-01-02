@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -81,9 +81,6 @@ void sflow_state::ini_mainheader(lexer *p, fdm2D *b, ghostcell *pgc)
     iin = flag_all[qn];
     mainout.write((char*)&iin, sizeof (int));
     }
-    
-    ddn=p->wd;
-    mainout.write((char*)&ddn, sizeof (double));
 
     mainout.close();
 }

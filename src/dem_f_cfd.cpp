@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -295,8 +295,13 @@ void dem_f::feedback_cfd(lexer *p, fdm *a, ghostcell *pgc)
 
     int i0,i1,j0,j1,k0,k1;
     vector<double> sw(4*nb,0.0);
+    field &rho = density_cfd(p,a);
 
-    // pass 1: kernel sums
+    // The reaction is shared among the cells by their mass: at the water surface the same acceleration for the water
+    // and the air in the reach of the particle. Shared by volume, the air got forces made in the water, 800 times
+    // its acceleration (a pile of spheres that stands out of the water: 500 m/s after two steps, with any time step)
+
+    // pass 1: kernel sums, for the reaction with the density
     for(int n=0; n<nb; ++n)
     {
         const dem_body &B = core.bodies[n];
@@ -311,11 +316,11 @@ void dem_f::feedback_cfd(lexer *p, fdm *a, ghostcell *pgc)
         for(k=k0; k<=k1; ++k)
         {
             if(p->flag1[IJK]>0)
-            sw[4*n+0] += kernel(relpos(p,p->pos1_x(),p->pos1_y(),p->pos1_z(),B.x).norm(),R)*p->DXP[IP]*p->DYN[JP]*p->DZN[KP];
+            sw[4*n+0] += 0.5*(rho(i,j,k)+rho(i+1,j,k))*kernel(relpos(p,p->pos1_x(),p->pos1_y(),p->pos1_z(),B.x).norm(),R)*p->DXP[IP]*p->DYN[JP]*p->DZN[KP];
             if(p->flag2[IJK]>0)
-            sw[4*n+1] += kernel(relpos(p,p->pos2_x(),p->pos2_y(),p->pos2_z(),B.x).norm(),R)*p->DXN[IP]*p->DYP[JP]*p->DZN[KP];
+            sw[4*n+1] += 0.5*(rho(i,j,k)+rho(i,j+1,k))*kernel(relpos(p,p->pos2_x(),p->pos2_y(),p->pos2_z(),B.x).norm(),R)*p->DXN[IP]*p->DYP[JP]*p->DZN[KP];
             if(p->flag3[IJK]>0)
-            sw[4*n+2] += kernel(relpos(p,p->pos3_x(),p->pos3_y(),p->pos3_z(),B.x).norm(),R)*p->DXN[IP]*p->DYN[JP]*p->DZP[KP];
+            sw[4*n+2] += 0.5*(rho(i,j,k)+rho(i,j,k+1))*kernel(relpos(p,p->pos3_x(),p->pos3_y(),p->pos3_z(),B.x).norm(),R)*p->DXN[IP]*p->DYN[JP]*p->DZP[KP];
             if(p->flag4[IJK]>0)
             sw[4*n+3] += kernel(relpos(p,p->pos_x(),p->pos_y(),p->pos_z(),B.x).norm(),Ra)*p->DXN[IP]*p->DYN[JP]*p->DZN[KP];
         }
@@ -367,22 +372,19 @@ void dem_f::feedback_cfd(lexer *p, fdm *a, ghostcell *pgc)
             if(p->flag1[IJK]>0 && sw[4*n+0]>0.0)
             {
                 wk = kernel(relpos(p,p->pos1_x(),p->pos1_y(),p->pos1_z(),B.x).norm(),R);
-                double ro = 0.5*(a->ro(i,j,k)+a->ro(i+1,j,k));
-                (*Sx)(i,j,k) += core.bodies[n].cpl.Ffp(0)*wk/(ro*sw[4*n+0]);
+                (*Sx)(i,j,k) += core.bodies[n].cpl.Ffp(0)*wk/sw[4*n+0];
             }
 
             if(p->flag2[IJK]>0 && sw[4*n+1]>0.0 && p->j_dir==1)
             {
                 wk = kernel(relpos(p,p->pos2_x(),p->pos2_y(),p->pos2_z(),B.x).norm(),R);
-                double ro = 0.5*(a->ro(i,j,k)+a->ro(i,j+1,k));
-                (*Sy)(i,j,k) += core.bodies[n].cpl.Ffp(1)*wk/(ro*sw[4*n+1]);
+                (*Sy)(i,j,k) += core.bodies[n].cpl.Ffp(1)*wk/sw[4*n+1];
             }
 
             if(p->flag3[IJK]>0 && sw[4*n+2]>0.0)
             {
                 wk = kernel(relpos(p,p->pos3_x(),p->pos3_y(),p->pos3_z(),B.x).norm(),R);
-                double ro = 0.5*(a->ro(i,j,k)+a->ro(i,j,k+1));
-                (*Sz)(i,j,k) += core.bodies[n].cpl.Ffp(2)*wk/(ro*sw[4*n+2]);
+                (*Sz)(i,j,k) += core.bodies[n].cpl.Ffp(2)*wk/sw[4*n+2];
             }
 
             if(p->flag4[IJK]>0 && sw[4*n+3]>0.0)

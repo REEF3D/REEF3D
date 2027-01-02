@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -1996,7 +1996,8 @@ struct sdw_par
     int cur, fs, tail, comp;                // 0099: currents (cu read), the frequency shift (c_sigma, l in order); 0101:
                                             // the diagnostic tail of ST4 (sdw_tail, the first frequency per slot); 0127: the
                                             // cells of a refined grid (nb[4 nslot + 8 s + 0..3] the second cell of a face,
-                                            // sdw_nb2; 4..7 the row of cg and cu of the neighbour, -1 none)
+                                            // sdw_nb2; 4..7 the row of cg and cu of the neighbour, -1 none; 0165: with
+                                            // so the cells of the second-order fluxes at nb[12 nslot + 8 s], sdw_so)
 };
 
 // 0093: the sweeps work on a copy of the spectra in quadrant blocks (Nq: per slot nbin floats, the block of quadrant q
@@ -2057,6 +2058,13 @@ inline float sdw_nb2(const sdw_par P, int code, int b, int qb, int rb, const dev
 
     const float v = Nq[long(code)*P.nbin + qb];
     return b>=0 ? 0.5f*(v + Nq[long(b)*P.nbin + qb]) : 0.5f*v;
+}
+
+// 0165: a cell of the second-order fluxes (A 796 2): code >= 0 its slot, -2 zero (refined grid: a wet ring cell of a
+// patch over a dry cell of the coarser level; the caller has left out -1, no such cell)
+inline float sdw_so(const sdw_par P, int code, int qb, const device float *Nq)
+{
+    return code>=0 ? Nq[long(code)*P.nbin + qb] : 0.0f;
 }
 
 // the copies between the pool of the solver (rows of ndir, at off[s]) and the quadrant blocks: bin b of slot s
@@ -2408,19 +2416,20 @@ inline void sdw_solve(const sdw_par P, int s, int l, device float *Npool, const 
 
         // second-order upwind geographic fluxes (A 796 2, as seastate_implicit::cell, SWAN SORDUP): the face value
         // from the two upwind cells, F = c (3/2 N_up - 1/2 N_upup), with the wet cells next to the cell (nb[4 nslot +
-        // 8 s + 0..3]: W, E, S, N) and two away (4..7: WW, EE, SS, NN); faces without them stay first order
+        // 8 s + 0..3]: W, E, S, N) and two away (4..7: WW, EE, SS, NN); faces without them stay first order. 0165: on a
+        // refined grid they come after the 12 per cell of 0127
         if(P.so!=0)
         {
-        const device int *u = nb + 4*P.nslot + 8*s;
+        const device int *u = nb + (P.comp!=0 ? 12 : 4)*P.nslot + 8*s;
         float dd2 = 0.0f, rr2 = 0.0f;
-        if(cxe>0.0f && u[0]>=0)                {dd2 += 0.5f*cxe*rdx;  rr2 += 0.5f*cxe*rdx*Npool[long(u[0])*P.nbin + bl+n];}
-        if(cxe<0.0f && u[1]>=0 && u[5]>=0)     {rr2 -= 0.5f*cxe*rdx*(Npool[long(u[1])*P.nbin + bl+n] - Npool[long(u[5])*P.nbin + bl+n]);}
-        if(cxw>0.0f && u[0]>=0 && u[4]>=0)     {rr2 += 0.5f*cxw*rdx*(Npool[long(u[0])*P.nbin + bl+n] - Npool[long(u[4])*P.nbin + bl+n]);}
-        if(cxw<0.0f && u[1]>=0)                {dd2 -= 0.5f*cxw*rdx;  rr2 -= 0.5f*cxw*rdx*Npool[long(u[1])*P.nbin + bl+n];}
-        if(cyn>0.0f && u[2]>=0)                {dd2 += 0.5f*cyn*rdy;  rr2 += 0.5f*cyn*rdy*Npool[long(u[2])*P.nbin + bl+n];}
-        if(cyn<0.0f && u[3]>=0 && u[7]>=0)     {rr2 -= 0.5f*cyn*rdy*(Npool[long(u[3])*P.nbin + bl+n] - Npool[long(u[7])*P.nbin + bl+n]);}
-        if(cys>0.0f && u[2]>=0 && u[6]>=0)     {rr2 += 0.5f*cys*rdy*(Npool[long(u[2])*P.nbin + bl+n] - Npool[long(u[6])*P.nbin + bl+n]);}
-        if(cys<0.0f && u[3]>=0)                {dd2 -= 0.5f*cys*rdy;  rr2 -= 0.5f*cys*rdy*Npool[long(u[3])*P.nbin + bl+n];}
+        if(cxe>0.0f && u[0]!=-1)               {dd2 += 0.5f*cxe*rdx;  rr2 += 0.5f*cxe*rdx*sdw_so(P,u[0],bl+n,Npool);}
+        if(cxe<0.0f && u[1]!=-1 && u[5]!=-1)   {rr2 -= 0.5f*cxe*rdx*(sdw_so(P,u[1],bl+n,Npool) - sdw_so(P,u[5],bl+n,Npool));}
+        if(cxw>0.0f && u[0]!=-1 && u[4]!=-1)   {rr2 += 0.5f*cxw*rdx*(sdw_so(P,u[0],bl+n,Npool) - sdw_so(P,u[4],bl+n,Npool));}
+        if(cxw<0.0f && u[1]!=-1)               {dd2 -= 0.5f*cxw*rdx;  rr2 -= 0.5f*cxw*rdx*sdw_so(P,u[1],bl+n,Npool);}
+        if(cyn>0.0f && u[2]!=-1)               {dd2 += 0.5f*cyn*rdy;  rr2 += 0.5f*cyn*rdy*sdw_so(P,u[2],bl+n,Npool);}
+        if(cyn<0.0f && u[3]!=-1 && u[7]!=-1)   {rr2 -= 0.5f*cyn*rdy*(sdw_so(P,u[3],bl+n,Npool) - sdw_so(P,u[7],bl+n,Npool));}
+        if(cys>0.0f && u[2]!=-1 && u[6]!=-1)   {rr2 += 0.5f*cys*rdy*(sdw_so(P,u[2],bl+n,Npool) - sdw_so(P,u[6],bl+n,Npool));}
+        if(cys<0.0f && u[3]!=-1)               {dd2 -= 0.5f*cys*rdy;  rr2 -= 0.5f*cys*rdy*sdw_so(P,u[3],bl+n,Npool);}
         dg_ += dd2;
         rh += rr2;
         }

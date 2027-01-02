@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -209,7 +209,13 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
 
     // REEF3D::HYDRO: the sums of the cells at the start
     if(b->hydro!=nullptr)
+    {
     b->hydro->device_start(p,b,pdev);
+
+        // the pipe network (R 120): on the host, in the step
+        if(b->hydro->sewer!=nullptr)
+        pdev->hydro_step = [this,p,b,pgc](){b->hydro->device_exchange(p,b,pgc,pdev);};
+    }
 
     if(p->mpirank==0)
     cout<<"SFLOW device: "<<pdev->name()<<", "<<p->knox<<" x "<<p->knoy<<" cells, "

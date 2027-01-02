@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -25,6 +25,7 @@ Architect: Hans Bihs
 
 #include"increment.h"
 #include<functional>
+#include<utility>
 #include<vector>
 
 class lexer;
@@ -64,6 +65,10 @@ public:
     // all sets into Fext, Gext, Hext. Collective on level 0
     static void cfd(lexer*, fdm*, ghostcell*);
     static void nhflow(lexer*, fdm_nhf*, ghostcell*);
+    // NHFLOW on a device (N 60): the points of all sets (3 values each) to xyz, the cells that the last nhflow() gave a part
+    // to: first cell and number, as often as a point gave it
+    static void nhflow_points(std::vector<double> &xyz);
+    static void nhflow_cells(std::vector<std::pair<int,int>> &c);
     // onto the grid of a CFD patch (cfd_amr): the forces that cfd() put on level 0 last: width: the
     // cells of the kernel in cells of the patch per direction at a point, fmax the widest
     static void cfd_patch(lexer*, fdm*, int fmax, const std::function<void(const double*,int*)> &width);

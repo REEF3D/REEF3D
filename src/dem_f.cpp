@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -52,10 +52,16 @@ dem_f::dem_f(lexer *p, ghostcell *pgc)
         msg = "E 19 (penetration stabilisation) is not between 0 and 1";
         else if(!(p->E17>=0.0) || !(p->E34>=0.0))
         msg = "E 17 (added mass) or E 34 (lift coefficient) is negative";
+        // what the coupling does not know: the run went on with particles that did not act on the water, resolved ones without
+        // any drag, or with particles that were looked for in the wrong cells
+        else if(p->A10==5 && p->A534==1 && p->E11>0)
+        msg = "the particles are not coupled to the semi-implicit NHFLOW (A 510 11, 12, 13) yet. Use the explicit one (A 510 2, 3) or E 11 0 (dry)";
+        else if(p->geo_curv==1 || p->geo_mb>0)
+        msg = "the DEM needs one Cartesian grid, not a curvilinear (G 50) or multi-block grid";
         if(!msg.empty())
         {
             if(p->mpirank==0)
-            cout<<endl<<"DEM: error in ctrl.txt: "<<msg<<endl<<endl;
+            cout<<endl<<"DEM: error: "<<msg<<endl<<endl;
             pgc->final(true);
         }
     }

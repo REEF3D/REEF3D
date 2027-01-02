@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -2187,6 +2187,14 @@ NHF_INL void nhk_mom(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     fv -= nhf_div(P,F+P.a[13],F+P.a[16],F+P.a[19],n,dxn,dyn,dzn);
     fw -= nhf_div(P,F+P.a[14],F+P.a[17],F+P.a[20],n,dxn,dyn,dzn);
     }
+    }
+
+    // the forces of the nets of CORAL (momentum_sink::nhflow; irhs, jrhs, krhs): [60], [61], [62] (-1 none)
+    if(P.a[60]>=0)
+    {
+    fu += F[P.a[60]+n];
+    fv += F[P.a[61]+n];
+    fw += F[P.a[62]+n];
     }
 
     // the implicit diffusion (A 512 2): F of the stage for the systems of nhk_dmat and the update of nhk_mupd

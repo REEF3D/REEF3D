@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
  *
 This file is part of REEF3D.
 
@@ -1826,7 +1826,7 @@ void control::ini_default()
     X31=4;        // int
     X32=1;        // int 
     X33=1;        // int 
-    X34=0;        // int CFD loads (X 60 1); not given: 3 for rigid bodies with the closed projection X 49, 2 for deforming ones: the pressure of the probe point (X 42 cells off the hull) taken to the hull with the pressure gradient of the fluid at the wall: 1 hydrostatic, 2 with the acceleration of the hull over the last time step (free and prescribed motion); 1 is for bodies at rest or in steady motion; 3 as 2 with two probe points (X 42 and twice X 42 cells off the hull, 1 and 2 cells where X 42 is not set, at most 1.25 and 2.5) and a parabola through them with the gradient of the wall, the first point alone where the free surface lies between the two
+    X34=0;        // int CFD loads (X 60 1); not given: 3 for rigid bodies with the closed projection X 49, 2 for deforming ones: the pressure of the probe point (X 42 cells off the hull) taken to the hull with the pressure gradient of the fluid at the wall: 1 hydrostatic, 2 with the acceleration of the hull over the last time step (free and prescribed motion); 1 is for bodies at rest or in steady motion; 3 as 2 with two probe points (X 42 and twice X 42 cells off the hull, 1 and 2 cells where X 42 is not set, at most 1.25 and 2.5) and a parabola through them with the gradient of the wall, the first point alone where the free surface lies between the two; in two phases the pressure around the waterline is that of a sharp free surface (6DOF_waterline.h)
     X38=0;       // int type of viscous force calculation CFD
     X39=0;       // int type of viscous force calculation NHFLOW
     X40=3;		// int type of force calculation

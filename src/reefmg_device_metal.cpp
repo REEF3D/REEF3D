@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -352,6 +352,21 @@ kernel void k_apply_mask(constant rmg_lp &P [[buffer(0)]], constant int &mode [[
     rmg_apply_mask(P,int(g.x),int(g.y),int(g.z),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb,lf);
 }
 
+kernel void k_apply_mask_mf(constant rmg_lp &P [[buffer(0)]], constant int &mode [[buffer(1)]],
+                            const device float *f [[buffer(2)]], const device float *u [[buffer(3)]],
+                            device float *y [[buffer(4)]],
+                            const device float *cp [[buffer(5)]], const device float *cn [[buffer(6)]],
+                            const device float *cs [[buffer(7)]], const device float *cw [[buffer(8)]],
+                            const device float *ce [[buffer(9)]], const device float *ct [[buffer(10)]],
+                            const device float *cb [[buffer(11)]], const device unsigned char *lf [[buffer(12)]],
+                            const device float *mc [[buffer(13)]], const device float *ml [[buffer(14)]],
+                            constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
+                            uint3 g [[thread_position_in_grid]])
+{
+    if(gate>=0 && ks[gate]==0.0f) return;
+    rmg_apply_mask_mf(P,int(g.x),int(g.y),mode,f,u,y,cp,cn,cs,cw,ce,ct,cb,lf,mc,ml);
+}
+
 kernel void k_gather(constant rmg_gp &G [[buffer(0)]], device float *d [[buffer(1)]], const device float *s [[buffer(2)]],
                      const device int *li [[buffer(3)]], const device float *lw [[buffer(4)]],
                      constant int &gate [[buffer(29)]], const device float *ks [[buffer(30)]],
@@ -553,6 +568,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
           PS_WRAP, PS_ZERO, PS_APPLY, PS_AXPY3, PS_DOT2, PS_AXPY3_DOT,
           PS_SMOOTH_MF, PS_RESTRICT_MF, PS_APPLY_MF, PS_RESTRICT_MFC,
           PS_KSUM, PS_KSTEP, PS_AXPY3K, PS_AXPY3K_DOT, PS_APPLY_RING, PS_KRED, PS_APPLY_MASK, PS_GATHER, PS_KADD,
+          PS_APPLY_MASK_MF,
           PS_N1,                                        // the kernels of the first library
           PS_DF_RESID=PS_N1, PS_DF_APPLY, PS_DF_SUPD, PS_DF_XR, PS_DF_P, PS_DF_STEP,
           PS_DX_RESID, PS_DX_ROWS, PS_DX_GATHER, PS_DX_ADD, PS_DX_COEF,
@@ -563,6 +579,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
                                 "k_apply","k_axpy3","k_dot2","k_axpy3_dot",
                                 "k_smooth_mf","k_restrict_mf","k_apply_mf","k_restrict_mfc",
                                 "k_ksum","k_kstep","k_axpy3k","k_axpy3k_dot","k_apply_ring","k_kred","k_apply_mask","k_gather","k_kadd",
+                                "k_apply_mask_mf",
                                 "k_df_resid","k_df_apply","k_df_supd","k_df_xr","k_df_p","k_df_step",
                                 "k_dx_resid","k_dx_rows","k_dx_gather","k_dx_add","k_dx_coef","k_tile"};
 
@@ -948,6 +965,19 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),auxb[id],(nsuint)o,(nsuint)i);
         }
 
+        //  the numbers of the regular columns and the layers of level 0 as buffers i, i+1 (desc mf, set_columns)
+        void bind_columns(obj e,int i)
+        {
+            if(cols(0))
+            {
+                bind_aux(e,colid,cold.mc,i);
+                bind_aux(e,colid,cold.ml,i+1);
+                return;
+            }
+            const int am[]={RMG_MC,RMG_ML};
+            bind(e,0,am,2,i);
+        }
+
         void k_dx_gather(int id,const rmg_dxlay &D,reefmg_device *s,const rmg_dxlay &S,int il,int n,int nm) override
         {
             if(n<=0) return;
@@ -1131,16 +1161,17 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         void k_smooth(int l,int colour,int zero) override
         {
             const rmg_kern::rmg_lp P=lp(l);
-            if(l==0 && desc[0].mf)
+            if(l==0 && (desc[0].mf || cols(0)))
             {
                 obj e=begin(PS_SMOOTH_MF,l);
                 const int cz[2]={colour,zero};
                 bytes_at(e,&P,sizeof(P),0);
                 bytes_at(e,cz,sizeof(cz),1);
                 const int a1[]={RMG_F,RMG_U,RMG_HN,RMG_HS,RMG_HW,RMG_HE,RMG_HB,RMG_HC,RMG_TI,RMG_ACT};
-                const int a2[]={RMG_N,RMG_S,RMG_W,RMG_E,RMG_B,RMG_TC,RMG_MC,RMG_ML};
+                const int a2[]={RMG_N,RMG_S,RMG_W,RMG_E,RMG_B,RMG_TC};
                 bind(e,l,a1,10,2);
-                bind(e,l,a2,8,12);
+                bind(e,l,a2,6,12);
+                bind_columns(e,18);
                 dispatch3(e,PS_SMOOTH_MF,P.hh,P.nx,1);
                 return;
             }
@@ -1206,7 +1237,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             const rmg_kern::rmg_lp F=lp(l);
             //  N 27 without the rows of the regular columns: one thread per coarse column (REEFMG_MF_RESTRICT=1:
             //  one per coarse cell, rmg_restrict_residual_mf)
-            const bool mf=(l==0 && desc[0].mf==2);
+            const bool mf=(l==0 && (desc[0].mf==2 || cols(0)));
             static const bool percell=(getenv("REEFMG_MF_RESTRICT")!=nullptr && atoi(getenv("REEFMG_MF_RESTRICT"))==1);
             const int ps=mf? (percell? PS_RESTRICT_MF : PS_RESTRICT_MFC) : PS_RESTRICT;
             obj e=begin(ps,l);
@@ -1214,10 +1245,9 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             bytes_at(e,&F,sizeof(F),1);
             const int af[]={RMG_F,RMG_U,RMG_P,RMG_N,RMG_S,RMG_W,RMG_E,RMG_T,RMG_B};
             const int ac[]={RMG_F,RMG_U};
-            const int am[]={RMG_MC,RMG_ML};
             bind(e,l,af,9,2);
             bind(e,l+1,ac,2,11);
-            if(mf) bind(e,l,am,2,13);
+            if(mf) bind_columns(e,13);
             if(ps==PS_RESTRICT_MFC) dispatch3(e,ps,T.chh,2*T.cnx,1);
             else                    dispatch3(e,ps,T.chh,2*T.cnx,T.nz);
         }
@@ -1243,9 +1273,9 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             bind(e,l,af,10,2);
             bind(e,l+1,af,10,12);
             //  N 27: the column data of level 0 (any array elsewhere: not read, no act 2 there)
-            const bool mf=(l==0 && desc[0].mf);
-            const int am[]={mf? RMG_MC : RMG_P,mf? RMG_ML : RMG_P};
-            bind(e,l,am,2,22);
+            const int am[]={RMG_P,RMG_P};
+            if(l==0 && (desc[0].mf || cols(0))) bind_columns(e,22);
+            else bind(e,l,am,2,22);
             dispatch3(e,PS_COARSEN,T.chh,2*T.cnx,T.nz);
         }
 
@@ -1305,7 +1335,8 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
         {
             const rmg_kern::rmg_lp P=lp(0);
             const int mode=(f>=0)? 1 : 0;
-            obj e=begin(PS_APPLY_MASK,0);
+            const int ps=cols(0)? PS_APPLY_MASK_MF : PS_APPLY_MASK;
+            obj e=begin(ps,0);
             bytes_at(e,&P,sizeof(P),0);
             bytes_at(e,&mode,sizeof(mode),1);
             const int v[]={(f>=0)? f : u,u,y};
@@ -1315,7 +1346,8 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             bind(e,0,c,7,5);
             if(im<0) bind(e,0,ac,1,12);
             else msg<void>(e,RMG_SEL("setBuffer:offset:atIndex:"),auxb[im],(nsuint)0,(nsuint)12);
-            dispatch3(e,PS_APPLY_MASK,P.hh,2*P.nx,P.nz);
+            if(cols(0)) bind_columns(e,13);
+            dispatch3(e,ps,P.hh,2*P.nx,cols(0)? 1 : P.nz);
         }
 
         void k_kadd(reefmg_device *s) override

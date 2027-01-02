@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"pic.h"
 #include"lexer.h"
 #include"cfd_share.h"
+#include"idiff2_FS_device.h"
 #include"fdm.h"
 #include"ghostcell.h"
 #include"freesurface_header.h"
@@ -187,6 +188,10 @@ void driver::loop_cfd(fdm* a)
         // N 60: the cells of the zones relaxed on the device where the flow has that (iowave_relax_device.cpp)
         if(!pflow->vel_relax_start_device(p,a,pgc))
         {
+        // (the velocities the device has from the step before are those without the zones)
+        if(!pflow->vel_relax_none(p))
+        idiff2_FS_device::mirror_end();
+
         pflow->u_relax(p,a,pgc,a->u);
         pflow->v_relax(p,a,pgc,a->v);
         pflow->w_relax(p,a,pgc,a->w);

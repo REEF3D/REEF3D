@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -250,6 +250,21 @@ void momentum_sink::nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
             }
         }
     }
+}
+
+void momentum_sink::nhflow_points(std::vector<double> &xyz)
+{
+    xyz.clear();
+    for(momentum_sink *s : sets())
+    xyz.insert(xyz.end(),s->x_.begin(),s->x_.end());
+}
+
+void momentum_sink::nhflow_cells(std::vector<std::pair<int,int>> &c)
+{
+    c.clear();
+    for(momentum_sink *s : sets())
+    for(const column &m : s->cols_)
+    c.emplace_back(m.at,m.n);
 }
 
 // The water columns that take a part of the force of every point (cols_), in the order of the points, their kernel values (wz_);

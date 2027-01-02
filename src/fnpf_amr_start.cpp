@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 
 #include"fnpf_amr.h"
+#include"fnpf_amr_fill.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
 #include<cmath>
@@ -57,6 +58,7 @@ int fnpf_amr::start_kind(int slot) const
 void fnpf_amr::start_values(lexer *p, int kind, double t)
 {
     sv_form = -1;
+    svp.assign(P.size()+1,startplan());
 
     if(p->A321<1 || kind<0)
     return;
@@ -131,17 +133,40 @@ void fnpf_amr::start_values(lexer *p, int kind, double t)
         if(m<need)
         continue;
 
-        const float *h[SVM] = {nullptr};
-        double cs = 0.0;
+        startplan &S = svp[g+1];
+        S.m = m;
+        S.xb = xb;
         for(int a=0; a<m; ++a)
         {
             const int s = H.slot[a];
-            h[a] = G.h[from].f[s].data();
-            cs += w[m][a]*G.h[from].c[s];
+            S.h[a] = G.h[from].f[s].data();
+            S.v[a] = w[m][a];
+            S.cs += w[m][a]*G.h[from].c[s];
         }
+    }
 
+    // the forms are compared once both have all their solutions
+    if(sv[kind].n==SVM && (kind>2 || sv[2].n==SVM))
+    sv_form = form;
+}
+
+void fnpf_amr::start_apply()
+{
+    if(svp.size()!=P.size()+1)
+    return;
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        startplan &S = svp[g+1];
+        const int m = S.m;
+        if(m==0)
+        continue;
+
+        const double xb = S.xb, cs = S.cs;
+        const float *const *h = S.h;
+        const double *v = S.v;
         double *x = ltgt[g+1];
-        const double *v = w[m];
+        S.m = 0;
 
         // (the nodes of a column one after the other)
         for(const std::pair<int,int> &r : lg[g+1].run)
@@ -166,10 +191,6 @@ void fnpf_amr::start_values(lexer *p, int kind, double t)
             }
         }
     }
-
-    // the forms are compared once both have all their solutions
-    if(sv[kind].n==SVM && (kind>2 || sv[2].n==SVM))
-    sv_form = form;
 }
 
 // after the solve: the iterations it needed and what the start value left of the right-hand side
@@ -194,11 +215,12 @@ void fnpf_amr::start_result(int kind, int it, double r0)
     }
 }
 
-// the solution kept, in the place of the oldest one; a second solve for the time of the last one (the passes of the
+// the place for the solution, that of the oldest one; a second solve for the time of the last one (the passes of the
 // body loads) in the place of that one
-void fnpf_amr::start_store(lexer *p, int kind, double t)
+void fnpf_amr::start_slot(lexer *p, int kind, double t)
 {
-    if(p->A321<1 || kind<0)
+    sv_slot = -1;
+    if(p->A321<1 || kind<0 || sv.empty())
     return;
 
     startkind &K = sv[kind];
@@ -217,7 +239,8 @@ void fnpf_amr::start_store(lexer *p, int kind, double t)
         K.n = MIN(K.n+1,SVM);
     }
     K.t[0] = t;
-    const int s = K.slot[0];
+    sv_slot = K.slot[0];
+    sv_again = again;
 
     for(int g=-1; g<(int)P.size(); ++g)
     {
@@ -225,6 +248,30 @@ void fnpf_amr::start_store(lexer *p, int kind, double t)
         if(kind>=(int)G.h.size())
         G.h.resize(kind+1);
 
+        const lexer *q = glex(g);
+        G.h[kind].f[sv_slot].resize(size_t(q->imax)*size_t(q->jmax)*size_t(q->kmax+2));
+    }
+}
+
+// the solution kept
+void fnpf_amr::start_store(lexer *p, int kind, double t)
+{
+    // (read from the device: its unknowns are there already)
+    const bool part = sv_read;
+    sv_read = false;
+
+    if(sv_slot<0)
+    start_slot(p,kind,t);
+    if(sv_slot<0)
+    return;
+
+    const int s = sv_slot;
+    const bool again = sv_again;
+    sv_slot = -1;
+
+    for(int g=-1; g<(int)P.size(); ++g)
+    {
+        startgrid &G = (g<0) ? sv0 : FP(g)->sv;
         startgrid::field &F = G.h[kind];
         const lexer *q = glex(g);
         const double *x = ltgt[g+1];
@@ -233,9 +280,28 @@ void fnpf_amr::start_store(lexer *p, int kind, double t)
 
         const double c = lq.empty() ? 0.0 : x[lq[lq.size()/2]];
         vector<float> &h = F.f[s];
-        h.resize(n);
+
+        if(!part)
         for(size_t m=0; m<n; ++m)
         h[m] = float(x[m]-c);
+
+        // the nodes between two runs of unknowns; not those between two full columns, above the water of one and below the
+        // bed of the next, which no start value reads
+        else
+        {
+            const size_t gap = size_t(q->kmaxF-q->knoz), q0 = size_t(fidx(glex(g),q->imin,q->jmin,0));
+            size_t a = 0;
+            for(size_t r=0; r<=lg[g+1].run.size(); ++r)
+            {
+                const bool end = (r==lg[g+1].run.size());
+                const size_t b = end ? n : size_t(lg[g+1].run[r].first);
+                if(r==0 || end || b-a!=gap || (a-q0)%size_t(q->kmaxF)!=size_t(q->knoz))
+                for(size_t m=a; m<b; ++m)
+                h[m] = float(x[m]-c);
+                if(!end)
+                a = b + size_t(lg[g+1].run[r].second);
+            }
+        }
         F.c[s] = c;
         F.n = again ? MAX(F.n,1) : MIN(F.n+1,SVM);
     }

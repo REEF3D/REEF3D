@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -66,6 +66,7 @@ public:
     void wavegen_precalc(lexer*,ghostcell*) override final;
     // no relaxation zone acts on the velocities: they can stay on the device (N 60)
     bool vel_relax_device(lexer*,fdm*,ghostcell*,idiff2_FS_device *hd) override final {return hd!=nullptr;}
+    bool vel_relax_none(lexer*) override final {return true;}
     void u_relax(lexer*,fdm*,ghostcell*,field&) override final;
     void v_relax(lexer*,fdm*, ghostcell*,field&) override final;
     void w_relax(lexer*,fdm*, ghostcell*,field&) override final;

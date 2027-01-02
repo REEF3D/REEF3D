@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -305,8 +305,11 @@ bool reefmg_composite::setup(reefmg_core *core0, int nzz, const std::vector<rmc_
 {
     // (level 0 keeps its device: the memory of the last layout back before it is freed)
     if(rank==0 && !L.empty() && L[0].dev!=nullptr)
-    for(int a : {int(AX_DX),int(AX_ROWS)})
-    L[0].dev->aux_use(a,nullptr,0);
+    {
+        L[0].dev->set_columns(-1);
+        for(int a : {int(AX_DX),int(AX_ROWS)})
+        L[0].dev->aux_use(a,nullptr,0);
+    }
 
     release();
 
@@ -718,7 +721,8 @@ void reefmg_composite::coarsen(bool changed, int numbers)
             std::memcpy(q.dev->arr(0,RMG_ACT),q.mem+q.lay->off[RMG_ACT],N);
         }
         // (the couplings of the regular columns from their numbers)
-        if(dxon && cf[1]>0)
+        q.dev->set_columns((dxon && cf[1]==3) ? int(AX_DX) : -1,q.dx);
+        if(dxon && (cf[1]==1 || cf[1]==2))
         {
             q.dev->kgate = -1;
             q.dev->k_dx_coef(AX_DX,q.dx,cf[1]==2 ? 1 : 0);
@@ -729,6 +733,13 @@ void reefmg_composite::coarsen(bool changed, int numbers)
     L[0].dev->flush();
     // (the ranks write their residuals while the device works on the coarse operators: it reads and writes RMG_F in
     //  solve() only)
+}
+
+// level 0 back to its own solves, with the rows of every column
+void reefmg_composite::leave()
+{
+    if(rank==0 && !L.empty() && L[0].dev!=nullptr)
+    L[0].dev->set_columns(-1);
 }
 
 // the covered columns from their children, the columns around the patches

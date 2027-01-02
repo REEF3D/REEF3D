@@ -1,0 +1,22 @@
+{
+ "description": "A flexible net sheet with sinkers of coral.txt across regular waves in the explicit NHFLOW (A 510 2, projection A 520 2): the net feels the velocities of the water at its points (fluid_kinematics) and gives its forces back (momentum_sink). The CPU case of nhflow_3d_coral_net_waves_n60_3.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 80,
+ "files": [
+  "coral.txt"
+ ],
+ "tags": [
+  "3d",
+  "nhflow",
+  "coral",
+  "net",
+  "waves"
+ ],
+ "covers": [
+  "coral_farm_link",
+  "momentum_sink::nhflow",
+  "coral_sampler_nhflow"
+ ],
+ "architect": "Hans Bihs"
+}

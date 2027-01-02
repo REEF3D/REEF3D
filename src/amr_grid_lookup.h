@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -65,11 +65,23 @@ void amr_cfd_mine(const amr_grid_lookup *amr, int n, const double *x, const doub
 // patch takes from other grids (reefamr::finest_point); its level (0: none here, the output reads
 // level 0 where this rank holds the point), its lexer and the model's fdm (fdm_nhf, fdm_fnpf,
 // fdm2D).  The printers of the models (P 51 and their probes) read the finest grid with it.
+
+// the ring of the native grid of a multi-block grid on a rank: sides, bits 0 to 3 (x-, x+, y-, y+) where its outer line is
+// on this rank, bits 4 to 7 the other sides at the edge of the grid; width, the cells of the ring at each side. 0: no ring
+struct amr_rim
+{
+    int sides = 0;
+    int width[4] = {0,0,0,0};
+};
+
 class amr_column_lookup
 {
 public:
     virtual ~amr_column_lookup() {}
     virtual int finest_column(double x, double y, lexer *&q, void *&f) const = 0;
+
+    // multi-block grid (G 50 1): the ring of the native grid on this rank (reefamr_rim.h)
+    virtual amr_rim block_rim() const { return amr_rim(); }
 
     // the forces on the solids (NHFLOW P 81, nhflow_force): whether the point (x,y) of a grid
     // (nullptr: level 0, else the patch of the force object) belongs to it, in its interior and not

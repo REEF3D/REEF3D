@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -25,11 +25,14 @@ Architect: Hans Bihs
 // sums of the cells when the budget is due (or the exchange with the catchment model) and adds the rain up.
 
 #include"hydro_sflow.h"
+#include"hydro_sflow_sewer.h"
 #include"sflow_device.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
+#include<array>
 #include<cmath>
+#include<vector>
 
 void hydro_sflow::device_start(lexer *p, fdm2D*, sflow_device *dev)
 {
@@ -117,6 +120,51 @@ void hydro_sflow::device_rain(lexer *p)
     Rc(i,j) += dru + (p->R10==3 ? R(i,j)*drt : 0.0);
 
     dru = drt = 0.0;
+}
+
+void hydro_sflow_sewer::device_step(lexer *p, fdm2D *b, ghostcell *pgc, sflow_device *dev, double &up, double &down)
+{
+    slice &L = b->hydro->L;
+    vector<array<double,4>> v(cells.size()), d;
+
+    for(size_t q=0; q<cells.size(); ++q)
+    {
+        const int a = cells[q].i, c = cells[q].j;
+
+        dev->hydro_get(a,c,v[q].data());
+        b->WL(a,c) = v[q][0];
+        b->UH(a,c) = b->VH(a,c) = b->WH(a,c) = 1.0;
+        L(a,c) = 0.0;
+    }
+
+    step(p,b,pgc,up,down);
+
+    for(size_t q=0; q<cells.size(); ++q)
+    {
+        const int a = cells[q].i, c = cells[q].j;
+        const double f = b->UH(a,c);
+
+        if(L(a,c)!=0.0)
+        d.push_back({double(a),double(c),-L(a,c),f});
+
+        // the momentum of the host: of the cell after the exchange
+        b->UH(a,c) = f*v[q][1];
+        b->VH(a,c) = f*v[q][2];
+        b->WH(a,c) = f*v[q][3];
+    }
+
+    dev->hydro_add(d);
+}
+
+// the pipe network (R 120), after the losses of the step: on the host, with the cells it has in the grid
+void hydro_sflow::device_exchange(lexer *p, fdm2D *b, ghostcell *pgc, sflow_device *dev)
+{
+    double up = 0.0, down = 0.0;
+
+    sewer->device_step(p,b,pgc,dev,up,down);
+
+    Vsrc += up;
+    Vabs += down;
 }
 
 // after the step: the volumes the host knows

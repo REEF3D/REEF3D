@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -43,7 +43,7 @@ struct shared_field
 };
 
 shared_field field_at[cfd_share::N];
-const char *field_name[cfd_share::N] = {"level set","pressure","viscosity","eddy viscosity"};
+const char *field_name[cfd_share::N] = {"level set","pressure","viscosity","eddy viscosity","level set before"};
 }
 
 int cfd_share_mode()

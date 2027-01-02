@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -24,6 +24,7 @@ Author: Hans Bihs
 #define SFLOW_VTP_BED_H_
 
 #include"increment.h"
+#include"amr_grid_lookup.h"
 #include"vtp3D.h"
 
 class lexer;
@@ -41,6 +42,7 @@ public:
     sflow_vtp_bed(lexer*);
     virtual ~sflow_vtp_bed() = default;
     void start(lexer*,fdm2D*,ghostcell*,sediment*);
+    amr_rim rim;            // multi-block grid: the ring of the native grid (reefamr_rim.h)
     // the end of a run (N 45, N 41, S 19): the last bed, unless the last step wrote it
     void print_end(lexer*,fdm2D*,ghostcell*,sediment*);
 

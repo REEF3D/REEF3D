@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -21,6 +21,8 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_vtp_fsf.h"
+#include"reefamr_rim.h"
+#include"amr_grid_lookup.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"met_forcing.h"
@@ -268,6 +270,18 @@ void node4wet(lexer *p, vtp_piece_buffer &bin, std::vector<float> &w)
 
 void sflow_vtp_fsf::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sflow_turbulence *pturb, sediment *psed)
 {
+    // multi-block grid: the fields beyond the ring of the native grid (reefamr_rim.h)
+    reefamr_rim r(p,rim);
+
+    if(r.on())
+    {
+    for(slice *f : {(slice*)&b->eta,(slice*)&b->bed,(slice*)&b->hp,(slice*)&b->U,(slice*)&b->V,(slice*)&b->ws,(slice*)&b->press,
+                    (slice*)&b->eddyv,(slice*)&b->breaking_print,(slice*)&b->test,(slice*)&b->fs,(slice*)&b->Hs})
+    r.plane(*f);
+
+    r.plane(p->wet);
+    }
+
     last_print = p->count;
 
     int num = 0;
@@ -662,6 +676,7 @@ void sflow_vtp_fsf::amr_columns(const amr_column_lookup *amr)
 {
     pwsf->amr = amr;
     pprobe->amr = amr;
+    rim = amr->block_rim();
 }
 
 void sflow_vtp_fsf::flush_outputs()

@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -84,6 +84,27 @@ int reefamr::block_near(int I, int J) const
         return b;
     }
     return -1;
+}
+
+// the ring of the native grid on this rank (amr_grid_lookup.h)
+amr_rim reefamr::native_rim() const
+{
+    amr_rim r;
+
+    if(nblk<=0)
+    return r;
+
+    const bool edge[4] = {O0i==0, O0i+NX0==GNX, O0j==0, O0j+NY0==GNY};
+
+    for(int q=0; q<4; ++q)
+    {
+        r.width[q] = blk[0].ring[q];
+
+        if(edge[q])
+        r.sides |= r.width[q]>0 ? 1<<q : 16<<q;
+    }
+
+    return r;
 }
 
 bool reefamr::native_ring(int I, int J) const

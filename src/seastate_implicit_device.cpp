@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -132,9 +132,9 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
         return false;
         }
     }
-    if(top!=nullptr && (order2 || ns!=top->n))
+    if(top!=nullptr && (ns!=top->n || (order2 && top->so.size()!=8*size_t(top->n))))
     {
-    why = order2 ? "second-order fluxes (A 796 2) with mesh refinement" : "cells of the refined grid without kept source terms";
+    why = ns!=top->n ? "cells of the refined grid without kept source terms" : "second-order fluxes (A 796 2) without the cells of the refined grid";
     return false;
     }
     if(c.width<=0 || ns==0)
@@ -259,7 +259,7 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
     for(int l=0; l<nsg; ++l)
     dsw.we[l] = g.sig[l]*g.dtheta*(g.dsig[l] + (l==nsg-1 ? tail : 0.0));
 
-    dv.sweep_rows(top!=nullptr ? top->nx : 0);
+    dv.sweep_rows(top!=nullptr ? top->nx : 0,top!=nullptr && order2);
     if(!dv.sweep_init(ns,c.width,tab,nup,diag,start,err))
     {
     why = "the device: "+err;
@@ -363,6 +363,10 @@ bool seastate_implicit::device_sweep_step(lexer *p, fdm_seastate *e, const seast
             }
         for(int f=0; f<8; ++f)
         nb[4*size_t(ns) + 8*size_t(s) + f] = tn[4+f];
+            // 0165: the cells of the second-order fluxes
+            if(order2)
+            for(int f=0; f<8; ++f)
+            nb[12*size_t(ns) + 8*size_t(s) + f] = top->so[8*size_t(s)+f];
         continue;
         }
 

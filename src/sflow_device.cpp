@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -848,7 +848,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
         if(a==SFA_FC) n=5L*N*w;
         if(a==SFA_KS2) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
-        if(a==SFA_HSR || a==SFA_HYP) n=hydro_bytes(a,w);
+        if(a==SFA_HSR || a==SFA_HYP || a==SFA_HXC) n=hydro_bytes(a,w);
         if(a==SFA_QOS || a==SFA_QOA) n=std::max((a==SFA_QOS ? 7 : 1)*nqo,1)*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
@@ -924,7 +924,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
             if(a==SFA_KS2 || a==SIA_KS) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
-            if(a==SFA_HSR || a==SFA_HYP) n=hydro_bytes(a,w);
+            if(a==SFA_HSR || a==SFA_HYP || a==SFA_HXC) n=hydro_bytes(a,w);
             if(a==SFA_QOS || a==SFA_QOA) n=std::max((a==SFA_QOS ? 7 : 1)*nqo,1)*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
@@ -1036,7 +1036,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
             if(a==SFA_KS2 || a==SIA_KS) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
-            if(a==SFA_HSR || a==SFA_HYP) n=hydro_bytes(a,w);
+            if(a==SFA_HSR || a==SFA_HYP || a==SFA_HXC) n=hydro_bytes(a,w);
             if(a==SFA_QOS || a==SFA_QOA) n=std::max((a==SFA_QOS ? 7 : 1)*nqo,1)*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
@@ -1860,7 +1860,7 @@ void sflow_device::step_begin(lexer *p)
     //  the pressure solves without waits: the state of the start, to run the step again if one of them ended above the
     //  tolerance
     xsaved=false;
-    if(xnh && !xsync && !xredo && !xhist.empty() && !hull_stage && !bed_step)
+    if(xnh && !xsync && !xredo && !xhist.empty() && !hull_stage && !bed_step && !hydro_step)
     {
         ex_save(false);
         xsaved=true;
@@ -1897,6 +1897,7 @@ void sflow_device::step_finish()
 
     //  REEF3D::HYDRO: evaporation, infiltration, abstraction
     hydro_sink(SFA_ETA0,SFA_EL0);
+    hydro_here(false);
 
     //  turbulence (A 260)
     tu_step(SFA_ETA0,SFA_EL0,SFA_WET0+wc);
@@ -2268,6 +2269,23 @@ void sflow_device::bed_sweep()
     const std::vector<unsigned char> keep(wp,wp+N);
     const int E=SFA_ETA0+le, L=SFA_EL0+le;
 
+    //  a cell the sweep of the step dried has no momentum any more, also where this sweep makes it wet again
+    //  (sflow_eta::wetdry; without it the next step finds it dry: sis_cell_a)
+    wait();
+    host_range(N,[&](long q0,long q1)
+    {
+    for(long q=q0;q<q1;++q)
+    if(w[q]==0)
+    {
+        set(SFA_UH0,q,0.0);
+        set(SFA_VH0,q,0.0);
+        set(SFA_U,q,0.0);
+        set(SFA_V,q,0.0);
+        if(nh)
+        set(NHA_WH,q,0.0);
+    }
+    });
+
     if(nout>0)
     {const int a[6]={SIA_OL,E,L,SFA_WET0+wc,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,a,6,nout,1);}
     P.nofilm=1;
@@ -2284,10 +2302,11 @@ void sflow_device::bed_sweep()
 
 //  Explicit step: the face velocities of the outputs are those of the end of the last stage, before the sweep at the end of
 //  the step (sflow_momentum_func::face_velocities, sflow_eta::depth_update).  The faces of the cells whose flag the sweep
-//  changed, with the flags and the velocities before it (sfl_dry: us, vs)
+//  changed, with the flags and the velocities before it (sfl_dry: us, vs).  Subgrid bathymetry with losses of REEF3D::HYDRO: of
+//  the cells the soil has dried (sfl_hsink)
 void sflow_device::faces_before(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1)
 {
-    if(si || !swept)
+    if(si ? (sgh==nullptr || !hloss) : !swept)
     return;
 
     const unsigned char *w=(const unsigned char*)(base+off[SFA_WET0+wc]), *wp=(const unsigned char*)(base+off[SFA_WET0+1-wc]);

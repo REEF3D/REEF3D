@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -2213,10 +2213,27 @@ kernel void k_sfl_hsink(constant sfl_par &P [[buffer(0)]],
                   device float *hyp [[buffer(5)]], device float *wl [[buffer(6)]],
                   device float *dpe [[buffer(7)]], const device float *ci [[buffer(8)]],
                   const device float *cv [[buffer(9)]], device float *em [[buffer(10)]],
-                  device uchar *w0 [[buffer(11)]], device uchar *w1 [[buffer(12)]],
+                  device uchar *wt [[buffer(11)]], device float *uh [[buffer(12)]],
+                  device float *vh [[buffer(13)]], device float *U [[buffer(14)]],
+                  device float *V [[buffer(15)]], device float *us [[buffer(16)]],
+                  device float *vs [[buffer(17)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfl_hsink(P,int(g.x),int(g.y),eta,el,dep,hsr,hyp,wl,dpe,ci,cv,em,w0,w1);
+    sfl_hsink(P,int(g.x),int(g.y),eta,el,dep,hsr,hyp,wl,dpe,ci,cv,em,wt,uh,vh,U,V,us,vs);
+}
+
+kernel void k_sfl_hadd(constant sfl_par &P [[buffer(0)]],
+                  const device float *hx [[buffer(1)]], device float *eta [[buffer(2)]],
+                  device float *el [[buffer(3)]], device float *uh [[buffer(4)]],
+                  device float *vh [[buffer(5)]], device float *wh [[buffer(6)]],
+                  device float *wl [[buffer(7)]], device float *dpe [[buffer(8)]],
+                  const device float *ci [[buffer(9)]], const device float *cv [[buffer(10)]],
+                  device float *em [[buffer(11)]],
+                  device uchar *wt [[buffer(12)]], device float *U [[buffer(13)]],
+                  device float *V [[buffer(14)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfl_hadd(P,int(g.x),hx,eta,el,uh,vh,wh,wl,dpe,ci,cv,em,wt,U,V);
 }
 
 kernel void k_sgs_xuf(constant sfl_par &P [[buffer(0)]],

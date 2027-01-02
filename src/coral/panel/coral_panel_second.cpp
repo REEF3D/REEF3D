@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D::CORAL
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 

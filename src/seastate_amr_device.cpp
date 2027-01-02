@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -66,9 +66,16 @@ back into the grids, the restriction, the halo and the ring cells, so
 that output, checkpoints and the next step (also on the CPU) see the
 hierarchy as after a sweep on the CPU.
 
+Second-order fluxes (A 796 2, 0165): every cell has the cells next to it
+and two away that the solver of its grid takes (seastate_implicit::
+usable: wet, not covered by a finer grid, for a patch its two ring
+layers), here as cells of the list: a ring cell is the cell it is filled
+from. So the faces at a refinement boundary have the order they have on
+the CPU.
+
 One rank. Not with obstacles (A 722), diffraction (A 718), vegetation
-(A 754), the second-order fluxes (A 796 2), FAS (A 758) or the measured
-work of the cells (G 45, G 46): those stay on the CPU with a message.
+(A 754), FAS (A 758) or the measured work of the cells (G 45, G 46):
+those stay on the CPU with a message.
 --------------------------------------------------------------------*/
 
 struct seastate_amr_flat
@@ -155,11 +162,6 @@ bool seastate_amr::device(seastate_device *dev, int from, std::string &why)
     why = "mesh refinement (G 1) on more than one rank";
     return false;
     }
-    if(p->A796==2)
-    {
-    why = "the second-order fluxes (A 796 2) with mesh refinement (G 1)";
-    return false;
-    }
     if(p->A718>0 || L0.pobs!=nullptr || L0.veg!=nullptr || p->A754>0)
     {
     why = "diffraction (A 718), obstacles (A 722) or vegetation (A 754) with mesh refinement (G 1)";
@@ -213,6 +215,9 @@ bool seastate_amr::device(seastate_device *dev, int from, std::string &why)
     T.nb.assign(12*size_t(n),-1);
     T.rdx.resize(n);
     T.rdy.resize(n);
+    const bool so = (p->A796==2);
+    if(so)
+    T.so.assign(8*size_t(n),-1);
 
     // the two fine cells of covered cell (I,J) of grid g on its side s (0 -x, 1 +x, 2 -y, 3 +y) as slots
     auto fine = [&](int id, int i0, int j0, int i1, int j1, int *a, int *b)
@@ -327,6 +332,40 @@ bool seastate_amr::device(seastate_device *dev, int from, std::string &why)
         T.nb[12*size_t(s)+4+f] = b;
         T.nb[12*size_t(s)+8+f] = r;
         }
+
+        // 0165: the cells next to it and two away of the second-order fluxes, as seastate_implicit::usable on the grid of the cell
+        if(so)
+        for(int k=0; k<8; ++k)
+        {
+        const int f = k%4, d = k<4 ? 1 : 2;
+        const int ni = ci+d*di[f], nj = cj+d*dj[f];
+        int a = -1;
+            // two away only behind a cell that is taken: a face takes both or the first alone
+            if((k<4 || T.so[8*size_t(s)+f]!=-1) && e->wet(ni,nj)==1 && (*gcov(g))(ni,nj)==0 && e->N->spec(ni,nj)!=nullptr)
+            {
+            a = slot_at(g,ni,nj);
+                // a ring cell: the cell it is filled from, zero where that is dry
+                if(a<0)
+                {
+                a = -2;
+                    if(g>=0)
+                    {
+                    auto gh = ghostof[g].find(ckey(-1,ni,nj));
+                        if(gh!=ghostof[g].end())
+                        {
+                        const reefamr_fill &x = P[g]->fill[size_t(gh->second)];
+                            if(gfd(x.g)->wet(x.si,x.sj)==1)
+                            {
+                            a = slot_at(x.g,x.si,x.sj);
+                            if(a<0)
+                            bad = "a ring cell of the second-order fluxes with a covered source";
+                            }
+                        }
+                    }
+                }
+            }
+        T.so[8*size_t(s)+k] = a;
+        }
     std::sort(o.begin(),o.end());
     o.erase(std::unique(o.begin(),o.end()),o.end());
     T.adj.insert(T.adj.end(),o.begin(),o.end());
@@ -346,6 +385,15 @@ bool seastate_amr::device(seastate_device *dev, int from, std::string &why)
         for(int k : {0,4})
         {
         const int x = T.nb[12*size_t(s)+f+k];
+            if(x>=0)
+            E.push_back(upw[f] ? std::make_pair(x,s) : std::make_pair(s,x));
+        }
+        // 0165: the cells two away whose spectra a face takes (after the cell between them, so mostly in order already)
+        if(so)
+        for(int s=0; s<n; ++s)
+        for(int f=0; f<4; ++f)
+        {
+        const int x = T.so[8*size_t(s)+4+f];
             if(x>=0)
             E.push_back(upw[f] ? std::make_pair(x,s) : std::make_pair(s,x));
         }
@@ -430,6 +478,7 @@ bool seastate_amr::device(seastate_device *dev, int from, std::string &why)
     F.solv = new seastate_implicit(fp,fe);
     F.solv->sources(L0.src);
     F.solv->topology(&T);
+    F.solv->geographic_order(p->A796);
     F.solv->threads(p->A798);
     F.solv->source_once(p->A767==1);
     F.solv->lagging(seastate_implicit::lag_wanted(p->A700,p->A730,p->A732,p->A768,p->A770),fp);

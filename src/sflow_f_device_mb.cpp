@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -931,6 +931,18 @@ void sflow_f::device_mb_si_step(lexer *p, ghostcell *pgc)
     }
 
     device_mb_fill_arrays(st,wb);
+
+    // the sweep of the native grid takes the cells of its ring as the sweep of their block has left them, as
+    // sflow_eta::depth_update in the main loop after the fill of the ring (sflow_amr::si_step): a cell the front has just
+    // reached holds no water yet, it dries again there and shows the film of A 244 in the fields (the sediment reads them)
+    for(auto &c : M.cp)
+    if(c.d<0 && c.s>=0)
+    {
+        if(M.gres)
+        pdev->mb_xcopy_swept(*M.dev[c.s],c.at,long(c.dq.size()));
+        else
+        pdev->mb_copy_swept(*M.dev[c.s],c.dq,c.sq);
+    }
 
     pdev->bed_here();
     pdev->si_sweep();

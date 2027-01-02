@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -365,7 +365,7 @@ namespace
             wds[q] = dstart[q];
             }
             const size_t ns = size_t(K.nsig);
-            woff.assign(swn,0); woff0.assign(swn,0); wnb.assign(12*size_t(swn),-1); wneed.assign(swn,1);
+            woff.assign(swn,0); woff0.assign(swn,0); wnb.assign(size_t(nbs)*swn,-1); wneed.assign(swn,1);
             wcg.assign(size_t(swn+xrow)*ns,0.0f); wk.assign(swn*ns,0.0f); war.assign(swn*ns,0.0f); wdd.assign(4*size_t(swn),0.0f);
             wcu.assign(8*size_t(swn+xrow),0.0f);
             whj.assign(swn,0.0f); wact.assign(12*swn*ns,0.0f);

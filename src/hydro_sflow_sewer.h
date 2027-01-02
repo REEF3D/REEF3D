@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -36,6 +36,7 @@ class fdm2D;
 class ghostcell;
 class slice;
 class hydro_sflow_leaves;
+class sflow_device;
 
 /*--------------------------------------------------------------------
 REEF3D::HYDRO: the sewer network (hydro_sewer) coupled with SFLOW, R 120 1
@@ -93,7 +94,7 @@ peak discharge of the pipes against that of the full pipe and how long they were
 water and the leaves of every gully in REEF3D-SFLOW-Sewer-Inlets.dat. The leaf area: REEF3D_SFLOW_Log/REEF3D-SFLOW-Hydro-Leaves.dat (R 90), its cover in
 the .vtp files (leaves)
 Multi-block grids (G 50 1): the nodes lie in the cells of any block
-Not with mesh refinement and the device (N 60: HYDRO is not on the device); leaves only on one Cartesian grid
+Not with mesh refinement; leaves only on one Cartesian grid, not with the device (N 60)
 --------------------------------------------------------------------*/
 
 class hydro_sflow_sewer : public increment
@@ -105,6 +106,11 @@ public:
     // the exchange of the step, after the losses of hydro_sflow: WL, eta, UH, VH, WH and hydro_sflow::L (the losses of the
     // step [m]) of the grids; up, down: its volumes [m3] over all ranks
     void step(lexer*, fdm2D*, ghostcell*, double &up, double &down);
+
+    // ... with SFLOW on a device (N 60, one grid, one rank): the cells of the network from it before the step, their
+    // changes to it after it (hydro_sflow::device_exchange)
+    void device_step(lexer*, fdm2D*, ghostcell*, sflow_device*, double &up, double &down);
+    int exchange_cells() const {return (int)cells.size();}
 
     // the catchment model (R 100 2): cells whose discharge goes into the network, their discharge times f from now on [m3/s]
     bool takes(int cell) const;

@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -5799,7 +5799,7 @@ enum sfl_si_kernel {SIK_XFACE_A=SFK_N, SIK_YFACE_A, SIK_CELL_A, SIK_XFLUX, SIK_Y
                     TUK_GRAD, TUK_ALG, TUK_DEXP, TUK_DCURV, TUK_DCSET, TUK_SRC, TUK_RATE,
                     TUK_RMAX1, TUK_RMAX2, TUK_ROW, TUK_RB, TUK_VISC, TUK_RED,
                     SGK_XFACE, SGK_YFACE, SGK_SRC, SGK_XVEL, SGK_YVEL, SGK_XASM, SGK_YASM, SGK_ROWS, SGK_COUNT,
-                    SGK_ETA, SGK_XUF, SGK_YUF, SGK_STRUC, SGK_CELL, SFK_HSINK, SFK_QOUT, SIK_N};
+                    SGK_ETA, SGK_XUF, SGK_YUF, SGK_STRUC, SGK_CELL, SFK_HSINK, SFK_QOUT, SFK_HADD, SIK_N};
 
 #define SFL_SI_LOOP(K,CALL) if(L.k==K){for(int y=r0;y<r1;++y) for(int x=0;x<L.gx;++x) CALL; return;}
 
@@ -5985,8 +5985,9 @@ inline void sfl_run_si(const sfl_par &P,const sfl_launch &L,char *base,const lon
     SFL_SI_LOOP(SGK_ROWS,sgs_rows(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],b[16])) \
     SFL_SI_LOOP(SGK_COUNT,sgs_count(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],b[7],f[8],f[9])) \
     SFL_SI_LOOP(SGK_ETA,sgs_eta(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14],f[15],f[16],f[17],b[18],b[19],b[20],f[21])) \
-    SFL_SI_LOOP(SFK_HSINK,sfl_hsink(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],b[10],b[11])) \
+    SFL_SI_LOOP(SFK_HSINK,sfl_hsink(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],b[10],f[11],f[12],f[13],f[14],f[15],f[16])) \
     SFL_SI_LOOP(SFK_QOUT,sfl_qout(P,x,y,f[0],f[1],f[2],b[3],f[4],f[5],f[6])) \
+    SFL_SI_LOOP(SFK_HADD,sfl_hadd(P,x,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],b[11],f[12],f[13])) \
     SFL_SI_LOOP(SGK_XUF,sgs_xuf(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13])) \
     SFL_SI_LOOP(SGK_YUF,sgs_yuf(P,x,y,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13])) \
     SFL_SI_LOOP(SGK_STRUC,sgs_struc(P,x,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10])) \
@@ -6012,6 +6013,6 @@ inline const char *const sfl_kernel_names[SIK_N]={"k_xface","k_yface","k_limit",
                                                    "k_sfx_begin","k_sfx_wxface","k_sfx_wyface","k_sfx_act","k_sfx_grad","k_sfx_hx","k_sfx_hy","k_sfx_sneu","k_sfx_sneu1","k_sfx_ld","k_sfx_disp","k_sfx_wmom","k_sfx_wghost","k_sfx_wghost1","k_sfx_whx","k_sfx_why","k_sfx_quad","k_sfx_phi","k_sfx_rows","k_sfx_res","k_sfx_pupd","k_sfx_corr","k_sfx_vel","k_sfx_dryw","k_sfx_dtd","k_sfx_prelax","k_sfx_dadd","k_sfx_cgini","k_sfx_cgsave","k_nhs_gini","k_nhs_givens","k_nhs_ysolve","k_nhs_adds","k_sfx_copy","k_sfx_copyb","k_sfl_gen_eta","k_sfl_gen_mom","k_sis_gen_eta","k_sis_gen_mom","k_sfl_outrestore","k_nhs_cvec","k_sil_coarse","k_sil_sums","k_nhs_coarse","k_sis_wd_back","k_sil_mask","k_sil_pupdm","k_sis_max","k_sis_mcell","k_sis_mgrad","k_sil_xcp","k_sil_xcpb","k_sil_xfpp","k_sil_xsum","k_sil_apm","k_sil_sums2","k_sil_smooth01","k_sis_guess","k_sfx_brk","k_sfx_brkend","k_sis_gwave","k_sfx_wvf","k_sis_hull","k_sfx_wvj","k_sis_jump",
                                                    "k_sis_struc_f","k_sis_struc_c","k_sis_struc_u","k_sis_struc_q",
                                                    "k_stu_grad","k_stu_alg","k_stu_dexp","k_stu_dcurv","k_stu_dcset","k_stu_src","k_stu_rate","k_stu_rmax1","k_stu_rmax2","k_stu_row","k_stu_rb","k_stu_visc","k_stu_red",
-                                                   "k_sgs_xface","k_sgs_yface","k_sgs_src","k_sgs_xvel","k_sgs_yvel","k_sgs_xasm","k_sgs_yasm","k_sgs_rows","k_sgs_count","k_sgs_eta","k_sgs_xuf","k_sgs_yuf","k_sgs_struc","k_sgs_cell","k_sfl_hsink","k_sfl_qout"};
+                                                   "k_sgs_xface","k_sgs_yface","k_sgs_src","k_sgs_xvel","k_sgs_yvel","k_sgs_xasm","k_sgs_yasm","k_sgs_rows","k_sgs_count","k_sgs_eta","k_sgs_xuf","k_sgs_yuf","k_sgs_struc","k_sgs_cell","k_sfl_hsink","k_sfl_qout","k_sfl_hadd"};
 
 #endif

@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -24,6 +24,7 @@ Author: Hans Bihs
 #define REEFAMR_H_
 
 #include"increment.h"
+#include"amr_grid_lookup.h"
 #include"amr_load.h"
 #include"bc_zone.h"
 #include"background_state.h"
@@ -974,6 +975,7 @@ protected:
     void block_node_any(int, int, int, double&, double&, double&) const;      // ... reflected at walls
     void block_node_reflect(int, int, int, double&, double&, double&) const;  // ... reflected in this block
     bool native_ring(int, int) const;   // native global cell outside block 0 (the ring)
+    amr_rim native_rim() const;         // the ring of the native grid on this rank (amr_column_lookup::block_rim)
     bool block_cross(int, int, int, int, int, int&, int&, int&) const;   // level, block, face, own i, j -> through that face first
     bool block_face_map(int, int, int, int&, int&, int, int, int&, int&) const;   // flux matching across a block face
     int block_at(int, int, int) const;  // level, index: block whose own cells hold it, -1 (ring, gap, outside)

@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -211,6 +211,13 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
     return;
     }
 
+    // the forces of CORAL's nets
+    if(dev->nets())
+    {
+    dev->net_forces(p,d,pgc);
+    tnet += pgc->timer()-t0;
+    }
+
     dev->set_solver(pgc,S.ppoissonsolv);
     dev->set_dsolver(S.psolv);
     dev->step(p);
@@ -290,6 +297,7 @@ bool nhflow_device_runner::turb_step(lexer *p, fdm_nhf *d, ghostcell *pgc, solve
     return true;
 
     // the check mode: the device step from the state before the turbulence step of the CPU
+    dev->net_forces(p,d,pgc);
     dev->set_solver(pgc,ppoissonsolv);
     dev->set_dsolver(psolv);
     dev->push(p,d);
@@ -378,6 +386,7 @@ void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     // the device from the state of the CPU (with a turbulence model done in turb_step)
     if(!predone)
     {
+    dev->net_forces(p,d,pgc);
     dev->set_solver(pgc,S.ppoissonsolv);
     dev->set_dsolver(S.psolv);
     dev->push(p,d);
@@ -422,8 +431,8 @@ void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-// the host reads all fields in this step: the field outputs of printer_nhflow::start (the same conditions), the
-// regression dump, the end of the run
+// the host reads all fields in this step: the field outputs of printer_nhflow::start and the other outputs that read
+// more than the level (the same conditions), the regression dump, the end of the run
 bool nhflow_device_runner::fields_due(lexer *p) const
 {
     if(preg!=nullptr && preg->active())
@@ -463,6 +472,38 @@ bool nhflow_device_runner::fields_due(lexer *p) const
         if(p->simtime>=p->P185_ts[qn] && p->simtime<=(p->P185_te[qn]+0.5*p->P185_dt[qn]))
         return true;
     }
+
+    // the emergency stop of driver::stop (N 61): print_stop writes the fields
+    if(p->umax>p->N61 || p->vmax>p->N61 || p->wmax>p->N61)
+    return true;
+
+    // every step: the force boxes P 81, the ALE forces P 85 (the acceleration from the step before), the scour gauges
+    // P 83, P 84, P 198 and the bed velocity statistics P 187
+    if(p->P81>0 || p->P85>0 || p->P83>0 || p->P84>0)
+    return true;
+
+    if((p->P187==1 || p->P198>0) && p->G1<=0)
+    return true;
+
+    // velocity profiles P 67 and depth-averaged lines P 144 at the interval of the probes (P 54, P 55)
+    if((p->P67>0 || p->P144>0) && ((p->count%p->P54==0 && p->P55<0.0) || (p->simtime>p->probeprinttime && p->P55>0.0)))
+    return true;
+
+    // the time averages P 145 and P 148: the steps that reach into their window (dt_old: the step just done)
+    for(int qn=0; qn<p->P145; ++qn)
+    if(p->simtime>p->P145_tbegin[qn] && p->simtime-p->dt_old<p->P145_tend[qn])
+    return true;
+
+    for(int qn=0; qn<p->P148; ++qn)
+    if(p->simtime>p->P148_tbegin[qn] && p->simtime-p->dt_old<p->P148_tend[qn])
+    return true;
+
+    // state files P 40
+    if(p->P40>0 && p->P41>0 && p->count%p->P41==0 && p->P42<0.0 && (p->P46==0 || (p->count>=p->P46_is && p->count<p->P46_ie)))
+    return true;
+
+    if(p->P40>0 && p->P42>0.0 && p->simtime>p->stateprinttime && (p->P47==0 || (p->simtime>=p->P47_ts && p->simtime<p->P47_te)))
+    return true;
 
     return false;
 }
@@ -651,6 +692,18 @@ void nhflow_device_runner::state_host(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pmom->sigma_update(p,d,pgc,d->WL);
 }
 
+// CORAL (Z 40) after the step: the level and the velocities around its points (coral_sampler_nhflow)
+void nhflow_device_runner::points_host(lexer *p, fdm_nhf *d, ghostcell *pgc, const std::vector<double> &xyz)
+{
+    const double t0 = pgc->timer();
+
+    // (the check mode: fdm_nhf holds the state of the CPU step)
+    if(mb==nullptr && check==0)
+    dev->points(p,d,xyz);
+
+    tpoint += pgc->timer()-t0;
+}
+
 void nhflow_device_runner::summary(lexer *p)
 {
     if(done || p->mpirank!=0)
@@ -664,6 +717,10 @@ void nhflow_device_runner::summary(lexer *p)
         <<double(dev->syncs())/n<<" waits per step, the host "<<1000.0*tstep/n<<" ms queuing and "<<1000.0*twait/n
         <<" ms waiting per step, "<<1000.0*tpull/n<<" ms for the fields ("<<fulls<<" times all), device busy "
         <<dev->busy_time()<<" s"<<endl;
+
+    if(tpoint>0.0 || tnet>0.0)
+    cout<<"NHFLOW device: CORAL (Z 40) on the host, "<<1000.0*tpoint/n<<" ms per step the wait for the step and the water at its points, "
+        <<1000.0*tnet/n<<" ms the forces of its nets"<<endl;
 
     if(regrids>0)
     cout<<"NHFLOW device: "<<regrids<<" new layouts of the patches (G 2), "<<1000.0*trg/n<<" ms per step: "<<1000.0*trg1/n<<" ms the fields to the host, "

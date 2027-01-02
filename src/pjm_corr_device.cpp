@@ -1,6 +1,6 @@
 /*--------------------------------------------------------------------
 REEF3D
-Copyright 2008-2026 Hans Bihs
+Copyright 2008-2027 Hans Bihs
 
 This file is part of REEF3D.
 
@@ -110,8 +110,6 @@ bool pjm_corr_device::use(lexer *p, density *pd)
     why = "the single phase (F 41 1, F 81 1) with floating bodies";
     else if(p->X49>1)
     why = "the share of the direct forcing of the solids in the faces (X 49 2)";
-    else if(solid_walls(p))
-    why = "closed faces in solids and the bed (D 32, D 1 2)";
     else if(CPM::coupled!=nullptr)
     why = "the two-way coupling of CPM";
     else if(rheology_cfd_3phase::self!=nullptr)
@@ -243,6 +241,12 @@ bool pjm_corr_device::build(lexer *p, fdm *a)
     oN[d] = o; o += len[d];
     oP[d] = o; o += len[d];
     oS[d] = o; o += len[d];
+    }
+    walls = solid_walls(p);
+    if(walls)
+    for(int d=0; d<3; ++d)
+    {
+    oAP[d] = o; o += ncell;
     }
     capo = long(p->knoy)*p->knoz + 64;
     oOV = o; o += capo;
@@ -549,6 +553,179 @@ bool pjm_corr_device::masks(lexer *p, fdm *a)
     return true;
 }
 
+// The open fraction of every face to a cell of the domain (solid_closed.h; the faces at the sides are whole), and the regions
+// of cells connected through open faces that have no boundary face with a fixed pressure. Made again when the bytes of the
+// cells or the solids change: these stay, but for a moving bed
+void pjm_corr_device::fractions(lexer *p, fdm *a)
+{
+    const bool bed = p->topoforcing>0;
+
+    if(!wallsnew && (p->D1!=2 || a->ap_sum==apsum)
+       && (!bed || p->D1==2 || (long(bedn.size())==ncell && host_same(bedn.data(),a->topo.V,size_t(ncell)*sizeof(double)))))
+    return;
+
+    wallsnew = false;
+    apsum = a->ap_sum;
+
+    if(bed && p->D1!=2)
+    bedn.assign(a->topo.V,a->topo.V+ncell);
+
+    const int nx = p->knox, ny = p->knoy, nz = p->knoz;
+    const long sj = p->kmax, si = long(p->jmax)*p->kmax;
+    const long st[3] = {si,sj,1};
+    auto cell = [&](int ci, int cj, int ck) { return long(ci-p->imin)*si + long(cj-p->jmin)*sj + ck-p->kmin; };
+
+    std::vector<double> ap[3];
+
+    for(int d=0; d<3; ++d)
+    {
+        ap[d].assign(size_t(ncell),1.0);
+
+        host_par_if(nx,nbox*8,[&](int i0, int i1)
+        {
+            for(int ci=i0; ci<i1; ++ci)
+            for(int cj=0; cj<ny; ++cj)
+            for(int ck=0; ck<nz; ++ck)
+            {
+                const long q = cell(ci,cj,ck);
+
+                if(p->flag4[q]>0 && p->flag4[q+st[d]]>0)
+                ap[d][q] = solid_face_aperture(p,a,ci,cj,ck,d==0,d==1,d==2);
+            }
+        });
+
+        dev->put(oAP[d],ap[d].data(),ncell);
+    }
+
+    // the regions, by the neighbours through the open faces
+    region.clear();
+    dry.clear();
+
+    std::vector<char> seen(size_t(nbox),0);
+    std::vector<long> todo;
+    const unsigned char *M = fx + bM;
+    const long sg[3] = {long(ny)*nz,nz,1};
+
+    for(long g0=0; g0<nbox; ++g0)
+    {
+        if(seen[g0]!=0 || (M[3*g0+2]&1)==0)
+        continue;
+
+        bool fixed = false;
+        todo.assign(1,g0);
+        seen[g0] = 1;
+
+        for(size_t m=0; m<todo.size(); ++m)
+        {
+            const long g = todo[m];
+            const long q = cell(int(g/sg[0]),int((g/nz)%ny),int(g%nz));
+            const int edge = M[3*g] | M[3*g+1];
+
+            fixed = fixed || M[3*g+1]!=0;
+
+            for(int s=0; s<6; ++s)
+            {
+                const int d = s/2;
+
+                if(((edge>>s)&1)==1 || !(ap[d][s%2==0 ? q : q-st[d]]>0.0))
+                continue;
+
+                const long o = s%2==0 ? g+sg[d] : g-sg[d];
+
+                if(seen[o]==0)
+                {
+                seen[o] = 1;
+                todo.push_back(o);
+                }
+            }
+        }
+
+        // (one cell alone with all its faces closed has the row 1 x = 0)
+        if(!fixed && todo.size()>1)
+        {
+        region.push_back(todo);
+        dry.push_back(0);
+        }
+    }
+}
+
+// The level of the pressure in every closed region that has none: in the single phase those full of water, else all. In one
+// cell, the lightest fluid and there the highest, the largest coupling once more on the diagonal (poisson_regions_pin)
+void pjm_corr_device::pins(lexer *p, fdm *a)
+{
+    float *G = (float*)fx;
+    const unsigned char *A = fx + rA;
+    const bool single = gfm_single(p);
+    const double wet = single ? pic_gfm_wet_level(p) : 0.0;
+    const int ny = p->knoy, nz = p->knoz;
+    int num = 0;
+
+    auto air = [&](long g)
+    {
+        const long q = (((g/nz)/ny-p->imin)*p->jmax + (g/nz)%ny-p->jmin)*p->kmax + g%nz-p->kmin;
+        return a->phi.V[q]<wet;
+    };
+
+    for(size_t n=0; n<region.size(); ++n)
+    {
+        const std::vector<long> &c = region[n];
+
+        if(single)
+        {
+            if(air(c[dry[n]]))
+            continue;
+
+            size_t m = 0;
+            while(m<c.size() && !air(c[m]))
+            ++m;
+
+            if(m<c.size())
+            {
+            dry[n] = m;
+            continue;
+            }
+        }
+
+        long at = -1, kat = 0, gat = 0;
+        int eat = 0;
+
+        for(const long g : c)
+        {
+            const long ci = (g/nz)/ny, cj = (g/nz)%ny, ck = g%nz;
+            const long r = ck*rsk + (ci+1)*rsi + ((ci+cj)&1)*rhh + ((cj+1)>>1);
+
+            if(A[r]==0)
+            continue;
+
+            const int e = std::ilogb(G[rP + r]);
+
+            if(at<0 || e>eat || (e==eat && (ck>kat || (ck==kat && g<gat))))
+            {
+            at = r;
+            eat = e;
+            kat = ck;
+            gat = g;
+            }
+        }
+
+        if(at<0)
+        continue;
+
+        float most = 0.0f;
+        for(int e=1; e<7; ++e)
+        most = std::max(most,std::fabs(G[rP + e*rD + at]));
+
+        G[rP + at] += most;
+        ++num;
+    }
+
+    if(num!=npin && ++npinsaid<=10 && p->mpirank==0)
+    cout<<"N 60 "<<p->N60<<": pressure: "<<num<<" closed region"<<(num==1 ? "" : "s")<<" without an open boundary"
+        <<(num>0 ? ", the pressure level of each set in one cell" : "")<<endl;
+
+    npin = num;
+}
+
 void pjm_corr_device::par(lexer *p, cfd_host_par &H, double alpha) const
 {
     H.imin=p->imin; H.jmin=p->jmin; H.kmin=p->kmin;
@@ -589,6 +766,12 @@ void pjm_corr_device::par(lexer *p, cfd_host_par &H, double alpha) const
     H.q1 = pic_gfm_theta(p,0.0,-1.0);      // its lower limit
     }
 
+    if(walls)
+    {
+    H.dapp = 1;
+    H.aSX=int(b+oAP[0]); H.aSY=int(b+oAP[1]); H.aSZ=int(b+oAP[2]);
+    }
+
     H.bM=int(bM);
     H.rP=int(rP); H.rD=int(rD); H.rF=int(rF); H.rU=int(rU); H.rA=int(rA);
     H.rsk=int(rsk); H.rsi=int(rsi); H.rhh=int(rhh);
@@ -621,11 +804,16 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
 
         if(!masks(p,a))
         return false;
+
+        wallsnew = true;
     }
+
+    if(walls)
+    fractions(p,a);
 
     // the single phase in a closed domain full of water: nothing holds the level of the pressure
     // (the host sets it in a cell, poisson_regions.h)
-    if(gfm_single(p) && noopen)
+    if(gfm_single(p) && noopen && !walls)
     {
         const double wet = pic_gfm_wet_level(p);
         bool air = false;
@@ -749,6 +937,9 @@ bool pjm_corr_device::rows(lexer *p, fdm *a, ghostcell *pgc, field &u, field &v,
     shares(p,a);
     share_rows(p,a);
     }
+
+    if(walls)
+    pins(p,a);
 
     if(tm)
     {
@@ -977,7 +1168,9 @@ int pjm_corr_device::unit_run(lexer *p, fdm *a, int qn, const unit_vel &unit, fi
         const double x = (d==0) ? p->pos1_x() : ((d==1) ? p->pos2_x() : p->pos3_x());
         const double y = (d==0) ? p->pos1_y() : ((d==1) ? p->pos2_y() : p->pos3_y());
         const double z = (d==0) ? p->pos1_z() : ((d==1) ? p->pos2_z() : p->pos3_z());
-        const double f = (own!=nullptr ? (*own[d])(i,j,k) : 1.0-sopen[d][m])*unit(x,y,z,d);
+        // (D 1 2: through the open fraction of the face)
+        const double ap = (walls && p->D1==2) ? solid_face_aperture(p,a,i,j,k,d==0,d==1,d==2) : 1.0;
+        const double f = ap*(own!=nullptr ? (*own[d])(i,j,k) : 1.0-sopen[d][m])*unit(x,y,z,d);
 
         // (a face of another body)
         if(own!=nullptr && f==0.0)
@@ -1166,6 +1359,10 @@ bool pjm_corr_device::volume_solve(lexer *p, fdm *a, field &q, double tol)
     // the right-hand side where the projection has the velocity u, sent again by every projection
     // (the level set of now, not the one the projection took from another scheme)
     abs = false;
+
+    if(walls)
+    fractions(p,a);
+
     dev->put(oPHI,a->phi.V,ncell);
     lPHI = oPHI;
     lPR = oPR;
@@ -1189,6 +1386,9 @@ bool pjm_corr_device::volume_solve(lexer *p, fdm *a, field &q, double tol)
     // (a device that failed: the projection says so)
     if(!dev->sync(err))
     return false;
+
+    if(walls)
+    pins(p,a);
 
     krylov(p,tol,vbatch,rel);
 
