@@ -237,11 +237,16 @@ Author: Ahmet Soydan
 //                              two fluids in the band, the one inside with V. With u (theta = 0) the sinks at the stern take
 //                              less momentum than the stream brings, the rest leaves as a jet (Wigley double body: u = 1.04 U
 //                              behind the stern, thrust 20 N = -2.9e-3 of 1/2 rho U^2 S, Cases/WIGLEY/db_n075)
-// Explicit RK2 (A 510 2), Cartesian grid.
+// Explicit RK2 (A 510 2), Cartesian grid. On a curvilinear grid the sigma velocity (nhflow_sigma_omega) has no source term, with
+// RK3 (A 510 3) the water level (nhflow_fsf_rk3) has none: check() refuses both.
+
+class lexer;
+class ghostcell;
 
 namespace nhflow_srchull
 {
     bool active();
+    void check(lexer*, ghostcell*);     // start of the run: stops it where a term of the sources is missing (driver_logic_nhflow)
     double stream();
     double k1();
     bool water();                       // NHF_SRC_WATER=1: the body cells are water for the solver (DF = 1)

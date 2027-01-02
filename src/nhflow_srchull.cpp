@@ -21,7 +21,10 @@ Author: Ahmet Soydan
 --------------------------------------------------------------------*/
 
 #include"nhflow_srchull.h"
+#include"lexer.h"
+#include"ghostcell.h"
 #include<cstdlib>
+#include<iostream>
 
 namespace nhflow_srchull
 {
@@ -37,6 +40,26 @@ namespace nhflow_srchull
     {
         static const bool on = getenv("NHF_SRC")!=nullptr;
         return on;
+    }
+    
+    // the sources stand in the water level, the sigma velocity, the momentum and the pressure; without one of them the run
+    // goes on with a wrong balance of the water and no other sign of it
+    void check(lexer *p, ghostcell *pgc)
+    {
+        if(!active())
+        return;
+        
+        const bool curv = p->geo_curv==1;
+        const bool rk3 = p->A510==3 && p->A534!=1;
+        
+        if(curv && p->mpirank==0)
+        std::cout<<"!!! NHFLOW source hull (NHF_SRC): not available on a curvilinear grid (G 50), the sigma velocity has no source term there !!!"<<std::endl;
+        
+        if(rk3 && p->mpirank==0)
+        std::cout<<"!!! NHFLOW source hull (NHF_SRC): not available with RK3 (A 510 3), the water level has no source term there; use A 510 2 !!!"<<std::endl;
+        
+        if(curv || rk3)
+        pgc->final(true);
     }
     
     double stream()

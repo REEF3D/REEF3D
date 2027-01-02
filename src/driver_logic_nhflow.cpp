@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"nhflow_curv.h"
+#include"nhflow_srchull.h"
 #include"driver.h"
 #include"lexer.h"
 #include"ghostcell.h"
@@ -114,6 +115,9 @@ void driver::logic_nhflow()
     // curvilinear grid (G 50): unsupported options are refused
     if(p->geo_curv==1)
     nhflow_curv::check(p);
+    
+    // source hull (NHF_SRC): refused on a curvilinear grid and with RK3
+    nhflow_srchull::check(p,pgc);
     
 // nhflow
     if(p->A10!=5)
