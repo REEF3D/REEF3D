@@ -44,6 +44,7 @@ Architect: Hans Bihs
 
 #if defined(__APPLE__) && !defined(REEF3D_NO_METAL)
 
+#include "gpu_filler.h"
 #include "cfd_device_kernels.h"
 
 #include <dlfcn.h>
@@ -592,6 +593,7 @@ CFK_KERNELS(CFK_NAME)
             pool p;
             msg<void>(enc,CFK_SEL("endEncoding"));
             msg<void>(cb,CFK_SEL("commit"));
+            gpu_filler::launched(cb);
             //  poll the status for up to 0.2 s before sleeping in waitUntilCompleted
             static const bool spin=!(getenv("REEF3D_CFD_DEVICE_SPIN") && getenv("REEF3D_CFD_DEVICE_SPIN")[0]=='0');
             if(spin)

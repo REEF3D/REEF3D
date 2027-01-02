@@ -95,7 +95,7 @@ void sixdof_obj_2D::initialize_shipwave(lexer *p, ghostcell *pgc, slice &eta, sl
     if(p->X10==3 && p->X207==0)
     SLICELOOP4
     {
-    H = volume_draft(p) ? 1.0 : Hsolidface_2D(p,0,0);
+    H = whole_draft(p) ? 1.0 : Hsolidface_2D(p,0,0);
     
     // several ships (X 20): the hollows of all hulls
     eta(i,j) = (n6DOF>0 ? eta(i,j) : 0.0) - H*draft(i,j);

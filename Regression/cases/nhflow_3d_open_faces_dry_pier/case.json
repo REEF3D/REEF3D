@@ -1,0 +1,21 @@
+{
+ "description": "Dam break, 0.6 m of water, over a dry floor against a pier of solid.stl (A 590 1), 0.8 x 0.4 m, turned by 15 degrees, which stands on dry ground at the start: its columns have open cell faces from the distance of a water depth of two cells (plan area of the solids 0.312 m2), before whole cells for the whole run.",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 150,
+ "files": [
+  "solid.stl"
+ ],
+ "tags": [
+  "nhflow",
+  "3d",
+  "solid",
+  "wetting",
+  "quick"
+ ],
+ "covers": [
+  "nhflow_geometry::column_distance",
+  "nhflow_solid_columns.h dry columns"
+ ],
+ "architect": "Hans Bihs"
+}

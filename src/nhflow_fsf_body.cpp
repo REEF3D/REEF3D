@@ -237,7 +237,11 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
             
             k = p->knoz-1;
 
-            if(phi >= dr || (x11 && phi>0.0 && d->MBZ!=nullptr && d->MBZ[IJK]<0.5))
+            // (not the columns of a fixed solid beside the hull)
+            if(nhflow_bodyflux::fixed_column(d,IJ))
+            continue;
+            
+            if(phi >= dr || (x11 && phi>0.0 && d->MBZ!=nullptr && nhflow_bodyflux::hull_open(d)[IJK]<0.5))
             Hb(i,j) = 1.0;
             
             else if(x11)
@@ -286,7 +290,7 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
         const bool out = (ii<0 && p->nb1<0) || (ii>=p->knox && p->nb4<0)
                       || (p->j_dir==1 && ((jj<0 && p->nb3<0) || (jj>=p->knoy && p->nb2<0)));
 
-        if(out || p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]==0)
+        if(out || p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]==0 || nhflow_bodyflux::fixed_column(d,(ii-p->imin)*p->jmax + (jj-p->jmin)))
         return etaext(i,j);
 
         return Hb(ii,jj)>0.0 ? etaext(ii,jj) : d->eta(ii,jj);
@@ -348,7 +352,7 @@ void nhflow_fsf_body::level(lexer *p, fdm_nhf *d, ghostcell *pgc, sixdof *p6dof,
 
     // transition columns (0 < Hb < 1) hold real water: their volume change is given back to the
     // free surface around the footprint (ring of free columns within two cells), uniformly
-    ring(p);
+    ring(p,d);
 
     // X 15 11: also what the hull columns made or lost and no free column next to them can take
     if(cut)
@@ -423,9 +427,10 @@ void nhflow_fsf_body::set_level(lexer *p, fdm_nhf *d, slice &WL, double e1, doub
     pending = true;
 }
 
-void nhflow_fsf_body::ring(lexer *p)
+void nhflow_fsf_body::ring(lexer *p, fdm_nhf *d)
 {
-    // free columns (Hb = 0, wet, outside relaxation zones) within two cells of the footprint
+    // free columns (Hb = 0, wet, outside relaxation zones) within two cells of the footprint; of the columns that a fixed solid
+    // beside the hull cuts the open part (d->openship)
     ri.clear();
     rj.clear();
     aring = 0.0;
@@ -433,7 +438,7 @@ void nhflow_fsf_body::ring(lexer *p)
     const int r = 2;
 
     SLICELOOP4
-    if(Hb(i,j)<=0.0 && p->wet[IJ]==1 && (pflow_==nullptr || !pflow_->relax_zone(p->XP[IP],p->YP[JP])))
+    if(Hb(i,j)<=0.0 && p->wet[IJ]==1 && !nhflow_bodyflux::fixed_column(d,IJ) && (pflow_==nullptr || !pflow_->relax_zone(p->XP[IP],p->YP[JP])))
     {
         bool near=false;
 
@@ -453,7 +458,7 @@ void nhflow_fsf_body::ring(lexer *p)
         {
         ri.push_back(i);
         rj.push_back(j);
-        aring += p->DXN[IP]*p->DYN[JP];
+        aring += (d->openship ? d->QMB[IJ] : 1.0)*p->DXN[IP]*p->DYN[JP];
         }
     }
 }
@@ -504,11 +509,11 @@ double nhflow_fsf_body::cut_water(lexer *p, fdm_nhf *d, ghostcell *pgc, slice &W
     {
         const int q2 = (ii-p->imin)*p->jmax + (jj-p->jmin);
 
-        if(wall(ii,jj) || p->wet[q2]==0 || Hb(ii,jj)>0.0
+        if(wall(ii,jj) || p->wet[q2]==0 || Hb(ii,jj)>0.0 || nhflow_bodyflux::fixed_column(d,q2)
            || (pflow_!=nullptr && pflow_->relax_zone(p->XP[ii+marge],p->YP[jj+marge])))
         return 0.0;
 
-        return MAX(d->MBZ[q2*p->kmax + kt-p->kmin],0.5)*p->DXN[ii+marge]*p->DYN[jj+marge];
+        return MAX(d->MBZ[q2*p->kmax + kt-p->kmin],d->openship && d->QMB[q2]<1.0 ? nhflow_bodyflux::bshare : 0.5)*p->DXN[ii+marge]*p->DYN[jj+marge];
     };
 
     // per area of the free columns
@@ -605,7 +610,7 @@ void nhflow_fsf_body::solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
             return;
         }
 
-        if(p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]==0)
+        if(p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]==0 || nhflow_bodyflux::fixed_column(d,(ii-p->imin)*p->jmax + (jj-p->jmin)))
         return;
 
         s  += w*(Hb(ii,jj)>0.0 ? etaext(ii,jj) : d->eta(ii,jj));

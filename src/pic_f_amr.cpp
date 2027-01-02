@@ -550,6 +550,10 @@ void pic_f_amr::start(lexer *p, fdm *a, ghostcell *pgc)
     if(g0->inflowsrc)
     g0->inflow_seed(p,a,pgc);
 
+    // the reservoir behind an open end at a fixed level, on level 0 as well
+    if(g0->outflowsrc)
+    g0->wave_rows(p,a,pgc);
+
     volume();
 
     // N 40 5: the surface of the corrected particles (pic_f::start)
@@ -913,7 +917,14 @@ void pic_f_amr::phi(bool stage)
             level(l,[&](pic_f &f, lexer *p, fdm *a, int)
             {
                 p->reini_iter = 1;
+
+                // at the start as in all steps after it, phi is that of the particles and redistance: reini_RK3 initialises
+                // a level set there, with 2 L/dx iterations on every patch (19 m with cells of 10 mm: no end in sight
+                // after 20 minutes)
+                const int count = p->count;
+                p->count = std::max(count,1);
                 f.preini->start(a,p,a->phi,pgc0,f.pflow);
+                p->count = count;
             });
         }
 

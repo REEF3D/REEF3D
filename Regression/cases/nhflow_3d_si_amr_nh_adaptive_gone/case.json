@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_3d_si_amr_nh_adaptive",
+ "ctrl_set": {
+  "G 20": "0.012"
+ },
+ "steps": 80,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "nonhydrostatic"
+ ],
+ "description": "nhflow_3d_si_amr_nh_adaptive with a larger threshold (G 20 0.012): the last patch goes, the run goes on without patches.",
+ "architect": "Hans Bihs"
+}

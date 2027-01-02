@@ -1,0 +1,23 @@
+{
+ "base": "nhflow_3d_open_faces_dry_pier",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 100,
+ "ctrl_set": {
+  "A 510": "11"
+ },
+ "description": "nhflow_3d_open_faces_dry_pier with the semi-implicit step (A 510 11). Before, its open parts came from half a geometry while the water arrived (0.03 m2).",
+ "tags": [
+  "nhflow",
+  "3d",
+  "solid",
+  "wetting",
+  "semi_implicit",
+  "quick"
+ ],
+ "covers": [
+  "nhflow_geometry::column_distance",
+  "nhflow_momentum_SI::cut_geometry"
+ ],
+ "architect": "Hans Bihs"
+}

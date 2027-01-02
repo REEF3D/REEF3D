@@ -51,6 +51,7 @@ Architect: Hans Bihs
 
 #if REEF3D_METAL
 
+#include "gpu_filler.h"
 #include "reefmg_device_kernels.h"
 
 #include <dlfcn.h>
@@ -1641,6 +1642,7 @@ kernel void k_tile(constant rmg_tile &X [[buffer(0)]],
             pool p;
             msg<void>(st->enc,RMG_SEL("endEncoding"));
             msg<void>(st->cb,RMG_SEL("commit"));
+            gpu_filler::launched(st->cb);
             release(st->enc);
             st->done.push_back(st->cb);
             st->enc=nullptr;

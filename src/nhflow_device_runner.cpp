@@ -149,6 +149,9 @@ nhflow_device_runner* nhflow_device_runner::create_mb(lexer *p, fdm_nhf *d, ghos
 
     nhflow_device_runner *r = new nhflow_device_runner;
     r->mb = mb;
+    r->amr = amr;
+    r->pflow = pflow;
+    r->ptime = pstep;
     r->dev = mb->grid(0);
     r->pmom = mf;
     r->preg = preg;
@@ -191,10 +194,18 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
 
     const double t0 = pgc->timer();
 
+    // (no devices for the grids of a regrid: the CPU goes on)
+    if(amr!=nullptr && mb==nullptr)
+    {
+    amr->si_step(p,d,pgc,mf,S);
+    return;
+    }
+
     if(mb!=nullptr)
     {
     mb->step(p,pgc);
     ++steps;
+    follow(p,d,pgc);
     p->utime = p->vtime = p->wtime = 0.0;
     tstep += pgc->timer()-t0;
     return;
@@ -213,6 +224,61 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
     p->utime = p->vtime = p->wtime = 0.0;
 
     tstep += pgc->timer()-t0;
+}
+
+void nhflow_device_runner::follow(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    if(p->G1<=0)
+    return;
+
+    const double t0 = pgc->timer();
+    double tf = 0.0;
+
+    // (the check mode: the objects of the grids hold the state of the CPU step)
+    const bool fresh = amr->device_regrid(p,pgc,[&](bool all)
+    {
+        if(check==1)
+        return;
+
+        const double t = pgc->timer();
+        if(all)
+        mb->pull_regrid(p);
+        else
+        mb->pull(p,false);
+        tf += pgc->timer()-t;
+    });
+
+    trg1 += tf;
+
+    if(fresh)
+    {
+        const double t = pgc->timer();
+        std::string err;
+        nhflow_device_mb *old = mb;
+        mb = nhflow_device_mb::create(p,d,pgc,pflow,amr,err,old);
+        delete old;
+        dev = nullptr;
+        ++regrids;
+
+        if(mb==nullptr)
+        {
+            if(p->mpirank==0)
+            cout<<"!!! NHFLOW on a device (N 60 "<<p->N60<<"): "<<err<<" after the regrid of step "<<p->count<<"; the CPU step !!!"<<endl;
+            ptime->pdev = nullptr;
+        }
+        else
+        {
+            dev = mb->grid(0);
+            if(check==0)
+            {
+            mb->push(p);
+            mb->reduce_queue(p);
+            }
+        }
+        trg2 += pgc->timer()-t;
+    }
+
+    trg += pgc->timer()-t0;
 }
 
 bool nhflow_device_runner::turb_step(lexer *p, fdm_nhf *d, ghostcell *pgc, solver *psolv, solver *ppoissonsolv)
@@ -236,12 +302,21 @@ bool nhflow_device_runner::turb_step(lexer *p, fdm_nhf *d, ghostcell *pgc, solve
 
 void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func *mf, nhflow_stage_obj &S)
 {
-    // the multi-block grid: the devices of all grids from the state of the CPU, then the CPU step of nhflow_amr
-    if(mb!=nullptr)
+    // the multi-block grid: the devices of all grids from the state of the CPU, then the CPU step of nhflow_amr (its regrid
+    // after the comparison)
+    if(amr!=nullptr)
     {
+    if(mb==nullptr)
+    {
+    amr->si_step(p,d,pgc,mf,S);
+    return;
+    }
+
     mb->push(p);
     mb->step(p,pgc);
+    amr->hold(true);
     mb->cpu_step(p,d,pgc,S);
+    amr->hold(false);
 
     double mx[5];
     bool dry;
@@ -259,6 +334,7 @@ void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     cout<<endl;
     }
 
+    follow(p,d,pgc);
     ++steps;
     return;
     }
@@ -588,6 +664,10 @@ void nhflow_device_runner::summary(lexer *p)
         <<double(dev->syncs())/n<<" waits per step, the host "<<1000.0*tstep/n<<" ms queuing and "<<1000.0*twait/n
         <<" ms waiting per step, "<<1000.0*tpull/n<<" ms for the fields ("<<fulls<<" times all), device busy "
         <<dev->busy_time()<<" s"<<endl;
+
+    if(regrids>0)
+    cout<<"NHFLOW device: "<<regrids<<" new layouts of the patches (G 2), "<<1000.0*trg/n<<" ms per step: "<<1000.0*trg1/n<<" ms the fields to the host, "
+        <<1000.0*(trg-trg1-trg2)/n<<" ms the patches, "<<1000.0*trg2/n<<" ms the devices of the new grids"<<endl;
 
     if(dev->lateral_time()>0.0)
     cout<<"NHFLOW device: the open sides of the coast on the host "<<1000.0*dev->lateral_time()/n<<" ms per step ("<<host_threads()<<" threads)"<<endl;

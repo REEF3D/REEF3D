@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_si_subgrid_rain",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_si_subgrid_rain",
+ "same_as_rtol": 0.02,
+ "same_as_atol": 0.0001,
+ "description": "sflow_2d_si_subgrid_rain on the reference device in double precision (N 60 3): rain on the subgrid bathymetry (the iteration of the wetting and drying stops at 1e-6 m in both); within 0.02 of the CPU run (needs patch Metal GPU/SFLOW/0103).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "semi_implicit",
+  "subgrid",
+  "wetting_drying",
+  "hydro",
+  "device"
+ ],
+ "covers": [
+  "sgs_eta with rain"
+ ],
+ "steps": 300,
+ "architect": "Hans Bihs"
+}

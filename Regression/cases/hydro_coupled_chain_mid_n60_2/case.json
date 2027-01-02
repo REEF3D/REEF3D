@@ -1,0 +1,25 @@
+{
+ "base": "hydro_coupled_chain_mid",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "hydro_coupled_chain_mid",
+ "same_as_rtol": 1e-05,
+ "same_as_atol": 1e-05,
+ "description": "hydro_coupled_chain_mid on the reference device in single precision (N 60 2): the catchment model coupled both ways (R 100 2); within 1e-05 of the CPU run (needs patch Metal GPU/SFLOW/0103).",
+ "tags": [
+  "quick",
+  "hydro",
+  "catchment",
+  "coupled",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "hydro_couple with hydro_sflow::device_fields",
+  "sflow_momentum_SI::device_flows"
+ ],
+ "steps": 400,
+ "architect": "Hans Bihs"
+}

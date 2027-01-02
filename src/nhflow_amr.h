@@ -180,6 +180,8 @@ using namespace std;
 
 struct nhflow_amr_patch : public reefamr_patch
 {
+    static long count() { static long n = 0; return ++n; }
+    const long uid = count();           // the number of the patch in the run (nhflow_device_mb: the patches a regrid keeps)
     fdm_nhf *d = nullptr;
     nhflow_momentum_func *pmom = nullptr;
     nhflow_signal_speed *pss = nullptr;
@@ -342,6 +344,7 @@ protected:
     void patch_delete(reefamr_patch*) override;
     void tag(int, vector<unsigned char>&) override;
     void regrid_prepare(ghostcell*) override;
+    void regrid_change(ghostcell*) override;
     void regrid_ids() override;
     void regrid_static(ghostcell*) override;
     void regrid_state(ghostcell*, vector<reefamr_patch*>&) override;
@@ -748,6 +751,26 @@ private:
     // pw: per grid (the native grid, then the blocks of this rank) and slice cell 0 dry, 1 wet; 2 for the cells of a group
 public:
     int si_islands(std::vector<std::vector<char>> &pw, const std::function<bool(int ig, int dir, long q)> &open);
+private:
+    // the adaptive refinement with A 520 > 0: the state of the semi-implicit step across a regrid (the face discharges, the
+    // transport, phi and the levels of the step before)
+    void si_regrid_cover(ghostcell*);               // the covered faces of the coarser grids from the patches
+    void si_regrid_state(ghostcell*, int l, vector<reefamr_patch*>&);      // the new patches of level l
+    bool si_regrids();
+    //  the faces of the new patches without a depth of the step before (-2 in nHxo, nHyo): the change of the depth over the
+    //  step, made the depth of the step before with the depth of t^{n+1} (si_new_faces, after the regrid)
+    std::vector<std::vector<double>> si_hxd, si_hyd;
+    bool si_fresh = false;
+    void si_new_faces(ghostcell*);
+    void si_regrid_step(lexer*, ghostcell*);        // the end of si_step: regrid_step and the fills after it
+    //  the step on a device (N 60, nhflow_device_runner): the device holds the state.  dev_state brings it to the objects of
+    //  the grids, false: the water level and the flags (the layout of the patches), true: everything (a new layout)
+    std::function<void(bool)> dev_state;
+    bool regrid_due(lexer*);
+    bool regrid_hold = false;                       // the check mode: the runner compares before the regrid
+public:
+    bool device_regrid(lexer*, ghostcell*, const std::function<void(bool)>&);    // the regrid of this step; true: new patches
+    void hold(bool h) { regrid_hold = h; }
 private:
     void si_nh_restrict();                          // the parts next to the patches
     void si_nh_prolong(int l, const std::function<double*(int,int,int)>&);

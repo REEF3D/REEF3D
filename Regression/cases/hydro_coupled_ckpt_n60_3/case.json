@@ -1,0 +1,19 @@
+{
+ "base": "hydro_coupled_ckpt",
+ "np": 1,
+ "steps": 200,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "description": "hydro_coupled_ckpt on the reference device (N 60 3): the catchment model coupled (R 100 2), the uninterrupted run of hydro_coupled_restart_n60_3 (needs patch Metal GPU/SFLOW/0103).",
+ "tags": [
+  "hydro",
+  "coupled",
+  "checkpoint",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::save with the losses of REEF3D::HYDRO"
+ ],
+ "architect": "Hans Bihs"
+}

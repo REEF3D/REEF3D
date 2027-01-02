@@ -1,0 +1,19 @@
+{
+ "np": 1,
+ "steps": 250,
+ "tags": [
+  "quick",
+  "3d",
+  "pic",
+  "singlephase",
+  "outflow",
+  "solid"
+ ],
+ "description": "A chamber fills from a reservoir at 0.38 m (F 62) through a culvert of 2 x 2 cells of 50 mm in a wall (DIVEMesh S 10) with PIC single phase and the default of D 32 (2: closed solids). With D 32 0 the particles next to the walls of the culvert had a part of the velocity 0 behind them and the chamber filled too slowly (validation PICFSF/67).",
+ "covers": [
+  "control_parse: D 32 2 by default with F 81 and solids without D 1 2",
+  "pic_f::velocity next to closed solid faces",
+  "the reservoir at a fixed level in 3D"
+ ],
+ "architect": "Hans Bihs"
+}

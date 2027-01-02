@@ -1,0 +1,22 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 60,
+ "files": [
+  "geo.dat"
+ ],
+ "description": "a storm of 60 mm/h on a dry valley whose soil takes all the rain at first (Green-Ampt, R 30 2), evaporation, a point source of 3 m3/s and an abstraction, free outfall: the cells end every step at the film of A 244, whose faces stay closed (patch Metal GPU/SFLOW/0101; before, the round-off opened about half of them and their film ran down the slopes).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "semi_implicit",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_momentum_SI::face_depth with hydro_sflow::wetting: the film",
+  "hydro_sflow::grid_sinks"
+ ],
+ "architect": "Hans Bihs"
+}

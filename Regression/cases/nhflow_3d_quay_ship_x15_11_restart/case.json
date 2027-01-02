@@ -1,0 +1,13 @@
+{
+ "base": "nhflow_3d_quay_ship_x15_11_ckpt",
+ "np": 2,
+ "steps": 40,
+ "same_as": "nhflow_3d_quay_ship_x15_11_ckpt",
+ "same_as_skip": ["REEF3D_NHFLOW_6DOF/REEF3D_6DOF_pierced.dat"],
+ "chain": [{"case": "nhflow_3d_quay_ship_x15_11_ckpt", "copy": ["REEF3D_Checkpoint", "REEF3D_NHFLOW_6DOF", "REEF3D_NHFLOW_Force"]}],
+ "ctrl_set": {"I 45": "20"},
+ "description": "the restart of nhflow_3d_quay_ship_x15_11_ckpt from step 20 (I 45 20); regression.py ranks: bitwise the uninterrupted run.",
+ "tags": ["3d", "nhflow", "6dof", "ship", "solid", "mpi", "checkpoint", "restart"],
+ "covers": ["nhflow_bodyflux::ckpt_fields (openship) (read)"],
+ "architect": "Hans Bihs"
+}

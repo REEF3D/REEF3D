@@ -49,6 +49,7 @@ Architect: Hans Bihs
 
 #if REEF3D_SFLOW_METAL
 
+#include "gpu_filler.h"
 #include "sflow_device_si_kernels.h"
 
 #include <dlfcn.h>
@@ -178,9 +179,10 @@ kernel void k_edge_x(constant sfl_par &P [[buffer(0)]],
                      device float *vh [[buffer(4)]], device float *U [[buffer(5)]], device float *V [[buffer(6)]],
                      const device float *dep [[buffer(7)]], const device float *ed [[buffer(8)]],
                      const device float *met [[buffer(9)]], const device uchar *wet [[buffer(10)]],
+                     const device float *eta0 [[buffer(11)]], const device float *el0 [[buffer(12)]],
                      uint2 g [[thread_position_in_grid]])
 {
-    sfl_edge_x(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep,ed,met,wet);
+    sfl_edge_x(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep,ed,met,wet,eta0,el0);
 }
 
 kernel void k_edge_y(constant sfl_par &P [[buffer(0)]],
@@ -188,9 +190,10 @@ kernel void k_edge_y(constant sfl_par &P [[buffer(0)]],
                      device float *vh [[buffer(4)]], device float *U [[buffer(5)]], device float *V [[buffer(6)]],
                      const device float *dep [[buffer(7)]], const device float *ed [[buffer(8)]],
                      const device float *met [[buffer(9)]], const device uchar *wet [[buffer(10)]],
+                     const device float *eta0 [[buffer(11)]], const device float *el0 [[buffer(12)]],
                      uint2 g [[thread_position_in_grid]])
 {
-    sfl_edge_y(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep,ed,met,wet);
+    sfl_edge_y(P,int(g.x),int(g.y),eta,el,uh,vh,U,V,dep,ed,met,wet,eta0,el0);
 }
 
 kernel void k_reduce(constant sfl_par &P [[buffer(0)]],
@@ -208,10 +211,11 @@ kernel void k_reduce(constant sfl_par &P [[buffer(0)]],
 kernel void k_dry(constant sfl_par &P [[buffer(0)]],
                   device float *uh [[buffer(1)]], device float *vh [[buffer(2)]],
                   device float *U [[buffer(3)]], device float *V [[buffer(4)]],
-                  const device uchar *wet [[buffer(5)]],
+                  const device uchar *wet [[buffer(5)]], device float *us [[buffer(6)]],
+                  device float *vs [[buffer(7)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfl_dry(P,int(g.x),int(g.y),uh,vh,U,V,wet);
+    sfl_dry(P,int(g.x),int(g.y),uh,vh,U,V,wet,us,vs);
 }
 
 )MSL";
@@ -2192,6 +2196,15 @@ kernel void k_sgs_eta(constant sfl_par &P [[buffer(0)]],
     sgs_eta(P,int(g.x),int(g.y),eta,el,qx,qy,qxn,qyn,etao,elo,deta,rdx,rdy,stq,owe,wl,dpe,em,ci,cv,fl,w0,w1);
 }
 
+kernel void k_sfl_qout(constant sfl_par &P [[buffer(0)]],
+                  device float *s [[buffer(1)]], const device float *eta [[buffer(2)]],
+                  const device float *el [[buffer(3)]], const device uchar *wet [[buffer(4)]],
+                  const device float *FEx [[buffer(5)]], const device float *FEy [[buffer(6)]],
+                  device float *qo [[buffer(7)]], uint2 g [[thread_position_in_grid]])
+{
+    sfl_qout(P,int(g.x),int(g.y),s,eta,el,wet,FEx,FEy,qo);
+}
+
 kernel void k_sgs_xuf(constant sfl_par &P [[buffer(0)]],
                   const device float *qx [[buffer(1)]], const device float *hx [[buffer(2)]],
                   const device float *kx [[buffer(3)]], device float *kjx [[buffer(4)]],
@@ -2691,6 +2704,7 @@ kernel void k_sgs_cell(constant sfl_par &P [[buffer(0)]],
                 pool p;
                 msg<void>(enc,SFL_SEL("endEncoding"));
                 msg<void>(cb,SFL_SEL("commit"));
+                gpu_filler::launched(cb);
                 release(enc);
                 done.push_back(cb);
                 enc=nullptr;

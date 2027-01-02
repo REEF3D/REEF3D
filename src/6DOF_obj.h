@@ -25,6 +25,8 @@ Author: Tobias Martin
 #define SIXDOF_OBJ_H_
 
 #include"ddweno_f_nug.h"
+#include<map>
+#include<array>
 #include<functional>
 #include"field1.h"
 #include"field2.h"
@@ -213,6 +215,38 @@ public:
     void hull_volume(lexer*, double wl, int a0, int a1, int b0, int b1, int num, const int *list, slice &d, int threads=0);
     double volume_sign = 0.0;
     std::vector<double> vbuf;
+    // ... X 411 3, with the pressure of the weight (X 402 1): smoothed with the depth of the hull (6DOF_obj_soft_draft.cpp);
+    // whole_draft: the draft of the cells has the outline of the hull in it (volume_draft, or soft_draft)
+    static bool soft_draft(lexer*);
+    static bool whole_draft(lexer*);
+    void soft_build(lexer*, ghostcell*);
+    bool soft_slices(double wl);
+    void soft_box(double&, double&, double&, double&) const;    // the rectangle around the smoothed hull (x0, x1, y0, y1)
+    bool soft_water(lexer*, int ii, int jj) const;
+    double soft_at(double x, double y) const;
+    void soft_volume(lexer*, int a0, int a1, int b0, int b1, slice &d);
+    bool soft_on = false;
+    struct soft_hull
+    {
+    // the volume of the smoothed hull below the still water level per point, in the axes of the ship (origin cx, cy, heading
+    // cs, sn), points a0..a0+nx-1, b0..b0+ny-1 times h; fine: m points per spacing
+    double cx = 0.0, cy = 0.0, cs = 1.0, sn = 0.0, h = 1.0;
+    int a0 = 0, b0 = 0, nx = 0, ny = 0;
+    std::vector<double> V;
+    double f = 1.0;                         // ... times f
+    // its slices before the smoothing, T the draft; land: 1 water, 0 land; vol: the volume over the water
+    std::vector<std::vector<double>> F;
+    std::vector<unsigned char> land;
+    std::vector<double> C;                  // all slices together
+    double T = 0.0, vol = 0.0, hw = 0.0;    // hw: the depth of the water
+    std::map<int,std::vector<double>> fine;
+    // the hull it was made for
+    bool body = false;
+    int num = 0;
+    Eigen::Matrix3d B = Eigen::Matrix3d::Zero();
+    double z0 = 0.0;
+    };
+    soft_hull soft;
 
     // the hull triangles (X 185) are sized for the horizontal spacing times amr_hfac: the finest
     // level of a refinement zone around the body (set before the initialisation)

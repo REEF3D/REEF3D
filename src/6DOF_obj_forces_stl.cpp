@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"ghostcell.h"
 #include"amr_grid_lookup.h"
 #include"pic_gfm.h"
+#include"host_threads.h"
 #include<vector>
 #include <math.h>
 
@@ -55,15 +56,7 @@ void sixdof_obj_cfd::amr_loads_mine(lexer *p, std::vector<char> &mine)
 
 void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, field& vvel, field& wvel, int iter, bool finalize)
 {
-	double x0,x1,x2,y0,y1,y2,z0,z1,z2;
-	double xc,yc,zc;
-	double at,bt,ct,st;
-	double nx,ny,nz,norm;
-	double A_triang,A;
-	double p_int,rho_int,nu_int,enu_int;
-	double dudx, dudy, dudz, dvdx, dvdy, dvdz, dwdx, dwdy, dwdz;
-	double xlocvel,ylocvel,zlocvel,xlocp,ylocp,zlocp;
-	double Fx,Fy,Fz,Fp_x,Fp_y,Fp_z,Fv_x,Fv_y,Fv_z;
+    double A;
     double Xe_p,Ye_p,Ze_p,Xe_v,Ye_v,Ze_v;
 
     A=0.0;
@@ -115,7 +108,30 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
     std::vector<char> mine;
     amr_loads_mine(p,mine);
 
-    for (int n = 0; n < tricount; ++n)
+    // the loads of each triangle, then the sums in the order of the triangles. In threads next to a device (N 60 on one
+    // rank) for X 38 0: the same values for any number of them
+    struct tri_load
+    {
+        int on = 0;
+        double xc,yc,zc, nx,ny,nz, A, p, Fp[3], Fv[3];
+    };
+
+    std::vector<tri_load> load(static_cast<size_t>(tricount));
+
+    auto loads = [&](int n0, int n1)
+    {
+    int i,j,k;
+	double x0,x1,x2,y0,y1,y2,z0,z1,z2;
+	double xc,yc,zc;
+	double at,bt,ct,st;
+	double nx,ny,nz,norm;
+	double A_triang;
+	double p_int,rho_int,nu_int,enu_int;
+	double dudx, dudy, dudz, dvdx, dvdy, dvdz, dwdx, dwdy, dwdz;
+	double xlocvel,ylocvel,zlocvel,xlocp,ylocp,zlocp;
+	double Fp_x,Fp_y,Fp_z,Fv_x,Fv_y,Fv_z;
+
+    for (int n = n0; n < n1; ++n)
     {     
 		// Vertices of triangle
         x0 = tri_x[n][0];
@@ -184,7 +200,8 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
             
             // Add normal stress contributions
             // with X 49 (the pressure inside the body is not solved) the probe points lie off the hull
-            // and their pressure is taken to the hull: X 42 1.5 and X 34 2 where they are not set
+            // and their pressure is taken to the hull: X 34 3 where it is not set (driver_logic_cfd), deforming bodies
+            // X 34 2 with X 42 1.5
             // X 34 3: two probe points, X 42 and twice X 42 cells off the hull (1 and 2 cells where X 42 is not
             // set; at most 1.25 and 2.5 cells, the reach of the ghost cells of a rank)
             const int x34 = (q->X49>0 && q->X34==0) ? 2 : q->X34;
@@ -433,49 +450,79 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
             }
 
 
-            // Total forces
-            Fx = Fp_x + Fv_x;
-            Fy = Fp_y + Fv_y;
-            Fz = Fp_z + Fv_z;
-            
-
-			// Add forces to global forces
-			Xe += Fx;
-			Ye += Fy;
-			Ze += Fz;
-            
-            if(fish_!=nullptr)
-            {
-            const Eigen::Vector3d vd = deform_vel(xc,yc,zc);
-            Pdef -= Fx*vd(0) + Fy*vd(1) + Fz*vd(2);
-            }
-            
-            // strips: the pressure of the triangle (constant) split at the strip boundaries, the viscous
-            // force at its centre
-            if(external_strips_on())
-            {
-                const double ta[3] = {x0,y0,z0}, tb[3] = {x1,y1,z1}, tc[3] = {x2,y2,z2};
-                const double pm[3] = {p_int,p_int,p_int};
-                external_strips_tri(ta,tb,tc,pm,nx,ny,nz);
-                external_strips_add(xc,yc,zc,Fv_x,Fv_y,Fv_z);
-            }
-
-			Ke += (yc - c_(1))*Fz - (zc - c_(2))*Fy;
-			Me += (zc - c_(2))*Fx - (xc - c_(0))*Fz;
-			Ne += (xc - c_(0))*Fy - (yc - c_(1))*Fx;
-            
-            Xe_p += Fp_x;
-            Ye_p += Fp_y;
-            Ze_p += Fp_z;
-            
-            Xe_v += Fv_x;
-            Ye_v += Fv_y;
-            Ze_v += Fv_z;
-							
-			A += A_triang;
+            tri_load &l = load[size_t(n)];
+            l.on = 1;
+            l.xc = xc;  l.yc = yc;  l.zc = zc;
+            l.nx = nx;  l.ny = ny;  l.nz = nz;
+            l.A = A_triang;
+            l.p = p_int;
+            l.Fp[0] = Fp_x;  l.Fp[1] = Fp_y;  l.Fp[2] = Fp_z;
+            l.Fv[0] = Fv_x;  l.Fv[1] = Fv_y;  l.Fv[2] = Fv_z;
 		}
-	}		
- 
+	}
+    };
+
+    if(host_par_on() && p->X38==0 && amr_loads==nullptr && tricount>=1024)
+    {
+        // (the first lookups make the tables of the grid: not in a thread)
+        p->posc_i(p->XP[marge]);  p->posc_j(p->YP[marge]);  p->posc_k(p->ZP[marge]);
+        p->posf_i(p->XP[marge]);  p->posf_j(p->YP[marge]);  p->posf_k(p->ZP[marge]);
+
+        const int part = 64, m = MAX((tricount+part-1)/part,32);
+        host_par(m,[&](int q0, int q1){loads(MIN(q0*part,tricount),MIN(q1*part,tricount));});
+    }
+
+    else
+    loads(0,tricount);
+
+    for(int n=0; n<tricount; ++n)
+    if(load[size_t(n)].on)
+    {
+        const tri_load &l = load[size_t(n)];
+
+        // Total forces
+        const double Fx = l.Fp[0] + l.Fv[0];
+        const double Fy = l.Fp[1] + l.Fv[1];
+        const double Fz = l.Fp[2] + l.Fv[2];
+
+        // Add forces to global forces
+        Xe += Fx;
+        Ye += Fy;
+        Ze += Fz;
+
+        if(fish_!=nullptr)
+        {
+        const Eigen::Vector3d vd = deform_vel(l.xc,l.yc,l.zc);
+        Pdef -= Fx*vd(0) + Fy*vd(1) + Fz*vd(2);
+        }
+
+        // strips: the pressure of the triangle (constant) split at the strip boundaries, the viscous
+        // force at its centre
+        if(external_strips_on())
+        {
+            const double ta[3] = {tri_x[n][0],tri_y[n][0],tri_z[n][0]};
+            const double tb[3] = {tri_x[n][1],tri_y[n][1],tri_z[n][1]};
+            const double tc[3] = {tri_x[n][2],tri_y[n][2],tri_z[n][2]};
+            const double pm[3] = {l.p,l.p,l.p};
+            external_strips_tri(ta,tb,tc,pm,l.nx,l.ny,l.nz);
+            external_strips_add(l.xc,l.yc,l.zc,l.Fv[0],l.Fv[1],l.Fv[2]);
+        }
+
+        Ke += (l.yc - c_(1))*Fz - (l.zc - c_(2))*Fy;
+        Me += (l.zc - c_(2))*Fx - (l.xc - c_(0))*Fz;
+        Ne += (l.xc - c_(0))*Fy - (l.yc - c_(1))*Fx;
+
+        Xe_p += l.Fp[0];
+        Ye_p += l.Fp[1];
+        Ze_p += l.Fp[2];
+
+        Xe_v += l.Fv[0];
+        Ye_v += l.Fv[1];
+        Ze_v += l.Fv[2];
+
+        A += l.A;
+    }
+
 	// Communication with other processors
 	
     A = pgc->globalsum(A);

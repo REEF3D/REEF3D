@@ -1,0 +1,22 @@
+{
+ "base": "nhflow_3d_si_mb_amr_nh_adaptive_shore_n60_2",
+ "ctrl_set": {
+  "P 48": "40",
+  "P 49": "0"
+ },
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "nonhydrostatic",
+  "multiblock",
+  "curvilinear",
+  "wetdry",
+  "device",
+  "checkpoint"
+ ],
+ "description": "nhflow_3d_si_mb_amr_nh_adaptive_shore_n60_2 with a checkpoint every 40 steps (at a regrid): the uninterrupted run of nhflow_3d_si_mb_amr_nh_adaptive_shore_n60_2_restart.",
+ "architect": "Hans Bihs"
+}

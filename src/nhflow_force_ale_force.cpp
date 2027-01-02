@@ -51,9 +51,11 @@ void nhflow_force_ale::force_ale_force(lexer* p, fdm_nhf *d, ghostcell *pgc)
 
         ay1= (vvel - vn[k])/ (p->dt);
         
-        // Term 2
-        ax2 = uvel*(dudxi(p,d,pgc) + (dudsig*p->sigx[FIJK]));
-        ay2 = vvel*(dvdxi(p,d,pgc) + (dvdsig*p->sigy[FIJK]));
+        // Term 2: u*d/dx + v*d/dy
+        ax2 = uvel*(dudxi(p,d,pgc) + (dudsig*p->sigx[FIJK]))
+            + vvel*(dudeta(p,d,pgc) + (dudsig*p->sigy[FIJK]));
+        ay2 = uvel*(dvdksi(p,d,pgc) + (dvdsig*p->sigx[FIJK]))
+            + vvel*(dvdxi(p,d,pgc) + (dvdsig*p->sigy[FIJK]));
         
         // Term 3
         ax3 = (wvel - (p->sig[FIJK]*dndt_f(p,d,pgc)))* dudsig*p->sigz[IJ];
@@ -115,6 +117,21 @@ double nhflow_force_ale::dudxi(lexer *p, fdm_nhf *d, ghostcell *pgc)
 {
     grad = (d->U[Ip1JK] - d->U[Im1JK])/(p->DXN[IP1] + p->DXN[IM1]); 
     
+    return grad;
+}
+
+// cross terms: dU/dy and dV/dx along the sigma layer
+double nhflow_force_ale::dudeta(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    grad = (d->U[IJp1K] - d->U[IJm1K])/(p->DYN[JP1] + p->DYN[JM1]);
+
+    return grad;
+}
+
+double nhflow_force_ale::dvdksi(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    grad = (d->V[Ip1JK] - d->V[Im1JK])/(p->DXN[IP1] + p->DXN[IM1]);
+
     return grad;
 }
 

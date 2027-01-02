@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_hydro_valley_banks_si",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "A 210": "3"
+ },
+ "description": "sflow_2d_hydro_valley_banks_si with the explicit step (A 210 3): rain and a point source on a dry valley with a free outfall.",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "wetdry"
+ ],
+ "covers": [
+  "hydro_sflow::mass_source in the explicit step with a free outfall"
+ ],
+ "architect": "Hans Bihs"
+}

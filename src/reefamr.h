@@ -199,7 +199,8 @@ struct reefamr_param
     int ext = 2;                // computed cells beyond the patch box on every side
     int rects = 0;              // rectangles of the marked tiles (tile_rects): 0 row by row, 1 the largest rectangle first,
                                 // 2 the largest rectangle first, then merged over unmarked tiles where the box computes
-                                // fewer cells than the rectangles it replaces (cluster_tiles)
+                                // fewer cells than the rectangles it replaces (cluster_tiles), 3 the rectangles of the
+                                // patches stay while all their tiles are marked (keep_rects; place 0 only)
     vector<int> vref;           // vertical refinement (1 or 2) of level l over l-1, index l; empty: 1
     vector<double> rbox;        // refinement boxes: xs,xe,ys,ye
     vector<double> fbox;        // no-refinement boxes: xs,xe,ys,ye
@@ -280,6 +281,7 @@ protected:
     virtual void tag(int, vector<unsigned char>&) = 0;
     // regrid: final state of the current hierarchy with filled cells, before the tagging
     virtual void regrid_prepare(ghostcell*) = 0;
+    virtual void regrid_change(ghostcell*) {}       // the layout changes: before the first new patch
     // regrid: the patch list is new (grid ids changed)
     virtual void regrid_ids() {}
     // regrid: time-independent data of the fresh patches, before the plans
@@ -1369,6 +1371,9 @@ private:
     bool body_keep = false;                 // restart from a layout without the boxes: every patch whole
     // the rectangles of level l in the tile range [t0i,t1i] x [t0j,t1j]: clipped from crect (rects 2, body_whole) or tile_rects
     void level_rects(int, const vector<unsigned char>&, int, int, int, int, vector<std::array<int,4>>&);
+    // rects 3: the same with the patches of the block (arg. 7) on this rank that stay (args 9, 10: initial, restart)
+    void keep_rects(int, const vector<unsigned char>&, int, int, int, int, int, const vector<reefamr_patch*>&, bool, bool,
+                    vector<std::array<int,4>>&);
     void build_plans(ghostcell*);
 
     vector<int> fl0;

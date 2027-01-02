@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_ship_volume",
+ "ctrl_set": {
+  "X 23": "6 0.55 0.4",
+  "X 182": "6 0.55 0.4"
+ },
+ "ctrl_add": [
+  "A 218 1",
+  "X 411 3"
+ ],
+ "description": "sflow_2d_ship_volume with X 411 3, 0.25 m beside the wall y = 0 and with friction (A 218 1): the pressure of the hull smoothed with its depth does not go through the wall and keeps the displacement, the friction takes the hull as it is.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "friction",
+  "bank"
+ ],
+ "covers": [
+  "6DOF_obj_soft_draft.cpp",
+  "sixdof_obj_2D::shape_on"
+ ],
+ "architect": "Hans Bihs"
+}

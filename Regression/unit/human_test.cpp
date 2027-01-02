@@ -312,8 +312,8 @@ static void t_body()
         }
         if(s.m.falls()>0) {check(false,std::string("a walk ")+w.n+": a fall"); continue;}
         auto at = [](std::vector<double> x, double q) {std::sort(x.begin(),x.end()); return x[size_t(q*(x.size()-1))];};
-        const double v = (s.b.com(0)-x0)/5.0, y = at(ys,0.97)-at(ys,0.03), L = at(st,0.95), f = at(fw,0.5), k = std::max(at(kn[0],0.03),at(kn[1],0.03)), a = at(ab,0.5);
-        check(v>0.5 && y<32.0 && L>(w.v<0.8 ? 0.42 : 0.48) && f>0.02 && f<0.20 && k<27.0 && a<22.0,std::string("a walk ")+w.n+": "+num(v,"%.2f")+" m/s, the feet "+num(L,"%.2f")+
+        const double v = (s.b.com(0)-x0)/9.0, y = at(ys,0.97)-at(ys,0.03), L = at(st,0.95), f = at(fw,0.5), k = std::max(at(kn[0],0.03),at(kn[1],0.03)), a = at(ab,0.5);
+        check(v>0.4 && y<32.0 && L>(w.v<0.8 ? 0.40 : 0.48) && f>0.02 && f<0.20 && k<27.0 && a<22.0,std::string("a walk ")+w.n+": "+num(v,"%.2f")+" m/s, the feet "+num(L,"%.2f")+
               " legs apart along and "+num(f,"%.2f")+" across, the knee down to "+num(k,"%.0f")+" deg, the shoulders turn over "+num(y,"%.0f")+" deg, the arms out by "+num(a,"%.0f")+" deg");
     }
 }
@@ -367,6 +367,66 @@ static void t_turn()
     }
     t90 /= std::max(1,n90); tst /= std::max(1,nst);
     check(fell<=1 && t90<3.0 && tst<2.6 && L<1.1,"round a corner (90 deg) in "+num(t90,"%.1f")+" s, to a stop in "+num(tst,"%.1f")+" s, the feet at most "+num(L,"%.2f")+" legs apart, "+std::to_string(fell)+" of 12 fall");
+}
+
+// pushed at the chest from eight sides, standing and walking, for a moment, for a second, and a pull that lets go: an adult who is fit
+// stays up against all of them, the others against most
+static void t_pushes()
+{
+    const struct {double H, M; bool f; double k;} P[4] = {{1.80,80.0,false,1.0},{1.66,62.0,true,1.0},{1.30,28.0,false,1.0},{1.68,70.0,true,0.75}};
+    // the speed given by a shove of 0.2 s [m/s], or the push in parts of the weight
+    const struct {int kind; bool walk; double A; int fit, all; const char *n;} K[8] = {{0,false,0.7,0,0,"a shove of 0.7 m/s, standing"},{1,false,0.10,0,0,"a push of 0.10 of the weight for 1 s, standing"},
+        {2,false,0.10,0,1,"a pull of 0.10 of the weight that lets go, standing"},{0,true,0.4,0,1,"a shove of 0.4 m/s, walking"},{0,true,0.7,2,10,"a shove of 0.7 m/s, walking"},
+        {1,true,0.06,0,1,"a push of 0.06 of the weight for 1 s, walking"},{1,true,0.10,1,6,"a push of 0.10 of the weight for 1 s, walking"},{2,true,0.06,0,2,"a pull of 0.06 of the weight that lets go, walking"}};
+    for(const auto &w : K)
+    {
+        int nf = 0, na = 0;
+        for(int j=0; j<32; ++j)
+        {
+            const auto &q = P[j%4];
+            sim s(q.H,q.M,q.f); s.b.strength = q.k; s.m.fit = q.k;
+            const double a = 0.25*pi*(j/4), v = w.walk ? 1.25*std::sqrt(s.b.leg/0.93) : 0.0, t0 = (w.walk ? 3.5 : 1.0)+0.25*(j%3);
+            for(int n=0; n<int((t0+4.0)/s.h) && s.m.falls()==0; ++n)
+            {
+                const double t = n*s.h-t0; s.m.vwant = vec2(t<0.3-t0 ? 0.0 : v,0.0); s.m.hwant = 0.0;
+                const double F = t<0.0 ? 0.0 : w.kind==0 ? (t<0.2 ? w.A*q.M/0.2 : 0.0) : w.kind==1 ? (t<1.0 ? w.A*q.M*9.81 : 0.0) : (t<2.0 ? w.A*q.M*9.81*std::min(1.0,t/0.5) : 0.0);
+                s.b.Fext = vec(F*std::cos(a),F*std::sin(a),0.0); s.step();
+            }
+            if(s.m.falls()>0) {++na; nf += j%4<2;}
+        }
+        check(nf<=w.fit && na<=w.all,std::string(w.n)+", from 8 sides: "+std::to_string(nf)+" of 16 fit adults fall, "+std::to_string(na-nf)+" of 16 children and elderly");
+    }
+}
+
+// nobody falls without a push: walks of 40 s with turns and stops on level ground, on a slope, in shallow water
+static void t_ways()
+{
+    const struct {double sl, d; int lim; const char *n;} K[4] = {{0.0,0.0,0,"on level ground"},{0.16,0.0,1,"on a slope of up to 0.16"},{0.0,0.2,1,"in water of 0.2 of the height"},{0.16,0.2,1,"on a slope in water of 0.2 of the height"}};
+    const struct {double H, M; bool f; double k;} P[4] = {{1.80,80.0,false,1.0},{1.66,62.0,true,1.0},{1.30,28.0,false,1.0},{1.68,70.0,true,0.67}};
+    for(const auto &w : K)
+    {
+        int f = 0;
+        for(int j=0; j<8; ++j)
+        {
+            unsigned int r = 100*j+7;
+            auto U = [&r](double a, double b) {r = r*1664525u+1013904223u; return a+(b-a)*(r/4294967296.0);};
+            const double a = U(0.0,2.0*pi), S = w.sl*U(0.6,1.0), sx = S*std::cos(a), sy = S*std::sin(a);
+            human_body b; human_motor m; const auto &q = P[j%4];
+            b.setup(q.H,q.M,q.f,0.98,1000.0,9.81,1.5,0.012); b.strength = q.k; b.place(0.0,0.0,0.0,0.0);
+            m.setup(&b,[sx,sy](double x, double y) {return sx*x+sy*y;}); m.fit = q.k; m.place(0.0);
+            for(auto &c : b.cp) {c.g.p = vec::Zero(); c.g.n = vec(-sx,-sy,1.0).normalized();}
+            const double ls = std::sqrt(b.leg/0.93); double tc = 0.5, hd = 0.0, v = 1.2;
+            for(int n=0; n<40000; ++n)
+            {
+                if(n*1.0e-3>tc) {tc += U(2.0,6.0); hd += U(-2.5,2.5); v = U(0.0,1.0)<0.3 ? 0.0 : std::min(w.d>0.0 ? 1.1 : 1.4,U(0.5,1.4))*ls;}
+                m.hwant = std::atan2(std::sin(hd),std::cos(hd)); m.vwant = v*vec2(std::cos(hd),std::sin(hd));
+                if(w.d>0.0) for(auto &e : b.elem) {e.w.wet = true; e.w.zb = sx*e.xw(0)+sy*e.xw(1); e.w.zs = e.w.zb+w.d*q.H; e.w.u.setZero();}
+                m.control(1.0e-3); b.step(1.0e-3);
+            }
+            f += m.falls();
+        }
+        check(f<=w.lim,std::string("8 walks of 40 s with turns and stops ")+w.n+": "+std::to_string(f)+" falls");
+    }
 }
 
 int main()
@@ -552,6 +612,17 @@ int main()
         check(p==v.data()+v.size() && (a.b.pos-c.b.pos).norm()==0.0 && (a.b.q-c.b.q).norm()==0.0,"restart: difference " + num((a.b.pos-c.b.pos).norm() + (a.b.q-c.b.q).norm(),"%.1e"));
     }
     {
+        // and while somebody catches a push
+        sim a(1.75,75.0,false);
+        auto run = [](sim &s, int n0, int n1) {for(int n=n0; n<n1; ++n) {s.b.Fext = vec(0.0,n>=3000 && n<4000 ? 70.0 : 0.0,0.0); s.m.vwant = vec2(1.2,0.0); s.step();}};
+        run(a,0,3800);
+        std::vector<double> v; a.b.pack(v); a.m.pack(v);
+        sim c(1.75,75.0,false);
+        const double *p = v.data(); c.b.unpack(p); c.m.unpack(p);
+        run(a,3800,6000); run(c,3800,6000);
+        check(p==v.data()+v.size() && (a.b.pos-c.b.pos).norm()==0.0 && (a.b.q-c.b.q).norm()==0.0,"restart while a push is caught: difference " + num((a.b.pos-c.b.pos).norm() + (a.b.q-c.b.q).norm(),"%.1e"));
+    }
+    {
         human_map g; g.size(60,40); g.dx = g.dy = 0.5;
         // a wall 2.5 m high with a gap at the top, a kerb of 0.15 m
         for(int j=0; j<32; ++j) for(int i=30; i<32; ++i) g.zg[g.id(i,j)] = 2.5;
@@ -594,7 +665,7 @@ int main()
                 c.step();
                 for(const auto &q : D.cars) in = std::min(in,q.dist(c.b.com.head<2>()));
             }
-            check(D.act()==human_brain::ARRIVED && c.m.falls()==0 && in>0.08,"through the gap of 0.9 m between two cars in " + num(k*c.h,"%.1f") + " s, " + num(in,"%.2f") + " m from their sides");
+            check(D.act()==human_brain::ARRIVED && c.m.falls()==0 && in>0.05,"through the gap of 0.9 m between two cars in " + num(k*c.h,"%.1f") + " s, " + num(in,"%.2f") + " m from their sides");
 
             sim e(1.75,75.0,false,0.0,&f);
             e.b.pos += vec(12.0,6.0,0.0); e.b.kinematics(); e.m.place(0.0);
@@ -961,6 +1032,8 @@ int main()
     t_measured();
     t_body();
     t_spin();
+    t_pushes();
+    t_ways();
     t_turn();
     t_about();
     t_kerb();

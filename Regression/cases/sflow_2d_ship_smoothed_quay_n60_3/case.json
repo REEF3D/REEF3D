@@ -1,0 +1,18 @@
+{
+ "base": "sflow_2d_ship_smoothed_quay",
+ "same_as": "sflow_2d_ship_smoothed_quay",
+ "same_as_rtol": 1e-06,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "description": "sflow_2d_ship_smoothed_quay on the reference device in double precision: the windows of the pressure hold the smoothed hull.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "device"
+ ],
+ "architect": "Hans Bihs"
+}

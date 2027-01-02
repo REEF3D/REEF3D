@@ -1,0 +1,22 @@
+{
+ "solver": "sflow",
+ "np": 1,
+ "steps": 60,
+ "files": [
+  "geo.dat"
+ ],
+ "description": "sflow_2d_hydro_storm_si with cells of 10 m: the cells of the channel at the free outfall start with just the film of A 244",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "semi_implicit",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_momentum_SI::face_depth with hydro_sflow::wetting: the film",
+  "hydro_sflow::grid_sinks"
+ ],
+ "architect": "Hans Bihs"
+}

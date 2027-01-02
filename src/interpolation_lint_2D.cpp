@@ -127,6 +127,7 @@ double interpolation::lint4_2D(field& f, int& i,int& j, int& k, double wa, doubl
 
 double interpolation::lint_a_2D(field& f, int& i,int& j, int& k, double wa, double wb, double wc)
 {
+    double x1,x2,value;
     const int jsave=j;   // local: jj is the member in which the ccipol callers keep their own j
     j=0;
         

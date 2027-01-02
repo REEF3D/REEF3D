@@ -911,7 +911,7 @@ void sflow_device::si_begin(lexer *p)
     {const int a[5]={SIA_D,E,L,SFA_DEP,W}; launch(SIK_GUESS,a,5,ny,nx);}
 
     //  a cell the sweep after the last step dried has no momentum (sflow_eta::wetdry)
-    {const int a[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,W}; launch(SFK_DRY,a,5);}
+    {const int a[7]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,W,SFA_UH2,SFA_VH2}; launch(SFK_DRY,a,7);}
 
     //  hydraulic structures (A 238 1): gates, breaches and bridges of the step from the levels of t^n
     if(sth!=nullptr)
@@ -1461,7 +1461,8 @@ bool sflow_device::si_timestep(lexer *p,ghostcell *pgc)
         if(us>1.0e-20)
         cmin=std::min(cmin,1.0/us);
     }
-    const double cap=dtcap>0.0 ? dtcap : (cp>0.0 ? (nh ? 1.0/(wavecr*cp) : wavecr/cp) : 1.0e20);
+    //  (no wet cell anywhere: the step of a film of A 244, as sflow_timestep_SI)
+    const double cap=dtcap>0.0 ? dtcap : (cp>0.0 ? (nh ? 1.0/(wavecr*cp) : wavecr/cp) : sflow_timestep_SI::wave_cap(p,p->DXM,p->A244));
 
     p->dt=std::min(p->N47*2.0*cmin,cap);
     p->dt=pgc->timesync(p->dt);

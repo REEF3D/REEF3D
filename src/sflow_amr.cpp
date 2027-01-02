@@ -893,7 +893,7 @@ void sflow_amr::ship_ini_level(ghostcell *pgc, int l)
 
     comms_off guard(pgc);
 
-    const bool volume = sixdof_obj::volume_draft(p0);
+    const bool volume = sixdof_obj::whole_draft(p0);
 
     for(int n : lev[l])
     if(P[n]->fresh)
@@ -2007,7 +2007,7 @@ void sflow_amr::blocks_ini(lexer *p, ghostcell *pgc)
             for(int jj=pp->jmin; jj<pp->jmin+pp->jmax; ++jj)
             {
                 i=ii; j=jj;
-                const double H = sixdof_obj::volume_draft(p) ? 1.0 : c->pship->Hsolid(pp,pb->fs);
+                const double H = sixdof_obj::whole_draft(p) ? 1.0 : c->pship->Hsolid(pp,pb->fs);
                 pb->eta(ii,jj) = (p->X402>=1) ? pb->pbh(ii,jj) : -H*c->pship->draft(ii,jj);
                 pb->WL(ii,jj) = MAX(pb->eta(ii,jj) + pb->depth(ii,jj),0.0);
             }

@@ -1,0 +1,30 @@
+{
+ "base": "hydro_coupled_ckpt_n60_3",
+ "np": 1,
+ "steps": 200,
+ "same_as": "hydro_coupled_ckpt_n60_3",
+ "chain": [
+  {
+   "case": "hydro_coupled_ckpt_n60_3",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_Log",
+    "REEF3D_HYDRO"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "100"
+ },
+ "description": "the restart of hydro_coupled_ckpt_n60_3 from its checkpoint; regression.py ranks: the final state and the volume budget as those of the uninterrupted run (needs patch Metal GPU/SFLOW/0103).",
+ "tags": [
+  "hydro",
+  "coupled",
+  "checkpoint",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::restore, hydro_sflow::device_start"
+ ],
+ "architect": "Hans Bihs"
+}

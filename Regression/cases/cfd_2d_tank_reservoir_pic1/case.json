@@ -1,0 +1,18 @@
+{
+ "np": 1,
+ "steps": 400,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "outflow"
+ ],
+ "description": "A tank of 2 m, water 0.30 m deep, open at x-max to a water level of 0.38 m (C 14 2, F 62, B 77 4) with PIC single phase (F 81 1), cells of 40 mm: it fills from there and swings around 0.38 m, 0.50 m at the gauge at most, as with the level set. Before: no water came in, the tank sank to 0.25 m (validation PICFSF/67).",
+ "covers": [
+  "pic_f::levelend: the rows of particles behind an open end at a fixed level",
+  "pic_f::reservoir_speed",
+  "outflow_pressure: outflow_reservoir"
+ ],
+ "architect": "Hans Bihs"
+}

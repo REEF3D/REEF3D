@@ -155,7 +155,7 @@ bool pic_f::move_one(lexer *p, fdm *a, pic_data &q)
 
         if(xonly)
         {
-        q.x = x0 + dt*u1;
+        q.x = x0 + dt*(levelend ? reservoir_speed(p,a,y0,z0,u1) : u1);
         q.y = y0;
         q.z = z0;
         }
@@ -261,7 +261,12 @@ void pic_f::stage_move(lexer *p, fdm *a, int s)
 
         // the rows of the waves at the boundary (pic_f_waves.cpp): along x only
         if(beyond_waves(x0))
+        {
         vp = wp = 0.0;
+
+            if(levelend && x0>=xglo_e)
+            up = reservoir_speed(p,a,y0,z0,up);
+        }
 
         q.x = c0*q.xn[0] + (1.0-c0)*(x0 + dt*up);
         q.y = p->j_dir==1 ? c0*q.xn[1] + (1.0-c0)*(y0 + dt*vp) : y0;
@@ -490,7 +495,7 @@ bool pic_f::blocked(lexer *p, fdm *a, double xp, double yp, double zp, const pla
 
     // B 60: the ghost cells of the inflow (pic_f_inflow.cpp)
     if((inflowsrc && xp<xglo_s) || (outflowsrc && xp>=xglo_e))
-    return value(p,a->topo,4,at)<0.0;
+    return value(p,a->topo,4,at)<0.0 || (levelend && xp>=xglo_e && dry_row(p,a,xp,yp,zp));
 
     if(p->flag4[(at.i-p->imin)*p->jmax*p->kmax + (at.j-p->jmin)*p->kmax + at.k-p->kmin]<0)
     return true;

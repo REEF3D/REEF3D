@@ -682,6 +682,54 @@ inline double n2x(lexer *p, int i, int j) { double nx,ny,l; nhflow_curv::normal(
 inline double n2y(lexer *p, int i, int j) { double nx,ny,l; nhflow_curv::normal(p,2,i,j,nx,ny,l); return ny; }
 }
 
+// Curvilinear grid, the faces near the fixed solids with open cell faces (d->FBNEAR): as nhflow_bodyface_normal and the
+// tangential momentum of hll_sweep_x/y. The continuity flux through the face carries the velocity of the cell it comes from,
+// its part along the normal of the face that of the face state; the pressure and the damping of the jump act along the normal.
+// eq 1, 2, 3: the U, V, W equation, phi: U, V or W of the cells.
+static void open_face_flux(lexer *p, fdm_nhf *d, int eq, const double *phi)
+{
+    if(p->geo_curv!=1 || !nhflow_bodyflux::active(p,d))
+    return;
+    
+    int i,j,k;
+    const int marge = increment::marge;
+    const int *nb = d->FBNEAR;
+    const double *ls = nhflow_bodyflux::level_set(d);
+    
+    // dir: 1 face i+1/2, 2 face j+1/2, qn: the cell on its high side, uL, uR: normal velocities, qL, qR: normal discharges,
+    // PL, PR: pressure terms of the two sides, b the open part, sr the wave speed, r 1 over the porosity squared
+    auto flux = [&](int dir, int q, int qn, double FE, double uL, double uR, double qL, double qR, double PL, double PR, double b, double sr, double r)
+    {
+        double nx,ny,len;
+        nhflow_curv::normal(p,dir,i,j,nx,ny,len);
+        
+        const int qc = FE>=0.0 ? q : qn;
+        const double nc = eq==1 ? nx : (eq==2 ? ny : 0.0);
+        const double phif = phi[qc] + nc*((FE>=0.0 ? uL : uR) - d->U[qc]*nx - d->V[qc]*ny);
+        const double cs = MIN(sqrt(fabs(p->W22)*nhflow_bodyflux::dface(p,dir,i,j)/PI),sr);
+        
+        return FE*phif*r + nc*(0.5*b*(PL + PR - cs*(qR - qL)) + (1.0-b)*(ls[q]>=ls[qn] ? PL : PR));
+    };
+    
+    ULOOP
+    if(nb[IJ]==1 || nb[Ip1J]==1)
+    {
+        double nx,ny,len;
+        nhflow_curv::normal(p,1,i,j,nx,ny,len);
+        d->Fx[IJK] = flux(1,IJK,Ip1JK,d->FEx[IJK],d->Us[IJK],d->Un[IJK],d->UHs[IJK]*nx+d->VHs[IJK]*ny,d->UHn[IJK]*nx+d->VHn[IJK]*ny,
+                          curvface::Px(p,d,d->ETAs(i,j),i,j),curvface::Px(p,d,d->ETAn(i,j),i,j),d->MBX[IJK],d->Sn[IJK],1.0/(PORVALNH1*PORVALNH1));
+    }
+    
+    VLOOP
+    if(nb[IJ]==1 || nb[IJp1]==1)
+    {
+        double nx,ny,len;
+        nhflow_curv::normal(p,2,i,j,nx,ny,len);
+        d->Fy[IJK] = flux(2,IJK,IJp1K,d->FEy[IJK],d->Ve[IJK],d->Vw[IJK],d->UHe[IJK]*nx+d->VHe[IJK]*ny,d->UHw[IJK]*nx+d->VHw[IJK]*ny,
+                          curvface::Py(p,d,d->ETAe(i,j),i,j),curvface::Py(p,d,d->ETAw(i,j),i,j),d->MBY[IJK],d->Sw[IJK],1.0/(PORVALNH2*PORVALNH2));
+    }
+}
+
 // The faces of a solid column (no cell, dry: nhflow_fsf_f::solid_dry) on its high-index sides are no faces of the
 // flux sweeps; their fluxes came from the ghost cell update of the flux arrays, extrapolated values (the pressure
 // of the wall up to a factor two off or of the wrong sign, tangential momentum through the wall). A wall: the
@@ -778,6 +826,7 @@ void nhflow_HLL::aij_U(lexer *&p,fdm_nhf *&d, int ipol, slice &WL)
     nhflow_face::zflux(p,d,WL,d->U,d->Ub,d->Ut);
     body_zflux(p,d,fbm,d->Ub,d->Ut);
     held_zflux(p,d,d->Ub,d->Ut);
+    open_face_flux(p,d,1,d->U);
     
     pgc->start1V(p,d->Fx,10);
     pgc->start2V(p,d->Fy,10);
@@ -871,6 +920,7 @@ void nhflow_HLL::aij_V(lexer *&p, fdm_nhf *&d, int ipol, slice &WL)
     nhflow_face::zflux(p,d,WL,d->V,d->Vb,d->Vt);
     body_zflux(p,d,fbm,d->Vb,d->Vt);
     held_zflux(p,d,d->Vb,d->Vt);
+    open_face_flux(p,d,2,d->V);
     
     pgc->start1V(p,d->Fx,11);
     pgc->start2V(p,d->Fy,11);
@@ -973,6 +1023,7 @@ void nhflow_HLL::aij_W(lexer *&p,fdm_nhf *&d, int ipol, slice &WL)
     
     nhflow_face::zflux(p,d,WL,d->W,d->Wb,d->Wt);
     body_zflux(p,d,fbm,d->Wb,d->Wt);
+    open_face_flux(p,d,3,d->W);
     
     pgc->start1V(p,d->Fx,12);
     pgc->start2V(p,d->Fy,12);

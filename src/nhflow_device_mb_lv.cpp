@@ -510,13 +510,15 @@ void nhflow_device_mb::cl_state()
     fill({S_CDE,S_ETI,S_CPH});
 
     for(int l=1; l<=maxlev; ++l)
+    lv_fill(l,0,{S_CPH});
+
+    for(int l=1; l<=maxlev; ++l)
     {
         nhf_host_par K = *dev[0]->H0;
         K.n = int(lvf[l].n);
         K.a[0] = int(lvf[l].off);
         K.a[4] = int(cs[0].oLT);
         dev[0]->run(NHK_clfe,K);
-        lv_fill(l,0,{S_CPH});
     }
 }
 
@@ -680,6 +682,24 @@ void nhflow_device_mb::cl_around(int what)
     const bool dp = dev[0]->bits==64;
     amr->sipgc = pgc;
     amr->rsipgc = pgc;
+
+    // (the fills of the host for these patches, as nhflow_amr::si_nh_solve; after a regrid new ones)
+    if(amr->rsi_layout!=amr->regrids || amr->rsi_ix.size()!=amr->P.size()+1)
+    amr->rsi_setup();
+
+    // (the covered columns take the mean of the children with an open face: the face coefficients of this step; before, those
+    // the CPU objects had, zero without a CPU step)
+    for(int n=0; n<ng; ++n)
+    if(dp)
+    {
+    dev[n]->get<double>(NA_SAX,sm[n]->ax.V,dev[n]->NS);
+    dev[n]->get<double>(NA_SAY,sm[n]->ay.V,dev[n]->NS);
+    }
+    else
+    {
+    dev[n]->get<float>(NA_SAX,sm[n]->ax.V,dev[n]->NS);
+    dev[n]->get<float>(NA_SAY,sm[n]->ay.V,dev[n]->NS);
+    }
 
     for(int f=0; f<2; ++f)
     {

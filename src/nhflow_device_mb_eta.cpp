@@ -732,7 +732,7 @@ void nhflow_device_mb::gfirst()
 // (true: a pattern was there)
 bool nhflow_device_mb::gwpat(bool back)
 {
-    if(gstate!=1 || (!back && gsolves==0))
+    if(gstate!=1 || (!back && !haspat))
     return false;
 
     bool any = false;
@@ -771,7 +771,7 @@ bool nhflow_device_mb::gsolve(lexer *p)
 
     // the first pass from the final pattern of the solve before (si_eta2D::wd_warm), else all wet
     // (the first solve after a restart: the pattern of the checkpoint)
-    bool back = gsolves==0 && p->A537==1;
+    bool back = !haspat && p->A537==1;
     for(size_t n=0; n<dev.size(); ++n)
     if(!gown[n].empty())
     {
@@ -782,7 +782,7 @@ bool nhflow_device_mb::gsolve(lexer *p)
     if(back)
     back = gwpat(true);
 
-    bool gwarm = gsolves>0 || back;
+    bool gwarm = haspat || back;
     for(size_t n=0; n<dev.size(); ++n)
     if(!gown[n].empty() && !sm[n]->psi->wd_warm)
     gwarm = false;
@@ -982,6 +982,7 @@ bool nhflow_device_mb::gsolve(lexer *p)
     }
 
     ++gsolves;
+    haspat = true;
     gits += iters;
     gpasses += done;
     gt += t;

@@ -1,0 +1,15 @@
+{
+ "description": "CFD (2D vertical, level set), outflow open for long waves (B 77 5): a wave of 5 cm, 10 m long, on a current of 0.5 m/s, 1.1 m deep, runs out through the level F 62 1.1 m with the discharge W 10. At the gauge 8 m before the outflow 5 % of its height comes back, with the level held (B 77 1) 88 %.",
+ "solver": "cfd",
+ "np": 1,
+ "steps": 360,
+ "tags": [
+  "2d",
+  "cfd",
+  "outflow"
+ ],
+ "covers": [
+  "ioflow::fsfoutflow_open",
+  "outflow_pressure.h with p->fsfout of B 77 5"
+ ]
+}

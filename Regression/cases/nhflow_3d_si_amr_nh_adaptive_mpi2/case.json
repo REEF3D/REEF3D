@@ -1,0 +1,17 @@
+{
+ "base": "nhflow_3d_si_amr_nh_adaptive",
+ "np": 2,
+ "same_as": "nhflow_3d_si_amr_nh_adaptive",
+ "same_as_rtol": 1e-05,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "nonhydrostatic",
+  "amr",
+  "adaptive",
+  "mpi"
+ ],
+ "description": "nhflow_3d_si_amr_nh_adaptive on two ranks: the water levels of one rank.",
+ "architect": "Hans Bihs"
+}

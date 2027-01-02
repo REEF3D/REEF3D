@@ -24,7 +24,9 @@ Authors: Hans Bihs, Tobias Martin
 #define SIXDOF_OBJ_2D_H_
 
 #include"6DOF_obj.h"
+#include"lexer.h"
 #include<functional>
+#include<memory>
 #include<fstream>
 #include<vector>
 #include<cmath>
@@ -42,6 +44,7 @@ struct sflow_hull_part
     fdm2D *b;
     slice *press;
     int i0, i1, j0, j1;                 // i0 <= i < i1, j0 <= j < j1
+    slice *shape = nullptr;             // the pressure with the shape of the hull, for the friction; none: press
     const char *hide = nullptr;          // 1: the cell of another part
     // the water of NHFLOW (level, still water depth, water depth); none: that of b
     slice *eta = nullptr, *depth = nullptr, *WL = nullptr;
@@ -92,6 +95,12 @@ public:
     sflow_hull_box hull_box(lexer*);
     sflow_hull_box hull_axes() const;       // ... centre of gravity and heading alone
     void set_boxes(const std::vector<sflow_hull_box> &b) {boxes = b;}
+    // ... with the smoothed pressure (soft_draft) they overlap: the part of the pressure at a place that is this hull's
+    void set_ships(const std::vector<sixdof_obj_2D*> &s) {ships = s;}
+    double own_part(double x, double y) const;
+    // ... with friction (A 218 1): the pressure before the smoothing, of the shape of the hull (6DOF_sflow_friction.cpp)
+    static bool shape_on(lexer *p) {return p->A218==1 && soft_draft(p);}
+    slice& hull_shape() {return *shape;}
     // ship waves on a device: the place and the velocity from before the last motion (on), then the new ones (off)
     void hold(bool);
     bool own_cell(double, double) const;    // several ships: the cell belongs to this hull
@@ -194,6 +203,8 @@ protected:
     Eigen::Vector3d cs;
     double wds = 0.0;
     std::vector<sflow_hull_box> boxes;
+    std::vector<sixdof_obj_2D*> ships;
+    std::unique_ptr<slice4> shape, draft0;
     sflow_hull_box box;         // hull_box of the position box_R, box_c; pose_n: the transformations of the triangles
     int box_n = 0, pose_n = 0;
     Eigen::Matrix3d box_R;

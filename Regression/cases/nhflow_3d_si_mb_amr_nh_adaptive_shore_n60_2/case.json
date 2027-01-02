@@ -1,0 +1,25 @@
+{
+ "base": "nhflow_3d_si_mb_amr_nh_adaptive_shore",
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "same_as": "nhflow_3d_si_mb_amr_nh_adaptive_shore",
+ "same_as_rtol": 0.01,
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "nonhydrostatic",
+  "multiblock",
+  "curvilinear",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "nhflow_device_mb::create after a regrid: the wet pattern of the solve before"
+ ],
+ "description": "nhflow_3d_si_mb_amr_nh_adaptive_shore on the reference device in single precision (N 60 2).",
+ "architect": "Hans Bihs"
+}

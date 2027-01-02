@@ -410,7 +410,7 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
 
     else
     {
-    wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
+    wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,hydro_sflow::wdpass(p),wd_cells);
 
         // X 402 2/3: the position of the rigid hull on the new water level, once more
         if(hull)
@@ -418,7 +418,7 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
         p6dof->sflow_hull_plane_new(p,b,pgc,hull_eta(p));
         hull_level(p,b);
         si_rhs(p,b,pgc);
-        wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
+        wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,hydro_sflow::wdpass(p),wd_cells);
         }
 
         // rheology core (W 120): the friction factors with the driving force of the new level, the eta system again
@@ -427,7 +427,7 @@ void sflow_momentum_SI::step_single(lexer *p, fdm2D* b, ghostcell* pgc)
         {
         si_assemble(p,b,pgc);
         si_rhs(p,b,pgc);
-        wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
+        wd_iter = psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,hydro_sflow::wdpass(p),wd_cells);
         }
 
     rpass = 0;
@@ -447,7 +447,7 @@ void sflow_momentum_SI::eta_iterate(lexer *p, fdm2D* b, ghostcell* pgc)
         if(b->sg!=nullptr)
         return b->sg->solve(p,pgc,psi,ppoissonsolv,ax,ay,rhsW,bdiag,etaI,wd_cells);
 
-        return psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,p->A229==1 ? 20 : 1,wd_cells);
+        return psi->solve_wetdry(p,pgc,ppoissonsolv,ax,ay,rhsW,b->depth,bdiag,etaI,hydro_sflow::wdpass(p),wd_cells);
     };
 
     if(b->struc==nullptr)
@@ -1354,6 +1354,11 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
     // non-hydrostatic step became unstable).  Not with REEF3D::HYDRO rain and point sources: the runoff of the films is small
     const double qs = hydro_sflow::wetting(p) ? 1.0e-12 : 1.0e-3*p->A244*sqrt(g*p->A244);
 
+    // REEF3D::HYDRO rain and point sources: the faces of a cell with just the film of A 244 are closed. Where the infiltration
+    // takes all the rain the cells end every step at that film, and the sum of the level and the still water depth lies above or
+    // below A 244 by the round-off: the film of most cells ran down the slopes with 0.4 m/s, that of the others stood
+    const double film = hbed ? p->A244*(1.0 + 1.0e-6) : p->A244;
+
     // subgrid bathymetry (A 237 1): the flow area of the face from the raster (face_depth_sub)
     if(b->sg!=nullptr)
     {
@@ -1392,7 +1397,7 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
 
         h = eu + df;
 
-        Hx(i,j) = h>p->A244 ? h : 0.0;
+        Hx(i,j) = h>film ? h : 0.0;
 
         // a source cell with only the film of the wetting criterion gives no water (dry_source)
         if(!hbed && dry_source(p,b,i+su,j))
@@ -1432,7 +1437,7 @@ void sflow_momentum_SI::face_depth(lexer *p, fdm2D *b, ghostcell *pgc)
 
         h = eu + df;
 
-        Hy(i,j) = h>p->A244 ? h : 0.0;
+        Hy(i,j) = h>film ? h : 0.0;
 
         if(!hbed && dry_source(p,b,i,j+su))
         Hy(i,j) = 0.0;

@@ -1,0 +1,23 @@
+{
+ "description": "Closed basin of 4 x 2 m on a curvilinear grid (G 50 2) with wavy lines, turned by 30 degrees, with a wall of solid.stl (A 590 1) through it, one cell thick, at 30 degrees to the basin, 0.6 m of water on one side and 0.4 m on the other: the wall with open cell faces holds the water (right side < 0.001 mm in 5 s).",
+ "solver": "nhflow",
+ "np": 1,
+ "steps": 150,
+ "files": [
+  "curvgrid.dat",
+  "solid.stl"
+ ],
+ "tags": [
+  "nhflow",
+  "3d",
+  "curvilinear",
+  "solid",
+  "quick"
+ ],
+ "covers": [
+  "nhflow_bodyflux.h on G 50 (uface, divh_faces, grad_open, kflux_open)",
+  "nhflow_HLL.cpp open_face_flux",
+  "nhflow_solid_columns.h on G 50"
+ ],
+ "architect": "Hans Bihs"
+}

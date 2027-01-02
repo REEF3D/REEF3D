@@ -654,8 +654,10 @@ private:
 
     // cut columns of fixed solids over the whole water depth (nhflow_momentum_SI_cut.cpp): the open part of the columns
     // (dfB) and of their faces (dfAx, dfAy), the distance of the columns to the solid (dfS)
-    bool dfcut = false, cutsaid = false;
+    bool dfcut = false;
+    int cutsaid = 0;    // the last message: 1 cut columns, 2 none
     slice4 dfB, dfS, dfCs;
+    std::vector<double> dfSd;   // the distance of the dry columns (nhflow_geometry::column_distance)
     slice1 dfAx;
     slice2 dfAy;
     void cut_geometry(lexer*, fdm_nhf*, ghostcell*);

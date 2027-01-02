@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include <string>
 #include <cstdlib>
 #include <vector>
+#include <map>
 #include <functional>
 #include <initializer_list>
 
@@ -332,8 +333,26 @@ nhflow_device_backend* nhflow_device_metal_create(std::string &err,int knoz=0);
 //  several grids in one memory of the device (the multi-block grid, nhflow_device_mb.cpp): one backend and one F, B, I for
 //  all, every grid its part.  Pass 1 (sizing) records the sizes of the grids (the devices are not made), pass 2 gives each
 //  its part: the offsets of a grid are those of the whole memory, so that a kernel can read one grid and write another.
+//  jobs of the host on arrays of n numbers, in threads if they are large
+void nhf_jobs(const std::vector<std::function<void()>> &J, long n);
+
+//  the lists that the constructor of nhflow_device finds by running the boundary routines of the CPU (probe, pair_list): they
+//  depend on the grid alone, and for a large grid they take most of the time of the constructor
+struct nhf_probes
+{
+    std::vector<long> gn, gnt;
+    std::vector<int> gtwo, ofl, pairs, pair_lev, rivs, gwx, gwy;
+    std::vector<char> ofmark;
+    std::vector<std::vector<int>> l;
+    std::vector<std::vector<double>> c;
+};
+
 struct nhf_arena
 {
+    std::map<long,nhf_probes> probes;       // of the grids (key: the number of the grid made next, -1 none)
+    long key=-1;
+    long gF=0, gB=0, gI=0;          // the end of the part of the grids, behind it the lists of nhflow_device_mb ...
+    long cF=0, cB=0, cI=0;          // ... and the end of the memory
     nhflow_device_backend *be=nullptr;
     bool sizing=true;
     long nF=0, nB=0, nI=0;          // pass 1: the sums; pass 2: the parts given out
@@ -407,6 +426,7 @@ public:
     //  the state of the device to fdm_nhf: all: eta, WL, detadt, UH, VH, WH, U, V, W, omegaF; otherwise the slices
     //  (eta, WL, detadt) only
     void pull(lexer*,fdm_nhf*,bool all);
+    bool nopress = false;         // ... without the pressure for the output (for a regrid, nhflow_device_mb::pull)
 
     //  REEF3D_NHFLOW_DEVICE_CHECK: the arrays of the device against the CPU step (the stage 1 output, the fluxes of the
     //  last stage), the largest difference of each

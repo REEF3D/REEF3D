@@ -1,0 +1,20 @@
+{
+ "base": "sflow_2d_hydro_storm_si",
+ "np": 1,
+ "steps": 60,
+ "ctrl_set": {
+  "A 210": "3"
+ },
+ "description": "sflow_2d_hydro_storm_si with the explicit step (A 210 3).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "wetdry"
+ ],
+ "covers": [
+  "sflow_HLL: brink_flux beside cells with just the film"
+ ],
+ "architect": "Hans Bihs"
+}

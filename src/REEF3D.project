@@ -88,6 +88,7 @@
         <File Name="reefmg.h"/>
         <File Name="reefmg_composite.h"/>
         <File Name="reefmg_core.h"/>
+        <File Name="reefmg_planes.h"/>
         <File Name="reefmg2D.h"/>
         <File Name="reefmg_device.h"/>
         <File Name="reefmg_device_kernels.h"/>
@@ -117,6 +118,7 @@
     </VirtualDirectory>
     <VirtualDirectory Name="Ghostcell">
       <File Name="ghostcell.h"/>
+      <File Name="gpu_filler.h"/>
       <File Name="reef3d_mpmd.h"/>
       <File Name="reefcouple.h"/>
       <File Name="gcsl_yskip.h"/>
@@ -630,6 +632,7 @@
         <VirtualDirectory Name="Forcing">
           <File Name="nhflow_forcing.h"/>
           <File Name="nhflow_bodyflux.h"/>
+          <File Name="nhflow_bodyflux_fixed.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Turbulence">
           <VirtualDirectory Name="Kepsilon">
@@ -873,6 +876,7 @@
         <VirtualDirectory Name="Laplace">
           <File Name="fnpf_laplace_body_bc.h"/>
           <File Name="fnpf_laplace_cds2.h"/>
+          <File Name="fnpf_laplace_planes.h"/>
           <File Name="fnpf_laplace.h"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Initialize">
@@ -884,6 +888,7 @@
         <VirtualDirectory Name="FSFBC">
           <File Name="fnpf_fsfbc_wd.h"/>
           <File Name="fnpf_fsfbc.h"/>
+          <File Name="fnpf_fsf_rows.h"/>
           <File Name="fnpf_fx_mean.h"/>
           <File Name="fnpf_fsf.h"/>
         </VirtualDirectory>
@@ -1093,6 +1098,7 @@
         </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
           <File Name="coral/mooring/README.md"/>
+          <File Name="coral/mooring/coral_armour_wires.h"/>
           <File Name="coral/mooring/coral_catenary.h"/>
           <File Name="coral/mooring/coral_mooring.h"/>
           <File Name="coral/mooring/coral_obstacles.h"/>
@@ -1452,6 +1458,7 @@
         </VirtualDirectory>
         <File Name="6DOF_obj.h"/>
         <File Name="6DOF_obj_cfd.h"/>
+        <File Name="6DOF_reini_device.h"/>
         <File Name="6DOF_obj_nhflow.h"/>
         <File Name="6DOF_obj_2D.h"/>
         <File Name="6DOF_obj_fnpf.h"/>
@@ -1826,6 +1833,7 @@
         <File Name="reefmg.cpp"/>
         <File Name="reefmg_composite.cpp"/>
         <File Name="reefmg_core.cpp"/>
+        <File Name="reefmg_planes.cpp"/>
         <File Name="reefmg2D.cpp"/>
         <File Name="reefmg_device.cpp"/>
         <File Name="reefmg_device_metal.cpp"/>
@@ -2831,6 +2839,7 @@
           <File Name="fnpf_laplace_cds2.cpp"/>
           <File Name="fnpf_laplace_cds2_col.cpp"/>
           <File Name="fnpf_laplace_cds2_o4.cpp"/>
+          <File Name="fnpf_laplace_planes.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Initialize">
           <File Name="fnpf_ini_restart_read.cpp"/>
@@ -2853,6 +2862,7 @@
           <File Name="fnpf_fsfbc_wd.cpp"/>
           <File Name="fnpf_fsfbc_damping.cpp"/>
           <File Name="fnpf_fsfbc.cpp"/>
+          <File Name="fnpf_fsf_rows.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="FNPF">
           <File Name="fnpf_theta.cpp"/>
@@ -3048,6 +3058,7 @@
           <File Name="coral/panel/coral_panel_quay.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Mooring">
+          <File Name="coral/mooring/coral_armour_wires.cpp"/>
           <File Name="coral/mooring/coral_catenary.cpp"/>
           <File Name="coral/mooring/coral_mooring.cpp"/>
           <File Name="coral/mooring/coral_mooring_armour.cpp"/>
@@ -3586,6 +3597,7 @@
           <File Name="6DOF_cfd_velsource.cpp"/>
           <File Name="6DOF_cfd.cpp"/>
           <File Name="6DOF_prof.cpp"/>
+          <File Name="6DOF_reini_device.cpp"/>
           <File Name="6DOF_cfd_external.cpp"/>
         </VirtualDirectory>
         <VirtualDirectory Name="Interface Void">
@@ -3694,6 +3706,7 @@
               <File Name="6DOF_obj_ray3D.cpp"/>
             </VirtualDirectory>
             <VirtualDirectory Name="Ray Cast 2D">
+              <File Name="6DOF_obj_soft_draft.cpp"/>
               <File Name="6DOF_obj_ray2D_z.cpp"/>
               <File Name="6DOF_obj_ray2D_y.cpp"/>
               <File Name="6DOF_obj_ray2D_x.cpp"/>

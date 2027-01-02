@@ -1,0 +1,19 @@
+{
+ "base": "sflow_2d_ships_meeting",
+ "ctrl_add": [
+  "X 411 3"
+ ],
+ "description": "sflow_2d_ships_meeting with X 411 3: the smoothed pressures of the two hulls overlap, each ship gets its part in the loads.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships"
+ ],
+ "covers": [
+  "sixdof_obj_2D::own_part"
+ ],
+ "architect": "Hans Bihs"
+}

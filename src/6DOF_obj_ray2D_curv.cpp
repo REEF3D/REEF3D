@@ -191,5 +191,23 @@ void sixdof_obj_2D::ray_cast_2D_curv(lexer *p, ghostcell *pgc)
     }
 
 	pgc->gcsl_start4(p,fs,50);
+
+    // the draft of the pressure, smoothed with the depth of the hull (6DOF_obj_soft_draft.cpp)
+    if(soft_on)
+    {
+        // (the friction: the hull as it is)
+        if(shape_on(p))
+        {
+            if(!draft0)
+            draft0 = std::make_unique<slice4>(p);
+
+            SLICELOOP4
+            (*draft0)(i,j) = Hsolidface_2D(p,0,0)*draft(i,j);
+        }
+
+        SLICELOOP4
+        draft(i,j) = soft_at(p->XC2D[IJ],p->YC2D[IJ]);
+    }
+
     pgc->gcsl_start4(p,draft,50);
 }

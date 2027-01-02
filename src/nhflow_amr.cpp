@@ -213,6 +213,10 @@ nhflow_amr::nhflow_amr(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum *pm
     q.place = (p->G40>=1 && p->mpi_size>1) ? (p->G40>=3 ? 1 : MIN(p->G40,2)) : 0;     // (G 40 3, the owner placement of CFD: as 1 here)
     q.rebalance = 0.1;
 
+    // patches that follow the flags (G 2): their rectangles stay where the front only moved on (reefamr::keep_rects)
+    if(adaptive && !q.zones && q.regrid>0 && q.place==0)
+    q.rects = 3;
+
     // implicit diffusion (A 512 2): one composite solve over the leaf cells of all grids (G 31 1,
     // nhflow_amr_diff.cpp), or every grid its own (G 31 0)
     // (a turbulence model with A 512 0 diffuses implicitly as A 512 2, driver_logic_nhflow)
@@ -2555,10 +2559,41 @@ void nhflow_amr::halo0(ghostcell *pgc, int s)
 // --------------------------------------------------------------------- regridding
 void nhflow_amr::regrid_prepare(ghostcell *pgc)
 {
+    // (the step on a device: the water level alone decides on the layout)
+    if(dev_state)
+    dev_state(false);
+
     if(nblk>0)
     fill_level0(pgc,-1);
     for(int l=1; l<=maxlev; ++l)
     fill_stage(pgc,l,-1);
+
+    if(!dev_state && si_regrids())
+    si_regrid_cover(pgc);
+}
+
+// the patches change: with the step on a device its whole state now
+void nhflow_amr::regrid_change(ghostcell *pgc)
+{
+    if(!dev_state)
+    return;
+
+    dev_state(true);
+
+    // (the water level from which the next step starts, as at the end of si_step)
+    for(int g=-1; g<int(P.size()); ++g)
+    if(nhflow_momentum_SI *m = gsi(g))
+    for(int ii=glex(g)->imin; ii<glex(g)->imin+glex(g)->imax; ++ii)
+    for(int jj=glex(g)->jmin; jj<glex(g)->jmin+glex(g)->jmax; ++jj)
+    m->WLk(ii,jj) = gfd(g)->WL(ii,jj);
+
+    if(nblk>0)
+    fill_level0(pgc,-1);
+    for(int l=1; l<=maxlev; ++l)
+    fill_stage(pgc,l,-1);
+
+    if(si_regrids())
+    si_regrid_cover(pgc);
 }
 
 void nhflow_amr::regrid_static(ghostcell *pgc)
@@ -2803,6 +2838,10 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
         // A 550 3, 4, 5: their breaking events
         if(brk_ken)
         kennedy_regrid(l,oldP);
+
+        // the semi-implicit step with the non-hydrostatic pressure: its state
+        if(si_regrids())
+        si_regrid_state(pgc,l,oldP);
     }
 }
 
@@ -3417,13 +3456,18 @@ void nhflow_amr::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_func
 
 // the zone around the body moves, the flags move: new patches every G 2 steps, from the state
 // at the end of the step
-void nhflow_amr::regrid_step(lexer *p, ghostcell *pgc)
+bool nhflow_amr::regrid_due(lexer *p)
 {
     // G 7 1: G 2 counts steps of the finest level (a level-0 step is 2^G1 of them)
     const int rint = (sub==1) ? MAX(regrid_int>>maxlev,1) : regrid_int;
 
     // (replace_due: G 41 0 with a static refinement, the placement once more with the measured model)
-    if(maxlev>0 && ((regrid_int>0 && p->count%rint==0) || replace_due(p)))
+    return maxlev>0 && ((regrid_int>0 && p->count%rint==0) || replace_due(p));
+}
+
+void nhflow_amr::regrid_step(lexer *p, ghostcell *pgc)
+{
+    if(regrid_due(p))
     {
         const double t0 = MPI_Wtime();
         regrid(p,pgc,false);

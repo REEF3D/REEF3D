@@ -27,6 +27,7 @@ Authors: Hans Bihs, Tobias Martin
 #include<map>
 #include"6DOF_obj.h"
 #include"amr_grid_lookup.h"
+#include"6DOF_reini_device.h"
 #include<functional>
 #include<vector>
 
@@ -199,6 +200,7 @@ private:
     void update_trimesh_3D(lexer*, fdm*, ghostcell*, bool);
     void ray_cast(lexer*, fdm*, ghostcell*);
     void reini_RK2(lexer*, fdm*, ghostcell*, field&);
+    void hull_cells(lexer*, ghostcell*, int, int*);      // the cells around the hull that reini_RK2 needs
     
     // the level set of the body (fb) after its last ray cast and reinitialisation on the grid fbc_a,
     // with the triangles of that cast: a body that has not moved (a fixed body, X 11 0 0 0 0 0 0)
@@ -209,7 +211,7 @@ private:
     const fdm *fbc_a = nullptr;
     
     void box_place(lexer*, int*, int*);
-    bool box_sides(lexer*, const int*) const;
+    bool box_sides(lexer*, const int*, int m=4) const;     // m: cells from the side that its ghost cells see
     void box_begin(lexer*, fdm*);
     void box_shell(lexer*, fdm*);
     void cast_box(lexer*, fdm*, ghostcell*);
@@ -221,6 +223,8 @@ private:
     std::vector<int> rcell_, shell_, flist_[3];
     std::vector<double> rval_, fwgt_[3], fvel_[3];
     std::vector<unsigned char> mark_;
+    sixdof_reini_device rdev_;
+    std::vector<int> trng_[3], tlist_, tfirst_;                 // the cells under the triangles, the triangles of the slabs
 
     fieldint5 cutl,cutr,fbio;
     reinidisc *prdisc;

@@ -109,6 +109,11 @@ private:
 
     // N 59: the density of the control volumes, its slopes and transverse terms
     std::vector<double> rf, rx, ry, rz, rtx, rty, rtz;
+
+    // the distances and widths of a row along z; the upper faces of the last control volumes (start)
+    std::vector<double> rowd;
+    struct face_mem { int at = -1; double u = 0.0, h = 0.0; };
+    std::vector<face_mem> fmem;
     field *cphi = nullptr;
     double cdt = 0.0;
     bool cmid = false;

@@ -1,0 +1,17 @@
+{
+ "description": "600 steps of regular waves (100 x 24 x 8) with the stage solves without stored rows. Their start values are taken from their own results step after step: in the first version of fnpf_laplace_planes the entries beyond the walls, which no solve corrects, grew in them without bound, and this run ended in NaN after 196 steps (longer ones after 500 to 1400).",
+ "solver": "fnpf",
+ "np": 1,
+ "steps": 600,
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "reefmg"
+ ],
+ "covers": [
+  "fnpf_laplace_planes::halo: the kept solutions around the block"
+ ],
+ "architect": "Hans Bihs"
+}

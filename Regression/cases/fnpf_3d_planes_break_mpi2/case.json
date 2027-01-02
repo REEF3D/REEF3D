@@ -1,0 +1,20 @@
+{
+ "description": "fnpf_3d_planes_mpi3 with breaking waves on 2 ranks (A 350 1, A 351 3, A 352 5): the detection over whole rows and the implicit diffusion solved for the breaking cells alone (fnpf_fsf_rows).",
+ "solver": "fnpf",
+ "np": 2,
+ "steps": 120,
+ "tags": [
+  "quick",
+  "3d",
+  "fnpf",
+  "waves",
+  "breaking",
+  "reefmg",
+  "mpi"
+ ],
+ "covers": [
+  "fnpf_fsf_rows::breaking, zone, log_cells (A 350 1 with A 352 5)",
+  "fnpf_fsf_rows::diffusion"
+ ],
+ "architect": "Hans Bihs"
+}

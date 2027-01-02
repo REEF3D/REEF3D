@@ -24,6 +24,12 @@ Mooring lines and cables.
   without friction moment. The line has no roll about its own axis. Moments with `outputs m`, the stress of the friction with
   `kM` of `cable_fatigue`. Data: the moment over the curvature at several tensions of a cross-section analysis or test, `EI`
   its slope at large curvature, the friction moment where that straight line meets the axis, `EI_stick` the first slope
+* single armour wires that slide (`coral_armour_wires.h/.cpp`; `layer` and `mu` of `cable_fatigue`): eight wires of every layer
+  over the whole length of the cable, each an elastic bar on its helix that the bend of the cable stretches and presses and
+  the friction holds, the contact pressure from the tension of the wires (and a pressure from the making of the cable, if given), held
+  at both ends of the cable. An implicit solution at every step, on the threads of CORAL; kept in checkpoints. For the fatigue
+  only: the wires do not act back on the bending of the cable, a clamp does not press on them, and they do not slip sideways.
+  Lives on 20 elements per turn of the wires within 2 % of those on 80. CORAL/validation 149, 154, 164 (a riser with measured strains), 166
 * bathymetry (`coral_seabed.h/.cpp`: plane, grid of heights; or the resolved fluid's bed at the nodes)
 * a cable beside a monopile: the flow around the pile (`pile_flow`, `hydro/coral_pile_flow.h`), the lift and the missing vortex shedding near the bed (`near_bed`), the path slid on the bed and the contact force times it, for the wear (`outputs s`)
 * bodies that a line lies on, slides along and pushes away (`coral_obstacles.h`, `coral_mooring_obstacles.cpp`): the rocks of `rock/`; contact of nodes, segments and free points (anchors, clump weights) with their surfaces, stick and slip, the static start laid on top of them (without current)

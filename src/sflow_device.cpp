@@ -30,6 +30,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"patchBC_codes.h"
 #include"host_threads.h"
+#include"gcsl_side.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
 #include"weno_nug_func.h"
@@ -842,6 +843,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
         if(a==SFA_FC) n=5L*N*w;
         if(a==SFA_KS2) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
+        if(a==SFA_QOS || a==SFA_QOA) n=std::max((a==SFA_QOS ? 7 : 1)*nqo,1)*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
     }
@@ -879,6 +881,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     if(sgh!=nullptr)
     ol.clear();
     nout=(int)ol.size();
+    nqo=(!si && p->B60>0 && p->geo_mb==0) ? p->gcslout_count : 0;
 
     //  the explicit step: the arrays above and the lists of the ghost cells of the solids (the other arrays of the
     //  semi-implicit step empty); with the non-hydrostatic pressure its arrays and the solver of the semi-implicit step
@@ -915,6 +918,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
             if(a==SFA_KS2 || a==SIA_KS) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
+            if(a==SFA_QOS || a==SFA_QOA) n=std::max((a==SFA_QOS ? 7 : 1)*nqo,1)*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
             if(a==SIA_NB) n=N*w;
@@ -1025,6 +1029,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
             if(a==SFA_KS2 || a==SIA_KS) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
+            if(a==SFA_QOS || a==SFA_QOA) n=std::max((a==SFA_QOS ? 7 : 1)*nqo,1)*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SIA_LID) n=w;
@@ -1153,6 +1158,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.a244=p->A244;
     P.a531=p->A531;
     P.psi=1.0e-6;       // weno_nug_func
+    P.hof=p->A244*(1.0 + 1.0e-6);
     P.wdc=p->A244;      // sflow_eta: wd_criterion, eps
     P.eps=1.0e-6;
 
@@ -1233,6 +1239,26 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.gno=ngl+ndg;
     for(long k=0;k<(long)gl.size();++k) set(SIA_GL,k,gl[k]);
     for(long k=0;k<(long)ol.size();++k) set(SIA_OL,k,ol[k]);
+
+    //  the faces of the outflow side (sfl_qout)
+    for(int k=0;k<nqo;++k)
+    {
+        const int i=p->gcslout[k][0], j=p->gcslout[k][1];
+        const gcsl_side sd(p->gcslout[k][3]);
+        const int fi=sd.fi(i), fj=sd.fj(j);
+        const double len=p->geo_curv==1 ? (sd.xdir() ? p->LEN1 : p->LEN2)[(fi-p->imin)*p->jmax + fj-p->jmin]
+                                        : (sd.xdir() ? p->DYN[j+increment::marge] : p->DXN[i+increment::marge]);
+        //  (a cell with two outflow sides: its level counts once)
+        bool twice=false;
+        for(int l=0;l<k;++l)
+        twice=twice || (p->gcslout[l][0]==i && p->gcslout[l][1]==j);
+
+        const double v[7]={(double)((long)(i+3)*nj + j+3),(double)((long)(fi+3)*nj + fj+3),sd.xdir() ? 0.0 : 1.0,-sd.inward()*len,
+                           twice ? 0.0 : p->cellarea(i,j),0.0,0.0};
+        for(int m=0;m<7;++m)
+        set(SFA_QOS,7*k+m,v[m]);
+        set(SFA_QOA,k,0.0);
+    }
     if(si)
     for(long k=0;k<(long)gt.size();++k) set(SIA_GT,k,gt[k]);
     else
@@ -1383,6 +1409,7 @@ bool sflow_device::restore(const std::vector<double> &v,std::string &msg)
         std::memcpy(base+r.first,&v[o],r.second-r.first);
         o+=(r.second-r.first+7)/8;
     }
+    qostep=nqo>0;
     return true;
 }
 
@@ -1468,6 +1495,24 @@ void sflow_device::push(lexer *p,fdm2D *b)
     edges(0,0);
     solid_ghosts_e(0);
 
+    //  a free outfall: the level of its ghost cells as the host holds it, in the states of all stages (sfl_edge_x, _y: hold)
+    if(P.bri!=0)
+    {
+        wait();
+        for(int k=0;k<nqo;++k)
+        for(int m=1;m<=3;++m)
+        {
+            const gcsl_side sd(p->gcslout[k][3]);
+            const long q=(long)(sd.gi(p->gcslout[k][0],m)+3)*nj + sd.gj(p->gcslout[k][1],m)+3;
+
+            for(int l=0;l<3;++l)
+            {
+                set(SFA_ETA0+l,q,b->eta.V[q+qo]);
+                set(SFA_EL0+l,q,two ? b->eta.V[q+qo] - get(SFA_ETA0+l,q) : 0.0);
+            }
+        }
+    }
+
     //  the ship pressure of X 402 1: the pressure head of the hull as the CPU holds it (sixdof_sflow::pressure_head, its
     //  ghost cells with it)
     if(P.xps!=0)
@@ -1550,13 +1595,16 @@ std::string sflow_device::profile(int steps) const
 }
 
 //  ghost cells of level lv; pass (sfl_edge_x): 0 all, 1 the level of the open edges, 2 the rest
-void sflow_device::edges(int lv,int pass)
+//  (src: the state before, whose ghost cells at a free outfall stay beside a dry cell)
+void sflow_device::edges(int lv,int pass,int src)
 {
+    if(src<0)
+    src=lv;
     P.pass=pass;
-    const int ax[10]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET,SFA_WET0+wc};
-    launch(SFK_WALLX,ax,10);
-    const int ay[10]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET,SFA_WET0+wc};
-    launch(SFK_WALLY,ay,10);
+    const int ax[12]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDX,SFA_MET,SFA_WET0+wc,SFA_ETA0+src,SFA_EL0+src};
+    launch(SFK_WALLX,ax,12);
+    const int ay[12]={SFA_ETA0+lv,SFA_EL0+lv,SFA_UH0+lv,SFA_VH0+lv,SFA_U,SFA_V,SFA_DEP,SFA_EDY,SFA_MET,SFA_WET0+wc,SFA_ETA0+src,SFA_EL0+src};
+    launch(SFK_WALLY,ay,12);
     P.pass=0;
 }
 
@@ -1675,9 +1723,24 @@ void sflow_device::stage(int in,int out,double a)
     }
 
     //  B 60: the level of the wet cells of the outflow sides in every stage (ioflow_f::waterlevel2D in sflow_eta::update,
-    //  before the relaxation)
+    //  before the relaxation); the discharge over the outflow side
+    const int aq[7]={SFA_QOS,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_QOA};
+    if(nqo>0)
+    {
+        P.pass=0;
+        launch(SFK_QOUT,aq,7,nqo,1);
+        qostep=true;
+    }
     if(P.io!=0 && nout>0)
-    {const int ao[6]={SIA_OL,E+out,L+out,W,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,ao,6,nout,1);}
+    {
+        {const int ao[6]={SIA_OL,E+out,L+out,W,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,ao,6,nout,1);}
+        if(nqo>0)
+        {
+            P.pass=1;
+            launch(SFK_QOUT,aq,7,nqo,1);
+            P.pass=0;
+        }
+    }
 
     //  the relaxation wave generation (B 98 2): the level of the cells of the generation zone (sflow_eta::update: eta_relax)
     if(gen && (P.gsw&1)!=0)
@@ -1689,7 +1752,7 @@ void sflow_device::stage(int in,int out,double a)
 
     //  the level of the ghost cells of the open edges, before wetdry (sflow_eta::update: waterlevel2D)
     if(anyopen)
-    edges(out,1);
+    edges(out,1,in);
 
     {
         const int aa[7]={E+out,L+out,SFA_DEP,W,SFA_TMP,SFA_FL,SFA_EWT};
@@ -1859,8 +1922,11 @@ void sflow_device::step_sweep()
         launch(SFK_WETDRY_A,aa,7);
         const int ab[8]={SFA_ETA0,SFA_EL0,SFA_DEP,W,SFA_TMP,Wn,SFA_FL,SFA_EWT};
         launch(SFK_WETDRY_B,ab,8);
-        const int ad[5]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,Wn};
-        launch(SFK_DRY,ad,5);
+        //  (the velocities before it in the momenta of a stage, free until the next step)
+        const int ad[7]={SFA_UH0,SFA_VH0,SFA_U,SFA_V,Wn,SFA_UH2,SFA_VH2};
+        P.pass=1;
+        launch(SFK_DRY,ad,7);
+        P.pass=0;
 
         if(xnh)
         ex_end();
@@ -1880,6 +1946,18 @@ void sflow_device::step_sweep()
     }
 
     solid_ghosts_e(0);
+}
+
+bool sflow_device::outflow(double &q) const
+{
+    if(nqo==0 || !qostep)
+    return false;
+
+    q=0.0;
+    for(int k=0;k<nqo;++k)
+    q+=get(SFA_QOA,k);
+
+    return true;
 }
 
 void sflow_device::flush()
@@ -2193,8 +2271,7 @@ void sflow_device::bed_sweep()
 
 //  Explicit step: the face velocities of the outputs are those of the end of the last stage, before the sweep at the end of
 //  the step (sflow_momentum_func::face_velocities, sflow_eta::depth_update).  The faces of the cells whose flag the sweep
-//  changed, with the flags before it: a cell that dried in the sweep had got wet in the last stage and has no velocity,
-//  the velocities of the others are as they were
+//  changed, with the flags and the velocities before it (sfl_dry: us, vs)
 void sflow_device::faces_before(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1)
 {
     if(si || !swept)
@@ -2215,10 +2292,10 @@ void sflow_device::faces_before(lexer *p,fdm2D *b,int i0,int i1,int j0,int j1)
             const long h=q+qo;
 
             if(i<nx-1 && p->flagslice1[h]>0 && (w[q]!=wp[q] || w[q+nj]!=wp[q+nj]))
-            b->P.V[h]=(wp[q]==1 && wp[q+nj]==1) ? 0.5*(b->U.V[h] + b->U.V[h+nj]) : 0.0;
+            b->P.V[h]=(wp[q]==1 && wp[q+nj]==1) ? 0.5*(get(SFA_UH2,q) + get(SFA_UH2,q+nj)) : 0.0;
 
             if(j<ny-1 && p->flagslice2[h]>0 && (w[q]!=wp[q] || w[q+1]!=wp[q+1]))
-            b->Q.V[h]=(wp[q]==1 && wp[q+1]==1) ? 0.5*(b->V.V[h] + b->V.V[h+1]) : 0.0;
+            b->Q.V[h]=(wp[q]==1 && wp[q+1]==1) ? 0.5*(get(SFA_VH2,q) + get(SFA_VH2,q+1)) : 0.0;
         }
     }
     });

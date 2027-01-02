@@ -1,0 +1,33 @@
+{
+ "base": "nhflow_3d_si_mb_amr_nh_adaptive_shore_n60_2_ckpt",
+ "same_as": "nhflow_3d_si_mb_amr_nh_adaptive_shore_n60_2_ckpt",
+ "same_as_rtol": 0.0,
+ "chain": [
+  {
+   "case": "nhflow_3d_si_mb_amr_nh_adaptive_shore_n60_2_ckpt",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_NHFLOW_WSF",
+    "REEF3D_NHFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "40"
+ },
+ "tags": [
+  "3d",
+  "nhflow",
+  "semi_implicit",
+  "amr",
+  "adaptive",
+  "nonhydrostatic",
+  "multiblock",
+  "curvilinear",
+  "wetdry",
+  "device",
+  "checkpoint"
+ ],
+ "description": "the restart of nhflow_3d_si_mb_amr_nh_adaptive_shore_n60_2_ckpt from step 40: the final state is that of the uninterrupted run.",
+ "architect": "Hans Bihs"
+}

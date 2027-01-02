@@ -31,6 +31,7 @@ Author: Hans Bihs
 #include<vector>
 #include<cmath>
 #include<cstdio>
+#include"nhflow_bodyflux_fixed.h"
 #include"6DOF_prof.h"
 
 namespace
@@ -2827,8 +2828,13 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
         d->FHB[IJK] = MIN(d->FHB[IJK] + kap, 1.0);
         d->MBETA[IJK] = MAX(1.0 - kap, bmin);
         d->MBZ[IJK] = d->MBETA[IJK];
+        
+        // (beside fixed solids with open faces their forcing of the stage is in it)
+        if(!d->openship || fraction_reforce)
+        {
         d->FBDU[IJK] = 0.0;
         d->FBDV[IJK] = 0.0;
+        }
         
         // forcing only where the cell centre is inside the hull
         if(kap<=0.5 || fraction_reforce)
@@ -2848,9 +2854,18 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
         if(kap<0.75 && !wavemaker)
         slip_velocity(p,U,V,W,ex,ey,ez,uf,vf,wf);
         
-        const double du = uf - U[IJK];
-        const double dv = vf - V[IJK];
+        double du = uf - U[IJK];
+        double dv = vf - V[IJK];
         double dw = wf - W[IJK];
+        
+        // a cell cut by a fixed solid as well: from the velocity after the forcing of that solid
+        if(d->openship && d->QMB[IJ]<1.0)
+        {
+        const double adt = alpha[iter]*p->dt*CPORNH;
+        du -= adt*FX[IJK];
+        dv -= adt*FY[IJK];
+        dw -= adt*FZ[IJK];
+        }
         
         // below a hull (normal near the vertical) the vertical velocity of a cut cell is that of the water in its open part,
         // the projection takes the flux of the cell from it (b W + (1 - b) w_b, nhflow_bodyflux.h): no vertical forcing up to 3/4 of the
@@ -2889,8 +2904,8 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
             continue;
         }
         
-        d->FBDU[IJK] = tau*du;
-        d->FBDV[IJK] = tau*dv;
+        d->FBDU[IJK] = (d->openship ? d->FBDU[IJK] : 0.0) + tau*du;
+        d->FBDV[IJK] = (d->openship ? d->FBDV[IJK] : 0.0) + tau*dv;
         
         FX[IJK] += fac*tau*du;
         FY[IJK] += fac*tau*dv;
@@ -2992,6 +3007,10 @@ void sixdof_obj_nhflow::forcing_kernel_fraction(lexer *p, fdm_nhf *d, ghostcell 
         d->FBUY[IJm1K] = 0.0;
         }
     }
+    
+    // with the fixed solids beside the body
+    if(d->openship)
+    nhflow_bodyflux::add_fixed(p,d,pgc,bmin);
 }
 
 // X 15 11: add the tangential velocity of the water relative to the body to the target (uf,vf,wf) of the cut cell

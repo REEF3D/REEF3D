@@ -1,0 +1,17 @@
+{
+ "base": "sflow_2d_ships_meeting_smoothed",
+ "np": 4,
+ "same_as": "sflow_2d_ships_meeting_smoothed",
+ "same_as_rtol": 1e-09,
+ "description": "sflow_2d_ships_meeting_smoothed on four ranks.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "squat",
+  "ships",
+  "mpi"
+ ],
+ "architect": "Hans Bihs"
+}

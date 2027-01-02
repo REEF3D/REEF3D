@@ -241,35 +241,16 @@ double interpolation::ccipol3_a(field& f, double xp, double yp, double zp)
 
 double interpolation::ccipol4a(field& f, double xp, double yp, double zp)
 {
-    ii=i;
-    jj=j;
-    kk=k;
-    
-    i = p->posf_i(xp);
-    j = p->posf_j(yp);
-    k = p->posf_k(zp);
-		
-    // wa
-    wa = (p->XP[IP1]-xp)/p->DXP[IP];
+    // (local i, j, k and weights: called from threads, sixdof_obj_cfd::forces_stl)
+    int i = p->posf_i(xp);
+    int j = p->posf_j(yp);
+    int k = p->posf_k(zp);
 
-    // wb
-    wb = (p->YP[JP1]-yp)/p->DYP[JP];
-    
-    //wc
-    wc = (p->ZP[KP1]-zp)/p->DZP[KP];
+    const double wa = (p->XP[IP1]-xp)/p->DXP[IP];
+    const double wb = (p->YP[JP1]-yp)/p->DYP[JP];
+    const double wc = (p->ZP[KP1]-zp)/p->DZP[KP];
 
-    
-    if(p->j_dir==0)
-    value = lint_a_2D(f,i,j,k,wa,wb,wc);
-    
-    if(p->j_dir==1)
-    value = lint_a(f,i,j,k,wa,wb,wc);
-
-    i=ii;
-    j=jj;
-    k=kk;
-
-    return value;
+    return p->j_dir==0 ? lint_a_2D(f,i,j,k,wa,wb,wc) : lint_a(f,i,j,k,wa,wb,wc);
 }
 
 double interpolation::ccipol4_b(field& f, double xp, double yp, double zp)

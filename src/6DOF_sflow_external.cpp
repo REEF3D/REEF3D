@@ -244,11 +244,16 @@ void sixdof_obj_2D::external_displacement(lexer *p0, ghostcell *pgc, const std::
     PSLICECHECK4
     if(g.hide==nullptr || g.hide[IJ]!=1)
     {
-        if(!boxes.empty() && !own_cell(p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP], p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]))
+        const double xc = p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP], yc = p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP];
+
+        // (several ships with the smoothed pressure: each its part of it)
+        const double part = boxes.empty() ? 1.0 : soft_on ? own_part(xc,yc) : (own_cell(xc,yc) ? 1.0 : 0.0);
+
+        if(part==0.0)
         continue;
 
         const double d = -press(i,j)/(p0->W1*fabs(p0->W22));
-        const double dm = p0->W1*d*p->cellarea(i,j);
+        const double dm = p0->W1*d*part*p->cellarea(i,j);
         const double rx = (p->geo_curv==1 ? p->XC2D[IJ] : p->XP[IP]) - c_(0);
         const double ry = (p->geo_curv==1 ? p->YC2D[IJ] : p->YP[JP]) - c_(1);
         const double rz = p0->wd - 0.5*d - c_(2);

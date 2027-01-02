@@ -1,0 +1,17 @@
+{
+ "base": "cfd_2d_tank_reservoir_pic1",
+ "np": 2,
+ "tags": [
+  "quick",
+  "2d",
+  "pic",
+  "singlephase",
+  "outflow",
+  "mpi"
+ ],
+ "description": "cfd_2d_tank_reservoir_pic1 on 2 ranks: only one of them has the open end.",
+ "covers": [
+  "the rows of the reservoir on one rank only"
+ ],
+ "architect": "Hans Bihs"
+}

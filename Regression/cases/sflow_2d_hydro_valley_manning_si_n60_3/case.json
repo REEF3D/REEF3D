@@ -1,0 +1,26 @@
+{
+ "base": "sflow_2d_hydro_valley_manning_si",
+ "np": 1,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "sflow_2d_hydro_valley_manning_si",
+ "same_as_rtol": 1e-05,
+ "same_as_atol": 1e-06,
+ "description": "sflow_2d_hydro_valley_manning_si on the reference device in double precision (N 60 3): a rain record and a Manning raster; within 1e-05 of the CPU run (needs patch Metal GPU/SFLOW/0103).",
+ "tags": [
+  "quick",
+  "2d",
+  "sflow",
+  "hydro",
+  "semi_implicit",
+  "wetdry",
+  "device"
+ ],
+ "covers": [
+  "sfl_hsrc, sfl_eta, sis_eta (sflow_device_hydro.cpp)",
+  "sis_weight, sis_fall (sflow_device_si_kernels.h)"
+ ],
+ "steps": 220,
+ "architect": "Hans Bihs"
+}

@@ -56,6 +56,17 @@ void pic_f_amr::tables()
 
     // B 60: the particles of the inflow are those of level 0, in its ghost cells, and count for the cells within GB of
     // them. A patch there had no water behind its edge
+    // and so the reservoir behind an open end at a fixed level
+    if(g0->outflowsrc)
+    for(const auto &G : pamr->GP)
+    if(G.hi[0]>pamr->gn(G.lev,0)-GB*pamr->ratio(G.lev,0))
+    {
+        if(pamr->myrank==0)
+        std::cout<<std::endl<<"!!! F 81: with an open end at a water level (F 62) the refined patches of G 1 end at least "<<GB<<" cells of level 0 before it"<<std::endl<<std::endl;
+
+        pgc0->final(true);
+    }
+
     if(g0->inflowsrc)
     for(const auto &G : pamr->GP)
     if(G.lo[0]<GB*pamr->ratio(G.lev,0))
@@ -645,7 +656,9 @@ void pic_f_amr::place(const pic_data &q0, int depth, std::vector<std::vector<pic
     // B 60: the particles of the inflow in its ghost cells stay on level 0, with the rank of the inflow cell next to them
     const bool inflow = g0->inflowsrc && q.x<g0->xglo_s;
 
-    if(!leaf(inflow ? g0->xglo_s : q.x,q.y,q.z,l,I))
+    const bool outflow = g0->outflowsrc && q.x>=g0->xglo_e;
+
+    if(!leaf(inflow ? g0->xglo_s : (outflow ? g0->xglo_e-0.5*p0->DXM : q.x),q.y,q.z,l,I))
     return;
 
     if(depth<8 && l>0 && q.vol>2.0*volref(l,I))

@@ -1,0 +1,16 @@
+{
+ "base": "sflow_2d_curv_shipwave_amr",
+ "ctrl_add": [
+  "X 411 3"
+ ],
+ "description": "sflow_2d_curv_shipwave_amr with X 411 3: the smoothed hull at the cell centres of a curvilinear grid and its patches; the displacement stays within 2e-4.",
+ "tags": [
+  "2d",
+  "sflow",
+  "6dof",
+  "ship",
+  "curvilinear",
+  "amr"
+ ],
+ "architect": "Hans Bihs"
+}

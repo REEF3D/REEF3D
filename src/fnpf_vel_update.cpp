@@ -27,6 +27,7 @@ Author: Hans Bihs
 #include"ioflow.h"
 #include"slice.h"
 #include"fnpf_sigma_col.h"
+#include"fnpf_fsf_rows.h"
 
 #define WLVL (fabs(c->WL(i,j))>1.0e-20?c->WL(i,j):1.0e20)
 
@@ -44,6 +45,11 @@ void fnpf_fsf_update::velcalc_sig(lexer *p, fdm_fnpf *c, ghostcell *pgc, double 
     // (with the corners), then the wall copies of fivec_vel
     if(c->U==nullptr)
     {
+        // after a solve of fnpf_laplace_planes: over the rows
+        if(c->rows!=nullptr)
+        c->rows->velocities(p,c,c->Fifsf);
+        
+        else
         ILOOP
         JLOOP
         {
@@ -119,6 +125,7 @@ void fnpf_fsf_update::velcalc_sig(lexer *p, fdm_fnpf *c, ghostcell *pgc, double 
             k=knoz;
             ILOOP
             JLOOP
+            if(c->rows==nullptr || i==0 || j==0 || i==p->knox-1 || j==p->knoy-1)
             if(p->flag7[FIJK]>0)
             {
                 slice &g = *v;

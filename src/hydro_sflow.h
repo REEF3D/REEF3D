@@ -160,6 +160,11 @@ public:
     static inline bool sheet = true;
     static bool wetting(lexer *p) {return sheet && p->A10==2 && (p->R10>0 || p->R40>0 || p->R100==2 || p->R120>0 || p->R130>0);}
 
+    // the passes of the wetting and drying iteration of the semi-implicit step at most: a sheet that runs off a slope in one
+    // step dries by one cell row per pass from its upper end (20 passes left the cells behind with negative volumes, cut off
+    // at 0: 0.1 % of the rain more)
+    static int wdpass(lexer *p) {return p->A229!=1 ? 1 : (wetting(p) ? 100 : 20);}
+
     // level 0: the inputs (collective), its grid, the storage at the start, the budget file
     void ini(lexer*, fdm2D*, ghostcell*);
     void ground_ini(lexer*, fdm2D*, ghostcell*);

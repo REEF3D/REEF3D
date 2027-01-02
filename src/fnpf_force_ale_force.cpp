@@ -47,9 +47,11 @@ void fnpf_force_ale::force_ale_force(lexer* p, fdm_fnpf *c, ghostcell *pgc)
         ax1= (uvel - un[k])/(p->dt);  
         ay1= (vvel - vn[k])/ (p->dt);
         
-        // Term 2
-        ax2 = uvel*(dudxi(p,c,pgc) + (dudsig_*p->sigx[FIJK]));
-        ay2 = vvel*(dvdxi(p,c,pgc) + (dvdsig_*p->sigy[FIJK]));
+        // Term 2: u*d/dx + v*d/dy
+        ax2 = uvel*(dudxi(p,c,pgc) + (dudsig_*p->sigx[FIJK]))
+            + vvel*(dudeta(p,c,pgc) + (dudsig_*p->sigy[FIJK]));
+        ay2 = uvel*(dvdksi(p,c,pgc) + (dvdsig_*p->sigx[FIJK]))
+            + vvel*(dvdxi(p,c,pgc) + (dvdsig_*p->sigy[FIJK]));
         
         // Term 3
         ax3 = (wvel - (p->sig[FIJK]*dndt(p,c,pgc)))* dudsig_*p->sigz[IJ];
@@ -104,6 +106,17 @@ double fnpf_force_ale::dvdsig(lexer *p, fdm_fnpf *c, ghostcell *pgc)
 double fnpf_force_ale::dudxi(lexer *p, fdm_fnpf *c, ghostcell *pgc) 
 {
     return (0.5*(c->U[FIp1JK]+c->U[FIp1JKp1]) - 0.5*(c->U[FIm1JK]+c->U[FIm1JKp1]))/(p->DXN[IP1] + p->DXN[IM1]); 
+}
+
+// cross terms: dU/dy and dV/dx along the sigma layer
+double fnpf_force_ale::dudeta(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    return (0.5*(c->U[FIJp1K]+c->U[FIJp1Kp1]) - 0.5*(c->U[FIJm1K]+c->U[FIJm1Kp1]))/(p->DYN[JP1] + p->DYN[JM1]);
+}
+
+double fnpf_force_ale::dvdksi(lexer *p, fdm_fnpf *c, ghostcell *pgc)
+{
+    return (0.5*(c->V[FIp1JK]+c->V[FIp1JKp1]) - 0.5*(c->V[FIm1JK]+c->V[FIm1JKp1]))/(p->DXN[IP1] + p->DXN[IM1]);
 }
 
 double fnpf_force_ale::dvdxi(lexer *p, fdm_fnpf *c, ghostcell *pgc) 
