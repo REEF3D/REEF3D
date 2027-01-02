@@ -74,7 +74,7 @@ public:
     // the same for the NHFLOW sigma grid (S 16 10): the first cell centre is half a cell above the bed, href > 0
     // takes the log law href cells of the first cell above the bed (at most half the water depth)
     static bool column_tau(lexer*, fdm_nhf*, int i, int j, double ks, double href, int kmode,
-                           double rho, double &tx, double &ty);
+                           double rho, double &tx, double &ty, double &qm, double &ql);
 
     // the closure of column_tau: rho (u / u+)^2 with u+ = ln(30 z_r/k_s)/kappa at the reference height z_r,
     // kmode 0: log law, 1: max(log law, 0.3 rho k), 2: sqrt(log law * 0.3 rho k)
