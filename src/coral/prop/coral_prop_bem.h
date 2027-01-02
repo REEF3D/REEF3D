@@ -37,6 +37,7 @@ Author: Ahmet Soydan
 //
 // Kutta condition: equal pressure on the two panels at the trailing edge of every strip, by Newton's method for the jump of phi in the
 // wake, dphi(strip); its start is Morino's condition (jump = difference of phi between the two panels).
+// With set_edge() at the edge itself, from two panels on each side (trailing_edge_law): the same limit with many panels, nearer to it with few.
 // Wake: strips of dipoles behind the trailing edge, on given surfaces. Steady: mu = dphi. In time: what leaves the trailing edge
 // moves by one row per time step, mu(row r) = (dphi(n-r) + dphi(n-r-1))/2; behind the last row the 'far' wake has the mean over the
 // last 'period' rows. The first row is divided towards the trailing edge, with mu linear from dphi(n) to dphi(n-1): with its mean half
@@ -144,6 +145,10 @@ namespace coral
         double flux() const;
         // the last strips (at the tip) that keep Morino's condition
         void set_tip(int strips) {tip_ = strips;}
+        // equal pressure at the trailing edge itself and not at the centres of the panels there. Not for step() with a prop_vapour
+        void set_edge(bool on) {edge_ = on;}
+        bool at_edge() const {return edge_;}
+        double edge_law(int strip) const {return law_[strip];}
 
         // what a step changes. Two runs in time with the same matrices: keep one in 'moment', swap before and after its step
         struct moment
@@ -165,6 +170,7 @@ namespace coral
         // ta, tb: directions along i and j; b: weights of the derivative along tb; ds: length from the panel before along i (0: none)
         struct stencil {int k[6]; Vec3 w[6]; Vec3 ta, tb; double b[3]; double ds;};
         void gradients();
+        void trailing_edge_law();
         MatX solve(const MatX &b) const;                        // N x Z right-hand sides
         MatX begin(const std::vector<std::vector<Vec3>> &Vin, const MatX &flux, double &cdt, MatX &old);      // of a step: phi without
                                                                 // the present jump and sources; dphi/dt = cdt phi - old
@@ -181,6 +187,8 @@ namespace coral
         std::vector<double> x1_;                                // of them: 0 at the trailing edge to 1
         std::vector<int> s1_;                                   // their strips
         std::vector<stencil> grad_;
+        bool edge_ = false;
+        std::vector<double> law_;                               // per strip: difference of pressure at the last panels over that at the ones before, where there is none at the edge
         std::vector<Mat3> rot_;                                 // sector 0 -> k
         MatX S0_;                                               // sum over the sectors
         typedef Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> matrix_rows;     // read row by row in every step

@@ -91,6 +91,7 @@ namespace coral
         bool lift = false;                      // the strips lose the lift that their boundary layers take away, by sections in two dimensions (coral_prop_section.h)
         double lift_given = 0.0;                // for checks: with lift, this angle [rad] on all strips in place of the computed ones
         bool kutta = true;                      // equal pressure at the trailing edge; false: Morino's condition (steady)
+        bool kutta_edge = false;                // at the edge itself, from two panels on each side, and not at the centres of the last ones; not with 'vapour'
         std::shared_ptr<const prop_cavity> cavity;      // in time
         // a cavity where the pressure falls to that of vapour, in time; not with a given one
         struct vapour_settings

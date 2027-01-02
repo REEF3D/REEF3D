@@ -84,6 +84,7 @@ namespace
         s.rho = rho;
         s.nu = it.get("nu", 1.19e-6);
         if(const int i = it.find("panels"); i >= 0) {s.nc = (int)it.num(i + 1); s.ns = (int)it.num(i + 2); s.nh = (int)it.num(i + 3);}
+        s.kutta_edge = it.has("kutta_edge");
         if(it.has("performance"))
         {
             s.contract = s.layers = true;
@@ -220,6 +221,7 @@ namespace
         if(it.has("cavitation"))
         {
             if(s.flow.cavity) it.fail("cavity <file> or cavitation <Pa>, not both");
+            if(s.flow.kutta_edge) it.fail("kutta_edge: not with cavitation <Pa> (that solution has its own condition at the trailing edge)");
             prop_settings::vapour_settings c;
             c.pressure = it.need("cavitation");
             if(!(c.pressure > 0.0)) it.fail("cavitation: the static pressure minus that of vapour must be positive");
@@ -422,8 +424,8 @@ namespace
         }
         FILE *f = std::fopen(in_folder(save, dir).c_str(), "w");
         if(!f) it.fail("cannot write " + save);
-        std::fprintf(f, "# REEF3D::CORAL propeller_open_water %s: %s, D %g m, %g rps, rho %g, nu %g, panels %d %d %d%s\n# J KT KQ eta KT_pot KQ_pot (without friction)%s\n",
-                     name.c_str(), g.name.c_str(), g.D, n, s.rho, s.nu, s.nc, s.ns, s.nh, s.lift ? ", performance, lift_loss" : full ? ", performance" : "", full || wanted ? " thrust [N] torque [N m] power [W]" : "");
+        std::fprintf(f, "# REEF3D::CORAL propeller_open_water %s: %s, D %g m, %g rps, rho %g, nu %g, panels %d %d %d%s%s\n# J KT KQ eta KT_pot KQ_pot (without friction)%s\n",
+                     name.c_str(), g.name.c_str(), g.D, n, s.rho, s.nu, s.nc, s.ns, s.nh, s.kutta_edge ? ", kutta_edge" : "", s.lift ? ", performance, lift_loss" : full ? ", performance" : "", full || wanted ? " thrust [N] torque [N m] power [W]" : "");
         try
         {
             for(int q = 0; q < k; ++q)

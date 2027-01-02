@@ -23,7 +23,7 @@ Author: Ahmet Soydan
 // REEF3D::CORAL: keywords of propellers (coral/prop/) and of their sound (coral/acoustic/, coral_sound.h)
 //
 //   propeller <name> body <b | ground> file <geometry> hub <x y z> rps <n> [downstream <x y z>] [speed <m/s>] [wake_field <file>]
-//        [wake_continuity <2>] [cavity <file> | cavitation <Pa> [smooth]] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>]
+//        [wake_continuity <2>] [cavity <file> | cavitation <Pa> [smooth]] [thrust_deduction <t>] [nu <m^2/s>] [steps <120>] [panels <nc> <ns> <nh>] [kutta_edge]
 //        [wake_length <revs> <far revs>] [turbulence <w> <length> [turbulence_seed <k>] [turbulence_waves <600>]]
 //        [in_waves [hull_waves <file> | hull_length <L> | wave_factor <1>] [immersion <1.2>] [follow <0.2>]]
 //        (a propeller at constant revolutions by an unsteady panel method, potential flow; geometry: file format in
@@ -43,7 +43,8 @@ Author: Ahmet Soydan
 //        area. Never the quieter one alone; not for a ship; needs panels 64 along the chord, with fewer the layer does not see the nose of the blade;
 //        nu 1.19e-6: for the friction of the blades; steps: per revolution, whatever the time step of the run; panels 28 14 8: along
 //        the chord on each side, along the span, on the hub between two blades; wake_length 3 6: revolutions with a row per step and
-//        with 24 rows; turbulence: the inflow is shaken by frozen turbulence made of waves, coral/prop/coral_prop_turbulence.h; w: rms velocity of a
+//        with 24 rows; kutta_edge, also in propeller_open_water: equal pressure at the trailing edge itself and not at the centres of the last panels: nearer to the result of many
+//        panels with few; not with cavitation; turbulence: the inflow is shaken by frozen turbulence made of waves, coral/prop/coral_prop_turbulence.h; w: rms velocity of a
 //        component [m/s], length: integral length [m], the user's, the same over the disc: the random part only, the mean is the wake_field.
 //        Forces and sound are computed from it, up to a tenth of the steps per revolution times rps or what the panels carry: steps 240 or
 //        more, 10 revolutions or more. What is between the tones: sound_broadband.dat, column turbulence_panels (coral_sound.h). Other
@@ -60,14 +61,14 @@ Author: Ahmet Soydan
 //        density: rho; channels <name>_thrust [N] _torque [N m] _KT _KQ (blades with friction) _J (mean speed through the disc
 //        over n D) _side _up (forces across the shaft on the propeller, in its own axes: y = z x downstream) _blade1 (thrust of a blade)
 //        _flux [m^3/s] (net source strength of the blades and the hub, 0 but for the size of the panels))
-//   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> | speed <m/s> thrust <N> [nu <..>] [panels <nc> <ns> <nh>] [save <file>]
+//   propeller_open_water <name> file <geometry> rps <n> J <from> <to> <number> | speed <m/s> thrust <N> [nu <..>] [panels <nc> <ns> <nh>] [kutta_edge] [save <file>]
 //        [performance [trip <x/c>] [roughness <m>] [lift_loss]]
 //        (KT, KQ and efficiency in uniform inflow, computed while the input is read; written to save (<name>_open_water.dat). speed and thrust: the revolutions and the
 //        power for that thrust.
 //        performance, here and in 'propeller': for thrust and power, the parts of a real fluid in coral/prop/coral_prop_viscous.cpp: a wake that becomes narrower, a vortex where the
 //        flow leaves the nose of a section, friction by the boundary layers. A model: laminar where the layers are; trip 0: turbulent from the nose on, as on a ship; roughness: height
-//        of the sand on her blades (ITTC 1978: 30e-6). lift_loss, with trip: the lift that the boundary layers take away, by a section in two dimensions per strip; better for
-//        the B-series, worse for five modern propellers. How far to trust it: coral/prop/README.md)
+//        of the sand on her blades (ITTC 1978: 30e-6). lift_loss, with trip: the lift that the boundary layers take away, by a section in two dimensions per strip; a little better
+//        for the B-series (3 % in thrust), worse for five modern propellers. How far to trust it: coral/prop/README.md)
 //   slipstream <foil> <propeller> [thickness <t/c>] [core <0.1>] [no_contraction] [no_width] [one_way] [behind_hull [no_answer]] [blade_rate [<32>]]
 //        (after the lines of both: a rudder behind the propeller, both solved in turn: the rudder in the mean velocities of the propeller over a blade passage, the
 //        propeller in those of the rudder, coral/io/coral_slipstream.h. thickness: of the rudder, NACA four-digit sections: it slows the water at the propeller and feels

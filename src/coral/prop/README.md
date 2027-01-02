@@ -3,9 +3,9 @@
 Propellers in potential flow: geometry, a panel method in steady and in unsteady inflow, the wake field of a ship, and the
 propeller as a load on a body. Its surfaces, and permeable ones around it, go to the sound kernel (`acoustic/`) through `io/coral_sound`.
 
-**State:** for thrust and power there is `performance` (off by default). It makes heavy load much better on five known propellers, but **a blind test with 21 propellers of the Wageningen B-series failed: KT 13.7 % too high on
-average, up to 23 %, power 9 % too low (2 % with `trip 0`)**. Good for differences between similar propellers, not for the power of a new design to a few per cent: section Open water for thrust and power.
-With `lift_loss` added (the lift that the boundary layers take away) the same 21 propellers, no longer a blind set, are 1.5 % too high in KT and 2.0 % too low in power on average; five modern propellers become worse (KT 7.6 % off for 3.9 %).
+**State:** for thrust and power there is `performance` (off by default). It makes heavy load much better on five known propellers, but **a blind test with 21 propellers of the Wageningen B-series failed: KT 18 % too high on
+average, up to 29 %, power 9 % too low (3 % with `trip 0`)** (blade files corrected on 2027-01-02, 56 x 14 panels; the blind run itself had +13.7, +23.0, -9.1 %). Good for differences between similar propellers, not for the power of a new design to a few per cent: section Open water for thrust and power.
+With `lift_loss` added (the lift that the boundary layers take away) the same 21 propellers are 14 % too high in KT and 2.7 % too low in power on average; five modern propellers become worse (KT 6.2 % off for 3.5 %).
 Without it open water is compared with experiments of four propellers: around the design point KQ is within 10 %, KT of E779A within 5 %, of the three others at one of eight points within 5 %, else 5 to 12 % too low.
 A sheet cavity is either given (a file) or computed from the pressure. The computed one is compared with experiments without tuning (sections Computed cavity and Three other propellers): **it gives trends, not
 levels.** On sections its length is right within 16 %, mostly 10. On propellers in uniform inflow its area is 1.6 to 6.6 times the measured one (mostly 2 to 3), in a wake 0.7 to 1.6 times: where a sheet begins on a smooth blade
@@ -83,6 +83,18 @@ A cavity file (angles of the blade from the top in degrees, length over the chor
 * **Exact integrals at every distance.** A far-field formula for the panels let the circulation drift with their number.
 * **Kutta condition: equal pressures** at the trailing edge (Newton), but Morino's condition (jump of the potential) outside
   0.95 of the radius (`tip`), where equal pressures have no solution on fine grids.
+* **`kutta_edge`: equal pressures at the edge itself** (off by default). Without it they are equal at the centres of the last panels, a little ahead of the edge. Near a wedge the difference of the pressures of a flow that
+  leaves the edge smoothly follows a known power of the distance, so two panels on each side tell whether there is flow around the edge (`prop_bem::trailing_edge_law`; no constants to choose, the angle of the edge is taken from the panels).
+  Both conditions go to the same value with many panels (within 0.4 % in KT with 112 along the chord), this one faster. Validation 17, KT of seven propellers, mean size of the error from too few panels along the chord:
+
+  | panels along the chord | 20 | 28 | 40 | 56 |
+  |---|---|---|---|---|
+  | at the centres of the last panels | 2.8 % | 1.5 % | 0.7 % | 0.4 % |
+  | `kutta_edge` | 2.1 % | 1.0 % | 0.4 % | 0.2 % |
+
+  So it takes away a third with 28 panels and half with 40 or more, less than the target (half with 28: failed). KP505 gains next to nothing (-2.0 to -1.8 %): its error with few panels is not at the edge. In a wake the amplitude at the blade rate is off by 6.2 for 7.5 %.
+  Sections with known circulation, 20 panels per side: -1.3 for -2.5 %, -1.9 for -2.8 % (edge of 25 degrees), -1.6 for -4.3 % (camber alone). It costs no time. Not with `cavitation`, whose solution has its own condition there (an error says so).
+  It makes the result nearer to that of many panels, not nearer to a measurement: KT rises, which helps KP505 and PPTC and not the propellers that are too high.
 * **First row of the wake in parts** that grow from half a panel, with a strength linear in time. With one row of a mean strength
   the error went with dt^0.65.
 * **The trailing edge is made sharp** (`sharp 0.95` in the file): potential flow cannot leave a round one.
@@ -254,6 +266,17 @@ Errors of KT / 10 KQ [%] against the model tests, 28 x 14 panels; these five wer
 
 Power for the measured thrust and speed, seven points without Princess Royal: -6.2 to +5.8 %, mean size 3.1 % (without the word +1.3 to +7.8 %, 3.7 %: hardly better); revolutions within 1.2 % (2.7 %). With `trip 0` the power is +2.4 to +8.5 %.
 
+**Correction of 2027-01-02: the blade files of the B-series were wrong** near the trailing edge (drawn round between the last two stations of the tables, like a tiny flap; `validation/13c_b_series_blades`). Two tables below, the blind test and the loss of lift, have these files and 28 x 14 panels. The right ones, 21 propellers at 0.75 J0, mean (largest), 56 x 14 panels:
+
+| | `performance` | `trip 0` | `trip 0 lift_loss` |
+|---|---|---|---|
+| KT | +18.3 (+28.8) % | +17.0 (+27.7) % | **+14.0 (+23.8) %** |
+| KQ | +8.9 (+14.5) % | +14.2 (+20.7) % | **+11.2 (+16.7) %** |
+| power for a given thrust and speed | -8.7 (-14.7) % | -2.7 (-9.0) % | **-2.7 (-9.1) %** |
+| revolutions for it | (-5.5) % | (-5.3) % | (-4.7) % |
+
+80 panels along the chord change these by 0.9 % at most, 28 make KT 1 to 2 % lower. The excess is real and not explained: 8 to 13 % with 3 blades, 20 to 29 % with 7. The thickness of the edges is left out (the paper does not give it), and the computed loss of lift is smaller than the measured one on sections at the Re of models.
+
 **Blind test:** 21 propellers of the Wageningen B-series (3, 5, 6, 7 blades), set aside before the first change, run once after the last. All targets failed:
 
 | | `performance` | `trip 0` | without |
@@ -266,10 +289,9 @@ Power for the measured thrust and speed, seven points without Princess Royal: -6
 * The error grows from 6 to 19 % in KT from 3 to 7 blades, as the chord at 0.7 R becomes shorter, 0.47 to 0.21 D; near zero thrust it is up to 55 %. The measured curves are plausible (for 3 and 5 blades they agree with DTMB 4119 and KP505 within 2 % near the
   design point), and an independent vortex lattice gives these blades more circulation, not less. The tables of
   the blades and the coefficients agree with the paper (565 numbers, none differs). Two causes are known: the blades were built without the thickness of the edges, which the paper asks for but does not give (10 % of the largest thickness would take 3 to 5 % off KT), and
-  the measured lift is that of models at Re 1e5 to 5e5, only the drag was corrected to 2e6. The largest part is the loss of lift in the boundary layer, next table.
+  the measured lift is that of models at Re 1e5 to 5e5, only the drag was corrected to 2e6. Most of the excess is not explained.
 * **Which friction:** run both, the power differs by 3 to 10 %. For the B-series `trip 0` is the fair one, its drag was corrected with the line of turbulent flow. The power of the B-series looks right with `trip 0` only because KT and KQ are both 10 to 12 % too high.
-* **28 panels along the chord are too few for flat-faced blades** (validation 13b, found on 2027-01-01). The circulation of the B-series is then 12 to 15 % below that with 112 panels, mostly because the trailing edge has equal pressures at the centres of the last two panels and not at the edge (Morino's condition goes to the same value, faster).
-  With 56 x 14 panels KT of the 21 is +22.5 % for +13.7, with the loss of lift +9.8 % for +1.5; power changes by 0.6 % or less. It still rises with more (three propellers with the loss of lift, 80 panels: +8 to +22 %, 112: +10 to +24 %). Use 80 or more there, 56 x 14 for modern blades (KP505, DTMB 4119: within 1 % with 28, E779A 3 %, of the circulation).
+* The B-series did not settle with finer panels; that was the error of the blade files, not the panels and not the trailing edge.
 * 40 x 20 panels change KT and KQ by 2.1 % at most, 0.7 % in the middle; chord and span partly cancel in that check. The force of the vortex is on the body and in KT and KQ, **not in the sound**.
 * All numbers, targets and blades: `fnpf-coral/acoustics/validation/13_open_water`, its README section. Unit test `coral_prop_open_water_test`; of 19 planted errors it finds all.
 
@@ -283,15 +305,13 @@ Power for the measured thrust and speed, seven points without Princess Royal: -6
 | KQ at 0.75 J0 | +3.9 (+8.3) % | +9.9 (+15.4) % | **-0.6 (-6.0) %** |
 | power for a given thrust and speed | -9.1 (-14.3) % | -2.2 (-7.6) % | **-2.0 (-7.8) %** |
 | five modern propellers near the design point, size of the error of KT / KQ | 3.9 / 3.6 % | 4.7 / 4.3 % | **7.6 / 4.3 %** |
-| **56 x 14 panels**, KP505 with the hub of a tank test: B-series, KT at 0.75 J0 | +22.5 (+33.6) % | +21.2 (+32.6) % | **+9.8 (+17.9) %** |
-| power for a given thrust and speed | -8.5 (-14.2) % | -2.6 (-8.7) % | **-2.5 (-9.0) %** |
-| five modern propellers, KT / KQ | 3.5 / 3.3 % | 3.9 / 4.4 % | **6.2 / 3.6 %** |
+| the same with 56 x 14 panels, KP505 with the hub of a tank test | 3.5 / 3.3 % | 3.9 / 4.4 % | **6.2 / 3.6 %** |
 
 KT / 10 KQ [%] of the five with it: E779A -5 / 0 to +3 (J 0.7 to 0.9), PPTC -9 / -5, -12 / -5, -17 / -6 (J 1.0, 1.2, 1.4), KP505 -6 / -3, -8 / -3, -15 / -5 (J 0.6 to 0.8), Princess Royal +5 / +11, +3 / +8, DTMB 4119 -1 / +2.
 
-* **The B-series: most of the excess with 28 x 14 panels was this; about half of it with 56 x 14** (last three rows: part of the good result above came from too few panels). The error no longer grows from 5 to 18 % with the number of blades, it goes from -4 (3) over +2 (5) and +4 (6) to +6 % (7).
+* **The B-series rows are overtaken:** with right blade files the loss takes 3 points off KT, not 11. Most of it was lost at the false flap.
 * **KP505 and PPTC were too low before, and every loss of lift makes that worse.** Why they were: above, and validation 16. These two cannot decide whether the loss is right, tests of KP505 differ by as much. At the root of PPTC, sections of more than 0.2 of the chord in thickness, 6 to 8 degrees are lost: no measured section was that thick.
-* The loss computed for models is smaller than that of measured sections (above). With all of it the B-series would probably be too low too, by some 5 %.
+* The loss computed for models is smaller than that of measured sections (above).
 * **Which words:** sections with a flat face, like the B-series: `performance trip 0 lift_loss`. Modern sections: `performance`, with and without `trip 0`. The difference between the two is a fair measure of how unsure the result is.
 * 40 x 20 panels change KT and KQ by 1.8 % at most. Seven points with one thread: 62 s, without it 40 s.
 * Both tests together find 13 of 13 planted errors. Without the word every result is the same to the last byte (five runs).

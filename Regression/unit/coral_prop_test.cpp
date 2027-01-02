@@ -363,6 +363,160 @@ static void test_time()
     check(es < 0.045, "sinusoidal gust, lift over 2 pi w0 (Sears):" + s);
 }
 
+// ---- equal pressure at the trailing edge itself (set_edge, kutta_edge)
+
+static void test_trailing_edge()
+{
+    std::cout<<"equal pressure at the trailing edge itself"<<std::endl;
+    // Karman-Trefftz sections: centre of the circle, angle of the edge, of the flow. Error of the circulation with 20 panels per side, and with 40
+    bool ok = true;
+    std::string s;
+    double off = 0.0, worst = 0.0;
+    int steps = 0;
+    std::string law;
+    for(const std::vector<double> &q : std::vector<std::vector<double>>{{-0.08, 0.05, 10.0, 5.0}, {-0.08, 0.05, 25.0, 5.0}, {-0.05, 0.1, 10.0, 0.0}})
+    {
+        const cd mu(q[0], q[1]);
+        const double R = std::abs(cd(1.0, 0.0) - mu), be = std::asin(mu.imag()/R), al = q[3]*deg, n = 2.0 - q[2]/180.0, exact = 4.0*M_PI*R*std::sin(al + be);
+        auto Z = [&](cd p) {const cd a = std::pow(1.0 + 1.0/p, n), b = std::pow(1.0 - 1.0/p, n); return n*(a + b)/(a - b);};
+        double xle = 1e9, tle = 0.0;
+        for(int i = 1; i < 20000; ++i) {const double t = 2.0*M_PI*i/20000, x = Z(mu + std::polar(R, t)).real(); if(x < xle) {xle = x; tle = t;}}
+        auto circle = [&](double t)                             // the angle on the circle
+        {
+            const double x = xle + 0.5*(n - xle)*(1.0 - std::cos(t));
+            double a = t > 0.0 ? -be + 1e-9 : tle, d = t > 0.0 ? tle : 2.0*M_PI - be - 1e-9;
+            for(int k = 0; k < 80; ++k) {const double m = 0.5*(a + d), xm = Z(mu + std::polar(R, m)).real(); if(t > 0.0 ? xm > x : xm < x) a = m; else d = m;}
+            return 0.5*(a + d);
+        };
+        auto section = [&](double t)
+        {
+            if(std::fabs(t) > M_PI - 1e-9) return Vec3(n, 0.0, 0.0);
+            const cd z = Z(mu + std::polar(R, std::fabs(t) < 1e-9 ? tle : circle(t)));
+            return Vec3(z.real(), 0.0, z.imag());
+        };
+        double e[2][2];
+        for(int k = 0; k < 2; ++k)
+        {
+            wing w;
+            w.make(k ? 40 : 20, 1000.0, section, {0.0, 1.0, 10.0, 100.0}, false);
+            const std::vector<Vec3> V(w.b.panels(), Vec3(std::cos(al), 0.0, std::sin(al)));
+            double res = w.b.steady(V);
+            const double G = w.b.jump()(1, 0);
+            steps = std::max(steps, w.b.newton_steps());
+            w.b.set_edge(true);
+            res = std::max(res, w.b.steady(V));
+            steps = std::max(steps, w.b.newton_steps());
+            ok = ok && res < 1e-10;
+            e[k][0] = G/exact - 1.0;
+            e[k][1] = w.b.jump()(1, 0)/exact - 1.0;
+            w.b.set_edge(false);
+            w.b.steady(V);
+            off = std::max(off, std::fabs(w.b.jump()(1, 0)/G - 1.0));
+        }
+        // the weight of the panels before: the exact potential at the distances of the three panels next to the edge, its slope by quadratics as in prop_bem, with 320 panels.
+        // Both sides at the mean distance: where they differ, the flow along a wedge has a difference of pressure of its own
+        double dp[2] = {0.0, 0.0}, l[4] = {0.0};
+        const int fine = 320;
+        for(int k = 1; k < 4; ++k)
+            for(int side = 0; side < 2; ++side) l[k] += 0.5*(section((side ? 1.0 : -1.0)*(M_PI - M_PI*(k - 0.5)/fine)) - Vec3(n, 0.0, 0.0)).norm();
+        for(int side = 0; side < 2; ++side)
+        {
+            double phi[4];
+            for(int k = 1; k < 4; ++k)
+            {
+                double a = 0.0, d = 0.5;
+                auto on = [&](double q) {return side ? -be + q : 2.0*M_PI - be - q;};
+                for(int m = 0; m < 80; ++m) {const double q = 0.5*(a + d); if(std::abs(Z(mu + std::polar(R, on(q))) - n) < l[k]) a = q; else d = q;}
+                phi[k] = 2.0*R*std::cos(on(a) - al) - 2.0*R*std::sin(al + be)*on(a);
+            }
+            for(int k = 0; k < 2; ++k)
+            {
+                const double s1 = l[1], s2 = l[2], s3 = l[3], x = l[k + 1];
+                const double v = phi[1]*(2.0*x - s2 - s3)/((s1 - s2)*(s1 - s3)) + phi[2]*(2.0*x - s1 - s3)/((s2 - s1)*(s2 - s3)) + phi[3]*(2.0*x - s1 - s2)/((s3 - s1)*(s3 - s2));
+                dp[k] += (side ? -0.5 : 0.5)*v*v;
+            }
+        }
+        wing w;
+        w.make(fine, 100.0, section, {0.0, 1.0, 10.0, 100.0}, false);
+        worst = std::max(worst, std::fabs(w.b.edge_law(1)/(dp[0]/dp[1]) - 1.0));
+        law += fmt(" %.4f (%.4f)", w.b.edge_law(1), dp[0]/dp[1]);
+        ok = ok && std::fabs(e[0][1]) < 0.7*std::fabs(e[0][0]) && std::fabs(e[1][1]) < 0.0065;
+        s += fmt(" %+.2f (%+.2f), 40: %+.2f (%+.2f);", 100*e[0][1], 100*e[0][0], 100*e[1][1], 100*e[1][0]);
+    }
+    check(ok, "sections with known circulation, error [%] with 20 panels (at the centres of the last panels):" + s);
+    check(steps < 7, fmt("at most %.0f Newton steps", steps));
+    check(worst < 0.03, "weight of the panels before the last ones (in the exact flow):" + law);
+    check(off < 1e-10, fmt("switched off again: the same as before, %.1e", off));
+
+    // in time: a gust on a thin wing, its circulation (that of the pressures has an error of the nose, too): 2 pi b w0 (J0 - i J1) 2 i exp(-ik)/(pi k (H1 + i H0)), b half the chord,
+    // H of the second kind: quasi-steady circulation and what the wake leaves of it (von Karman and Sears 1938)
+    double es[2];
+    for(int o = 0; o < 2; ++o)
+    {
+        const double k = 1.0, om = 2.0*k, T = 2.0*M_PI/om, w0 = 0.01;
+        const int m = 80, cyc = 6;
+        const double d = T/m;
+        std::vector<double> rows;
+        for(int i = 0; i <= 2*m; ++i) rows.push_back(i*d);
+        wing w;
+        w.make(12, 400.0, [](double t) {return naca(t, 0.01);}, rows, true);
+        w.b.set_edge(o);
+        const int N = w.b.panels();
+        w.b.steady(std::vector<Vec3>(N, Vec3::UnitX()));
+        w.b.start(d, m, true);
+        cd S = 0.0;
+        for(int i = 1; i <= cyc*m; ++i)
+        {
+            std::vector<Vec3> V(N);
+            for(int q = 0; q < N; ++q) V[q] = Vec3(1.0, 0.0, w0*std::cos(om*(i*d - w.b.panel()[q].c(0) + 0.5)));
+            w.b.step({V});
+            if(i > (cyc - 1)*m) S += 2.0/m*w.b.jump()(1, 0)*std::polar(1.0, -om*i*d)/(M_PI*w0);
+        }
+        const cd H0(::j0(k), -::y0(k)), H1(::j1(k), -::y1(k)), i1(0.0, 1.0);
+        es[o] = std::abs(S/(cd(::j0(k), -::j1(k))*2.0*i1*std::polar(1.0, -k)/(M_PI*k*(H1 + i1*H0))) - 1.0);
+    }
+    check(es[1] < es[0] && es[1] < 0.01, fmt("sinusoidal gust, 12 panels per side: circulation off by %.4f (%.4f) of the exact one", es[1], es[0]));
+
+    // a propeller: with few panels nearer to the result with many
+    const prop_geometry g = e779a();
+    double kt[3];
+    for(int o = 0; o < 3; ++o)
+    {
+        prop_settings q;
+        q.nc = o == 2 ? 56 : 28; q.ns = 8; q.nh = 5;
+        q.kutta_edge = o;
+        propeller p(g, q);
+        p.steady(0.88*11.79*g.D, 11.79);
+        kt[o] = p.KT();
+    }
+    check(std::fabs(kt[1]/kt[2] - 1.0) < 0.7*std::fabs(kt[0]/kt[2] - 1.0), fmt("E779A at J 0.88: KT with 28 panels along the chord %.4f (%.4f), with 56 %.4f", kt[1], kt[0], kt[2]));
+    prop_settings q;
+    q.kutta_edge = true;
+    q.vapour.emplace();
+    std::ostringstream msg;
+    auto read = [&](const std::string &t) {coral_case c; c.check_only = true; c.msg_out = &msg; c.m.msg = &msg; c.read_string(t, ".");};
+    const std::string line = "propeller P body ground file coral_prop_e779a.txt hub 0 0 0 rps 10 speed 2 kutta_edge";
+    check(throws([&] {propeller p(g, q, true);}, "kutta_edge") && throws([&] {read(line + " cavitation 50000\n");}, "kutta_edge") && !throws([&] {read(line + "\n");}), "with a cavity that follows from the pressure: an error");
+    double v[2][3];
+    std::string head;
+    for(int o = 0; o < 2; ++o)
+    {
+        coral_case c;
+        c.msg_out = &msg;
+        c.m.msg = &msg;
+        c.read_string(std::string("rho 1000\npropeller_open_water E file coral_prop_e779a.txt rps 11.79 nu 1.1099e-6 J 0.6 0.6 1 panels 12 8 5 save coral_prop_test_ow.dat") + (o ? " kutta_edge\n" : "\n"), ".");
+        std::ifstream f("coral_prop_test_ow.dat");
+        std::getline(f, head);
+        ok = o ? head.find("kutta_edge") != std::string::npos : head.find("kutta_edge") == std::string::npos;
+        std::string l;
+        std::getline(f, l);
+        f >> v[o][0] >> v[o][1] >> v[o][2];
+        if(!ok) break;
+    }
+    std::remove("coral_prop_test_ow.dat");
+    check(ok && v[1][1] != v[0][1] && std::fabs(v[1][1]/v[0][1] - 1.0) < 0.05, fmt("the word in the input: KT %.4f, without it %.4f", v[1][1], v[0][1]));
+}
+
 // ---- E779A
 
 static double e779a_KT(double J) {return 0.53304 + J*(-0.19001 + J*(-0.76203 + J*(1.00701 + J*(-0.63301 + J*0.14061))));}
@@ -3596,6 +3750,7 @@ int main()
     test_panel();
     test_airfoil();
     test_time();
+    test_trailing_edge();
     test_geometry();
     test_open_water();
     test_inflow();

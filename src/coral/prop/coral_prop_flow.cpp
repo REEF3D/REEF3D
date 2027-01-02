@@ -58,6 +58,8 @@ propeller::propeller(const prop_geometry &g, const prop_settings &s, bool unstea
         if(std::hypot(p(1), p(2)) > s.tip*geo_.tip_radius()) ++tip;
     }
     bem_.set_tip(tip);
+    if(s.kutta_edge && s.vapour) throw std::runtime_error("propeller: kutta_edge is not there for a cavity that follows from the pressure");
+    bem_.set_edge(s.kutta_edge);
     bem_.set_body(blade_, {hub_}, geo_.blades, unsteady);
     for(const prop_panel &p : bem_.panel())
         for(int k = 0; k < 4; ++k)

@@ -229,6 +229,7 @@ void prop_bem::set_body(const prop_grid &blade, const std::vector<prop_grid> &ot
     }
     else S_.clear();
     gradients();
+    trailing_edge_law();
     jump_.resize(0, 0);
     time_ = false;
 }
@@ -275,6 +276,40 @@ void prop_bem::gradients()
     };
     grid(blade_);
     for(const prop_grid &g : other_) grid(g);
+}
+
+// The flow near the edge of a wedge with the water over the angle g = 2 pi - (angle of the edge): phi = sum a_n s^(n pi/g) on both sides at the distance s, with the other sign
+// on one of them for odd n. n = 1 is the flow around the edge, which must not be (its pressure is without limit at the edge), n = 2 the flow along both sides, n = 3 the first
+// with a difference of the speeds. So the difference of the pressures without flow around the edge goes like the product of the speeds of n = 2 and 3, and two distances tell
+// whether there is some. The speeds as the stencils of grad_ see them: these quadratics are not exact for such powers.
+void prop_bem::trailing_edge_law()
+{
+    law_.assign(ns_, 0.0);
+    const int last = blade_.ni - 1;
+    for(int s = 0; s < ns_; ++s)
+    {
+        // between the normals of the last panels: pi for a thin edge. An edge of more than 60 degrees is none
+        const double c = pan_[(size_t)last*ns_ + s].n.dot(pan_[s].n), p = M_PI/(2.0*M_PI - std::min(M_PI/3.0, M_PI - std::acos(std::min(1.0, std::max(-1.0, c)))));
+        double u[2] = {1.0, 1.0};
+        for(int side = 0; side < 2; ++side)
+        {
+            double l[3];
+            for(int k = 0; k < 3; ++k)
+            {
+                const int i = side ? last - k : k, e = side ? i + 1 : i;            // e: the line towards the trailing edge
+                const Vec3 &a = blade_.at(e, s), &b = blade_.at(e, s + 1);
+                l[k] = k ? l[k - 1] + way(pan_[(size_t)(side ? i + 1 : i - 1)*ns_ + s].c, pan_[(size_t)i*ns_ + s].c, a, b) : (pan_[(size_t)i*ns_ + s].c - 0.5*(a + b)).norm();
+            }
+            for(int k = 0; k < 2; ++k)
+            {
+                double w[3], u2 = 0.0, u3 = 0.0;
+                quadratic(l, k, w);
+                for(int m = 0; m < 3; ++m) {u2 += w[m]*std::pow(l[m], 2.0*p); u3 += w[m]*std::pow(l[m], 3.0*p);}
+                u[k] *= u2*u3;
+            }
+        }
+        law_[s] = std::sqrt(u[0]/u[1]);                     // the mean of both sides
+    }
 }
 
 void prop_bem::set_wake(const prop_wake &w, bool unsteady)
@@ -491,7 +526,7 @@ double prop_bem::kutta(const std::vector<std::vector<Vec3>> &Vin, const MatX &ba
             for(int s = 0; s < ns_; ++s)
             {
                 const int row = k*ns_ + s;
-                double pr[2], ref = 0.0;
+                double pr[2], ref = 0.0, before[2] = {0.0, 0.0};
                 J.row(row).setZero();
                 if(s >= ns_ - tip_)
                 {
@@ -501,16 +536,17 @@ double prop_bem::kutta(const std::vector<std::vector<Vec3>> &Vin, const MatX &ba
                         for(int q = 0; q < ns_; ++q) J(row, m*ns_ + q) = (k == m && s == q ? 1.0 : 0.0) - resp(iu, k, q, m) + resp(s, k, q, m);
                     continue;
                 }
-                for(int side = 0; side < 2; ++side)
+                for(int a = 0; a < (edge_ ? 4 : 2); ++a)
                 {
-                    const int i = side ? up*ns_ + s : s;
-                    const double sg = side ? 1.0 : -1.0;
+                    // the last panels; with edge_ also those before, with the weight that leaves no difference at the edge
+                    const int side = a%2, i = a/2 ? (side ? (up - 1)*ns_ + s : ns_ + s) : side ? up*ns_ + s : s;
+                    const double sg = a/2 ? (side ? -law_[s] : law_[s]) : side ? 1.0 : -1.0;
                     const stencil &t = grad_[i];
                     const Vec3 &V = Vin[k][i], &nn = pan_[i].n;
                     Vec3 g = V - nn*nn.dot(V);
                     for(int m = 0; m < 6; ++m) g += t.w[m]*phi_(t.k[m], k);
                     if(q_.size()) g += q_(i, k)*nn;
-                    pr[side] = 0.5*(V.squaredNorm() - g.squaredNorm()) - (cdt > 0.0 ? cdt*phi_(i, k) - old(i, k) : 0.0);
+                    (a/2 ? before : pr)[side] = 0.5*(V.squaredNorm() - g.squaredNorm()) - (cdt > 0.0 ? cdt*phi_(i, k) - old(i, k) : 0.0);
                     ref = std::max(ref, 0.5*V.squaredNorm());
                     for(int m = 0; m < nsec; ++m)
                         for(int q = 0; q < ns_; ++q)
@@ -521,6 +557,7 @@ double prop_bem::kutta(const std::vector<std::vector<Vec3>> &Vin, const MatX &ba
                         }
                 }
                 r(row) = -(pr[1] - pr[0]);
+                if(edge_) r(row) += law_[s]*(before[1] - before[0]);
                 res = std::max(res, std::fabs(r(row))/ref);
             }
         if(!pressure || res < 1e-12) break;
@@ -698,6 +735,7 @@ double prop_bem::step(const std::vector<std::vector<Vec3>> &Vin, const MatX &flu
 {
     double cdt;
     MatX old;
+    if(edge_) throw std::runtime_error("prop_bem: equal pressure at the edge itself is not there for a cavity that follows from the pressure");
     const MatX base0 = begin(Vin, flux, cdt, old);
     cavity.dt_ = dt_;
     if(!more_.empty()) cavity.answer(answer());
