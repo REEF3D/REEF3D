@@ -2522,8 +2522,9 @@ void momentum_rk::amr_project_after(lexer *p, fdm *a, ghostcell *pgc, field &u, 
         }
     }
 
-    // the velocities of the device are no longer those of the host
-    if((psingle!=nullptr && !air) || ppic!=nullptr)
+    // the velocities of the device are no longer those of the host (ppic is there without particles too, pic_void:
+    // asked by the key)
+    if((psingle!=nullptr && !air) || p->F81>0)
     idiff2_FS_device::mirror_end();
 
     // PIC single phase (F 81 1): the faces in the air from the water
