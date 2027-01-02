@@ -123,6 +123,7 @@ namespace coral
         std::ostream *msg = &std::cout;
 
         std::vector<rigid_body> bodies;
+        bool restarting = false;            // load_state follows initialize: loads need no start of their own
         std::vector<std::unique_ptr<constraint>> constraint_list;
         std::vector<std::unique_ptr<load>> load_list;
 

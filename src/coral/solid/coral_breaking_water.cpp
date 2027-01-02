@@ -22,6 +22,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"coral/solid/coral_breaking_water.h"
+#include"coral/core/coral_state.h"
 #include"coral/solid/coral_fem_solid.h"
 #include"coral/solid/coral_solid_water.h"
 #include<algorithm>
@@ -281,20 +282,26 @@ void breaking_water::update(const fem_solid &f, const std::vector<pose> &P)
 {
     // cells of failed elements are open, and those that parts that have broken off have left
     const int nc = (int)elem_.size();
-    const int step[3] = {1, n_[0] + 2, (n_[0] + 2)*(n_[1] + 2)};
-    std::vector<char> open(nc, 0);
+    open_.assign(nc, 0);
     for(int c=0; c<nc; ++c)
         if(elem_[c] >= 0)
         {
             const auto &el = f.elem(elem_[c]);
-            open[c] = !el.alive;
+            open_[c] = !el.alive;
             if(el.alive && f.holders_of_node(el.n[0])==0)
             {
                 Vec3 x = Vec3::Zero();
                 for(int i : el.n) x += 0.125*f.pos(i);
-                open[c] = (x - place(centre(c), all_, P)).norm() > 0.5*h_.minCoeff();
+                open_[c] = (x - place(centre(c), all_, P)).norm() > 0.5*h_.minCoeff();
             }
         }
+    topology(f);
+}
+
+void breaking_water::topology(const fem_solid &f)
+{
+    const int nc = (int)elem_.size();
+    const int step[3] = {1, n_[0] + 2, (n_[0] + 2)*(n_[1] + 2)};
     reg_ = reg0_;
     hole_.clear();
     if(set_.flooded) for(int &r : reg_) if(r > 0) r = SEA;
@@ -302,7 +309,7 @@ void breaking_water::update(const fem_solid &f, const std::vector<pose> &P)
     std::vector<int> stack, part;
     for(int c=0; c<nc; ++c)
     {
-        if(!open[c] || seen[c]) continue;
+        if(!open_[c] || seen[c]) continue;
         // a group of open cells and the regions at it
         part.clear();
         std::set<int> at;
@@ -319,7 +326,7 @@ void breaking_water::update(const fem_solid &f, const std::vector<pose> &P)
                 const int b = a + side[s][0]*step[0] + side[s][1]*step[1] + side[s][2]*step[2];
                 if(elem_[b] >= 0)
                 {
-                    if(open[b] && !seen[b]) {seen[b] = 1; stack.push_back(b);}
+                    if(open_[b] && !seen[b]) {seen[b] = 1; stack.push_back(b);}
                     continue;
                 }
                 if(reg_[b] < 0 || blocked(Xa, centre(b)) >= 0) continue;
@@ -660,6 +667,29 @@ void breaking_water::flood(const std::vector<pose> &P, double h)
     for(size_t c=0; c<comp_.size(); ++c) dV[c] = into((int)c)*h;
     for(size_t c=0; c<comp_.size(); ++c) comp_[c].water = std::max(0.0, std::min(comp_[c].volume, comp_[c].water + dV[c]));
     press();
+}
+
+void breaking_water::save_state(std::vector<double> &v) const
+{
+    state_out o{v};
+    o.b(free_);
+    o.m(Fsea_);
+    o.list(comp_, [&](const compartment &c){o.d(c.water); o.d(c.level); o.d(c.head);});
+    o.list(open_, [&](char c){o.b(c);});
+}
+
+bool breaking_water::load_state(const std::vector<double> &v, size_t &k, const fem_solid &f)
+{
+    state_in in{v, k};
+    in.b(free_);
+    in.m(Fsea_);
+    if(!in.has(1) || size_t(v[in.k])!=comp_.size()) return false;
+    in.list(comp_, [&](compartment &c){in.d(c.water); in.d(c.level); in.d(c.head);});
+    if(!in.has(1) || size_t(v[in.k])!=elem_.size()) return false;
+    in.list(open_, [&](char &c){bool q = false; in.b(q); c = q;});
+    k = in.k;
+    if(in.ok) topology(f);
+    return in.ok;
 }
 
 void breaking_water::inside_mass(const std::vector<pose> &P, std::vector<lump> &L) const

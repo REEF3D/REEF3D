@@ -38,6 +38,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_version.h"
 #include"coral/core/coral_parallel.h"
 #include"coral/core/coral_timeint.h"
+#include"coral/io/coral_checkpoint.h"
 #include"coral/io/coral_input.h"
 #include"coral/io/coral_input_farm.h"
 #include"coral/io/coral_output.h"
@@ -210,7 +211,11 @@ int main(int argc, char **argv)
         set_threads(r.threads > 0 ? r.threads : std::min({own, 8, (int)std::thread::hardware_concurrency()}));
         if(threads() > 1) std::printf("threads: %d\n", threads());
         const auto w0 = std::chrono::steady_clock::now();
-        if(r.static_ini)
+        // a restart: from the time of the checkpoint on, no static equilibrium, no modes
+        const bool again = !r.restart_file.empty();
+        const double t0 = again ? checkpoint_time(r.restart_file) : r.t_start;
+        c.m.restarting = again;
+        if(r.static_ini && !again)
         {
             std::vector<std::string> held;
             const static_settings ss = c.static_settings_for(&held);
@@ -221,7 +226,7 @@ int main(int argc, char **argv)
             std::printf("static equilibrium: %s after %d iterations, max |residual| %.2e\n",
                         sr.converged ? "converged" : "NOT converged", sr.iterations, sr.residual);
         }
-        if(r.modes > 0)
+        if(r.modes > 0 && !again)
         {
             const mode_result mr = modes(c.m, r.t_start, r.modes, r.modes_damped);
             print_modes(c.m, mr, r.modes_damped);
@@ -231,40 +236,84 @@ int main(int argc, char **argv)
             mkdir("coral_vtp", 0777);
         int nvtp = 0;
         auto vtp = [&]() {char b[64]; std::snprintf(b, sizeof(b), "coral_vtp/structure_%05d.vtp", nvtp++); write_vtp(c.m, b);};
+        if(again && !(r.t_end > t0))
+        {
+            std::fprintf(stderr, "CORAL: restart at t = %g s, the run ends at %g s: nothing to do\n", t0, r.t_end);
+            return 1;
+        }
         if(r.t_end <= r.t_start)
         {
             if(r.vtp_dt >= 0.0) vtp();
             return 0;
         }
         timeint ti(r.ti);
-        ti.initialize(c.m, r.t_start);
-        if(r.vtp_dt >= 0.0) vtp();
+        ti.initialize(c.m, t0);
+        // what the run writes, as it was
+        std::vector<double> ex;
+        size_t ke = 0;
+        if(again)
+        {
+            read_checkpoint(r.restart_file, c.m, ti, ex);
+            c.m.restarting = false;
+            nvtp = ex.empty() ? 0 : (int)ex[ke++];
+            std::printf("restart from %s, t = %g s\n", r.restart_file.c_str(), t0);
+        }
+        if(r.vtp_dt >= 0.0 && !again) vtp();
         const long nvtp_every = r.vtp_dt > 0.0 ? std::max(1L, std::lround(r.vtp_dt/r.dt)) : 1L;
         time_series out;
-        out.open(r.out_file, c.m, false, r.out_only, r.out_shift, r.t_start);
-        out.write(c.m, r.t_start);
+        std::vector<std::string> cols{"t"};
+        bool more = false;
+        if(again)
+        {
+            std::vector<std::string> names;
+            column_names(c.m, names);
+            for(const std::string &q : names)
+                if(r.out_only.empty() || column_selected(q, r.out_only)) cols.push_back(q);
+            more = cut_results(r.out_file, t0 - r.out_shift, cols.size());
+        }
+        out.open(r.out_file, c.m, more, r.out_only, r.out_shift, t0);
+        if(!more) out.write(c.m, t0);
         std::unique_ptr<channel_statistics> stats;
+        const bool had_stats = ke < ex.size() && ex[ke++] > 0.5;
         if(!r.stats_file.empty())
         {
             stats = std::make_unique<channel_statistics>();
             stats->interval = r.stats_every;
             stats->open(r.stats_file, c.m, r.stats_only, r.stats_from, r.out_shift);
-            stats->sample(c.m, r.t_start);
+            if(!had_stats) stats->sample(c.m, t0);
+            else if(!stats->load_state(ex, ke)) throw std::runtime_error("restart: the statistics of the checkpoint are others");
         }
+        else if(had_stats) throw std::runtime_error("restart: the checkpoint has statistics, the input none");
         std::unique_ptr<cable_fatigue> fat;
+        const bool had_fat = ke < ex.size() && ex[ke++] > 0.5;
         if(!r.fatigue.empty())
         {
             fat = std::make_unique<cable_fatigue>();
             fat->open(r.fatigue_file, c.m, r.fatigue, r.fatigue_from, r.fatigue_every, r.out_shift);
-            fat->sample(c.m, r.t_start);
+            if(!had_fat) fat->sample(c.m, t0);
+            else if(!fat->load_state(ex, ke)) throw std::runtime_error("restart: the cable fatigue of the checkpoint is another");
         }
-        const long n = std::lround((r.t_end - r.t_start)/r.dt);
+        const auto checkpoint = [&](const std::string &f, double t)
+        {
+            std::vector<double> v{(double)nvtp, stats ? 1.0 : 0.0};
+            if(stats) stats->save_state(v);
+            v.push_back(fat ? 1.0 : 0.0);
+            if(fat) fat->save_state(v);
+            out.flush();
+            write_checkpoint(f, c.m, ti, t, v);
+        };
+        // the same steps as without the stop where they fit: t = start + i dt
+        const long i0 = again ? std::lround((t0 - r.t_start)/r.dt) : 0;
+        const bool grid = !again || (i0 >= 0 && std::fabs(r.t_start + i0*r.dt - t0) < 1.0e-6*r.dt);
+        const double ts = grid ? r.t_start : t0;
+        const long n = std::lround((r.t_end - ts)/r.dt);
         const long nout = r.out_dt > 0.0 ? std::max(1L, std::lround(r.out_dt/r.dt)) : 1L;
         long next_report = n/10;
+        while(n >= 10 && grid && next_report <= i0) next_report += n/10;
         long k = 1;                                          // steps of dt in one (time ... then)
-        for(long i=0; i<n; i+=k)
+        for(long i=grid ? i0 : 0; i<n; i+=k)
         {
-            const double t = r.t_start + i*r.dt;
+            const double t = ts + i*r.dt;
             if(r.dt_then > 0.0 && t > r.t_then - 1.0e-6*r.dt) k = std::min(n - i, std::max(1L, std::lround(r.dt_then/r.dt)));
             if(!ti.advance(c.m, t, k*r.dt))
             {
@@ -275,28 +324,42 @@ int main(int argc, char **argv)
                 return 2;
             }
             if((i+k)/nout != i/nout)
-                out.write(c.m, r.t_start + (i+k)*r.dt);
+                out.write(c.m, ts + (i+k)*r.dt);
             if(stats)
             {
-                const double t1 = r.t_start + (i+k)*r.dt;
+                const double t1 = ts + (i+k)*r.dt;
                 stats->sample(c.m, t1);
                 if(stats->due(t1)) {stats->write(); stats->written(t1);}
             }
             if(fat)
             {
-                const double t1 = r.t_start + (i+k)*r.dt;
+                const double t1 = ts + (i+k)*r.dt;
                 fat->sample(c.m, t1);
                 if(fat->due(t1)) {fat->write(); fat->written(t1);}
             }
             if(r.vtp_dt >= 0.0 && (i+k)/nvtp_every != i/nvtp_every)
                 vtp();
+            if(!r.ckpt_file.empty())
+            {
+                const double a = ts + i*r.dt, b = ts + (i+k)*r.dt, e = 1.0e-6*r.dt;
+                if(r.ckpt_every > 0.0 && i+k < n && std::floor((b - r.t_start + e)/r.ckpt_every) > std::floor((a - r.t_start + e)/r.ckpt_every)) checkpoint(r.ckpt_file, b);
+                for(const double q : r.ckpt_at)
+                    if(q > a + e && q <= b + e)
+                    {
+                        char w[40];
+                        std::snprintf(w, sizeof(w), "_%g", q);
+                        checkpoint(r.ckpt_file + w, b);
+                        std::printf("checkpoint %s%s, t = %g s\n", r.ckpt_file.c_str(), w, b);
+                    }
+            }
             if(n >= 10 && i+k >= next_report)
             {
-                std::printf("  t = %10.4f s  (%3.0f%%)\n", r.t_start + (i+k)*r.dt, 100.0*(i+k)/n);
+                std::printf("  t = %10.4f s  (%3.0f%%)\n", ts + (i+k)*r.dt, 100.0*(i+k)/n);
                 std::fflush(stdout);
                 next_report += n/10;
             }
         }
+        if(!r.ckpt_file.empty() && r.ckpt_every > 0.0) checkpoint(r.ckpt_file, ts + n*r.dt);
         out.close();
         if(stats)
         {

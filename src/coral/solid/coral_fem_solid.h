@@ -453,6 +453,10 @@ public:
     const coupling_options& coupling() const {return copt;}
     const std::vector<monitor>& monitors() const {return mons;}
 
+    // everything that changes after build(), for a restart (coral_fem_solid_state.cpp)
+    void save_state(std::vector<double>&) const;
+    bool load_state(const std::vector<double>&,size_t& k);
+
     void clear_loads();
     void add_load(int i,const Vec3& f) {fext[i] += f;}
 
@@ -495,6 +499,8 @@ public:
     void info(std::ostream&) const;
 
 private:
+
+    template<class A> void state(A&);
 
     // mesh
     void voxelise();

@@ -43,6 +43,13 @@ Architect: Hans Bihs
 //        rigid motion per output, in the time of the fluid): the STL (all its triangles) scaled, turned by rotz about z,
 //        then moved by at, in the configuration of the input (the same placement as a hull's database: hydro ... at ...
 //        rotz ...); each STL file read once
+//   checkpoint <file> [every <s>] [at <t> ...]
+//   restart <file>
+//        (standalone CORAL; io/coral_checkpoint.h. checkpoint: the state of the run every s seconds and at the end in <file>, and at the times
+//        'at' in files of their own, <file>_<t>. restart: the run goes on from that state, without the static equilibrium,
+//        bit by bit as if it had not stopped. The model must be the same (bodies, coordinates, loads and their names), but not the end, the step, the output, the
+//        waves or 'freeze' and 'thaw' of a breaking_solid: one collision, several storms. The file of results is continued: lines after the time of the
+//        checkpoint are replaced; in another folder it is a new one. REEF3D has its own checkpoints, P 48)
 //   statistics <file> [from <t>] [every <s>] [only <prefix> ...]
 //        per column (all, or those of only, as for output): number of samples, mean, standard deviation, min and max and
 //        their first times, sampled every step from t = from (the start; in the time of the output), angles unwrapped;
@@ -1068,6 +1075,9 @@ namespace coral
         std::vector<std::string> out_only;    // output ... only: column name prefixes (empty: all)
         bool out_model_time = false;  // output ... model_time: no shift to the time of the fluid
         double out_shift = 0.0;       // the time of the fluid = CORAL's time - out_shift (excitation fluid; set by read)
+        std::string ckpt_file, restart_file;    // checkpoint, restart (empty: none)
+        double ckpt_every = 0.0;      // 0: only at ckpt_at
+        std::vector<double> ckpt_at;
         std::string stats_file;       // statistics <file> (empty: none)
         double stats_from = 0.0;      // statistics ... from <t> (in the time of the output)
         double stats_every = 60.0;    // statistics ... every <s>: the file written anew

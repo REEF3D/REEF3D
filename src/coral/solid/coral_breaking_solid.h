@@ -54,7 +54,9 @@ Architect: Hans Bihs
 // moment but lose their stiffness: two halves that only rest on each other are not held. So the damaged floater can be followed for minutes.
 // 'thaw <t1> <t2>': the finite elements go on from t1 to t2 with the damage that they had (the largest wave: does the hole grow), then
 // they stop again.
-// Not in it: checkpoints.
+//
+// Checkpoints: the finite elements with their cracks, fragments and contacts; the run goes on bit by bit. freeze and thaw can be others in
+// the restart.
 
 #ifndef CORAL_BREAKING_SOLID_H_
 #define CORAL_BREAKING_SOLID_H_
@@ -109,7 +111,8 @@ namespace coral
         void commit(const model&, double t, double dt) override;
         void channel_names(std::vector<std::string>&) const override;
         void channel_values(const model&, double t, std::vector<double>&) const override;
-        bool load_state(const std::vector<double>&, size_t&) override {return false;}
+        void save_state(std::vector<double>&) const override;
+        bool load_state(const std::vector<double>&, size_t&) override;
 
         // before the run; waves null: still water
         void set_water(std::shared_ptr<const wave_kinematics>, const breaking_water_settings&);
@@ -144,6 +147,8 @@ namespace coral
         void load_water(fem_solid&, double t, double h) const;  // the loads for the step from t to t + h
         void inertia(const model&, const std::vector<tied>&, VecX &f) const;
         void water_mass(const std::vector<pose>&);
+        std::unique_ptr<solid_part> elastic_part(const fem_solid&);     // and fnode_
+        template<class S> void state(S&);
         void freeze(const model&, double t);
         void thaw(const model&, double t);
         void start_forces(const std::vector<pose>&, double t);  // at rest in the present state, moving with its interfaces
@@ -195,7 +200,8 @@ namespace coral
         std::vector<int> fnode_;                                // its surface nodes in the finite elements
         std::vector<Vec3> fperm_;                               // lasting displacement of these, axes of the frame
         VecX foff_;                                             // the forces at rest: force (axes of the frame), moment (body axes)
-        struct record {double t; VecX F; std::vector<rigid_body> b;};
+        struct rates {Vec3 x, v, w, vd, wd; Mat3 R;};
+        struct record {double t = 0.0; VecX F; std::vector<rates> b;};
         std::deque<record> last_;                               // the last steps of the finite elements
         std::vector<Vec3> xf_;                                  // positions of all nodes at the last step
         double tquiet_ = 0.0, Dquiet_ = 0.0, tstop_ = 0.0;      // next time to stop

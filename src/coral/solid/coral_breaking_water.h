@@ -101,6 +101,9 @@ namespace coral
         // the water in the compartments as mass on the holders, present level
         void inside_mass(const std::vector<pose>&, std::vector<lump>&) const;
 
+        void save_state(std::vector<double>&) const;            // for a restart
+        bool load_state(const std::vector<double>&, size_t &k, const fem_solid &f);
+
         const std::vector<compartment> &compartments() const {return comp_;}
         double hole_area(int c) const;          // into compartment c
         double wettable_area() const {return area0_;}
@@ -128,6 +131,8 @@ namespace coral
         std::vector<std::array<Vec3,2>> box_;   // of the nodes of the holders, reference
         std::vector<Vec3> c0_;
         std::vector<int> elem_;                 // cell -> element, -1: none
+        std::vector<char> open_;                // cells that are open
+        void topology(const fem_solid &f);      // regions, holes and faces from these
         std::vector<int> reg0_, reg_;           // region of every cell, as built and now
         std::vector<compartment> comp_;
         struct lid {int c, k; Vec3 X, A;};      // compartment, holder, middle and area vector (out of the compartment), reference

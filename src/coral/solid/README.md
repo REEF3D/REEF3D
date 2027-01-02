@@ -23,7 +23,8 @@ through `reef3d/coral_fem_link`. Slender and thin structures belong to `structur
 * `coral_breaking_solid.h/.cpp`: a solid that cracks, yields and breaks as a part of a model (`breaking_solid`): `fem_solid` in its own small
   steps between bodies that move and the implicit steps of the model, with the bodies that strike it (a ship's bow, a dropped object as a
   piece of the mesh). The bodies get exactly the impulse and the work of the solid. After the damage it can go on as an elastic part with the stiffness
-  of what is left (`freeze`), for minutes of a damaged floater, and back to the finite elements for the largest loads (`thaw`). No checkpoints
+  of what is left (`freeze`), for minutes of a damaged floater, and back to the finite elements for the largest loads (`thaw`). Checkpoints with cracks, fragments and the water
+  inside: one collision, several storms
 * `coral_breaking_water.h/.cpp`: the water on it (`solid_water` with its name): pressure on the surface as it is, buoyancy, drag and added mass of fragments
   and debris, flooding of cavities through the holes (orifice flow, a horizontal surface in the listing compartment, its weight and mass on the bodies)
 * `coral_solid_mesh.h/.cpp`: its mesh, from the keywords of `fem.dat` (hexahedra from boxes and STL) or from Gmsh (tetrahedra with 10
@@ -48,7 +49,7 @@ reinforced column, threads and ranks.
 
 ## Planned
 
-* the state of a `breaking_solid` in the checkpoints; breaking waves on it (slamming); air that cannot leave a flooding compartment
+* breaking waves on it (slamming); air that cannot leave a flooding compartment
 * the pressure of a resolved body of REEF3D (`fluid_body`) on the surface of a `solid_part`
 
 ## May include from

@@ -318,6 +318,22 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 }
             }
         }
+        else if(k=="checkpoint")
+        {
+            if(it.t.size() < 2 || it.t[1]=="every" || it.t[1]=="at") it.fail("checkpoint <file> [every <s>] [at <t> ...]");
+            run.ckpt_file = it.t[1];
+            run.ckpt_every = it.get("every", 0.0);
+            if(it.has("every") && !(run.ckpt_every > 0.0)) it.fail("checkpoint: every must be > 0");
+            const int ia = it.find("at");
+            if(ia >= 0)
+                for(int i=ia+1; i<(int)it.t.size() && it.t[i]!="every"; ++i) run.ckpt_at.push_back(it.num(i));
+            if(ia >= 0 && run.ckpt_at.empty()) it.fail("checkpoint: at <t> ...");
+        }
+        else if(k=="restart")
+        {
+            if(it.t.size()!=2) it.fail("restart <file>");
+            run.restart_file = it.t[1];
+        }
         else if(k=="statistics")
         {
             if(it.t.size() < 2 || it.t[1]=="from" || it.t[1]=="every" || it.t[1]=="only")
@@ -5482,7 +5498,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(it.has("origin")) fluid_origin = it.need_vec("origin");
             if(it.has("record")) fluid_record = it.word("record");
         }
-        else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="cable_fatigue" && k!="cable_fatigue_output" && k!="waves" && k!="body" && k!="joint"
+        else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="checkpoint" && k!="restart" && k!="cable_fatigue" && k!="cable_fatigue_output" && k!="waves" && k!="body" && k!="joint"
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="solid" && k!="breaking_solid" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
                 && k!="point" && k!="line_type" && k!="line_contact" && k!="bathymetry" && k!="pile_flow" && k!="rocks" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"

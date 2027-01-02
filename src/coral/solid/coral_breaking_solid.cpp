@@ -24,6 +24,7 @@ Architect: Hans Bihs
 #include"coral/core/coral_model.h"
 #include"coral/core/coral_parallel.h"
 #include"coral/core/coral_rotation.h"
+#include"coral/core/coral_state.h"
 #include"coral/solid/coral_fem_solid.h"
 #include"coral/solid/coral_solid_mesh.h"
 #include"coral/solid/coral_solid_water.h"
@@ -160,6 +161,7 @@ void breaking_solid::initialize(const model &m, double t0)
 {
     static_ = false;
     twin_->initialize(m, t0);
+    if(m.restarting) return;                                // load_state follows
     base_->prepare_damping();
     std::vector<pose> p;
     gather(m, p);
@@ -436,7 +438,11 @@ void breaking_solid::commit(const model &m, double t, double)
         record q;
         q.t = t;
         q.F = mean_;
-        for(int i : ib_) q.b.push_back(m.body(i));
+        for(int i : ib_)
+        {
+            const rigid_body &b = m.body(i);
+            q.b.push_back({b.x, b.v, b.w, b.vd, b.wd, b.R});
+        }
         last_.push_back(q);
         if(last_.size() > 100) last_.pop_front();
     }
@@ -560,19 +566,9 @@ void breaking_solid::water_mass(const std::vector<pose> &p)
 
 // ---- after the damage -------------------------------------------------------------------------------------------------------------
 
-void breaking_solid::freeze(const model &m, double t)
+std::unique_ptr<solid_part> breaking_solid::elastic_part(const fem_solid &f)
 {
-    std::vector<pose> p;
-    gather(m, p);
-    // without what has broken off. The forces: those of the finite elements in the last steps, without their vibrations (below)
-    fem_solid f(*base_);
-    f.remove_loose();
-    if(water_)
-    {
-        water_->frozen();
-        water_->update(f, water_poses(p));
-    }
-    // the elastic part: failed elements and parts that have broken off without stiffness
+    // failed elements and parts that have broken off without stiffness
     solid_mesh s = solid_mesh::from(f);
     const std::vector<solid_mesh::material> mt = s.materials;
     s.materials.clear();
@@ -610,21 +606,43 @@ void breaking_solid::freeze(const model &m, double t)
         s.faces.push_back({q.n[0], q.n[1], q.n[2], q.n[3]});
         for(int i : q.n) if(!seen[i]) {seen[i] = 1; fnode_.push_back(i);}       // the order of solid_part
     }
-    // the bodies in the reference configuration, then here and at rest
+    // the bodies in the reference configuration
+    model r;
+    int nb = 0;
+    for(int i : ib_) nb = std::max(nb, i + 1);
+    r.bodies.resize(nb);
+    for(size_t k=0; k<ib_.size(); ++k)
+        if(ib_[k] >= 0)
+        {
+            rigid_body &b = r.bodies[ib_[k]];
+            b.name = ibname_[k];
+            b.x = xr_[k];
+            b.R = Rr_[k];
+        }
+    auto part = std::make_unique<solid_part>(r, name_, s, si_, 0, 0.0, 0.0, set_.g);
+    part->initialize(r, 0.0);
+    return part;
+}
+
+void breaking_solid::freeze(const model &m, double t)
+{
+    std::vector<pose> p;
+    gather(m, p);
+    // without what has broken off. The forces: those of the finite elements in the last steps, without their vibrations (below)
+    fem_solid f(*base_);
+    f.remove_loose();
+    if(water_)
+    {
+        water_->frozen();
+        water_->update(f, water_poses(p));
+    }
+    std::unique_ptr<solid_part> part = elastic_part(f);
+    // the bodies here and at rest
     model r;
     int nb = 0;
     for(int i : ib_) nb = std::max(nb, i + 1);
     for(int i=0; i<nb; ++i) r.add_body(m.body(i));
-    for(size_t k=0; k<ib_.size(); ++k)
-        if(ib_[k] >= 0) {r.bodies[ib_[k]].x = xr_[k]; r.bodies[ib_[k]].R = Rr_[k];}
-    auto part = std::make_unique<solid_part>(r, name_, s, si_, 0, 0.0, 0.0, set_.g);
-    part->initialize(r, t);
-    for(int i=0; i<nb; ++i)
-    {
-        rigid_body &b = r.bodies[i];
-        b = m.body(i);
-        b.v = b.w = b.vd = b.wd = Vec3::Zero();
-    }
+    for(rigid_body &b : r.bodies) b.v = b.w = b.vd = b.wd = Vec3::Zero();
     std::vector<Vec3> x;
     part->surface_motion(r, x);
     const Mat3 R = frame(p);
@@ -646,7 +664,12 @@ void breaking_solid::freeze(const model &m, double t)
     {
         const record &q = last_[a];
         for(size_t k=0; k<ib_.size(); ++k)
-            if(ib_[k] >= 0) r.bodies[ib_[k]] = q.b[k];
+            if(ib_[k] >= 0)
+            {
+                rigid_body &b = r.bodies[ib_[k]];
+                const rates &c = q.b[k];
+                b.x = c.x; b.R = c.R; b.v = c.v; b.w = c.w; b.vd = c.vd; b.wd = c.wd;
+            }
         VecX g = frozen_forces(r, q.t), fi = VecX::Zero(6*std::max(nb, 1));
         inertia(r, tied_, fi);                                  // of the tied nodes: in the elastic part, not in F
         for(size_t k=0; k<ib_.size(); ++k)
@@ -780,6 +803,71 @@ void breaking_solid::frozen_eval(const model &m, double t, VecX &f) const
     for(size_t k=0; k<ib_.size(); ++k)
         if(ib_[k] >= 0) f.segment<6>(6*ib_[k]) += F.segment<6>(6*k);
     inertia(m, tiedw_, f);
+}
+
+// everything from step to step; what follows from it (elastic part, surface) is made again
+template<class S> void breaking_solid::state(S &s)
+{
+    const auto poses = [&](std::vector<pose> &p) {s.list(p, [&](auto &q){s.m(q.x); s.m(q.v); s.m(q.w); s.m(q.R);});};
+    const auto lumps = [&](std::vector<tied> &p) {s.list(p, [&](auto &q){s.d(q.m); s.m(q.s); s.m(q.J);});};
+    const auto points = [&](std::vector<Vec3> &p) {s.list(p, [&](auto &q){s.m(q);});};
+    s.b(started_);
+    for(double *q : {&tb_, &trun_, &hG_, &miss_, &Fmax_, &tquiet_, &Dquiet_, &tstop_}) s.d(*q);
+    for(VecX *q : {&fn_, &an_, &carry_, &mean_, &Frun_, &lid_, &foff_}) s.m(*q);
+    s.m(G_);
+    for(int *q : {&runs_, &step_runs_, &neroded_, &nfrag_, &wversion_}) s.i(*q);
+    for(long *q : {&nG_, &total_runs_, &nstep_}) s.i(*q);
+    s.i(nthaw_);
+    s.b(failed_);
+    poses(prun_);
+    lumps(tiedw_);
+    s.list(last_, [&](auto &q)
+    {
+        s.d(q.t);
+        s.m(q.F);
+        s.list(q.b, [&](auto &b){s.m(b.x); s.m(b.v); s.m(b.w); s.m(b.vd); s.m(b.wd); s.m(b.R);});
+    });
+    points(fperm_);
+    points(xf_);
+}
+
+void breaking_solid::save_state(std::vector<double> &v) const
+{
+    state_out o{v};
+    o.b(frozen_ != nullptr);
+    o.b(water_ != nullptr);
+    const_cast<breaking_solid*>(this)->state(o);
+    base_->save_state(v);
+    if(water_) water_->save_state(v);
+}
+
+bool breaking_solid::load_state(const std::vector<double> &v, size_t &k)
+{
+    state_in in{v, k};
+    bool fr = false, wet = false;
+    in.b(fr);
+    in.b(wet);
+    if(!in.ok || wet != (water_ != nullptr)) return false;
+    // times that the input may have changed since
+    const double stop = set_.freeze;
+    const bool same = fr && frozen_ && nstep_ > 0;
+    const size_t phase = nthaw_;
+    state(in);
+    k = in.k;
+    if(!in.ok || tied_.size()!=tiedw_.size() || fn_.size()!=6*(long)ib_.size() || !base_->load_state(v, k)) return false;
+    const bool kept = nthaw_==phase;
+    if(!fr) tstop_ = nthaw_==0 ? stop : nthaw_ <= set_.thaw.size() ? set_.thaw[nthaw_-1][1] : tstop_;
+    else for(nthaw_=0; nthaw_ < set_.thaw.size() && set_.thaw[nthaw_][0] < tb_ - 1.0e-9*(1.0 + std::fabs(tb_)); ) ++nthaw_;
+    trial_ = std::make_unique<fem_solid>(*base_);
+    // back within one run (a step that failed): the elastic part is still that one
+    if(!same || !kept) frozen_.reset();
+    if(fr && !frozen_)
+    {
+        frozen_ = elastic_part(*base_);
+        if(fperm_.size()!=fnode_.size()) return false;
+    }
+    tw_ = std::numeric_limits<double>::quiet_NaN();
+    return !water_ || water_->load_state(v, k, *base_);
 }
 
 void breaking_solid::channel_names(std::vector<std::string> &n) const
