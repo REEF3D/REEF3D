@@ -256,6 +256,7 @@ static void test_flood()
     check(s->frozen() && t0 > 0.0 && t0 < 0.5, fmt("the patch fails, hole of %.3f m2 (0.25)", s->water()->hole_area(0)));
     check(std::fabs((tl - t0)/(4.6875/(C*A*std::sqrt(2.0*g*(-zh)))) - 1.0) < 0.03, fmt("water at the hole after %.2f s, Torricelli %.2f s", tl - t0, 4.6875/(C*A*std::sqrt(2.0*g*(-zh)))));
     check(err < 0.15, fmt("the water inside follows the orifice law: largest difference %.3f m3; full after %.1f s", err, tf));
+    check(std::fabs(cp[0].level) < 0.01, fmt("full: the pressure inside is that of the sea, as if the water stood at z = %.4f m", cp[0].level));
     // the failed elements leave their mass at the nodes, which hang on the wall
     std::vector<double> v;
     s->channel_values(m, t, v);
@@ -293,6 +294,7 @@ static void test_list()
     const int b = body(m, "ballast", Md, Vec3(0, 0, -1.5), 2.0e4);
     breaking_solid_settings st;
     st.freeze_quiet = 0.05;
+    st.thaw = {{80.0, 80.2}};                               // in its final position the finite elements once more
     breaking_solid *s = add(m, text, {tie(b, Vec3(-1, -1, -1.75), Vec3(1, 1, -1.75))}, st);
     breaking_water_settings bw;
     s->set_water(nullptr, bw);
@@ -304,12 +306,21 @@ static void test_list()
     timeint ti{timeint_settings()};
     m.initialize(0.0);
     ti.initialize(m, 0.0);
-    double t = 0.0;
+    double t = 0.0, before = 0.0, after = 0.0;
+    int failed = 0, n1 = 0, n2 = 0;
     while(t < 90.0)
     {
         const double h = s->frozen() ? 0.02 : 0.002;
         if(!ti.step(m, t, h)) {check(false, fmt("step at t = %.3f s", t)); return;}
         t += h;
+        // the force on the ballast before, while the finite elements run again
+        if((t > 70.0 && t < 79.9) || !(s->frozen() || t < 50.0))
+        {
+            std::vector<double> v;
+            s->channel_values(m, t, v);
+            if(s->frozen()) {before += v[2]; ++n1; failed = s->solid().n_eroded();}
+            else {after += v[2]; ++n2;}
+        }
     }
     // sinkage and trim with the end compartment open to the sea: weight and buoyancy in line (points, the axes of the box)
     double zk = -1.5, th = 0.0;
@@ -351,6 +362,9 @@ static void test_list()
     const double zq = (q.x + q.R*Vec3(0, 0, -0.5))(2), tq = log_so3(q.R)(1);
     const auto &cp = s->water()->compartments();
     check(s->frozen(), "the finite elements have stopped");
+    before /= n1;
+    after /= std::max(n2, 1);
+    check(n2 > 50 && std::fabs(after/before - 1.0) < 2.0e-3 && s->solid().n_eroded()==failed, fmt("once more for 0.2 s in this position: force %.2f kN, before %.2f kN, %.0f more elements failed", after/1e3, before/1e3, s->solid().n_eroded() - failed));
     check(cp[0].water + cp[1].water > 5.0 && std::min(cp[0].water, cp[1].water)==0.0, fmt("water in one compartment: %.2f m3 of %.2f m3", std::max(cp[0].water, cp[1].water), Vc));
     check(std::fabs(tq/th - 1.0) < 0.03, fmt("trim %.3f deg, lost buoyancy %.3f deg", tq*180.0/M_PI, th*180.0/M_PI));
     check(std::fabs(zq - zk) < 0.02, fmt("keel at z = %.4f m, lost buoyancy %.4f m", zq, zk));
