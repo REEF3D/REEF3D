@@ -207,7 +207,8 @@ public:
     bool has_sweep() const {return sset;}
     // 0127: before sweep_init: sw_cg() and sw_cu() with n rows after those of the slots (the c_g and currents of the cells
     // next to a refinement boundary as their own grid has them)
-    void sweep_rows(int n) {xrow = n;}
+    // 0165: so: sw_nb() with 8 more entries per slot, the cells of the second-order fluxes (A 796 2)
+    void sweep_rows(int n, bool so) {xrow = n; nbs = so ? 20 : 12;}
     virtual bool sweep_pools(float *Npool, size_t nN, const float *N0pool, size_t nN0, std::string &err) = 0;
     virtual float *sw_bnd(int nspec) = 0;
     int *sw_off() {return poff;}
@@ -317,7 +318,7 @@ protected:
     int *pcapS = nullptr;
     bool mpdia = false;
     bool sset = false, gather = false, qread = false;
-    int nslot = 0, xrow = 0;
+    int nslot = 0, xrow = 0, nbs = 12;      // nbs: entries of sw_nb() per slot
     bool mp = false;
     double bytes = 0.0;
 };

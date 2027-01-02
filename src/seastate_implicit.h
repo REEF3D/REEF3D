@@ -89,6 +89,10 @@ cell in its grid says on a uniform grid. Device sweeps only (N 60).
         edge of the domain); 4..7 the second cell of the face (>= 0: the
         mean of both, -2: half of the first, -1: the first alone); 8..11
         the row of c_g, U, V of the neighbour (>= n: xcg, xuv), -1 none
+  so    8 per cell, second-order fluxes (A 796 2; empty: first order):
+        the cells next to it and two away (W, E, S, N, WW, EE, SS, NN)
+        that seastate_implicit::usable takes on the grid of the cell:
+        >= 0 a cell, -2 one with zero spectrum, -1 none (0165)
   side  (side of the domain, cell along it)
   xcg, xuv  c_g (nsig) and U, V of the rows n, n+1, ...
   diag, start  per quadrant the cells in the order of the sweep and the
@@ -99,7 +103,7 @@ cell in its grid says on a uniform grid. Device sweeps only (N 60).
 struct seastate_topology
 {
     int n = 0, nx = 0;                  // cells, rows after them
-    std::vector<int> nb;
+    std::vector<int> nb, so;
     std::vector<std::pair<int,int>> side;
     std::vector<float> xcg, xuv;
     std::vector<float> rdx, rdy;        // 1/dx, 1/dy of a cell
