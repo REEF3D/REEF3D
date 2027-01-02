@@ -31,6 +31,7 @@ Architect: Hans Bihs
 #include"sflow_device_kernels.h"
 #include"sflow_device_si_kernels.h"
 #include"hydro_sflow.h"
+#include"hydro_sflow_sewer.h"
 #include"host_threads.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -44,8 +45,8 @@ std::string sflow_device::hydro_unsupported(lexer *p,fdm2D *b)
 
     if(p->geo_mb>0)
     return "REEF3D::HYDRO on multi-block grids (G 50 1)";
-    if(p->R120>0)
-    return "the pipe network of REEF3D::HYDRO (R 120)";
+    if(b->hydro->sewer!=nullptr && b->hydro->sewer->leaves!=nullptr)
+    return "the leaves on the ground of REEF3D::HYDRO (hydro_sewer_inlets.dat: leaves, tree)";
     if(p->R130>0)
     return "the groundwater of REEF3D::HYDRO (R 130)";
     if(p->R50>1)
@@ -66,6 +67,7 @@ void sflow_device::hydro_begin(lexer *p,fdm2D *b)
     //  (an abstraction: a source with a negative discharge, or one that can become negative)
     hloss=b->hydro!=nullptr && (P.hev>0.0 || P.inf>0 || p->R40>0);
     hyd=b->hydro!=nullptr;
+    nhx=(b->hydro!=nullptr && b->hydro->sewer!=nullptr) ? b->hydro->sewer->exchange_cells() : 0;
     P.hsg=sgh!=nullptr ? (hloss ? 2 : 1) : 0;
 }
 
@@ -73,6 +75,9 @@ long sflow_device::hydro_bytes(int a,long w) const
 {
     if(a==SFA_HSR)
     return hyd ? 2L*N*w : w;
+
+    if(a==SFA_HXC)
+    return 4L*std::max(nhx,1)*w;
 
     return hloss ? 11L*N*w : w;
 }
@@ -119,12 +124,57 @@ void sflow_device::hydro_sink(int E,int L)
     return;
 
     const bool sg=sgh!=nullptr;
-    const int a[12]={E,L,SFA_DEP,SFA_HSR,SFA_HYP,sg ? SIA_SGW : SFA_FC,sg ? SIA_SGD : SFA_FC,sg ? SIA_SGCI : SFA_FC,sg ? SIA_SGCV : SFA_FC,
-                     sg ? SIA_SGM : SFA_FC,SFA_WET0,SFA_WET1};
-    launch(SFK_HSINK,a,12,ny,nx);
+    const int a[17]={E,L,SFA_DEP,SFA_HSR,SFA_HYP,sg ? SIA_SGW : SFA_FC,sg ? SIA_SGD : SFA_FC,sg ? SIA_SGCI : SFA_FC,sg ? SIA_SGCV : SFA_FC,
+                     sg ? SIA_SGM : SFA_FC,SFA_WET0+wc,SFA_UH0,SFA_VH0,SFA_U,SFA_V,SFA_UH2,SFA_VH2};
+    launch(SFK_HSINK,a,17,ny,nx);
+}
+
+//  the pipe network (hydro_sflow::device_exchange): the device stops after the losses of the step, before the wetting and drying
+//  sweep; flip: the semi-implicit step, the level of the end of the step is not the current one yet
+void sflow_device::hydro_here(bool flip)
+{
+    if(!hydro_step)
+    return;
+
+    wait();
+
+    if(flip)
+    le=1-le;
+
+    hydro_step();
+
+    if(flip)
+    le=1-le;
+}
+
+void sflow_device::hydro_add(const std::vector<std::array<double,4>> &c)
+{
+    if(c.empty())
+    return;
+
+    for(size_t m=0;m<c.size();++m)
+    for(int k=0;k<4;++k)
+    set(SFA_HXC,4*(long)m+k,c[m][k]);
+
+    const int E=SFA_ETA0+(si ? le : 0), L=SFA_EL0+(si ? le : 0);
+    const bool sg=sgh!=nullptr;
+    const int a[14]={SFA_HXC,E,L,SFA_UH0,SFA_VH0,(nh || xnh) ? NHA_WH : SFA_UH0,sg ? SIA_SGW : SFA_FC,sg ? SIA_SGD : SFA_FC,sg ? SIA_SGCI : SFA_FC,
+                     sg ? SIA_SGCV : SFA_FC,sg ? SIA_SGM : SFA_FC,SFA_WET0+wc,SFA_U,SFA_V};
+    P.pass=(nh || xnh) ? 1 : 0;
+    launch(SFK_HADD,a,14,(int)c.size(),1);
+    P.pass=0;
 }
 
 //  ------------------------------------------------- the host (the device has been waited for)
+void sflow_device::hydro_get(int i,int j,double *v) const
+{
+    const long q=(long)(i+3)*nj + j+3;
+    v[0]=hydro_depth(i,j);
+    v[1]=get(SFA_UH0,q);
+    v[2]=get(SFA_VH0,q);
+    v[3]=(nh || xnh) ? get(NHA_WH,q) : 0.0;
+}
+
 //  the rates of the cells beside the uniform rain: S all sources but the points, R the rain (layout of the lexer)
 void sflow_device::hydro_field(const double *S,const double *R)
 {

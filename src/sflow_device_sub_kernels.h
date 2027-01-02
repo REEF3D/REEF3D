@@ -637,7 +637,7 @@ SFL_INL void sgs_eta(const sfl_par P, int j, int i, const device sfr *eta, const
     const sfr lq = dry==1 ? ci[6*q+4] : lo;
     const sfr h = dry==1 ? 0.0f : sgt_h(ci,q,so,lq);
     const sfr v = sgt_volume(ci,cv,q,h);
-    const int w = (dry==0 && h>P.a244) ? 1 : 0;
+    const int w = (dry==0 && h>P.hop) ? 1 : 0;
 
     etao[q] = so;
     elo[q] = lq;
@@ -888,22 +888,83 @@ SFL_INL void sfl_hloss(const sfl_par P, int q, device sfr *eta, device sfr *el, 
 
 SFL_INL void sfl_hsink(const sfl_par P, int j, int i, device sfr *eta, device sfr *el, const device sfr *dep,
                        const device sfr *hsr, device sfr *hyp, device sfr *wl, device sfr *dpe,
-                       const device sfr *ci, const device sfr *cv, device sfr *em, device sfl_u8 *w0, device sfl_u8 *w1)
+                       const device sfr *ci, const device sfr *cv, device sfr *em, device sfl_u8 *wt,
+                       device sfr *uh, device sfr *vh, device sfr *U, device sfr *V, device sfr *us, device sfr *vs)
 {
     const int q = sfl_q(i,j,P.nj);
 
     if(hsr[2*q]<0.5f)
     return;
 
-    sfl_hloss(P,q,eta,el,dep,hyp,wl,dpe,ci,cv);
-
-    //  subgrid bathymetry: the wet flag and the largest level with the water that is left (sflow_eta::depth_update)
+    //  subgrid bathymetry: the velocities before the losses, for the face velocities of the outputs (sflow_device::faces_before)
     if(P.hsg!=0)
     {
-        const int w = sgt_h(ci,q,eta[q],el[q])>P.a244 ? 1 : 0;
+        us[q] = U[q];
+        vs[q] = V[q];
+    }
+
+    sfl_hloss(P,q,eta,el,dep,hyp,wl,dpe,ci,cv);
+
+    //  subgrid bathymetry: the wet flag and the largest level with the water that is left, no velocity where none is left
+    //  (sflow_eta::depth_update)
+    if(P.hsg!=0)
+    {
+        const int w = sgt_h(ci,q,eta[q],el[q])>P.hop ? 1 : 0;
         em[q] = w==1 ? sfl_max(em[q],eta[q] + el[q]) : em[q];
-        w0[q] = sfl_u8(w);
-        w1[q] = sfl_u8(w);
+        wt[q] = sfl_u8(w);
+
+        if(w==0)
+        {
+            uh[q] = 0.0f;
+            vh[q] = 0.0f;
+            U[q] = 0.0f;
+            V[q] = 0.0f;
+        }
+    }
+}
+
+//  the exchange with the pipe network (R 120; hydro_sflow_sewer::step): the cells of the list hx get the water hx[2] [m], what
+//  leaves takes its momentum with it (the factor hx[3])
+SFL_INL void sfl_hadd(const sfl_par P, int k, const device sfr *hx, device sfr *eta, device sfr *el, device sfr *uh, device sfr *vh,
+                      device sfr *wh, device sfr *wl, device sfr *dpe, const device sfr *ci, const device sfr *cv, device sfr *em,
+                      device sfl_u8 *wt, device sfr *U, device sfr *V)
+{
+    const int q = sfl_q(int(hx[4*k]),int(hx[4*k+1]),P.nj);
+    const sfr v = hx[4*k+2], f = hx[4*k+3];
+    const sfr dh = P.hsg!=0 ? sgt_dlevel(ci,cv,q,sfl_max(sgt_h(ci,q,eta[q],el[q]),0.0f),v).d : v;
+
+    //  the level in two numbers
+    const sfr b = eta[q];
+    const sfr t = b + dh;
+    const sfr bb = t - b;
+    const sfr r = (b - (t - bb)) + (dh - bb);
+
+    eta[q] = t;
+    el[q] = (P.mode&2)!=0 ? el[q] + r : 0.0f;
+
+    uh[q] = f*uh[q];
+    vh[q] = f*vh[q];
+    if(P.pass!=0) wh[q] = f*wh[q];
+
+    //  subgrid bathymetry: the water of the cell, the wet flag and the largest level (sflow_eta::depth_update)
+    if(P.hsg!=0)
+    {
+        const sfr h = sgt_h(ci,q,eta[q],el[q]);
+        const sfr w = sgt_volume(ci,cv,q,h);
+        const int s = h>P.hop ? 1 : 0;
+
+        wl[q] = w;
+        dpe[q] = (w - eta[q]) - el[q];
+        em[q] = s==1 ? sfl_max(em[q],eta[q] + el[q]) : em[q];
+        wt[q] = sfl_u8(s);
+
+        if(s==0)
+        {
+            uh[q] = 0.0f;
+            vh[q] = 0.0f;
+            U[q] = 0.0f;
+            V[q] = 0.0f;
+        }
     }
 }
 

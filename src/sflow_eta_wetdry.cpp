@@ -37,10 +37,13 @@ void sflow_eta::wetdry(lexer* p, fdm2D* b, ghostcell* pgc, slice &WL)
     
     if(sub)
     {
+        // (REEF3D::HYDRO: a cell whose soil takes the water down to the film is dry, not by the round-off of its level wet or dry)
+        const double film = hydro_sflow::wetting(p) ? wd_criterion*(1.0 + 1.0e-6) : wd_criterion;
+
         SLICELOOP4
         {
         p->wet_n[IJ] = p->wet[IJ];
-        p->wet[IJ] = temp[IJ] = (WL(i,j)>0.0 && b->sg->level(i,j,WL(i,j)) - b->sg->low(i,j) > wd_criterion) ? 1 : 0;
+        p->wet[IJ] = temp[IJ] = (WL(i,j)>0.0 && b->sg->level(i,j,WL(i,j)) - b->sg->low(i,j) > film) ? 1 : 0;
         }
         
         SLICEBASELOOP

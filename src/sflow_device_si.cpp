@@ -808,6 +808,7 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
         lxp=p;
         sub_step();
         hydro_sink(SFA_ETA0+le,SFA_EL0+le);
+        hydro_here(false);
         tu_step(SFA_ETA0+le,SFA_EL0+le,SFA_WET0+wc);
         return;
     }
@@ -1275,6 +1276,7 @@ void sflow_device::si_finish()
 
     //  REEF3D::HYDRO: evaporation, infiltration, abstraction
     hydro_sink(SFA_ETA0+1-le,SFA_EL0+1-le);
+    hydro_here(true);
 
     //  turbulence (A 260)
     tu_step(SFA_ETA0+1-le,SFA_EL0+1-le,SFA_WET0+1-wc);

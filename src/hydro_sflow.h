@@ -194,6 +194,7 @@ public:
     // SFLOW on a device (N 60; hydro_sflow_device.cpp): the rates of the step to it, the volumes and fields from it
     void device_start(lexer*, fdm2D*, sflow_device*);
     void device_prepare(lexer*, fdm2D*, ghostcell*, sflow_device*);
+    void device_exchange(lexer*, fdm2D*, ghostcell*, sflow_device*);
     void device_step(lexer*);
     void device_fields(lexer*, sflow_device*);
     void device_budget(lexer*, fdm2D*, ghostcell*, sflow_device*);
