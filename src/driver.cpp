@@ -58,7 +58,7 @@ driver::driver(int& argc, char **argv)
 
 	if(p->mpirank==0)
     {
-    cout<<endl<<"REEF3D (c) 2008-2026 Hans Bihs"<<endl;
+    cout<<endl<<"REEF3D (c) 2008-2027 Hans Bihs"<<endl;
     sprintf(version,"v_270102");
     cout<<endl<<":: Open-Source Hydrodynamics" <<endl;
     cout<<endl<<version<<endl;
