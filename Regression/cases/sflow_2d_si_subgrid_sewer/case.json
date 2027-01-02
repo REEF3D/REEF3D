@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_si_subgrid_ground",
+ "np": 1,
+ "steps": 300,
+ "ctrl_set": {
+  "R 130": "0",
+  "R 30": "1"
+ },
+ "ctrl_add": [
+  "R 31 20.0"
+ ],
+ "description": "sflow_2d_si_subgrid_ground without the groundwater, infiltration at 20 mm/h: a pipe network under subgrid bathymetry on a grid of 20 x 10 cells.",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "subgrid"
+ ],
+ "covers": [
+  "hydro_sflow_sewer with sflow_subgrid"
+ ],
+ "architect": "Hans Bihs"
+}

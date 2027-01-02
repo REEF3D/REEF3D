@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 20,
+ "description": "3D: a column of water falls into a basin with a hollow block full of water below the surface, F 81 1, N 40 5, closed faces in the solids (D 32 2, the default of F 81 with solids): the chamber has no free surface and no open boundary, its pressure level is set in one cell (poisson_regions_pin). The CPU twin of cfd_3d_closed_chamber_pic1_n60_2 (Metal GPU/PIC patch 0020)",
+ "tags": [
+  "3d",
+  "cfd",
+  "pic",
+  "solid"
+ ],
+ "covers": [
+  "poisson_regions_pin with the single phase",
+  "solid_closed.h: D 32 2"
+ ],
+ "architect": "Hans Bihs"
+}

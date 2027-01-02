@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_hydro_sewer_si",
+ "np": 1,
+ "steps": 240,
+ "same_as": "sflow_2d_hydro_sewer_si",
+ "same_as_rtol": 1e-06,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "description": "sflow_2d_hydro_sewer_si on the reference device (N 60 3): gullies, covers thrown off, the exchange with the pipe network between the losses and the sweep of the step; regression.py ranks: the state and the budgets as on the CPU (needs patch Metal GPU/SFLOW/0106).",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::hydro_here, hydro_add, sfl_hadd"
+ ],
+ "architect": "Hans Bihs"
+}

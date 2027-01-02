@@ -1,0 +1,25 @@
+{
+ "base": "sflow_2d_curv_hydro_lake_island_si",
+ "np": 1,
+ "steps": 60,
+ "ctrl_add": [
+  "R 120 1"
+ ],
+ "files": [
+  "hydro_sewer.inp",
+  "hydro_sewer_inlets.dat"
+ ],
+ "description": "sflow_2d_curv_hydro_lake_island_si with a pipe network (R 120 1): gullies, open manholes and an outfall on the cell areas of a curvilinear grid.",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "curvilinear"
+ ],
+ "covers": [
+  "hydro_sflow_sewer on the curvilinear grid"
+ ],
+ "architect": "Hans Bihs"
+}

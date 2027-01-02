@@ -1,0 +1,32 @@
+{
+ "base": "sflow_2d_hydro_sewer_ckpt_n60_3",
+ "np": 1,
+ "steps": 240,
+ "same_as": "sflow_2d_hydro_sewer_ckpt_n60_3",
+ "chain": [
+  {
+   "case": "sflow_2d_hydro_sewer_ckpt_n60_3",
+   "copy": [
+    "REEF3D_Checkpoint",
+    "REEF3D_SFLOW_Log"
+   ]
+  }
+ ],
+ "ctrl_set": {
+  "I 45": "120"
+ },
+ "description": "the restart of sflow_2d_hydro_sewer_ckpt_n60_3 from its checkpoint at step 120; regression.py ranks: the final state and the budgets as those of the uninterrupted run (needs patch Metal GPU/SFLOW/0106).",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "checkpoint",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::restore, hydro_sflow_sewer::ckpt_restore"
+ ],
+ "architect": "Hans Bihs"
+}

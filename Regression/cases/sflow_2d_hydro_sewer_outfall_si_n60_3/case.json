@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_hydro_sewer_outfall_si",
+ "np": 1,
+ "steps": 240,
+ "same_as": "sflow_2d_hydro_sewer_outfall_si",
+ "same_as_rtol": 1e-05,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "description": "sflow_2d_hydro_sewer_outfall_si on the reference device (N 60 3): the outfall in a cell of the grid (needs patch Metal GPU/SFLOW/0106).",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::hydro_here, hydro_add, sfl_hadd"
+ ],
+ "architect": "Hans Bihs"
+}

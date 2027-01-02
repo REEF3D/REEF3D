@@ -1,0 +1,24 @@
+{
+ "base": "sflow_2d_si_subgrid_sewer",
+ "np": 1,
+ "steps": 300,
+ "same_as": "sflow_2d_si_subgrid_sewer",
+ "same_as_rtol": 1e-06,
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "description": "sflow_2d_si_subgrid_sewer on the reference device (N 60 3) (needs patch Metal GPU/SFLOW/0106).",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "subgrid",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::hydro_here, hydro_add, sfl_hadd with the subgrid tables"
+ ],
+ "architect": "Hans Bihs"
+}

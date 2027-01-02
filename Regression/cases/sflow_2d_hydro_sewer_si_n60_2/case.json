@@ -1,0 +1,23 @@
+{
+ "base": "sflow_2d_hydro_sewer_si",
+ "np": 1,
+ "steps": 240,
+ "same_as": "sflow_2d_hydro_sewer_si",
+ "same_as_rtol": 0.0001,
+ "ctrl_add": [
+  "N 60 2"
+ ],
+ "description": "sflow_2d_hydro_sewer_si on the reference device in single precision (N 60 2) (needs patch Metal GPU/SFLOW/0106).",
+ "tags": [
+  "2d",
+  "sflow",
+  "hydro",
+  "sewer",
+  "semi_implicit",
+  "device"
+ ],
+ "covers": [
+  "sflow_device::hydro_here, hydro_add, sfl_hadd"
+ ],
+ "architect": "Hans Bihs"
+}

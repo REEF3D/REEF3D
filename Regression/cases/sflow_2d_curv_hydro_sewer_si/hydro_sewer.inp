@@ -1,0 +1,20 @@
+[TITLE]
+;; Two manholes and a pipe under the shallow end of a curvilinear basin, the outfall in a cell
+;; Architect: Hans Bihs
+[OPTIONS]
+FLOW_UNITS CMS
+[JUNCTIONS]
+M1  -1.0 2.0 0 0 0
+M2  -1.2 2.2 0 0 0
+[OUTFALLS]
+O1  -1.4  FREE  NO
+[CONDUITS]
+P1  M1 M2  10  0.013  0 0
+P2  M2 O1  12  0.013  0 0
+[XSECTIONS]
+P1  CIRCULAR 0.3 0 0 0
+P2  CIRCULAR 0.3 0 0 0
+[COORDINATES]
+M1  6 6
+M2  15 6
+O1  26 6

@@ -1,0 +1,20 @@
+[TITLE]
+;; Two manholes and a pipe under the channel of the coupled valley, the outfall in a cell
+;; Architect: Hans Bihs
+[OPTIONS]
+FLOW_UNITS CMS
+[JUNCTIONS]
+M1  15.0 3.0 0 0 0
+M2  13.0 3.0 0 0 0
+[OUTFALLS]
+O1  12.5  FREE  NO
+[CONDUITS]
+P1  M1 M2  200  0.013  0 0
+P2  M2 O1  200  0.013  0 0
+[XSECTIONS]
+P1  CIRCULAR 0.8 0 0 0
+P2  CIRCULAR 0.8 0 0 0
+[COORDINATES]
+M1  700 55
+M2  900 55
+O1  1100 55
