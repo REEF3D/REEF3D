@@ -291,6 +291,10 @@ public:
     virtual void* aux(int id,long bytes)=0;
     //  memory of the caller (page aligned) as number id; p null: number id is given back. false: the device cannot use it
     virtual bool aux_use(int id,void *p,long bytes)=0;
+    //  the regular columns of level 0 without their rows, from the numbers in aux id (rmg_dxlay: mc, plane 4 = 0 for every
+    //  other column, and ml), as with rmg_level_desc::mf 2; act 2 in these columns before coarsen(). id -1: the rows of
+    //  every column. Up to 64 layers
+    void set_columns(int id,const rmg_dxlay &D=rmg_dxlay()){colid=id; cold=D;}
     //  the kernels of the outer iteration are available (Metal: a library of their own, compiled on the first call)
     virtual bool dx_ready(std::string &) {return true;}
 
@@ -434,6 +438,10 @@ protected:
     //  the partial sums (RMG_KD) of s added to those of this device
     virtual void k_kadd(reefmg_device *s)=0;
     reefmg_device *mst=this;     //  join: the device with the scalars
+    //  set_columns
+    int colid=-1;
+    rmg_dxlay cold;
+    bool cols(int l) const {return l==0 && colid>=0;}
     //  zero: first half-sweep from u = 0 (the other colour not read, set to 0)
     virtual void k_smooth(int l,int colour,int zero)=0;
     virtual void k_restrict(int l)=0;        // f(l+1) = R (f - A u)(l), u(l+1) = 0

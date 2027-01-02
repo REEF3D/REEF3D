@@ -1169,6 +1169,67 @@ inline void rmg_apply_mf(const rmg_lp P, int m, int r, int k, int mode,
     y[q] = (mode!=0) ? f[q] - a : a;
 }
 
+//  rmg_apply_mask of one column, all its layers in one thread, with rmg_resid_at_mf's couplings (rmg_mf_row written out: the
+//  numbers of the column loaded once)
+inline void rmg_apply_mask_mf(const rmg_lp P, int m, int r, int mode,
+                              const device float *f, const device float *u, device float *y,
+                              const device float *cp, const device float *cn,
+                              const device float *cs, const device float *cw,
+                              const device float *ce, const device float *ct,
+                              const device float *cb, const device unsigned char *lf,
+                              const device float *mc, const device float *ml)
+{
+    if(m>=P.hh)
+    return;
+    const rmg_ijk x = rmg_cell(m,r,0,P.ny);
+    if(!x.ok || x.i>=P.nx)
+    return;
+    const int sk = P.sk, nz = P.nz;
+    const int qc = rmg_q(x.i,x.j,0,P.hh,P.si,sk);
+    const float hxy = mc[4*sk+qc];
+    if(hxy<=0.0f)
+    {
+        for(int k=0; k<nz; ++k)
+        rmg_apply_mask(P,m,r,k,mode,f,u,y,cp,cn,cs,cw,ce,ct,cb,lf);
+        return;
+    }
+
+    const int o = (1-2*x.c)*P.hh;
+    const int dn = P.si+o, ds = o-P.si, dw = o+x.b, de = o+x.b-1;
+    const float mn = mc[qc], ms = mc[sk+qc], mw = mc[2*sk+qc], me = mc[3*sk+qc];
+    const float g = mc[5*sk+qc], d = mc[6*sk+qc], e = mc[7*sk+qc], a = mc[8*sk+qc], b = mc[9*sk+qc];
+    const float rp = mc[16*sk+qc], rb = mc[17*sk+qc];
+
+    float um = 0.0f, uc = u[qc];
+    for(int k=0; k<nz; ++k)
+    {
+        const int q = qc + k*sk;
+        const float up = (k<nz-1) ? u[q+sk] : 0.0f;
+        float v;
+        if(k==0)
+        v = mc[10*sk+qc]*uc + mc[11*sk+qc]*u[q+dn] + mc[12*sk+qc]*u[q+ds]
+                            + mc[13*sk+qc]*u[q+dw] + mc[14*sk+qc]*u[q+de] + mc[15*sk+qc]*up;
+        else
+        {
+            const float s = ml[k];
+            const float s2 = g + s*(d + s*e);
+            const float t1 = s2*ml[nz+k];
+            const float t2 = s2*ml[2*nz+k];
+            const float t3 = (a + s*b)*ml[3*nz+k];
+            float p = hxy + t1 + t2, c = -(t2 - t3);
+            if(k==nz-1 && (rp!=0.0f || rb!=0.0f))
+            {
+                p += rp;
+                c += rb + mc[18*sk+qc] + mc[19*sk+qc];
+            }
+            v = p*uc + mn*u[q+dn] + ms*u[q+ds] + mw*u[q+dw] + me*u[q+de] - (t1 + t3)*up + c*um;
+        }
+        y[q] = (lf[q]==0) ? 0.0f : ((mode!=0) ? f[q] - v : v);
+        um = uc;
+        uc = up;
+    }
+}
+
 //  w = c0 w + c1 a + c2 b at entry t; w is not read if c0 = 0
 inline void rmg_axpy3(const rmg_vp V, unsigned t, device float *w,
                       const device float *a, const device float *b)

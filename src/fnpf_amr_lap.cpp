@@ -21,6 +21,7 @@ Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"fnpf_amr.h"
+#include"reefmg_composite.h"
 #include"reef3d_mpmd.h"
 #include"lexer.h"
 #include"fdm_fnpf.h"
@@ -441,6 +442,8 @@ void fnpf_amr::lap_prepare(ghostcell *pgc)
     }
     comp_store();
     compnew = true;
+    if(comp!=nullptr)
+    comp->leave();
 
     // level 0: all rows of the rank grid, 7-point part (X 36, a window without level 0: none)
     if(!lap_nol0 && !(sy==0 && xz_keep(xz0key,xz0on,wkey)))

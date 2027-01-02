@@ -199,6 +199,12 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
         full = true;
     }
 
+    // the regular columns without rows on the device either: its kernels form the couplings from the numbers (as N 27).
+    // REEF3D_FNPF_AMR_MF=0: the rows made there once per preparation (k_dx_coef)
+    static const bool mfoff = (getenv("REEF3D_FNPF_AMR_MF")!=nullptr && getenv("REEF3D_FNPF_AMR_MF")[0]=='0');
+    const bool colon = out && K<=64 && !mfoff;
+    const unsigned char areg = colon ? 2 : 1;
+
     if(out && p0->mpirank==0)
     for(int l=0; l<=maxlev; ++l)
     {
@@ -313,10 +319,11 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
                     {
                         full = true;
                         for(int kk=0; kk<K; ++kk)
-                        if(act[d0+kk*sk]!=1)
+                        if(act[d0+kk*sk]!=areg)
                         {
-                            act[d0+kk*sk] = 1;
+                            if(act[d0+kk*sk]==0)
                             changed = true;
+                            act[d0+kk*sk] = areg;
                         }
                         G.hz[ic] = 1;
                     }
@@ -414,7 +421,11 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
             {
                 G.hz[ic0+jj] = 0;
                 if(out)
-                cls[o[jj]] = 0;
+                {
+                    cls[o[jj]] = 0;
+                    mc[size_t(F::hxy)*sk+o[jj]] = 0.0f;
+                    G.nb[ic0+jj] = 0;
+                }
             }
 
             for(int kk=0; kk<K; ++kk)
@@ -426,8 +437,9 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
 
                 if(act[d]!=(on ? 1 : 0))
                 {
-                    act[d] = on ? 1 : 0;
+                    if((act[d]!=0)!=on)
                     changed = true;
+                    act[d] = on ? 1 : 0;
                 }
 
                 if(on)
@@ -516,7 +528,7 @@ void fnpf_amr::comp_rows(ghostcell *pgc)
     if(out)
     comp_list();
 
-    comp->coarsen(changed,out ? (full ? 2 : 1) : 0);
+    comp->coarsen(changed,colon ? 3 : (out ? (full ? 2 : 1) : 0));
     compnew = false;
 }
 

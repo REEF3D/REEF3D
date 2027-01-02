@@ -82,8 +82,11 @@ public:
     //  leaf flag of this rank has changed since the last call, or the device was used by the core of level 0 meanwhile
     //  (the vectors are cleared then)
     //  numbers: the couplings of the regular columns from their numbers in the memory of the outer iteration, 1 those that
-    //  change in time, 2 all (a column has become regular); 0: the ranks have written them
+    //  change in time, 2 all (a column has become regular); 0: the ranks have written them; 3: none, the kernels take the
+    //  regular columns (act 2, the others with plane 4 of dx_mc 0) from their numbers (reefmg_device::set_columns)
     void coarsen(bool changed,int numbers=0);
+    //  the device of level 0 goes back to the core's own solves (reefmg_core)
+    void leave();
 
     //  A e = f (RMG_F of all levels, 0 at the unknowns that are no leaves) to the reduction tol; e in RMG_U.  The
     //  iterations; rel: the reduction reached (single precision).  kind 0, 1: of two kinds of solve with their own

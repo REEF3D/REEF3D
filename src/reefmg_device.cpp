@@ -204,7 +204,7 @@ bool reefmg_device::tile_plan(int l,int nuse,int n,int col,bool zero,int mode,rm
     if(tile==0 || sides>=0 || n<=0 || l+1>=nuse || perx || pery || kgate>=0)
     return false;
     const rmg_level_desc &d=desc[l], &c=desc[l+1];
-    if(c.rx!=2 || c.ry!=2 || (long)d.nx*d.ny<tilemin)
+    if(c.rx!=2 || c.ry!=2 || (long)d.nx*d.ny<tilemin || cols(l))
     return false;
     const int H=(mode==0)? (zero? n : n+1) : n;
     int W=(int)std::sqrt(32768.0/(4.0*d.nz));
@@ -993,20 +993,23 @@ namespace
         char* X(int id,long o){return (char*)aux(id,0)+o;}
         rmg_kern::rmg_h* H(int l,int a){return (rmg_kern::rmg_h*)arr(l,a);}
         unsigned char* A(int l){return (unsigned char*)arr(l,RMG_ACT);}
+        //  the numbers of the regular columns and the layers of level 0 (desc mf, set_columns)
+        float* MC(){return cols(0)? (float*)X(colid,cold.mc) : F(0,RMG_MC);}
+        float* ML(){return cols(0)? (float*)X(colid,cold.ml) : F(0,RMG_ML);}
 
         //  the grids of reefmg_device_kernels.h: (m, row-colour, layer)
         void k_smooth(int l,int colour,int zero) override
         {
             if(gated()) return;
             const rmg_kern::rmg_lp P=lp(l);
-            if(l==0 && desc[0].mf)
+            if(l==0 && (desc[0].mf || cols(0)))
             {
                 for(int i=0;i<P.nx;++i)
                 for(int m=0;m<P.hh;++m)
                 rmg_kern::rmg_smooth_mf(P,colour,m,i,zero,F(l,RMG_F),F(l,RMG_U),H(l,RMG_HN),H(l,RMG_HS),
                                         H(l,RMG_HW),H(l,RMG_HE),H(l,RMG_HB),H(l,RMG_HC),F(l,RMG_TI),A(l),
                                         F(l,RMG_N),F(l,RMG_S),F(l,RMG_W),F(l,RMG_E),F(l,RMG_B),F(l,RMG_TC),
-                                        F(l,RMG_MC),F(l,RMG_ML));
+                                        MC(),ML());
                 return;
             }
             for(int i=0;i<P.nx;++i)
@@ -1052,10 +1055,10 @@ namespace
             for(int k=0;k<T.nz;++k)
             for(int r=0;r<2*T.cnx;++r)
             for(int m=0;m<T.chh;++m)
-            if(l==0 && desc[0].mf==2)
+            if(l==0 && (desc[0].mf==2 || cols(0)))
             rmg_kern::rmg_restrict_residual_mf(T,P,m,r,k,F(l,RMG_F),F(l,RMG_U),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                                F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l+1,RMG_F),F(l+1,RMG_U),
-                                               F(l,RMG_MC),F(l,RMG_ML));
+                                               MC(),ML());
             else
             rmg_kern::rmg_restrict_residual(T,P,m,r,k,F(l,RMG_F),F(l,RMG_U),F(l,RMG_P),F(l,RMG_N),F(l,RMG_S),
                                             F(l,RMG_W),F(l,RMG_E),F(l,RMG_T),F(l,RMG_B),F(l+1,RMG_F),F(l+1,RMG_U));
@@ -1082,7 +1085,7 @@ namespace
                                   A(l),F(l,RMG_HX),F(l,RMG_HY),
                                   F(l+1,RMG_P),F(l+1,RMG_N),F(l+1,RMG_S),F(l+1,RMG_W),F(l+1,RMG_E),
                                   F(l+1,RMG_T),F(l+1,RMG_B),A(l+1),F(l+1,RMG_HX),F(l+1,RMG_HY),
-                                  F(0,l==0 && desc[0].mf? RMG_MC : RMG_P),F(0,l==0 && desc[0].mf? RMG_ML : RMG_P));
+                                  l==0 && (desc[0].mf || cols(0))? MC() : F(0,RMG_P),l==0 && (desc[0].mf || cols(0))? ML() : F(0,RMG_P));
         }
 
         void k_factor(int l) override
@@ -1142,6 +1145,14 @@ namespace
             const rmg_kern::rmg_lp P=lp(0);
             const int mode=(f>=0)? 1 : 0;
             const unsigned char *lf=(im>=0)? (const unsigned char*)aux(im,0) : A(0);
+            if(cols(0))
+            {
+                for(int r=0;r<2*P.nx;++r)
+                for(int m=0;m<P.hh;++m)
+                rmg_kern::rmg_apply_mask_mf(P,m,r,mode,F(0,(f>=0)? f : u),F(0,u),F(0,y),F(0,RMG_P),F(0,RMG_N),F(0,RMG_S),
+                                            F(0,RMG_W),F(0,RMG_E),F(0,RMG_T),F(0,RMG_B),lf,MC(),ML());
+                return;
+            }
             for(int k=0;k<P.nz;++k)
             for(int r=0;r<2*P.nx;++r)
             for(int m=0;m<P.hh;++m)
