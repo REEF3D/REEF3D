@@ -318,6 +318,22 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
                 }
             }
         }
+        else if(k=="checkpoint")
+        {
+            if(it.t.size() < 2 || it.t[1]=="every" || it.t[1]=="at") it.fail("checkpoint <file> [every <s>] [at <t> ...]");
+            run.ckpt_file = it.t[1];
+            run.ckpt_every = it.get("every", 0.0);
+            if(it.has("every") && !(run.ckpt_every > 0.0)) it.fail("checkpoint: every must be > 0");
+            const int ia = it.find("at");
+            if(ia >= 0)
+                for(int i=ia+1; i<(int)it.t.size() && it.t[i]!="every"; ++i) run.ckpt_at.push_back(it.num(i));
+            if(ia >= 0 && run.ckpt_at.empty()) it.fail("checkpoint: at <t> ...");
+        }
+        else if(k=="restart")
+        {
+            if(it.t.size()!=2) it.fail("restart <file>");
+            run.restart_file = it.t[1];
+        }
         else if(k=="statistics")
         {
             if(it.t.size() < 2 || it.t[1]=="from" || it.t[1]=="every" || it.t[1]=="only")
@@ -390,8 +406,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             run.static_ini = true;
             run.static_thrust = it.t.size() > 1 && it.t[1]=="thrust";
             run.static_rig = it.t.size() > 1 && it.t[1]=="rig";
-            if(it.t.size() > 1 && it.t[1]!="thrust" && it.t[1]!="rig")
-                it.fail("static takes nothing, thrust or rig");
+            if(it.t.size() > 1 && it.t[1]=="moving")
+            {
+                run.static_moving.assign(it.t.begin() + 2, it.t.end());
+                if(run.static_moving.empty()) it.fail("static moving <body> ...");
+            }
+            else if(it.t.size() > 1 && it.t[1]!="thrust" && it.t[1]!="rig")
+                it.fail("static takes nothing, thrust or rig, or moving <body> ...");
         }
         else if(k=="modes")
         {
@@ -802,6 +823,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             st.freeze = it.get("freeze", st.freeze);
             st.freeze_quiet = it.get("freeze_quiet", st.freeze_quiet);
             if(!(st.freeze_quiet > 0.0)) it.fail("freeze_quiet: a time > 0");
+            for(int i=it.find("thaw"); i>=0; i=it.find("thaw", i+1))
+            {
+                const std::array<double,2> w{it.num(i+1), it.num(i+2)};
+                if(!(w[1] > w[0]) || (!st.thaw.empty() && !(w[0] > st.thaw.back()[1])) || (it.has("freeze") && !(w[0] > st.freeze)))
+                    it.fail("thaw <t1> <t2>: t1 < t2, after freeze and after the one before");
+                st.thaw.push_back(w);
+            }
+            if(!st.thaw.empty() && !it.has("freeze") && !it.has("freeze_quiet")) it.fail("thaw needs freeze or freeze_quiet");
             if(!(st.tol > 0.0) || st.max_runs < 1) it.fail("tolerance > 0 and max_runs >= 1 needed");
             if(gravity_on) st.g = m.gravity;
             st.msg = m.msg;
@@ -5469,7 +5498,7 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             if(it.has("origin")) fluid_origin = it.need_vec("origin");
             if(it.has("record")) fluid_record = it.word("record");
         }
-        else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="cable_fatigue" && k!="cable_fatigue_output" && k!="waves" && k!="body" && k!="joint"
+        else if(k!="gravity" && k!="rho" && k!="time" && k!="output" && k!="statistics" && k!="checkpoint" && k!="restart" && k!="cable_fatigue" && k!="cable_fatigue_output" && k!="waves" && k!="body" && k!="joint"
                 && k!="section" && k!="member" && k!="point_mass" && k!="static" && k!="modes"
                 && k!="superelement" && k!="solid" && k!="breaking_solid" && k!="soil" && k!="soil_layer" && k!="pile" && k!="force" && k!="fluid_kinematics"
                 && k!="point" && k!="line_type" && k!="line_contact" && k!="bathymetry" && k!="pile_flow" && k!="rocks" && k!="wind" && k!="rho_air" && k!="initial_pose" && k!="wake"
@@ -5641,6 +5670,13 @@ static_settings coral_case::static_settings_for(std::vector<std::string> *held)
         s.hold_bodies = s.keep_rates_during = true;
         for(int b=0; b<m.nbody(); ++b) s.keep_rates.push_back(b);
         return s;
+    }
+    for(const std::string &b : run.static_moving)
+    {
+        int i = 0;
+        while(i < m.nbody() && m.body(i).name!=b) ++i;
+        if(i==m.nbody()) throw std::runtime_error("static moving: unknown body '" + b + "'");
+        s.keep_rates.push_back(i);
     }
     for(auto &[name, h] : rotors)
     {

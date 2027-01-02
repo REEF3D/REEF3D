@@ -25,6 +25,7 @@ Author: Hans Bihs
 
 #include"convection.h"
 #include"weno_nug_func.h"
+#include<vector>
 
 class flux;
 
@@ -43,6 +44,8 @@ private:
     void wenoloop2(lexer*,fdm*,field&,int,field&,field&,field&);
     void wenoloop3(lexer*,fdm*,field&,int,field&,field&,field&);
     void wenoloop4(lexer*,fdm*,field&,int,field&,field&,field&);
+    void rows4(lexer*,fdm*,field&,field&,field&,field&);
+    std::vector<double> work;
 
 	void aij_south(lexer*,fdm*,field&, field&);
 	void aij_north(lexer*,fdm*,field&, field&);

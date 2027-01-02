@@ -519,6 +519,13 @@ void pic_f::phi_band(lexer *p, fdm *a, ghostcell *pgc)
     // on the device (N 60)
     if(H.empty() && dev_fraction(p,sw,kernel_reach(p)))
     {
+        // (those in the ghost cells of the boundary)
+        dev_beside(p,[&](const pic_data &q)
+        {
+            if(!beyond(q.x))
+            images(0,p->knox,q.x,q.y,q.z,q.vol);
+        });
+
         if(dev_check())
         {
         std::vector<double> d(n,0.0);

@@ -412,8 +412,11 @@ std::string sflow_device::unsupported(lexer *p,fdm2D *b,ioflow *pflow)
         if(!w.empty())
         return w;
     }
-    if(b->hydro!=nullptr)
-    return "REEF3D::HYDRO (R 10, R 40, R 100)";
+    {
+        const std::string h=hydro_unsupported(p,b);
+        if(!h.empty())
+        return h;
+    }
     if((b->wave!=nullptr || p->A750>0) && p->A770==1)
     return "the surfbeat of REEF3D::SEASTATE (A 770 1)";
     if(b->slide!=nullptr || p->W150>0)
@@ -809,6 +812,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
     P.mzc=p->W228;
     P.mzf=(p->W229==1) ? 1 : 0;
     P.mflo=p->W214;
+    //  REEF3D::HYDRO (sflow_device_hydro.cpp)
+    hydro_begin(p,b);
     prof=getenv("REEF3D_SFLOW_DEVICE_PROFILE")!=nullptr;
     ktime.assign(SIK_N,0.0);
     kcnt.assign(SIK_N,0);
@@ -843,6 +848,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
         if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
         if(a==SFA_FC) n=5L*N*w;
         if(a==SFA_KS2) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
+        if(a==SFA_HSR || a==SFA_HYP) n=hydro_bytes(a,w);
         if(a==SFA_QOS || a==SFA_QOA) n=std::max((a==SFA_QOS ? 7 : 1)*nqo,1)*w;
         if(a>=SFA_WET0) n=N;
         o+=(n+255)/256*256;
@@ -918,6 +924,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
             if(a==SFA_KS2 || a==SIA_KS) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
+            if(a==SFA_HSR || a==SFA_HYP) n=hydro_bytes(a,w);
             if(a==SFA_QOS || a==SFA_QOA) n=std::max((a==SFA_QOS ? 7 : 1)*nqo,1)*w;
             if(a>=SFA_WET0) n=N;
             if(a>=SFA_N) n=0;
@@ -1029,6 +1036,7 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
             if(a==SFA_MET) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
             if(a==SFA_FC) n=5L*N*w;
             if(a==SFA_KS2 || a==SIA_KS) n=(b->veg!=nullptr ? 5L : 2L)*N*w;
+            if(a==SFA_HSR || a==SFA_HYP) n=hydro_bytes(a,w);
             if(a==SFA_QOS || a==SFA_QOA) n=std::max((a==SFA_QOS ? 7 : 1)*nqo,1)*w;
             if(a>=SFA_WET0 && a<SFA_N) n=N;
             if(a==SIA_CG) n=(p->geo_curv==1 ? 7L*N : 1L)*w;
@@ -1292,6 +1300,8 @@ sflow_device::sflow_device(lexer *p,fdm2D *b,std::string &err,int ng,int tlo,int
 
     if(tdf)
     tu_ini(p,b);
+
+    hydro_ini(p,b);
 }
 
 sflow_device::~sflow_device()
@@ -1711,15 +1721,15 @@ void sflow_device::stage(int in,int out,double a)
         diffusion(lxp,E+in,L+in,W,ex_wh(in),ex_wh(in),3,3,XNA_W);
     }
 
-    if(P.a243>0)
+    if(P.a243>0 || P.hyd!=0)
     {
-        const int al[9]={E+in,L+in,SFA_DEP,SFA_FEX,SFA_FEY,SFA_RDX,SFA_RDY,SFA_KL,SFA_MET};
-        launch(SFK_LIMIT,al,9);
+        const int al[10]={E+in,L+in,SFA_DEP,SFA_FEX,SFA_FEY,SFA_RDX,SFA_RDY,SFA_KL,SFA_MET,SFA_HSR};
+        launch(SFK_LIMIT,al,10);
     }
 
     {
-        const int ae[14]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY,SFA_MET,P.wvf!=0 ? SIA_WVF : SFA_FC};
-        launch(SFK_ETA,ae,14);
+        const int ae[15]={E,L,E+in,L+in,E+out,L+out,W,SFA_FEX,SFA_FEY,SFA_KL,SFA_RDX,SFA_RDY,SFA_MET,P.wvf!=0 ? SIA_WVF : SFA_FC,SFA_HSR};
+        launch(SFK_ETA,ae,15);
     }
 
     //  B 60: the level of the wet cells of the outflow sides in every stage (ioflow_f::waterlevel2D in sflow_eta::update,
@@ -1884,6 +1894,9 @@ void sflow_device::step_finish()
     //  wave breaking: the flags of the output, their persistence (A 248)
     if(brk>0)
     brk_step_end();
+
+    //  REEF3D::HYDRO: evaporation, infiltration, abstraction
+    hydro_sink(SFA_ETA0,SFA_EL0);
 
     //  turbulence (A 260)
     tu_step(SFA_ETA0,SFA_EL0,SFA_WET0+wc);

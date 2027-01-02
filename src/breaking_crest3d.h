@@ -228,6 +228,8 @@ private:
     void exchange_halo(lexer*, const std::vector<bc3_grid>&, bool multi, bool gall);
     // (x, y) in an own cell of the grid that no finer patch covers
     bool leaf(const bc3_grid&, double x, double y, bool multi);
+    // an edge of the refinement within two coarse cells of the cell (i,j) along (nx, ny)
+    bool near_edge(lexer*, const bc3_grid&, int i, int j, double d, double nx, double ny);
     double reach0(lexer*);
     bool reach(const std::vector<bc3_grid>&, const bc3_point&, double r);
     double gcell(const bc3_grid&, double x, double y, double nx, double ny);

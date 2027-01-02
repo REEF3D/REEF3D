@@ -1,0 +1,16 @@
+{
+ "np": 1,
+ "steps": 300,
+ "description": "cfd_2d_flume_closed_pic1 with waves from a record (B 92 51, three components in waverecon.dat, no B 93): the generation zone keeps the water of the flume for them too, with the period from their frequencies (PICFSF validation 69).",
+ "tags": [
+  "2d",
+  "cfd",
+  "waves",
+  "beach",
+  "pic"
+ ],
+ "covers": [
+  "iowave::balance_applies, balance_period (iowave_balance.cpp) with B 92 51"
+ ],
+ "architect": "Hans Bihs"
+}

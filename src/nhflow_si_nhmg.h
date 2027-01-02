@@ -42,7 +42,7 @@ Author: Hans Bihs
 // too stiff by the ratio of coarsening.
 // Storage: the blocks of the neighbours by the pattern the caller gives (setup: mask; the rows of the coupled system:
 // the mass row couples every unknown of the neighbour, a constraint row only eta, phi_k and phi_k+1), the diagonal block
-// in full; without a mask, or when an entry outside it is set, every block in full (make_dense).
+// in full (this pattern in the layout of the vector kernels, arrow); without a mask, or when an entry outside it is set, every block in full (make_dense).
 // Smoother: block Gauss-Seidel in red-black order (the inverses of the diagonal blocks, LU with pivoting in double).
 // Cycle: V(1,1). FGMRES iterations per step against the K-cycle of Notay without the scaling (option kcycle, two GCR steps
 // per coarse correction), which visits the coarse levels many times: basin 128^2 x 4 4.7 / 6.0, deep water 128^2 x 10
@@ -72,18 +72,22 @@ public:
     {
         const int sl = slot[(size_t)d*BB + r*B + c];
         if(sl<0) { if(v==0.0) return; make_dense(); set(ix,iy,d,r,c,v); return; }
+        if(!done0[(size_t)(ix*ny0 + iy)]) zero_column((size_t)(ix*ny0 + iy));
         A0[(size_t)(ix*ny0 + iy)*CS + offs[d] + sl] = v;
         nz0[(size_t)d*BB + r*B + c] = 1;
     }
     double get(int ix, int iy, int d, int e) const
     {
         const int sl = slot[(size_t)d*BB + e];
-        return sl<0 ? 0.0 : A0[(size_t)(ix*ny0 + iy)*CS + offs[d] + sl];
+        return (sl<0 || !done0[(size_t)(ix*ny0 + iy)]) ? 0.0 : A0[(size_t)(ix*ny0 + iy)*CS + offs[d] + sl];
     }
     void scale_rows(int ix, int iy, int d, int r0, double s);
     // the blocks 0 .. nd-1 of the column (ix,iy) at once from a full array A (block d, row r, column c at (d B + r) B + c;
     // the zeros not stored), the rows r0 .. B-1 times s; the same as set() of every nonzero entry and scale_rows()
     void set_column(int ix, int iy, int nd, const double *A, int r0, double s);
+    // the arrow layout: the blocks of the column (ix,iy) to be written in full by the caller (the diagonal block by
+    // columns at 0, block d at offs[d]: the mass row, the eta column, the diagonal, the entries phi_k+1, B each)
+    double* arrow_column(int ix, int iy) { done0[(size_t)(ix*ny0 + iy)] = 1; return &A0[(size_t)(ix*ny0 + iy)*CS]; }
     double* block(int ix, int iy, int d) { return &A0[(size_t)(ix*ny0 + iy)*CS + offs[d]]; }
     void mark_all();
     void zero();
@@ -103,8 +107,11 @@ public:
     void pattern();     // the pattern of level 0 only (the products, no preconditioner)
 
     // y = A x (double) and z = M^-1 r (one cycle) on level 0, vectors of nx*ny*B (column (ix,iy), unknown t at (ix*ny + iy)*B + t)
+    // vcycle into single precision (only with single: the preconditioner's own precision) and the product with it
     void matvec(const double *x, double *y);
+    void matvec(const float *x, double *y);
     void vcycle(const double *r, double *z);
+    void vcycle(const double *r, float *z);
 
     int levels() const;
 
@@ -127,6 +134,9 @@ private:
     bool alone = true;      // no neighbouring rank: no halo exchange
     std::vector<double> A0, xh0, sbuf, rbuf;
     std::vector<char> nz0;
+    std::vector<char> done0;    // the columns written since zero() (arrow layout)
+    void zero_column(size_t q);
+    template<class X> void product(const X *x, double *y);
     std::vector<std::vector<nhmg_pent>> pat0;
     bool dense = false;
 public:

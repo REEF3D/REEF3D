@@ -47,6 +47,8 @@ public:
     // N 60: the faces of the wall law of component c with u+^2 times the size of the cell, in the order of
     // wall_laws; false: a surface tension, moving bodies, a sediment bed, or too many different walls
     bool wall_list(lexer*,fdm*,int c,cfd_wall_list&);
+    // the faces of a floating body (gcdf), with the speed relative to it: made again at every step
+    bool wall_list_body(lexer*,fdm*,int c,cfd_wall_list&);
     void bcmomPLIC_start(fdm*,lexer*,ghostcell*,turbulence*,VOF_PLIC*,field&,field&,field&,field&,int);
 
 private:

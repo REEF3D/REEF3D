@@ -43,7 +43,7 @@ Architect: Hans Bihs
 //  NHFLOW on a device (N 60): the hydrostatic semi-implicit step (A 510 12/13, A 520 0) of nhflow_momentum_SI in the
 //  form of the refined grids (tp2: step_single without the second-order time levels; on one curvilinear grid with
 //  REEF3D_NHFLOW_SI_BLOCKFORM=1) and with the second-order time levels on one grid, Cartesian or curvilinear, and on
-//  the blocks of a multi-block grid (tl2: stl), the fourth-order operators on one grid, with the kernels of
+//  the blocks and refined patches (tl2: stl), the fourth-order operators on uniform grids, with the kernels of
 //  nhflow_device_kernels_si.h.  The eta system (ax, ay, rhsW, bdiag; the wetting and drying iteration) is solved by the
 //  host with si_eta2D::solve_wetdry of the CPU object: the device waits once per pass for it.
 
@@ -378,7 +378,7 @@ bool nhflow_device::si_attach(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momen
         scvn = m->cvE;
         }
 
-        // the blocks: second order (nhflow_amr::si_step)
+        // the grids of nhflow_amr: nhflow_device_mb::ho_setup
         if(sblk)
         houx = houy = scvn = false;
 
@@ -926,7 +926,7 @@ void nhflow_device::si_tlbegin(lexer *p)
         columns(K);
         int *a = K.a;
         a[0]=offF[NA_TLHC]; a[1]=offF[NA_U]; a[2]=offF[NA_V]; a[3]=offF[NA_SWL0]; a[4]=offB[NB_FS4]; a[5]=offB[NB_WET];
-        a[6]=offB[NB_DEEP];
+        a[6]=offB[NB_DEEP]; a[7]=sblk ? int(offB[NB_HOM]) : -1;
         run(NHK_tlc,K);
     }
 

@@ -742,6 +742,11 @@ private:
     template<class F> void si_all(ghostcell*, F);           // all grids: level 0, then the levels
     template<class A> void si_fill3(ghostcell*, int, int, A);
     void si_fillF(ghostcell*);
+    void si_fill_acc(ghostcell*);
+    void si_fill2(ghostcell*, int, const std::function<slice&(int)>&);     // a slice around the grids, 0 beside a coarser grid
+    int si_ho_uniform(ghostcell*);        // ho_uni
+    void si_ho_begin(ghostcell*);         // the cells of the fourth-order stencils of all grids
+    int ho_uni = -1;                      // bits: 1 uniform spacing in x, 2 in y on all level-0 grids (si_ho_begin: once)
     void si_tracer(lexer*, ghostcell*, int phase=0);   // tracers (A 600) of all blocks (phase: nhflow_tracer_SI::prepare)
     std::vector<double> sitr_dist;
     std::vector<int> sitr_cell, sitr_grid;
@@ -757,6 +762,10 @@ private:
     void si_regrid_cover(ghostcell*);               // the covered faces of the coarser grids from the patches
     void si_regrid_state(ghostcell*, int l, vector<reefamr_patch*>&);      // the new patches of level l
     bool si_regrids();
+    int si_acc(int, double**);                      // the acceleration of the step before (second-order time levels)
+    bool si_regrids_acc();
+    void si_regrid_acc_cover(ghostcell*);
+    void si_regrid_acc(ghostcell*, int l, vector<reefamr_patch*>&);
     //  the faces of the new patches without a depth of the step before (-2 in nHxo, nHyo): the change of the depth over the
     //  step, made the depth of the step before with the depth of t^{n+1} (si_new_faces, after the regrid)
     std::vector<std::vector<double>> si_hxd, si_hyd;

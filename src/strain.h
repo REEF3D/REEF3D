@@ -52,6 +52,10 @@ public:
     double rotationterm(lexer*,field&,field&,field&);
     double magSqrSd(lexer*,field&,field&,field&);
 
+    // a column of cells at once (strain_rows.cpp)
+    void strain_row(lexer*,fdm*,int,int,int,double*,double*);
+    void pk_row(lexer*,fdm*,int,int,int,double*,double*);
+
 private:
     void symmetricStrainRateTensor(lexer*,field&,field&,field&);
     void skewSymmetricStrainRateTensor(lexer*,field&,field&,field&);

@@ -414,6 +414,19 @@ void idiff2_FS_device::build(lexer *p, fdm *a, ghostcell *pgc)
             if(a->fb(i,j,k)<2.0*MAX3(p->DXN[IP],p->DYN[JP],p->DZN[KP]))
             ++nf;
 
+            const long cnt[3] = {p->gcdf1_count, p->gcdf2_count, p->gcdf3_count};
+
+            for(int d=0; d<3; ++d)
+            {
+            capb[d] = 4*cnt[d] + 4096;
+
+                for(int m=0; m<2; ++m)
+                {
+                wb[d][m].b = nb; nb += 6*capb[d];
+                wb[d][m].t = o;  o += cfd_wall_list::TYPE*cfd_wall_list::TMAX;
+                }
+            }
+
             for(int d=0; d<3; ++d)
             {
             capf[d] = nf + nf/2 + 4096;
@@ -984,18 +997,26 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     if(walls)
     {
         H.aYO=int(db+oX0);
-        H.aX0=int(db+wm[c].t);
-        H.bM=int(dev->view_bytes()+wm[c].b);
-
         // the three velocities of the stage: the other component along the wall
         H.aF=int(gb+gvel[0]); H.aV=int(gb+gvel[1]); H.aW=int(gb+gvel[2]);
 
-        for(size_t l=0; l+1<wpass[c].size(); ++l)
+        // the faces of the grid, then those of a floating body
+        for(int s=0; s<2; ++s)
         {
-        H.i0 = int(wpass[c][l]);
-        H.ni = int(wpass[c][l+1]-wpass[c][l]);
-        r->launch(CFK_gwall,H);
+            const ghost_place &g = (s==0) ? wm[c] : wb[c][wbat[c]];
+            const std::vector<long> &pass = (s==0) ? wpass[c] : bpass[c];
+            H.aX0 = int(db+g.t);
+            H.bM = int(dev->view_bytes()+g.b);
+
+            for(size_t l=0; l+1<pass.size(); ++l)
+            {
+            H.i0 = int(pass[l]);
+            H.ni = int(pass[l+1]-pass[l]);
+            r->launch(CFK_gwall,H);
+            }
         }
+
+        bpass[c].clear();
     }
 
     x0dev[c] = true;
@@ -1734,7 +1755,7 @@ bool idiff2_FS_device::sweeps_queued(lexer *p, ghostcell *pgc, int c, cfd_device
 long idiff2_FS_device::walls_key(lexer *p, int c)
 {
     const long nb = (c==0) ? p->gcb1_count : ((c==1) ? p->gcb2_count : p->gcb3_count);
-    const long nd = faces_gen(p,c);
+    const long nd = p->X10>0 ? 0 : faces_gen(p,c);      // (the faces of a body: walls_body)
 
     return (nb*1000003L + nd)*1000003L + cgen[c];
 }
@@ -1755,6 +1776,24 @@ bool idiff2_FS_device::walls_set(int c, long key, cfd_wall_list &L)
 
     wpass[c] = L.pass;
     wok[c] = true;
+    return true;
+}
+
+bool idiff2_FS_device::walls_body(int c, cfd_wall_list &L)
+{
+    bpass[c].clear();
+
+    if(dev==nullptr || failed || L.n>capb[c])
+    return false;
+
+    if(L.n>0)
+    {
+    wbat[c] = 1-wbat[c];
+    memcpy(dev->bytes()+wb[c][wbat[c]].b,L.item.data(),L.item.size());
+    dev->put(wb[c][wbat[c]].t,L.table.data(),long(L.table.size()));
+    bpass[c] = L.pass;
+    }
+
     return true;
 }
 

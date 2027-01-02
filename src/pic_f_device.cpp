@@ -49,7 +49,10 @@ Architect: Hans Bihs
 // it is changed; then the next loop on the device takes the particles from P again (dev_build). A particle a kernel cannot
 // do (next to a solid, in the air away from the water, out of the grid) is marked and done by the function of the host.
 //
-// Not with: 2D, F 81 2, FLIP, floating bodies, inflow and outflow with particles, porous layers, periodic sides, mesh refinement.
+// The particles in the ghost cells of an inflow (B 60) or of the waves and an outflow at the boundary (B 98 3, 4, B 99 3, 4, 5) stay
+// with the host (pic_dev::out): 3 layers of cells. What they give to the cells next to the boundary is added there (dev_beside).
+//
+// Not with: 2D, F 81 2, FLIP, floating bodies, porous layers, periodic sides, mesh refinement.
 // These run in the threads of the host. REEF3D_CFD_DEVICE_PIC=0: all of it. REEF3D_CFD_DEVICE_PIC_CHECK=1: the host does every
 // loop too, and the largest differences are printed.
 
@@ -72,6 +75,7 @@ struct pic_dev
     std::vector<double> id, vol, drop;  // id, volume and drop (pic_air) by the number of a particle, which it keeps
     std::vector<int> spare;             // numbers no longer used
     int used = 0;                       // the numbers from here on have not been
+    std::vector<pic_data> out;      // those in the ghost cells of an inflow or of the waves at the boundary: with the host, never on the device
     std::vector<long> col;          // the first particle of a column
     std::vector<int> cells, top;    // the cells of a list; dev_top
     std::vector<double> vc;         // the water of the particles per cell (dev_water)
@@ -138,7 +142,7 @@ void pic_f::dev_free()
 // the particles there are
 size_t pic_f::number() const
 {
-    return pd!=nullptr && !pd->hostok ? size_t(pd->np) : P.size();
+    return pd!=nullptr && !pd->hostok ? size_t(pd->np)+pd->out.size() : P.size();
 }
 
 bool pic_f::dev_check() const
@@ -160,8 +164,8 @@ bool pic_f::dev_use(lexer *p)
     {
         pd->checked = true;
         pd->plex = p;
-        pd->usable = p->j_dir==1 && p->N40==5 && single && apic && p->F77==1 && p->X10==0 && !pic_dem_bodies(p) && !inflowsrc && !outflowsrc
-                     && !wavein && !per[0] && !per[1] && !per[2] && p->knox>=8 && p->knoy>=8 && p->knoz>=8;
+        pd->usable = p->j_dir==1 && p->N40==5 && single && apic && p->F77==1 && p->X10==0 && !pic_dem_bodies(p)
+                     && !per[0] && !per[1] && !per[2] && p->knox>=8 && p->knoy>=8 && p->knoz>=8;
     }
 
     return pd->usable && !pd->failed;
@@ -463,8 +467,8 @@ bool pic_f::dev_regroup(lexer *p, cfd_host_par H, long add)
 }
 
 // The displacements of the last kernel carried out and the particles sorted. one(q,m): the host does it for a particle the kernel
-// did not take (m: its place on the device), false: it is gone. left: how many
-template<class T> bool pic_f::dev_carry(lexer *p, cfd_host_par H, long long &left, T &&one)
+// did not take (m: its place on the device), false: it is gone. left: how many. in: new ones
+template<class T> bool pic_f::dev_carry(lexer *p, cfd_host_par H, long long &left, const std::vector<pic_data> &in, T &&one)
 {
     double t = cfd_device_clock::now();
     std::string err;
@@ -538,6 +542,8 @@ template<class T> bool pic_f::dev_carry(lexer *p, cfd_host_par H, long long &lef
 
     tick(pd->tbuild,t);
 
+    bool more = !in.empty();
+
     // one went further than to the next column: the sort of the host
     if(far)
     dev_with(pd->oC[pd->cur],[&](const auto *C)
@@ -553,11 +559,176 @@ template<class T> bool pic_f::dev_carry(lexer *p, cfd_host_par H, long long &lef
         });
     });
     else
-    if(!dev_regroup(p,H,0))
+    {
+    const long add = more ? dev_append(p,in) : 0;
+
+    if(!dev_regroup(p,H,add))
     return false;
 
-    left = np-pd->np;
+    if(add>0)
+    {
+    left = np+add-pd->np;
     return true;
+    }
+    }
+
+    left = np-pd->np;
+
+    if(more)
+    dev_change(p,std::vector<size_t>(),std::vector<std::vector<pic_data> >(1,in));
+
+    return true;
+}
+
+// new particles behind the others, by columns, for dev_regroup. 0: no room
+long pic_f::dev_append(lexer *p, const std::vector<pic_data> &in)
+{
+    const long add = long(in.size()), ncol = long(p->knox)*p->knoy;
+
+    if(pd->np+add>pd->cap || pd->nv+add>pd->cap)
+    return 0;
+
+    std::vector<std::pair<long,long> > by(add);
+
+    for(long n=0; n<add; ++n)
+    {
+    const int i = std::min(std::max(cellat(p,0,in[n].x),0),p->knox-1);
+    const int j = std::min(std::max(cellat(p,1,in[n].y),0),p->knoy-1);
+    by[n] = std::make_pair(long(i)*p->knoy+j,n);
+    }
+
+    std::sort(by.begin(),by.end());
+
+    std::vector<double> from(ncol+1,0.0);
+    long m = pd->np;
+
+    for(const auto &b : by)
+    {
+        int c, k;
+
+        if(pd->spare.empty())
+        dev_name(m,pd->used++,int(pd->nv++));
+        else
+        {
+        dev_name(m,pd->spare.back(),int(pd->nv++));
+        pd->spare.pop_back();
+        }
+
+        dev_set(p,m,in[b.second],c,k);
+        dev_with(pd->oC[pd->cur]+6*m,[&](auto *C) { C[1] = k; });
+        from[c+1] += 1.0;
+        ++m;
+    }
+
+    for(long c=0; c<ncol; ++c)
+    from[c+1] += from[c];
+    pd->dev->put(pd->oE,from.data(),ncol+1);
+
+    return add;
+}
+
+// f for each of those in the ghost cells and its number, in the threads
+void pic_f::dev_ghosts(const std::function<void(pic_data&, size_t)> &f)
+{
+    const long n = long(pd->out.size()), part = 256;
+
+    host_par_if(int((n+part-1)/part),n*64,[&](int b0, int b1)
+    {
+        for(long m=b0*part; m<std::min(n,b1*part); ++m)
+        f(pd->out[m],size_t(m));
+    });
+}
+
+std::vector<pic_data>& pic_f::dev_rows(lexer *p)
+{
+    if(dev_use(p) && pd->devok)
+    {
+    pd->hostok = false;
+    return pd->out;
+    }
+
+    dev_host();
+    return P;
+}
+
+// f for those in the ghost cells, which adds to cells within 3 of it: in the threads, by blocks of 8 cells of y, first the even, then
+// the odd ones (the sums do not depend on the number of threads)
+void pic_f::dev_beside(lexer *p, const std::function<void(const pic_data&)> &f)
+{
+    const int width = 8, nb = (p->knoy+width-1)/width;
+    std::vector<std::vector<int> > in(nb);
+
+    for(size_t n=0; n<pd->out.size(); ++n)
+    in[std::min(std::max(cellat(p,1,pd->out[n].y),0),p->knoy-1)/width].push_back(int(n));
+
+    for(int odd=0; odd<2; ++odd)
+    host_par_if((nb+1-odd)/2,long(pd->out.size())*64,[&](int b0, int b1)
+    {
+        for(int b=b0; b<b1; ++b)
+        for(int n : in[2*b+odd])
+        f(pd->out[n]);
+    });
+}
+
+// one for those in the ghost cells; false: it has left. in: those that have come into the domain
+void pic_f::dev_outside(const std::function<bool(pic_data&)> &one, std::vector<pic_data> &in, long long &left)
+{
+    std::vector<pic_data> stay;
+    std::vector<char> here(pd->out.size());
+    dev_ghosts([&](pic_data &q, size_t n) { here[n] = one(q) ? 1 : 0; });
+
+    for(size_t n=0; n<here.size(); ++n)
+    {
+        const pic_data &q = pd->out[n];
+
+        if(here[n]==0)
+        {
+        ++left;
+        continue;
+        }
+
+        if(outside(q.x))
+        stay.push_back(q);
+        else
+        in.push_back(q);
+    }
+
+    pd->out.swap(stay);
+}
+
+// the particles of the cells i
+void pic_f::dev_column(lexer *p, int i, long &n0, long &n1)
+{
+    n0 = pd->col[long(i)*p->knoy];
+    n1 = pd->col[long(i+1)*p->knoy];
+}
+
+// the volume of the particles from x on, the edge of a cell
+double pic_f::dev_behind(double x)
+{
+    lexer *p = pd->plex;
+    int i = 0;
+
+    while(i<p->knox && p->XP[i+marge]<x)
+    ++i;
+
+    double s = 0.0;
+
+    for(long m=pd->col[long(i)*p->knoy]; m<pd->np; ++m)
+    s += pd->vol[dev_number(m)];
+
+    for(const pic_data &q : pd->out)
+    if(q.x>=x)
+    s += q.vol;
+
+    return s;
+}
+
+pic_data pic_f::dev_rename(lexer *p, long m, const std::function<double(const pic_data&)> &name)
+{
+    const pic_data q = dev_get(p,m);
+    pd->id[dev_number(m)] = name(q);
+    return q;
 }
 
 // the number of the particle m of the device in the lists of the host (-1 - n: one the redistribution does not move)
@@ -665,12 +836,18 @@ bool pic_f::dev_build(lexer *p)
     if(!dev_open(p) || !pd->dev->sync(err))
     return false;
 
-    std::atomic<bool> bad{false};
+    std::atomic<bool> bad{false}, open{false};
 
     each([&](size_t a, size_t b)
     {
         for(size_t n=a; n<b && !bad; ++n)
         {
+        if((inflowsrc || outflowsrc) && outside(P[n].x))
+        {
+        open = true;
+        continue;
+        }
+
         const int i = cellat(p,0,P[n].x), j = cellat(p,1,P[n].y), k = cellat(p,2,P[n].z);
 
         if(i<0 || i>=p->knox || j<0 || j>=p->knoy || k<0 || k>=p->knoz)
@@ -688,9 +865,21 @@ bool pic_f::dev_build(lexer *p)
     pd->spare.clear();
     pd->used = int(P.size());
     pd->nv = long(P.size());
+    pd->out.clear();
+
+    if(open)
+    for(size_t n=0; n<P.size(); ++n)
+    if(outside(P[n].x))
+    {
+    pd->out.push_back(P[n]);
+    pd->spare.push_back(int(n));
+    }
 
     dev_sort(p,long(P.size()),[&](long m, int &c, int &k)
     {
+        if(open && outside(P[m].x))
+        return false;
+
         dev_name(m,int(m),int(m));
         dev_set(p,m,P[m],c,k);
         return true;
@@ -714,7 +903,8 @@ void pic_f::dev_pull()
     double t = cfd_device_clock::now();
     lexer *p = pd->plex;
 
-    P.resize(size_t(pd->np));
+    P.resize(size_t(pd->np)+pd->out.size());
+    std::copy(pd->out.begin(),pd->out.end(),P.begin()+pd->np);
 
     host_range(pd->np,[&](long a, long b)
     {
@@ -743,6 +933,7 @@ std::vector<pic_data> pic_f::dev_copy()
     std::vector<pic_data> Q(size_t(pd->np));
     for(long m=0; m<pd->np; ++m)
     Q[m] = dev_get(pd->plex,m);
+    Q.insert(Q.end(),pd->out.begin(),pd->out.end());
     return Q;
 }
 
@@ -1026,7 +1217,9 @@ bool pic_f::dev_g2p(lexer *p, fdm *a, double dtv)
         });
     });
 
-    pd->nhost += nh;
+    dev_ghosts([&](pic_data &q, size_t) { g2p_one(p,a,q,dtv,far); });
+
+    pd->nhost += nh+long(pd->out.size());
     pd->moved = true;
     tick(pd->tread,t);
     return true;
@@ -1041,7 +1234,34 @@ bool pic_f::dev_move(lexer *p, fdm *a, long long &left)
     cfd_host_par H;
     dev_par(p,H);
     H.first = 0;
-    return dev_carry(p,H,left,[&](pic_data &q, long) { return move_one(p,a,q); });
+
+    // those in the ghost cells of the boundary, which may come in, and those that go there
+    std::vector<pic_data> in, away;
+    std::mutex lock;
+    long long gone = 0;
+    dev_outside([&](pic_data &q) { return move_one(p,a,q); },in,gone);
+
+    const bool done = dev_carry(p,H,left,in,[&](pic_data &q, long)
+    {
+        if(!move_one(p,a,q))
+        return false;
+
+        if(!outside(q.x))
+        return true;
+
+        std::lock_guard<std::mutex> g(lock);
+        away.push_back(q);
+        return false;
+    });
+
+    left += gone-(long long)(away.size());
+
+    if(!pd->devok)
+    P.insert(P.end(),away.begin(),away.end());
+    else
+    pd->out.insert(pd->out.end(),away.begin(),away.end());
+
+    return done;
 }
 
 // the highest cell with a particle, in each column too (-1: none)
@@ -1147,6 +1367,8 @@ bool pic_f::dev_fraction(lexer *p, std::vector<double> &sw, int reach)
     H.n56 = reach;
     H.aXP = int(pd->oQ);
     H.ni = num[nx];
+    H.i0 = inflowsrc ? 1 : 0;
+    H.j0 = outflowsrc ? 1 : 0;
 
     if(H.ni>0 && !dev_run(p,CFK_pfrac,H))
     return false;
@@ -1217,7 +1439,9 @@ bool pic_f::dev_shift(lexer *p, fdm *a)
     H.first = 1;
     H.aDX = int(oDV);
     long long left = 0;
-    return dev_carry(p,H,left,[&](pic_data &q, long) { volume_move_one(p,a,q); return true; });
+    std::vector<pic_data> in;
+    dev_outside([&](pic_data &q) { volume_move_one(p,a,q); return true; },in,left);
+    return dev_carry(p,H,left,in,[&](pic_data &q, long) { volume_move_one(p,a,q); return true; });
 }
 
 // the relaxation zones (pic_f::zone_stretch): z to zn(g,z) in the columns of the zones, sorted in the column
@@ -1365,8 +1589,12 @@ void pic_f::dev_change(lexer *p, const std::vector<size_t> &drop, const std::vec
     if(drop.empty() && add==0)
     return;
 
+    std::vector<pic_data> in;
+    for(const auto &f : made)
+    in.insert(in.end(),f.begin(),f.end());
+
     // no room: by way of P
-    if(pd->np+long(add)>pd->cap || pd->nv+long(add)>pd->cap)
+    if(add>0 && dev_append(p,in)==0)
     {
         dev_host();
 
@@ -1376,17 +1604,11 @@ void pic_f::dev_change(lexer *p, const std::vector<size_t> &drop, const std::vec
         P.pop_back();
         }
 
-        for(const auto &f : made)
-        P.insert(P.end(),f.begin(),f.end());
+        P.insert(P.end(),in.begin(),in.end());
         return;
     }
 
-    // (made is by columns)
-    const long ncol = long(p->knox)*p->knoy;
     unsigned char *go = pd->dev->bytes()+pd->bGO;
-    std::vector<double> from(ncol+1,0.0);
-    long m = pd->np;
-
     host_range(pd->np,[&](long s, long e) { std::fill(go+s,go+e,(unsigned char)(4)); });
 
     for(size_t q : drop)
@@ -1394,29 +1616,6 @@ void pic_f::dev_change(lexer *p, const std::vector<size_t> &drop, const std::vec
     go[q] = 11;
     pd->spare.push_back(dev_number(long(q)));
     }
-
-    for(const auto &f : made)
-    for(const pic_data &q : f)
-    {
-        int c, k;
-
-        if(pd->spare.empty())
-        dev_name(m,pd->used++,int(pd->nv++));
-        else
-        {
-        dev_name(m,pd->spare.back(),int(pd->nv++));
-        pd->spare.pop_back();
-        }
-
-        dev_set(p,m,q,c,k);
-        dev_with(pd->oC[pd->cur]+6*m,[&](auto *C) { C[1] = k; });
-        from[c+1] += 1.0;
-        ++m;
-    }
-
-    for(long c=0; c<ncol; ++c)
-    from[c+1] += from[c];
-    pd->dev->put(pd->oE,from.data(),ncol+1);
 
     cfd_host_par H;
     dev_par(p,H);
@@ -1462,6 +1661,65 @@ bool pic_f::dev_redistribute(lexer *p, fdm *a, int iters, int reach)
 
     bool done = true;
 
+    // the particles in the ghost cells of the boundary, which do not move, and their images: by y and z, for those next to them
+    const int fm = fmarg, nyg = p->knoy+2*fm, nzg = p->knoz+2*fm;
+    std::vector<double> R;
+    std::vector<int> head, next;
+    bool low = false, high = false;
+
+    if(!pd->out.empty())
+    {
+        head.assign(size_t(nyg)*nzg,-1);
+
+        auto add = [&](double x, double y, double z)
+        {
+            const int cj = std::min(std::max(cellat(p,1,y),-fm),p->knoy+fm-1)+fm;
+            const int ck = std::min(std::max(cellat(p,2,z),-fm),p->knoz+fm-1)+fm;
+            int &h = head[size_t(cj)*nzg+ck];
+            next.push_back(h);
+            h = int(next.size())-1;
+            R.push_back(x);
+            R.push_back(y);
+            R.push_back(z);
+        };
+
+        for(const pic_data &q : pd->out)
+        {
+        add(q.x,q.y,q.z);
+        redist_images(p,q.x,q.y,q.z,true,add);
+        low = low || q.x<xglo_s;
+        high = high || q.x>=xglo_e;
+        }
+    }
+
+    auto beside = [&](const pic_data &q, double *f)
+    {
+        const int ci = std::min(std::max(cellat(p,0,q.x),0),p->knox-1);
+        const int cj = std::min(std::max(cellat(p,1,q.y),0),p->knoy-1);
+        const int ck = std::min(std::max(cellat(p,2,q.z),0),p->knoz-1);
+
+        if(R.empty() || (ci>=reach && ci<p->knox-reach))
+        return;
+
+        const double re = crad[lid(p,ci,cj,ck)]/double(npd), re2 = re*re;
+
+        for(int j=std::max(cj-reach,-fm); j<=std::min(cj+reach,p->knoy+fm-1); ++j)
+        for(int k=std::max(ck-reach,-fm); k<=std::min(ck+reach,p->knoz+fm-1); ++k)
+        for(int n=head[size_t(j+fm)*nzg+k+fm]; n>=0; n=next[n])
+        {
+            const double rx = R[3*n]-q.x, ry = R[3*n+1]-q.y, rz = R[3*n+2]-q.z;
+            const double r2 = rx*rx + ry*ry + rz*rz;
+
+            if(r2>=re2 || r2<1.0e-24*re2)
+            continue;
+
+            const double t = 1.0-r2/re2, w = t*t*t/std::sqrt(r2);
+            f[0] += w*rx;
+            f[1] += w*ry;
+            f[2] += w*rz;
+        }
+    };
+
     for(int it=0; it<iters && done; ++it)
     {
         // the change of the velocity to the other set, which is free
@@ -1469,6 +1727,10 @@ bool pic_f::dev_redistribute(lexer *p, fdm *a, int iters, int reach)
         H.n56 = reach;
         H.q0 = 1.0/(double(npd)*double(npd));
         H.q1 = p->F79;
+        H.i0 = inflowsrc ? 1 : 0;
+        H.j0 = outflowsrc ? 1 : 0;
+        H.k0 = low ? 1 : 0;
+        H.nk = high ? 1 : 0;
         H.aDX = int(pd->oV[1-pd->curv]);
         H.first = 1;
 
@@ -1478,7 +1740,7 @@ bool pic_f::dev_redistribute(lexer *p, fdm *a, int iters, int reach)
         const long oD = pd->oD;
         long long left = 0;
 
-        done = dev_carry(p,H,left,[&](pic_data &q, long m)
+        done = dev_carry(p,H,left,std::vector<pic_data>(),[&](pic_data &q, long m)
         {
             double f[3] = {0.0,0.0,0.0}, d[3];
             bool still = false;
@@ -1493,6 +1755,8 @@ bool pic_f::dev_redistribute(lexer *p, fdm *a, int iters, int reach)
             for(int c=0; c<3; ++c)
             f[c] = double(D[c]);
             });
+
+            beside(q,f);
 
             const double x = q.x, y = q.y, z = q.z;
             redist_shift(p,a,q,f,d);

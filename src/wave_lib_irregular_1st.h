@@ -120,6 +120,7 @@ private:
     // distinct wave numbers: components of the same frequency in a directional sea share
     // the vertical profile, so exp(k z) is evaluated once per distinct k (results bitwise equal)
     void group_k();
+    void vertical_u(double z);                  // at the distinct k (uch, ush)
     void vertical_c(double z, const double*&, const double*&);
     std::vector<int> iu;                        // component -> distinct k, [n]
     std::vector<double> uK, uem, uinv;          // distinct k, its exp(-2 k d) and 1/(1-exp(-2 k d))
@@ -128,7 +129,7 @@ private:
     double uKmax=0.0;                           // largest distinct k
     bool u_id=false;                            // every component its own k (iu the identity)
     double cache_t=-1.0e300;
-    std::vector<double> ph_c, ph_s;             // phases of column ph_q at time ph_t (wave_uvw_c)
+    std::vector<double> ph_u, ph_v, ph_w;       // column ph_q at time ph_t: the amplitudes times the phases per distinct k (uvw_c)
     wave_lib_zgroup zg;                         // groups of points with the same phases, tables in z
     int ph_q=-1;
     double ph_t=-1.0e300;

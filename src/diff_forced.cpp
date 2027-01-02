@@ -48,6 +48,12 @@ void diff_forced::rows(lexer *p, fdm *a, matrix_diag &M, int c)
     if(!active(p))
     return;
 
+    if(p->D1!=2)
+    {
+    columns(p,a,M,c);
+    return;
+    }
+
     int n=0;
 
     if(c==0)
@@ -69,6 +75,91 @@ void diff_forced::rows(lexer *p, fdm *a, matrix_diag &M, int c)
     {
     row(p,a,M,n,2);
     ++n;
+    }
+}
+
+// The rows by columns: the level set at the velocity nodes of three slices at a time, each node once; row() only for the
+// cells with a node in the solid among their own and the six around it, or a cell with its centre in it (DF).  The others keep
+// their row
+void diff_forced::columns(lexer *p, fdm *a, matrix_diag &M, int c)
+{
+    const int *const flag = c==0 ? p->flag1 : (c==1 ? p->flag2 : p->flag3);
+    const int *const DF = c==0 ? p->DF1 : (c==1 ? p->DF2 : p->DF3);
+    const long si = (long)p->jmax*p->kmax, sj = p->kmax, ss = c==0 ? si : (c==1 ? sj : 1);
+    const long q0 = -p->imin*si - p->jmin*sj - p->kmin;
+    const int nil = p->knox - (c==0 ? p->ulast : 0), njl = p->knoy - (c==1 ? p->vlast : 0), nk = p->knoz - (c==2 ? p->wlast : 0);
+    const int dj = p->j_dir==1 ? 1 : 0;
+    const bool sol = p->solidread>0, top = p->topoforcing>0;
+    const size_t L = nk+2, PL = L*(njl+2*dj);
+
+    win.resize(3*PL);
+    near.resize(nk);
+
+    auto slice = [&](int ii)
+    {
+        for(int jj=-dj; jj<njl+dj; ++jj)
+        {
+            const long q = q0 + ii*si + jj*sj - 1;
+            const double *__restrict const s = a->solid.V+q, *__restrict const t = a->topo.V+q;
+            double *__restrict const ph = &win[size_t((ii+3)%3)*PL + size_t(jj+dj)*L];
+
+            #pragma omp simd
+            for(size_t m=0; m<L; ++m)
+            {
+            const double phs = sol ? 0.5*(s[m]+s[m+ss]) : 1.0e20;
+            const double pht = top ? 0.5*(t[m]+t[m+ss]) : 1.0e20;
+            ph[m] = MIN(phs,pht);
+            }
+        }
+    };
+
+    slice(-1);
+    slice(0);
+
+    int n = 0;
+
+    for(int ii=0; ii<nil; ++ii)
+    {
+        slice(ii+1);
+
+        for(int jj=0; jj<njl; ++jj)
+        {
+            const long q = q0 + ii*si + jj*sj;
+            const int *__restrict const fl = flag+q, *__restrict const df = DF+q;
+            const size_t o = size_t(jj+dj)*L+1;
+            const double *__restrict const x0 = &win[size_t(ii%3)*PL+o], *__restrict const xm = &win[size_t((ii+2)%3)*PL+o], *__restrict const xp = &win[size_t((ii+1)%3)*PL+o];
+            const double *__restrict const ym = x0-dj*long(L), *__restrict const yp = x0+dj*long(L);
+            int *__restrict const nr = near.data();
+            int m = 0, any = 0;
+
+            #pragma omp simd reduction(+:m,any)
+            for(int kk=0; kk<nk; ++kk)
+            {
+            nr[kk] = (fl[kk]>0 && (df[kk]<0 || !(x0[kk]>=0.0 && x0[kk-1]>=0.0 && x0[kk+1]>=0.0 && xm[kk]>=0.0 && xp[kk]>=0.0 && ym[kk]>=0.0 && yp[kk]>=0.0))) ? 1 : 0;
+            any += nr[kk];
+            m += fl[kk]>0 ? 1 : 0;
+            }
+
+            if(any>0)
+            {
+                int r = n;
+                i = ii;
+                j = jj;
+
+                for(int kk=0; kk<nk; ++kk)
+                if(fl[kk]>0)
+                {
+                    if(nr[kk])
+                    {
+                    k = kk;
+                    row(p,a,M,r,c);
+                    }
+                    ++r;
+                }
+            }
+
+            n += m;
+        }
     }
 }
 

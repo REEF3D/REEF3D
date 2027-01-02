@@ -30,6 +30,7 @@ Author: Hans Bihs
 
 nhflow_komega_func::nhflow_komega_func(lexer* p, fdm_nhf *d, ghostcell *pgc) : nhflow_rans_io(p,d), nhflow_komega_bc(p)
 {
+    walls = &wcell;
     sst_a1 = 0.31;
 }
 
@@ -109,15 +110,20 @@ void nhflow_komega_func::eddyvisc(lexer* p, fdm_nhf *d, ghostcell* pgc, vrans_nh
     if(p->A559>0)
     earsm_update(p,d,pgc,KIN,EPS);
     
+    // the strain and rotation of Pk_update (the velocities of the same step)
+    if(p->A559==0)
+    strain_fields(p,d);
+
     if(p->A564==2 && p->A559==0)
     walldist_h(p,d,pgc);
 
     if((p->A560==2 || p->A560==22) && p->A559==0)
     LOOP
+    WETDRY
     {
         const double kval = MAX(KIN[IJK],0.0);
         // HLES split (A 561 1): the limiters with the vertical shear, as the production (Pk_update)
-        const double Sval = (p->A561==1) ? strainterm_v(p,d) : strainterm(p,d);
+        const double Sval = (p->A561==1) ? strainterm_v(p,d) : sqrt(SF[IJK]);
 
         double ev = EPS[IJK]>1.0e-20 ? kval/EPS[IJK] : 0.0;
 
@@ -157,20 +163,25 @@ void nhflow_komega_func::eddyvisc(lexer* p, fdm_nhf *d, ghostcell* pgc, vrans_nh
     // stabilization (Larsen & Fuhrman 2018): nu_t <= k/omega * beta* alpha Omega^2/(lambda2 beta S^2)
     if(p->A565==0 && p->A559==0)
     LOOP
+    WETDRY
     d->EV[IJK] = d->EV0[IJK];
 
     if(p->A565==1 && p->A559==0)
     LOOP
+    WETDRY
     {
-    double Sij2_val = Sij2(p,d);
+    const double Sr = sqrt(SF[IJK]), Qr = sqrt(RF[IJK]);
+    const double Sij2_val = Sr*Sr;
 
 	if(Sij2_val>1.0e-20)
     d->EV[IJK] = MIN(d->EV0[IJK], MAX(KIN[IJK]/((EPS[IJK])>(1.0e-20)?(EPS[IJK]):(1.0e20)),0.0)
-                     *(p->cmu*kw_alpha*Qij2(p,d))/(p->T42*kw_beta*Sij2_val));
+                     *(p->cmu*kw_alpha*(Qr*Qr))/(p->T42*kw_beta*Sij2_val));
 
     else
     d->EV[IJK] = d->EV0[IJK];
     }
+
+    sf_on = false;      // new velocities in the next step
 
     // VRANS: eddy viscosity treatment inside porous structures (B 295 2)
     pvrans->eddyv_func(p,d);
@@ -189,7 +200,7 @@ void nhflow_komega_func::kinsource(lexer *p, fdm_nhf *d, vrans_nhflow* pvrans)
 {	
     int count=0;
 
-    LOOP
+    NHFLOW_WETROWS(count)
     {
         if(WALLF[IJK]==0)
         {
@@ -245,7 +256,7 @@ void nhflow_komega_func::epssource(lexer *p, fdm_nhf *d, vrans_nhflow* pvrans)
 {
     count=0;
 
-        LOOP
+        NHFLOW_WETROWS(count)
         {
 		d->M.p[count] += kw_beta * MAX(EPS[IJK],0.0);
 

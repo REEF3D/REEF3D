@@ -79,6 +79,7 @@ private:
     double xstart,ystart,xend,yend;
     bool here() const {return xc>=xstart && xc<xend && yc>=ystart && yc<yend;}
     int nk=0;       // values per column
+    bool last=false;       // the velocities of the last step are there
 };
 
 #endif

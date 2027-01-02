@@ -842,9 +842,9 @@ void hydro_sflow::sinks(lexer *p, fdm2D *b, ghostcell *pgc)
     step_volumes(p,pgc,v[0],v[1],v[2],grid_storage(p,b,all));
 }
 
-void hydro_sflow::budget(lexer *p, fdm2D *b, ghostcell *pgc)
+void hydro_sflow::budget(lexer *p, fdm2D *b, ghostcell *pgc, int wetc)
 {
-    const bool due = (p->R90<=0.0 || p->simtime>=tnext-1.0e-9*MAX(1.0,fabs(tnext)));
+    const bool due = budget_due(p);
 
     if(sewer!=nullptr)
     sewer->output(p,due);
@@ -855,8 +855,9 @@ void hydro_sflow::budget(lexer *p, fdm2D *b, ghostcell *pgc)
     if(!due && !(p->count%p->P12==0))
     return;
 
-    int wet = 0;
+    int wet = MAX(wetc,0);
 
+    if(wetc<0)
     SLICELOOP4
     if(p->wet[IJ]==1)
     ++wet;

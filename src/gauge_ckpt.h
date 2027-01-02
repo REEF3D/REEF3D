@@ -47,8 +47,8 @@ inline void gauge_ckpt_put(std::vector<double> &v, ghostcell *pgc, bool here, st
     v.insert(v.end(),s.begin(),s.end());
 }
 
-// k: the place in v. Another number of values (layers), or a checkpoint without them: the gauge starts from rest
-inline void gauge_ckpt_get(const std::vector<double> &v, size_t &k, bool here, std::initializer_list<gauge_ckpt_part> parts)
+// k: the place in v. Another number of values (layers), or a checkpoint without them: false, the gauge starts from rest
+inline bool gauge_ckpt_get(const std::vector<double> &v, size_t &k, bool here, std::initializer_list<gauge_ckpt_part> parts)
 {
     size_t n=0;
     
@@ -56,7 +56,7 @@ inline void gauge_ckpt_get(const std::vector<double> &v, size_t &k, bool here, s
     n += q.n;
     
     if(k>=v.size() || v[k]!=double(n) || k+1+n>v.size())
-    return;
+    return false;
     
     ++k;
     
@@ -64,6 +64,8 @@ inline void gauge_ckpt_get(const std::vector<double> &v, size_t &k, bool here, s
     for(int m=0; m<q.n; ++m, ++k)
     if(here)
     q.a[m] = v[k];
+
+    return true;
 }
 
 #endif

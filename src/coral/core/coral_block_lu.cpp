@@ -212,6 +212,9 @@ void block_lu::analyze(const std::vector<Eigen::Triplet<double>> &T)
     }
     // where the entries go
     const int nl = ptr_[n_];
+    own_.assign(nl, 0);
+    seen_.assign(nl, 0);
+    stamp_ = 0;
     row_.resize(T.size());
     col_.resize(T.size());
     slot_.resize(T.size());
@@ -226,16 +229,77 @@ void block_lu::analyze(const std::vector<Eigen::Triplet<double>> &T)
         {
             const int q = (int)(std::lower_bound(idx_.begin() + ptr_[lo], idx_.begin() + ptr_[lo+1], hi) - idx_.begin());
             b = i > j ? n_ + q : n_ + nl + q;
+            own_[q] = 1;
         }
         slot_[e] = 9*b + 3*(c%3) + r%3;
     }
+    pairs_ = std::count(own_.begin(), own_.end(), 1);
+}
+
+bool block_lu::replace(const std::vector<Eigen::Triplet<double>> &T)
+{
+    // Some entries have come or gone (a finite difference that is zero now and round-off the next time). The analysis knows
+    // only blocks: it stays when the entries lie in the same pairs of blocks as before, all of them. An entry of before is
+    // found at the next places of the old list, a new one is looked up.
+    const int nl = ptr_[n_];
+    const size_t old = slot_.size();
+    row2_.resize(T.size());
+    col2_.resize(T.size());
+    slot2_.resize(T.size());
+    ++stamp_;
+    long pairs = 0;
+    size_t o = 0;
+    for(size_t e=0; e<T.size(); ++e)
+    {
+        const int r = T[e].row(), c = T[e].col();
+        row2_[e] = r;
+        col2_[e] = c;
+        size_t m = o;
+        const size_t end = std::min(o + 8, old);
+        while(m < end && (row_[m] != r || col_[m] != c)) ++m;
+        int b;
+        if(m < end)
+        {
+            slot2_[e] = slot_[m];
+            b = slot_[m]/9;
+            o = m + 1;
+        }
+        else
+        {
+            const int i = place_[r/3], j = place_[c/3], lo = std::min(i, j), hi = std::max(i, j);
+            b = i;
+            if(i != j)
+            {
+                const auto q1 = idx_.begin() + ptr_[lo+1], q = std::lower_bound(idx_.begin() + ptr_[lo], q1, hi);
+                if(q == q1 || *q != hi || !own_[q - idx_.begin()])
+                    return false;
+                b = (i > j ? n_ : n_ + nl) + (int)(q - idx_.begin());
+            }
+            slot2_[e] = 9*b + 3*(c%3) + r%3;
+        }
+        if(b >= n_)
+        {
+            const int q = b - n_ < nl ? b - n_ : b - n_ - nl;
+            if(seen_[q] != stamp_)
+            {
+                seen_[q] = stamp_;
+                ++pairs;
+            }
+        }
+    }
+    if(pairs != pairs_)
+        return false;
+    row_.swap(row2_);
+    col_.swap(col2_);
+    slot_.swap(slot2_);
+    return true;
 }
 
 bool block_lu::compute(int N, const std::vector<Eigen::Triplet<double>> &T)
 {
     bool same = N == N_ && T.size() == slot_.size();
     for(size_t e=0; same && e<T.size(); ++e) same = T[e].row() == row_[e] && T[e].col() == col_[e];
-    if(!same)
+    if(!same && !(N == N_ && replace(T)))
     {
         N_ = N;
         n_ = (N + 2)/3;

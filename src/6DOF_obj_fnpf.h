@@ -74,6 +74,7 @@ public:
     void print_fnpf(lexer*, ghostcell*, int);
     // lim >= 0 (FNPF on a device, fnpf_6DOF::band): ray_cast_fnpf returns the number of columns with a body node whose
     // column mask (fdm_fnpf::colmask) is larger than lim; face_data_fnpf visits only the columns with a mask up to lim
+    bool hull_window(const lexer*, int m, int *box) const;
     int ray_cast_fnpf(lexer*, fdm_fnpf*, ghostcell*, double*, slice&, int lim=-1, bool ghosts=true);
     // the part of the cell faces that the hull closes (6DOF_obj_fnpf_faces.cpp)
     void face_cuts_fnpf(lexer*, fdm_fnpf*, double*, const std::vector<int>&, bool);

@@ -56,6 +56,9 @@ public:
     virtual void device_fields(lexer*, fdm2D*, ghostcell*) {}
     // SFLOW on a device, semi-implicit step: the open edges of the step from the cells along them (sflow_momentum_SI)
     virtual void device_edges(lexer*, fdm2D*, ghostcell*, sflow_device*) {}
+    // ... the discharges over the open boundaries of the step just made (as boundary_flow; also the outflow of the cells for the
+    // catchment model R 100 2)
+    virtual bool device_flows(lexer*, fdm2D*, sflow_device*, double&, double&) { return false; }
 
 	virtual void start(lexer*, fdm2D*, ghostcell*)=0;
     virtual void ini(lexer*, fdm2D*, ghostcell*)=0;

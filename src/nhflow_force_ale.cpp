@@ -74,7 +74,7 @@ void nhflow_force_ale::ckpt_state(std::vector<double> &v, ghostcell *pgc)
 
 void nhflow_force_ale::ckpt_restore(const std::vector<double> &v, size_t &k)
 {
-    gauge_ckpt_get(v,k,here(),{{un,nk},{vn,nk},{&eta_n,1}});
+    last = gauge_ckpt_get(v,k,here(),{{un,nk},{vn,nk},{&eta_n,1}});
 }
 
 void nhflow_force_ale::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
@@ -92,6 +92,14 @@ void nhflow_force_ale::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
     {
         Fx = Fy = 0.0;
     }
+
+    // the first step has no velocities before it, so no acceleration: not written
+    const bool first = !last;
+    last = true;
+
+    // every step for the acceleration, written every P 80 steps
+    if(first || p->count%p->P80!=0)
+    return;
 
     // Sum up to distribute forces
     Fx = pgc->globalsum(Fx);

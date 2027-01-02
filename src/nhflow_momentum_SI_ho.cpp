@@ -27,7 +27,7 @@ Architect: Hans Bihs
 #include<cmath>
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Fourth-order horizontal operators of the semi-implicit step, on one uniform Cartesian grid and on one curvilinear
+// Fourth-order horizontal operators of the semi-implicit step, on uniform Cartesian grids and on a curvilinear
 // grid (G 50 2) that is a uniform grid of rectangles turned by any angle (ho_turned). On the turned grid the stencils
 // run along the two index directions with the normal distances of the centres: eta and phi as on the Cartesian grid,
 // the momentum of the cells through its components along the two face normals (ho_predictor, ho_cell_gravity,
@@ -46,12 +46,34 @@ Architect: Hans Bihs
 //    their compact stencil: for eta^{n+1} it takes eta of the estimate pass (eta^n in the estimate pass), for phi the
 //    pressure of the two steps before extrapolated to this one.
 // A face or a cell whose stencil leaves the wet deep fluid cells (walls, open boundaries, the shoreline) keeps the
-// second-order terms. The advection of the predictor and the nonlinear face depths are unchanged.
+// second-order terms. On blocks and refined patches (nhflow_amr::si_ho_begin) the stencils run across the edges between
+// grids of one level; at the edge of a level the second-order terms stay. The advection of the predictor and the nonlinear face depths are unchanged.
 // ---------------------------------------------------------------------------------------------------------------------
 
-void nhflow_momentum_SI::ho_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
+void nhflow_momentum_SI::ho_begin(lexer *p, fdm_nhf *d, ghostcell *pgc, const bool *uni)
 {
+    // the grids of nhflow_amr: the spacing of all of them was compared there (si_ho_begin)
+    if(uni!=nullptr)
+    {
+    ho = uni[0] || uni[1];
+    ho_ux = uni[0];
+    ho_uy = uni[1];
+
+        if(!ho)
+        return;
+
+        if(p->geo_curv==1)
+        {
+            if(hoT<0)
+            ho_turned(p,pgc);
+
+            if(hoT!=1)
+            ho_ux = ho_uy = false;
+        }
+    }
+
     // curvilinear grid (G 50 2): only a uniform grid of rectangles, turned (ho_turned: checked once)
+    else
     if(p->geo_curv==1)
     {
         if(hoT<0)
@@ -332,7 +354,7 @@ void nhflow_momentum_SI::ho_turned(lexer *p, ghostcell *pgc)
 
     hoT = ok ? 1 : 0;
 
-    if(p->mpirank==0 && !patch)
+    if(p->mpirank==0 && !patch && p->geo_mb==0)
     {
         if(hoT==1)
         cout<<"NHFLOW semi-implicit: the curvilinear grid is a turned uniform grid ("<<hod1<<" x "<<hod2

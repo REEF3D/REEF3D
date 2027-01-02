@@ -67,9 +67,21 @@ private:
     int ghost_index(lexer*, int, int, int, int);
 
     field1 P;
-    std::vector<int> owner;
-    std::vector<double> w1, w2;
-    std::vector<char> valid;
+
+    // the weights of each component, and what they were made from (changed)
+    struct weights
+    {
+        std::vector<int> owner;
+        std::vector<double> w1, w2;
+        std::vector<char> valid;
+        std::vector<int> flag;
+        std::vector<double> face;
+    };
+
+    weights set[3];
+    int cur = 0;
+    bool changed(lexer*, ghostcell*, int c, const int *flag);
+
     int **gcb;
     int gcb_count;
     int gcv_probe;

@@ -231,30 +231,75 @@ void momentum_sink::nhflow(lexer *p, fdm_nhf *d, ghostcell *pgc)
     for(momentum_sink *s : sets())
     {
         std::vector<double> sum(s->x_.size()/3,0.0);
-        s->spread(p,d,&sum);
+        s->weights(p,d,sum);
         s->normalize(pgc,sum);
-        s->spread(p,d,nullptr);
+
+        for(const column &c : s->cols_)
+        {
+            if(s->scale_[c.q]==0.0)
+            continue;
+
+            const double *f = &s->f_[3*size_t(c.q)], *w = &s->wz_[c.w];
+            const double fac = s->scale_[c.q]*c.wh/c.vol*c.WL/p->W1;
+            for(int m=0; m<c.n; ++m)
+            {
+                d->Fext[c.at+m] += f[0]*fac*w[m];
+                if(p->j_dir==1)
+                d->Gext[c.at+m] += f[1]*fac*w[m];
+                d->Hext[c.at+m] += f[2]*fac*w[m];
+            }
+        }
     }
 }
 
-void momentum_sink::spread(lexer *p, fdm_nhf *d, std::vector<double> *sum)
+// The water columns that take a part of the force of every point (cols_), in the order of the points, their kernel values (wz_);
+// sum: the share of the kernel in the water of this rank per point. Nearly all of the time of a net with some thousand
+// points is here: every cosine once, no column outside the kernel.
+void momentum_sink::weights(lexer *p, fdm_nhf *d, std::vector<double> &sum)
 {
-    std::vector<double> wz(p->knoz);
+    const bool d3 = p->j_dir==1;
+    const int nk = p->knoz;
+    double wx[7], wy[7], wz[7];
+
+    cols_.clear();
+    wz_.clear();
 
     for(int q=0; q<points(); ++q)
     {
         const double *x = &x_[3*q], *f = &f_[3*q];
-        if((f[0]==0.0 && f[1]==0.0 && f[2]==0.0) || (sum==nullptr && scale_[q]==0.0))
+        if(f[0]==0.0 && f[1]==0.0 && f[2]==0.0)
         continue;
 
-        const int ii = p->posc_i(x[0]), jj = p->j_dir==1 ? p->posc_j(x[1]) : 0;
+        const int ii = p->posc_i(x[0]), jj = d3 ? p->posc_j(x[1]) : 0;
         const double dx = p->DXN[std::clamp(ii,0,p->knox-1)+marge], dy = p->DYN[std::clamp(jj,0,p->knoy-1)+marge];
+        const int i0 = std::max(ii-3,0), i1 = std::min(ii+3,p->knox-1);
+        const int j0 = d3 ? std::max(jj-3,0) : 0, j1 = d3 ? std::min(jj+3,p->knoy-1) : 0;
+
+        // the kernel in x and y: none of it on this rank for most points of a net far away
+        bool any = false;
+        for(i=i0; i<=i1; ++i)
+        {
+            wx[i-i0] = kernel((p->XP[IP]-x[0])/dx);
+            any = any || wx[i-i0]!=0.0;
+        }
+        if(!any)
+        continue;
+
+        any = false;
+        for(j=j0; j<=j1; ++j)
+        {
+            wy[j-j0] = d3 ? kernel((p->YP[JP]-x[1])/dy) : 1.0;
+            any = any || wy[j-j0]!=0.0;
+        }
+        if(!any)
+        continue;
+
         double share = 0.0;
 
-        for(i=std::max(ii-3,0); i<=std::min(ii+3,p->knox-1); ++i)
-        for(j=p->j_dir==1 ? std::max(jj-3,0) : 0; j<=(p->j_dir==1 ? std::min(jj+3,p->knoy-1) : 0); ++j)
+        for(i=i0; i<=i1; ++i)
+        for(j=j0; j<=j1; ++j)
         {
-            const double wh = kernel((p->XP[IP]-x[0])/dx)*(p->j_dir==1 ? kernel((p->YP[JP]-x[1])/dy) : 1.0);
+            const double wh = wx[i-i0]*wy[j-j0];
             if(wh==0.0 || p->wet[IJ]==0 || p->flagslice4[IJ]<=0)
             continue;
 
@@ -262,42 +307,39 @@ void momentum_sink::spread(lexer *p, fdm_nhf *d, std::vector<double> *sum)
             if(WL<1.0e-12)
             continue;
 
-            // the kernel over the cells of the column, as wide as the cell nearest to the point; the whole force stays in
-            // the water of the column (a point more than two cells above the surface or below the bed: none)
-            int kc = 0;
-            double near = 1.0e20;
-            KLOOP
-            if(fabs(p->ZSP[IJK]-x[2])<near)
-            {
-                near = fabs(p->ZSP[IJK]-x[2]);
-                kc = k;
-            }
+            // the kernel over the cells of the column, as wide as the cell nearest to the point (of two the lower); the
+            // whole force stays in the water of the column (a point more than two cells above the surface or below the
+            // bed: none)
+            k = 0;
+            const int at = IJK;
+            const double *const z = &p->ZSP[at];
+            int kc = int(std::lower_bound(z,z+nk,x[2])-z);
+            if(kc==nk || (kc>0 && fabs(z[kc-1]-x[2])<=fabs(z[kc]-x[2])))
+            --kc;
+
             const double dz = p->DZN[kc+marge]*WL;
-            double column = 0.0;
-            for(k=std::max(kc-3,0); k<=std::min(kc+3,p->knoz-1); ++k)
+            const int k0 = std::max(kc-3,0), k1 = std::min(kc+3,nk-1);
+            double sumz = 0.0;
+            for(k=k0; k<=k1; ++k)
             {
-                wz[k] = kernel((p->ZSP[IJK]-x[2])/dz);
-                column += wz[k]*p->DZN[KP]*WL;
+                wz[k-k0] = kernel((z[k]-x[2])/dz);
+                sumz += wz[k-k0]*p->DZN[KP]*WL;
             }
-            if(column<1.0e-20)
+            if(sumz<1.0e-20)
             continue;
 
-            if(sum!=nullptr)
-            {
-                share += wh*p->DXN[IP]*p->DYN[JP]/(dx*dy);
-                continue;
-            }
+            share += wh*p->DXN[IP]*p->DYN[JP]/(dx*dy);
 
-            const double fac = scale_[q]*wh/(dx*dy*column)*WL/p->W1;
-            for(k=std::max(kc-3,0); k<=std::min(kc+3,p->knoz-1); ++k)
-            {
-                d->Fext[IJK] += f[0]*fac*wz[k];
-                if(p->j_dir==1)
-                d->Gext[IJK] += f[1]*fac*wz[k];
-                d->Hext[IJK] += f[2]*fac*wz[k];
-            }
+            // the cells with a part
+            int a = 0, b = k1-k0;
+            while(a<b && wz[a]==0.0)
+            ++a;
+            while(b>a && wz[b]==0.0)
+            --b;
+
+            cols_.push_back({q,at+k0+a,b-a+1,wz_.size(),wh,WL,dx*dy*sumz});
+            wz_.insert(wz_.end(),wz+a,wz+b+1);
         }
-        if(sum!=nullptr)
-        (*sum)[q] = share;
+        sum[q] = share;
     }
 }

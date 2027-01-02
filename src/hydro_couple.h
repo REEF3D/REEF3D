@@ -84,6 +84,7 @@ public:
 
     void ini(lexer*, fdm2D*, ghostcell*, const vector<pair<lexer*,fdm2D*>>&);   // the grids of this rank, the native one first
     void step(lexer*, fdm2D*, ghostcell*);      // the start of an SFLOW step
+    bool due(lexer*) const;                     // an exchange at the start of this step
     void final(lexer*, fdm2D*, ghostcell*);     // the end of the run
 
     void ckpt_state(lexer*, ghostcell*, vector<double>&);       // collective, rank 0's blob

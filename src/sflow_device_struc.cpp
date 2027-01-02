@@ -174,8 +174,9 @@ void sflow_device::struc_begin()
 
         const int M=a.dir==1 ? SFA_UH0 : SFA_VH0;
         const double d1=get(SFA_DEP,c1.q), d2=get(SFA_DEP,c2.q);
-        const double df=(wet[c1.q]==1 && wet[c2.q]==1) ? 0.5*(d1 + d2) : std::min(d1,d2);
-        const double qs=1.0e-3*P.a244*sqrt(P.g*P.a244), qo=get(a.dir==1 ? SIA_QX : SIA_QY,a.q);
+        //  (the sheets of REEF3D::HYDRO: the higher bed on every face)
+        const double df=(P.sht==0 && wet[c1.q]==1 && wet[c2.q]==1) ? 0.5*(d1 + d2) : std::min(d1,d2);
+        const double qs=P.sht!=0 ? 1.0e-12 : 1.0e-3*P.a244*sqrt(P.g*P.a244), qo=get(a.dir==1 ? SIA_QX : SIA_QY,a.q);
         const bool up=(!sfirst && fabs(qo)>qs) ? qo>0.0 : c1.en>=c2.en;
         const double h=(up ? c1.en : c2.en) + df, hc=up ? c1.en + d1 : c2.en + d2;
 
@@ -193,7 +194,7 @@ void sflow_device::struc_begin()
         }
 
         else
-        if(h>P.a244 && hc>1.01*P.a244)
+        if(h>P.hop && (P.sht!=0 || hc>1.01*P.a244))
         {
             hf(a.i,a.j)=h;
             qf(a.i,a.j)=sfirst ? 0.5*(get(M,c1.q) + get(M,c2.q)) : qo;

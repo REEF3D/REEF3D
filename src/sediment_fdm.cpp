@@ -26,7 +26,7 @@ Author: Hans Bihs
 sediment_fdm::sediment_fdm(lexer *p) : P(p),Q(p),
                                        bedzh(p),bedzh0(p),bedch(p),bedsole(p),
                                        vz(p),dh(p),reduce(p),
-                                       ks(p),ks_eff(p),rum(p),rvm(p),ru2(p),rtm(p),rst(p),ks_bed(p),skin(p),ro(p),
+                                       ks(p),ks_eff(p),rum(p),rvm(p),ru2(p),rtm(p),rst(p),ks_bed(p),skin(p),qmean(p),qlog(p),ro(p),
                                        tau_eff(p),tau_crit(p),shearvel_eff(p),shearvel_crit(p),shields_eff(p),shields_crit(p),
                                        qb(p),qbe(p),qbs(p),
                                        alpha(p),teta(p),gamma(p),beta(p),phi(p),
@@ -44,6 +44,7 @@ sediment_fdm::sediment_fdm(lexer *p) : P(p),Q(p),
     ks_bed.V[n] = p->S21*p->S20;
     rum.V[n] = rvm.V[n] = ru2.V[n] = rtm.V[n] = rst.V[n] = 0.0;
     skin.V[n] = 1.0;
+    qmean.V[n] = qlog.V[n] = 1.0;
     wsx.V[n] = 0.0;
     rbf.V[n] = 1.0;
     rbu.V[n] = 1.0;

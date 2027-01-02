@@ -195,7 +195,7 @@ void printer_fnpf::start(lexer* p, fdm_fnpf* c,ghostcell* pgc, ioflow *pflow)
         st(1);
 
         // the point outputs (P 65, P 85, P 88, P 140) read the columns around their points (fdm_fnpf::vel3D_local)
-        const bool pts = p->P65>0 || (p->count>0 && p->P140>0) || (p->count>0 && p->count%p->P80==0 && (p->P85>0 || p->P88>0));
+        const bool pts = p->P65>0 || (p->count>0 && p->P140>0) || (p->count>0 && (p->P85>0 || p->P88>0));
 
         if(p->P66>0 || pscour!=nullptr || pscourbed!=nullptr || p->P59==1)
         full();
@@ -355,13 +355,13 @@ void printer_fnpf::start(lexer* p, fdm_fnpf* c,ghostcell* pgc, ioflow *pflow)
     if(p->P59==1)
     pbreaklog->write(p,c,pgc);
 
-    // ALE force
-    if(p->count>0 && p->count%p->P80==0)
+    // ALE force: calculated every step, written every P 80 steps
+    if(p->count>0)
     for(n=0;n<p->P85;++n)
     pforce_ale[n]->start(p,c,pgc);
 
-    // print kinematics
-    if(p->count>0 && p->count%p->P80==0)
+    // print kinematics: calculated every step, written every P 80 steps
+    if(p->count>0)
     for(n=0;n<p->P88;++n)
     pkin[n]->start(p,c,pgc);
 

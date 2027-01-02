@@ -25,6 +25,7 @@ Architect: Hans Bihs
 
 #include"increment.h"
 #include"convection.h"
+#include"density_row.h"
 #include<vector>
 
 class lexer;
@@ -88,6 +89,7 @@ public:
     void consistent_set(field *phi, double dtu, bool mid=false) override {cphi=phi; cdt=dtu; cmid=mid;}
     bool consistent() const override {return true;}
     void lost_to(double *l) override {lost=l;}
+    void hold(bool on) override {held=on; widths[0].drop(); widths[1].drop();}
 
 private:
     // the velocities on the two faces of the control volume (i,j,k) of the variable ipol in x, y, z
@@ -118,6 +120,13 @@ private:
     double cdt = 0.0;
     bool cmid = false;
     double *lost = nullptr;         // N 70: lost_to
+
+    // start by rows (godunov_rows.cpp): the slopes and transverse terms of two slices, the states of the faces around a row
+    bool start_rows(lexer*,fdm*,field&,int,field&,field&,field&);
+    std::vector<double> win;
+    interface_width_store widths[2];    // of a->phi and of the level set before its transport (cphi)
+    bool held = false;
+
     int i0, j0, k0, ni, nj, nk;
     inline int id(int ii, int jj, int kk) const {return ((ii-i0)*nj + (jj-j0))*nk + (kk-k0);}
 };

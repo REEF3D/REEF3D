@@ -643,6 +643,7 @@
           <VirtualDirectory Name="SST"/>
           <VirtualDirectory Name="Strain">
             <File Name="nhflow_strain.h"/>
+            <File Name="nhflow_turb_rows.h"/>
             <File Name="nhflow_wall.h"/>
           </VirtualDirectory>
           <VirtualDirectory Name="LES">
@@ -1141,6 +1142,7 @@
           <File Name="coral/io/README.md"/>
           <File Name="coral/io/coral_coupling.h"/>
           <File Name="coral/io/coral_cable_fatigue.h"/>
+          <File Name="coral/io/coral_checkpoint.h"/>
           <File Name="coral/io/coral_fmu_export.h"/>
           <File Name="coral/io/coral_input.h"/>
           <File Name="coral/io/coral_input_farm.h"/>
@@ -2359,6 +2361,7 @@
         <File Name="sflow_device_hull.cpp"/>
         <File Name="sflow_device_struc.cpp"/>
         <File Name="sflow_device_sub.cpp"/>
+        <File Name="sflow_device_hydro.cpp"/>
         <File Name="sflow_device_nh.cpp"/>
         <File Name="sflow_device_metal.cpp"/>
         <VirtualDirectory Name="Turbulence">
@@ -3100,6 +3103,7 @@
           <File Name="coral/solid/coral_fem_solid_mesh.cpp"/>
           <File Name="coral/solid/coral_fem_solid_print.cpp"/>
           <File Name="coral/solid/coral_fem_solid_read.cpp"/>
+          <File Name="coral/solid/coral_fem_solid_state.cpp"/>
           <File Name="coral/solid/coral_fem_solid_tools.cpp"/>
           <File Name="coral/solid/coral_solid_mesh.cpp"/>
           <File Name="coral/solid/coral_solid_part.cpp"/>
@@ -3109,6 +3113,7 @@
         <VirtualDirectory Name="IO">
           <File Name="coral/io/coral_coupling.cpp"/>
           <File Name="coral/io/coral_cable_fatigue.cpp"/>
+          <File Name="coral/io/coral_checkpoint.cpp"/>
           <File Name="coral/io/coral_fmu_export.cpp"/>
           <File Name="coral/io/coral_input.cpp"/>
           <File Name="coral/io/coral_input_expand.cpp"/>
@@ -3358,6 +3363,7 @@
         <File Name="hydro_sewer_section.cpp"/>
         <File Name="hydro_sflow_leaves.cpp"/>
         <File Name="hydro_sflow_ground.cpp"/>
+        <File Name="hydro_sflow_device.cpp"/>
         <File Name="hydro_sflow_sewer.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Multiphase">

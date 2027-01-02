@@ -30,6 +30,7 @@ Author: Hans Bihs
 class heat;
 class concentration;
 class density;
+class face_density;
 
 using namespace std;
 
@@ -53,6 +54,14 @@ private:
     std::vector<int> outlet;   // per cell: bit (cs-1) set for a patch outlet face on side cs
     
     density *pd;
+
+    // by columns (poisson_pcorr_rows.cpp)
+    void matrix_rows(lexer*,fdm*,const face_density&);
+    void edge_cells(lexer*);
+    struct edge_cell {int i,j,k,n;};
+    std::vector<edge_cell> edge;
+    std::vector<int> mark;
+    std::vector<double> mrow;
 };
 
 

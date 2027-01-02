@@ -54,17 +54,18 @@ struct cfd_ghost_map
 };
 
 // The wall law of the momentum (bcmom::wall_laws) for a component: the cell of a face, u+^2 times the size of the
-// cell across the wall, and the other component along the wall (0, 1, 2; -1 none, 2D). A cell with several walls is once in each pass: the faces of a pass can be worked on at once.
+// cell across the wall, the other component along the wall (0, 1, 2; -1 none, 2D), and the side of the face (1 to 6)
+// where the speed is that relative to the point behind the face, which lies in a floating body (else 0). A cell with several walls is once in each pass: the faces of a pass can be worked on at once.
 struct cfd_wall_list
 {
-    enum {TYPE=2, TMAX=2048};
+    enum {TYPE=3, TMAX=2048};
 
     std::vector<unsigned char> item;
     std::vector<double> table;          // TYPE numbers per type
     std::vector<long> pass;             // where the passes start, and the end
     long n = 0;
 
-    bool add(long cell, double den, int other);
+    bool add(long cell, double den, int other, int side=0);
     bool finish(long ncell);
 
 private:

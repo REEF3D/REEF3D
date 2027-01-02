@@ -28,6 +28,7 @@ Architect: Hans Bihs
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
+#include"hydro_sflow.h"
 #include<algorithm>
 #include<chrono>
 #include<cmath>
@@ -138,6 +139,15 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     P.ship=(p->X10==3) ? 1 : 0;
     P.nu=p->W2;
 
+    //  the sheets of REEF3D::HYDRO: no fourth-order operators (sflow_momentum_SI_ho.cpp), A 210 12/13 without the wall sides
+    //  and, hydrostatic, without time levels (sflow_momentum_SI: tl12, tlev)
+    if(P.sht!=0)
+    {
+        P.hox=P.hoy=0;
+        P.nwl=(p->A210!=1) ? 1 : 0;
+        P.tlv=(nh || p->A210==1) ? 1 : 0;
+    }
+
     if(idiff)
     for(long q=0;q<N;++q)
     {
@@ -182,7 +192,7 @@ void sflow_device::si_ini(lexer *p,fdm2D *b)
     dtcap=(p->A228>0.0) ? p->A228 : 0.0;
 
     //  wetting and drying iteration of the eta system (A 229; si_eta2D::solve_wetdry)
-    wdmax=(p->A229==1) ? 20 : 1;
+    wdmax=hydro_sflow::wdpass(p);
 
     //  A 233 1 (sflow_momentum_SI::eta_guess): the hydrostatic eta solve starts from the level extrapolated from the
     //  last two steps.  The solver itself is the device's own with or without it
@@ -208,8 +218,10 @@ void sflow_device::si_push(lexer *p,fdm2D *b)
         const double dd=get(SFA_DEP,q);
         double eta=b->eta.V[q+qo];
 
-        if(eta + b->depth.V[q+qo] <= p->A244 + 1.0e-6)
-        eta=-dd;
+        //  (with the sheets of REEF3D::HYDRO the film stays, its wetting criterion, with the depth as the device holds it)
+        const double wl=eta + b->depth.V[q+qo];
+        if(wl <= p->A244 + 1.0e-6 && (P.sht==0 || sgh==nullptr))
+        eta=(P.sht!=0 ? wl : 0.0) - dd;
 
         set(SFA_ETA0,q,eta);
         set(SFA_EL0,q,two ? eta - get(SFA_ETA0,q) : 0.0);
@@ -251,6 +263,12 @@ void sflow_device::si_edge_get(int side,int n,double &eta,double &wl,double &u,d
     if(wet==0)
     u=v=uh=vh=0.0;
     q=side==1 ? get(SIA_QX,c-nj) : side==2 ? get(SIA_QX,c) : side==3 ? get(SIA_QY,c-1) : get(SIA_QY,c);
+}
+
+double sflow_device::si_edge_q(int side,int n) const
+{
+    const long c=edge_q(side,n);
+    return side==1 ? get(SIA_QX,c-nj) : side==2 ? get(SIA_QX,c) : side==3 ? get(SIA_QY,c-1) : get(SIA_QY,c);
 }
 
 void sflow_device::si_edge_set(int side,int n,const double *e)
@@ -789,6 +807,7 @@ void sflow_device::si_step(lexer *p,const std::function<void()> &mid0)
         tu_begin();
         lxp=p;
         sub_step();
+        hydro_sink(SFA_ETA0+le,SFA_EL0+le);
         tu_step(SFA_ETA0+le,SFA_EL0+le,SFA_WET0+wc);
         return;
     }
@@ -960,7 +979,8 @@ void sflow_device::si_stage_a(int s)
     const int us[3]={SFA_UH0,SIA_UHA,SIA_UHB}, vs[3]={SFA_VH0,SIA_VHA,SIA_VHB};
     const int UHs=us[s], VHs=vs[s];
 
-    P.stc=(s==0) ? 0.0 : ((s==1) ? 1.0 : 0.5);
+    //  (the sheets of REEF3D::HYDRO: without the acceleration of t^n, sflow_momentum_SI::tl12)
+    P.stc=(s==0 || P.sht!=0) ? 0.0 : ((s==1) ? 1.0 : 0.5);
     P.fts=(P.fast==0 || s==0) ? 0.0 : ((s==1) ? 1.0 : 0.5);
     P.a=(srk==2) ? ((s==0) ? 0.0 : 0.5) : ((s==0) ? 0.0 : ((s==1) ? 0.75 : 1.0/3.0));
 
@@ -1061,12 +1081,15 @@ void sflow_device::si_stage_f(int s)
     const int UHs=us[s], VHs=vs[s];
     const int UHo=(s==srk-1) ? SFA_UH1 : us[s+1], VHo=(s==srk-1) ? SFA_VH1 : vs[s+1];
 
-    {const int a[21]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX,
-                      VHs,SFA_VH0,SFA_MET,SIA_CG,SFA_EDX};
-     launch(SIK_XFLUXR,a,21,ny,nx+1);}
-    {const int a[21]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY,
-                      UHs,SFA_UH0,SFA_MET,SIA_CG,SFA_EDY};
-     launch(SIK_YFLUXR,a,21,ny+1,nx);}
+    //  (the sheets of REEF3D::HYDRO with the non-hydrostatic pressure: the discharge at t^{n+1/2}, sflow_momentum_SI::advection)
+    const bool qh=(nh && P.sht!=0);
+
+    {const int a[22]={E,L,SFA_U,SFA_V,UHs,SFA_UH0,SIA_FWC,SIA_ALX,SIA_HX,qh ? SIA_QXA : SIA_QXO,SIA_QXN,SFA_FUX,SFA_FVX,SFA_CX,SIA_DPX,SIA_SEX,
+                      VHs,SFA_VH0,SFA_MET,SIA_CG,SFA_EDX,SFA_DEP};
+     launch(SIK_XFLUXR,a,22,ny,nx+1);}
+    {const int a[22]={E,L,SFA_U,SFA_V,VHs,SFA_VH0,SIA_FWC,SIA_ALY,SIA_HY,qh ? SIA_QYA : SIA_QYO,SIA_QYN,SFA_FUY,SFA_FVY,SFA_CY,SIA_DPY,SIA_SEY,
+                      UHs,SFA_UH0,SFA_MET,SIA_CG,SFA_EDY,SFA_DEP};
+     launch(SIK_YFLUXR,a,22,ny+1,nx);}
     jump_exchange();
     if(idiff)
     diffusion(p,E,L,W,UHs,VHs);
@@ -1091,9 +1114,9 @@ void sflow_device::si_assemble()
     {const int a[25]={E,L,SFA_EL2,SIA_HOC,SFA_VH1,SIA_HY,SIA_ALY,SFA_FEY,SIA_CY0,SIA_QYE,SIA_AY,SIA_AYS,SFA_RDX,SIA_DPY,SIA_SEY,SIA_SPS,
                       SFA_UH1,SFA_MET,SIA_CG,SIA_QYN,SFA_DEP,SIA_BCA,SFA_RDY,SFA_FL,SIA_THG};
      launch(SIK_YASM,a,25,ny+1,nx);}
-    {const int a[17]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY,SFA_MET,
-                      (P.wvf&2)!=0 ? SIA_WVS : SFA_FC};
-     launch(SIK_RHS,a,17,ny,nx);}
+    {const int a[18]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY,SFA_MET,
+                      (P.wvf&2)!=0 ? SIA_WVS : SFA_FC,SFA_HSR};
+     launch(SIK_RHS,a,18,ny,nx);}
 
     //  X 402 2/3: the storage of the rigid hulls
     if(hstore)
@@ -1250,6 +1273,9 @@ void sflow_device::si_finish()
 {
     si_end();
 
+    //  REEF3D::HYDRO: evaporation, infiltration, abstraction
+    hydro_sink(SFA_ETA0+1-le,SFA_EL0+1-le);
+
     //  turbulence (A 260)
     tu_step(SFA_ETA0+1-le,SFA_EL0+1-le,SFA_WET0+1-wc);
 
@@ -1269,9 +1295,9 @@ void sflow_device::si_end()
     //  7.-9. q^{n+1}, the level, the wet cells, the momentum of the cells
     {const int a[9]={E,L,SIA_D,SIA_HX,SIA_QXE,SIA_AX,SIA_QX,SIA_SEX,NHA_QNX}; launch(SIK_XQNEW,a,9,ny,nx+1);}
     {const int a[9]={E,L,SIA_D,SIA_HY,SIA_QYE,SIA_AY,SIA_QY,SIA_SEY,NHA_QNY}; launch(SIK_YQNEW,a,9,ny+1,nx);}
-    {const int a[15]={E,L,SFA_DEP,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY,SFA_MET,(P.wvf&2)!=0 ? SIA_WVS : SFA_FC,
-                      sth!=nullptr ? SIA_STQ : SFA_FC};
-     launch(SIK_ETA,a,15,ny,nx);}
+    {const int a[16]={E,L,SFA_DEP,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY,SFA_MET,(P.wvf&2)!=0 ? SIA_WVS : SFA_FC,
+                      sth!=nullptr ? SIA_STQ : SFA_FC,SFA_HSR};
+     launch(SIK_ETA,a,16,ny,nx);}
     if(sth!=nullptr)
     {const int a[4]={SIA_STF,SIA_STV,SIA_QX,SIA_QY}; launch(SIK_STRUC_Q,a,4,P.nst,1);}
 

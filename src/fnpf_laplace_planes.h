@@ -40,7 +40,8 @@ using namespace std;
 //  The stage solves of RK3 on the CPU ranks without the rows of the matrix, for plain 3D water (no body, no
 //  mesh refinement, no Uin at the sides): one pass over the planes i makes the column data, the right-hand side and the
 //  residual of the start value, reefmg_planes solves, one pass writes Fi and what the free surface reads of it. The
-//  loops run over the rows j (SIMD).
+//  loops run over the rows j (SIMD), in single precision but for the numbers of the columns, the second difference along
+//  sigma and the surface value.
 //
 //  Equations, start of the explicit sigma cross terms and stop |r| <= N 44 |b| are those of fnpf_laplace_cds2. The
 //  start value is the best one of three (A 321 >= 1):
@@ -49,6 +50,8 @@ using namespace std;
 //    2  form 0 and what the solve before this one, the stage before, had to add to its polynomial: the polynomials of
 //       all stages reach one time step beyond their last point, so they miss nearly the same.
 //  Now and then a solve of a stage uses one of the other forms; the one with the smallest start residual is kept.
+//
+//  lean: within a step Fi is only in the kept solutions; the last stage writes the array of Fi.
 class fnpf_laplace_planes : public increment
 {
 public:
@@ -74,8 +77,10 @@ private:
     static const int SVM = 4;        // solutions kept of a stage
     static const int nst = 3;        // stages of a step
 
-    void load(const double *f, int i, double *T) const;
+    void load(const double *f, int i, float *T, double *bot, double *top) const;
+    bool unchanged(const double *f) const;
     void halo(std::vector<float> &G);
+    void combine(float *g, long n, const float *d, size_t o) const;
     void start_form(lexer*, int slot, int kind, double c);
     void bed_row(lexer*, fdm_fnpf*, int i);
     void bed_node(lexer*, fdm_fnpf*, ghostcell*, const double *f);
@@ -89,7 +94,9 @@ private:
     MPI_Comm cart;
     std::vector<float> hb;
 
-    std::vector<double> T,X,N,R,w;   // work planes and rows
+    std::vector<float> T,bt,X,R,wf,zero;   // work planes and rows
+    std::vector<double> X2,N,w,wb;
+    const std::vector<float> *last = nullptr;   // the last solution
     std::vector<double> fb;          // Fi at the bed node k = 0, i = -1 .. nx, natural rows
     bool fb_ok = false;
     slice4 *gb = nullptr;            // the ghost node below the bed
@@ -101,8 +108,9 @@ private:
     {
         std::vector<float> h[SVM];   // solutions, rows of nw = ny+2 entries from j = -1, planes i = -1 .. nx
         double tt[SVM] = {0.0};      // their times, in the order of s
-        int s[SVM] = {0,1,2,3};      // places, the newest first
+        int s[SVM];      // places, the newest first
         int n = 0;
+        stage() {for(int a=0;a<SVM;++a) s[a]=a;}
         bool held = false;           // the place of the next solution has a start value for it
         double lr[3] = {0.0,0.0,0.0};// log10 of the start residual by form
         int m[3] = {0,0,0}, k = 0, form = 2;
@@ -118,7 +126,8 @@ private:
     bool dpoly = false;              // D is that of the solve before this one
     float wd = 0.0f;                 // its factor in the start value
 
-    bool coarse = false;
+    bool coarse = false;             // there are coarse levels; steps since they were made, V-cycles of the stage 1 then and now
+    int age = 0, itnew = 0, itlast = 0;
     double tc = 0.0, th = 0.0, tr = 0.0;
 };
 

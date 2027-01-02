@@ -106,6 +106,49 @@ inline double nh_lim(double dz, double dx)
 }
 }
 
+// the vector operations of FGMRES (nh_solve_mg); the sums in eight parts, so that they are vector loops on any compiler
+namespace
+{
+inline double fg_dot(const double *__restrict u, const double *__restrict v, size_t n)
+{
+    double s[8] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+    size_t q=0;
+    for(; q+8<=n; q+=8)
+    for(int l=0; l<8; ++l)
+    s[l] += u[q+l]*v[q+l];
+
+    double r = ((s[0]+s[4]) + (s[1]+s[5])) + ((s[2]+s[6]) + (s[3]+s[7]));
+    for(; q<n; ++q)
+    r += u[q]*v[q];
+    return r;
+}
+
+inline double fg_max(const double *u, size_t n)
+{
+    double s[8] = {0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0};
+    size_t q=0;
+    for(; q+8<=n; q+=8)
+    for(int l=0; l<8; ++l)
+    {
+    const double a = fabs(u[q+l]);
+    s[l] = a>s[l] ? a : s[l];
+    }
+
+    double r = 0.0;
+    for(int l=0; l<8; ++l)
+    r = MAX(r,s[l]);
+    for(; q<n; ++q)
+    r = MAX(r,fabs(u[q]));
+    return r;
+}
+
+template<class X> inline void fg_axpy(double *__restrict y, double a, const X *__restrict x, size_t n)
+{
+    for(size_t q=0; q<n; ++q)
+    y[q] += a*(double)x[q];
+}
+}
+
 void nhflow_momentum_SI::nh_ini(lexer *p)
 {
     nh = (p->A520>0);
@@ -397,6 +440,8 @@ void nhflow_momentum_SI::nh_prepare(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
     // w*: the vertical advection of the step (column operator without viscosity), as cell_update
+    whsC.assign((size_t)p->imax*p->jmax,0);
+
     SLICELOOP4
     {
         if(p->wet[IJ]==1)
@@ -430,6 +475,8 @@ void nhflow_momentum_SI::nh_prepare(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
         for(k=0;k<K;++k)
         WHS[PIJK] = wx[k];
+
+        whsC[IJ] = 1;
         }
 
         else
@@ -822,7 +869,6 @@ void nhflow_momentum_SI::nh_dfaces(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     auto in = [&](int a, int c) { return p->flagslice4[(a-p->imin)*p->jmax + (c-p->jmin)]>0; };
     auto hh = [&](int a, int c) { return nWLh[(a-p->imin)*p->jmax + (c-p->jmin)]; };
-    auto zif = [&](int a, int c, int m) { return d->bed(a,c) + p->ZN[m+marge]*hh(a,c); };
 
     // nAct with the columns of the neighbouring ranks
     for(int ii=p->imin; ii<p->imin+p->imax; ++ii)
@@ -841,6 +887,9 @@ void nhflow_momentum_SI::nh_dfaces(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     auto act = [&](int a, int c) { return nActG[(a-p->imin)*p->jmax + (c-p->jmin)]>0.5; };
 
+    std::vector<double> szb(K+1);
+    double *__restrict sz = szb.data();
+
     // face of the cells (iL,jL) - (iR,jR) with the face index (iL,jL)
     auto face = [&](int iL, int jL, int iR, int jR, double dn, double dxp, double Hf, double Kf, const double *R,
                     double *dL, double *dR, double *pL0, double *pR0, double *pL1, double *pR1)
@@ -848,39 +897,52 @@ void nhflow_momentum_SI::nh_dfaces(lexer *p, fdm_nhf *d, ghostcell *pgc)
         const int il=i, jl=j;
         i=iL; j=jL;
 
-        for(k=0;k<K;++k)
+        k=0;
+        const int q = PIJK;
+        const size_t c0 = ci();
+        const double *__restrict r = R+q;
+        double *__restrict dl = dL+c0, *__restrict dr = dR+c0;
+
+        for(int m=0;m<K;++m)
         {
-        const double a = (dt*g*Hf*theta*R[PIJK] + Kf)/dn;
-        dL[ci()] = a;
-        dR[ci()] = -a;
+        const double a = (dt*g*Hf*theta*r[m] + Kf)/dn;
+        dl[m] = a;
+        dr[m] = -a;
         }
 
         if(nh && in(iL,jL) && in(iR,jR))
         {
         const double hL = hh(iL,jL), hR = hh(iR,jR);
         const double c = (hL+hR)>1.0e-20 ? Hf/(dxp*(hL + hR)) : 0.0;
+        const double aL = act(iL,jL) ? dt*c : 0.0, aR = act(iR,jR) ? dt*c : 0.0;
+        const double zL = d->bed(iL,jL), zR = d->bed(iR,jR);
+        const double *__restrict Z = p->ZN+marge, *__restrict D = p->DZN+marge;
+        double *__restrict l0 = pL0+c0, *__restrict r0 = pR0+c0, *__restrict l1 = pL1+c0, *__restrict r1 = pR1+c0;
 
-            for(k=0;k<K;++k)
+        // the slope of the interfaces
+        for(int m=0;m<=K;++m)
+        sz[m] = nh_lim((zR + Z[m]*hR) - (zL + Z[m]*hL),dxp);
+
+            for(int m=0;m<K;++m)
             {
-            const double sg = p->DZN[KP];
-            const double sl = nh_lim(zif(iR,jR,k) - zif(iL,jL,k),dxp);
-            const double su = nh_lim(zif(iR,jR,k+1) - zif(iL,jL,k+1),dxp);
-            const double f = vr ? dt*c/sg*(iR!=iL ? vrSx : vrSy)[PIJK] : dt*c/sg;
+            l0[m] = aL/D[m]*(D[m]*hL - sz[m]);
+            r0[m] = -aR/D[m]*(D[m]*hR + sz[m]);
+            l1[m] = aL/D[m]*(D[m]*hL + sz[m+1]);
+            r1[m] = -aR/D[m]*(D[m]*hR - sz[m+1]);
+            }
 
-            pL0[ci()] = act(iL,jL) ? f*(sg*hL - sl) : 0.0;
-            pR0[ci()] = act(iR,jR) ? -f*(sg*hR + sl) : 0.0;
-            pL1[ci()] = (k<K-1 && act(iL,jL)) ? f*(sg*hL + su) : 0.0;
-            pR1[ci()] = (k<K-1 && act(iR,jR)) ? -f*(sg*hR - su) : 0.0;
+        l1[K-1] = 0.0;
+        r1[K-1] = 0.0;
 
-                // A 505 1: the phi terms of a face in a relaxation zone damped (face_update)
-                if(rzimp)
-                {
-                const double fz = (iR!=iL ? rzFx : rzFy)[PIJK];
-                pL0[ci()] *= fz;
-                pR0[ci()] *= fz;
-                pL1[ci()] *= fz;
-                pR1[ci()] *= fz;
-                }
+            // VRANS (vrSx, vrSy), A 505 1: the phi terms of a face in a relaxation zone damped (face_update)
+            for(const double *F : {vr ? &(iR!=iL ? vrSx : vrSy)[q] : nullptr, rzimp ? &(iR!=iL ? rzFx : rzFy)[q] : nullptr})
+            if(F!=nullptr)
+            for(int m=0;m<K;++m)
+            {
+            l0[m] *= F[m];
+            r0[m] *= F[m];
+            l1[m] *= F[m];
+            r1[m] *= F[m];
             }
         }
 
@@ -1149,6 +1211,166 @@ void nhflow_momentum_SI::nh_assemble_col(lexer *p, const std::function<void(int,
     }
 }
 
+void nhflow_momentum_SI::nh_assemble_arrow(lexer *p, nhflow_si_nhmg &M, double rs)
+{
+    // nh_assemble_col on a Cartesian grid without a 6DOF body, written into the arrow layout of the multigrid
+    // (nhflow_si_nhmg::arrow_column), the constraint rows of an active column times rs
+    const double dt = p->dt;
+    const int K = p->knoz, B = K+1;
+    const bool yd = (p->j_dir==1);
+    const double *ZN = p->ZN+marge, *DZN = p->DZN+marge;
+    const double *UU = tl2 ? nUZx.data() : UHD, *VV = tl2 ? nUZy.data() : VHD;
+    std::vector<double> buf((size_t)4*K+4);
+    double *__restrict sc = buf.data(), *__restrict wr = sc+K, *__restrict wa = wr+K, *__restrict cs = wa+K;
+
+    // the discharges of one side of a face into the block b (the mass row mr, the eta column ec, the diagonal dg, phi_k+1 up;
+    // dg and up with the stride st): weights wm of the mass row, wr of the constraint rows
+    auto side = [&](double *__restrict mr, double *__restrict ec, double *__restrict dg, double *__restrict up, int st, double sg,
+                    const double *__restrict dQ, const double *__restrict p0, const double *__restrict p1, double ma, double ax, bool ac)
+    {
+        double e = 0.0;
+        for(int c=0;c<K;++c)
+        e += DZN[c]*dQ[c];
+        mr[0] += sg*ma*e;
+
+        for(int c=0;c<K;++c)
+        mr[1+c] += sg*ma*DZN[c]*p0[c];
+
+        for(int c=0;c<K-1;++c)
+        mr[2+c] += sg*ma*DZN[c]*p1[c];
+
+        if(!ac)
+        return;
+
+        for(int c=0;c<K;++c)
+        ec[1+c] += sg*ax*wr[c]*dQ[c];
+
+        for(int c=0;c<K;++c)
+        dg[(1+c)*st] += sg*ax*wr[c]*p0[c];
+
+        for(int c=0;c<K-1;++c)
+        up[(1+c)*st] += sg*ax*wr[c]*p1[c];
+    };
+
+    SLICELOOP4
+    {
+    double *A = M.arrow_column(i,j);
+    std::fill(A,A+M.CS,0.0);
+
+    const bool ac = nAct[IJ]!=0;
+    const double cb = cutb(i,j);
+    const double H1 = ac ? nh_wl1(p,i,j) : 0.0;
+
+        if(ac)
+        for(int c=0;c<K;++c)
+        {
+        sc[c] = 2.0*(H1*DZN[c])/dt*rs;
+        wr[c] = sc[c]*DZN[c];
+        }
+
+    // the blocks: the cell (by columns: the mass row with the stride B, gathered in cs), east, west, north, south
+    auto faces = [&](int fi, int fj, int bL, int bR, double sg, double dx, const std::vector<double> &dL, const std::vector<double> &dR,
+                     const std::vector<double> &pL0, const std::vector<double> &pR0, const std::vector<double> &pL1, const std::vector<double> &pR1)
+    {
+        const size_t q = dqi(p,fi,fj,0);
+        const double ma = dt*theta/dx, ax = 1.0/dx;
+
+        for(int s=0; s<2; ++s)
+        {
+        const int b = s==0 ? bL : bR;
+        double *a = A + M.offs[b];
+        const double *dQ = (s==0 ? dL : dR).data()+q, *p0 = (s==0 ? pL0 : pR0).data()+q, *p1 = (s==0 ? pL1 : pR1).data()+q;
+
+            if(b>0)
+            side(a,a+B,a+2*B,a+3*B,1,sg,dQ,p0,p1,ma,ax,ac);
+
+            else
+            side(cs,a,a,a+B,B+1,sg,dQ,p0,p1,ma,ax,ac);
+        }
+    };
+
+    for(int c=0;c<B;++c)
+    cs[c] = 0.0;
+
+    faces(i,j,0,1,1.0,p->DXN[IP],dQxL,dQxR,pQxL0,pQxR0,pQxL1,pQxR1);
+    faces(i-1,j,2,0,-1.0,p->DXN[IP],dQxL,dQxR,pQxL0,pQxR0,pQxL1,pQxR1);
+
+        if(yd)
+        {
+        faces(i,j,0,3,1.0,p->DYN[JP],dQyL,dQyR,pQyL0,pQyR0,pQyL1,pQyR1);
+        faces(i,j-1,4,0,-1.0,p->DYN[JP],dQyL,dQyR,pQyL0,pQyR0,pQyL1,pQyR1);
+        }
+
+    // mass row: the wet area (with the damping of A 505 1, the storage of VRANS, the open share of a cut cell)
+    cs[0] += nPw[IJ] + (rzimp ? rzSL[IJ] : 0.0) + (vr ? ((*psi->stor)(i,j) - 1.0)*nPw[IJ] : 0.0) + (dfcut ? (cb - 1.0)*nPw[IJ] : 0.0);
+
+    for(int c=0;c<B;++c)
+    A[c*B] = cs[c];
+
+        if(!ac)
+        {
+        for(int c=1;c<B;++c)
+        A[c*B+c] = 1.0;
+        continue;
+        }
+
+    k=0;
+    const int q = PIJK;
+    const size_t qc = (size_t)((i-p->imin)*p->jmax + (j-p->jmin));
+    const double iH = 1.0/H1;
+
+    // -[u . grad z]_k: the change of eta of the cells of the interface slopes
+    auto slope = [&](int dir, double ds, const auto *nS, const double *U, const double *F)
+    {
+        for(int c=0;c<K;++c)
+        cs[c] = sc[c]*cb*(U[q+c]*iH*ZN[c+1]*F[q+c+1] - U[q+c-(c>0 ? 1 : 0)]*iH*ZN[c]*F[q+c])/ds;
+
+        for(int s=0; s<2; ++s)
+        if(nS[s]>-9)
+        {
+        const int b = nS[s]==0 ? 0 : (dir==1 ? (nS[s]>0 ? 1 : 2) : (nS[s]>0 ? 3 : 4));
+        double *__restrict e = A + M.offs[b] + (b>0 ? B : 0) + 1;
+        const double sg = s==0 ? -1.0 : 1.0;
+
+            for(int c=0;c<K;++c)
+            e[c] += sg*cs[c];
+        }
+    };
+
+        if(nSdx[qc]>0.0)
+        slope(1,nSdx[qc],&nSx[2*qc],UU,NSFx);
+
+        if(yd && nSdy[qc]>0.0)
+        slope(2,nSdy[qc],&nSy[2*qc],VV,NSFy);
+
+    // w-coefficients of the Keller box: w_k = WH*/H - a_k (phi_{k+1} - phi_k), D_k += 2 w_k - 2 w_lo, w_lo' = 2 w_k - w_lo:
+    // phi_m enters w_m-1 (-a_m-1) and w_m (a_m), and from there the layers above with alternating sign
+    for(int c=0;c<K;++c)
+    {
+    k=c;
+    wa[c] = (rzimp ? 1.0/(1.0 + rzSW[PIJK]) : 1.0)*nhvw(IJ)*(vr ? dt*vr_sw(p) : dt)/(H1*DZN[c]);
+    }
+
+        for(int m=0;m<K;++m)
+        {
+        double *__restrict a = A + (1+m)*B + 1;
+        const double a0 = m>0 ? wa[m-1] : 0.0;
+
+        if(m>0)
+        a[m-1] -= 2.0*sc[m-1]*cb*a0;
+
+        a[m] += sc[m]*cb*(2.0*wa[m] + 4.0*a0);
+
+        double s = -4.0*cb*(wa[m] + a0);
+            for(int c=m+1;c<K;++c)
+            {
+            a[c] += sc[c]*s;
+            s = -s;
+            }
+        }
+    }
+}
+
 // A dry column has no wet area in its mass row (nPw 0, A 537 1), the row holds only its open faces. A group of dry columns
 // whose open faces lead only to each other is then a pure Neumann block (any constant level solves it): the coupled
 // system is singular, the band LU found no pivot and the run stopped (swash of irregular waves, Roelvink & Stive 1989 with
@@ -1271,7 +1493,10 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     // fourth order: the explicit part of the phi face terms of this step
     if(ho)
+    {
+    ho_phi_ext(p);
     ho_phi_corr(p,d,pgc);
+    }
 
     // curvilinear grid with A 539 1: the non-orthogonal part of the phi face terms
     if(nhco && hoT!=1)
@@ -1786,6 +2011,12 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     if(!probe)
     {
     nh_dfaces(p,d,pgc);
+
+    // (no 6DOF body, no curvilinear grid: straight into the storage of the multigrid)
+    if(M.arrow && !nhcv && !fbon)
+    nh_assemble_arrow(p,M,rs);
+
+    else
     nh_assemble_col(p,[&](int ii, int jj, const double *A)
     {
         const int qq = (ii-p->imin)*p->jmax + (jj-p->jmin);
@@ -1941,7 +2172,7 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     // tabs > 0: at most this stopping residual (the first pass: A 506 of the residual of the guess with phi = 0; a further pass
     // of the wet pattern: that of the first pass), or A 506 of its own starting residual where that is smaller
     auto fgmres = [&](nhflow_si_nhmg &MM, const std::vector<double> &bb, std::vector<double> &xx,
-                      std::vector<std::vector<double>> &V, std::vector<std::vector<double>> &Z, std::vector<double> &wv,
+                      std::vector<std::vector<double>> &V, std::vector<std::vector<float>> &Z, std::vector<double> &wv,
                       double tabs=0.0) -> fg_result
     {
         const size_t n = bb.size();
@@ -1949,23 +2180,18 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
         const double tol = p->A506;
         fg_result R;
 
-        auto dot = [&](const std::vector<double> &u, const std::vector<double> &v)
-        {
-            double s = 0.0;
-            for(size_t q=0; q<n; ++q)
-            s += u[q]*v[q];
-            return pgc->globalsum(s);
-        };
+        // the Krylov vectors in pieces of nb entries, every piece through all vectors while it is in the cache
+        const size_t nb = 1024;
 
         // the Krylov vectors, kept from step to step and allocated when an iteration first needs them (allocating all
         // 61 of them every step cost about as much as two iterations)
         if(V.empty() || V[0].size()!=n)
         {
         V.assign(m+1,std::vector<double>());
-        Z.assign(m,std::vector<double>());
+        Z.assign(m,std::vector<float>());
         }
 
-        auto need = [&](std::vector<double> &v) { if(v.size()!=n) v.assign(n,0.0); };
+        auto need = [&](auto &v) { if(v.size()!=n) v.assign(n,0.0); };
         need(V[0]);
         std::vector<double> H((m+1)*m,0.0), cs(m,0.0), sn(m,0.0), g(m+1,0.0), hv(m+2);
         std::vector<std::pair<int,double>> hst;     // iterations and max |r| at every restart (stall test)
@@ -1975,18 +2201,18 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
         {
             MM.matvec(xx.data(),wv.data());
 
-            double mx[3] = {0.0, 0.0, 0.0};
-            for(size_t q=0; q<n; ++q)
+            double *v0 = V[0].data();
             {
-            V[0][q] = bb[q] - wv[q];
-            mx[0] = MAX(mx[0],fabs(V[0][q]));
-            mx[1] = MAX(mx[1],fabs(bb[q]));
-            mx[2] = MAX(mx[2],fabs(wv[q]));
+            const double *bp = bb.data(), *wp = wv.data();
+            for(size_t q=0; q<n; ++q)
+            v0[q] = bp[q] - wp[q];
             }
+
+            double mx[3] = {fg_max(v0,n), fg_max(bb.data(),n), fg_max(wv.data(),n)};
 
             pgc->globalmax(mx,3);
             R.rmax = mx[0];
-            const double beta = sqrt(dot(V[0],V[0]));
+            const double beta = sqrt(pgc->globalsum(fg_dot(v0,v0,n)));
 
             if(R.cyc==0)
             {
@@ -2022,7 +2248,7 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
             const double target = 0.9*beta*R.tolmax/R.rmax;
 
             for(size_t q=0; q<n; ++q)
-            V[0][q] /= beta;
+            v0[q] /= beta;
 
             std::fill(g.begin(),g.end(),0.0);
             g[0] = beta;
@@ -2038,31 +2264,29 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
                 // classical Gram-Schmidt: all products in one pass and one reduction, the update in a second pass with
                 // the new norm (before: modified Gram-Schmidt, a pass and a reduction per vector); again when the
                 // norm drops below 1/sqrt(2) of the one before (DGKS)
-                std::vector<double> &wj = V[jj+1];
+                double *wj = V[jj+1].data();
                 double h1 = 0.0;
 
                 for(int pass=0; pass<2; ++pass)
                 {
                     std::fill(hv.begin(),hv.begin()+jj+2,0.0);
 
-                    for(size_t q=0; q<n; ++q)
+                    for(size_t q0=0; q0<n; q0+=nb)
                     {
-                    const double wq = wj[q];
-                    for(int l=0; l<=jj; ++l)
-                    hv[l] += wq*V[l][q];
-                    hv[jj+1] += wq*wq;
+                    const size_t nq = MIN(nb,n-q0);
+                    for(int l=0; l<=jj+1; ++l)
+                    hv[l] += fg_dot(wj+q0,V[l].data()+q0,nq);
                     }
 
                     MPI_Allreduce(MPI_IN_PLACE,hv.data(),jj+2,MPI_DOUBLE,MPI_SUM,pgc->mpi_comm);
 
                     double nn = 0.0;
-                    for(size_t q=0; q<n; ++q)
+                    for(size_t q0=0; q0<n; q0+=nb)
                     {
-                    double s = wj[q];
+                    const size_t nq = MIN(nb,n-q0);
                     for(int l=0; l<=jj; ++l)
-                    s -= hv[l]*V[l][q];
-                    wj[q] = s;
-                    nn += s*s;
+                    fg_axpy(wj+q0,-hv[l],V[l].data()+q0,nq);
+                    nn += fg_dot(wj+q0,wj+q0,nq);
                     }
 
                     nn = pgc->globalsum(nn);
@@ -2080,7 +2304,7 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
 
                 if(h1>0.0)
                 for(size_t q=0; q<n; ++q)
-                V[jj+1][q] /= h1;
+                wj[q] /= h1;
 
                 for(int l=0; l<jj; ++l)
                 {
@@ -2114,12 +2338,16 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
             yk[l] = s/H[l*m+l];
             }
 
-            for(size_t q=0; q<n; ++q)
+            for(size_t q0=0; q0<n; q0+=nb)
             {
-            double s = 0.0;
+            const size_t nq = MIN(nb,n-q0);
+            double sp[nb];
+            std::fill(sp,sp+nq,0.0);
             for(int l=0; l<jj; ++l)
-            s += yk[l]*Z[l][q];
-            xx[q] += s;
+            fg_axpy(sp,yk[l],Z[l].data()+q0,nq);
+            double *xp = xx.data()+q0;
+            for(size_t q=0; q<nq; ++q)
+            xp[q] += sp[q];
             }
         }
 
@@ -2166,15 +2394,16 @@ void nhflow_momentum_SI::nh_solve_mg(lexer *p, fdm_nhf *d, ghostcell *pgc, const
     std::vector<double> &x0 = nmv;
     x0.assign(x.begin(),x.end());
 
-    for(size_t q=0; q<nm; ++q)
-    if(q%B!=0)
-    x0[q] = 0.0;
+    for(size_t q=0; q<nm; q+=B)
+    for(int t=1; t<B; ++t)
+    x0[q+t] = 0.0;
 
     M.matvec(x0.data(),w.data());
-    tstop = 0.0;
 
     for(size_t q=0; q<nm; ++q)
-    tstop = MAX(tstop,fabs(b[q]-w[q]));
+    x0[q] = b[q] - w[q];
+
+    tstop = fg_max(x0.data(),nm);
 
     tstop = p->A506*pgc->globalmax(tstop);
     }
@@ -2404,8 +2633,9 @@ void nhflow_momentum_SI::nh_mb_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
     nh_prepare(p,d,pgc);
     nh_fixed = true;
 
+    // (the face terms follow in si_nh_solve, after phi around the grids is filled)
     if(ho)
-    ho_phi_corr(p,d,pgc);
+    ho_phi_ext(p);
 
     if(nhco && hoT!=1)
     nh_curv_phi_corr(p,d,pgc);
@@ -2736,11 +2966,9 @@ void nhflow_momentum_SI::nh_mb_end(lexer *p, fdm_nhf *d, ghostcell *pgc)
 // ---------------------------------------------------------------------------------------------------------------------
 
 // the explicit part of the phi face terms (NQcx, NQcy): the face term of nh_faces with -delta^2 phi/12 along the face
-// normal in place of phi, phi extrapolated to this step from the two steps before (PHI, PHIo)
-void nhflow_momentum_SI::ho_phi_corr(lexer *p, fdm_nhf *d, ghostcell *pgc)
+// normal in place of phi, phi extrapolated to this step from the two steps before (PHI, PHIo; ho_phi_ext)
+void nhflow_momentum_SI::ho_phi_ext(lexer *p)
 {
-    const double dt = p->dt;
-    const int K = p->knoz;
     const int N = lN;
 
     if(NQcx==nullptr)
@@ -2762,6 +2990,12 @@ void nhflow_momentum_SI::ho_phi_corr(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
     ho_phi = true;
+}
+
+void nhflow_momentum_SI::ho_phi_corr(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    const double dt = p->dt;
+    const int K = p->knoz;
 
     auto hh = [&](int a, int c) { return nWLh[(a-p->imin)*p->jmax + (c-p->jmin)]; };
     auto zif = [&](int a, int c, int m) { return d->bed(a,c) + p->ZN[m+marge]*hh(a,c); };

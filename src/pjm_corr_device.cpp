@@ -767,17 +767,21 @@ void pjm_corr_device::shares(lexer *p, fdm *a)
 {
     const double *W[3] = {a->fbw1.V, a->fbw2.V, a->fbw3.V};
 
+    // (one body in a box of cells: no weights beyond it)
+    int b[6] = {0,p->knox,0,p->knoy,0,p->knoz};
+    cfd_body_box::hull(a->fb.V,b);
+
     for(int d=0; d<3; ++d)
     {
         scell[d].clear();
         sopen[d].clear();
 
-        for(i=0; i<p->knox; ++i)
-        for(j=0; j<p->knoy; ++j)
+        for(i=b[0]; i<b[1]; ++i)
+        for(j=b[2]; j<b[3]; ++j)
         {
             const double *c = W[d] + (long(i-p->imin)*p->jmax + j-p->jmin)*p->kmax - p->kmin;
 
-            for(k=0; k<p->knoz; ++k)
+            for(k=b[4]; k<b[5]; ++k)
             if(c[k]>0.0 && in[d+1][IJK])
             {
                 const double o = forcing_open_face(p,a,i,j,k,d);

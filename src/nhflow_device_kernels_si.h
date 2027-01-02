@@ -639,6 +639,10 @@ NHF_INL void nhk_tlc(const nhf_par P, int g, device sfr *F, device nhf_u8 *B, de
     sfr v = (B[P.a[4]+q]>0 && B[P.a[5]+q]==1 && B[P.a[6]+q]==1) ? 1.0f : 0.0f;
     const sfr h = F[P.a[3]+q];
 
+    // the grids of nhflow_amr: the own cells no patch covers (the cells around: the fill after this)
+    if(P.a[7]>=0 && B[P.a[7]+q]==0)
+    v = 0.0f;
+
     if(v>0.5f && h>P.a544)
     for(int k=0; k<P.knoz; ++k)
     {

@@ -40,6 +40,9 @@ probabilistic bed load, part of the bed shear stress closure S 16 10 and 11
   deviations (Gaussian weights): the formula is called at each point with the Shields parameter
   theta_eff (1 + c xi) and the shear velocity scaled with it, theta_crit unchanged. The bedload
   direction and the suspended load are not changed.
+
+  NHFLOW, S 16 10: tau_eff already has the turbulence that the mean flow at the bed does not make. The fluctuation is c times
+  the log law part of it (qlog), and the net bed load is the share qmean in the direction of the mean flow.
 --------------------------------------------------------------------*/
 bedload_stochastic::bedload_stochastic(lexer *p, bedload *pbed) : pinner(pbed)
 {
@@ -102,11 +105,11 @@ void bedload_stochastic::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
         if(wq[q]<1.0e-6)
         continue;
         
-        const double fac = MAX(0.0, 1.0 + csig*xq[q]);
-        
         n=0;
         SLICELOOP4
         {
+        const double fac = MAX(0.0, 1.0 + csig*s->qlog(i,j)*xq[q]);
+
         s->shields_eff(i,j) = Tsave[n]*fac;
         s->shearvel_eff(i,j) = Usave[n]*sqrt(fac);
         ++n;
@@ -127,7 +130,7 @@ void bedload_stochastic::start(lexer* p, ghostcell* pgc, sediment_fdm *s)
     {
     s->shields_eff(i,j) = Tsave[n];
     s->shearvel_eff(i,j) = Usave[n];
-    s->qbe(i,j) = Qsum[n];
+    s->qbe(i,j) = Qsum[n]*s->qmean(i,j);
     ++n;
     }
     

@@ -114,6 +114,9 @@ bool fnpf_laplace_cds2::col_setup(lexer *p, fdm_fnpf *c, bool mix)
         for(i=-1; i<=nx; ++i)
         for(j=-1; j<=ny; ++j)
         {
+            if(c->hullmask!=nullptr && c->hullmask[IJ]!=0)
+            continue;
+
             k=0;
             const int c0 = FIJK;
             bool any=false;

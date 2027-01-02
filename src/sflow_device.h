@@ -85,6 +85,9 @@ enum sfl_array {SFA_ETA0=0, SFA_ETA1, SFA_ETA2,     // level of the three stage 
                 SFA_RED,                            // results of sfl_reduce
                 SFA_DWX, SFA_DWY,                   // still water depth of a wall face (the ghost faces of dfx, dfy: sflow_f::device_ini)
                 SFA_MET,                            // curvilinear grid (G 50): SX1 SY1 LEN1 SX2 SY2 LEN2 AREA2D of the cells, 7 numbers each
+                SFA_HSR,                            // REEF3D::HYDRO: 2 numbers per cell, 1 in the fluid, its sources without
+                                                    //     the uniform rain (sflow_device_hydro.cpp)
+                SFA_HYP,                            // ... its losses, 11 numbers per cell (sfl_hsink)
                 SFA_QOS, SFA_QOA,                   // the explicit step, in- and outflow (B 60): the faces of the outflow side
                                                     //     (7 numbers each, sfl_qout), their discharge over the step
                 SFA_WET0, SFA_WET1, SFA_TMP,        // wet flags (stage, after wetdry), one byte per cell
@@ -244,7 +247,8 @@ struct sfl_host_par
     double nbf=1.0;             // the semi-implicit step: the weights of the beach to this power
     double sgq=1.0e-12, sge=1.0e-8;   // subgrid bathymetry (A 237 1; sflow_device_sub.cpp)
     int vg=0;                         // vegetation (A 239 1)
-    double hof=0.0;
+    int hyd=0, sht=0, nwl=0, tlv=1, inf=0, hsg=0;   // REEF3D::HYDRO (sflow_device_hydro.cpp)
+    double hrr=0.0, hev=0.0, hop=0.0, hof=0.0;
 };
 
 //  A backend runs the kernels on the arrays.  Launches are queued in order
@@ -281,7 +285,7 @@ template<class PAR,class REAL> void sfl_par_from(PAR &Q,const sfl_host_par &H)
     Q.ewt=H.ewt; Q.thg=H.thg;
     Q.nbf=REAL(H.nbf); Q.nbpad=REAL(0.0);
     Q.sgq=REAL(H.sgq); Q.sge=REAL(H.sge); Q.vg=H.vg; Q.vgpad=0;
-    Q.hof=REAL(H.hof);
+    Q.hyd=H.hyd; Q.sht=H.sht; Q.nwl=H.nwl; Q.tlv=H.tlv; Q.inf=H.inf; Q.hsg=H.hsg; Q.hrr=REAL(H.hrr); Q.hev=REAL(H.hev); Q.hop=REAL(H.hop); Q.hof=REAL(H.hof);
 }
 
 class sflow_device_backend
@@ -440,6 +444,7 @@ public:
     bool si_first() const {return sfirst;}
     void si_edge_get(int side,int n,double &eta,double &wl,double &u,double &v,double &uh,double &vh,int &wet,double &q) const;
     void si_edge_set(int side,int n,const double *e);
+    double si_edge_q(int side,int n) const;      // the discharge of the face
     void si_step(lexer*);
     //  ... with mid() on the host while the device runs the first stage of the predictor (A 210 12/13; A 210 11: before
     //  the step); mid may write arrays the first stage does not read (the ship pressure, SIA_SPS)
@@ -879,6 +884,15 @@ private:
     //  the explicit step with in- and outflow (B 60): the discharge over the outflow side of the last step (sflow_eta::update:
     //  qoface); false before the first step
     bool outflow(double &q) const;
+
+    //  REEF3D::HYDRO (sflow_device_hydro.cpp): the rates of the step, the sums of the cells (water, evaporation, infiltration,
+    //  abstraction [m3], wet cells), the cumulative infiltration; the device is idle
+    void hydro_uniform(double r){P.hrr=r;}
+    void hydro_field(const double *S,const double *R);
+    void hydro_point(int i,int j,double s,double a);
+    double hydro_depth(int i,int j) const;
+    void hydro_sum(double film,double *v);
+    void hydro_pull(double *F);
     void struc_log(lexer*,ghostcell*,double t);
 
     //  subgrid bathymetry (A 237 1, sflow_device_sub.cpp): the velocity of the edge face at cell n of a side, the water a cell
@@ -915,6 +929,13 @@ private:
     int hstg=0;              // the stage of the explicit step
   public:
   private:
+    static std::string hydro_unsupported(lexer*,fdm2D*);
+    void hydro_begin(lexer*,fdm2D*);
+    void hydro_ini(lexer*,fdm2D*);
+    long hydro_bytes(int a,long w) const;
+    void hydro_sink(int E,int L);
+    bool hyd=false, hloss=false;    // REEF3D::HYDRO, its losses (also an abstraction)
+    std::vector<double> har;        // ... the areas of the fluid cells
 };
 
 #endif

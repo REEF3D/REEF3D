@@ -48,7 +48,8 @@ Architect: Hans Bihs
 //
 //  Krylov method: GCR with one direction kept, in single precision. The last half sweep leaves no residual in the
 //  red columns and the residual of the black ones is a by-product of it, so the vectors of the method are those of
-//  the black columns. The residual at the end of a solve is checked in double from the column data in double (solve).
+//  the black columns. One stage gains five to six digits; for more the residual of the correction is formed
+//  (residual_strip) and a second stage starts from it. The corrections are passed on once, at the end.
 
 class reefmg_planes
 {
@@ -72,18 +73,26 @@ public:
     static bool fits(MPI_Comm cart, int nx, int ny, int nz);
     //  cart: as reefmg_core::setup; dxn, dyn the cell widths from -1 to nx (ny)
     bool setup(MPI_Comm cart, int nx, int ny, int nz, const double *dxn, const double *dyn);
+    //  after setup. All columns are wet and will be: the loops for uniform grids, where the grid is one
+    void wet(bool all);
     //  s_k, A_k, B_k, C_k
     void layers(const double *s, const double *A, const double *B, const double *C);
 
     //  before the columns are set. all: the numbers of all columns are kept in double, for the coarse levels
-    //  (prepare(true)) and for the residual in double. Else this is left out where the solve does not need it
+    //  (prepare(true))
     void begin(bool all);
 
     //  number m of the columns of plane i, a natural row
     double* column(int m, int i) {return full?&lev[0].cold[size_t(m)*lev[0].cn2+size_t(i+H)*lev[0].nr]:&cbuf[size_t(m)*lev[0].nr];}
     int nr() const {return lev[0].nr;}
-    //  the residual of the start value of plane i: nz natural rows, double
-    void set_residual(int i, const double *r);
+    //  the residual of the start value of plane i: nz natural rows; or the right-hand side less what the surface adds to
+    //  the last row, and start_residual makes the residual of it
+    template<class R> void set_residual(int i, const R *r);
+    double start_residual(int i, const float *const *xn, const float *const *x, const float *const *xs, const double *const *top);
+    //  nk natural rows of plane i (stride ns, n columns from j0) in the two colours o[c], rows of colour_row() entries
+    void split(int i, const float *v, int ns, int j0, int n, int nk, float *const *o) const;
+    void split(int i, const double *v, int j0, int n, double *const *o) const;
+    int colour_row() const {return lev[0].nj;}
 
     //  the columns of plane i are set: the numbers of its column solves
     void plane_ready(int i) {smoother_columns(lev[0],i,0,lev[0].ny); if(!full) keep_edges(i);}
@@ -92,10 +101,9 @@ public:
     void prepare(bool coarse);
 
     //  reduce the residual to |r| <= rtarget (2-norm over all cells). rnorm: in the norm of the residual set, out the
-    //  true residual. Returns the V-cycles. add(i,x): plane i = -1 .. nx of a correction (nz natural rows, valid
-    //  for j = -1 .. ny), to be added to the start value; called once per plane, again if the solve needs a restart.
-    //  -1: nothing added, the residual has to be checked in double: again from begin(true)
-    int solve(double rtarget, int maxcyc, double &rnorm, const std::function<void(int,const float*)> &add);
+    //  true residual. Returns the V-cycles. add(i,x,y): plane i = -1 .. nx of the correction x + y (nz natural rows, valid
+    //  for j = -1 .. ny; y nullptr: none), to be added to the start value; once per plane, in this order
+    int solve(double rtarget, int maxcyc, double &rnorm, const std::function<void(int,const float*,const float*)> &add);
 
     int levels() const {return int(lev.size());}
     long memory_bytes() const;
@@ -109,6 +117,7 @@ private:
     struct level
     {
         int nx,ny,nz,rx,ry;
+        double lx=1.0,ly=1.0;        // width of the last plane, of the last row, in widths of the others
         int nr;                      // entries of a natural row
         int nj;                      // entries of a colour's row
         long pl;                     // nj nz
@@ -119,7 +128,11 @@ private:
         std::vector<double> cold;    // the numbers in double, NC arrays of natural rows
         std::vector<double> hx,hy;   // widths from -1
         std::vector<int> ci,ca,cj,cb;// the coarse cells of the fine plane i (row j), from -H: its own and the second one
-        bool regj;                   // the rows follow the local index up to the halo
+        std::vector<float> wi,wj;    // the weight of the second one
+        std::vector<int> odd;        // rows next to a cell of another width (setup)
+        bool plain,uni;              // one cell size; the couplings k > 0 are cx, cy (wet)
+        float cx,cy;
+        double rcx,rcy;              // what they lost by single precision, a factor
         long ccol;
         size_t cn2;
 
@@ -131,7 +144,12 @@ private:
     enum {NS=h};                     // the smoother reads all but the diagonals
 
     struct strip;
+    static double pairs(int n, double rl, int &nc);
     strip mk(const level &L, int i, int c, const float *un, const float *us, const float *uo) const;
+    template<bool F,bool S,bool Q>
+    void solve_plane(const level &L, int i, int c, const float *un, const float *us, const float *uo, const float *f, float *x, float *q) const;
+    template<bool A,bool NEG>
+    void couple_plane(const level &L, int i, int c, const float *un, const float *us, const float *uo, float *r) const;
     void halo(const level &L, float *v, long stride, int c0, int c1, int depth);
     void halo_columns(level &L);
     void smoother_columns(level &L, int i, int j0, int j1);
@@ -157,12 +175,14 @@ private:
     std::vector<float> gs,gr;
     bool inner = false;              // this is one: level 0 has u and f
     std::vector<double> ls,lA,lB,lC;
-    std::vector<float> fl;           // per layer: factors of the lower and the upper coupling
+    std::vector<float> fl;           // per layer: s, A, B, C
 
     MPI_Comm comm = MPI_COMM_NULL;
     int nbx0,nbx1,nby0,nby1;
-    std::vector<float> sbuf,rbuf,cnat,wnat;
-    std::vector<double> dbuf,uprow;
+    std::vector<float> sbuf,rbuf,cnat;
+    std::vector<double> dbuf;
+    std::vector<float> yb;           // forward sweep of a plane
+    float *ybuf = nullptr;
 
     bool full = true;
     std::vector<double> cbuf;        // the columns of one plane (begin)
@@ -172,8 +192,9 @@ private:
     std::vector<float> rf,rb,roll,natb,natc;
     std::vector<std::vector<float>> Z;
     std::vector<float> Cv[2];
-    long nsolve = 0, nsafe = 0;      // solves; up to this one with the numbers in double
-    double lim = 0.0;                // round-off of the recurrence (solve)
+    std::vector<float> Xa,Xb;        // the corrections of the stages before the last one
+    long nsolve = 0;
+    double lim = 1.0e-5;                // round-off of the recurrence (solve)
 };
 
 #endif

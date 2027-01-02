@@ -24,7 +24,9 @@ Authors: Hans Bihs, Tobias Martin
 #define WENO_HJ_DF_NUG_H_
 
 #include"convection.h"
+#include<vector>
 #include"weno_nug_func.h"
+#include"weno_row.h"
 
 class flux;
 
@@ -39,6 +41,10 @@ public:
 	void start(lexer*,fdm*,field&,int,field&,field&,field&) override final;
 
 private:
+    void rows4(lexer*, fdm*, field&, field&, field&, field&, const unsigned char*);
+    std::vector<double> work, rcz;
+    weno_row::differences diff;
+
     double aij(lexer*, fdm*, field&, int,field&,field&,field&,double*,double*,double*);
 
 	double fx(lexer*, fdm*, field&, field&, int, double);

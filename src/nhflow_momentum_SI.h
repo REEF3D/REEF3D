@@ -372,7 +372,10 @@ private:
     void si_corrector(lexer*, fdm_nhf*, ghostcell*);
     void omega_step(lexer*, fdm_nhf*, ghostcell*);   // tl2: omega from the transport of the estimate pass
     void advection_bcg(lexer*, fdm_nhf*, ghostcell*, double*, double*, double*);
-    std::vector<double> bcgF;     // advection_bcg: the half-step field f + dt/2 S (full layout)
+    template<int NK> void advection_bcg_k(lexer*, fdm_nhf*, const double*, double*, double*);
+    void bcg_begin(lexer*, fdm_nhf*);
+    std::vector<double> bcgF;     // advection_bcg: the slabs of the half-step field f + dt/2 S and of its slopes
+    std::vector<double> bcgCx, bcgCy, bcgVx, bcgVy, bcgW;     // the same for U, V, W (bcg_begin)
     void hdiffusion(lexer*, fdm_nhf*, ghostcell*);
     void hdiffusion_brk(lexer*, fdm_nhf*, ghostcell*);
     // implicit horizontal diffusion (nhflow_momentum_SI_hdiff.cpp): (I - dt L_h) u = u* per layer and velocity
@@ -405,6 +408,7 @@ private:
     // A 505 1: the relaxation zones inside the step, an implicit damping term sigma (target - f) of the momentum of the faces
     // and cells and of the water level (the eta system), sigma dt = -ln r of the zone weight r of the step (B 95)
     bool rzimp = false;
+    std::vector<char> whsC;     // the columns with w* of nh_prepare in WHS, for cell_update (empty: none)
     std::vector<double> rzSU, rzSV, rzSW, rzUH, rzVH, rzWH;   // packed (lN): sigma dt and the target
     std::vector<double> rzA0, rzB0, rzA1, rzB1, rzP0, rzP1;   // rz_targets: the probe arrays (kept between steps)
     std::vector<double> rzSL, rzEL;                           // columns: sigma dt and the target eta
@@ -436,16 +440,22 @@ private:
     // viscosities nu: the off-diagonal parts cu (k+1), cl (k-1); solve A x = b
     void col_coef(lexer*, fdm_nhf*, double h, int, int, int, int, const double *nu, double *cu, double *cl, double *cd);
     double col_depth(lexer*, fdm_nhf*, int, int);   // the depth of the column operator of a cell (t^{n+1/2} with tl2)
-    void col_vadv_central(lexer*, int, double, double, double);   // central vertical advection of one layer of col_coef
+    void col_grid(lexer*);                          // the constants of the sigma grid of col_coef (cgu .. cgb)
+    void col_factor(lexer*, const double *cu, const double *cl, const double *cd, double dtgam);   // the factors of A (wdg, wcp)
+    void col_subst(lexer*, const double *cl, const double *b, double *x);   // x = A^-1 b with them
+    void vb_col(lexer*, fdm_nhf*, int, int, double*);      // vb_layer of a column
     void col_solve(lexer*, const double *cu, const double *cl, const double *cd, double dtgam, const double *b, double *x);
     void col_nu(lexer*, fdm_nhf*, int, int, int, int, double*);
     bool visc;
-    vector<double> wcu, wcl, wcd, wnu, wa, wb, wr, wx;   // column work arrays (knoz)
+    vector<double> wcu, wcl, wcd, wnu, wb, wr, wx;   // column work arrays (knoz)
+    vector<double> wn2, wom, wdg, wcp, cgu, cgl, cgt, cgb;
     vector<double> wnx, wny;                             // the phi face terms of a cell (nh_cell_faces)
     double dissipation(lexer*, double, double, double);
     double div(lexer*, slice&, slice&);
     double layer_div(lexer*, double*, double*);
     double layer_div_p(lexer*, double*, double*);   // of the private arrays
+    double col_div(lexer*, double*, double*);       // its sum over the column (i,j)
+    double face_column(lexer*, double*, const double*, const double*, const double*, const double*, double, double);
 
     void exchange1(lexer*, ghostcell*, slice&);
     void exchange2(lexer*, ghostcell*, slice&);
@@ -476,7 +486,7 @@ private:
     bool ho = false, ho_ux = false, ho_uy = false, ho_phi = false;
     double *NQcx = nullptr, *NQcy = nullptr;
     std::vector<double> hoPS;
-    void ho_begin(lexer*,fdm_nhf*,ghostcell*);
+    void ho_begin(lexer*,fdm_nhf*,ghostcell*,const bool *uni=nullptr);  // uni: uniform spacing in x, y (the grids of nhflow_amr)
     // curvilinear grid (G 50 2): hoT 1 a turned uniform grid of rectangles (-1: not checked yet), the unit normals of
     // its x and y faces and the centre distances (ho_turned)
     int hoT = -1;
@@ -489,6 +499,7 @@ private:
     void ho_gradient(lexer*,fdm_nhf*,int,double&,double&);
     void ho_predictor(lexer*,int,const double*,double*);
     void ho_cell_gravity(lexer*,fdm_nhf*,double&,double&);
+    void ho_phi_ext(lexer*);            // phi extrapolated to this step (hoPS)
     void ho_phi_corr(lexer*,fdm_nhf*,ghostcell*);
     void ho_phi_add(lexer*);            // tl2: UH^{n+1}, VH^{n+1} estimated for [u . grad z] (nh_prepare)
     std::vector<double> nOmP;                  // omega of the step before (extrapolation to t^{n+1/2}), NaN: none yet
@@ -524,6 +535,7 @@ private:
     void nh_dfaces(lexer*, fdm_nhf*, ghostcell*);
     void nh_assemble(lexer*, const std::function<void(int,int,int,int,int,double)>&);
     void nh_assemble_col(lexer*, const std::function<void(int,int,const double*)>&);
+    void nh_assemble_arrow(lexer*, nhflow_si_nhmg&, double);
     void nh_band_assemble(lexer*, sflow_si_nh_lu&, const std::vector<int>&, int);
     // the layers of the columns only: index dqi
     size_t dqi(lexer *p, int a, int c, int m) const { return ((size_t)(a-p->imin)*p->jmax + (c-p->jmin))*p->knoz + m; }
@@ -531,8 +543,9 @@ private:
     std::vector<double> pQxL0, pQxR0, pQxL1, pQxR1, pQyL0, pQyR0, pQyL1, pQyR1;  // d Q / d phi_k, phi_{k+1}
     std::vector<double> nActG;                                               // nAct with the columns of the neighbouring ranks
     bool nh_fixed = false;
-    std::vector<std::vector<double>> fgV, fgZ;   // FGMRES of the coupled system: the Krylov vectors (kept, allocated as needed)
-    std::vector<std::vector<double>> fgVe, fgZe, fgVp, fgZp;   // the same for the eta and phi systems (A 507 1)
+    std::vector<std::vector<double>> fgV, fgVe, fgVp;
+    std::vector<std::vector<float>> fgZ, fgZe, fgZp;   // FGMRES of the coupled system: the Krylov vectors (kept, allocated as needed)
+                                                 // (Z in the precision of the preconditioner); e, p: the eta and phi systems (A 507 1)
     std::vector<double> nEtaP, nPhiP;            // eta and phi of the step before (the initial guess)
     size_t nh_NC = 0;                            // ... the size of nPhiP
     std::vector<double> nPhiG;                   // phi at the start of the solve (nh_load overwrites PHI with the state of x)
@@ -804,9 +817,9 @@ private:
     double theta, g;
     int rk, wd_iter, wd_cells, gcval_eta;
     bool onestep = false;
-    bool tl2 = false;          // second-order time levels of the nonlinear terms (one grid, blocks; no G 1, no A 549 1)
-    bool tp2 = false;          // the estimate pass for the advecting transport without tl2 (refined
-                               // grids): the passes of tl2 with the other time levels of the step before
+    bool tl2 = false;          // second-order time levels of the nonlinear terms (not with A 549 1)
+    bool tp2 = false;          // the estimate pass for the advecting transport without tl2 (blockform):
+                               // the passes of tl2 with the other time levels of the step before
     double *accU = nullptr, *accV = nullptr, *accW = nullptr;    // tl2: the implicit acceleration of the step before
     double *vaU = nullptr, *vaV = nullptr, *vaW = nullptr;       // A 510 11 with tl2: its vertical-advection part (col_va)
     double *FSx = nullptr, *FSy = nullptr;    // tl2: the sources of the last predictor stage (wind, Coriolis, ...; the wall sides)

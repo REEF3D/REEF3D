@@ -24,7 +24,7 @@ Architect: Hans Bihs
 // three unknowns and a handful of neighbours, a body two blocks. The matrix is not symmetric (drag, rotations) but nearly so in
 // its pattern: the elimination runs in one order for rows and columns (approximate minimum degree on the pattern of A + A^T)
 // without pivoting between the blocks, which the masses on the diagonal of the time integration allow. Pattern, order and the
-// addresses of all products are kept while the pattern of the entries does not change.
+// addresses of all products are kept while the pattern of the blocks does not change; single entries may come and go in it.
 //
 // The elimination tree is cut into subtrees (the pens of a farm) that are eliminated on several threads (coral_parallel.h) and
 // a top (their collars and the mooring grid) that follows; the cut does not depend on the number of threads.
@@ -54,6 +54,8 @@ namespace coral
 
     private:
         void analyze(const std::vector<Eigen::Triplet<double>>&);
+        // the places of other entries in the same blocks; false: the pattern of the blocks has changed
+        bool replace(const std::vector<Eigen::Triplet<double>>&);
         void symbolic(const Eigen::SparseMatrix<double,Eigen::ColMajor,int>&, std::vector<std::vector<int>>&) const;
         // the pivots k0 .. k1 - 1; the products beyond k1 go to 'out' (diagonal, L, U), at the places of that subtree's list
         bool eliminate(int k0, int k1, double *out, size_t nd, size_t no);
@@ -61,6 +63,11 @@ namespace coral
         int N_ = 0, n_ = 0;                      // unknowns, blocks
         std::vector<int> row_, col_;             // the entries of the analysis
         std::vector<int> slot_;                  // where each entry goes: 9 * block + position; blocks: diagonal, lower, upper
+        std::vector<int> row2_, col2_, slot2_;
+        std::vector<char> own_;                  // of an entry of idx_: a block of the matrix, not only of its factors
+        std::vector<int> seen_;
+        int stamp_ = 0;
+        long pairs_ = 0;                         // the blocks in own_
         std::vector<int> place_;                 // place of a block of A in the elimination order
         std::vector<int> cut_;                   // the subtrees: cut_[i] .. cut_[i+1] - 1; the top from cut_.back() on
         struct subtree {std::vector<int> d, q; std::vector<double> f;};      // what it adds to the top: the blocks, their sums

@@ -199,8 +199,9 @@ void sflow_momentum_func::device_fields(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // semi-implicit step: the velocities of the cells as the device left them (the numerical beach relaxes them after
     // the momenta, sflow_momentum_SI::relax), the face diagnostics from them (sflow_momentum_SI::cell_update)
-    // (curvilinear grid: velcalc scales the momenta on their magnitude, not exactly: the interior kept as well)
-    if(p->A226==1 || p->geo_curv==1)
+    // (curvilinear grid: velcalc scales the momenta on their magnitude, not exactly: the interior kept as well; the losses of
+    // REEF3D::HYDRO change the depth after the velocities)
+    if(p->A226==1 || p->geo_curv==1 || b->hydro!=nullptr)
     {
         slice4 tU(p), tV(p), tUH(p), tVH(p), tWL(p);
 

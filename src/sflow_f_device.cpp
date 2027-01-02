@@ -28,6 +28,8 @@ Architect: Hans Bihs
 #include"sflow_amr.h"
 #include"slice4.h"
 #include"6DOF.h"
+#include"hydro_sflow.h"
+#include"hydro_couple.h"
 #include"sediment_rows.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -204,6 +206,10 @@ void sflow_f::device_ini(lexer *p, fdm2D *b, ghostcell *pgc)
         device_ckpt.clear();
         device_ckpt.shrink_to_fit();
     }
+
+    // REEF3D::HYDRO: the sums of the cells at the start
+    if(b->hydro!=nullptr)
+    b->hydro->device_start(p,b,pdev);
 
     if(p->mpirank==0)
     cout<<"SFLOW device: "<<pdev->name()<<", "<<p->knox<<" x "<<p->knoy<<" cells, "
@@ -614,6 +620,10 @@ void sflow_f::device_pull(lexer *p, fdm2D *b, ghostcell *pgc)
     pgc->gcsl_start4(p,b->breaking_print,1);
     }
 
+    // REEF3D::HYDRO: the cumulative rain and infiltration, the volumes
+    if(b->hydro!=nullptr)
+    b->hydro->device_fields(p,pdev);
+
     device_pulled = p->count;
 }
 
@@ -664,7 +674,20 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
     device_step_t = p->simtime;
     starttime=pgc->timer();
 
+    // REEF3D::HYDRO coupled with the catchment model (R 100 2): the exchange when due, the step ends on the next one
+    if(pcpl!=nullptr)
+    {
+        if(pcpl->due(p))
+        b->hydro->device_fields(p,pdev);
+
+    pcpl->step(p,b,pgc);
+    }
+
     screen_step(p);
+
+    // REEF3D::HYDRO: rain and sources of the step
+    if(b->hydro!=nullptr)
+    b->hydro->device_prepare(p,b,pgc,pdev);
 
     // the step on the device, then the time step of the next one from its state (waits for the device)
     double temptime=pgc->timer();
@@ -832,6 +855,19 @@ void sflow_f::device_step(lexer *p, fdm2D *b, ghostcell *pgc, regression_dump &r
 
     if(p->X10==3)
     device_press(p,b);
+    }
+
+    // REEF3D::HYDRO: the discharges over the open boundaries, the volumes of the step, the budget, the time step of the cells
+    // the point sources fill
+    if(b->hydro!=nullptr)
+    {
+    double qin,qout;
+        if(pmom->device_flows(p,b,pdev,qin,qout))
+        b->hydro->boundary(qin,qout);
+
+    b->hydro->device_step(p);
+    b->hydro->device_budget(p,b,pgc,pdev);
+    b->hydro->device_timestep(p,b,pgc,pdev);
     }
 
     // the loads on the hulls and their squat, REEF3D::CORAL for the ships it moves (sflow_f::start: sflow_step_end)

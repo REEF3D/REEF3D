@@ -24,6 +24,8 @@ Author: Hans Bihs
 #define NHFLOW_STRAIN_H_
 
 #include"nhflow_gradient.h"
+#include"nhflow_turb_rows.h"
+#include<vector>
 
 class ghostcell;
 
@@ -66,6 +68,15 @@ public:
     
 	double *PK,*PK0,*PK_b;
     double *GBS=nullptr,*GBS0=nullptr,*N2S=nullptr;     // A 623: G_b = -(nu_t/sigma_t) N^2 with EV and EV0, N^2
+    // the strain and rotation of the velocities of the step, once for the production (Pk_update) and the eddy viscosity
+    // (eddyvisc): SF = 2 s11^2 + 2 s22^2 + 2 s33^2 + s12^2 + s13^2 + s23^2, RF = r12^2 + r13^2 + r23^2
+    void strain_fields(lexer*,fdm_nhf*);
+    void strain_column(lexer*,fdm_nhf*,int);
+    double *SF=nullptr,*RF=nullptr;
+    bool sf_on=false;
+
+    std::vector<nhflow_wallcell> wcell;     // the cells with a wall function (wallf_update)
+
     double *TQ11,*TQ22,*TQ33,*TQ12,*TQ13,*TQ23;
 
 private:

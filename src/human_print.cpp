@@ -240,7 +240,7 @@ void human_coupling::vtp(const std::string &name, double t, size_t N, const floa
 // checkpoints: the state of every person, the same on all ranks
 // -----------------------------------------------------------------------------------------------------------------
 // (the first number: how many persons, and which layout their state has; raised with every change of a pack())
-static const double ckpt_layout = 27.0e6;
+static const double ckpt_layout = 28.0e6;
 
 void human_coupling::ckpt_state(lexer *p, ghostcell *pgc, std::vector<double> &v)
 {

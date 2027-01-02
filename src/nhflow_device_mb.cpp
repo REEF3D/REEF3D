@@ -728,11 +728,11 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
 
         const int sa[S_N] = {NA_E0,NA_WL,NA_U,NA_V,NA_W,NA_UH0,NA_VH0,NA_WH0,NA_P,NA_OMF,NA_SUD,NA_SVD,NB_WET,NB_DEEP,
                              NB_FS4,NA_DEP,NA_DET,NA_FXU,NA_FXV,NA_FXW,NA_FYU,NA_FYV,NA_FYW,
-                             NA_SQXE,NA_SQYE,NA_SQXNS,NA_SQYNS,NA_SGX0,NA_SGY0,NA_SQX,NA_SQY,NA_STX,NA_STY,NA_SQXS,NA_SQYS,NA_SETI,NA_SAX,NA_SAY,NA_CDE,NA_CPH,
+                             NA_SQXE,NA_SQYE,NA_SQXNS,NA_SQYNS,NA_SGX0,NA_SGY0,NA_SQX,NA_SQY,NA_STX,NA_STY,NA_SQXS,NA_SQYS,NA_SETI,NA_SAX,NA_SAY,NA_CDE,NA_CPH,NA_CPG,NA_TLHC,NA_TLHE,
                              NA_TRC0,NA_TRC1,NA_TRCX0,NA_TRCX1};
         const int sk[S_N] = {0,0,1,1,1,1,1,1,2,2,1,1,3,3,
                              3,0,0,1,1,1,1,1,1,
-                             0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,1,
+                             0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,1,1,0,0,
                              1,1,1,1};
 
         for(int n=0; n<ng; ++n)
@@ -858,6 +858,9 @@ nhflow_device_mb* nhflow_device_mb::create(lexer *p, fdm_nhf *d, ghostcell *pgc,
     // the tracers of all grids
     m->tr_setup();
 
+    // the fourth-order operators
+    m->ho_setup();
+
     if(old!=nullptr)
     {
         m->counters(*old,old_launches);
@@ -911,6 +914,52 @@ void nhflow_device_mb::fill(std::initializer_list<int> slots)
     a[5+m++] = s;
 
     dev[0]->run(NHK_mbfill,K);
+}
+
+// The fourth-order horizontal operators on the grids (nhflow_amr::si_ho_begin): the directions with one spacing, the cells the
+// stencils may take. After every regrid (the covered cells of the grids that stay change)
+void nhflow_device_mb::ho_setup()
+{
+    hoon = false;
+
+    if(!dev[0]->stl)
+    return;
+
+    const int u = amr->si_ho_uniform(pgc);
+    hoon = u>0;
+
+    for(size_t n=0; n<dev.size(); ++n)
+    {
+        nhflow_device *x = dev[n];
+        lexer *q = lx[n];
+
+        if(hoon && q->geo_curv==1 && sm[n]->hoT<0)
+        {
+        reefamr_comms_off guard(pgc);
+        sm[n]->ho_turned(q,pgc);
+        }
+
+        const bool ok = hoon && (q->geo_curv!=1 || sm[n]->hoT==1);
+        x->houx = ok && (u&1)!=0;
+        x->houy = ok && (u&2)!=0;
+
+        unsigned char *m = x->B + x->offB[NB_HOM];
+        for(long s=0; s<x->NS; ++s)
+        m[s] = 0;
+
+        for(int i=0; i<q->knox; ++i)
+        for(int j=0; j<q->knoy; ++j)
+        if(amr->rsi_own(gid[n],i,j) && (maxlev==0 || amr->rsi_leaf(gid[n],i,j)))
+        m[long(i-q->imin)*q->jmax + (j-q->jmin)] = 1;
+    }
+}
+
+void nhflow_device_mb::ho_fill(int slot)
+{
+    fill({slot});
+
+    for(int l=1; l<=maxlev; ++l)
+    mbrun(lvo[l].off,lvo[l].n,{slot});
 }
 
 // the cells around the blocks and the ring (nhk_mbfill): the entries off .. off+n of the list at offL, the fields of the slots
@@ -1007,7 +1056,8 @@ bool nhflow_device_mb::lv_lists(const std::vector<int> &didx, std::vector<int> &
                 dst[dn][mb_lij(dq,f.di,f.dj)] = 1;
 
                 // fill_out (without blocks): the cells of a sibling
-                if(amr->nblk==0 && f.kind==0)
+                // (also for the slices of the fourth-order operators)
+                if(f.kind==0)
                 {
                 LO.push_back(sn);
                 LO.push_back(mb_lij(sq,f.si,f.sj));
@@ -1274,6 +1324,9 @@ void nhflow_device_mb::lv_restrict()
 // fill_out (without blocks): the cells around the patches filled from a sibling take its eta, U, V, W of the end of the step
 void nhflow_device_mb::lv_out()
 {
+    if(amr->nblk>0)
+    return;
+
     for(int l=1; l<=maxlev; ++l)
     mbrun(lvo[l].off,lvo[l].n,{S_E0,S_U,S_V,S_W});
 }
@@ -1630,6 +1683,14 @@ void nhflow_device_mb::c_team(nhf_team &T, int s)
 
     T.state = [this](){ fill({S_CDE,S_ETI,S_CPH}); };
 
+    if(hoon)
+    T.ext = [this]()
+    {
+        fill({S_CPG});
+        for(int l=1; l<=maxlev; ++l)
+        lv_fill(l,0,{S_CPG});
+    };
+
     const bool dp = dev[0]->bits==64;
     T.islands = [this,dp](){ if(dp) c_islands<double>(); else c_islands<float>(); };
     T.around = [this,dp](int what){ if(dp) c_around<double>(what); else c_around<float>(what); };
@@ -1883,6 +1944,9 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 
     grids([&](int n){ dev[n]->si_begin(lx[n]); });
 
+    if(hoon)
+    ho_fill(S_HOC);
+
     for(int pass=0; pass<2; ++pass)
     {
         grids([&](int n){ dev[n]->sipass = pass; });
@@ -1892,7 +1956,17 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
 
         // the second-order time levels: omega of the transport of the estimate around the grids
         if(pass>0 && dev[0]->stl)
+        {
         fill({S_OMF});
+
+            if(lv)
+            for(int l=1; l<=maxlev; ++l)
+            lv_fill(l,1,{S_OMF});
+        }
+
+        // eta^{n+1} of the estimate for the fourth-order part of its gradient
+        if(pass>0 && hoon)
+        ho_fill(S_HOE);
 
         const int ns = dev[0]->si_stages();
 
@@ -1957,10 +2031,17 @@ void nhflow_device_mb::step(lexer *p, ghostcell *pgc_)
         if(pass>0 && dev[0]->cnh)
         {
         nh_solve();
+
+            if(hoon)
+            ho_fill(S_ETI);
+
         continue;
         }
 
         solve(p,pgc);
+
+        if(hoon)
+        ho_fill(S_ETI);
 
         // the face discharges (the estimate: the transport of the step; the last pass: si_end_faces), the coarse faces next
         // to the patches from the fine ones (si_match_layers)

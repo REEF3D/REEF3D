@@ -146,6 +146,9 @@ public:
     // triples) before a sampler reads them (CORAL's sampled kinematics, coral_sampler_fnpf); unset on the CPU
     std::function<void(lexer*,ghostcell*,const std::vector<double>&)> points_fill;
     const signed char *colmask = nullptr;
+    // resolved bodies on the CPU (fnpf_6DOF::window): 0 in the columns around the hulls, outside of which FBF, FBx, FBy and
+    // FBz are 0 (ghost columns too, IJ); nullptr: not known
+    const signed char *hullmask = nullptr;
     // FNPF on a device with resolved bodies (fnpf_RK3_device.cpp): the columns of colmask at most 1 (i, j pairs in the
     // order of ILOOP JLOOP), ncolband of them; the assembly of the body columns (fnpf_laplace_cds2, assemble_only)
     // visits only these while colmask is set

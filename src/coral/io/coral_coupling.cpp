@@ -139,6 +139,7 @@ void coupling::ini(double t0, const std::string &dir)
         if(out_on_)
             write_modes(dir + "/", c_.m, mr);
     }
+    c_.m.restarting = restart_;
     ti_->initialize(c_.m, t_);
     if(out_on_)
     {
@@ -979,6 +980,7 @@ bool coupling::load_state(const std::vector<double> &v)
     size_t k = in.k;
     if(!track_.load_state(v, k) || !ti_->load_state(c_.m, v, k) || !c_.m.load_state(v, k))
         return false;
+    c_.m.restarting = false;
     state_in in2{v, k};
     bool kin = false;
     in2.b(kin);

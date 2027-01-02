@@ -53,6 +53,15 @@ Author: Hans Bihs
 //          s = 1 - exp(-0.7*t/T)              the sheet does not follow a fast load
 //          f = 1 + 0.43*(r/l)*(t/T)^(-0.75)   and carries more, the bearing capacity P is multiplied by f
 //      t >> T: the static solution (Nevel). A horn bends as the straight edge, the whole sheet is behind it.
+//      The hull also pushes the ice ahead, with the thrust H = beta*P at the height e above the mid-plane. That lifts
+//      the edge and presses the section together, the tension at the top is smaller. From the same solution
+//          b = beta*h/l,  B = b*(e/h + 0.17),  q = (t/T)^(-0.75)
+//          P is multiplied by C = 1 + 1.63*B*(1 + 0.5*q)*(1 + 1.8*B),   w by K = 1 - 0.75*b*e/h*(1 + 0.69*q)
+//      small on a flat bow, large on a steep one and for a fast load.
+//      Patches beside each other bend the same sheet. A load P lowers the edge at the distance x*l by
+//          P*K/(rho_w*g*l^2) * 0.447*(1 - exp(-0.7*t/T))*exp(-(x/L)^1.6),   L = 1.8*(1 - exp(-0.95*(t/T)^0.5))
+//      and adds the bending moment per width  P/C * 0.095*exp(-0.62*x)*exp(-(x/(3.1*(t/T)^0.5))^3)
+//      (half-infinite plate on deep water), which is taken off sigma_f*h^2/6. Cracks between them are left out.
 //   3. At P the wedges break along a circumferential crack at the breaking radius
 //          R = C_l*C_v*l,   C_l = 0.8 - 0.7*(h/3)^0.4,   C_v = 1 - (v/(3*sqrt(g*h)))^0.7
 //      (Zhou et al. 2020, J. Mar. Sci. Eng. 8, 179), v: speed of the hull. 3 to 5 wedges per half plane
@@ -90,8 +99,7 @@ Author: Hans Bihs
 //
 // A sloping structure (cone) has the slope psi all around: tan(phi) = tan(psi)*(n.d) along the heading.
 //
-// Not included: waves and wake of the ship, bending of the sheet in waves, the sink of the edge under a contact patch
-// does not act on the patches beside it.
+// Not included: waves and wake of the ship, bending of the sheet in waves, water resistance of the hull.
 
 namespace
 {
@@ -107,6 +115,29 @@ namespace
         int slot=-1;        // index in the list of floes, -1: new
         int src=-1;         // floe with the ice properties
     };
+
+    // contact patch of the hull on the edge of the sheet
+    struct hull_contact
+    {
+        int sa=0, sb=0, sm=0;                               // strips, strip at the centre
+        double h=0.0, l=0.0, R0=0.0, sf=0.0, tau=0.0;       // ice, loading time/sqrt(l/g)
+        double cx=0.0, cy=0.0, r=0.0, w=0.0;                // contact point, radius/l, sink of the edge
+        double Fa=0.0, Fb=0.0, Fv=0.0, Ac=0.0, Ab=0.0, zc=0.0;      // forces, area, its moment, depth of its centre
+        double fd=1.0, C=1.0, K=1.0;                        // inertia and thrust, see 2. above
+        int hold=1;
+    };
+
+    // influence of a patch on the edge of the sheet at the distance x (in l), loading time t (in sqrt(l/g)), see 2. above
+    double edge_sink(double x, double t)
+    {
+        const double L=1.8*(1.0-exp(-0.95*sqrt(t)));
+        return 0.447*(1.0-exp(-0.7*t))*exp(-pow(x/L,1.6));
+    }
+
+    double edge_moment(double x, double t)
+    {
+        return 0.095*exp(-0.62*x)*exp(-pow(x/(3.1*sqrt(t)),3.0));
+    }
 
     void measure(part &q)
     {
@@ -326,11 +357,11 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, int plate, doub
     const double smax = smin + ns*ds;
     const double tphi = *min_element(tp.begin(),tp.end());
 
-    // largest sink of the edge of the sheet before it breaks (static)
-    auto sink_max = [&](const part &q)
+    // upper limit of the sink of the edge of the sheet before it breaks
+    auto sink_limit = [&](double sf, double h)
     {
-        const double l=ice_length(q.h);
-        return 2.75*floe[q.src].sigf*q.h*q.h/(6.0*rhow*g*l*l);
+        const double l=ice_length(h);
+        return sf*h*h/(rhow*g*l*l);
     };
 
     double bow=-1.0e20, shoulder=1.0e20, hmin=1.0e20, hmax=0.0;
@@ -387,6 +418,49 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, int plate, doub
     vector<int> gone;           // slots of sheet parts that were cut
     vector<double> len(ns), mid(ns), hs(ns);
     vector<double> aa,bb,px,py,ox,oy,qx,qy;
+    vector<hull_contact> patch;
+
+    // crushing force and contact area of a patch with the edge of the sheet lowered by w
+    auto crush = [&](hull_contact &c, double w)
+    {
+        c.Fa=c.Fb=c.Fv=c.Ac=c.Ab=c.zc=0.0;
+        for(int t=c.sa; t<c.sb; ++t)
+        {
+        const double le=MIN(c.h/tp[t],len[t]-w/tp[t]);
+        if(le<=0.0)
+        continue;
+        const double sl=sqrt(na[t]*na[t]+tp[t]*tp[t]);
+        const double cpsi=na[t]/sl, spsi=tp[t]/sl;
+        const double n1=na[t]*spsi, n2=nb[t]*spsi, n3=-cpsi;
+        const double dA=le*ds, N=p->A398*dA/cpsi;
+        const double un=speed*n1;
+        const double ta=speed-un*n1, tb=-un*n2, tz=-un*n3;
+        const double tl=sqrt(ta*ta+tb*tb+tz*tz);
+        const double fr = tl>1.0e-10 ? hl.muh*N/tl : 0.0;
+        c.Fa += N*n1 + fr*ta;
+        c.Fb += N*n2 + fr*tb;
+        c.Fv -= N*n3 + fr*tz;
+        c.Ac += dA;
+        c.Ab += dA*(smin+(t+0.5)*ds);
+        c.zc += dA*0.5*le*tp[t];
+        }
+        if(c.Ac>0.0)
+        c.zc/=c.Ac;
+    };
+
+    // horizontal thrust of the hull at the patch: larger bearing capacity, smaller sink
+    auto thrust = [&](hull_contact &c)
+    {
+        c.C=c.K=1.0;
+        if(c.Fv<=0.0)
+        return;
+        const double b=sqrt(c.Fa*c.Fa+c.Fb*c.Fb)/c.Fv*c.h/c.l;
+        const double e=MAX(0.0,0.5-c.zc/c.h);
+        const double q=pow(c.tau,-0.75);
+        const double B=b*(e+0.17);
+        c.C = 1.0 + 1.63*B*(1.0+0.5*q)*(1.0+1.8*B);
+        c.K = MAX(0.3,1.0-0.75*b*e*(1.0+0.69*q));
+    };
 
     for(int sub=0; sub<nsb; ++sub)
     {
@@ -399,7 +473,7 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, int plate, doub
         for(const auto &q : S)
         {
             const int nv=int(q.x.size());
-            const double wm=sink_max(q);
+            const double wm=sink_limit(floe[q.src].sigf,q.h);
             const double band=(q.h+wm)/tphi;
             double bmin=1.0e20,bmax=-1.0e20,amin=1.0e20,amax=-1.0e20;
             for(int n=0; n<nv; ++n)
@@ -429,65 +503,99 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, int plate, doub
         }
 
         // contact patches
-        const vector<double> len0=len, mid0=mid;
+        patch.clear();
         int s=0;
         while(s<ns)
         {
-            if(len0[s]<=0.0)
+            if(len[s]<=0.0)
             {
             ++s;
             continue;
             }
             int e=s;
-            while(e+1<ns && len0[e+1]>0.0)
+            while(e+1<ns && len[e+1]>0.0)
             ++e;
 
-            const double h=hs[(s+e)/2];
-            const double l=ice_length(h);
-            const double R0=breaking_radius(h,l,speed,g);
+            hull_contact c;
+            c.h=hs[(s+e)/2];
+            c.l=ice_length(c.h);
+            c.R0=breaking_radius(c.h,c.l,speed,g);
             const int nst=e-s+1;
-            const int np=MAX(1,int(ceil(nst*ds/(2.0*R0))));
+            const int np=MAX(1,int(ceil(nst*ds/(2.0*c.R0))));
 
             for(int n=0; n<np; ++n)
             {
-                const int sa=s+nst*n/np, sb=s+nst*(n+1)/np;
-                double Fa=0.0,Fb=0.0,Fv=0.0,Ac=0.0,Ab=0.0;
-
-                // crushing force and contact area with the edge of the sheet lowered by w
-                auto crush = [&](double w)
-                {
-                Fa=Fb=Fv=Ac=Ab=0.0;
-                for(int t=sa; t<sb; ++t)
-                {
-                const double le=MIN(h/tp[t],len0[t]-w/tp[t]);
-                if(le<=0.0)
-                continue;
-                const double sl=sqrt(na[t]*na[t]+tp[t]*tp[t]);
-                const double cpsi=na[t]/sl, spsi=tp[t]/sl;
-                const double n1=na[t]*spsi, n2=nb[t]*spsi, n3=-cpsi;
-                const double dA=le*ds, N=p->A398*dA/cpsi;
-                const double un=speed*n1;
-                const double ta=speed-un*n1, tb=-un*n2, tz=-un*n3;
-                const double tl=sqrt(ta*ta+tb*tb+tz*tz);
-                const double fr = tl>1.0e-10 ? hl.muh*N/tl : 0.0;
-                Fa += N*n1 + fr*ta;
-                Fb += N*n2 + fr*tb;
-                Fv -= N*n3 + fr*tz;
-                Ac += dA;
-                Ab += dA*(smin+(t+0.5)*ds);
-                }
-                };
-
-                crush(0.0);
-                if(Ac<=0.0)
+                c.sa=s+nst*n/np;
+                c.sb=s+nst*(n+1)/np;
+                crush(c,0.0);
+                if(c.Ac<=0.0)
                 continue;
 
                 // contact point: on the ice edge at the centre of the patch
-                const double cy=Ab/Ac;
-                int sm=MIN(sb-1,MAX(sa,int((cy-smin)/ds)));
-                for(int t=sa; t<sb && len0[sm]<=0.0; ++t)
-                sm=t;
-                const double cx=mid0[sm]/len0[sm]-0.5*len0[sm];
+                c.cy=c.Ab/c.Ac;
+                c.sm=MIN(c.sb-1,MAX(c.sa,int((c.cy-smin)/ds)));
+                for(int t=c.sa; t<c.sb && len[c.sm]<=0.0; ++t)
+                c.sm=t;
+                c.cx=mid[c.sm]/len[c.sm]-0.5*len[c.sm];
+
+                double dm=1.0e20;
+                for(const auto &q : S)
+                {
+                const double d=distance(q,c.cx,c.cy)-q.rb;
+                if(d<dm)
+                {
+                dm=d;
+                c.sf=floe[q.src].sigf;
+                }
+                }
+
+                double lm=0.0;
+                for(int t=c.sa; t<c.sb; ++t)
+                lm=MAX(lm,len[t]);
+                c.tau=MAX(lm/MAX(speed,1.0e-10)/sqrt(c.l/g),1.0e-3);
+                c.w=c.Fv=0.0;
+                c.C=c.K=c.fd=1.0;
+                c.hold=1;
+                patch.push_back(c);
+            }
+            s=e+1;
+        }
+
+        // sink of the edge at all patches: balance of the crushing forces and the load on the sheet
+        const int nsweep = patch.size()>1 ? 10 : 1;
+        for(int sw=0; sw<nsweep; ++sw)
+        for(auto &c : patch)
+        {
+            double wn=0.0;
+            for(const auto &q : patch)
+            if(&q!=&c)
+            wn += q.Fv*q.K*edge_sink(sqrt(pow(q.cx-c.cx,2.0)+pow(q.cy-c.cy,2.0))/q.l,q.tau)/(rhow*g*q.l*q.l);
+
+            const double lag=1.0-exp(-0.7*c.tau);
+            double wlo=wn, whi=wn+sink_limit(c.sf,c.h);
+            for(int it=0; it<26; ++it)
+            {
+            c.w=0.5*(wlo+whi);
+            crush(c,c.w);
+            c.r=sqrt(2.0*c.Ac/PI)/c.l;
+            const double r1=MIN(c.r,0.5);
+            c.fd=1.0+0.43*r1*pow(c.tau,-0.75);
+            thrust(c);
+            if(wn + c.Fv*c.K*(2.2-2.25*r1+0.9*r1*r1)*lag/(c.fd*4.0*rhow*g*c.l*c.l) > c.w)
+            wlo=c.w;
+            else
+            whi=c.w;
+            }
+        }
+
+        sort(patch.begin(),patch.end(),[](const hull_contact &a, const hull_contact &b) {return a.Fv>b.Fv;});
+
+        // the patch with the largest load breaks the ice first
+        for(auto &c : patch)
+        {
+                const int sm=c.sm;
+                const double h=c.h, l=c.l, R0=c.R0, cx=c.cx, cy=c.cy, w=c.w;
+                const double Fa=c.Fa, Fb=c.Fb, Fv=c.Fv;
 
                 vector<int> loc;
                 for(size_t i=0; i<S.size(); ++i)
@@ -511,37 +619,24 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, int plate, doub
                     }
                 }
 
-                const double sf = floe[S[loc.empty() ? 0 : loc[0]].src].sigf;
                 const double theta = MIN(PI,2.0*PI*cnt/double(nd));
                 const int m = MAX(1,int(ceil(2.0*theta/PI-1.0e-9)));
                 const double wedge = 2.0*m*tan(theta/(2.0*m));
 
-                // sink of the edge: balance of the crushing force and the load on the wedges
-                double lm=0.0;
-                for(int t=sa; t<sb; ++t)
-                lm=MAX(lm,len0[t]);
-                const double tau = MAX(lm/MAX(speed,1.0e-10)/sqrt(l/g),1.0e-3);
-                const double lag = 1.0-exp(-0.7*tau);
-                double wlo=0.0, whi=2.75*sf*h*h/(6.0*rhow*g*l*l), w=0.0, r=0.0, fd=1.0;
-                for(int it=0; it<30; ++it)
-                {
-                w = 0.5*(wlo+whi);
-                crush(w);
-                r = sqrt(2.0*Ac/PI)/l;
-                const double r1 = MIN(r,0.5);
-                fd = 1.0 + 0.43*r1*pow(tau,-0.75);
-                if(Fv*(2.2 - 2.25*r1 + 0.9*r1*r1)*lag > w*fd*4.0*rhow*g*l*l)
-                wlo = w;
-                else
-                whi = w;
-                }
-                const double Pf = wedge/6.0*sf*h*h*(1.05 + 2.0*r + 0.5*r*r*r)*fd;
+                // bending moment from the patches beside it, against the strength
+                double mn=0.0;
+                for(const auto &q : patch)
+                if(&q!=&c && q.hold)
+                mn += q.Fv/q.C*edge_moment(sqrt(pow(q.cx-cx,2.0)+pow(q.cy-cy,2.0))/q.l,q.tau);
+
+                const double Pf = wedge/6.0*c.sf*h*h*(1.05 + 2.0*c.r + 0.5*c.r*c.r*c.r)*c.fd*c.C*MAX(0.1,1.0-6.0*mn/(c.sf*h*h));
 
                 double fac=1.0;
 
                 if(Fv>=Pf)
                 {
                 fac = Fv>0.0 ? Pf/Fv : 0.0;            // the load does not exceed the bearing capacity
+                c.hold=0;
                 ++nbreak;
 
                 // random scatter of the cracks: reproducible, also after a restart
@@ -828,8 +923,6 @@ void fnpf_ice::sheet_fracture(lexer *p, const fnpf_ice_floe &hl, int plate, doub
                 Fbr[4]=cx;
                 Fbr[5]=cy;
                 }
-            }
-            s=e+1;
         }
     }
 

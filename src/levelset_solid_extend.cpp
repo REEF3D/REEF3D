@@ -33,6 +33,7 @@ Architect: Hans Bihs
 #include"field4.h"
 #include"increment.h"
 #include<algorithm>
+#include<atomic>
 #include<cmath>
 #include<vector>
 #include<utility>
@@ -138,6 +139,7 @@ struct extend_marks
     std::vector<double> kept;           // the level set of the solids layer .. free were made from
     const fdm *owner = nullptr;
     bool valid = false;
+    bool body = false;                  // layer and insolid are those of the one floating body of the call before (owner)
     field4 *g = nullptr;
 };
 
@@ -206,9 +208,49 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
     const bool kept = keepon && M.valid && M.owner==a && int(M.kept.size())==n
                       && ((cfd_geometry_fixed(p) && cfd_share_mode()==1) || host_same(M.kept.data(),a->solid.V,size_t(n)*sizeof(double)));
 
+    // N 60, one floating body in a box of cells and no solids (cfd_body_box): the marks of the call before, without its
+    // cells, and those of the body now from its box. The cells of the solid are in the same order
+    int hb[6];
+    const bool boxed = single && bodies && !solids && p->W22<0.0 && !pic_dem_bodies(p) && cfd_body_box::hull(a->fb.V,hb);
+    const bool again = boxed && M.body && M.owner==a && int(layer.size())==n && int(insolid.size())==n;
+
     if(!kept)
     {
     M.valid = false;
+    M.body = false;
+    }
+
+    if(again)
+    {
+        for(int q : solid)
+        {
+        layer[q] = 0;
+        insolid[q] = 0;
+        }
+
+        solid.clear();
+
+        for(i=hb[0]; i<hb[1]; ++i)
+        for(j=hb[2]; j<hb[3]; ++j)
+        for(k=hb[4]; k<hb[5]; ++k)
+        if(a->fb.V[IJK]<0.0)
+        {
+        layer[IJK] = outside;
+        insolid[IJK] = 1;
+        solid.push_back(IJK);
+        }
+
+        if(cfd_share_mode()==2)
+        for(int q=0; q<n; ++q)
+        if(layer[q]==0 && a->fb.V[q]<0.0)
+        {
+        cfd_share_complain("the body has cells outside its box (levelset_solid_extend)");
+        break;
+        }
+    }
+
+    else if(!kept)
+    {
     layer.assign(n,outside);
     solid.clear();
     for(i=p->imin; i<p->imin+p->imax; ++i)
@@ -231,6 +273,12 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
     insolid.assign(n,0);
     for(int q : solid)
     insolid[q]=1;
+    }
+
+    if(boxed)
+    {
+    M.body = true;
+    M.owner = a;
     }
 
     const int si = p->jmax*p->kmax, sj = p->kmax, sk = 1;
@@ -317,11 +365,22 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         // ground, a closed top), all columns
         bool narrow = !zm && !zp && p->amr_patch==0;
         const int k0 = -p->kmin, k1 = p->knoz-1-p->kmin;
-        for(size_t m=0; narrow && m<M.free.size(); ++m)
+        if(narrow)
         {
-            const int q = M.free[m];
-            if(layer[q+k0]==0 && !(f.V[q+k1]<0.0 && !(f.V[q+k0]<0.0)))
-            narrow = false;
+            std::atomic<bool> all{true};
+            const int nf = int(M.free.size());
+
+            host_par_if(nf,long(nf)*8,[&](int m0, int m1)
+            {
+                for(int m=m0; m<m1 && all.load(std::memory_order_relaxed); ++m)
+                {
+                const int q = M.free[m];
+                if(layer[q+k0]==0 && !(f.V[q+k1]<0.0 && !(f.V[q+k0]<0.0)))
+                all.store(false,std::memory_order_relaxed);
+                }
+            });
+
+            narrow = all.load();
         }
 
         std::vector<int> all;
@@ -334,7 +393,7 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         auto columns = [&](auto &&fn)
         {
             const int m = int(cols.size());
-            host_par_if(m,long(m)*nk,[&](int m0, int m1)
+            host_par_if(m,long(m)*nk*4,[&](int m0, int m1)
             {
             for(int q=m0; q<m1; ++q)
             fn(cols[q]);
@@ -437,7 +496,7 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
             std::vector<std::vector<int> > part(parts);
 
             // (the parts one after the other: the order of the columns)
-            host_par_if(parts,long(m)*nk,[&](int p0, int p1)
+            host_par_if(parts,long(m)*nk*4,[&](int p0, int p1)
             {
             for(int b=p0; b<p1; ++b)
             for(int x=int(long(m)*b/parts); x<int(long(m)*(b+1)/parts); ++x)
@@ -511,7 +570,8 @@ void levelset_solid_extend(lexer *p, fdm *a, ghostcell *pgc, field &f, int gcval
         layers(false);
 
         // (every rank takes part in the ghost cell exchange)
-        for(int pass=0; pass<2; ++pass)
+        // (without an exchange the second time gives the same values: a layer reads the layers before it)
+        for(int pass=0; pass<(edges ? 2 : 1); ++pass)
         {
             for(size_t l=1; l<band.size(); ++l)
             for(int q : band[l])

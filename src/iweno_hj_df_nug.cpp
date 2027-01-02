@@ -71,7 +71,11 @@ void iweno_hj_df_nug::start(lexer* p, fdm* a, field& b, int ipol, field& uvel, f
     if(ipol==3)
     wenoloop3(p,a,b,ipol,uvel,vvel,wvel);
 
-    if(ipol==4)
+    // by rows (iweno_hj_df_nug_rows.cpp): the weights of WENO-JS, without porous media
+    if(ipol==4 && wtype==0 && p->B200==0 && p->S10!=2)
+    rows4(p,a,b,uvel,vvel,wvel);
+
+    else if(ipol==4)
     wenoloop4(p,a,b,ipol,uvel,vvel,wvel);
 
     if(ipol==5)

@@ -196,16 +196,20 @@ void bicgstab_ijk::solve(lexer* p, ghostcell* pgc, vec& rhsvec, matrix_diag &M, 
 		
 		matvec_std(p,ph,vj,M);
 		
-		ROWLOOP
-		{
-			sigma   += vj[q]*r0[q];
-			norm_vj += vj[q]*vj[q];
-			norm_rj += rj[q]*rj[q];
-	    }
-		
-        sigma = pgc->globalsum(sigma);
-		norm_vj = sqrt(pgc->globalsum(norm_vj));
-		norm_rj = sqrt(pgc->globalsum(norm_rj));
+        {
+        double sm[3] = {0.0,0.0,0.0};
+        solver_run_sums<3>(rows,sm,[&](long q, double *s)
+        {
+			s[0] += vj[q]*r0[q];
+			s[1] += vj[q]*vj[q];
+			s[2] += rj[q]*rj[q];
+        });
+
+        pgc->globalsum(sm,3);
+        sigma = sm[0];
+        norm_vj = sqrt(sm[1]);
+        norm_rj = sqrt(sm[2]);
+        }
 
 	    alpha=r_j/sigma;
 
@@ -227,11 +231,12 @@ void bicgstab_ijk::solve(lexer* p, ghostcell* pgc, vec& rhsvec, matrix_diag &M, 
 
 		norm_sj=0.0;
 		
-		ROWLOOP
-		{
-		sj[q] = rj[q] - alpha*vj[q];
-		norm_sj += sj[q]*sj[q];
-		}
+        solver_run_sums<1>(rows,&norm_sj,[&](long q, double *s)
+        {
+		const double v = rj[q] - alpha*vj[q];
+		sj[q] = v;
+		s[0] += v*v;
+        });
 
 	    norm_sj=sqrt(pgc->globalsum(norm_sj));
 
@@ -245,29 +250,38 @@ void bicgstab_ijk::solve(lexer* p, ghostcell* pgc, vec& rhsvec, matrix_diag &M, 
 
 		matvec_std(p,sh,tj,M);
 		
-		w1=w2=0.0;
-		
-		ROWLOOP
-		{
-		    w1 += tj[q]*sj[q];
-		    w2 += tj[q]*tj[q];
-		}
+        {
+        double sm[2] = {0.0,0.0};
+        solver_run_sums<2>(rows,sm,[&](long q, double *s)
+        {
+		    s[0] += tj[q]*sj[q];
+		    s[1] += tj[q]*tj[q];
+        });
 
-		w1=pgc->globalsum(w1);
-		w2=pgc->globalsum(w2);
+        pgc->globalsum(sm,2);
+        w1 = sm[0];
+        w2 = sm[1];
+        }
 
 		w=w1/(w2==0?1.0e-15:w2);
 
 		r_j1=0.0;
 		
-		ROWLOOP
-		{
+        {
+        double sm[2] = {0.0,0.0};
+        solver_run_sums<2>(rows,sm,[&](long q, double *s)
+        {
 		x[q] += alpha*ph[q] + w*sh[q];
-		rj[q]  = sj[q]-w*tj[q];
-		r_j1 += rj[q]*r0[q];
-		}
+		const double r = sj[q]-w*tj[q];
+		rj[q] = r;
+		s[0] += r*r0[q];
+		s[1] += r*r;
+        });
 
-		r_j1=pgc->globalsum(r_j1);
+        pgc->globalsum(sm,2);
+        r_j1 = sm[0];
+        residual = sm[1];
+        }
 
 		beta=alpha*r_j1/(w*r_j==0?1.0e-15:(w*r_j));
 		
@@ -278,26 +292,24 @@ void bicgstab_ijk::solve(lexer* p, ghostcell* pgc, vec& rhsvec, matrix_diag &M, 
 
 	if(norm_sj<=stop_crit)
 	{
-	r_j1=0.0;
-		
-		ROWLOOP
-		{
+        double sm[2] = {0.0,0.0};
+        solver_run_sums<2>(rows,sm,[&](long q, double *s)
+        {
 		x[q] += alpha*ph[q];
-		rj[q]=sj[q];
-		r_j1 += rj[q]*r0[q];
-		}
+		const double r = sj[q];
+		rj[q] = r;
+		s[0] += r*r0[q];
+		s[1] += r*r;
+        });
 
-    r_j1=pgc->globalsum(r_j1);
+        pgc->globalsum(sm,2);
+        r_j1 = sm[0];
+        residual = sm[1];
 	}
 
 	    r_j = r_j1 ;
 
-	    residual=0.0;
-		
-		ROWLOOP
-		residual += rj[q]*rj[q];
-
-	    residual = sqrt(pgc->globalsum(residual))/double(p->cellnumtot);
+	    residual = sqrt(residual)/double(p->cellnumtot);
 		
 	    ++solveriter;
 
@@ -361,16 +373,19 @@ void bicgstab_ijk::matvec_axb(lexer *p, double *x, double *y, matrix_diag &M)
 void bicgstab_ijk::matvec_std(lexer *p, double *x, double *y, matrix_diag &M)
 {
     const long si = (long)p->jmax*p->kmax, sj_ = p->kmax;
-	ROWLOOP
-	{
-	y[q]      = M.p[m]*x[q]
-				+ M.n[m]*x[q+si] 
-				+ M.s[m]*x[q-si]
-				+ M.w[m]*x[q+sj_]
-				+ M.e[m]*x[q-sj_]
-				+ M.t[m]*x[q+1]
-				+ M.b[m]*x[q-1];
-	}
+
+    for(const solver_run &rr : rows.r)
+    {
+        const int L = rr.len;
+        const double *__restrict v = x+rr.q;
+        const double *__restrict mp = M.p.data()+rr.n, *__restrict mn = M.n.data()+rr.n, *__restrict ms = M.s.data()+rr.n;
+        const double *__restrict mt = M.t.data()+rr.n, *__restrict mb = M.b.data()+rr.n;
+        const double *__restrict mw = M.w.data()+rr.n, *__restrict me = M.e.data()+rr.n;
+        double *__restrict o = y+rr.q;
+
+        for(int q=0; q<L; ++q)
+        o[q] = mp[q]*v[q] + mn[q]*v[q+si] + ms[q]*v[q-si] + mw[q]*v[q+sj_] + me[q]*v[q-sj_] + mt[q]*v[q+1] + mb[q]*v[q-1];
+    }
 }
 
 double bicgstab_ijk::res_calc(lexer *p, ghostcell *pgc, double *x, matrix_diag &M)

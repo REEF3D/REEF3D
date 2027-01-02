@@ -97,104 +97,77 @@ template<class T, class U> inline void block_mul(int B, const std::vector<nhmg_p
 }
 
 
-// the blocks of the coupled system with the mask of nh_mask (layout "arrow"): the diagonal block in full (row-major),
-// a neighbour block row 0 in full (B entries) and the rows r >= 1 at c = 0, r, r+1 (3 entries, the last row 2);
-// fixed-size kernels without the pattern lists
-template<int NB, class T, class U> inline void arrow_nb(const T *a, const U *x, U *y, U sign)
+// the blocks of the coupled system with the mask of nh_mask (layout "arrow", nhflow_si_nhmg::layout), fixed-size kernels
+// without the pattern lists: the loops over the rows r are vector loops, the sums of a row in the order of its columns.
+// The diagonal block by columns (a_rc at c B + r); a neighbour block row 0 in full (B entries), then the coefficients of
+// x_0, x_r and x_r+1 of the rows r (B entries each, 0 in row 0 and at r+1 = B). x has an entry behind its last one
+// NB: the block size at compile time, 0: B at run time
+template<int NB, class T, class U> inline void arrow_nb(int Brt, const T *__restrict a, const U *__restrict x, U *__restrict y, U sign)
 {
-    U t = 0;
-    for(int c=0; c<NB; ++c)
-    t += (U)a[c]*x[c];
-    y[0] += sign*t;
-    const T *e = a + NB;
-    for(int r=1; r<NB-1; ++r, e+=3)
-    y[r] += sign*((U)e[0]*x[0] + (U)e[1]*x[r] + (U)e[2]*x[r+1]);
-    if(NB>1)
-    y[NB-1] += sign*((U)e[0]*x[0] + (U)e[1]*x[NB-1]);
-}
-template<int NB, class T, class U> inline void dense_b(const T *a, const U *x, U *y, U sign)
-{
-    for(int r=0; r<NB; ++r)
-    {
-        U t = 0;
-        for(int c=0; c<NB; ++c)
-        t += (U)a[r*NB+c]*x[c];
-        y[r] += sign*t;
-    }
-}
-template<class T, class U> inline void arrow_nb_rt(int B, const T *a, const U *x, U *y, U sign)
-{
+    const int B = NB>0 ? NB : Brt;
+    const T *__restrict a1 = a+B, *__restrict a2 = a+2*B, *__restrict a3 = a+3*B;
     U t = 0;
     for(int c=0; c<B; ++c)
     t += (U)a[c]*x[c];
-    y[0] += sign*t;
-    const T *e = a + B;
-    for(int r=1; r<B-1; ++r, e+=3)
-    y[r] += sign*((U)e[0]*x[0] + (U)e[1]*x[r] + (U)e[2]*x[r+1]);
-    if(B>1)
-    y[B-1] += sign*((U)e[0]*x[0] + (U)e[1]*x[B-1]);
-}
-template<class T, class U> inline void dense_rt(int B, const T *a, const U *x, U *y, U sign)
-{
+    const U x0 = x[0];
     for(int r=0; r<B; ++r)
-    {
-        U t = 0;
-        for(int c=0; c<B; ++c)
-        t += (U)a[r*B+c]*x[c];
-        y[r] += sign*t;
-    }
+    y[r] += sign*((U)a1[r]*x0 + (U)a2[r]*x[r] + (U)a3[r]*x[r+1]);
+    y[0] += sign*t;
 }
-// block d of a column: arrow layout by the fixed kernels, otherwise by the pattern
-template<class T, class U> inline void bmul(int B, bool arrow, int d, const std::vector<nhmg_pent> *pat, const T *a, const U *x, U *y, U sign)
+// y -= the four neighbour blocks (a: +x, -x, +y, -y in this order) times their columns
+template<int NB, class T> inline void arrow_nb4(int Brt, const T *__restrict a, const T *__restrict xe, const T *__restrict xw,
+                                                const T *__restrict xn, const T *__restrict xs, T *__restrict y)
 {
-    if(!arrow)
-    { block_mul<T,U>(B,pat,a,x,y,sign); return; }
-
-    if(d==0)
-    switch(B)
+    const int B = NB>0 ? NB : Brt;
+    const T *__restrict e = a, *__restrict w = a+4*B, *__restrict n = a+8*B, *__restrict s = a+12*B;
+    T te = 0, tw = 0, tn = 0, ts = 0;
+    for(int c=0; c<B; ++c)
     {
-    case 2: dense_b<2,T,U>(a,x,y,sign); return;
-    case 3: dense_b<3,T,U>(a,x,y,sign); return;
-    case 4: dense_b<4,T,U>(a,x,y,sign); return;
-    case 5: dense_b<5,T,U>(a,x,y,sign); return;
-    case 6: dense_b<6,T,U>(a,x,y,sign); return;
-    case 7: dense_b<7,T,U>(a,x,y,sign); return;
-    case 8: dense_b<8,T,U>(a,x,y,sign); return;
-    case 9: dense_b<9,T,U>(a,x,y,sign); return;
-    case 11: dense_b<11,T,U>(a,x,y,sign); return;
-    default: dense_rt<T,U>(B,a,x,y,sign); return;
+    te += e[c]*xe[c];
+    tw += w[c]*xw[c];
+    tn += n[c]*xn[c];
+    ts += s[c]*xs[c];
     }
-
-    switch(B)
+    const T e0 = xe[0], w0 = xw[0], n0 = xn[0], s0 = xs[0];
+    for(int r=0; r<B; ++r)
+    y[r] = y[r] - (e[B+r]*e0 + e[2*B+r]*xe[r] + e[3*B+r]*xe[r+1])
+                - (w[B+r]*w0 + w[2*B+r]*xw[r] + w[3*B+r]*xw[r+1])
+                - (n[B+r]*n0 + n[2*B+r]*xn[r] + n[3*B+r]*xn[r+1])
+                - (s[B+r]*s0 + s[2*B+r]*xs[r] + s[3*B+r]*xs[r+1]);
+    y[0] = y[0] - te - tw - tn - ts;
+}
+// t = a x, a by columns
+template<int NB, class T, class U> inline void dense_cm(int Brt, const T *__restrict a, const U *__restrict x, U *__restrict t)
+{
+    const int B = NB>0 ? NB : Brt;
+    for(int r=0; r<B; ++r)
+    t[r] = (U)a[r]*x[0];
+    for(int c=1; c<B; ++c)
     {
-    case 2: arrow_nb<2,T,U>(a,x,y,sign); return;
-    case 3: arrow_nb<3,T,U>(a,x,y,sign); return;
-    case 4: arrow_nb<4,T,U>(a,x,y,sign); return;
-    case 5: arrow_nb<5,T,U>(a,x,y,sign); return;
-    case 6: arrow_nb<6,T,U>(a,x,y,sign); return;
-    case 7: arrow_nb<7,T,U>(a,x,y,sign); return;
-    case 8: arrow_nb<8,T,U>(a,x,y,sign); return;
-    case 9: arrow_nb<9,T,U>(a,x,y,sign); return;
-    case 11: arrow_nb<11,T,U>(a,x,y,sign); return;
-    default: arrow_nb_rt<T,U>(B,a,x,y,sign); return;
+    const T *__restrict ac = a + c*B;
+    const U xc = x[c];
+    for(int r=0; r<B; ++r)
+    t[r] += (U)ac[r]*xc;
     }
 }
+constexpr int nhmg_bmax = 64;       // the largest block of the arrow layout (local arrays of the kernels)
 
-// bmul with the block size NB fixed at compile time (NB = 0: B at run time), for the loops of dispatchB
+// y += sign a x for block d of a column: arrow layout by the fixed kernels, otherwise by the pattern
 template<int NB, class T, class U> inline void bmulB(int B, bool arrow, int d, const std::vector<nhmg_pent> *pat, const T *a, const U *x, U *y, U sign)
 {
-    if constexpr(NB==0)
-    bmul<T,U>(B,arrow,d,pat,a,x,y,sign);
+    if(!arrow)
+    block_mul<T,U>(B,pat,a,x,y,sign);
+
+    else if(d==0)
+    {
+    U t[nhmg_bmax];
+    dense_cm<NB,T,U>(B,a,x,t);
+    for(int r=0; r<(NB>0 ? NB : B); ++r)
+    y[r] += sign*t[r];
+    }
 
     else
-    {
-        if(!arrow)
-        block_mul<T,U>(NB,pat,a,x,y,sign);
-        else if(d==0)
-        dense_b<NB,T,U>(a,x,y,sign);
-        else
-        arrow_nb<NB,T,U>(a,x,y,sign);
-    }
+    arrow_nb<NB,T,U>(B,a,x,y,sign);
 }
 
 // f.template operator()<NB>() with NB = B for the common column sizes (K = 1 .. 10 layers), otherwise NB = 0
@@ -215,11 +188,18 @@ template<class F> inline void dispatchB(int B, F &&f)
     }
 }
 
-// the inverse of a B x B block (LU with partial pivoting; a zero pivot: 1, as the LU of the column solves before);
-// a: B*B + B scratch, pv: B
-void invert(int B, const double *a0, double *inv, double *a, int *pv)
+// the inverse of a B x B block a0 (row-major; LU with partial pivoting; a zero pivot: 1, as the LU of the column solves
+// before); the right-hand sides (the unit vectors) together, so the loops over them are vector loops; a, x: B*B scratch,
+// x holds the inverse (row-major)
+template<int NB> void invert(int Brt, const double *a0, double *__restrict a, double *__restrict x)
 {
+    const int B = NB>0 ? NB : Brt;
     std::copy(a0,a0+B*B,a);
+
+    for(int q=0; q<B*B; ++q)
+    x[q] = 0.0;
+    for(int r=0; r<B; ++r)
+    x[r*B+r] = 1.0;
 
     for(int k=0; k<B; ++k)
     {
@@ -229,11 +209,12 @@ void invert(int B, const double *a0, double *inv, double *a, int *pv)
         for(int r=k+1; r<B; ++r)
         if(fabs(a[r*B+k])>pm) { pm = fabs(a[r*B+k]); pr = r; }
 
-        pv[k] = pr;
-
         if(pr!=k)
         for(int c=0; c<B; ++c)
+        {
         std::swap(a[k*B+c],a[pr*B+c]);
+        std::swap(x[k*B+c],x[pr*B+c]);
+        }
 
         const double d = a[k*B+k];
 
@@ -246,38 +227,29 @@ void invert(int B, const double *a0, double *inv, double *a, int *pv)
         for(int r=k+1; r<B; ++r)
         {
             const double f = a[r*B+k]/d;
-            a[r*B+k] = f;
 
             if(f!=0.0)
+            {
             for(int c=k+1; c<B; ++c)
             a[r*B+c] -= f*a[k*B+c];
+            for(int c=0; c<B; ++c)
+            x[r*B+c] -= f*x[k*B+c];
+            }
         }
     }
 
-    double *x = a + B*B;
-    for(int e=0; e<B; ++e)
+    for(int k=B-1; k>=0; --k)
     {
-        std::fill(x,x+B,0.0);
-        x[e] = 1.0;
-
-        for(int k=0; k<B; ++k)
-        if(pv[k]!=k)
-        std::swap(x[k],x[pv[k]]);
-
-        for(int k=0; k<B; ++k)
-        for(int r=k+1; r<B; ++r)
-        x[r] -= a[r*B+k]*x[k];
-
-        for(int k=B-1; k>=0; --k)
+        for(int c=k+1; c<B; ++c)
         {
-            double s = x[k];
-            for(int c=k+1; c<B; ++c)
-            s -= a[k*B+c]*x[c];
-            x[k] = s/a[k*B+k];
+        const double f = a[k*B+c];
+        for(int e=0; e<B; ++e)
+        x[k*B+e] -= f*x[c*B+e];
         }
 
-        for(int r=0; r<B; ++r)
-        inv[r*B+e] = x[r];
+        const double d = a[k*B+k];
+        for(int e=0; e<B; ++e)
+        x[k*B+e] /= d;
     }
 }
 }
@@ -291,7 +263,7 @@ public:
         int nx=0, ny=0;
         int rx=2, ry=2;         // coarsening ratio to the next level
         std::vector<T> A;       // 5 blocks per column (CS entries, the storage of level 0)
-        std::vector<T> Di;      // the inverse of the diagonal block
+        std::vector<T> Di;      // the inverse of the diagonal block, by columns
         std::vector<T> x, b, r;     // with the halo of one column
         std::vector<T> kb, v1, w1, v2, w2;     // K-cycle
         std::vector<std::vector<nhmg_pent>> pat;      // the columns c of row r of block d that can be nonzero: pat[d*B + r]
@@ -327,7 +299,7 @@ public:
         v.ny = ay;
         v.A.assign((size_t)ax*ay*CS,T(0));
         v.Di.assign((size_t)ax*ay*BB,T(0));
-        v.x.assign((size_t)(ax+2)*(ay+2)*B,T(0));
+        v.x.assign((size_t)(ax+2)*(ay+2)*B + 1,T(0));     // one entry more: the kernels read x[r+1] in the last row
         v.b = v.x;
         v.r = v.x;
 
@@ -353,8 +325,9 @@ public:
     void build(const std::vector<double> &A0, const std::vector<std::vector<nhmg_pent>> &pat0)
     {
         // fine: level 0 (A0) and then the double sums of the coarse levels (fd, cd)
-        std::vector<double> fd, cdv, inv(BB), sc(BB+B);
-        std::vector<int> pv(B);
+        std::vector<double> fd, cdv, inv(BB), sc(BB), dg(BB);
+        const int *sd = o->slot.data();      // the places of the diagonal block
+        const bool ar = o->arrow;
         const double *fine = A0.data();
         L[0].pat = pat0;
 
@@ -370,12 +343,20 @@ public:
             f.A[q] = (T)fine[q];
 
             // the diagonal block: in full at the start of the column
+            dispatchB(B,[&]<int NB>()
+            {
             for(size_t q=0; q<nc; ++q)
             {
-            invert(B,&fine[q*CS],inv.data(),sc.data(),pv.data());
+            const double *a = &fine[q*CS];
             for(int e=0; e<BB; ++e)
-            f.Di[q*BB+e] = (T)inv[e];
+            dg[e] = a[sd[e]];
+            invert<NB>(B,dg.data(),sc.data(),inv.data());
+            T *Dq = &f.Di[q*BB];
+            for(int r=0; r<B; ++r)
+            for(int c=0; c<B; ++c)
+            Dq[c*B+r] = (T)inv[r*B+c];
             }
+            });
 
             if(l+1==(int)L.size())
             break;
@@ -413,9 +394,16 @@ public:
                     // the stored entries (r B + c, place) of block d; into the full diagonal block or the same place of
                     // block d (the same pattern)
                     double *t = &coarse[(size_t)(Ix*c.ny + Iy)*CS + offs[dc]];
-                    if(dc==0)
+                    if(ar && (dc>0 || d==0))
+                    {
+                    // the same places (also the zeros of the layout)
+                    const int nb = d==0 ? BB : 4*B;
+                    for(int e=0; e<nb; ++e)
+                    t[e] += a[e];
+                    }
+                    else if(dc==0)
                     for(const auto &e : o->sl[d])
-                    t[e.first] += a[e.second];
+                    t[sd[e.first]] += a[e.second];
                     else
                     for(const auto &e : o->sl[d])
                     t[e.second] += a[e.second];
@@ -450,7 +438,7 @@ public:
                     double *t = a + offs[d];
                     for(const auto &e : o->sl[d])
                     {
-                    a[e.first] += (1.0-fc)*t[e.second];
+                    a[sd[e.first]] += (1.0-fc)*t[e.second];
                     t[e.second] *= fc;
                     }
                 }
@@ -470,7 +458,7 @@ public:
                 std::vector<nhmg_pent> &p0 = c.pat[r];
                 p0.clear();
                 for(int cc=0; cc<B; ++cc)
-                if(u[cc]) p0.push_back({cc,r*B+cc});
+                if(u[cc]) p0.push_back({cc,sd[r*B+cc]});
             }
 
             fd.swap(cdv);
@@ -507,7 +495,8 @@ public:
         // zero: x = 0 on entry, the first half-sweep has no neighbour products (the same result)
         level &v = L[lev];
         const bool ar = o->arrow;
-        T *tp = tmp.data();
+        T tl[nhmg_bmax];
+        T *tp = B<=nhmg_bmax ? tl : tmp.data();
 
         for(int s=0; s<sweeps; ++s)
         for(int colour=0; colour<2; ++colour)
@@ -525,22 +514,29 @@ public:
             {
                 const size_t q = (size_t)(ix*v.ny + iy);
                 const T *bb = &v.b[(size_t)hix(v.ny,ix,iy)*B];
+                T *xc = &v.x[(size_t)hix(v.ny,ix,iy)*B];
 
-                for(int r=0; r<B; ++r)
+                if(first)
+                {
+                dense_cm<NB,T,T>(B,&v.Di[q*BB],bb,xc);
+                continue;
+                }
+
+                for(int r=0; r<(NB>0 ? NB : B); ++r)
                 tp[r] = bb[r];
 
-                if(!first)
+                if(ar)
+                arrow_nb4<NB,T>(B,&v.A[q*CS + offs[1]],xc+(v.ny+2)*B,xc-(v.ny+2)*B,xc+B,xc-B,tp);
+
+                else
                 for(int d=1; d<5; ++d)
                 {
                     const T *a = &v.A[q*CS + offs[d]];
                     const T *xx = &v.x[(size_t)hix(v.ny,ix+dix[d],iy+diy[d])*B];
-                    bmulB<NB,T,T>(B,ar,d,&v.pat[(size_t)d*B],a,xx,tp,T(-1));
+                    block_mul<T,T>(B,&v.pat[(size_t)d*B],a,xx,tp,T(-1));
                 }
 
-                T *xx = &v.x[(size_t)hix(v.ny,ix,iy)*B];
-                for(int r=0; r<B; ++r)
-                xx[r] = 0;
-                bmulB<NB,T,T>(B,true,0,nullptr,&v.Di[q*BB],tp,xx,T(1));
+                dense_cm<NB,T,T>(B,&v.Di[q*BB],tp,xc);
             }
             });
         }
@@ -548,7 +544,8 @@ public:
 
     // r = b - A x; skip >= 0: the colour relaxed last (its columns solved with the current neighbours: r = 0 there), the
     // columns at a rank face computed in full (the colours of the ranks need not match there)
-    void residual(int lev, int skip=-1)
+    // one: after one sweep from x = 0 the colour relaxed first holds A_0 x = b, its residual is that of the neighbours alone
+    void residual(int lev, int skip=-1, bool one=false)
     {
         level &v = L[lev];
         const bool ar = o->arrow;
@@ -566,6 +563,15 @@ public:
             {
             for(int r=0; r<B; ++r)
             rr[r] = T(0);
+            continue;
+            }
+
+            if(ar && one && ((ix+iy)&1)!=skip)
+            {
+            const T *xc = &v.x[(size_t)hix(v.ny,ix,iy)*B];
+            for(int r=0; r<(NB>0 ? NB : B); ++r)
+            rr[r] = T(0);
+            arrow_nb4<NB,T>(B,&v.A[q*CS + offs[1]],xc+(v.ny+2)*B,xc-(v.ny+2)*B,xc+B,xc-B,rr);
             continue;
             }
 
@@ -596,7 +602,7 @@ public:
         }
 
         smooth(lev,o->npre,true);
-        residual(lev,(o->fused && o->npre>0) ? 1 : -1);
+        residual(lev,(o->fused && o->npre>0) ? 1 : -1,o->fused && o->npre==1);
 
         level &c = L[lev+1];
         std::fill(c.b.begin(),c.b.end(),T(0));
@@ -604,8 +610,8 @@ public:
         for(int ix=0; ix<v.nx; ++ix)
         for(int iy=0; iy<v.ny; ++iy)
         {
-            T *cb = &c.b[(size_t)hix(c.ny,ix/v.rx,iy/v.ry)*B];
-            const T *rr = &v.r[(size_t)hix(v.ny,ix,iy)*B];
+            T *__restrict cb = &c.b[(size_t)hix(c.ny,ix/v.rx,iy/v.ry)*B];
+            const T *__restrict rr = &v.r[(size_t)hix(v.ny,ix,iy)*B];
             for(int r=0; r<B; ++r)
             cb[r] += rr[r];
         }
@@ -619,8 +625,8 @@ public:
         for(int ix=0; ix<v.nx; ++ix)
         for(int iy=0; iy<v.ny; ++iy)
         {
-            T *xx = &v.x[(size_t)hix(v.ny,ix,iy)*B];
-            const T *cx = &c.x[(size_t)hix(c.ny,ix/v.rx,iy/v.ry)*B];
+            T *__restrict xx = &v.x[(size_t)hix(v.ny,ix,iy)*B];
+            const T *__restrict cx = &c.x[(size_t)hix(c.ny,ix/v.rx,iy/v.ry)*B];
             for(int r=0; r<B; ++r)
             xx[r] += w*cx[r];
         }
@@ -726,7 +732,7 @@ public:
         v.x[q] = (T)(a1*v.v1[q] + a2*(v.v2[q] - g*v.v1[q]));
     }
 
-    void vcycle(const double *r, double *z)
+    template<class Z> void vcycle(const double *r, Z *z)
     {
         level &v = L[0];
         std::fill(v.b.begin(),v.b.end(),T(0));
@@ -746,9 +752,9 @@ public:
         for(int iy=0; iy<v.ny; ++iy)
         {
         const T *xx = &v.x[(size_t)hix(v.ny,ix,iy)*B];
-        double *zz = &z[(size_t)(ix*v.ny + iy)*B];
+        Z *zz = &z[(size_t)(ix*v.ny + iy)*B];
         for(int t=0; t<B; ++t)
-        zz[t] = (double)xx[t];
+        zz[t] = (Z)xx[t];
         }
     }
 };
@@ -801,7 +807,8 @@ void nhflow_si_nhmg::setup(MPI_Comm cm, int b, int nx, int ny, const int n[4], c
 
     layout(mask);
     A0.assign((size_t)nx*ny*CS,0.0);
-    xh0.assign((size_t)(nx+2)*(ny+2)*B,0.0);
+    done0.assign((size_t)nx*ny,1);
+    xh0.assign((size_t)(nx+2)*(ny+2)*B + 1,0.0);
     nz0.assign((size_t)5*BB,0);
     cf.reset();
     cd.reset();
@@ -840,8 +847,22 @@ int nhflow_si_nhmg::levels() const
 
 void nhflow_si_nhmg::zero()
 {
+    // the arrow layout: set_column writes every entry of its column, the columns without it are zeroed in pattern()
+    // or by their first set()
+    if(arrow)
+    {
+    std::fill(done0.begin(),done0.end(),0);
+    return;
+    }
+
     std::fill(A0.begin(),A0.end(),0.0);
     std::fill(nz0.begin(),nz0.end(),0);
+}
+
+void nhflow_si_nhmg::zero_column(size_t q)
+{
+    std::fill(A0.begin()+q*CS,A0.begin()+(q+1)*CS,0.0);
+    done0[q] = 1;
 }
 
 void nhflow_si_nhmg::mark_all()
@@ -881,20 +902,32 @@ void nhflow_si_nhmg::layout(const std::vector<char> *mask)
     if(slot[(size_t)d*BB + e]<0)
     offp[d].push_back(e);
 
-    // the arrow layout (bmul): the neighbour blocks hold exactly row 0 and c = 0, r, r+1 of the rows r >= 1, in this order
-    // (the mask of nhflow_momentum_SI::nh_mask). The products in the same order as with the pattern lists: the same
-    // results bit for bit, 2D standing wave 64^2 x 4: the multigrid solve 1.2 s -> 0.8 s. Environment NHMG_GENERIC: the
-    // pattern lists (check)
-    arrow = !dense && getenv("NHMG_GENERIC")==nullptr;
+    // the arrow layout: the neighbour blocks hold exactly row 0 and c = 0, r, r+1 of the rows r >= 1 (the mask of
+    // nhflow_momentum_SI::nh_mask). Their places for the kernels arrow_nb: row 0, then the coefficients of c = 0, of c = r
+    // and of c = r+1 of all rows (B entries each, those of row 0 and of r+1 = B stay zero); the diagonal block by columns.
+    // Environment NHMG_GENERIC: the pattern lists (check)
+    arrow = !dense && B<=nhmg_bmax && getenv("NHMG_GENERIC")==nullptr;
     for(int d=1; d<5 && arrow; ++d)
+    for(int r=0; r<B; ++r)
+    for(int c=0; c<B; ++c)
+    if((slot[(size_t)d*BB + r*B + c]>=0) != (r==0 || c==0 || c==r || c==r+1))
+    arrow = false;
+
+    if(arrow)
     {
-        std::vector<std::pair<int,int>> ex;
-        int n = 0;
-        for(int r=0; r<B; ++r)
-        for(int c=0; c<B; ++c)
-        if(r==0 || c==0 || c==r || c==r+1)
-        ex.push_back({r*B+c,n++});
-        arrow = (ex==sl[d]);
+        CS = 0;
+        for(int d=0; d<5; ++d)
+        {
+            offs[d] = CS;
+            CS += d==0 ? BB : 4*B;
+
+            for(auto &e : sl[d])
+            {
+            const int r = e.first/B, c = e.first%B;
+            e.second = d==0 ? c*B + r : (r==0 ? c : (c==0 ? B + r : (c==r ? 2*B + r : 3*B + r)));
+            slot[(size_t)d*BB + e.first] = e.second;
+            }
+        }
     }
 }
 
@@ -903,6 +936,18 @@ void nhflow_si_nhmg::make_dense()
     // an entry outside the mask (or block() wanted): every block in full, the values kept; the preconditioner new
     if(dense)
     return;
+
+    if(arrow)
+    {
+    // the arrow layout keeps no record of its zeros
+    for(size_t q=0; q<done0.size(); ++q)
+    if(!done0[q])
+    zero_column(q);
+
+    for(int d=0; d<5; ++d)
+    for(const auto &e : sl[d])
+    nz0[(size_t)d*BB + e.first] = 1;
+    }
 
     const std::vector<double> old = A0;
     const std::vector<int> os = slot;
@@ -939,6 +984,45 @@ void nhflow_si_nhmg::set_column(int ix, int iy, int nd, const double *A, int r0,
     double *col = &A0[(size_t)(ix*ny0 + iy)*CS];
     char *nz = nz0.data();
 
+    if(arrow)
+    {
+        done0[(size_t)(ix*ny0 + iy)] = 1;
+
+        for(int r=0; r<B; ++r)
+        {
+        const double f = r>=r0 ? s : 1.0;
+        for(int c=0; c<B; ++c)
+        col[c*B+r] = f*A[r*B+c];
+        }
+
+        for(int d=1; d<5; ++d)
+        {
+            double *c0 = col + offs[d];
+
+            if(d>=nd)
+            {
+            std::fill(c0,c0+4*B,0.0);
+            continue;
+            }
+
+            const double *Ad = A + (size_t)d*BB;
+            const double f0 = r0>0 ? 1.0 : s;
+            for(int c=0; c<B; ++c)
+            c0[c] = f0*Ad[c];
+
+            c0[B] = c0[2*B] = c0[3*B] = c0[4*B-1] = 0.0;
+            for(int r=1; r<B; ++r)
+            {
+            const double f = r>=r0 ? s : 1.0;
+            c0[B+r] = f*Ad[r*B];
+            c0[2*B+r] = f*Ad[r*B+r];
+            if(r+1<B)
+            c0[3*B+r] = f*Ad[r*B+r+1];
+            }
+        }
+        return;
+    }
+
     for(int d=0; d<nd; ++d)
     {
         const double *Ad = A + (size_t)d*BB;
@@ -973,6 +1057,16 @@ void nhflow_si_nhmg::scale_rows(int ix, int iy, int d, int r0, double s)
 
 void nhflow_si_nhmg::pattern()
 {
+    if(arrow)
+    {
+    for(size_t q=0; q<done0.size(); ++q)
+    if(!done0[q])
+    zero_column(q);
+
+    pat0.assign((size_t)5*B,std::vector<nhmg_pent>());     // not read
+    return;
+    }
+
     pat0.assign((size_t)5*B,std::vector<nhmg_pent>());
 
     for(int d=0; d<5; ++d)
@@ -1013,21 +1107,28 @@ void nhflow_si_nhmg::finalize(bool refresh)
     }
 }
 
-void nhflow_si_nhmg::matvec(const double *x, double *y)
+template<class X> void nhflow_si_nhmg::product(const X *x, double *y)
 {
+    dispatchB(B,[&]<int NB>()
+    {
+    const int N = NB>0 ? NB : B;
+
     for(int ix=0; ix<nx0; ++ix)
     for(int iy=0; iy<ny0; ++iy)
-    memcpy(&xh0[(size_t)hix(ny0,ix,iy)*B],&x[(size_t)(ix*ny0 + iy)*B],B*sizeof(double));
+    {
+    double *__restrict h = &xh0[(size_t)hix(ny0,ix,iy)*B];
+    const X *__restrict xx = &x[(size_t)(ix*ny0 + iy)*B];
+    for(int r=0; r<N; ++r)
+    h[r] = (double)xx[r];
+    }
 
     halo<double>(comm,nb,alone,B,nx0,ny0,xh0,sbuf,rbuf);
 
-    dispatchB(B,[&]<int NB>()
-    {
     for(int ix=0; ix<nx0; ++ix)
     for(int iy=0; iy<ny0; ++iy)
     {
         double *yy = &y[(size_t)(ix*ny0 + iy)*B];
-        std::fill(yy,yy+B,0.0);
+        std::fill(yy,yy+N,0.0);
 
         for(int d=0; d<5; ++d)
         {
@@ -1038,6 +1139,9 @@ void nhflow_si_nhmg::matvec(const double *x, double *y)
     }
     });
 }
+
+void nhflow_si_nhmg::matvec(const double *x, double *y) { product(x,y); }
+void nhflow_si_nhmg::matvec(const float *x, double *y) { product(x,y); }
 
 void nhflow_si_nhmg::vcycle(const double *r, double *z)
 {
@@ -1052,4 +1156,10 @@ void nhflow_si_nhmg::vcycle(const double *r, double *z)
     cd->o = this;
     cd->vcycle(r,z);
     }
+}
+
+void nhflow_si_nhmg::vcycle(const double *r, float *z)
+{
+    cf->o = this;
+    cf->vcycle(r,z);
 }

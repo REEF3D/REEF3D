@@ -293,14 +293,16 @@ void bedshear::taubed(lexer *p, fdm_nhf*d, ghostcell *pgc, sediment_fdm *s)
         tau_eff = mus*MAX(density*(uabs*uabs)/(u_plus*u_plus), density*(d->KIN!=nullptr ? d->KIN[IJK] : 0.0)*0.3);
         }
         
-        // S 16 10: the bed shear stress of the CFD S 16 10 and the CPM bedload layer (bedshear::column_tau):
-        // log law at the first cell centre, or S 63 cells above the bed, horizontal velocity, and
-        // max(log law, 0.3 rho k) with k of the first cell; S 16 11: sqrt(log law * 0.3 rho k)
+        // S 16 10: log law at the first cell centre, or S 63 cells or the height S 70 [m] above the bed, horizontal
+        // velocity, together with the turbulence of the water column (bedshear::column_tau)
+        // S 16 11: sqrt(log law * 0.3 rho k) with k of the first cell
         if(p->S16==10 || p->S16==11)
         {
         double tx=0.0, ty=0.0;
         
-        bedshear::column_tau(p,d,i,j,ksb,p->S63,p->S16==11?2:1,density,tx,ty);
+        const double href = p->S70>0.0 ? p->S70/MAX(p->DZN[KP]*d->WL(i,j),1.0e-20) : p->S63;
+
+        bedshear::column_tau(p,d,i,j,ksb,href,p->S16==11?2:1,density,tx,ty,s->qmean(i,j),s->qlog(i,j));
         
         tau_eff = mus*sqrt(tx*tx + ty*ty);
         dir_x = tx;
@@ -585,20 +587,33 @@ void bedshear::bed_acceleration(lexer *p, fdm_nhf *d)
 }
 
 /*--------------------------------------------------------------------
-bed shear stress of a bed column on the NHFLOW sigma grid (S 16 10), the same as bedshear::column_tau of CFD:
+bed shear stress of a bed column on the NHFLOW sigma grid (S 16 10, 11), log law as bedshear::column_tau of CFD:
 the first cell centre is half a cell above the bed; href > 0 takes the velocity href cells (of the first cell)
 above the bed, at most half the water depth, linear between the cell centres (below the second cell centre
-the first cell, as in CFD); horizontal velocity; k of the first cell
+the first cell, as in CFD); horizontal velocity; S 16 11: k of the first cell
+
+S 16 10: mean velocity and turbulence move the grains together, in the form (u + alpha sqrt(k))^2 of the stability
+of stones behind structures (Jongeling et al. 2003, Hofland 2005):
+    tau = rho ((u*_log + a u*_k)/(1 + a))^2,    u*_k^2 = 0.3 max[k(z) (1 - z/h)]/(1 - zk)^2,   z/h >= zk = 0.15
+k (1 - z/h): share of the eddies at the height z that reaches the bed (mixing length of Bakhmetev). The large eddies of a
+shear layer that does not touch the bed (behind contractions, steps, piers) count, the k of the bed cell, which is the
+log law again, does not. Uniform flow: k = u*^2/0.3 (1 - z/h), u*_k = u*_log, the log law. Where the flow accelerates the
+turbulence lags behind and the stress is lower than the log law. Turbulence has no direction: where it is stronger than
+the mean flow, the net bed load is the share qm = tau_log/tau_k (bedload_stochastic); ql = tau_log/tau.
+a = 1: alpha = 6 of Hofland (2005) on the mean velocity at a height of 0.2 h. In horizontal shear layers the large eddies
+have to be resolved (A 561 2, A 562): u is then the instantaneous velocity and k the turbulence of the bed.
+Without a turbulence model or with less than three layers: the log law
 thin water: z_r at least e k_s/30 (u+ >= 1/kappa, as uplus and the NHFLOW wall drag), no singular shear
 stress when the depth approaches zero; the CFD column has z_r >= half a cell
 --------------------------------------------------------------------*/
 bool bedshear::column_tau(lexer *p, fdm_nhf *d, int i, int j, double ks, double href, int kmode,
-                          double rho, double &tx, double &ty)
+                          double rho, double &tx, double &ty, double &qm, double &ql)
 {
     double wl = d->WL(i,j);
     int k=0;
     
     tx = ty = 0.0;
+    qm = ql = 1.0;
     ks = MAX(ks, 1.0e-6);
     
     if(wl<=1.0e-20)
@@ -646,7 +661,27 @@ bool bedshear::column_tau(lexer *p, fdm_nhf *d, int i, int j, double ks, double 
     zr = MAX(zr, 2.718281828459045*ks/30.0);
     
     double um = sqrt(ur*ur + vr*vr);
-    double tau = tau_logk(um, zr, ks, kin, kmode, rho);
+    double tau = tau_logk(um, zr, ks, kin, kmode==1?0:kmode, rho);
+
+    if(kmode==1 && d->KIN!=nullptr && p->knoz>2)
+    {
+    const double a = 1.0, zk = 0.15;
+    const double taul = tau;
+    double kc = 0.0;
+
+    for(k=0;k<p->knoz;++k)
+    if(p->DF[IJK]>0 && p->ZP[KP]>=zk-1.0e-10)
+    kc = MAX(kc, d->KIN[IJK]*(1.0 - p->ZP[KP]));
+
+    k=0;
+
+    const double tauk = 0.3*rho*kc/((1.0-zk)*(1.0-zk));
+    const double st = (sqrt(taul) + a*sqrt(tauk))/(1.0 + a);
+
+    tau = st*st;
+    qm = tauk>taul ? taul/tauk : 1.0;
+    ql = tau>taul ? taul/tau : 1.0;
+    }
     
     tx = um>1.0e-12 ? tau*ur/um : 0.0;
     ty = um>1.0e-12 ? tau*vr/um : 0.0;

@@ -26,6 +26,7 @@ Author: Hans Bihs
 #include<cstdlib>
 #include"momentum_rk.h"
 #include<cstring>
+#include<algorithm>
 #include"lexer.h"
 #include"ckpt_registry.h"
 #include"fdm.h"
@@ -63,10 +64,12 @@ Author: Hans Bihs
 #include"fluid_update_void.h"
 #include"interface_width.h"
 #include"cfd_rowloop.h"
+#include"porosity_row.h"
 #include"cfd_ghost_device.h"
 #include"kepsilon_void.h"
 #include"komega_IM1.h"
 #include"iowave.h"
+#include"ioflow_void.h"
 #include"ioflow_f.h"
 #include"heaviside.h"
 #include"cell_index.h"
@@ -987,8 +990,7 @@ void momentum_rk::ls_rk_stage(lexer *p, fdm *a, int st, field &U, field &V, fiel
     const double ak = (lsrk_n==3) ? a3[st] : a2[st];
     const double bk = (lsrk_n==3) ? b3[st] : b2[st];
 
-    LOOP
-    a->L(i,j,k)=0.0;
+    cfd_rows(p,3).set(a->L.V,0.0);
 
     if(st==0)
     ls_band_begin(p,*ls);
@@ -997,8 +999,21 @@ void momentum_rk::ls_rk_stage(lexer *p, fdm *a, int st, field &U, field &V, fiel
     pfsfdisc->start(p,a,*ls,4,U,V,W);
     levelset_band_active = nullptr;
 
-    LOOP
-    (*ls)(i,j,k) = ak*(*lsrk)(i,j,k) + bk*((*ls)(i,j,k) + p->dt*a->L(i,j,k));
+    const cfd_rows R(p,3);
+    const double dt = p->dt;
+    R.columns([&](int, int, long q)
+    {
+        const int *__restrict const fl = R.flag+q;
+        const double *__restrict const f0 = lsrk->V+q, *__restrict const L = a->L.V+q;
+        double *__restrict const f = ls->V+q;
+
+        #pragma omp simd
+        for(int kk=0; kk<R.nk; ++kk)
+        {
+        const double v = ak*f0[kk] + bk*(f[kk] + dt*L[kk]);
+        f[kk] = fl[kk]>0 ? v : f[kk];
+        }
+    });
 }
 
 // the velocity that moves the level set of the one-step schemes: N 40 5 the projected u(n+1), N 40 6
@@ -1055,7 +1070,7 @@ void momentum_rk::lvc_start(lexer *p, fdm *a)
     for(int i=-1; i<p->knox+1; ++i)
     for(int j=(y ? -1 : 0); j<(y ? p->knoy+1 : 1); ++j)
     for(int k=-1; k<p->knoz+1; ++k)
-    lvc_h[cell_index(p,i,j,k)] = heaviside(a->phi(i,j,k),interface_width(p,a->phi,i,j,k));
+    lvc_h[cell_index(p,i,j,k)] = heaviside_cell(p,a->phi,i,j,k);
 
     // floating bodies: the hull of the last correction (the first step: that of the start)
     if(lvc_b0!=nullptr && !lvc_b_set)
@@ -1194,7 +1209,7 @@ void momentum_rk::levelset_h(lexer *p, field &f, std::vector<double> &h)
     for(int i=0; i<p->knox; ++i)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
-    h[cell_index(p,i,j,k)] = heaviside(f(i,j,k),interface_width(p,f,i,j,k));
+    h[cell_index(p,i,j,k)] = heaviside_cell(p,f,i,j,k);
 }
 
 // F 69 with the mesh refinement: H(phi) of the stage output before the relaxation of the patch
@@ -1220,7 +1235,7 @@ double momentum_rk::levelset_volume(lexer *p, ghostcell *pgc, field &f)
     for(int j=0; j<p->knoy; ++j)
     for(int k=0; k<p->knoz; ++k)
     if(p->flag4[cell_index(p,i,j,k)]>0 && p->flagsf4[cell_index(p,i,j,k)]>0)
-    v += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*heaviside(f(i,j,k),interface_width(p,f,i,j,k));
+    v += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*heaviside_cell(p,f,i,j,k);
     return pgc->globalsum(v);
 }
 
@@ -1381,7 +1396,8 @@ void momentum_rk::lvc_loss(lexer *p, fdm *a, field &f, double &Vt, double &Vn, d
         if(fluid(i,j,k) && !lvc_r0.empty() && !lvc_r1.empty() && fabs(lvc_r1[q]-lvc_r0[q])>1.0e-12 && lvc_open(lvc_b1,q)>=1.0)
         ex[q] = 1;
     }
-    for(int it=0; it<4; ++it)
+    const bool none = std::find(ex.begin(),ex.end(),char(1))==ex.end();
+    for(int it=0; it<4 && !none; ++it)
     {
         std::vector<char> e2 = ex;
         for(int i=0; i<p->knox; ++i)
@@ -1432,7 +1448,7 @@ void momentum_rk::lvc_loss(lexer *p, fdm *a, field &f, double &Vt, double &Vn, d
         div += (up(V(i,j,k),Hn(i,j,k),Hn(i,j+1,k),op(i,j+1,k)) - up(V(i,j-1,k),Hn(i,j-1,k),Hn(i,j,k),op(i,j-1,k)))/p->DYN[j+m];
         const int q = cell_index(p,i,j,k);
         Vt += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*(Hn(i,j,k)*lvc_open(lvc_b0,q) - p->dt*div);
-        Vn += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*heaviside(f(i,j,k),interface_width(p,f,i,j,k))*lvc_open(lvc_b1,q);
+        Vn += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*heaviside_cell(p,f,i,j,k)*lvc_open(lvc_b1,q);
         // the change by the relaxation zones, the boundary values and the solids
         if(!lvc_r0.empty() && !lvc_r1.empty() && lvc_open(lvc_b1,q)>=1.0)
         Vr += p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*(lvc_r1[cell_index(p,i,j,k)] - lvc_r0[cell_index(p,i,j,k)]);
@@ -1450,6 +1466,8 @@ void momentum_rk::lvc_loss(lexer *p, fdm *a, field &f, double &Vt, double &Vn, d
         continue;
         // not at a hull: the surface bends there without a tip (cfd_amr::lvc_body_end)
         if(lvc_b1!=nullptr && a->fb(i,j,k)<3.0*MAX(p->DXN[i+m],p->DZN[k+m]))
+        continue;
+        if(fabs(f(i,j,k)) > interface_band_widest(p,i,j,k))
         continue;
         const double eps = interface_width(p,f,i,j,k);
         if(fabs(f(i,j,k))>=eps)
@@ -1491,8 +1509,15 @@ void momentum_rk::lvc_volume(lexer *p, field &f, double lam, double &Vl, double 
         continue;
         const double vol = p->DXN[i+m]*p->DYN[j+m]*p->DZN[k+m]*lvc_open(lvc_b1,q);
         const double w = lvc_w[q];
-        const double eps = interface_width(p,f,i,j,k);
         const double ph = f(i,j,k) + lam*w;
+        // beyond the widest band the step is 0 or 1 (heaviside_cell)
+        if(fabs(ph) > interface_band_widest(p,i,j,k))
+        {
+            if(ph>0.0)
+            Vl += vol;
+            continue;
+        }
+        const double eps = interface_width(p,f,i,j,k);
         Vl += vol*heaviside(ph,eps);
         if(w>0.0)
         dV += vol*w*heaviside_delta(ph,eps);
@@ -1673,14 +1698,35 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
             }
         }
 
-        if(!devpred && s==0)
+        if(!devpred)
         {
-        MOMRK_LOOP(c, out(i,j,k) = un(i,j,k) + p->dt*cpor*F(i,j,k); )
-        }
+            const cfd_rows R(p,c);
+            const porosity_row cpor(p);
+            const long st = c==0 ? R.si : (c==1 ? R.sj : 1);
+            const double dt = p->dt, bdt = bs*p->dt;
 
-        if(!devpred && s>0)
-        {
-        MOMRK_LOOP(c, out(i,j,k) = as*un(i,j,k) + bs*uin(i,j,k) + bs*p->dt*cpor*F(i,j,k); )
+            R.columns([&](int, int, long q)
+            {
+                const int *__restrict const fl = R.flag+q;
+                const double *const por = a->porosity.V+q, *const x0 = un.V+q, *const x1 = uin.V+q, *const f = F.V+q;
+                double *const x = out.V+q;
+
+                if(s==0)
+                #pragma omp simd
+                for(int kk=0; kk<R.nk; ++kk)
+                {
+                const double v = x0[kk] + dt*cpor(0.5*(por[kk+st]+por[kk]))*f[kk];
+                x[kk] = fl[kk]>0 ? v : x[kk];
+                }
+
+                else
+                #pragma omp simd
+                for(int kk=0; kk<R.nk; ++kk)
+                {
+                const double v = as*x0[kk] + bs*x1[kk] + bdt*cpor(0.5*(por[kk+st]+por[kk]))*f[kk];
+                x[kk] = fl[kk]>0 ? v : x[kk];
+                }
+            });
         }
 
         // PIC (F 81 1, 2): u(n) has the convection of the whole step already, from the particles (pic.h)
@@ -1740,14 +1786,26 @@ void momentum_rk::component_ssp(lexer *p, fdm *a, ghostcell *pgc, vrans *pvrans,
     idiff2_FS_device *hd = dynamic_cast<idiff2_FS_device*>(pdiff);
     const bool onhold = (hd!=nullptr && hd->holds(c,out.V));
 
-    if(s==0 && !onhold)
+    if(!onhold)
     {
-    MOMRK_LOOP(c, out(i,j,k) += p->dt*cpor*F(i,j,k); )
-    }
+        const cfd_rows R(p,c);
+        const porosity_row cpor(p);
+        const long st = c==0 ? R.si : (c==1 ? R.sj : 1);
+        const double bdt = s==0 ? p->dt : bs*p->dt;
 
-    if(s>0 && !onhold)
-    {
-    MOMRK_LOOP(c, out(i,j,k) += bs*p->dt*cpor*F(i,j,k); )
+        R.columns([&](int, int, long q)
+        {
+            const int *__restrict const fl = R.flag+q;
+            const double *__restrict const por = a->porosity.V+q, *__restrict const f = F.V+q;
+            double *__restrict const x = out.V+q;
+
+            #pragma omp simd
+            for(int kk=0; kk<R.nk; ++kk)
+            {
+            const double v = x[kk] + bdt*cpor(0.5*(por[kk+st]+por[kk]))*f[kk];
+            x[kk] = fl[kk]>0 ? v : x[kk];
+            }
+        });
     }
 
     mom_lap(MT_DIFF);
@@ -2148,9 +2206,10 @@ bool momentum_rk::sources_device(lexer *p, fdm *a, int c, idiff2_FS_device *dd)
     static const bool gker = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GRAVITY"); return !(e!=nullptr && e[0]=='0');}();
 
     // hold: no turbulence model, no porous medium (B 240), nothing forced (amr_momentum); the flows whose
-    // sources are those of a porous medium only; the drag of a porous medium (vrans_f) is not here (devpred_ok)
+    // sources are those of a porous medium only (a closed tank: and of the rheology); the drag of a porous medium (vrans_f) is not here (devpred_ok)
     if(!on || !gker || dd==nullptr || !dd->holding_on() || !turb_nosource(p,pturb)
-       || (dynamic_cast<iowave*>(pflow)==nullptr && dynamic_cast<ioflow_f*>(pflow)==nullptr))
+       || (dynamic_cast<iowave*>(pflow)==nullptr && dynamic_cast<ioflow_f*>(pflow)==nullptr
+           && !(dynamic_cast<ioflow_v*>(pflow)!=nullptr && p->W90==0)))
     return false;
 
     // ice floes (A 380): the source of the lid pressure is made on the host (sources)
@@ -2181,7 +2240,18 @@ bool momentum_rk::sources_device(lexer *p, fdm *a, int c, idiff2_FS_device *dd)
         said = true;
     }
 
-    return dd->walls_ok(c);
+    if(!dd->walls_ok(c))
+    return false;
+
+    // the faces of a floating body: they and its level set move
+    if(p->X10>0)
+    {
+        cfd_wall_list L;
+
+    return wall_list_body(p,a,c,L) && dd->walls_body(c,L);
+    }
+
+    return true;
 }
 
 // gravity, external forces and the source terms collected in rhsvec, added to F, G, H
@@ -2214,47 +2284,57 @@ void momentum_rk::rhs(lexer *p, fdm *a, int c)
         }
     }
 
-    if(c==0)
-	ULOOP
-	{
-    if(nog)
-    a->maxF=MAX(fabs(a->rhsvec.V[n] + p->W29_x),a->maxF);
-    else
-    a->maxF=MAX(fabs(a->rhsvec.V[n] + a->gi + p->W29_x),a->maxF);
-	a->F(i,j,k) += (a->rhsvec.V[n] + a->gi + p->W29_x + a->Fext(i,j,k))*PORVAL1;
+    // by columns: F += (rhsvec + g + W 29 + Fext) por, the largest of the first ones, and the two cleared
+    const cfd_rows R(p,c);
+    const double *const E0 = (c==0) ? a->Fext.V : ((c==1) ? a->Gext.V : a->Hext.V);
+    double *const E = const_cast<double*>(E0);
+    double *const FV = (c==0) ? a->F.V : ((c==1) ? a->G.V : a->H.V);
+    const double g = (c==0) ? a->gi : ((c==1) ? a->gj : a->gk);
+    const double w29 = (c==0) ? p->W29_x : ((c==1) ? p->W29_y : p->W29_z);
+    double &mx = (c==0) ? a->maxF : ((c==1) ? a->maxG : a->maxH);
+    const long st = c==0 ? R.si : (c==1 ? R.sj : 1);
+    double big = mx;
 
-	a->rhsvec.V[n]=0.0;
-    a->Fext(i,j,k)=0.0;
-	++n;
-	}
+    R.columns([&](int, int, long q)
+    {
+        const int *__restrict const fl = R.flag+q;
+        const double *__restrict const por = a->porosity.V+q;
+        double *__restrict const f = FV+q, *__restrict const e = E+q, *__restrict const r = &a->rhsvec.V[n];
+        int m = 0;
 
-    if(c==1)
-	VLOOP
-	{
-    if(nog)
-    a->maxG=MAX(fabs(a->rhsvec.V[n] + p->W29_y),a->maxG);
-    else
-    a->maxG=MAX(fabs(a->rhsvec.V[n] + a->gj + p->W29_y),a->maxG);
-	a->G(i,j,k) += (a->rhsvec.V[n] + a->gj + p->W29_y + a->Gext(i,j,k))*PORVAL2;
+        #pragma omp simd reduction(+:m)
+        for(int kk=0; kk<R.nk; ++kk)
+        m += fl[kk]>0 ? 1 : 0;
 
-	a->rhsvec.V[n] = 0.0;
-    a->Gext(i,j,k) = 0.0;
-	++n;
-	}
+        if(m==R.nk)
+        #pragma omp simd reduction(max:big)
+        for(int kk=0; kk<R.nk; ++kk)
+        {
+        const double s = nog ? fabs(r[kk] + w29) : fabs(r[kk] + g + w29);
+        big = s>big ? s : big;
+        f[kk] += (r[kk] + g + w29 + e[kk])*(0.5*(por[kk+st]+por[kk]));
+        r[kk] = 0.0;
+        e[kk] = 0.0;
+        }
 
-    if(c==2)
-	WLOOP
-	{
-    if(nog)
-    a->maxH=MAX(fabs(a->rhsvec.V[n] + p->W29_z),a->maxH);
-    else
-    a->maxH=MAX(fabs(a->rhsvec.V[n] + a->gk + p->W29_z),a->maxH);
-	a->H(i,j,k) += (a->rhsvec.V[n] + a->gk + p->W29_z + a->Hext(i,j,k))*PORVAL3;
+        else
+        {
+            int b = 0;
+            for(int kk=0; kk<R.nk; ++kk)
+            if(fl[kk]>0)
+            {
+            big = MAX(nog ? fabs(r[b] + w29) : fabs(r[b] + g + w29),big);
+            f[kk] += (r[b] + g + w29 + e[kk])*(0.5*(por[kk+st]+por[kk]));
+            r[b] = 0.0;
+            e[kk] = 0.0;
+            ++b;
+            }
+        }
 
-	a->rhsvec.V[n] = 0.0;
-    a->Hext(i,j,k) = 0.0;
-	++n;
-	}
+        n += m;
+    });
+
+    mx = big;
 }
 
 // PIC (F 81 1, 2): no convection on the faces in the water, the particles carry the momentum there
@@ -2541,7 +2621,7 @@ void momentum_rk::imex_pre(lexer *p, fdm *a, int c, int s, field &f)
 
     field &D = DC(c);
 
-    MOMRK_LOOP(c, f(i,j,k) += p->dt*D(i,j,k); )
+    cfd_rows(p,c).add(f.V,p->dt,D.V);
 
     // used: clear all cells (also those that are not fluid in this stage)
     ILOOP

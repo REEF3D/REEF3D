@@ -209,6 +209,7 @@ enum nhf_byte {NB_F1=0, NB_F2, NB_F3, NB_F4, NB_F7, NB_DF,
                NB_TSOL,                         // ... the horizontal faces of a cell at solids (nhflow_turb_solid)
                NB_TRMK,                         // the tracers on the multi-block grid: the fluid mask, also around a block
                NB_TROWN,                        // ... the own cells of the log (not the ring of the native grid)
+               NB_HOM,                          // the cells for the fourth-order stencils (the own ones no patch covers)
                NB_BRF, NB_BRD, NB_BRZ,          // wave breaking: the flags, the detection / the onsets, the relaxation zones
                NB_N};
 
@@ -377,6 +378,7 @@ struct nhf_team
     std::function<void(const std::function<void(nhflow_device&,lexer*)>&)> each;   // the launches of f of all grids
     std::function<void(int l, int v)> fill;             // vector v of level l: the columns around the grids from those they stand for
     std::function<void()> state;                        // eta, its change and phi of the grids: the same
+    std::function<void()> ext;                          // phi extrapolated to the step: the same (the fourth-order operators)
     std::function<void(int slot, int n, int form)> gsum;// the scalars slot .. slot+n of all grids: the sum (form 1: the second the largest)
     std::function<void()> islands;                      // the groups of dry columns over all grids (nh_islands)
     std::function<void(int what)> around;               // the host: 0 the wet pattern, 1 the hydrostatic columns around the grids
@@ -657,7 +659,7 @@ private:
     bool si_allwet(long ub) const;
     //  A 512 2 on one grid: the implicit horizontal diffusion of the predictor (nhflow_momentum_SI::hdiffusion_implicit)
     bool hdon=false;
-    bool stl=false;              // the second-order time levels of one grid, Cartesian or curvilinear (tl2 of the CPU object) ...
+    bool stl=false;              // the second-order time levels (tl2 of the CPU object) ...
     bool tlh=false;              // ... or of a refined grid with the non-hydrostatic pressure (tp2): of them the depths and omega at t^{n+1/2}
     bool tlini=false;            // ... omega of the step before exists ...
     bool sblk=false;            // ... a grid of nhflow_device_mb (without the fourth-order operators, as the CPU)

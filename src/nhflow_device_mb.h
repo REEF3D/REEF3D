@@ -115,6 +115,8 @@ private:
           S_SAX, S_SAY,
           // the coupled system (A 520 > 0): the change of eta, phi
           S_CDE, S_CPH,
+          // the fourth-order operators: phi extrapolated to the step, the cells of the stencils, eta of the estimate
+          S_CPG, S_HOC, S_HOE,
           S_TC0, S_TC1, S_TX0, S_TX1, S_N};
     long nfill=0, offL=0, offT=0;
     bool hasP=false;                        // the pressure array (the projection)
@@ -131,6 +133,9 @@ private:
     void tr_run(lexer*,int phase);
     void tr_log(lexer*);
     void fill(std::initializer_list<int> slots);
+    bool hoon = false;                      // the fourth-order horizontal operators (nhflow_amr::si_ho_begin)
+    void ho_setup();
+    void ho_fill(int slot);                 // a slice around the grids (si_fill2; hoC stays 0 beside a coarser grid)
     void mbrun(long off, long n, std::initializer_list<int> slots);
 
     //  the refined patches (G 1; nhflow_amr::si_step with patches): every patch a grid after the blocks, coarse

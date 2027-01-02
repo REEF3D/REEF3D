@@ -117,7 +117,9 @@ public:
     gait S = {0.42, 0.2323, 0.06788, 1.461, 0.02, 0.04703, 0.07992, 0.9941, 1.53, 785.3, 113.1, 1223, 4528, 568, 0.007546, 0.4073, 22.07, 0.03118, 0.6827,
               0.7869, 0.7258, 0.2051, 0.5715, 0.0002, 0.706, 1.099, 1.11, 0.12, 0.1258, 0.9865, 0.37, 0.153, 0.001041, 0.05001, 0, 0};
     // the measured walk (human_gait)
-    gait P = {0.475, 0.1066, 0.047, 1.112, 0.2, 0.02, 0.1032, 0.992, 0.7288, 753.7, 277.2, 1388, 9656, 224.3, 0.002, 0.8569, 21.08, 0.01972, 1.176, 0.7104, 0.6098, 0.1474, 0.5457, 0.3434, 0.113, 1.096, 1.11, 0.12, 0.1179, 0.9973, 0.36, 0.4692, 0.01, 2, 1.969, 0.7206};
+    gait P = {0.475, 0.1416, 0.047, 1.075, 0.2, 0.02, 0.1032, 0.6368, 0.7716, 908.5, 250.6, 1388, 9656, 224.3, 0.002, 1.203, 21.08, 0.01717, 1.254, 0.7104, 0.6098, 0.1474, 0.5457, 0.3434, 0.113, 1.096, 1.11, 0.12, 0.1179, 0.9973, 0.36, 0.4692, 0.01, 2, 1.969, 0.7206};
+    // (the same on slopes and on wet ground: steadier, and less like the measured one)
+    gait Q = {0.475, 0.1066, 0.047, 1.112, 0.2, 0.02, 0.1032, 0.992, 0.7288, 753.7, 277.2, 1388, 9656, 224.3, 0.002, 0.8569, 21.08, 0.01972, 1.176, 0.7104, 0.6098, 0.1474, 0.5457, 0.3434, 0.113, 1.096, 1.11, 0.12, 0.1179, 0.9973, 0.36, 0.4692, 0.01, 2, 1.969, 0.7206};
     gait G;                                         // the one walked now, between them
     double Soff = 0.55, Slat = 1.51;                // the balance off its course by this [m] starts the recovery; sideways counts more
     double Kv = 0.5, Kvm = 0.12;                    // slower than it wants on dry ground: the step longer [1/s], at most this part of the speed
@@ -210,21 +212,31 @@ public:
     //  slope]; Nrs: uphill the leg stretches as the way of the hips asks
     //  Nfm: the turning held by the friction under the sole, at most this times the load [m]; Nyd [Nms/rad]; in water a wanted turn goes
     //  on at Nyt, on the spot (below Nyv [m/s]) at Nys [rad/s]
-    double Ncf = 0.4718, Ntt = 0.9907, Nds = 1.064, Npc = 0.07135, Npe = 0.8561, Nzd = -0.005148, Naz = 1.089, Nsk = 0.889, Nyw = 0.2193,
-           Nli = -0.4001, Nka = 516.5, Nkk = 277.8, Nbe = 0.9253, Ncl = 0.006769, Nv0 = 0.42, Nv1 = 0.3, Nsw = 1.0, Nhh = 1.0, Nso = 0.6224,
-           Nsd = 2.174, Nto = 0.12, Nge = 0.9561, Nzm = 0.0002705, Nbk = 1.165, Nph = 0.9824, Nt0 = -0.002233, Nt1 = 0.0717, Nld = 0.01166,
-           Nct = 1.0, Nkz = 6563, Ndz = 970.7, Nbr = 0.5885, Nts = 0.4787, Ntm = 0.4295, Nro = 1.5, Nal = 1.3, Nle = 0.3581, Nzt = 0.03369,
+    double Ncf = 0.4718, Ntt = 1.01, Nds = 1.058, Npc = 0.07135, Npe = 0.8561, Nzd = -0.005148, Naz = 0.8993, Nsk = 0.889, Nyw = 1.0,
+           Nli = 1.0, Nka = 510.5, Nkk = 319.1, Nbe = 0.9697, Ncl = 0.006769, Nv0 = 0.42, Nv1 = 0.3, Nsw = 1.0, Nhh = 1.0, Nso = 0.6224,
+           Nsd = 2.174, Nto = 0.12, Nge = 0.9108, Nzm = 0.0002705, Nbk = 1.372, Nph = 1.191, Nt0 = -0.002233, Nt1 = 0.0717, Nld = 0.01166,
+           Nct = 1.0, Nkz = 5518, Ndz = 513.2, Nbr = 0.5885, Nts = 0.4787, Ntm = 0.4295, Nro = 1.5, Nal = 1.3, Nle = 0.3581, Nzt = 0.03369,
            Nza = 0.08462;
+    // (Ott to Ol: the same as Ntt, Nds, Naz ... Ul, on slopes and on wet ground)
+    double Ott = 0.9907, Ods = 1.064, Oaz = 1.089, Oka = 516.5, Okk = 277.8, Obe = 0.9253, Oge = 0.9561, Obk = 1.165, Oph = 0.9824, Okz = 6563, Odz = 970.7, Ol = 1.209;
+    double lv(double slope, double level) const {return slope+even_*(level-slope);}
+    // the walk nobody disturbs, kept steady at the measured turning and tilting of hips and shoulders:
+    //  Nkr, Nky: the swinging leg stiffer at the side and about its axis, so that the foot gets to where it is wanted; Nks: less of it on a slope
+    //  Ne0, Ne1: on a slope from here on, over this band, less of all this; Nel, Ney: the tilt and the turn of the hips there
+    //  Nwr: stiffness of the waist [Nm/rad], that turns and tilts the hips against the shoulders; Nwy: the way the trunk faces counts so
+    //  much, that of the hips the rest; Uwn, Nfn, Nyn: as Uwy, Nfm, Nyd, there; Nkn: from so little of that walk on [0 to 1]
+    double Ne0 = 0.01, Ne1 = 0.03, Nel = -0.4, Ney = 0.2193, Nkr = 5.138, Nks = 1.0, Nky = 5.2, Nwy = 0.5435, Nwr = 830.5, Nkn = 0.5;
     double Nw0 = 0.12, Nw1 = 0.08, Ng0 = 0.22, Ng1 = 0.08123, Nd0 = 0.28, Nd1 = 0.24, Nsu = 0.65, Nsc = 1.3, Ngk = 1.0, Nzk = -0.00216,
-           Ncs = 0.1095, Nrs = 1.241, Nfm = 0.01362, Nyd = 14.2, Nyt = 0.9, Nys = 2.0, Nyv = 0.6;
+           Ncs = 0.1095, Nrs = 1.241, Nfm = 0.01362, Nfn = 0.045, Nyd = 14.2, Nyn = 28.77, Nyt = 0.9, Nys = 2.0, Nyv = 0.6;
     // the trunk and the arms of a person who walks, on any ground and in water (the mean course over the steps of 46 walks of the motion
     // capture database of Carnegie Mellon University):
     //  Uy: the shoulders turn against the hips (1: as measured); Ul: the trunk forward [degrees], Ug: more uphill [rad per slope]
     //  Uwy, Uwd: they go with the hips when the body turns off its way, at most Uyl [rad]; in water, where the way is steep or the water
     //  pushes (Uyc), and for a while after the balance was off (Uyo): up to Uyw; Nwk: stiffness of the waist [Nm/rad]
-    //  Uar, Uel: swing of shoulder and elbow against the leg; in water Uaw; Uwa: the arms out at the sides in water [rad]
+    //  Uli: they tilt as measured (1); Uas: the full swing from this speed on [over the root of g times the leg]
+    //  Uar: swing of the arms (1: as measured); in water against the leg Uaw, Uel (shoulder, elbow); Uwa: the arms out at the sides in water [rad]
     //  Uw0, Uw1 (Uyw, Uaw), Ua0, Ua1 (Uwa): from this depth on, over this band [heights]; Ua2: and where the gait is so much more careful
-    double Uy = 1.0, Ul = 1.209, Ug = 0.3694, Uwy = 2.424, Uwd = 0.01424, Uyl = 1.0, Uyw = 1.195, Uyo = 2.0, Uyc = 1.0, Nwk = 375.8, Uar = 0.2177,
+    double Uy = 1.0, Ul = 3.0, Ug = 0.3694, Uwy = 2.424, Uwn = 1.0, Uwd = 0.01424, Uyl = 1.0, Uyw = 1.195, Uyo = 2.0, Uyc = 1.0, Nwk = 375.8, Uar = 1.0, Uas = 0.22, Uli = 1.0,
            Uaw = 0.3891, Uel = 0.2, Uwa = 0.5275, Uw0 = 0.02046, Uw1 = 0.14, Ua0 = 0.16, Ua1 = 0.2, Ua2 = 0.1;
 
 private:
@@ -289,6 +301,10 @@ private:
     bool place_ = false, adjust_ = false;           // a foot goes ahead to brace; one is set right after a push
     int adjs_ = 0;                                  // (which)
     double vavg_ = 0.0, vint_ = 0.0;                // the speed over the last step, the correction of the step for it
+    human_gait gu;                                  // and that of trunk and arms, at the speed the body has
+    double aw_ = 0.0;                               // how much of it
+    double even_ = 1.0, hip_l_ = 1.0, hip_y_ = 1.0; // the ground is no slope [0 to 1]; so much of the measured tilt and turn of the hips
+    double calm_ = 1.0;                             // undisturbed, on firm and even ground [0 to 1]
     human_gait gt;                                  // the measured walk at the speed now
     double nat_ = 0.0, natv_ = 0.0;                 // its share; the part that depends on the speed
     double level_ = 1.0;                            // on level ground, in shallow water at most

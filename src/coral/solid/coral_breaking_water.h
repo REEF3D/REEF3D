@@ -33,7 +33,7 @@ Architect: Hans Bihs
 // cells connect a compartment with the sea or with another one there is a hole, as wide as its narrowest place (the largest flow
 // through the faces between the cells). Water goes through it as through an orifice,
 //   Q = sum over its faces  C A sqrt(2 |dp|/rho),   dp: between the two sides at the height of the face,
-// with the air free to leave. The water in a compartment has a horizontal surface in the compartment as it lies now (the
+// with the air free to leave; a full compartment has the pressure at which nothing flows in on balance. The water in a compartment has a horizontal surface in the compartment as it lies now (the
 // free-surface effect of a list is in it; sloshing is not); its pressure acts on the walls and on the interfaces that close
 // the compartment, its mass goes with the bodies there.
 //
@@ -76,7 +76,8 @@ namespace coral
         struct compartment
         {
             double volume = 0.0, water = 0.0;   // [m^3]
-            double level = -1.0e300;            // z of the surface
+            double level = -1.0e300;            // z of the surface; of a full one: where it would stand in a pipe
+            double head = -1.0e300;             // the same, as the flow through the holes sets it in a full one
             unsigned mask = 0;                  // holders at its walls
             std::vector<Vec3> X;                // centres of the cells
             std::vector<double> w;              // shares of the holders in their motion
@@ -87,6 +88,7 @@ namespace coral
 
         void update(const fem_solid &f, const std::vector<pose>&);      // after elements have failed or parts have broken off, and as these move
         void frozen() {free_ = false;}          // parts that have broken off get no water any more
+        void thawed() {free_ = true;}
 
         // the sea at the nodes x at time t
         void sample(const std::vector<Vec3> &x, double t);
@@ -98,6 +100,9 @@ namespace coral
         void flood(const std::vector<pose>&, double h);
         // the water in the compartments as mass on the holders, present level
         void inside_mass(const std::vector<pose>&, std::vector<lump>&) const;
+
+        void save_state(std::vector<double>&) const;            // for a restart
+        bool load_state(const std::vector<double>&, size_t &k, const fem_solid &f);
 
         const std::vector<compartment> &compartments() const {return comp_;}
         double hole_area(int c) const;          // into compartment c
@@ -126,6 +131,8 @@ namespace coral
         std::vector<std::array<Vec3,2>> box_;   // of the nodes of the holders, reference
         std::vector<Vec3> c0_;
         std::vector<int> elem_;                 // cell -> element, -1: none
+        std::vector<char> open_;                // cells that are open
+        void topology(const fem_solid &f);      // regions, holes and faces from these
         std::vector<int> reg0_, reg_;           // region of every cell, as built and now
         std::vector<compartment> comp_;
         struct lid {int c, k; Vec3 X, A;};      // compartment, holder, middle and area vector (out of the compartment), reference

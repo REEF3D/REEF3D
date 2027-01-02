@@ -56,6 +56,34 @@ void sixdof_obj_fnpf::columns_box(lexer *p, double x0, double x1, double y0, dou
     box[2] = MAX(box[2],0); box[3] = MIN(box[3],p->knoy-1);
 }
 
+// The columns of the array (ghost columns too) that the hull can change: its rectangle and m more on every side, as
+// indices of the rank. A hull beyond the rank leaves a strip at its edge. false: curvilinear grid (G 50)
+bool sixdof_obj_fnpf::hull_window(const lexer *p, int m, int *box) const
+{
+    if(p->geo_curv==1)
+    return false;
+    
+    double x0=1.0e20, x1=-1.0e20, y0=1.0e20, y1=-1.0e20;
+    for(int n=0; n<tricount; ++n)
+    for(int q=0; q<3; ++q)
+    {
+        x0 = MIN(x0,tri_x[n][q]); x1 = MAX(x1,tri_x[n][q]);
+        y0 = MIN(y0,tri_y[n][q]); y1 = MAX(y1,tri_y[n][q]);
+    }
+    
+    const double *const X = &p->XP[marge], *const Y = &p->YP[marge];
+    
+    box[0] = int(std::lower_bound(X,X+p->knox,x0)-X) - m;
+    box[1] = int(std::upper_bound(X,X+p->knox,x1)-X) + m;
+    box[2] = (p->j_dir==1) ? int(std::lower_bound(Y,Y+p->knoy,y0)-Y) - m : p->jmin;
+    box[3] = (p->j_dir==1) ? int(std::upper_bound(Y,Y+p->knoy,y1)-Y) + m : p->jmin+p->jmax-1;
+    
+    box[0] = MAX(box[0],p->imin); box[1] = MIN(box[1],p->imin+p->imax-1);
+    box[2] = MAX(box[2],p->jmin); box[3] = MIN(box[3],p->jmin+p->jmax-1);
+    
+    return true;
+}
+
 int sixdof_obj_fnpf::ray_cast_fnpf(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *FBF, slice &foot, int lim, bool ghosts)
 {
     // Vertical ray per sigma column: the z-crossings with the trimesh give an exact

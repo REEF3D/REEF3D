@@ -546,8 +546,8 @@ void fnpf_6DOF::body_velocities(fnpf_6DOF_grid &G, ghostcell *pgc)
     pgc->gcparax7(p,c->W,7);
     }
     
-    // the device's band: the body nodes, the only ones whose mark is set and read, are in the columns of mask 0
-    const signed char *bm = band(G);
+    // the device's band, the windows of the CPU: the body nodes, the only ones whose mark is set and read, are in the columns of mask 0
+    const signed char *bm = near(G);
     
     if(bm!=nullptr)
     {
@@ -688,8 +688,11 @@ void fnpf_6DOF::hull_columns(fnpf_6DOF_grid &G)
         bb[4*nb+1] = bb[4*nb+3] = -1;
         }
         
+        const signed char *const bm = G.winmask.empty() ? nullptr : G.winmask.data();
+        
         for(int a=0; a<nx; ++a)
         for(int b=0; b<ny; ++b)
+        if(bm==nullptr || bm[(a-2-p->imin)*p->jmax + b-oy-p->jmin]==0)
         {
             const double *const F = c->FBF + (a-2-p->imin)*sI + (b-oy-p->jmin)*sJ - p->kmin;
             for(int kk=0; kk<=p->knoz; ++kk)
@@ -724,6 +727,7 @@ void fnpf_6DOF::hull_columns(fnpf_6DOF_grid &G)
         bb.clear();
         
         SLICELOOP4
+        if(bm==nullptr || bm[IJ]==0)
         {
             bool near = false;
             for(int a=MAX(i-2,-2); a<=MIN(i+2,p->knox+1) && !near; ++a)
@@ -1362,7 +1366,7 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
     // read and write (X 17: the neighbours of the footprint, X 47: within X47_n of it, the stencil 2 more), the
     // clean state is kept within 2 band_geo of the body columns (the footprint of the next stage lies within
     // band_geo of them)
-    const signed char *bm = band(G);
+    const signed char *bm = near(G);
     auto within = [&](int lim) -> bool {return bm==nullptr || bm[IJ]<=lim;};
     
     if(!G.ext_ini)
@@ -1611,6 +1615,7 @@ void fnpf_6DOF::footprint(fnpf_6DOF_grid &G, ghostcell *pgc, slice &eta, slice &
     }
 
     // remember the clean state: extension in the footprint, free surface elsewhere
+    bm = band(G);
     SLICELOOP4
     if(within(2*band_geo))
     {
@@ -1678,9 +1683,33 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
         c->FBF[FIJK] = c->FBx[FIJK] = c->FBy[FIJK] = c->FBz[FIJK] = 0.0;
     }
     
+    // the CPU: the fields of the last geometry lie within its windows
+    else
+    if(!G.win.empty())
+    {
+        for(size_t n=0; n<G.win.size(); n+=4)
+        for(int ii=G.win[n]; ii<=G.win[n+1]; ++ii)
+        for(int jj=G.win[n+2]; jj<=G.win[n+3]; ++jj)
+        {
+            const int q0 = (ii-p->imin)*p->jmax*p->kmaxF + (jj-p->jmin)*p->kmaxF;
+            for(int q=q0; q<q0+p->kmaxF; ++q)
+            {
+            c->FBF[q] = c->FBx[q] = c->FBy[q] = c->FBz[q] = 0.0;
+            c->FBu[q] = c->FBv[q] = c->FBw[q] = 0.0;
+            G.mark[q] = 0;
+            }
+        }
+    }
+    
     else
     for(int n=0; n<size; ++n)
+    {
     c->FBF[n] = c->FBx[n] = c->FBy[n] = c->FBz[n] = 0.0;
+    c->FBu[n] = c->FBv[n] = c->FBw[n] = 0.0;
+    G.mark[n] = 0;
+    }
+    
+    window(G);
     
     SLICELOOP4
     foot(i,j) = 0.0;
@@ -1718,6 +1747,7 @@ void fnpf_6DOF::geometry(fnpf_6DOF_grid &G, ghostcell *pgc)
 
         // Neumann data for phi: rigid-body velocity (the device's band: the old body nodes in the columns of mask 0,
     // the new ones within band_geo)
+    if(bm!=nullptr)
     zero_face(G,geo_full ? -1 : 0);
     for(int nb=0; nb<nbody; ++nb)
     fb_obj[nb]->face_data_fnpf(p,c,pgc,-1,c->FBF,c->FBu,c->FBv,c->FBw,geo_full ? -1 : band_geo,G.box(nb));
@@ -1909,6 +1939,8 @@ void fnpf_6DOF::waterline_speed(fnpf_6DOF_grid &G, ghostcell *pgc)
     if(G.l0)
     water_ahead(G,pgc);
     
+    const signed char *bm = G.winmask.empty() ? nullptr : G.winmask.data();
+    
     SLICELOOP4
     {
         const double dx = p->DXN[IP], dy = d3 ? p->DYN[JP] : 1.0;
@@ -1920,6 +1952,7 @@ void fnpf_6DOF::waterline_speed(fnpf_6DOF_grid &G, ghostcell *pgc)
         k = p->knoz;
         const double ztop = p->ZSN[FIJK];
         
+        if(bm==nullptr || bm[IJ]==0)
         for(k=p->knoz-1; k>0 && ztop-p->ZSN[FIJK]<=reach; --k)
         {
             const int q = FIJK;
@@ -1968,7 +2001,7 @@ void fnpf_6DOF::close_slivers(fnpf_6DOF_grid &G, ghostcell *pgc)
     fdm_fnpf *c = G.c;
     double *&FBF = c->FBF;
     const int sI = p->jmax*p->kmaxF, sJ = p->kmaxF;
-    const signed char *bm = geo_full ? nullptr : band(G);
+    const signed char *bm = G.winmask.empty() ? (geo_full ? nullptr : band(G)) : G.winmask.data();
     vector<int> &shut = G.todo;
     
     for(int pass=0; pass<2; ++pass)
@@ -2059,7 +2092,7 @@ void fnpf_6DOF::close_pockets(fnpf_6DOF_grid &G, double *FBF)
     
     // the device's band (geometry): a search starts next to a body node, i.e. in a column within one of the new body
     // columns, which lie within band_geo of the old ones
-    const signed char *bm = geo_full ? nullptr : band(G);
+    const signed char *bm = G.winmask.empty() ? (geo_full ? nullptr : band(G)) : G.winmask.data();
     
     for(int ii=0; ii<p->knox; ++ii)
     for(int jj=0; jj<p->knoy; ++jj)
@@ -2162,8 +2195,8 @@ void fnpf_6DOF::extrapolate(fnpf_6DOF_grid &G, ghostcell *pgc, double *f)
     const double *FBw = c->FBw;
     const double *ZSN = p->ZSN;
     
-    // the device's band: the body nodes, the only ones whose mark is set and read, are in the columns of mask 0
-    const signed char *bm = band(G);
+    // the device's band, the windows of the CPU: the body nodes, the only ones whose mark is set and read, are in the columns of mask 0
+    const signed char *bm = near(G);
     
     if(bm!=nullptr)
     {
@@ -2344,6 +2377,46 @@ const signed char* fnpf_6DOF::band(const fnpf_6DOF_grid &G) const
     return G.l0 ? G.c->colmask : nullptr;
 }
 
+const signed char* fnpf_6DOF::near(const fnpf_6DOF_grid &G) const
+{
+    const signed char *bm = band(G);
+    return (bm==nullptr && !G.winmask.empty()) ? G.winmask.data() : bm;
+}
+
+// The CPU, level 0: the windows of the hulls at their current position and the mask of their columns. The ray cast and the
+// cuts of the faces reach one column beyond the rectangle of a hull, the stencils that read them at most five
+void fnpf_6DOF::window(fnpf_6DOF_grid &G)
+{
+    const lexer *p = G.p;
+    G.win.clear();
+    G.winmask.clear();
+    G.c->hullmask = nullptr;
+    
+    if(!G.l0 || band(G)!=nullptr)
+    return;
+    
+    for(int nb=0; nb<nbody; ++nb)
+    {
+        int b[4];
+        
+        if(!fb_obj[nb]->hull_window(p,win_m,b))
+        {
+        G.win.clear();
+        return;
+        }
+        
+        G.win.insert(G.win.end(),b,b+4);
+    }
+    
+    G.winmask.assign(size_t(p->imax)*p->jmax,127);
+    for(size_t n=0; n<G.win.size(); n+=4)
+    for(int ii=G.win[n]; ii<=G.win[n+1]; ++ii)
+    for(int jj=G.win[n+2]; jj<=G.win[n+3]; ++jj)
+    G.winmask[size_t(ii-p->imin)*p->jmax + (jj-p->jmin)] = 0;
+    
+    G.c->hullmask = G.winmask.data();
+}
+
 void fnpf_6DOF::zero_face(fnpf_6DOF_grid &G, int lim)
 {
     lexer *p = G.p;
@@ -2365,6 +2438,20 @@ void fnpf_6DOF::zero_face(fnpf_6DOF_grid &G, int lim)
         c->FBu[q] = 0.0;
         c->FBv[q] = 0.0;
         c->FBw[q] = 0.0;
+        }
+        
+        return;
+    }
+    
+    if(!G.win.empty())
+    {
+        for(size_t n=0; n<G.win.size(); n+=4)
+        for(int ii=G.win[n]; ii<=G.win[n+1]; ++ii)
+        for(int jj=G.win[n+2]; jj<=G.win[n+3]; ++jj)
+        {
+            const int q0 = (ii-p->imin)*p->jmax*p->kmaxF + (jj-p->jmin)*p->kmaxF;
+            for(int q=q0; q<q0+p->kmaxF; ++q)
+            c->FBu[q] = c->FBv[q] = c->FBw[q] = 0.0;
         }
         
         return;

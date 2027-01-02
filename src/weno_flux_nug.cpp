@@ -87,6 +87,10 @@ void weno_flux_nug::start(lexer* p, fdm* a, field& b, int ipol, field& uvel, fie
     uf=vf=wf=0;
     cache_reset(p);
     
+    // by rows (weno_flux_nug_rows.cpp), or cell by cell
+    if(start_rows(p,a,b,ipol,uvel,vvel,wvel))
+    return;
+
         if(ipol==1)
         {
         uf=1;

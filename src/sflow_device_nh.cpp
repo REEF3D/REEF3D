@@ -66,7 +66,7 @@ void sflow_device::nh_ini(lexer *p)
 
     P.nh=p->A220;
     P.ncc=(int)N;        // the 18 numbers of a cell of NHA_CC in planes: a kernel reads only the ones it needs
-    P.hq=1;              // the depth of the pressure terms of the faces at t^{n+1/2} (A 210 12/13)
+    P.hq=P.sht!=0 ? 0 : 1;   // the depth of the pressure terms of the faces at t^{n+1/2} (A 210 12/13; not with the sheets of HYDRO)
     P.adisp=adisp;
     P.cwn=1.5/adisp;
     P.bdisp=(adisp - 1.0)/3.0;

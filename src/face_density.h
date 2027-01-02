@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"density.h"
 #include"density_f.h"
 #include"density_df.h"
+#include"density_row.h"
 #include"lexer.h"
 #include"fdm.h"
 #include<vector>
@@ -95,6 +96,9 @@ public:
 
     static const face_density *current;
 
+    std::vector<double> x, band;
+    interface_width_store widths;
+
     void fill(lexer *p, fdm *a, density *pd)
     {
         valid = false;
@@ -112,12 +116,35 @@ public:
         const bool ydir = (p->y_dir!=0.0);
         ymade = ydir;
 
-        LOOP
+        // (density_f::roface, density_df::roface by columns, density_row.h; also in the cells that are none of the loop, whose
+        // values nothing takes: has)
+        const long S[3] = {(long)p->jmax*p->kmax, p->kmax, 1};
+        const int nk = p->knoz;
+        double *const R[3] = {rx.data(), ry.data(), rz.data()};
+        x.resize(nk+1);
+        band.resize(nk+1);
+        widths.reset(p,a->phi);
+
+        for(int ii=-1; ii<p->knox; ++ii)
+        for(int jj=(ydir ? -1 : 0); jj<p->knoy; ++jj)
         {
-        rx[IJK] = pd->roface(p,a,1,0,0);
-        rz[IJK] = pd->roface(p,a,0,0,1);
-        if(ydir)
-        ry[IJK] = pd->roface(p,a,0,1,0);
+            const long q = (ii-p->imin)*S[0] + (jj-p->jmin)*S[1] - p->kmin;
+
+            // (the lower faces of the first cells as well)
+            for(int d=0; d<3; ++d)
+            if((d!=1 || ydir) && (d==0 || ii>=0) && (d==1 || jj>=0))
+            {
+                const int aa = d==0, bb = d==1, cc = d==2;
+                const double *__restrict const f0 = a->phi.V+q, *__restrict const f1 = f0+S[d];
+
+                #pragma omp simd
+                for(int m=0; m<=nk; ++m)
+                x[m] = 0.5*(f0[m-1] + f1[m-1]);
+
+                density_band(p,ii,jj,-1,nk+1,aa,bb,cc,band.data());
+                density_row(nk+1,x.data(),band.data(),p->W1,p->W3,R[d]+q-1,[&](int m)
+                { return 0.5*(widths.at(p,a->phi,ii,jj,m-1) + widths.at(p,a->phi,ii+aa,jj+bb,m-1+cc)); });
+            }
         }
 
         valid = true;

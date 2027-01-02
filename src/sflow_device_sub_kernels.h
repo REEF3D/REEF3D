@@ -603,7 +603,8 @@ SFL_INL void sgs_eta(const sfl_par P, int j, int i, const device sfr *eta, const
                      const device sfr *qx, const device sfr *qy, const device sfr *qxn, const device sfr *qyn,
                      device sfr *etao, device sfr *elo, device sfr *deta, const device sfr *rdx, const device sfr *rdy,
                      const device sfr *stq, device sfr *owe, device sfr *wl, device sfr *dpe, device sfr *em,
-                     const device sfr *ci, const device sfr *cv, const device sfl_u8 *fl, device sfl_u8 *w0, device sfl_u8 *w1)
+                     const device sfr *ci, const device sfr *cv, const device sfl_u8 *fl, device sfl_u8 *w0, device sfl_u8 *w1,
+                     const device sfr *hsr)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -621,6 +622,8 @@ SFL_INL void sgs_eta(const sfl_par P, int j, int i, const device sfr *eta, const
     const sfr d0 = (qxn[q] - qxn[q-nj])*rdx[i+3] + (qyn[q] - qyn[q-1])*rdy[j+3];
     sfr inc = owe[q] - P.dt*(P.th*d1 + (1.0f - P.th)*d0);
     inc = P.nst>0 ? inc + P.dt*stq[q] : inc;
+    //  REEF3D::HYDRO: rain and sources
+    inc = P.hyd!=0 ? inc + P.dt*sfl_hsrc(P,hsr,q) : inc;
 
     const sfr h0 = sfl_max(sgt_h(ci,q,eta[q],el[q]),0.0f);
     const sgt_lev s = sgt_dlevel(ci,cv,q,h0,inc);
@@ -642,7 +645,8 @@ SFL_INL void sgs_eta(const sfl_par P, int j, int i, const device sfr *eta, const
     owe[q] = s.left;
     wl[q] = v;
     dpe[q] = (v - so) - lq;
-    em[q] = w==1 ? sfl_max(em[q],so + lq) : em[q];
+    //  (with the losses of REEF3D::HYDRO after them, sfl_hsink)
+    em[q] = (w==1 && P.hsg!=2) ? sfl_max(em[q],so + lq) : em[q];
     w0[q] = sfl_u8(w);
     w1[q] = sfl_u8(w);
 }
@@ -772,6 +776,135 @@ SFL_INL void sgs_cell(const sfl_par P, int j, int i, const device sfl_u8 *wet, c
     vh[q] = b;
     U[q] = u;
     V[q] = v;
+}
+
+//  ------------------------------------------------------------------------------------------------------------------
+//  REEF3D::HYDRO (sflow_device_hydro.cpp; hydro_sflow::grid_sinks): evaporation, infiltration and abstraction after the
+//  continuity of the step, limited to the water above the film.  hyp: 11 numbers per cell, 0 the infiltration rate R 31 or
+//  the conductivity of Green-Ampt [m/s], 1 psi dtheta [m], 2 the sealed fraction, 3 and 4 the cumulative infiltration of the
+//  soil [m] in two numbers, 5 and 6 the cumulative evaporation, 7 the abstraction rate [m/s], 8 and 9 its sum, 10 the rain
+//  rate without the uniform one [m/s]
+
+//  v[k] + x, the round-off in v[k+1]
+SFL_INL void sfl_hacc(device sfr *v, int k, sfr x)
+{
+    const sfr a = v[k], y = x + v[k+1];
+    const sfr s = a + y;
+    const sfr bb = s - a;
+    v[k+1] = (a - (s - bb)) + (y - bb);
+    v[k] = s;
+}
+
+//  Green-Ampt: the potential infiltration x of the step from the cumulative infiltration F (hydro_sflow::ga_step): with
+//  s = F + R, R = psi dtheta, x = s u the root of F u + R (u - ln(1 + u)) = K dt, which stays accurate in single precision
+//  for small steps (u - ln(1 + u) by its series); Newton from above, the function is convex
+SFL_INL sfr sfl_hga(sfr F, sfr R, sfr K)
+{
+    if(K<=0.0f)
+    return 0.0f;
+
+    if(R<=0.0f)
+    return K;
+
+    const sfr s = F + R;
+    sfr u = (2.0f*K + 2.0f*sfl_sqrt(2.0f*R*K))/s;
+
+    for(int it=0; it<40; ++it)
+    {
+        sfr p;
+
+        if(u<0.2f)
+        {
+            sfr t = 0.0f;
+            for(int n=24; n>=2; --n)
+            t = (n%2==0 ? 1.0f : -1.0f)/sfr(n) + u*t;
+            p = u*u*t;
+        }
+        else
+        p = u - sfl_log(1.0f + u);
+
+        const sfr un = u - (F*u + R*p - K)/(F + R*u/(1.0f + u));
+
+        if(!(un<u) || !(un>0.0f))
+        break;
+
+        u = un;
+    }
+
+    return s*u;
+}
+
+//  ... one cell of the fluid
+SFL_INL void sfl_hloss(const sfl_par P, int q, device sfr *eta, device sfr *el, const device sfr *dep,
+                       device sfr *hyp, device sfr *wl, device sfr *dpe, const device sfr *ci, const device sfr *cv)
+{
+    const int o = 11*q;
+
+
+    //  subgrid bathymetry (A 237 1): the water per cell area, only the share pw of the cell is under water
+    const sfr h = P.hsg!=0 ? sfl_max(sgt_h(ci,q,eta[q],el[q]),0.0f) : 0.0f;
+    const sfr pw = P.hsg!=0 ? sgt_share(ci,cv,q,h) : 1.0f;
+    const sfr avail = (P.hsg!=0 ? wl[q] : sfl_wl(eta[q],el[q],dep[q])) - P.a244*pw;
+
+    if(avail<=0.0f)
+    return;
+
+    const sfr rd = (P.hrr + hyp[o+10])*P.dt;
+    const sfr e = P.hev*P.dt*pw;
+    const sfr fs = P.inf==1 ? hyp[o]*P.dt : (P.inf==2 ? sfl_hga(hyp[o+3] + hyp[o+4],hyp[o+1],hyp[o]*P.dt) : 0.0f);
+    //  the dry share takes the rain that falls on it, up to the same infiltration
+    const sfr fm = P.hsg!=0 ? pw*fs + (1.0f - pw)*sfl_min(fs,rd) : fs;
+    const sfr f = (1.0f - hyp[o+2])*fm;
+    const sfr a = hyp[o+7]*P.dt;
+    const sfr tot = e + f + a;
+
+    if(tot<=0.0f)
+    return;
+
+    const sfr take = sfl_min(tot,avail);
+    const sfr s = take/tot;
+    const sfr dh = P.hsg!=0 ? sgt_dlevel(ci,cv,q,h,-take).d : -take;
+
+    //  the level in two numbers
+    const sfr b = eta[q];
+    const sfr t = b + dh;
+    const sfr bb = t - b;
+    const sfr r = (b - (t - bb)) + (dh - bb);
+
+    eta[q] = t;
+    el[q] = (P.mode&2)!=0 ? el[q] + r : 0.0f;
+
+    if(P.hsg!=0)
+    {
+        const sfr v = sgt_volume(ci,cv,q,sgt_h(ci,q,eta[q],el[q]));
+        wl[q] = v;
+        dpe[q] = (v - eta[q]) - el[q];
+    }
+
+    sfl_hacc(hyp,o+3,fm*s);
+    sfl_hacc(hyp,o+5,e*s);
+    sfl_hacc(hyp,o+8,a*s);
+}
+
+SFL_INL void sfl_hsink(const sfl_par P, int j, int i, device sfr *eta, device sfr *el, const device sfr *dep,
+                       const device sfr *hsr, device sfr *hyp, device sfr *wl, device sfr *dpe,
+                       const device sfr *ci, const device sfr *cv, device sfr *em, device sfl_u8 *w0, device sfl_u8 *w1)
+{
+    const int q = sfl_q(i,j,P.nj);
+
+    if(hsr[2*q]<0.5f)
+    return;
+
+    sfl_hloss(P,q,eta,el,dep,hyp,wl,dpe,ci,cv);
+
+    //  subgrid bathymetry: the wet flag and the largest level with the water that is left (sflow_eta::depth_update)
+    if(P.hsg!=0)
+    {
+        const int w = sgt_h(ci,q,eta[q],el[q])>P.a244 ? 1 : 0;
+        em[q] = w==1 ? sfl_max(em[q],eta[q] + el[q]) : em[q];
+        w0[q] = sfl_u8(w);
+        w1[q] = sfl_u8(w);
+    }
 }
 
 )

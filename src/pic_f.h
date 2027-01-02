@@ -140,7 +140,16 @@ private:
     void dev_name(long m, int n, int v);
     int dev_top(lexer*);
     bool dev_regroup(lexer*, cfd_host_par, long add);
-    template<class T> bool dev_carry(lexer*, cfd_host_par, long long &left, T &&one);
+    template<class T> bool dev_carry(lexer*, cfd_host_par, long long &left, const std::vector<pic_data> &in, T &&one);
+    long dev_append(lexer*, const std::vector<pic_data>&);
+    bool outside(double x) const { return x<xglo_s || x>=xglo_e; }
+    std::vector<pic_data>& dev_rows(lexer*);            // those with the ghost cells of the boundary in it, to be changed: P or pic_dev::out
+    void dev_ghosts(const std::function<void(pic_data&, size_t)>&);
+    void dev_beside(lexer*, const std::function<void(const pic_data&)>&);
+    void dev_outside(const std::function<bool(pic_data&)>&, std::vector<pic_data> &in, long long &left);
+    void dev_column(lexer*, int i, long &n0, long &n1);
+    double dev_behind(double x);
+    pic_data dev_rename(lexer*, long m, const std::function<double(const pic_data&)>&);
     bool dev_broken(lexer*, const std::string&);
     bool dev_held() const;
     void dev_pull();                                    // P is to be read
@@ -272,6 +281,7 @@ private:
 
     // the redistribution of the particles (pic_f_redistribute.cpp; F 78, F 79)
     void redistribute(lexer*, fdm*, ghostcell*);
+    template<class F> void redist_images(lexer*, double x, double y, double z, bool self, F &&add);
     void redist_begin(lexer*, fdm*);                    // its parts
     void redist_iter(lexer*, fdm*, const std::vector<double>&);
     void redist_end(lexer*);
@@ -521,5 +531,43 @@ private:
     static const int NF = sizeof(pic_data)/sizeof(double);
     static const int NH = 4;   // values per particle of the halo without velocities (pic_f::halo): x y z vol
 };
+
+// the mirror images of a particle across the walls of the domain
+// self: the particle itself is in the list already, only its images are added
+template<class F> void pic_f::redist_images(lexer *p, double x, double y, double z, bool self, F &&add)
+{
+    const bool d3 = p->j_dir==1;
+    const double bx = 3.0*p->DXM, by = 3.0*p->DXM, bz = 3.0*p->DXM;
+    double xs[2] = {x,x}, ys[2] = {y,y}, zs[2] = {z,z};
+    int mx=1, my=1, mz=1;
+
+    // (the inflow and the waves at the boundary have particles behind it, pic_f_inflow.cpp, pic_f_waves.cpp)
+    if(x-xglo_s<bx)
+    {
+    if(!inflowsrc)
+    xs[mx++] = 2.0*xglo_s - x;
+    }
+    else if(xglo_e-x<bx && !outflowsrc)
+    xs[mx++] = 2.0*xglo_e - x;
+
+    if(d3)
+    {
+    if(y-yglo_s<by)
+    ys[my++] = 2.0*yglo_s - y;
+    else if(yglo_e-y<by)
+    ys[my++] = 2.0*yglo_e - y;
+    }
+
+    if(z-zglo_s<bz)
+    zs[mz++] = 2.0*zglo_s - z;
+    else if(zglo_e-z<bz)
+    zs[mz++] = 2.0*zglo_e - z;
+
+    for(int a1=0; a1<mx; ++a1)
+    for(int a2=0; a2<my; ++a2)
+    for(int a3=0; a3<mz; ++a3)
+    if(!self || a1+a2+a3>0)
+    add(xs[a1],ys[a2],zs[a3]);
+}
 
 #endif

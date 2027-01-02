@@ -375,6 +375,36 @@ bool breaking_crest3d::wetcell(lexer *p, int ii, int jj)
     return p->wet[(ii-p->imin)*p->jmax + (jj-p->jmin)]==1;
 }
 
+// mesh refinement: an edge between two levels within two coarse cells of the cell (ii,jj) along (nx, ny). Cells beyond the
+// outer boundaries are no edge
+bool breaking_crest3d::near_edge(lexer *p, const bc3_grid &G, int ii, int jj, double d, double nx, double ny)
+{
+    if(G.cov==nullptr)
+    return false;
+
+    for(int q=-4; q<=4; ++q)
+    {
+        const double x = p->XP[ii+marge] + double(q)*d*nx;
+        const double y = (p->j_dir==1) ? p->YP[jj+marge] + double(q)*d*ny : 0.0;
+
+        if(x<p->global_xmin || x>p->global_xmax || (p->j_dir==1 && (y<p->global_ymin || y>p->global_ymax)))
+        continue;
+
+        const int iq = ii + int(floor(double(q)*d*nx/p->DXN[ii+marge] + 0.5));
+        const int jq = (p->j_dir==1) ? jj + int(floor(double(q)*d*ny/p->DYN[jj+marge] + 0.5)) : jj;
+
+        if(iq<p->imin || iq>=p->imin+p->imax || (p->j_dir==1 && (jq<p->jmin || jq>=p->jmin+p->jmax)))
+        continue;
+
+        const char c = G.cov[(iq-p->imin)*p->jmax + (jq-p->jmin)];
+
+        if(c==2 || (c==1 && abs(q)<=2))
+        return true;
+    }
+
+    return false;
+}
+
 // distance across one cell along (nx, ny)
 double breaking_crest3d::celld(lexer *p, int ii, int jj, double nx, double ny)
 {
@@ -1042,7 +1072,12 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
         // crest speed: least-squares slope of the positions projected on n; a sample every quarter cell of travel
         const double cs = (P.hasC==1 && fabs(P.C)>0.05) ? fabs(P.C) : MAX(sqrt(g*MAX(P.wl,1.0e-3)), 0.05);
         const double dts = 0.25*d/cs;
-        const bool sample = (P.nh==0 || t-P.th[P.nh-1]>=dts);
+
+        // at an edge of the mesh refinement the crest keeps its speed: a step of eta of less than a mm between the two meshes
+        // moves the maximum by half a cell, the crest seemed to stand still there, and B = u_s/C of a crest at B = 0.55 went
+        // to 1.0 (RUNWAVE B14_01: false breaking 0.5 m in front of the pile)
+        const bool edge = multi && near_edge(p,G,P.i,P.j,d,nx,ny);
+        const bool sample = !edge && (P.nh==0 || t-P.th[P.nh-1]>=dts);
 
         if(sample)
         bc3_push(P.th,P.xh,P.yh,P.nh,t,P.x,P.y);
@@ -1057,7 +1092,7 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
             ++m;
         }
 
-        if(!sample)
+        if(!sample && !edge)
         {
             tt[m] = t;
             ss[m] = P.x*P.nx + P.y*P.ny;
@@ -1065,13 +1100,13 @@ void breaking_crest3d::detect(lexer *pg, ghostcell *pgc, const std::vector<bc3_g
         }
 
         // C from the own samples; a crest point that took over a breaking crest keeps that C until it has four
-        if(m>=4)
+        if(m>=4 && !edge)
         {
             P.hasC = 1;
             P.C = bc3_slope(tt,ss,m,9);
         }
         else
-        if(P.state!=1)
+        if(P.state!=1 && !edge)
         {
             P.hasC = 0;
             P.C = 0.0;
@@ -1363,17 +1398,22 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, const std::vector<bc3_grid
     // ------------------------------------------------------------
     // pass 1: first minimum ahead (dir +1) and behind (dir -1); a dry sample ends the ray at the sample before
     // ------------------------------------------------------------
-    std::vector<int> ma(MAX(nc,1),1000000000), mb(MAX(nc,1),1000000000);
+    // the trough behind lies at least half as far below the crest as the trough ahead: a dip of a mm behind the crest (an edge
+    // of the mesh refinement, a ripple on the back face) is no trough. The short L it gave made the crest a steep wave, and it
+    // broke at the limiting steepness (RUNWAVE B14_01: L 1.0 instead of 2.4 m); without such a trough the first minimum
+    std::vector<int> ma(MAX(nc,1),1000000000), mb(MAX(nc,1),1000000000), mb1(MAX(nc,1),1000000000);
+    std::vector<double> ea(MAX(nc,1),1.0e20);
 
-    for(int k=0; k<nc; ++k)
+    for(int side=0; side<2; ++side)
     {
-        const bc3_point &R = cand[k];
-        const double ds = 0.5*R.d;
-
-        for(int side=0; side<2; ++side)
+        for(int k=0; k<nc; ++k)
         {
+            const bc3_point &R = cand[k];
+            const double ds = 0.5*R.d;
+            const double edeep = (ea[k]<1.0e19) ? R.eta - 0.5*(R.eta-ea[k]) : 1.0e20;
             const double dir = (side==0) ? 1.0 : -1.0;
-            int found = 1000000000;
+            int found = 1000000000, first = 1000000000;
+            double efound = 1.0e20;
 
             for(const bc3_grid &G : GL)
             {
@@ -1414,23 +1454,55 @@ void breaking_crest3d::rays(lexer *p, ghostcell *pgc, const std::vector<bc3_grid
 
                 if(!std::isnan(ep) && e0<=em && e0<ep)
                 {
+                    if(side==1)
+                    {
+                        first = MIN(first,m);
+
+                        if(e0>edeep)
+                        continue;
+                    }
+
                     found = m;
+                    efound = e0;
                     break;
                 }
             }
             }
 
             if(side==0)
-            ma[k]=found;
+            {
+                ma[k] = found;
+                ea[k] = efound;
+            }
             else
-            mb[k]=found;
+            {
+                mb[k] = found;
+                mb1[k] = first;
+            }
+        }
+
+        // the first trough over all ranks (ahead with its eta, for the one behind)
+        if(side==0 && nc>0)
+        {
+            const std::vector<int> mloc = ma;
+            MPI_Allreduce(MPI_IN_PLACE,ma.data(),nc,MPI_INT,MPI_MIN,reef3d_comm());
+
+            for(int k=0; k<nc; ++k)
+            if(mloc[k]!=ma[k])
+            ea[k] = 1.0e20;
+
+            MPI_Allreduce(MPI_IN_PLACE,ea.data(),nc,MPI_DOUBLE,MPI_MIN,reef3d_comm());
         }
     }
 
     if(nc>0)
     {
-        MPI_Allreduce(MPI_IN_PLACE,ma.data(),nc,MPI_INT,MPI_MIN,reef3d_comm());
         MPI_Allreduce(MPI_IN_PLACE,mb.data(),nc,MPI_INT,MPI_MIN,reef3d_comm());
+        MPI_Allreduce(MPI_IN_PLACE,mb1.data(),nc,MPI_INT,MPI_MIN,reef3d_comm());
+
+        for(int k=0; k<nc; ++k)
+        if(mb[k]==1000000000)
+        mb[k] = mb1[k];
     }
 
     // painted interval [-s_back, s_ahead]

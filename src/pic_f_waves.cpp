@@ -97,8 +97,6 @@ bool pic_f::openend(lexer *p, int cj, int ck) const
 // after the particles have moved and the free surface is built
 void pic_f::wave_rows(lexer *p, fdm *a, ghostcell *pgc)
 {
-    dev_host();
-
     long long mine = 0;
 
     if(wavein && xloc_s==xglo_s)
@@ -130,6 +128,7 @@ long long pic_f::wave_rows_side(lexer *p, fdm *a, int side)
     const int ig = side==0 ? -1 : p->knox;                        // the first ghost cell
     const double sx = p->DXN[ig+marge]/double(npd);
     const double nrow = double(p->gknoy)*double(p->gknoz)*double(ny*npd);
+    std::vector<pic_data> &P = dev_rows(p);
     long long in = 0;
 
     // the distance of the first particle of each row to the boundary: (j, k, sub j, sub k)
@@ -140,6 +139,31 @@ long long pic_f::wave_rows_side(lexer *p, fdm *a, int side)
     {
         return ((double(cj+p->origin_j)*double(p->gknoz) + double(ck+p->origin_k))*double(ny) + double(qj))*double(npd) + double(qk);
     };
+
+    // the id of a particle of a row that has come into the domain, d from its boundary
+    auto name = [&](const pic_data &q)
+    {
+        const int cj = p->j_dir==1 ? std::min(std::max(cell(p->YN,p->knoy,q.y),0),nj-1) : 0;
+        const int ck = std::min(std::max(cell(p->ZN,p->knoz,q.z),0),nk-1);
+        const int qj = p->j_dir==1 ? std::min(npd-1, std::max(0, int(double(npd)*(q.y - p->YN[cj+marge])/p->DYN[cj+marge]))) : 0;
+        const int qk = std::min(npd-1, std::max(0, int(double(npd)*(q.z - p->ZN[ck+marge])/p->DZN[ck+marge])));
+        return -1.0 - ((double(p->count)*nrow + number(cj,ck,qj,qk))*2.0*double(4*nl*npd) + double(side*4*nl*npd) + std::floor(-sg*(q.x-xb)/sx));
+    };
+
+    // on the device (N 60) those that have come in are with the others, in the first cells
+    if(&P!=&this->P)
+    for(int m=0; m<3; ++m)
+    {
+        long n0, n1;
+        dev_column(p,side==0 ? m : p->knox-1-m,n0,n1);
+
+        for(long n=n0; n<n1; ++n)
+        if(dev_id(n)<=ROWID)
+        {
+        dev_rename(p,n,name);
+        ++in;
+        }
+    }
 
     size_t n=0;
     while(n<P.size())
@@ -162,7 +186,7 @@ long long pic_f::wave_rows_side(lexer *p, fdm *a, int side)
         // a particle of a row that has come into the domain: water from now on
         if(d<0.0)
         {
-        q.id = -1.0 - ((double(p->count)*nrow + number(cj,ck,qj,qk))*2.0*double(4*nl*npd) + double(side*4*nl*npd) + std::floor(-d/sx));
+        q.id = name(q);
         ++in;
         ++n;
         continue;
@@ -179,7 +203,11 @@ long long pic_f::wave_rows_side(lexer *p, fdm *a, int side)
         P.pop_back();
     }
 
-    for(int cj=0; cj<nj; ++cj)
+    std::vector<std::vector<pic_data> > made(nj);
+
+    host_par_if(nj,long(nj)*nk*npc*16,[&](int j0, int j1)
+    {
+    for(int cj=j0; cj<j1; ++cj)
     for(int ck=0; ck<nk; ++ck)
     {
         if(side==0 ? p->flag1[(-1-p->imin)*p->jmax*p->kmax + (cj-p->jmin)*p->kmax + ck-p->kmin]!=INFLOW_FLAG : !openend(p,cj,ck))
@@ -216,10 +244,14 @@ long long pic_f::wave_rows_side(lexer *p, fdm *a, int side)
                 affine(p,q,locate(p,q.x,q.y,q.z));
                 if(levelend)
                 q.u = reservoir_speed(p,a,y,z,q.u);
-                P.push_back(q);
+                made[cj].push_back(q);
             }
         }
     }
+    });
+
+    for(const auto &m : made)
+    P.insert(P.end(),m.begin(),m.end());
 
     return in;
 }

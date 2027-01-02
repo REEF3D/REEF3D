@@ -29,6 +29,7 @@ Author: Hans Bihs
 #include"nhflow_diffusion.h"
 #include"ioflow.h"
 #include"nhflow_scalar_convection.h"
+#include"nhflow_turb_rows.h"
 
 nhflow_komega_IM1::nhflow_komega_IM1(lexer* p, fdm_nhf* d, ghostcell *pgc) : nhflow_komega_func(p,d,pgc)
 {
@@ -151,44 +152,10 @@ void nhflow_komega_IM1::kinupdate(lexer *p, fdm_nhf* d, ghostcell *pgc)
 
 void nhflow_komega_IM1::timesource(lexer* p, fdm_nhf* d, double *FN)
 {
-    count=0;
-    LOOP
-    {
-        d->M.p[count] += 1.0/p->dt;
-
-        d->rhsvec.V[count] += d->L[IJK] + FN[IJK]/p->dt;
-
-	++count;
-    }
+    nhflow_turb_time(p,d,FN);
 }
 
 void nhflow_komega_IM1::clearrhs(lexer* p, fdm_nhf *d)
 {
-    count=0;
-    LOOP
-    {
-    d->rhsvec.V[count]=0.0;
-	d->L[IJK]=0.0;
-
-	++count;
-    }
-    
-    n=0;
-    BASELOOP
-    {
-    d->M.p[n]  =  1.0;
-
-        d->M.n[n] = 0.0;
-        d->M.s[n] = 0.0;
-
-        d->M.w[n] = 0.0;
-        d->M.e[n] = 0.0;
-        
-        d->M.t[n] = 0.0;
-        d->M.b[n] = 0.0;
-        
-        d->rhsvec.V[n] =  0.0;
-        
-    ++n;
-    }
+    nhflow_turb_clear(p,d);
 }
