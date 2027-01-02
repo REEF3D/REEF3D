@@ -314,7 +314,7 @@ void human_skin::trunk(int type, double d)
     // shoulders, the slope to the neck
     for(double s : {-1.0,1.0})
     {
-        cone(S,T,vec(-0.006,0.020*s,0.222),vec(0.0,0.090*s,0.203),0.025,0.026,1.0,1.0,0.030);
+        cone(S,T,vec(-0.008,0.016*s,0.236),vec(-0.002,0.084*s,0.203),0.022,0.021,1.0,1.0,0.034);
         ball(S,T,vec(-0.028,0.048*s,0.150),vec(0.036,0.040,0.060),0.030);
         if(w) ball(S,T,vec(0.046,0.038*s,0.122),vec(0.034,0.033,0.034),0.022);
         else if(!c) ball(S,T,vec(0.034,0.042*s,0.150),vec(0.032,0.044,0.034),0.030);
@@ -324,9 +324,9 @@ void human_skin::trunk(int type, double d)
     for(int k=0; k<2; ++k)
     {
         const int U = k==0 ? HB::UARM_R : HB::UARM_L, F = k==0 ? HB::FARM_R : HB::FARM_L;
-        const double r = w ? 0.92 : (c ? 0.95 : 1.0);
-        cone(S,U,vec(0.0,(k==0 ? 1.0 : -1.0)*0.006,-0.022),vec(0.002,0.0,-0.075),0.0315*r,0.0300*r,1.0,1.0,0.030);
-        cone(S,U,vec(0.002,0.0,-0.075),vec(0.0,0.0,-0.186),0.0300*r,0.0245*r,1.0,1.0,0.020);
+        const double r = w ? 0.90 : (c ? 0.95 : 1.0);
+        cone(S,U,vec(0.0,(k==0 ? 1.0 : -1.0)*0.011,-0.020),vec(0.002,(k==0 ? 1.0 : -1.0)*0.003,-0.080),0.0265*r,0.0275*r,1.0,1.0,0.034);
+        cone(S,U,vec(0.002,(k==0 ? 1.0 : -1.0)*0.003,-0.080),vec(0.0,0.0,-0.186),0.0275*r,0.0235*r,1.0,1.0,0.020);
         cone(S,F,vec(0.0,0.0,0.0),vec(0.0,0.0,-0.050),0.0245*r,0.0245*r,1.0,1.0,0.012);
         cone(S,F,vec(0.0,0.0,-0.050),vec(0.0,0.0,-0.136),0.0245*r,0.0180*r,1.0,0.95,0.012);
     }
@@ -491,7 +491,9 @@ void human_skin::pose(const human_body &b, float *x, float *u) const
                 const double f = s==HB::THORAX ? 1.0+(w-1.0)*(1.0-0.75*ramp((l(2)-0.08)/0.10)) : w;
                 l(0) *= f; l(1) *= f;
             }
-            const vec p = b.seg[s].x+b.seg[s].R*(H*l);
+            vec p = b.seg[s].x+b.seg[s].R*(H*l);
+            // (the links of the arms turn a little outside of the joints of the shoulders: the picture shows them where people have them)
+            if(s>=HB::UARM_R && s<=HB::FARM_L) p += b.seg[HB::THORAX].R.col(1)*(s<=HB::FARM_R ? 1.0 : -1.0)*(kind==WOMAN ? 0.016 : 0.012)*H;
             q += P.w[k]*p;
             v += P.w[k]*b.point_vel(s,p);
         }
