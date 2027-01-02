@@ -24,7 +24,7 @@ Architect: Hans Bihs
 // Unit test of the water on a solid that breaks (src/coral/solid/coral_breaking_water): the pressure on an intact block in waves
 // against solid_water, parts that are loose (acceleration, terminal speed, draft), a box that floods through a hole
 // (Torricelli) and the forces on its support, a floating box with a flooded end compartment (sinkage and trim against the lost-
-// buoyancy method), with the finite elements stopped after the failure.
+// buoyancy method), with the finite elements stopped after the failure; a collision that goes on from a checkpoint, bit by bit.
 // Exit status 0 if all tests pass.
 
 #include"coral/core/coral_gravity.h"
@@ -33,6 +33,8 @@ Architect: Hans Bihs
 #include"coral/core/coral_static.h"
 #include"coral/core/coral_timeint.h"
 #include"coral/hydro/coral_waves.h"
+#include"coral/io/coral_checkpoint.h"
+#include"coral/io/coral_output.h"
 #include"coral/solid/coral_breaking_solid.h"
 #include"coral/solid/coral_fem_solid.h"
 #include"coral/solid/coral_solid_mesh.h"
@@ -370,6 +372,68 @@ static void test_list()
     check(std::fabs(zq - zk) < 0.02, fmt("keel at z = %.4f m, lost buoyancy %.4f m", zq, zk));
 }
 
+static void test_restart()
+{
+    std::cout<<"a collision from a checkpoint"<<std::endl;
+    // a hollow column of weak concrete on the ground, through the surface, struck by a block on a body; waves
+    const std::string text = "material 1 concrete C30 ft 2e5 Gf 5 rate\nrebar B500B z 0.5%\nmaterial 2 steel S355\nlattice 0.25 0.25 0.25 -2 -1 -2\ndamping 2%\n"
+                             "box -1 1 -1 1 -2 1 1\nremove -0.75 0.75 -0.75 0.75 -1.75 0.75\nbox -1.75 -1.25 -0.5 0.5 -1 0 2\n";
+    const auto make = [&](model &m) -> breaking_solid*
+    {
+        const auto w = std::make_shared<wave_field>(-1.0, g);
+        w->add_regular(0.6, 3.0, 0.3, 0.7);
+        const int b = body(m, "ship", 2.0e4, Vec3(-3, 0, -0.5), 1.0e4);
+        m.bodies[b].v = Vec3(5, 0, 0);
+        breaking_solid_settings st;
+        st.freeze = 0.1;
+        st.thaw = {{0.12, 0.13}};
+        breaking_solid *s = add(m, text, {tie(-1, Vec3(-1, -big, -2), Vec3(big, big, -2)), tie(b, Vec3(-big, -big, -big), Vec3(-1.25, big, big))}, st);
+        s->set_water(w, breaking_water_settings());
+        return s;
+    };
+    const double h = 0.001;
+    const int stop[3] = {60, 110, 126}, end = 140;          // in the collision, finite elements at rest, running again
+    const std::string file = "breaking_water_test.chk";
+    model m;
+    breaking_solid *s = make(m);
+    timeint ti{timeint_settings()};
+    m.initialize(0.0);
+    ti.initialize(m, 0.0);
+    std::vector<std::vector<double>> ref(end + 1);
+    int k = 0, failed = 0, loose = 0;
+    for(int i=0; i<end; ++i)
+    {
+        ti.step(m, i*h, h);
+        column_values(m, (i + 1)*h, ref[i+1]);
+        if(i+1==stop[0]) {failed = s->solid().n_eroded(); loose = s->solid().n_rigid() + (int)s->solid().debris().size();}
+        if(k < 3 && i+1==stop[k]) {write_checkpoint(file + std::to_string(k), m, ti, (i + 1)*h, {1.0*k}); ++k;}
+    }
+    check(failed > 5 && loose > 0, fmt("%.0f elements have failed, %.0f pieces of debris and fragments at the first checkpoint, %.1f m3 of water inside at the end", failed, loose, s->water()->compartments()[0].water));
+    for(k=0; k<3; ++k)
+    {
+        model n;
+        breaking_solid *q = make(n);
+        timeint tn{timeint_settings()};
+        n.restarting = true;
+        n.initialize(0.0);
+        tn.initialize(n, 0.0);
+        std::vector<double> ex;
+        const double t = read_checkpoint(file + std::to_string(k), n, tn, ex);
+        n.restarting = false;
+        const bool frozen = q->frozen();
+        double d = 0.0;
+        for(int i=stop[k]; i<end; ++i)
+        {
+            tn.step(n, i*h, h);
+            std::vector<double> v;
+            column_values(n, (i + 1)*h, v);
+            for(size_t j=0; j<v.size(); ++j) d = std::max(d, std::fabs(v[j] - ref[i+1][j])/std::max(1.0e-300, std::max(std::fabs(v[j]), std::fabs(ref[i+1][j]))));
+        }
+        check(std::fabs(t - stop[k]*h) < 1.0e-12 && ex.size()==1 && frozen==(k==1) && d==0.0, fmt("from t = %.3f s on: largest relative difference of all results %.1e", t, d));
+        std::remove((file + std::to_string(k)).c_str());
+    }
+}
+
 int main()
 {
     test_pressure();
@@ -378,6 +442,7 @@ int main()
     test_flood();
     test_throat();
     test_list();
+    test_restart();
     std::cout<<(nfail==0 ? "coral_breaking_water_test passed" : "coral_breaking_water_test FAILED")<<std::endl;
     return nfail==0 ? 0 : 1;
 }
