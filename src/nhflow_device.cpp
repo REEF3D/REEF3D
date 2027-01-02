@@ -673,9 +673,9 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     for(int a=NA_SE0; a<=NA_SETB; ++a)
     len[a] = sion ? NS : 0;
     len[NA_SGE] = sion ? NHF_SG*NS : 0;
-    // the second-order time levels of one grid, Cartesian or curvilinear, and of the blocks (nhflow_momentum_SI: tl2)
+    // the second-order time levels (nhflow_momentum_SI: tl2)
     sblk = ar!=nullptr;
-    stl = sion && p->G1==0 && !nhflow_momentum_SI::blockform();
+    stl = sion && !nhflow_momentum_SI::blockform();
     for(int a : {NA_TLAU,NA_TLAV,NA_TLAW,NA_TLFX,NA_TLFY})
     len[a] = stl ? N : 0;
     len[NA_TLOM] = stl ? NF : 0;
@@ -693,7 +693,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     len[NA_RZD] = szon>0 ? NS : 0;
     len[NA_RZG] = len[NA_RZB] = szon>0 ? nz : 0;
     // the coupled system of eta and the non-hydrostatic pressure (A 520 > 0)
-    // (on refined grids, tp2, without the acceleration of the step before in the slopes: TLAU, TLAV stay 0)
+    // (blockform, tp2, without the acceleration of the step before in the slopes: TLAU, TLAV stay 0)
     cnh = sion && p->A520>0;
     tlh = stl || cnh;
     if(cnh && !stl)
@@ -808,6 +808,7 @@ nhflow_device::nhflow_device(lexer *p, fdm_nhf *d, ghostcell *pgc, ioflow *pfl, 
     lb[NB_IO] = nh ? N : 0;
     lb[NB_SXOK] = (nh || dif) ? NF : 0;
     lb[NB_RMG] = 0;
+    lb[NB_HOM] = (ar!=nullptr && stl) ? NS : 0;
     lb[NB_TRMK] = lb[NB_TROWN] = (ar!=nullptr && p->A534==1 && p->A600>0) ? NS : 0;
 
     // the solve of the projection on the device (N 60 1/2; N 60 3 and REEF3D_NHFLOW_DEVICE_HOSTSOLVE: the solver of

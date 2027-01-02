@@ -974,6 +974,9 @@ void nhflow_device::nh_team_solve(nhf_team &T, int nco)
     if(T.maxlev>0)
     T.state();
 
+    if(T.ext)
+    T.ext();
+
     const int itwd = p->A537==1 ? 20 : 1;
     bool dryreg = false, restarted = false, allhyd = false;
     int its = 0, passes = 0, it1 = 0;
