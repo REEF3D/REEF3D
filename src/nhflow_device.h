@@ -185,6 +185,8 @@ enum nhf_array {NA_U=0, NA_V, NA_W,
                 NA_ETF, NA_ETFW,                // ... deta/dt filtered over A 542 h, its work array ...
                 NA_EX, NA_EY,                   // ... the slopes of the level of the stage input ...
                 NA_BRR,                         // ... the results of nhk_brrow
+                NA_XU0, NA_XV0, NA_XW0,         // the forces of CORAL's nets on the water (net_forces), cells: two sets, of the step
+                NA_XU1, NA_XV1, NA_XW1,         // and of the one before
                 NA_RED,                         // results of nhk_reduce
                 NA_GC,                          // constants of the ghost cell lists
                 NA_GT,                          // values of a list where a source is also a target
@@ -430,6 +432,14 @@ public:
     void pull(lexer*,fdm_nhf*,bool all);
     bool nopress = false;         // ... without the pressure for the output (for a regrid, nhflow_device_mb::pull)
 
+    //  REEF3D::CORAL (Z 40) beside the device.  net_forces: before a step, the forces of its nets on the water
+    //  (momentum_sink) to the device; the first stage takes those of the step before, the others the new ones, as the CPU
+    //  step (forcing() after the momentum of a stage).  points: after a step, the level and the velocities in the columns
+    //  around the points xyz (3 values each) to fdm_nhf, for the sampling of its kinematics
+    bool nets() const {return xnets;}
+    void net_forces(lexer*,fdm_nhf*,ghostcell*);
+    void points(lexer*,fdm_nhf*,const std::vector<double> &xyz);
+
     //  REEF3D_NHFLOW_DEVICE_CHECK: the arrays of the device against the CPU step (the stage 1 output, the fluxes of the
     //  last stage), the largest difference of each
     void check(lexer*,fdm_nhf*,double *UH1,double *VH1,double *WH1,double *WL1,std::vector<std::pair<std::string,double>>&);
@@ -517,6 +527,15 @@ private:
     template<class R> void get(int a,double *v,long n) const;
     template<class R> void put_all(lexer*,fdm_nhf*);
     template<class R> void get_all(lexer*,fdm_nhf*,bool all);
+    void around(lexer*,const std::vector<double> &xyz,int w,std::vector<int> &c) const;
+    template<class R> void get_points(lexer*,fdm_nhf*,const std::vector<int> &c);
+    template<class R> void put_nets(const std::vector<double> *x);
+    bool xnets = false;
+    int xset = 0;                                // the set of the step (NA_XU0 + 3 xset)
+    bool xfirst = true;
+    std::vector<double> xfo[3], xpt;             // the forces of the nets on the cells (0 between two calls), their points
+    std::vector<std::pair<int,int>> xce[2], xcn; // the cells of the two sets that are not 0
+    std::vector<int> xco;
     bool probe(lexer*,ghostcell*,int g,std::string &err);
     fdm_nhf *pd=nullptr;          // (the probes: the state of the pressure of the walls)
     ioflow *pflow=nullptr;        // the relaxation zones: the phase and the ramp of a step

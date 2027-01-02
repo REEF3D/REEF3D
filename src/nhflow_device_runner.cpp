@@ -211,6 +211,13 @@ void nhflow_device_runner::step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_mom
     return;
     }
 
+    // the forces of CORAL's nets
+    if(dev->nets())
+    {
+    dev->net_forces(p,d,pgc);
+    tnet += pgc->timer()-t0;
+    }
+
     dev->set_solver(pgc,S.ppoissonsolv);
     dev->set_dsolver(S.psolv);
     dev->step(p);
@@ -290,6 +297,7 @@ bool nhflow_device_runner::turb_step(lexer *p, fdm_nhf *d, ghostcell *pgc, solve
     return true;
 
     // the check mode: the device step from the state before the turbulence step of the CPU
+    dev->net_forces(p,d,pgc);
     dev->set_solver(pgc,ppoissonsolv);
     dev->set_dsolver(psolv);
     dev->push(p,d);
@@ -378,6 +386,7 @@ void nhflow_device_runner::check_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhfl
     // the device from the state of the CPU (with a turbulence model done in turb_step)
     if(!predone)
     {
+    dev->net_forces(p,d,pgc);
     dev->set_solver(pgc,S.ppoissonsolv);
     dev->set_dsolver(S.psolv);
     dev->push(p,d);
@@ -683,6 +692,18 @@ void nhflow_device_runner::state_host(lexer *p, fdm_nhf *d, ghostcell *pgc)
     pmom->sigma_update(p,d,pgc,d->WL);
 }
 
+// CORAL (Z 40) after the step: the level and the velocities around its points (coral_sampler_nhflow)
+void nhflow_device_runner::points_host(lexer *p, fdm_nhf *d, ghostcell *pgc, const std::vector<double> &xyz)
+{
+    const double t0 = pgc->timer();
+
+    // (the check mode: fdm_nhf holds the state of the CPU step)
+    if(mb==nullptr && check==0)
+    dev->points(p,d,xyz);
+
+    tpoint += pgc->timer()-t0;
+}
+
 void nhflow_device_runner::summary(lexer *p)
 {
     if(done || p->mpirank!=0)
@@ -696,6 +717,10 @@ void nhflow_device_runner::summary(lexer *p)
         <<double(dev->syncs())/n<<" waits per step, the host "<<1000.0*tstep/n<<" ms queuing and "<<1000.0*twait/n
         <<" ms waiting per step, "<<1000.0*tpull/n<<" ms for the fields ("<<fulls<<" times all), device busy "
         <<dev->busy_time()<<" s"<<endl;
+
+    if(tpoint>0.0 || tnet>0.0)
+    cout<<"NHFLOW device: CORAL (Z 40) on the host, "<<1000.0*tpoint/n<<" ms per step the wait for the step and the water at its points, "
+        <<1000.0*tnet/n<<" ms the forces of its nets"<<endl;
 
     if(regrids>0)
     cout<<"NHFLOW device: "<<regrids<<" new layouts of the patches (G 2), "<<1000.0*trg/n<<" ms per step: "<<1000.0*trg1/n<<" ms the fields to the host, "

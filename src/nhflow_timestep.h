@@ -23,6 +23,7 @@ Author: Hans Bihs
 #ifndef NHFLOW_TIMESTEP_H_
 #define NHFLOW_TIMESTEP_H_
 
+#include<vector>
 #include"timestep.h"
 #include"increment.h"
 
@@ -53,6 +54,8 @@ public:
     virtual void dt_device(lexer*,fdm_nhf*,ghostcell*)=0;
     // the state of the device to the host at the end of a step, for a checkpoint (P 48, driver_ckpt.cpp)
     virtual void state_host(lexer*,fdm_nhf*,ghostcell*)=0;
+    // the level and the velocities of the device around points (x, y, z each) to fdm_nhf, for REEF3D::CORAL (Z 40)
+    virtual void points_host(lexer*,fdm_nhf*,ghostcell*,const std::vector<double> &xyz)=0;
 };
 
 class nhflow_timestep : public increment

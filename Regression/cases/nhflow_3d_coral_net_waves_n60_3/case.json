@@ -1,0 +1,20 @@
+{
+ "base": "nhflow_3d_coral_net_waves",
+ "ctrl_add": [
+  "N 60 3"
+ ],
+ "same_as": "nhflow_3d_coral_net_waves",
+ "same_as_rtol": 1e-04,
+ "description": "nhflow_3d_coral_net_waves with the water on the reference device in double precision (N 60 3) and CORAL on the host beside it: the velocities around the points of the net from the device (nhflow_device::points), its forces to the device before the step (nhflow_device::net_forces).",
+ "tags": [
+  "3d",
+  "nhflow",
+  "coral",
+  "net",
+  "device"
+ ],
+ "covers": [
+  "NHFLOW device path (N 60): CORAL (Z 40)"
+ ],
+ "architect": "Hans Bihs"
+}

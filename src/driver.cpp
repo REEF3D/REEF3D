@@ -425,7 +425,12 @@ void driver::coral_ini()
         pcoral->set_sampler(new coral_sampler_fnpf(p,c,pgc,pfamr));
         
         if(p->A10==5)
-        pcoral->set_sampler(new coral_sampler_nhflow(p,d));
+        pcoral->set_sampler(new coral_sampler_nhflow(p,d,[this](const std::vector<double> &xyz)
+        {
+            // NHFLOW on a device (N 60): the water around the points from the device
+            if(pnhfstep->pdev!=nullptr)
+            pnhfstep->pdev->points_host(p,d,pgc,xyz);
+        }));
         
         if(p->A10==6)
         pcoral->set_sampler(new coral_sampler_cfd(p,a,pgc));

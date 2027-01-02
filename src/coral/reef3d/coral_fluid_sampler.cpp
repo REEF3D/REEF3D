@@ -198,6 +198,9 @@ void coral_sampler_fnpf::sample(const std::vector<double> &xyz, std::vector<doub
 
 void coral_sampler_nhflow::sample(const std::vector<double> &xyz, std::vector<double> &out)
 {
+    if(fill_)
+        fill_(xyz);
+
     lexer *p = p_;
     fdm_nhf *d = d_;
     sample_points(xyz, out, [&](int, double x, double y, lexer *&g, slice *&WL, slice *&bed)
