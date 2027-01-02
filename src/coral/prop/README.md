@@ -4,7 +4,7 @@ Propellers in potential flow: geometry, a panel method in steady and in unsteady
 propeller as a load on a body. Its surfaces, and permeable ones around it, go to the sound kernel (`acoustic/`) through `io/coral_sound`.
 
 **State:** for thrust and power there is `performance` (off by default). It makes heavy load much better on five known propellers, but **a blind test with 21 propellers of the Wageningen B-series failed (KT +13.7 %)**. Two errors of my blade files were found afterwards: the shape of the tail, and no thickness of the edges.
-With both repaired (the edges are those of E779A, the real ones are not known) KT is 7 % too high on average, up to 13 %, power 10 % too low; with `trip 0 lift_loss` +3.6 % (up to 9 %) and -3.0 %. Good for differences between similar propellers, not for the power of a new design to a few per cent: section Open water for thrust and power.
+With both repaired (sections of the models from Kuiper 1992) KT is still 14 % too high on average, up to 24 %, power 11 % too low; with `trip 0 lift_loss` +10 % (up to 20 %) and -3.6 %. Most of the rest is probably lift that the small models of the tests lost (Re 1.2 to 4.6e5); not proven. Good for differences between similar propellers, not for the power of a new design to a few per cent: section Open water for thrust and power.
 `lift_loss` is the lift that the boundary layers take away; with it five modern propellers become worse (KT 6.2 % off for 3.5 %).
 Without it open water is compared with experiments of four propellers: around the design point KQ is within 10 %, KT of E779A within 5 %, of the three others at one of eight points within 5 %, else 5 to 12 % too low.
 A sheet cavity is either given (a file) or computed from the pressure. The computed one is compared with experiments without tuning (sections Computed cavity and Three other propellers): **it gives trends, not
@@ -277,17 +277,18 @@ Power for the measured thrust and speed, seven points without Princess Royal: -6
 
 80 panels along the chord change these by 0.9 % at most, 28 make KT 1 to 2 % lower. 
 
-**Most of the excess is the missing thickness of the edges** (`validation/18_b_series_edges`). The paper has it in its equations, without a value. With the edges of E779A (tail 0.0025 D thick at 0.7 R), 56 x 14 panels:
+**With the sections of the models themselves** (`validation/19_b_series_book`; coordinates of Troost 1951 in Kuiper, *The Wageningen Propeller Series*, MARIN 1992, which hold the edges: nose 0.14 to 0.24, tail 0.05 to 0.14 of the largest thickness), 56 x 14 panels:
 
 | | `performance` | `trip 0` | `trip 0 lift_loss` |
 |---|---|---|---|
-| KT | +7.4 (+13.2) % | +6.0 (+12.1) % | **+3.6 (+9.2) %** |
-| KQ | -3.2 (-8.3) % | +2.9 (+6.4) % | **+0.7 (-6.8) %** |
-| power for a given thrust and speed | -10.4 (-18.2) % | -3.2 (-11.4) % | **-3.0 (-11.1) %** |
+| KT | +13.9 (+24.4) % | +12.5 (+23.2) % | **+9.8 (+19.7) %** |
+| KQ | +3.0 (+7.4) % | +9.0 (+12.9) % | **+6.4 (+10.1) %** |
+| power for a given thrust and speed | -10.7 (-19.0) % | -3.8 (-12.5) % | **-3.6 (-12.2) %** |
 
-* **The edges belong in every blade file.** On a blade with a flat face 0.001 D of edge left out is 3 to 5 % too much thrust, nearly all of it by the tail. How the tail is closed does not matter (0.2 %).
-* E779A and the B-series propeller with its blades, area and pitch differ by 8 % in measured thrust; with the edges they are computed equally well (-0.2 and +1.5 % at J 0.8).
-* What is left grows from 3 blades (+1 %) to 5, 6, 7 blades (+7 to +9 %, `trip 0`) and is not explained; near zero thrust it is more. The real edges of these models are not known to me.
+* This replaces a test with the thicker edges of E779A (`18_b_series_edges`: KT +7.4, +6.0, +3.6 %). The edges explain a quarter of the excess, not most of it.
+* **The edges belong in every blade file.** On a blade with a flat face 0.001 D of edge left out is 3 to 5 % too much thrust, nearly all of it by the tail.
+* **The rest is probably the lift that the small models lost.** They ran at Re 1.2 to 4.6e5, and for the published curves at 2e6 only the drag was corrected. With `lift_loss` at the Reynolds number of each test, natural transition, KT is -1.8 % on average (-9 to +2), and near zero thrust (0.9 J0, 5 to 7 blades) -1 to -3.5 % instead of +32 to +52 %.
+* Not proven: this was looked at after the run, without a target; near 0.6 J0 most strips have no solution for the layers; and the B4.40 of Southampton (800 mm, geometry partly assumed) is still 3 to 28 % too high with it.
 
 **Blind test:** 21 propellers of the Wageningen B-series (3, 5, 6, 7 blades), set aside before the first change, run once after the last. All targets failed:
 
@@ -300,8 +301,8 @@ Power for the measured thrust and speed, seven points without Princess Royal: -6
 
 * The error grows from 6 to 19 % in KT from 3 to 7 blades, as the chord at 0.7 R becomes shorter, 0.47 to 0.21 D; near zero thrust it is up to 55 %. The measured curves are plausible (for 3 and 5 blades they agree with DTMB 4119 and KP505 within 2 % near the
   design point), and an independent vortex lattice gives these blades more circulation, not less. The tables of
-  the blades and the coefficients agree with the paper (565 numbers, none differs). Two causes are known: the blades were built without the thickness of the edges, which the paper asks for but does not give (10 % of the largest thickness would take 3 to 5 % off KT), and
-  the measured lift is that of models at Re 1e5 to 5e5, only the drag was corrected to 2e6. Most of the excess was the edges, see above.
+  the blades and the coefficients agree with the paper (565 numbers, none differs). Two causes are known: the blades were built without the thickness of the edges, which the paper asks for but does not give, and
+  the measured lift is that of models at Re 1e5 to 5e5, only the drag was corrected to 2e6. The second is probably the larger one, see above.
 * **Which friction:** run both, the power differs by 3 to 10 %. For the B-series `trip 0` is the fair one, its drag was corrected with the line of turbulent flow. Without edges the power of the B-series looks right with `trip 0` only because KT and KQ are both too high.
 * The B-series did not settle with finer panels; that was the error of the blade files, not the panels and not the trailing edge.
 * 40 x 20 panels change KT and KQ by 2.1 % at most, 0.7 % in the middle; chord and span partly cancel in that check. The force of the vortex is on the body and in KT and KQ, **not in the sound**.
