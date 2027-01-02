@@ -228,8 +228,12 @@ void pic_f::water_balance(lexer *p, fdm *a, ghostcell *pgc, double patches)
 // particle keeps its volume, so this is the overtopping without the error of a surface in splash and thin layers.
 double pic_f::water_behind(double x)
 {
-    dev_pull();
     double s = 0.0;
+
+    // on the device (N 60): x is the edge of a column of cells
+    if(!dev_held())
+    return dev_behind(x);
+
 
     for(const auto &q : P)
     if(q.x>=x)

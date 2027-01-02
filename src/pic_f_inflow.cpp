@@ -50,7 +50,7 @@ Architect: Hans Bihs
 
 void pic_f::inflow_seed(lexer *p, fdm *a, ghostcell *pgc)
 {
-    dev_host();
+    std::vector<pic_data> &P = dev_rows(p);
 
     long long mine = 0;
     const int nl = 3;

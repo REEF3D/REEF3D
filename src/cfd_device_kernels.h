@@ -208,6 +208,8 @@ Architect: Hans Bihs
 //    cfk_ppair    one particle that may move: the sum of the repulsion of the particles within n56 cells (images too), the radius
 //                 squared q0 aVI (pic_f::redist_iter); aYO the displacement with the factor q1, at most a quarter of the spacing, and aDX
 //                 the change of its velocity (first three of twelve). Left to the host: the sum itself in aYO
+//  The particles of an inflow or of the waves at the boundary stand in the ghost cells, those are with the host. i0, j0 1: no mirror images at
+//  the low, the high side of x (cfk_pfrac, cfk_ppair); k0, nk 1: particles in the ghost cells there, whose neighbours are for the host (cfk_ppair)
 //  The sort by cells (pic_f::dev_regroup). A byte per particle at bBAND says where it goes: 3 (di+1) + dj+1 for a step of di, dj
 //  columns (4: none), 10 for the host, 11 no longer there. A column collects its particles from itself and the eight around it, in
 //  the order they have, so those of a cell stay in their order. The sorted set: aSX, aSY as aX0, aED, aTX and aTY as aRF and
@@ -3001,6 +3003,10 @@ CFK_INL void cfk_pfrac(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     for(int a=-r; a<=r; ++a)
     {
         const int ii = cfk_pmir(i+a,P.knox);
+
+        if((i+a<0 && P.i0==1) || (i+a>=P.knox && P.j0==1))
+        continue;
+
         const sfr ox = cfk_plow(P,F,P.aN0,P.knox,i,a,P.hlf);
         const sfr wx = F[P.aN0 + ii+P.mg];
         const sfr gx = cfk_pgap(ox,wx);
@@ -3125,6 +3131,10 @@ CFK_INL void cfk_ppair(CFK_TP P, int n, device sfr *F, const device cfk_u8 *B)
     for(int a=-r; a<=r; ++a)
     {
         const int ii = cfk_pmir(p.x.i+a,P.knox);
+
+        if((p.x.i+a<0 && P.i0==1) || (p.x.i+a>=P.knox && P.j0==1))
+        continue;
+
         const sfr ox = cfk_plow(P,F,P.aN0,P.knox,p.x.i,a,p.x.s);
         const sfr wx = F[P.aN0 + ii+P.mg];
 
@@ -3172,7 +3182,9 @@ CFK_INL void cfk_ppair(CFK_TP P, int n, device sfr *F, const device cfk_u8 *B)
     const sfr lm = P.hlf*P.quarter*re;
     const sfr f = -P.hlf*P.q1*re*((l>lm) ? lm/l : 1);
 
-    if(cfk_pfree(P,B,p)==1)
+    const int row = ((P.k0==1 && p.x.i<r) || (P.nk==1 && p.x.i>=P.knox-r)) ? 1 : 0;
+
+    if(cfk_pfree(P,B,p)==1 && row==0)
     {
         const cfk_at b = cfk_pwalk(P,F,p,f*fx,f*fy,f*fz);
 

@@ -66,8 +66,7 @@ void pic_f::move_all(lexer *p, fdm *a)
     {
         if(dev_check())
         {
-        for(auto &q : Q)
-        move_one(p,a,q);
+        Q.erase(std::remove_if(Q.begin(),Q.end(),[&](pic_data &q) { return !move_one(p,a,q); }),Q.end());
         dev_say("move",dev_copy(),Q);
         }
         return;

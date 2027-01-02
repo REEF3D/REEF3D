@@ -205,6 +205,9 @@ void pic_f::p2g_sums(lexer *p, const std::vector<double> &H)
     // on the device (N 60)
     if(H.empty() && dev_faces(p))
     {
+        // (those in the ghost cells of the boundary)
+        dev_beside(p,[&](const pic_data &q) { scatter(-fmarg,p->knox+fmarg,q.x,q.y,q.z,q.vol,&q.u,q.b); });
+
         if(!dev_check())
         return;
 
