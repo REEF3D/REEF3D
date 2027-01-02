@@ -338,6 +338,11 @@ public:
     // to the target at once, with everything that hangs on it (several holders on one part: elastic equilibrium between
     // them). false: the equilibrium was not found
     bool holders_place(double tol=1.0e-4);
+    // with what hangs on them, as it is now (cracks, deformation), from their present pose to that of holder_target, at once; then
+    // settle() finds the equilibrium there
+    void holders_move();
+    // without the parts that have broken off and the debris
+    void remove_loose();
     struct holder
     {
         Vec3 lo, hi, c0;                                    // box, reference point

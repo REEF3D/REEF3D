@@ -443,7 +443,7 @@ double breaking_water::level(const compartment &c, const std::vector<pose> &p) c
         hi = std::max(hi, z[i] + e);
     }
     const double cells = c.water/h_.prod();
-    if(cells >= n) return hi;
+    if(cells >= n) return std::max(hi, c.head);         // full: the pressure of the water outside
     // the volume is piecewise linear in the level: Newton's method between bounds, from the last level
     double s = c.level > lo && c.level < hi ? c.level : lo + (hi - lo)*cells/n;
     for(int it=0; it<60; ++it)
@@ -616,23 +616,50 @@ void breaking_water::flood(const std::vector<pose> &P, double h)
 {
     if(hole_.empty() || !(set_.hole > 0.0) || !(h > 0.0)) return;
     for(compartment &c : comp_) c.level = level(c, P);
-    std::vector<double> dV(comp_.size(), 0.0);
-    for(size_t i=0; i<hole_.size(); ++i)
+    std::vector<double> z(hole_.size());
+    for(size_t i=0; i<hole_.size(); ++i) z[i] = place(hole_[i].X, comp_[hole_[i].r2 - 1].mask, P)(2);
+    // flow through opening i [m^3/s], r1 to r2; head of the water above the face on both sides
+    const auto flow = [&](size_t i) -> double
     {
         const opening &q = hole_[i];
-        const double z = place(q.X, comp_[q.r2 - 1].mask, P)(2);
         const bool sea = q.near >= 0 && q.near < (int)es_.size();
-        const auto head = [&](int r) -> double             // above the face
+        const auto head = [&](int r) -> double
         {
-            if(r > 0) return std::max(0.0, comp_[r - 1].level - z);
-            return z < (sea ? es_[q.near] : 0.0) ? std::max(0.0, (sea ? ps_[q.near]/set_.g : 0.0) - z) : 0.0;
+            if(r > 0) return std::max(0.0, comp_[r - 1].level - z[i]);
+            return z[i] < (sea ? es_[q.near] : 0.0) ? std::max(0.0, (sea ? ps_[q.near]/set_.g : 0.0) - z[i]) : 0.0;
         };
         const double d = head(q.r1) - head(q.r2);
-        const double dq = set_.hole*q.A*std::sqrt(2.0*set_.g)*d/std::sqrt(std::fabs(d) + 0.01)*h;      // smooth about no difference
-        dV[q.r2 - 1] += dq;
-        if(q.r1 > 0) dV[q.r1 - 1] -= dq;
-    }
+        return set_.hole*q.A*std::sqrt(2.0*set_.g)*d/std::sqrt(std::fabs(d) + 0.01);      // smooth about no difference
+    };
+    const auto into = [&](int c) -> double
+    {
+        double Q = 0.0;
+        for(size_t i=0; i<hole_.size(); ++i)
+            if(hole_[i].r2==c + 1) Q += flow(i);
+            else if(hole_[i].r1==c + 1) Q -= flow(i);
+        return Q;
+    };
+    // full ones: the pressure rises until nothing goes in any more; when water would leave at no more than its own height they drain
+    const auto press = [&]
+    {
+        for(int it=0; it<3; ++it)
+            for(size_t c=0; c<comp_.size(); ++c)
+            {
+                compartment &q = comp_[c];
+                q.head = -1.0e300;
+                q.level = level(q, P);
+                if(q.water < q.volume || !(into((int)c) > 0.0)) continue;
+                double lo = q.level, hi = lo + 1.0;
+                for(q.level=hi; into((int)c) > 0.0 && hi < lo + 1.0e4; q.level=hi) hi += hi - lo;
+                for(int k=0; k<50; ++k) {q.level = 0.5*(lo + hi); (into((int)c) > 0.0 ? lo : hi) = q.level;}
+                q.head = q.level = lo;
+            }
+    };
+    press();
+    std::vector<double> dV(comp_.size());
+    for(size_t c=0; c<comp_.size(); ++c) dV[c] = into((int)c)*h;
     for(size_t c=0; c<comp_.size(); ++c) comp_[c].water = std::max(0.0, std::min(comp_[c].volume, comp_[c].water + dV[c]));
+    press();
 }
 
 void breaking_water::inside_mass(const std::vector<pose> &P, std::vector<lump> &L) const

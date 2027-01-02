@@ -49,18 +49,23 @@ Architect: Hans Bihs
 //
 // After the damage ('freeze', or 'freeze_quiet': nothing has failed for a while) the finite elements can stop: what hangs on the
 // interfaces goes on as an elastic part (solid_part) with the stiffness of the damaged elements, E (1 - d), none for the failed ones, and the
-// forces that it had at rest in that position. Water and flooding go on; parts that have broken off are left behind, and the contact
-// between the parts of the solid ends, so the striking ship should be clear of it. So the damaged floater can be followed for minutes.
+// forces that it had there (mean of the last 100 steps, so that no vibration stays in them). Water and flooding go on; parts that have broken off are left behind, and the contact
+// between the parts of the solid ends, so the striking ship should be clear of it. Broken edges that press on each other keep the force of that
+// moment but lose their stiffness: two halves that only rest on each other are not held. So the damaged floater can be followed for minutes.
+// 'thaw <t1> <t2>': the finite elements go on from t1 to t2 with the damage that they had (the largest wave: does the hole grow), then
+// they stop again.
 // Not in it: checkpoints.
 
 #ifndef CORAL_BREAKING_SOLID_H_
 #define CORAL_BREAKING_SOLID_H_
 
+#include"coral/core/coral_body.h"
 #include"coral/core/coral_load.h"
 #include"coral/core/coral_types.h"
 #include"coral/solid/coral_breaking_water.h"
 #include"coral/solid/coral_solid_part.h"
 #include<array>
+#include<deque>
 #include<functional>
 #include<limits>
 #include<memory>
@@ -81,6 +86,7 @@ namespace coral
         Vec3 g = Vec3::Zero();
         std::ostream *msg = nullptr;
         double freeze = std::numeric_limits<double>::infinity();            // the finite elements stop at this time
+        std::vector<std::array<double,2>> thaw;                             // they run again from .. to .., in this order
         double freeze_quiet = std::numeric_limits<double>::infinity();      // or when nothing has failed for so long after the first failure
     };
 
@@ -139,6 +145,8 @@ namespace coral
         void inertia(const model&, const std::vector<tied>&, VecX &f) const;
         void water_mass(const std::vector<pose>&);
         void freeze(const model&, double t);
+        void thaw(const model&, double t);
+        void start_forces(const std::vector<pose>&, double t);  // at rest in the present state, moving with its interfaces
         void frozen_positions(const model&, std::vector<Vec3>&) const;
         VecX frozen_forces(const model&, double t) const;       // on the interfaces: force global, moment in body axes
         void frozen_eval(const model&, double t, VecX &f) const;
@@ -187,8 +195,11 @@ namespace coral
         std::vector<int> fnode_;                                // its surface nodes in the finite elements
         std::vector<Vec3> fperm_;                               // lasting displacement of these, axes of the frame
         VecX foff_;                                             // the forces at rest: force (axes of the frame), moment (body axes)
+        struct record {double t; VecX F; std::vector<rigid_body> b;};
+        std::deque<record> last_;                               // the last steps of the finite elements
         std::vector<Vec3> xf_;                                  // positions of all nodes at the last step
-        double tquiet_ = 0.0, Dquiet_ = 0.0;
+        double tquiet_ = 0.0, Dquiet_ = 0.0, tstop_ = 0.0;      // next time to stop
+        size_t nthaw_ = 0;
     };
 }
 

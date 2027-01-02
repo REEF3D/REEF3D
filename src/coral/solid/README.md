@@ -23,7 +23,7 @@ through `reef3d/coral_fem_link`. Slender and thin structures belong to `structur
 * `coral_breaking_solid.h/.cpp`: a solid that cracks, yields and breaks as a part of a model (`breaking_solid`): `fem_solid` in its own small
   steps between bodies that move and the implicit steps of the model, with the bodies that strike it (a ship's bow, a dropped object as a
   piece of the mesh). The bodies get exactly the impulse and the work of the solid. After the damage it can go on as an elastic part with the stiffness
-  of what is left (`freeze`), for minutes of a damaged floater. No checkpoints
+  of what is left (`freeze`), for minutes of a damaged floater, and back to the finite elements for the largest loads (`thaw`). No checkpoints
 * `coral_breaking_water.h/.cpp`: the water on it (`solid_water` with its name): pressure on the surface as it is, buoyancy, drag and added mass of fragments
   and debris, flooding of cavities through the holes (orifice flow, a horizontal surface in the listing compartment, its weight and mass on the bodies)
 * `coral_solid_mesh.h/.cpp`: its mesh, from the keywords of `fem.dat` (hexahedra from boxes and STL) or from Gmsh (tetrahedra with 10
@@ -40,7 +40,8 @@ Unit test `Regression/unit/coral_breaking_solid_test.cpp`: a bar as a spring bet
 free space against finite elements alone, strength and crack energy of concrete, a column that breaks. Validation 153: a ship against the concrete
 column of a floater. Validation 156:
 drop-weight tests on reinforced concrete beams (Saatci and Vecchio). Unit test `Regression/unit/coral_breaking_water_test.cpp`: pressure in waves, loose blocks and
-debris that sink and float, a box that floods, a floating box with a flooded end. Validation 162: the column struck below the waterline, flooding and list.
+debris that sink and float, a box that floods, a floating box with a flooded end. Validation 162: the column struck below the waterline, flooding and list. Validation 168:
+the damaged floater in a storm.
 
 Unit test `Regression/unit/coral_fem_test.cpp`: cantilever, objectivity, plasticity, crack energy, contact, collapse, debris,
 reinforced column, threads and ranks.

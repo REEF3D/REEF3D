@@ -1089,6 +1089,59 @@ bool fem_solid::holders_place(double tol)
     return ok;
 }
 
+void fem_solid::holders_move()
+{
+    const int nho = (int)hold.size();
+    std::vector<Vec3> lo(nho,Vec3::Constant(1.0e300)), hi(nho,Vec3::Constant(-1.0e300));
+    for(int k=0; k<nho; ++k)
+    for(int i : hold[k].nodes) {lo[k] = lo[k].cwiseMin(X[i]); hi[k] = hi[k].cwiseMax(X[i]);}
+    std::vector<Mat3> Q(nho);
+    for(int k=0; k<nho; ++k) Q[k] = hold[k].Rt*hold[k].R.transpose();
+    for(int i=0; i<nnode(); ++i)
+    {
+        const int mask = holders_of_node(i);
+        v[i] = Vec3::Zero();
+        if(!mask) continue;
+        double ws = 0.0;
+        Vec3 d = Vec3::Zero(), u = Vec3::Zero();
+        for(int k=0; k<nho; ++k)
+        if(mask & (1<<k))
+        {
+            const holder& h = hold[k];
+            const double w = mask==(1<<k) ? 1.0 : 1.0/(X[i]-X[i].cwiseMax(lo[k]).cwiseMin(hi[k])).norm();
+            const Vec3 r = Q[k]*(x[i]-h.c);
+            ws += w;
+            d += w*(h.ct+r-x[i]);
+            u += w*(h.Vt + h.Wt.cross(r));
+        }
+        x[i] += d/ws;
+        v[i] = vbar[i] = u/ws;
+    }
+    for(holder& h : hold)
+    {
+        h.c = h.ct; h.R = h.Rt; h.V = h.Vt; h.W = h.Wt;
+        for(int i : h.nodes) x[i] = h.c + h.R*(X[i]-h.c0);
+    }
+}
+
+void fem_solid::remove_loose()
+{
+    for(element& e : elems)
+    if(e.alive && holders_of_node(e.n[0])==0)
+    e.alive = false;
+    for(int i=0; i<nnode(); ++i)
+    if(holders_of_node(i)==0)
+    {
+        m[i] = vnode[i] = 0.0;
+        fext[i] = v[i] = Vec3::Zero();
+    }
+    rbs.clear();
+    rnode.clear();
+    act_dirty = true;
+    build_surface();
+    count_bodies();
+}
+
 bool fem_solid::bodies_near() const
 {
     // part contact is only needed when two bodies come closer than the

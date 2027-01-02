@@ -729,7 +729,7 @@ Architect: Hans Bihs
 //        (surface node next to the point, axes that turn with the part); surface with displacement and stress in the VTP
 //        output)
 //   breaking_solid <name> file <fem.dat> interface <body>|ground <x0> <x1> <y0> <y1> <z0> <z1> [interface ...] [tolerance <e>] [max_runs <n>]
-//        [freeze <t>] [freeze_quiet <s>]
+//        [freeze <t>] [freeze_quiet <s>] [thaw <t1> <t2>] ...
 //        (a solid that cracks, yields and breaks, and the bodies that strike it; coral/solid/coral_breaking_solid.h. The file is that of
 //        REEF3D's solid (Z 30), in the coordinates of this input: lattice, material (concrete C30, steel S355, ...), rebar, box, stl, remove,
 //        element, damping, contact, ground, ... without fix. For a blow on concrete without stirrups: 'material concrete C30 aggregate 0.016 rate' (cracks
@@ -742,8 +742,10 @@ Architect: Hans Bihs
 //        forces are right within tolerance (0.001), at most max_runs (4) times. Water: solid_water.
 //        freeze: at time t, freeze_quiet: when nothing has failed for s seconds since the first failure, the small steps end; what is left goes on
 //        as an elastic part with the stiffness of the damaged elements (minutes of a damaged floater in waves, its flooding included); what
-//        struck it should be clear by then, parts that have broken off are left behind. Channels
-//        <name>_<body>_Fx .. _Mz (of the solid on the body, mean over the last step, global, about its centre, with the contact and the weight of what is tied to it),
+//        struck it should be clear by then, parts that have broken off are left behind. thaw: the small steps again from t1 to t2, from the damage so
+//        far (the largest wave: does the hole grow). Channels
+//        <name>_<body>_Fx .. _Mz (of the solid on the body, mean over the last step, global, about its centre, with the contact and the weight of what is tied to it;
+//        they alternate from step to step: take means over all steps, 'output dt' the time step),
 //        <name>_damage (largest, 0 - 1), _eroded and _fragments (parts of the mass that failed or broke off), _dissipated [J], _svm_max, _runs
 //        (of the solid in the last step), and for every 'monitor <point> <x> <y> <z>' of the file <name>_<point>_ux _uy _uz (displacement of the
 //        nearest node since the reference, global); surface with displacement, stress and damage in the VTP output)
@@ -763,7 +765,7 @@ Architect: Hans Bihs
 //        cavities, through it with the coefficient C (0.6; 0: none), the air free to leave, and acts with its weight and mass,
 //        its surface horizontal. Added mass and drag of the solid itself: Morison loads on the bodies. Further channels of the
 //        solid: <solid>_water_Fx _Fy _Fz (of the sea), _flooded (water inside [m3]), and for every cavity <solid>_c1_hole (area [m2]),
-//        _c1_water [m3], _c1_level (z of its surface, 0 when dry))
+//        _c1_water [m3], _c1_level (z of its surface, 0 when dry; full: where it would stand in a pipe))
 //   soil <name> mudline <z>
 //   soil_layer <soil> sand top <d> bottom <d> phi <deg> k <N/m3> [gamma <N/m3>] [delta <deg>] [K <K>] [Nq <Nq>] [cyclic]
 //   soil_layer <soil> clay top <d> bottom <d> su <Pa> [su_bottom <Pa>] [gamma <N/m3>] [eps50 <e>] [J <J>]
@@ -1012,13 +1014,15 @@ Architect: Hans Bihs
 //        float_gain 1); channels <name>_wf (rpm), _T, _pitch (deg), _region, floating: _wplat (rpm), _vnac (m/s);
 //        coral/control/coral_turbine_controller.h)
 //   nets, collars, frame moorings, closed cages, longlines, biofouling, ...: coral_input_farm.h
-//   static [thrust | rig]                        static equilibrium before the time integration; a rotor turning at
+//   static [thrust | rig | moving <body> ...]    static equilibrium before the time integration; a rotor turning at
 //                                                its rpm is held by its drivetrain (a brake, no generator torque) and
 //                                                keeps its speed: without its aerodynamic loads (the structure settled
 //                                                under gravity and buoyancy, as OpenFAST starts), with thrust: with its
 //                                                loads at the initial speed and wind (the mean thrust: a shorter start)
 //                                                rig: the bodies stay at their place and speed (velocity ..), only the cloth, stays
 //                                                and sheets of sails find their rest (a yacht under way)
+//                                                moving: these bodies get their initial speed back after it (a ship that
+//                                                will strike the structure: it needs a weak spring to keep its place in it)
 //   modes <n> [damped]                           linear analysis: the first n modes (modes.dat, mode_shapes.dat)
 //   output vtp <dt>                              VTP of the structure (coral_vtp/)
 
@@ -1074,6 +1078,7 @@ namespace coral
         double vtp_dt = -1.0;         // < 0: no VTP output of the structure
         bool static_ini = false;      // static equilibrium before the time integration
         bool static_thrust = false;   // static thrust: a turning rotor's aerodynamic loads at its initial speed in it
+        std::vector<std::string> static_moving;     // static moving: these get their initial speed back after it
         bool static_rig = false;      // static rig: the bodies held at their place and speed, the cloth of the sails finds its rest
         int modes = 0;                // number of modes of the linear analysis (0: none)
         bool modes_damped = false;

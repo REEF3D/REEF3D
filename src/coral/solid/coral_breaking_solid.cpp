@@ -174,7 +174,16 @@ void breaking_solid::initialize(const model &m, double t0)
     }
     if(!ok && set_.msg)
         (*set_.msg) << "breaking_solid " << name_ << ": the equilibrium at the start was not reached" << std::endl;
-    // the forces at the start: a few small steps on the spot (the equilibrium: they do not change it)
+    start_forces(p, t0);
+    tstop_ = set_.freeze;
+    Fmax_ = size(mean_);
+    started_ = true;
+    tquiet_ = t0;
+}
+
+void breaking_solid::start_forces(const std::vector<pose> &p, double t)
+{
+    // a few small steps on the spot (the equilibrium: they do not change it)
     trial_ = std::make_unique<fem_solid>(*base_);
     std::vector<pose> q = p;
     const double h = 4.0*base_->critical_dt();
@@ -187,12 +196,10 @@ void breaking_solid::initialize(const model &m, double t0)
     trial_->advance(h);
     Frun_ = fn_ = an_ = mean_ = mean_forces(*trial_, h) + lid_;
     prun_ = p;
-    tb_ = trun_ = t0;
+    tb_ = trun_ = t;
     runs_ = set_.max_runs;
     carry_.setZero();
-    Fmax_ = size(mean_);
-    started_ = true;
-    tquiet_ = t0;
+    hG_ = -1.0;
 }
 
 void breaking_solid::static_mode(const model &m, double t, bool on)
@@ -414,6 +421,7 @@ void breaking_solid::commit(const model &m, double t, double)
         tb_ = t;
         ++nstep_;
         step_runs_ = 0;
+        if(nthaw_ < set_.thaw.size() && t >= set_.thaw[nthaw_][0] - 1.0e-9*(1.0 + std::fabs(t))) thaw(m, t);
         return;
     }
     const VecX F = mean_now(m, t);
@@ -423,6 +431,15 @@ void breaking_solid::commit(const model &m, double t, double)
     fn_ = f1;
     an_ = a1;
     mean_ = Frun_;
+    if(set_.freeze < std::numeric_limits<double>::infinity() || set_.freeze_quiet < std::numeric_limits<double>::infinity())
+    {
+        record q;
+        q.t = t;
+        q.F = mean_;
+        for(int i : ib_) q.b.push_back(m.body(i));
+        last_.push_back(q);
+        if(last_.size() > 100) last_.pop_front();
+    }
     carry_ += h*(mean_ - F);
     Fmax_ = std::max(Fmax_, size(mean_));
     std::swap(base_, trial_);
@@ -465,7 +482,7 @@ void breaking_solid::commit(const model &m, double t, double)
             wversion_ = base_->surface_version();
         }
     }
-    if(t >= set_.freeze - 1.0e-9*(1.0 + std::fabs(t)) || (neroded_ > 0 && t - tquiet_ >= set_.freeze_quiet)) freeze(m, t);
+    if(t >= tstop_ - 1.0e-9*(1.0 + std::fabs(t)) || (nthaw_==0 && neroded_ > 0 && t - tquiet_ >= set_.freeze_quiet)) freeze(m, t);
 }
 
 // ---- water ------------------------------------------------------------------------------------------------------------------------
@@ -547,18 +564,14 @@ void breaking_solid::freeze(const model &m, double t)
 {
     std::vector<pose> p;
     gather(m, p);
-    for(pose &q : p) q.v = q.w = Vec3::Zero();
-    // the finite elements at rest in this position, without the contact between the parts
+    // without what has broken off. The forces: those of the finite elements in the last steps, without their vibrations (below)
     fem_solid f(*base_);
-    f.set_contact(false, 0.0, 0.0);
-    if(water_) load_water(f, t, 0.0);
-    const bool ok = f.settle(200000, 1.0e-4, nullptr, true, false);
-    for(int i=0; i<f.nnode(); ++i) if(f.holders_of_node(i)==0) f.set_vel(i, Vec3::Zero());
-    targets(f, p);
-    const double h = 4.0*f.critical_dt();
-    f.advance(h);
-    const VecX Fs = mean_forces(f, h);
-
+    f.remove_loose();
+    if(water_)
+    {
+        water_->frozen();
+        water_->update(f, water_poses(p));
+    }
     // the elastic part: failed elements and parts that have broken off without stiffness
     solid_mesh s = solid_mesh::from(f);
     const std::vector<solid_mesh::material> mt = s.materials;
@@ -624,20 +637,32 @@ void breaking_solid::freeze(const model &m, double t)
     foff_ = VecX::Zero(6*ib_.size());
     tw_ = std::numeric_limits<double>::quiet_NaN();
     *base_ = f;
-    if(water_)
-    {
-        water_->frozen();
-        water_->update(f, water_poses(p));
-    }
+    if(water_) water_->update(f, water_poses(p));
+    // what the elastic part lacks to the finite elements, mean over their last steps with the weights of a window that ends softly
     tiedw_.assign(ib_.size(), tied());
-    const VecX g = frozen_forces(r, t);
-    for(size_t k=0; k<ib_.size(); ++k)
+    VecX D = VecX::Zero(6*ib_.size());
+    double ws = 0.0;
+    for(size_t a=0; a<last_.size(); ++a)
     {
-        foff_.segment<3>(6*k) = R.transpose()*(Fs.segment<3>(6*k) + lid_.segment<3>(6*k) - g.segment<3>(6*k));
-        foff_.segment<3>(6*k+3) = Rr_[k].transpose()*(Fs.segment<3>(6*k+3) + lid_.segment<3>(6*k+3)) - g.segment<3>(6*k+3);
+        const record &q = last_[a];
+        for(size_t k=0; k<ib_.size(); ++k)
+            if(ib_[k] >= 0) r.bodies[ib_[k]] = q.b[k];
+        VecX g = frozen_forces(r, q.t), fi = VecX::Zero(6*std::max(nb, 1));
+        inertia(r, tied_, fi);                                  // of the tied nodes: in the elastic part, not in F
+        for(size_t k=0; k<ib_.size(); ++k)
+            if(ib_[k] >= 0) g.segment<6>(6*k) -= fi.segment<6>(6*ib_[k]);
+        const Mat3 Ra = r.body(ib_[frame_]).R*Rr_[frame_].transpose();
+        const double w = std::pow(std::sin(M_PI*(a + 1.0)/(last_.size() + 1.0)), 2);
+        for(size_t k=0; k<ib_.size(); ++k)
+        {
+            D.segment<3>(6*k) += w*Ra.transpose()*(q.F.segment<3>(6*k) - g.segment<3>(6*k));
+            D.segment<3>(6*k+3) += w*(Rr_[k].transpose()*q.F.segment<3>(6*k+3) - g.segment<3>(6*k+3));
+        }
+        ws += w;
     }
-    // at rest these forces are in balance on every part that hangs together: what is left of them there is the tolerance of
-    // the finite elements; shared out it does not push the floater
+    foff_ = D/ws;
+    // these forces are in balance on every part that hangs together, what is left of them there (vibrations, the contact with another
+    // part) would push the floater for ever: shared out
     std::vector<unsigned> grp;
     for(size_t k=0; k<ib_.size(); ++k) grp.push_back(1u<<k);
     for(int i=0; i<f.nnode(); ++i)
@@ -666,7 +691,45 @@ void breaking_solid::freeze(const model &m, double t)
     }
     if(water_) water_mass(p);
     if(set_.msg)
-        (*set_.msg) << "breaking_solid " << name_ << ": the finite elements stop, t = " << t << " s" << (ok ? "" : " (not quite at rest)") << std::endl;
+        (*set_.msg) << "breaking_solid " << name_ << ": the finite elements stop, t = " << t << " s" << std::endl;
+    last_.clear();
+}
+
+void breaking_solid::thaw(const model &m, double t)
+{
+    std::vector<pose> p;
+    gather(m, p);
+    // from where it was when it stopped, with its cracks and its deformation, to where its interfaces are
+    fem_solid &f = *base_;
+    std::vector<pose> q = p;
+    targets(f, q);
+    f.holders_move();
+    std::vector<Vec3> v(f.nnode());
+    for(int i=0; i<f.nnode(); ++i) v[i] = f.vel(i);
+    if(water_)
+    {
+        water_->thawed();
+        water_->update(f, water_poses(p));
+        wversion_ = f.surface_version();
+        load_water(f, t, 0.0);
+    }
+    const bool ok = f.settle(20000, 1.0e-4, nullptr, true, false);
+    for(int i=0; i<f.nnode(); ++i) f.set_vel(i, v[i]);
+    if(water_ && f.surface_version()!=wversion_)
+    {
+        water_->update(f, water_poses(p));
+        wversion_ = f.surface_version();
+    }
+    frozen_.reset();
+    xf_.clear();
+    start_forces(p, t);
+    if(water_) water_mass(p);
+    else tiedw_ = tied_;
+    neroded_ = f.n_eroded();
+    nfrag_ = f.n_rigid();
+    tstop_ = set_.thaw[nthaw_++][1];
+    if(set_.msg)
+        (*set_.msg) << "breaking_solid " << name_ << ": the finite elements go on, t = " << t << " s" << (ok ? "" : " (not quite at rest)") << std::endl;
 }
 
 void breaking_solid::frozen_positions(const model &m, std::vector<Vec3> &x) const

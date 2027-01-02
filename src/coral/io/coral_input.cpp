@@ -390,8 +390,13 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             run.static_ini = true;
             run.static_thrust = it.t.size() > 1 && it.t[1]=="thrust";
             run.static_rig = it.t.size() > 1 && it.t[1]=="rig";
-            if(it.t.size() > 1 && it.t[1]!="thrust" && it.t[1]!="rig")
-                it.fail("static takes nothing, thrust or rig");
+            if(it.t.size() > 1 && it.t[1]=="moving")
+            {
+                run.static_moving.assign(it.t.begin() + 2, it.t.end());
+                if(run.static_moving.empty()) it.fail("static moving <body> ...");
+            }
+            else if(it.t.size() > 1 && it.t[1]!="thrust" && it.t[1]!="rig")
+                it.fail("static takes nothing, thrust or rig, or moving <body> ...");
         }
         else if(k=="modes")
         {
@@ -802,6 +807,14 @@ void coral_case::parse(const std::vector<std::pair<int, std::vector<std::string>
             st.freeze = it.get("freeze", st.freeze);
             st.freeze_quiet = it.get("freeze_quiet", st.freeze_quiet);
             if(!(st.freeze_quiet > 0.0)) it.fail("freeze_quiet: a time > 0");
+            for(int i=it.find("thaw"); i>=0; i=it.find("thaw", i+1))
+            {
+                const std::array<double,2> w{it.num(i+1), it.num(i+2)};
+                if(!(w[1] > w[0]) || (!st.thaw.empty() && !(w[0] > st.thaw.back()[1])) || (it.has("freeze") && !(w[0] > st.freeze)))
+                    it.fail("thaw <t1> <t2>: t1 < t2, after freeze and after the one before");
+                st.thaw.push_back(w);
+            }
+            if(!st.thaw.empty() && !it.has("freeze") && !it.has("freeze_quiet")) it.fail("thaw needs freeze or freeze_quiet");
             if(!(st.tol > 0.0) || st.max_runs < 1) it.fail("tolerance > 0 and max_runs >= 1 needed");
             if(gravity_on) st.g = m.gravity;
             st.msg = m.msg;
@@ -5641,6 +5654,13 @@ static_settings coral_case::static_settings_for(std::vector<std::string> *held)
         s.hold_bodies = s.keep_rates_during = true;
         for(int b=0; b<m.nbody(); ++b) s.keep_rates.push_back(b);
         return s;
+    }
+    for(const std::string &b : run.static_moving)
+    {
+        int i = 0;
+        while(i < m.nbody() && m.body(i).name!=b) ++i;
+        if(i==m.nbody()) throw std::runtime_error("static moving: unknown body '" + b + "'");
+        s.keep_rates.push_back(i);
     }
     for(auto &[name, h] : rotors)
     {
