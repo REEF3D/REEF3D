@@ -423,6 +423,21 @@ private:
     void start_values(lexer*, int kind, double t);
     void start_result(int kind, int it, double r0);
     void start_store(lexer*, int kind, double t);
+    // the start value of a grid as weights of the kept solutions (start_values), x = xb x + cs + sum v[a] h[a] at the
+    // unknowns: set on its own (start_apply) or while they are written to a device (comp_write). m = 0: x as it is
+    struct startplan
+    {
+        int m = 0;
+        double xb = 0.0, cs = 0.0, v[SVM] = {0.0};
+        const float *h[SVM] = {nullptr};
+    };
+    vector<startplan> svp;          // [g+1]
+    void start_apply();
+    // the solution kept while it is read from the device (comp_read): the place for it, the nodes that are no
+    // unknowns later (start_store)
+    void start_slot(lexer*, int kind, double t);
+    int sv_slot = -1;
+    bool sv_again = false, sv_read = false;
     reefmg_core *mg0 = nullptr;     // level-0 multigrid of the preconditioner
 
     // N 16 2-5: the solves on all grids on a device (reefmg_composite), the residual and the convergence test here
@@ -461,7 +476,7 @@ private:
     void comp_xcol(int g);
     void comp_list();
     double comp_write();
-    void comp_read();
+    void comp_read(bool keep);
     void comp_count();
     void comp_store();              // the stored rows after all
     bool comp_solve(double &tol, int maxit, int &it, double &bn, double &rn, double &r0);
@@ -480,6 +495,7 @@ private:
         bool col = false;           // the regular columns without their rows: their numbers (matrix_diag::fnpf_columns)
         vector<double> cc;
         vector<char> reg;
+        bool now = false;           // these numbers are still those of the matrix: cc takes them before the next assembly (col_mode)
     };
     vector<lmrows> lmr;             // [g+1]
     bool lap_same(ghostcell*, int);

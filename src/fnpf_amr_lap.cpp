@@ -566,17 +566,33 @@ bool fnpf_amr::lap_same(ghostcell *pgc, int wkey)
         if(R.col!=mf.on)
         same = 0;
         R.col = mf.on;
+        if(!mf.on)
+        R.now = false;
 
         if(mf.on)
         {
-            if(same && !(R.reg==mf.reg && R.cc==mf.col))
-            same = 0;
+            // (the numbers of the regular columns only: the others are left from any earlier assembly)
+            if(same && !R.now)
+            {
+                const size_t nc = mf.reg.size(), NC = matrix_diag::fnpf_columns::NC;
+
+                if(R.reg!=mf.reg || R.cc.size()!=mf.col.size())
+                same = 0;
+
+                for(size_t ia=0; same && ia<nc; )
+                {
+                    if(!mf.reg[ia]) { ++ia; continue; }
+                    size_t ib = ia+1;
+                    while(ib<nc && ib-ia<64 && mf.reg[ib]) ++ib;
+                    if(!std::equal(&mf.col[ia*NC],&mf.col[ia*NC]+(ib-ia)*NC,&R.cc[ia*NC]))
+                    same = 0;
+                    ia = ib;
+                }
+            }
 
             if(!same)
-            {
-                R.reg = mf.reg;
-                R.cc = mf.col;
-            }
+            R.reg = mf.reg;
+            R.now = true;
 
             const vector<int> &row = (g<0) ? rowmap0 : FP(g)->row;
             lexer *q = glex(g);
@@ -1083,7 +1099,12 @@ struct lap_space
 void fnpf_amr::lap_core(lexer *p, ghostcell *pgc)
 {
     const double ts = MPI_Wtime();
+    // the start values (on a device with the residual there: formed on the way to it, comp_write)
+    if(!comp_now())
+    start_apply();
     lap_prepare(pgc);
+    if(!(comprows && comp_cols && compout))
+    start_apply();
     lap_tsetup(MPI_Wtime()-ts);
 
     // right-hand side into NS, A x into NVV
@@ -1155,6 +1176,7 @@ void fnpf_amr::lap_core(lexer *p, ghostcell *pgc)
             relative();
         }
     }
+    svp.clear();
     if(!done)
     it += reefamr_bicgstab(sp,tol,p->N46,bn,rn,&tm[2],&tm[3],&lap_restarts,STAGTOL*tol,&lap_stalls,half);
 

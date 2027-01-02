@@ -146,7 +146,19 @@ void fnpf_amr::col_mode(ghostcell *pgc, bool on)
     }
 
     for(int g=-1; g<(int)P.size(); ++g)
-    gfd(g)->M.mf.amr = on;
+    {
+        matrix_diag::fnpf_columns &mf = gfd(g)->M.mf;
+        mf.amr = on;
+
+        // the numbers of the last rows are kept for lap_same, without a copy: this assembly writes into the other memory
+        if(on && g+1<(int)lmr.size() && lmr[g+1].now)
+        {
+            lmrows &R = lmr[g+1];
+            R.cc.resize(mf.col.size(),0.0);
+            R.cc.swap(mf.col);
+            R.now = false;
+        }
+    }
 }
 
 void fnpf_amr::comp_store()
@@ -622,7 +634,7 @@ void fnpf_amr::comp_list()
     }
 }
 
-// x and b of the leaf unknowns into the memory of the device (double-float); |b|^2 over all ranks
+// x (the start value, startplan) and b of the leaf unknowns into the memory of the device (double-float); |b|^2 over all ranks
 double fnpf_amr::comp_write()
 {
     const int K = p0->knoz;
@@ -646,10 +658,46 @@ double fnpf_amr::comp_write()
         const int NB = 32, nc = (int)G.col.size();
         double s = 0.0;
 
+        // the start value at node q
+        const startplan S = (svp.size()==P.size()+1) ? svp[g+1] : startplan();
+        auto start = [&](int q) -> double
+        {
+            if(S.m==0)
+            return x[q];
+            if(S.m==4)
+            return S.xb*x[q] + S.cs + S.v[0]*S.h[0][q] + S.v[1]*S.h[1][q] + S.v[2]*S.h[2][q] + S.v[3]*S.h[3][q];
+            double y = S.xb*x[q] + S.cs;
+            for(int a=0; a<S.m; ++a)
+            y += S.v[a]*S.h[a][q];
+            return y;
+        };
+        double X[NB*64];
+        const bool blk = (K<=64);
+
         for(int c0=0; c0<nc; c0+=NB)
         {
             const int m1 = MIN(NB,nc-c0);
             const compgrid::column *const C = &G.col[c0];
+
+            // (the start values column by column, over the layers in one go)
+            if(blk)
+            for(int m=0; m<m1; ++m)
+            {
+                const int q = C[m].q;
+                double *const __restrict y = X+m*K;
+                if(S.m==4)
+                {
+                    const double *const __restrict x0 = x+q;
+                    const float *const __restrict h0 = S.h[0]+q, *const __restrict h1 = S.h[1]+q;
+                    const float *const __restrict h2 = S.h[2]+q, *const __restrict h3 = S.h[3]+q;
+                    const double xb = S.xb, cs = S.cs, v0 = S.v[0], v1 = S.v[1], v2 = S.v[2], v3 = S.v[3];
+                    for(int k=0; k<K; ++k)
+                    y[k] = xb*x0[k] + cs + v0*h0[k] + v1*h1[k] + v2*h2[k] + v3*h3[k];
+                }
+                else
+                for(int k=0; k<K; ++k)
+                y[k] = start(q+k);
+            }
 
             for(int k=0; k<K; ++k)
             {
@@ -659,7 +707,7 @@ double fnpf_amr::comp_write()
                     const double v = rhs[C[m].r+k];
                     s += v*v;
                     two(bk+2*C[m].d,v);
-                    two(xk+2*C[m].d,x[C[m].q+k]);
+                    two(xk+2*C[m].d,blk ? X[m*K+k] : start(C[m].q+k));
                 }
             }
         }
@@ -669,7 +717,7 @@ double fnpf_amr::comp_write()
             const double v = rhs[L.lr[G.m[m]]];
             s += v*v;
             two(db+2*size_t(G.d[m]),v);
-            two(dx+2*size_t(G.d[m]),x[L.lq[G.m[m]]]);
+            two(dx+2*size_t(G.d[m]),start(L.lq[G.m[m]]));
         }
         sb += s;
     }
@@ -677,10 +725,11 @@ double fnpf_amr::comp_write()
     return pgc0->globalsum(sb);
 }
 
-// x of the leaf unknowns back
-void fnpf_amr::comp_read()
+// x of the leaf unknowns back; keep: also as the solution kept for the start values (start_slot)
+void fnpf_amr::comp_read(bool keep)
 {
     const int K = p0->knoz;
+    keep = keep && sv_slot>=0;
 
     for(int g=-1; g<(int)P.size(); ++g)
     {
@@ -691,6 +740,32 @@ void fnpf_amr::comp_read()
         const float *const dx = comp->dx_x(l);
         const int sk = comp->stride(l);
         const int NB = 32, nc = (int)G.col.size();
+
+        for(size_t m=0; m<G.m.size(); ++m)
+        x[L.lq[G.m[m]]] = double(dx[2*size_t(G.d[m])])+double(dx[2*size_t(G.d[m])+1]);
+
+        // the constant of the kept solution: x at the unknown in the middle (start_store)
+        float *h = nullptr;
+        double cm = 0.0;
+        if(keep)
+        {
+            h = ((g<0) ? sv0 : FP(g)->sv).h[sv_kind].f[sv_slot].data();
+            if(!L.lq.empty())
+            {
+                const int q = L.lq[L.lq.size()/2];
+                auto c = std::upper_bound(G.col.begin(),G.col.end(),q,[](int a, const compgrid::column &b) {return a<b.q;});
+                if(c!=G.col.begin() && q<(c-1)->q+K)
+                {
+                    const float *const e = dx+2*(size_t(q-(c-1)->q)*sk+(c-1)->d);
+                    cm = double(e[0])+double(e[1]);
+                }
+                else
+                cm = x[q];
+            }
+
+            for(int a : G.m)
+            h[L.lq[a]] = float(x[L.lq[a]]-cm);
+        }
 
         for(int c0=0; c0<nc; c0+=NB)
         {
@@ -703,10 +778,16 @@ void fnpf_amr::comp_read()
                 for(int m=0; m<m1; ++m)
                 x[C[m].q+k] = double(xk[2*C[m].d])+double(xk[2*C[m].d+1]);
             }
-        }
 
-        for(size_t m=0; m<G.m.size(); ++m)
-        x[L.lq[G.m[m]]] = double(dx[2*size_t(G.d[m])])+double(dx[2*size_t(G.d[m])+1]);
+            if(h!=nullptr)
+            for(int m=0; m<m1; ++m)
+            {
+                const double *const __restrict xq = x+C[m].q;
+                float *const __restrict hq = h+C[m].q;
+                for(int k=0; k<K; ++k)
+                hq[k] = float(xq[k]-cm);
+            }
+        }
     }
 }
 
@@ -914,10 +995,11 @@ bool fnpf_amr::comp_solve(double &tol, int maxit, int &it, double &bn, double &r
         tm[3] += MPI_Wtime()-ts;
         bn = sqrt(b2);
         rn = r0 = 0.0;
-        if(!(bn>0.0))
-        return true;
-        if(!std::isfinite(bn))
-        return false;
+        if(!(bn>0.0) || !std::isfinite(bn))
+        {
+            start_apply();
+            return !(bn>0.0);
+        }
         comp_scale[kind] = 1.0/bn;
 
         ts = MPI_Wtime();
@@ -927,6 +1009,7 @@ bool fnpf_amr::comp_solve(double &tol, int maxit, int &it, double &bn, double &r
         if(!std::isfinite(e) || !std::isfinite(e0))
         {
             compnew = true;
+            start_apply();
             return false;
         }
         if(tol<0.0)
@@ -936,7 +1019,11 @@ bool fnpf_amr::comp_solve(double &tol, int maxit, int &it, double &bn, double &r
         if(n>=0)
         {
             ts = MPI_Wtime();
-            comp_read();
+            // (kept at once: the first pass of a solve alone, the Picard passes of A 324 have another one behind it)
+            if(p0->A324<1)
+            start_slot(p0,sv_kind,sv_time);
+            comp_read(p0->A324<1);
+            svp.clear();
             it = n;
             rn = e*bn;
 
@@ -961,11 +1048,15 @@ bool fnpf_amr::comp_solve(double &tol, int maxit, int &it, double &bn, double &r
 
         if(compout && n>=0)
         {
+            sv_read = (sv_slot>=0);
             comp_count();
             return true;
         }
         if(compout)
-        return false;
+        {
+            start_apply();
+            return false;
+        }
         // (with the residual of the ranks from here on: the coefficients of this solve are on the device)
     }
 
