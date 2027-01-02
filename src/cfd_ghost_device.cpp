@@ -303,7 +303,7 @@ void cfd_host_start(lexer *p, ghostcell *pgc, field &f, int gcv, int c, const ch
         if(c==3) pgc->start4(p,f,gcv);
     };
 
-    if(!host_par_on() || p->M10>1 || p->G1>0 || p->amr_patch!=0 || p->X10>0 || p->S10>0 || p->Z10>0 || p->Z30>0 || p->Z40>0
+    if(!host_par_on() || p->M10>1 || p->G1>0 || p->amr_patch!=0 || (p->X10>0 && p->G505!=0) || p->S10>0 || p->Z10>0 || p->Z30>0 || p->Z40>0
        || p->periodic1>0 || p->periodic2>0 || p->periodic3>0 || (owner!=nullptr && owner!=p))
     {
     host();

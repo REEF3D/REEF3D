@@ -354,7 +354,7 @@ static void body_press_extend(lexer *p, fdm *a, ghostcell *pgc, int gcval)
 
     for(int layer=0; layer<2; ++layer)
     {
-        pgc->start4(p,a->press,gcval);
+        cfd_host_start4(p,pgc,a->press,gcval);
 
         for(size_t q=0; q<cell.size(); ++q)
         {
@@ -392,7 +392,7 @@ static void body_press_extend(lexer *p, fdm *a, ghostcell *pgc, int gcval)
     if(val[q]>=0.5*unset)
     a->press(cell[q][0],cell[q][1],cell[q][2]) = old[q];
 
-    pgc->start4(p,a->press,gcval);
+    cfd_host_start4(p,pgc,a->press,gcval);
 }
 
 void pjm_corr::amr_finish(lexer *p, fdm *a, ghostcell *pgc, field &uvel, field &vvel, field &wvel, double alpha)
