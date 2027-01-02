@@ -281,6 +281,7 @@
           <VirtualDirectory Name="Poisson">
             <File Name="poisson_pcorr.h"/>
             <File Name="poisson_regions.h"/>
+            <File Name="porosity_row.h"/>
             <File Name="diff_wallghost.h"/>
             <File Name="diff_walllaw.h"/>
             <File Name="wall_cut.h"/>
@@ -294,6 +295,7 @@
             <File Name="density_vof.h"/>
             <File Name="density_sf.h"/>
             <File Name="density_rheo.h"/>
+            <File Name="density_row.h"/>
             <File Name="density_pst.h"/>
             <File Name="density_heat.h"/>
             <File Name="density_f.h"/>
@@ -430,6 +432,7 @@
           </VirtualDirectory>
           <VirtualDirectory Name="DDWENO">
             <File Name="weno_nug_func.h"/>
+            <File Name="weno_row.h"/>
             <File Name="weno3_nug_func.h"/>
             <File Name="ddweno_nug_sig.h"/>
             <File Name="ddweno_nug.h"/>
@@ -463,6 +466,7 @@
             <File Name="fou.h"/>
             <File Name="godunov.h"/>
             <File Name="godunov_device.h"/>
+            <File Name="godunov_row.h"/>
             <File Name="cfd_device.h"/>
             <File Name="cfd_device_kernels.h"/>
             <File Name="convection_void.h"/>
@@ -2124,6 +2128,7 @@
             <File Name="idiff2_FSw_2D.cpp"/>
             <File Name="idiff2_FSw.cpp"/>
             <File Name="idiff2_FS_device.cpp"/>
+            <File Name="idiff2_FS_rows.cpp"/>
             <File Name="idiff2_FSv_2D.cpp"/>
             <File Name="idiff2_FSv.cpp"/>
             <File Name="idiff2_FSu_2D.cpp"/>
@@ -2154,6 +2159,7 @@
           </VirtualDirectory>
           <VirtualDirectory Name="Convection">
             <File Name="iweno_hj_df_nug.cpp"/>
+            <File Name="iweno_hj_df_nug_rows.cpp"/>
             <File Name="ifou.cpp"/>
             <File Name="hires.cpp"/>
             <File Name="host_threads.cpp"/>
@@ -2163,6 +2169,7 @@
             <File Name="cfd_ghost_device.cpp"/>
             <File Name="cfd_share.cpp"/>
             <File Name="godunov_device.cpp"/>
+            <File Name="godunov_rows.cpp"/>
             <File Name="cfd_device.cpp"/>
             <File Name="cfd_device_metal.cpp"/>
             <File Name="discrete_void.cpp"/>
@@ -2170,8 +2177,10 @@
             <File Name="cds2.cpp"/>
             <File Name="cd2_alt.cpp"/>
             <File Name="weno_hj_df_nug.cpp"/>
+            <File Name="weno_hj_df_nug_rows.cpp"/>
             <File Name="weno_hj_df_device.cpp"/>
             <File Name="weno_flux_nug.cpp"/>
+            <File Name="weno_flux_nug_rows.cpp"/>
             <File Name="weno3_hj.cpp"/>
             <File Name="weno3_flux.cpp"/>
             <File Name="quick.cpp"/>
@@ -2195,6 +2204,7 @@
           </VirtualDirectory>
           <VirtualDirectory Name="Strain">
             <File Name="strain_rotation.cpp"/>
+            <File Name="strain_rows.cpp"/>
             <File Name="strain_Pk.cpp"/>
             <File Name="strain.cpp"/>
           </VirtualDirectory>
@@ -2212,6 +2222,7 @@
           <VirtualDirectory Name="Komega">
             <File Name="komega_IM1.cpp"/>
             <File Name="komega_func.cpp"/>
+            <File Name="komega_rows.cpp"/>
             <File Name="komega_bc.cpp"/>
             <File Name="komega_device.cpp"/>
           </VirtualDirectory>
@@ -2235,6 +2246,7 @@
           <File Name="pjm_hydrostatic.cpp"/>
           <File Name="pjm_corr.cpp"/>
           <File Name="pjm_corr_device.cpp"/>
+          <File Name="pjm_corr_rows.cpp"/>
           <VirtualDirectory Name="Reference">
             <File Name="pressure_reference_ini.cpp"/>
             <File Name="pressure_reference_gage.cpp"/>
@@ -2243,6 +2255,7 @@
           </VirtualDirectory>
           <VirtualDirectory Name="Poisson">
             <File Name="poisson_pcorr.cpp"/>
+            <File Name="poisson_pcorr_rows.cpp"/>
             <File Name="poisson_regions.cpp"/>
             <File Name="diff_wallghost.cpp"/>
             <File Name="diff_walllaw.cpp"/>
