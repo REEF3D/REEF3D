@@ -61,9 +61,10 @@ void fnpf_force_ale::force_ale_force(lexer* p, fdm_fnpf *c, ghostcell *pgc)
         ax = ax1 + ax2 + ax3;
         ay = ay1 + ay2 + ay3;
         
-        // Force on current strip
-        Fx1 = c->WL(i,j)*((cm*ax*p->W1*PI*rc*rc*p->DZN[KP]) + (cd*uvel*fabs(uvel)*0.5*p->W1*2.0*rc*p->DZN[KP]));
-        Fy1 = c->WL(i,j)*((cm*ay*p->W1*PI*rc*rc*p->DZN[KP]) + (cd*vvel*fabs(vvel)*0.5*p->W1*2.0*rc*p->DZN[KP]));
+        // Force on current strip, drag with the horizontal speed
+        const double speed = sqrt(uvel*uvel + vvel*vvel);
+        Fx1 = c->WL(i,j)*((cm*ax*p->W1*PI*rc*rc*p->DZN[KP]) + (cd*uvel*speed*0.5*p->W1*2.0*rc*p->DZN[KP]));
+        Fy1 = c->WL(i,j)*((cm*ay*p->W1*PI*rc*rc*p->DZN[KP]) + (cd*vvel*speed*0.5*p->W1*2.0*rc*p->DZN[KP]));
         
         // Sum up forces
         Fx += Fx1;
