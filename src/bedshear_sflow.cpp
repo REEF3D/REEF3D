@@ -63,7 +63,9 @@ void bedshear::taubed(lexer *p, fdm2D *b, ghostcell *pgc, sediment_fdm *s)
 
     if(p->S16==1)
     {
-    cf = pow(manning,2.0)/pow(HP,1.0/3.0);
+    // (not below the depth where the log laws below are clamped, 12h/ks = e: a cell that the front has just reached holds
+    // almost no water in the semi-implicit step of SFLOW, and h^(-1/3) had no bound there: 0 for no water, 5e5 for 1e-17 m)
+    cf = pow(manning,2.0)/pow(MAX(b->hp(i,j),2.718281828459045/12.0*s->ks(i,j)),1.0/3.0);
 
     tau = p->W1*9.81*cf*uabs*uabs;
     }
