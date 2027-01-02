@@ -1,0 +1,17 @@
+{
+ "np": 2,
+ "steps": 60,
+ "files": [
+  "dem.txt"
+ ],
+ "description": "Dam of 560 spheres (0.05 m, porosity 0.5) between two planes that water passes and that stands out of the water, two-phase CFD, water level 0.40 m against 0.20 m, on 2 ranks. The reaction of the unresolved particles is shared among water and air by mass; shared by volume it gave the air 556 m/s after two steps. The horizontal force of all spheres is the pressure difference between the two sides within 5 %.",
+ "tags": [
+  "3d",
+  "cfd",
+  "dem",
+  "mpi"
+ ],
+ "covers": [
+  "dem_f::feedback_cfd"
+ ]
+}
