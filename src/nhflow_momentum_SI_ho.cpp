@@ -336,8 +336,15 @@ void nhflow_momentum_SI::ho_turned(lexer *p, ghostcell *pgc)
 
     for(int q=0;q<8;++q)
     {
+    // (a block or a refined patch is on one rank, and the ranks have different numbers of them: no reduction there; the
+    // grids are compared with each other in nhflow_amr::si_ho_uniform)
+    if(!patch)
+    {
     v[q] = pgc->globalmax(v[q]);
-    w[q] = -pgc->globalmax(w[q]);
+    w[q] = pgc->globalmax(w[q]);
+    }
+
+    w[q] = -w[q];
 
     const double sc = (q==2 || q==3 || q==6 || q==7) ? MAX(fabs(v[q]),1.0e-20) : 1.0;
 
