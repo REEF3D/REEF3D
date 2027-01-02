@@ -245,9 +245,9 @@ void bcmom::wall_law_w(lexer *p, fdm *a, field &b, field *const *vel, int ii, in
 
 bool bcmom::wall_list(lexer *p, fdm *a, int c, cfd_wall_list &L)
 {
-    // the roughness of a sediment bed and the velocity of a body change from step to step
+    // the roughness of a sediment bed changes from step to step (the faces of a body: wall_list_body)
     // (D 1 2: the oblique walls of the cut cells are not in the list of the device)
-    if(p->W5>1.0e-10 || p->S10>0 || p->X10>0 || (c==1 && p->j_dir!=1) || (p->B10!=0 && wall_cut_active(p,a)))
+    if(p->W5>1.0e-10 || p->S10>0 || (c==1 && p->j_dir!=1) || (p->B10!=0 && wall_cut_active(p,a)))
     return false;
 
     const long ncell = long(p->imax)*p->jmax*p->kmax;
@@ -257,7 +257,7 @@ bool bcmom::wall_list(lexer *p, fdm *a, int c, cfd_wall_list &L)
         int **gcb = (c==0) ? p->gcb1 : ((c==1) ? p->gcb2 : p->gcb3);
         int **gcdf = (c==0) ? p->gcdf1 : ((c==1) ? p->gcdf2 : p->gcdf3);
         const int nb = (c==0) ? p->gcb1_count : ((c==1) ? p->gcb2_count : p->gcb3_count);
-        const int nd = (c==0) ? p->gcdf1_count : ((c==1) ? p->gcdf2_count : p->gcdf3_count);
+        const int nd = (p->X10>0) ? 0 : ((c==0) ? p->gcdf1_count : ((c==1) ? p->gcdf2_count : p->gcdf3_count));
         // the sides across the component
         const int n1 = (c==0) ? 1 : ((c==1) ? 2 : 5), n2 = (c==0) ? 4 : ((c==1) ? 3 : 6);
 
@@ -289,4 +289,42 @@ bool bcmom::wall_list(lexer *p, fdm *a, int c, cfd_wall_list &L)
     }
 
     return L.finish(ncell);
+}
+
+bool bcmom::wall_list_body(lexer *p, fdm *a, int c, cfd_wall_list &L)
+{
+    if(p->B10!=0 && p->X10>0)
+    {
+        int **gcdf = (c==0) ? p->gcdf1 : ((c==1) ? p->gcdf2 : p->gcdf3);
+        const int nd = (c==0) ? p->gcdf1_count : ((c==1) ? p->gcdf2_count : p->gcdf3_count);
+        const int n1 = (c==0) ? 1 : ((c==1) ? 2 : 5), n2 = (c==0) ? 4 : ((c==1) ? 3 : 6);
+
+        for(int m=0; m<nd; ++m)
+        {
+            const int *g = gcdf[m];
+            const int cs = g[3];
+
+            if(cs<=0 || cs==n1 || cs==n2)
+            continue;
+
+            const double dz = (cs==1 || cs==4) ? p->DXN[g[0]+marge] : ((cs==2 || cs==3) ? p->DYN[g[1]+marge] : p->DZN[g[2]+marge]);
+            double z0 = 0.5*dz;
+            const double ks = ks_val(p,a,g[0],g[1],g[2],cs,g[4]);
+
+            if(30.0*z0<ks)
+            z0 = ks/30.0;
+
+            const double uplus = uplus_wall(z0,ks);
+
+            // wall_vel: the point behind the face lies in the body
+            const int ii = g[0] + (cs==4) - (cs==1), jj = g[1] + (cs==2) - (cs==3), kk = g[2] + (cs==6) - (cs==5);
+            const bool in = 0.5*(a->fb(ii,jj,kk) + a->fb(ii+(c==0),jj+(c==1),kk+(c==2)))<0.0;
+
+            if(!L.add((long(g[0])-p->imin)*p->jmax*p->kmax + (long(g[1])-p->jmin)*p->kmax + g[2]-p->kmin,uplus*uplus*dz,
+                      (p->j_dir==1 || wall_other(c,cs)!=1) ? wall_other(c,cs) : -1,in ? cs : 0))
+            return false;
+        }
+    }
+
+    return L.finish(long(p->imax)*p->jmax*p->kmax);
 }

@@ -137,6 +137,8 @@ Architect: Hans Bihs
 //    cfk_gface    one face: the ghost cells beyond it in the field aU from the three cells before it, with the
 //                 stride, the bits of the ghost cells to set and the weights of the type (16 numbers from aX0)
 //    cfk_gwall    one face (from number i0): the wall law of bcmom in the predictor aYO, - dt |U| u/den with u at aU
+//                 (three numbers per type: den, the other component, the side of a floating body: the speed is relative to
+//                 the velocities of the points behind the face then)
 //                 and den = u+^2 times the size of the cell from the type (two numbers from aX0: den and the other
 //                 component along the wall, -1 none); |U| from u and the mean of the other component over its four
 //                 points around u, the three velocities at aF, aV, aW
@@ -1591,10 +1593,15 @@ CFK_INL void cfk_gwall(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
 {
     const int o = P.bM + 6*(g + P.i0);
     const int q = B[o] + 256*(B[o+1] + 256*(B[o+2] + 256*B[o+3]));
-    const int t = P.aX0 + 2*(B[o+4] + 256*B[o+5]);
+    const int t = P.aX0 + 3*(B[o+4] + 256*B[o+5]);
     const sfr den = F[t];
-    const sfr u = F[P.aU + q];
     const sfr od = F[t+1];
+    const int cs = int(F[t+2] + P.hlf);
+    const int sb = cs==1 ? -P.si : (cs==4 ? P.si : (cs==2 ? P.sj : (cs==3 ? -P.sj : (cs==5 ? -1 : 1))));
+    sfr u = F[P.aU + q];
+
+    if(cs>0)
+    u = u - F[P.aU + q + sb];
 
     sfr s = u<0 ? -u : u;
 
@@ -1604,7 +1611,10 @@ CFK_INL void cfk_gwall(CFK_TP P, int g, device sfr *F, const device cfk_u8 *B)
     const int sd = d==0 ? P.si : (d==1 ? P.sj : 1);
     const int sc = P.ipol==1 ? P.si : (P.ipol==2 ? P.sj : 1);
     const int a = (d==0 ? P.aF : (d==1 ? P.aV : P.aW)) + q;
-    const sfr v = P.quarter*(F[a] + F[a-sd] + F[a+sc] + F[a+sc-sd]);
+    sfr v = P.quarter*(F[a] + F[a-sd] + F[a+sc] + F[a+sc-sd]);
+
+    if(cs>0)
+    v = v - P.quarter*(F[a+sb] + F[a+sb-sd] + F[a+sb+sc] + F[a+sb+sc-sd]);
 
     s = cfk_sqrt(u*u + v*v);
     }

@@ -135,6 +135,8 @@ public:
     bool walls_ok(int c) const {return wok[c];}
     bool walls_set(int c, long key, cfd_wall_list &L);
     void walls_none(int c, long key) {wkey[c] = key; wok[c] = false;}
+    // the faces of a floating body, for the next predict() of the component; false: no room
+    bool walls_body(int c, cfd_wall_list &L);
     bool holding_on() const {return holdon;}
 
     // The pressure gradient of component c in the predictor of the device: the pressure and the
@@ -300,6 +302,11 @@ private:
     std::vector<long> wpass[3];
     long wkey[3] = {-1,-1,-1};
     bool wok[3] = {false,false,false};
+    // those of a floating body: two places each, one after the other, as the kernels of the step before may still have the other
+    ghost_place wb[3][2];
+    std::vector<long> bpass[3];
+    long capb[3] = {0,0,0};
+    int wbat[3] = {0,0,0};
     field *dheld[3] = {nullptr,nullptr,nullptr};   // the explicit part of a component on the device, its field
     double dweight[3] = {1.0,1.0,1.0};
     long dgen[3] = {-1,-1,-1};

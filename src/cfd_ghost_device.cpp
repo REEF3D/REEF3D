@@ -214,13 +214,13 @@ bool cfd_ghost_map::build(lexer *p, ghostcell *pgc, int c, int gcv)
     return true;
 }
 
-bool cfd_wall_list::add(long cell, double den, int other)
+bool cfd_wall_list::add(long cell, double den, int other, int side)
 {
     // the walls of a grid share few values
     int t = -1;
 
     for(size_t l=table.size()/TYPE; l-->0 && t<0;)
-    if(table[TYPE*l]==den && table[TYPE*l+1]==double(other))
+    if(table[TYPE*l]==den && table[TYPE*l+1]==double(other) && table[TYPE*l+2]==double(side))
     t = int(l);
 
     if(t<0)
@@ -231,6 +231,7 @@ bool cfd_wall_list::add(long cell, double den, int other)
         t = int(table.size()/TYPE);
         table.push_back(den);
         table.push_back(double(other));
+        table.push_back(double(side));
     }
 
     cells.push_back(cell);
@@ -241,7 +242,10 @@ bool cfd_wall_list::add(long cell, double den, int other)
 bool cfd_wall_list::finish(long ncell)
 {
     // the pass of a face: how many faces of its cell came before it
-    std::vector<unsigned char> seen(size_t(ncell),0), at(cells.size());
+    // (the counts are 0 again at the end: the list of a moving body is made at every step)
+    static std::vector<unsigned char> seen;
+    std::vector<unsigned char> at(cells.size());
+    seen.resize(size_t(ncell),0);
     int np = 0;
 
     for(size_t m=0; m<cells.size(); ++m)
@@ -249,6 +253,9 @@ bool cfd_wall_list::finish(long ncell)
         at[m] = seen[size_t(cells[m])]++;
         np = MAX(np,int(at[m])+1);
     }
+
+    for(const long q : cells)
+    seen[size_t(q)] = 0;
 
     item.clear();
     pass.assign(1,0);

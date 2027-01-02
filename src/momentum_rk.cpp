@@ -67,6 +67,7 @@ Author: Hans Bihs
 #include"kepsilon_void.h"
 #include"komega_IM1.h"
 #include"iowave.h"
+#include"ioflow_void.h"
 #include"ioflow_f.h"
 #include"heaviside.h"
 #include"cell_index.h"
@@ -2148,9 +2149,10 @@ bool momentum_rk::sources_device(lexer *p, fdm *a, int c, idiff2_FS_device *dd)
     static const bool gker = [](){const char *e=getenv("REEF3D_CFD_DEVICE_GRAVITY"); return !(e!=nullptr && e[0]=='0');}();
 
     // hold: no turbulence model, no porous medium (B 240), nothing forced (amr_momentum); the flows whose
-    // sources are those of a porous medium only; the drag of a porous medium (vrans_f) is not here (devpred_ok)
+    // sources are those of a porous medium only (a closed tank: and of the rheology); the drag of a porous medium (vrans_f) is not here (devpred_ok)
     if(!on || !gker || dd==nullptr || !dd->holding_on() || !turb_nosource(p,pturb)
-       || (dynamic_cast<iowave*>(pflow)==nullptr && dynamic_cast<ioflow_f*>(pflow)==nullptr))
+       || (dynamic_cast<iowave*>(pflow)==nullptr && dynamic_cast<ioflow_f*>(pflow)==nullptr
+           && !(dynamic_cast<ioflow_v*>(pflow)!=nullptr && p->W90==0)))
     return false;
 
     // ice floes (A 380): the source of the lid pressure is made on the host (sources)
@@ -2181,7 +2183,18 @@ bool momentum_rk::sources_device(lexer *p, fdm *a, int c, idiff2_FS_device *dd)
         said = true;
     }
 
-    return dd->walls_ok(c);
+    if(!dd->walls_ok(c))
+    return false;
+
+    // the faces of a floating body: they and its level set move
+    if(p->X10>0)
+    {
+        cfd_wall_list L;
+
+    return wall_list_body(p,a,c,L) && dd->walls_body(c,L);
+    }
+
+    return true;
 }
 
 // gravity, external forces and the source terms collected in rhsvec, added to F, G, H
