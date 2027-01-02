@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"slice4.h"
 #include"lexer.h"
 #include"hydro_raster.h"
+#include<cmath>
 #include<fstream>
 #include<functional>
 #include<string>
@@ -37,6 +38,7 @@ class ghostcell;
 class slice;
 class hydro_sflow_sewer;
 class hydro_sflow_ground;
+class sflow_device;
 
 /*--------------------------------------------------------------------
 REEF3D::HYDRO, milestone M1: rain-on-grid, point sources, open-water
@@ -176,7 +178,7 @@ public:
     // level 0 without patches or blocks: the step (prepare, sinks after the momentum step, budget after the step)
     void prepare(lexer*, fdm2D*, ghostcell*);
     void sinks(lexer*, fdm2D*, ghostcell*);
-    void budget(lexer*, fdm2D*, ghostcell*);
+    void budget(lexer*, fdm2D*, ghostcell*, int wetc=-1);      // wetc: the number of wet cells (-1: counted here)
 
     // the parts of the step for several grids (sflow_amr_hydro.cpp)
     void inputs_step(lexer*, ghostcell*);                  // level 0: rain records and discharges at p->simtime
@@ -188,6 +190,15 @@ public:
     void boundary(double qin, double qout) {bq_in = qin; bq_out = qout; bq_set = true;}
     void add_boundary(double qin, double qout) {bq_in += qin; bq_out += qout;}     // the blocks 1.. of a multi-block grid
     void add_coupled() {qsrc += qcpl;}
+
+    // SFLOW on a device (N 60; hydro_sflow_device.cpp): the rates of the step to it, the volumes and fields from it
+    void device_start(lexer*, fdm2D*, sflow_device*);
+    void device_prepare(lexer*, fdm2D*, ghostcell*, sflow_device*);
+    void device_step(lexer*);
+    void device_fields(lexer*, sflow_device*);
+    void device_budget(lexer*, fdm2D*, ghostcell*, sflow_device*);
+    void device_timestep(lexer*, fdm2D*, ghostcell*, sflow_device*);
+    bool dcnew = false;         // new source rates C of the catchment model (hydro_couple)
 
     // explicit scheme: at most the time step of the cells a point source fills
     void timestep(lexer*, fdm2D*, ghostcell*);
@@ -289,6 +300,19 @@ private:
     bool bq_set = false;
     double tnext = 0.0;
     std::ofstream bout;
+    bool budget_due(lexer *p) const {return p->R90<=0.0 || p->simtime>=tnext-1.0e-9*MAX(1.0,fabs(tnext));}
+
+    // SFLOW on a device
+    void device_rain(lexer*);
+    void device_volumes(lexer*, sflow_device*);
+    double dlast[5] = {0.0,0.0,0.0,0.0,0.0};    // the last sums of its cells
+    double darea = 0.0;                         // the area of the fluid cells
+    double dqras = 0.0, drun = 0.0;             // the rain of the rasters [m3/s], the uniform rain [m/s] of the step
+    double dru = 0.0, drt = 0.0;                // the uniform rain [m] and the time of the rasters not in Rc yet
+    double ddt = 0.0;                           // the time step
+    bool dset = false, drlin = false;           // the field of the device: set, its record of the rain
+    int drk = -2;
+    double drw = 0.0;
 };
 
 #endif

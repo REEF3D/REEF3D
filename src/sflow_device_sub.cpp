@@ -232,8 +232,8 @@ void sflow_device::sub_step()
     {const int a[25]={E,L,SIA_SGVS,SFA_VH2,SIA_HY,SIA_ALY,SIA_QY,SFA_DEP,SIA_SGW,W,SFA_FL,SIA_SGYI,SIA_SGCI,SIA_QYE,SIA_AY,SIA_AYS,
                       SIA_SGKY,SIA_SGJY,SFA_RDX,SFA_RDY,SIA_DPY,SIA_SEY,SIA_SGV,SIA_QY,SIA_SGO};
      launch(SGK_YASM,a,25,ny+1,nx);}
-    {const int a[17]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY,SFA_MET,SFA_FC};
-     launch(SIK_RHS,a,17,ny,nx);}
+    {const int a[18]={E,L,SIA_QXE,SIA_QYE,SIA_QXN,SIA_QYN,SIA_AX,SIA_AY,SIA_R1,SIA_RR1,SIA_BD,SFA_RDX,SFA_RDY,SIA_SEX,SIA_SEY,SFA_MET,SFA_FC,SFA_HSR};
+     launch(SIK_RHS,a,18,ny,nx);}
 
     if(sth!=nullptr)
     struc_solve();
@@ -243,9 +243,9 @@ void sflow_device::sub_step()
     //  4. the discharges, the water and the level of the cells, the velocities
     {const int a[9]={E,L,SIA_D,SIA_HX,SIA_QXE,SIA_AX,SIA_QX,SIA_SEX,NHA_QNX}; launch(SIK_XQNEW,a,9,ny,nx+1);}
     {const int a[9]={E,L,SIA_D,SIA_HY,SIA_QYE,SIA_AY,SIA_QY,SIA_SEY,NHA_QNY}; launch(SIK_YQNEW,a,9,ny+1,nx);}
-    {const int a[21]={E,L,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY,sth!=nullptr ? SIA_STQ : SFA_FC,SIA_SGO,SIA_SGW,SIA_SGD,
-                      SIA_SGM,SIA_SGCI,SIA_SGCV,SFA_FL,W,Wn};
-     launch(SGK_ETA,a,21,ny,nx);}
+    {const int a[22]={E,L,SIA_QX,SIA_QY,SIA_QXN,SIA_QYN,En,Ln,SFA_EL2,SFA_RDX,SFA_RDY,sth!=nullptr ? SIA_STQ : SFA_FC,SIA_SGO,SIA_SGW,SIA_SGD,
+                      SIA_SGM,SIA_SGCI,SIA_SGCV,SFA_FL,W,Wn,SFA_HSR};
+     launch(SGK_ETA,a,22,ny,nx);}
     if(sth!=nullptr)
     {const int a[4]={SIA_STF,SIA_STV,SIA_QX,SIA_QY}; launch(SIK_STRUC_Q,a,4,P.nst,1);}
 

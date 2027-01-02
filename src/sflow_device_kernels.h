@@ -216,8 +216,21 @@ struct sfl_par
                          // the lowest point of a cell (sflow_subgrid: sub_eps)
     int vg, vgpad;       // vegetation (A 239 1): where its values start behind the bed roughness (SFA_KS2, SIA_KS), 3 per
                          // cell: 1/2 C_D m D [1/m], height, 1 for the depth mean speed at the plants; 0 without
-    sfr hof, hofpad;     // the film of A 244 with the round-off of the level (the explicit step: the free outfall)
+    int hyd, sht;        // REEF3D::HYDRO (sflow_device_hydro.cpp): 1 rain and sources (SFA_HSR, 2 numbers per cell: 1 in the
+                         // fluid, the source rate without the uniform rain); 1 its treatment of thin sheet flow
+                         // (hydro_sflow::wetting)
+    int nwl, tlv;        // ... the sheets in the semi-implicit step: 1 no wall sides (sflow_momentum_SI::wall: A 210 12/13
+                         // without the time levels tl12); 0 no time levels (tlev)
+    int inf, hsg;        // ... the infiltration (R 30); on the subgrid bathymetry (A 237 1) 1, 2 with losses
+    sfr hrr, hev;        // ... the uniform rain and the evaporation (R 20) [m/s]
+    sfr hop, hof;        // ... the depth above which a face opens; the film of A 244 with the round-off of the level
 };
+
+//  the source rate of cell q (hydro_sflow::S)
+SFL_INL sfr sfl_hsrc(const sfl_par P, const device sfr *hsr, int q)
+{
+    return P.hrr*hsr[2*q] + hsr[2*q+1];
+}
 
 //  resistance of bed and plants (vegetation_law::resistance)
 SFL_INL sfr sfl_veg_law(sfr cb, sfr h, sfr K, sfr hv, int plain)
@@ -713,7 +726,8 @@ SFL_INL void sfl_yface(const sfl_par P, int gj, int i,
 SFL_INL void sfl_limit(const sfl_par P, int j, int i,
                        const device sfr *eta, const device sfr *el, const device sfr *dep,
                        const device sfr *FEx, const device sfr *FEy,
-                       const device sfr *rdx, const device sfr *rdy, device sfr *KL, const device sfr *met)
+                       const device sfr *rdx, const device sfr *rdy, device sfr *KL, const device sfr *met,
+                       const device sfr *hsr)
 {
     const int q = sfl_q(i,j,P.nj);
     const sfr fe = FEx[q], fw = FEx[q-P.nj], fn = FEy[q], fs = FEy[q-1];
@@ -724,7 +738,8 @@ SFL_INL void sfl_limit(const sfl_par P, int j, int i,
                             : (sfl_max(fe,0.0f)*met[7*q+2] + sfl_max(-fw,0.0f)*met[7*(q-P.nj)+2]
                             +  sfl_max(fn,0.0f)*met[7*q+5] + sfl_max(-fs,0.0f)*met[7*(q-1)+5])/met[7*q+6];
 
-    const sfr avail = sfl_max(sfl_wl(eta[q],el[q],dep[q]) - P.wdc,0.0f);
+    //  (REEF3D::HYDRO: its rain and sources as well)
+    const sfr avail = sfl_max(sfl_wl(eta[q],el[q],dep[q]) - P.wdc,0.0f) + (P.hyd!=0 ? P.dt*sfl_hsrc(P,hsr,q) : 0.0f);
 
     KL[q] = (P.dt*o>avail && o>0.0f) ? avail/(P.dt*o) : 1.0f;
 }
@@ -740,7 +755,7 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
                      const device sfl_u8 *wet,
                      const device sfr *FEx, const device sfr *FEy, const device sfr *KL,
                      const device sfr *rdx, const device sfr *rdy, const device sfr *met,
-                     const device sfr *wvf)
+                     const device sfr *wvf, const device sfr *hsr)
 {
     const int nj = P.nj;
     const int q = sfl_q(i,j,nj);
@@ -757,6 +772,8 @@ SFL_INL void sfl_eta(const sfl_par P, int j, int i,
     //  REEF3D::SEASTATE, vortex force (A 751 2): the Stokes transport (seastate_sflow::mass_source)
     K = (P.wvf & 2)!=0 ? K - P.wvr*wvf[7*q+2] : K;
     K = int(wet[q])==1 ? K : 0.0f;
+    //  REEF3D::HYDRO: rain and sources, on wet and dry cells (hydro_sflow::mass_source)
+    K = P.hyd!=0 ? K + sfl_hsrc(P,hsr,q) : K;
 
     const sfr es = etas[q];
     const sfr ls = els[q];
@@ -802,7 +819,10 @@ SFL_INL void sfl_wetdry_a(const sfl_par P, int j, int i,
     //  depth; explicit step: from the higher level beyond the edge, as from a wet neighbour (sflow_eta::wetdry, edgewet)
     const int te = (P.ewt!=0 && P.a243>0 && int(ew[q])==1 && (P.ewt==1 || h>=lim)) ? 1 : 0;
 
-    T[q] = sfl_u8(int(fl[q])==0 ? 0 : (te==1 ? 1 : (P.a243==2 ? t2 : (P.a243==1 ? t1 : 1))));
+    //  REEF3D::HYDRO: a cell gets wet by its own depth as well (hydro_sflow::wetting)
+    const int th = (P.sht!=0 && P.a243>0 && h>=lim) ? 1 : 0;
+
+    T[q] = sfl_u8(int(fl[q])==0 ? 0 : ((te | th)==1 ? 1 : (P.a243==2 ? t2 : (P.a243==1 ? t1 : 1))));
 }
 
 //  second sweep: a wet cell without a wet neighbour in x and in y is dry
@@ -836,10 +856,10 @@ SFL_INL void sfl_wetdry_b(const sfl_par P, int j, int i,
 
     const int t = int(T[q]);
 
-    //  (not at an edge that floods the cell)
+    //  (not at an edge that floods the cell, and not with the sheets of REEF3D::HYDRO: a puddle)
     const int te = (P.ewt!=0 && int(ew[q])==1) ? 1 : 0;
 
-    wetn[q] = sfl_u8((int(fl[q])==0 || (P.a243>0 && te==0 && (isox & isoy)!=0)) ? 0 : t);
+    wetn[q] = sfl_u8((int(fl[q])==0 || (P.a243>0 && P.sht==0 && te==0 && (isox & isoy)!=0)) ? 0 : t);
 
     //  the film
     const int dried = P.a243==2 ? ((int(wet[q])==1 && h<=lim) ? 1 : 0)
@@ -873,7 +893,8 @@ SFL_INL sfr sfl_froude_lim(const sfl_par P, int q, int i, int j, sfr h, const de
     const int nj = P.nj;
     const sfr l = P.a531*h*sfl_sqrt(P.g*h);
 
-    if(P.io==0 || !(h<P.a232))
+    //  (the sheets of REEF3D::HYDRO: at every depth)
+    if(P.io==0 || !(h<P.a232 || P.sht!=0))
     return l;
 
     //  a solid and the edge of the grid: the flag of the cell (the ghost cells of the wet flags of zero gradient,
@@ -1352,7 +1373,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_limit(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8]);                                                  \
+        sfl_limit(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9]);                                             \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_ETA)                                                                                          \
@@ -1360,7 +1381,7 @@ inline void sfl_run(const sfl_par &P,const sfl_launch &L,char *base,const long *
     {                                                                                                         \
         SFL_SIMD                                                                                              \
         for(int j=0;j<P.ny;++j)                                                                               \
-        sfl_eta(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13]);                   \
+        sfl_eta(P,j,i,f[0],f[1],f[2],f[3],f[4],f[5],b[6],f[7],f[8],f[9],f[10],f[11],f[12],f[13],f[14]);             \
     }                                                                                                         \
                                                                                                               \
     if(L.k==SFK_WETDRY_A)                                                                                     \

@@ -112,9 +112,10 @@ kernel void k_limit(constant sfl_par &P [[buffer(0)]],
                     const device float *FEx [[buffer(4)]], const device float *FEy [[buffer(5)]],
                     const device float *rdx [[buffer(6)]], const device float *rdy [[buffer(7)]],
                     device float *KL [[buffer(8)]], const device float *met [[buffer(9)]],
+                    const device float *hsr [[buffer(10)]],
                     uint2 g [[thread_position_in_grid]])
 {
-    sfl_limit(P,int(g.x),int(g.y),eta,el,dep,FEx,FEy,rdx,rdy,KL,met);
+    sfl_limit(P,int(g.x),int(g.y),eta,el,dep,FEx,FEy,rdx,rdy,KL,met,hsr);
 }
 
 kernel void k_eta(constant sfl_par &P [[buffer(0)]],
@@ -126,10 +127,10 @@ kernel void k_eta(constant sfl_par &P [[buffer(0)]],
                   const device float *KL [[buffer(10)]],
                   const device float *rdx [[buffer(11)]], const device float *rdy [[buffer(12)]],
                   const device float *met [[buffer(13)]],
-                  const device float *wvf [[buffer(14)]], 
+                  const device float *wvf [[buffer(14)]], const device float *hsr [[buffer(15)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sfl_eta(P,int(g.x),int(g.y),eta0,el0,etas,els,etao,elo,wet,FEx,FEy,KL,rdx,rdy,met,wvf);
+    sfl_eta(P,int(g.x),int(g.y),eta0,el0,etas,els,etao,elo,wet,FEx,FEy,KL,rdx,rdy,met,wvf,hsr);
 }
 
 kernel void k_wetdry_a(constant sfl_par &P [[buffer(0)]],
@@ -374,10 +375,10 @@ kernel void k_sis_rhs(constant sfl_par &P [[buffer(0)]],
                   device float *bd [[buffer(11)]], const device float *rdx [[buffer(12)]],
                   const device float *rdy [[buffer(13)]], const device float *edx [[buffer(14)]],
                   const device float *edy [[buffer(15)]], const device float *met [[buffer(16)]],
-                  const device float *wvs [[buffer(17)]], 
+                  const device float *wvs [[buffer(17)]], const device float *hsr [[buffer(18)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_rhs(P,int(g.x),int(g.y),eta,el,qxe,qye,qxn,qyn,ax,ay,res,rr,bd,rdx,rdy,edx,edy,met,wvs);
+    sis_rhs(P,int(g.x),int(g.y),eta,el,qxe,qye,qxn,qyn,ax,ay,res,rr,bd,rdx,rdy,edx,edy,met,wvs,hsr);
 }
 
 kernel void k_sis_xqnew(constant sfl_par &P [[buffer(0)]],
@@ -411,9 +412,10 @@ kernel void k_sis_eta(constant sfl_par &P [[buffer(0)]],
                   const device float *rdx [[buffer(11)]], const device float *rdy [[buffer(12)]],
                   const device float *met [[buffer(13)]],
                   const device float *wvs [[buffer(14)]], const device float *stq [[buffer(15)]],
+                  const device float *hsr [[buffer(16)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_eta(P,int(g.x),int(g.y),eta,el,dep,qx,qy,qxn,qyn,etao,elo,deta,rdx,rdy,met,wvs,stq);
+    sis_eta(P,int(g.x),int(g.y),eta,el,dep,qx,qy,qxn,qyn,etao,elo,deta,rdx,rdy,met,wvs,stq,hsr);
 }
 
 kernel void k_sis_xmom(constant sfl_par &P [[buffer(0)]],
@@ -1429,10 +1431,10 @@ kernel void k_sis_xflux_rk(constant sfl_par &P [[buffer(0)]],
                   const device float *dpx [[buffer(15)]], const device float *edx [[buffer(16)]],
                   const device float *vhs [[buffer(17)]], const device float *vh0 [[buffer(18)]],
                   const device float *met [[buffer(19)]], const device float *cg [[buffer(20)]],
-                  const device float *ed [[buffer(21)]],
+                  const device float *ed [[buffer(21)]], const device float *dep [[buffer(22)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_xflux_rk(P,int(g.x),int(g.y),eta,el,U,V,uhs,uh0,fwc,alx,hx,qxo,qxn,fxu,fxv,cx,dpx,edx,vhs,vh0,met,cg,ed);
+    sis_xflux_rk(P,int(g.x),int(g.y),eta,el,U,V,uhs,uh0,fwc,alx,hx,qxo,qxn,fxu,fxv,cx,dpx,edx,vhs,vh0,met,cg,ed,dep);
 }
 
 kernel void k_sis_yflux_rk(constant sfl_par &P [[buffer(0)]],
@@ -1446,10 +1448,10 @@ kernel void k_sis_yflux_rk(constant sfl_par &P [[buffer(0)]],
                   const device float *dpy [[buffer(15)]], const device float *edy [[buffer(16)]],
                   const device float *uhs [[buffer(17)]], const device float *uh0 [[buffer(18)]],
                   const device float *met [[buffer(19)]], const device float *cg [[buffer(20)]],
-                  const device float *ed [[buffer(21)]],
+                  const device float *ed [[buffer(21)]], const device float *dep [[buffer(22)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sis_yflux_rk(P,int(g.x),int(g.y),eta,el,U,V,vhs,vh0,fwc,aly,hy,qyo,qyn,fyu,fyv,cy,dpy,edy,uhs,uh0,met,cg,ed);
+    sis_yflux_rk(P,int(g.x),int(g.y),eta,el,U,V,vhs,vh0,fwc,aly,hy,qyo,qyn,fyu,fyv,cy,dpy,edy,uhs,uh0,met,cg,ed,dep);
 }
 
 kernel void k_sis_wd_rows(constant sfl_par &P [[buffer(0)]],
@@ -2190,10 +2192,10 @@ kernel void k_sgs_eta(constant sfl_par &P [[buffer(0)]],
                   device float *dpe [[buffer(15)]], device float *em [[buffer(16)]],
                   const device float *ci [[buffer(17)]], const device float *cv [[buffer(18)]],
                   const device uchar *fl [[buffer(19)]], device uchar *w0 [[buffer(20)]],
-                  device uchar *w1 [[buffer(21)]],
+                  device uchar *w1 [[buffer(21)]], const device float *hsr [[buffer(22)]],
                   uint2 g [[thread_position_in_grid]])
 {
-    sgs_eta(P,int(g.x),int(g.y),eta,el,qx,qy,qxn,qyn,etao,elo,deta,rdx,rdy,stq,owe,wl,dpe,em,ci,cv,fl,w0,w1);
+    sgs_eta(P,int(g.x),int(g.y),eta,el,qx,qy,qxn,qyn,etao,elo,deta,rdx,rdy,stq,owe,wl,dpe,em,ci,cv,fl,w0,w1,hsr);
 }
 
 kernel void k_sfl_qout(constant sfl_par &P [[buffer(0)]],
@@ -2203,6 +2205,18 @@ kernel void k_sfl_qout(constant sfl_par &P [[buffer(0)]],
                   device float *qo [[buffer(7)]], uint2 g [[thread_position_in_grid]])
 {
     sfl_qout(P,int(g.x),int(g.y),s,eta,el,wet,FEx,FEy,qo);
+}
+
+kernel void k_sfl_hsink(constant sfl_par &P [[buffer(0)]],
+                  device float *eta [[buffer(1)]], device float *el [[buffer(2)]],
+                  const device float *dep [[buffer(3)]], const device float *hsr [[buffer(4)]],
+                  device float *hyp [[buffer(5)]], device float *wl [[buffer(6)]],
+                  device float *dpe [[buffer(7)]], const device float *ci [[buffer(8)]],
+                  const device float *cv [[buffer(9)]], device float *em [[buffer(10)]],
+                  device uchar *w0 [[buffer(11)]], device uchar *w1 [[buffer(12)]],
+                  uint2 g [[thread_position_in_grid]])
+{
+    sfl_hsink(P,int(g.x),int(g.y),eta,el,dep,hsr,hyp,wl,dpe,ci,cv,em,w0,w1);
 }
 
 kernel void k_sgs_xuf(constant sfl_par &P [[buffer(0)]],

@@ -22,6 +22,7 @@ Architect: Hans Bihs
 
 #include"outflow_level.h"
 #include"sflow_momentum_SI.h"
+#include"hydro_sflow.h"
 #include"sflow_device.h"
 #include"lexer.h"
 #include"fdm2D.h"
@@ -59,6 +60,12 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
         double eta,wl,u,v,uh,vh,q;
         int wet;
         pdev->si_edge_get(side,m,eta,wl,u,v,uh,vh,wet,q);
+
+            // REEF3D::HYDRO: the film of a dry cell to the last digit (bc_setup: dry by its water column, the depth from
+            // the sum of the level and the bed has a round-off that opened the faces of a free outfall)
+            if(hydro_sflow::wetting(p) && wl<=p->A244*(1.0+1.0e-6))
+            wl = MIN(wl,p->A244);
+
 
         b->eta(i,j) = eta;
         b->WL(i,j) = wl;
@@ -236,4 +243,31 @@ void sflow_momentum_SI::device_edges(lexer *p, fdm2D *b, ghostcell *pgc, sflow_d
     }
 
     qini = true;
+}
+
+// the discharges over the open boundaries of the step the device just made, theta weighted (as eta_update): qx, qy of the
+// boundary faces still hold q^n
+bool sflow_momentum_SI::device_flows(lexer *p, fdm2D *b, sflow_device *pdev, double &qin, double &qout)
+{
+    qin = qout = 0.0;
+
+    for(const bc_face &f : bcf)
+    {
+    const bool xf = (f.cs==1 || f.cs==4);
+    const int side = f.cs==1 ? 1 : (f.cs==4 ? 2 : (f.cs==3 ? 3 : 4));
+    const double qn = xf ? qx(f.fi,f.fj) : qy(f.fi,f.fj);
+    const double q = f.s*(theta*pdev->si_edge_q(side,xf ? f.j : pdev->dev_i(f.i)) + (1.0-theta)*qn)*f.ds;
+
+        if(q>0.0)
+        qin += q;
+
+        else
+        qout -= q;
+
+        // REEF3D::HYDRO coupled (R 100 2): the outflow volume of the boundary cell, returned to the catchment model
+        if(q<0.0 && b->hydro!=nullptr && b->hydro->cpl)
+        b->hydro->Bq(f.i,f.j) -= q*p->dt;
+    }
+
+    return true;
 }

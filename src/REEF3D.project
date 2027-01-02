@@ -2359,6 +2359,7 @@
         <File Name="sflow_device_hull.cpp"/>
         <File Name="sflow_device_struc.cpp"/>
         <File Name="sflow_device_sub.cpp"/>
+        <File Name="sflow_device_hydro.cpp"/>
         <File Name="sflow_device_nh.cpp"/>
         <File Name="sflow_device_metal.cpp"/>
         <VirtualDirectory Name="Turbulence">
@@ -3358,6 +3359,7 @@
         <File Name="hydro_sewer_section.cpp"/>
         <File Name="hydro_sflow_leaves.cpp"/>
         <File Name="hydro_sflow_ground.cpp"/>
+        <File Name="hydro_sflow_device.cpp"/>
         <File Name="hydro_sflow_sewer.cpp"/>
       </VirtualDirectory>
       <VirtualDirectory Name="Multiphase">

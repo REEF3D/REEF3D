@@ -393,6 +393,7 @@ void hydro_couple::sources(lexer *p, fdm2D *b, ghostcell *pgc, const vector<doub
     });
 
     b->hydro->qcpl=pgc->globalsum(v);
+    b->hydro->dcnew=true;
 
     if(b->hydro->sewer!=nullptr)
     b->hydro->sewer->rivers(qe,1.0);
@@ -448,6 +449,11 @@ void hydro_couple::budget(lexer *p, fdm2D *b, ghostcell *pgc)
     cout<<"HYDRO coupled: t = "<<hc->t<<" s, to SFLOW "<<hc->Vto<<" m3, residual "<<res<<" m3"<<endl;
 }
 
+bool hydro_couple::due(lexer *p) const
+{
+    return p->simtime>=tnext-1.0e-9*hc->dt;
+}
+
 void hydro_couple::step(lexer *p, fdm2D *b, ghostcell *pgc)
 {
     // river start state: the steady sources with a cosine ramp over the first half
@@ -459,13 +465,14 @@ void hydro_couple::step(lexer *p, fdm2D *b, ghostcell *pgc)
         {
             H.C(i,j)=f*Cw[q];
         });
+        b->hydro->dcnew=true;
         b->hydro->qcpl=f*qw;
 
         if(b->hydro->sewer!=nullptr)
         b->hydro->sewer->rivers(qwn,f);
     }
 
-    if(p->simtime>=tnext-1.0e-9*hc->dt)
+    if(due(p))
     {
         if(!started)
         start_budget(p,b,pgc);

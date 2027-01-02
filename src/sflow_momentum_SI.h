@@ -117,6 +117,7 @@ public:
     // SFLOW on a device (N 60, sflow_device_si.cpp): the open boundaries of a step, set here from the cells along
     // the edges with bc_setup and handed to the device (sflow_momentum_SI_device.cpp)
     void device_edges(lexer*, fdm2D*, ghostcell*, sflow_device*) override;
+    bool device_flows(lexer*, fdm2D*, sflow_device*, double&, double&) override;
     void water_column(lexer*, fdm2D*) override;      // REEF3D::HYDRO losses: WLk = WL
     bool boundary_flow(double &qin, double &qout) override { qin = Qin;  qout = -Qout;  return true; }
     void ckpt_fields(const std::function<void(const char*, char, double*)> &fd, const std::function<void(const char*, char, int*)> &fi) override
