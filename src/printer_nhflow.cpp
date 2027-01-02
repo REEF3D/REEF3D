@@ -411,8 +411,8 @@ void printer_nhflow::start(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow *pflow, 
             pforce[n]->start(p,d,pgc);
 
 
-    // ALE force
-    if(p->count>0 && p->count%p->P80==0)
+    // ALE force: calculated every step, written every P 80 steps
+    if(p->count>0)
         for(n=0;n<p->P85;++n)
             pforce_ale[n]->start(p,d,pgc);
 

@@ -93,7 +93,8 @@ void fnpf_print_kinematics::start(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         // calculate kinematics
         kinematics_calc(p,c,pgc);
         
-        // print kinematics
+        // print kinematics: every P 80 steps
+        if(p->count%p->P80==0)
         print_kinematics(p,c,pgc);
     }
 }

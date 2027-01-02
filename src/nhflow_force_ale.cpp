@@ -93,6 +93,10 @@ void nhflow_force_ale::start(lexer *p, fdm_nhf *d, ghostcell *pgc)
         Fx = Fy = 0.0;
     }
 
+    // every step for the acceleration, written every P 80 steps
+    if(p->count%p->P80!=0)
+    return;
+
     // Sum up to distribute forces
     Fx = pgc->globalsum(Fx);
     Fy = pgc->globalsum(Fy);
