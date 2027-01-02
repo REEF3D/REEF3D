@@ -77,7 +77,7 @@ void fnpf_print_kinematics::ckpt_state(std::vector<double> &v, ghostcell *pgc)
 
 void fnpf_print_kinematics::ckpt_restore(const std::vector<double> &v, size_t &k)
 {
-    gauge_ckpt_get(v,k,here(),{{un,nk},{vn,nk},{&etan,1}});
+    last = gauge_ckpt_get(v,k,here(),{{un,nk},{vn,nk},{&etan,1}});
 }
 
 void fnpf_print_kinematics::start(lexer *p, fdm_fnpf *c, ghostcell *pgc)
@@ -93,8 +93,10 @@ void fnpf_print_kinematics::start(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         // calculate kinematics
         kinematics_calc(p,c,pgc);
         
-        // print kinematics: every P 80 steps
-        if(p->count%p->P80==0)
+        // print kinematics: every P 80 steps, not the first step (no velocities before it, so no acceleration)
+        if(last && p->count%p->P80==0)
         print_kinematics(p,c,pgc);
+
+        last = true;
     }
 }

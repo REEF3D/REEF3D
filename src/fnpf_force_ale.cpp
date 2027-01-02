@@ -71,7 +71,7 @@ void fnpf_force_ale::ckpt_state(std::vector<double> &v, ghostcell *pgc)
 
 void fnpf_force_ale::ckpt_restore(const std::vector<double> &v, size_t &k)
 {
-    gauge_ckpt_get(v,k,here(),{{un,nk},{vn,nk},{&etan,1}});
+    last = gauge_ckpt_get(v,k,here(),{{un,nk},{vn,nk},{&etan,1}});
 }
 
 void fnpf_force_ale::start(lexer *p, fdm_fnpf *c, ghostcell *pgc)
@@ -90,8 +90,12 @@ void fnpf_force_ale::start(lexer *p, fdm_fnpf *c, ghostcell *pgc)
         Fx = Fy = 0.0;
     }
 
+    // the first step has no velocities before it, so no acceleration: not written
+    const bool first = !last;
+    last = true;
+
     // every step for the acceleration, written every P 80 steps
-    if(p->count%p->P80!=0)
+    if(first || p->count%p->P80!=0)
     return;
 
     // Sum up to distribute forces
