@@ -1161,8 +1161,9 @@ void nhflow_amr::crest_mask()
         int oi, oj;
         goff(g,oi,oj);
 
-        for(int ii=0; ii<q->knox; ++ii)
-        for(int jj=0; jj<q->knoy; ++jj)
+        // with the ghost cells: an edge of a patch next to a partition boundary is seen by both ranks
+        for(int ii=q->imin; ii<q->imin+q->imax; ++ii)
+        for(int jj=(q->j_dir==1 ? q->jmin : 0); jj<(q->j_dir==1 ? q->jmin+q->jmax : q->knoy); ++jj)
         {
             const int I = ii+oi, J = jj+oj;
 
