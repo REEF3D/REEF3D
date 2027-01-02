@@ -24,6 +24,7 @@ Author: Hans Bihs
 #include"lexer.h"
 #include"fdm.h"
 #include"ghostcell.h"
+#include"host_threads.h"
 
 void iowave::u_relax(lexer *p, fdm *a, ghostcell *pgc, field& uvel)
 {
@@ -260,30 +261,48 @@ void iowave::p_relax(lexer *p, fdm *a, ghostcell *pgc, field& press)
     
     // Numerical Beach, Zone 2: by columns, the distance and the factor are those of the column
     if(p->B99==1||p->B99==2||beach_relax==1)
-    ZCOLLOOP
     {
-        db = distbeach(p);
-        
-        if(db<1.0e20)
-        {
-        const double rn = relax4_nb(i,j);
-        const double g = fabs(p->W22);
         const bool curv = (p->G502!=0);     // z of the point is not that of its layer
-        double *pr = &press(i,j,0);
-        const double *ro = &a->ro(i,j,0);
+        const double g = fabs(p->W22);
         const double *zp = p->ZP + marge;
-        k = 0;
-        const int *fl = p->flag4 + IJK;
         
-            for(int kc=0; kc<p->knoz; ++kc)
-            if(fl[kc]>0)
+        // the caches of the distances
+        if(dbcache==nullptr)
+        dist_cache_build(p);
+        
+        auto part = [&](int n0, int n1)
+        {
+            for(int n=n0; n<n1; ++n)
             {
-            const double zc = curv ? (k=kc, p->pos_z()) : zp[kc];
-            pr[kc] = (1.0-rn)*((p->phimean - zc)*ro[kc]*g) + rn*pr[kc];
+                const int ic = zc_i[size_t(n)], jc = zc_j[size_t(n)];
+                const long ij = long(ic-p->imin)*p->jmax + (jc-p->jmin);
+                
+                if(!(dbcache[ij]<1.0e20))
+                continue;
+                
+                const long q = ij*p->kmax - p->kmin;
+                const double rn = relax4_nb.V[ij];
+                double *pr = press.V + q;
+                const double *ro = a->ro.V + q;
+                const int *fl = p->flag4 + q;
+                
+                for(int kc=0; kc<p->knoz; ++kc)
+                if(fl[kc]>0)
+                {
+                const double zc = curv ? (i=ic, j=jc, k=kc, p->pos_z()) : zp[kc];
+                pr[kc] = (1.0-rn)*((p->phimean - zc)*ro[kc]*g) + rn*pr[kc];
+                }
             }
-        }
+        };
+        
+        // in threads (N 60 on one rank); with G 50 2 pos_z() goes by i, j, k
+        if(curv)
+        part(0,int(zc_i.size()));
+        
+        else
+        host_par_if(int(zc_i.size()),long(zc_i.size())*p->knoz,part);
     }
-
+    
 p->wavecalctime+=pgc->timer()-starttime;		
 }
 
@@ -291,47 +310,69 @@ void iowave::phi_relax(lexer *p, ghostcell *pgc, field& f)
 {
     starttime=pgc->timer();
     
-    count=0;
     if(!zc_built) zonecol_build(p);
     const double rmp = ramp(p);
     const bool curv = (p->G502!=0);     // z of the point is not that of its layer
+    const double *zp = p->ZP + marge;
+    
+    // the level of the wave by columns (wavegen_precalc_relax), or the value of every cell (lsval)
+    const bool bycol = (zc_level.size()==zc_i.size());
+    
+    // the caches of the distances
+    if(dgcache==nullptr || dbcache==nullptr)
+    dist_cache_build(p);
+    
+    count=0;
     
     // by columns: the distances and the factors are those of the column
-    ZCOLLOOP
+    auto part = [&](int n0, int n1)
     {
-        dg = distgen(p);    
-        db = distbeach(p);
-        
-        const bool gen = (p->B98==2 && h_switch==1 && dg<1.0e20);
-        // every beach zone (B 99 1 / 2, B 107, B 520 method 2), as the velocities
-        const bool beach = ((p->B99==1||p->B99==2||beach_relax==1) && db<1.0e20);
-        const double rw = relax4_wg(i,j);
-        const double rn = relax4_nb(i,j);
-        const double et = eta(i,j);
-        const double *zp = p->ZP + marge;
-        double *fc = &f(i,j,0);
-        k = 0;
-        const int *fl = p->flag4 + IJK;
-        
-        for(int kc=0; kc<p->knoz; ++kc)
-        if(fl[kc]>0)
+        for(int n=n0; n<n1; ++n)
         {
-            // Wave Generation, Zone 1
-            // the ramp (B 101) acts on the wave elevation only: lsval = eta + phimean - z
-            if(gen)
-            {
-            fc[kc] = (1.0-rw)*(lsval[count] - (1.0-rmp)*et) + rw*fc[kc];
-            ++count;
-            }
+            const int ic = zc_i[size_t(n)], jc = zc_j[size_t(n)];
+            const long ij = long(ic-p->imin)*p->jmax + (jc-p->jmin);
             
-            // Numerical Beach, Zone 2
-            if(beach)
+            const bool gen = (p->B98==2 && h_switch==1 && dgcache[ij]<1.0e20);
+            // every beach zone (B 99 1 / 2, B 107, B 520 method 2), as the velocities
+            const bool beach = ((p->B99==1||p->B99==2||beach_relax==1) && dbcache[ij]<1.0e20);
+            
+            if(!gen && !beach)
+            continue;
+            
+            const long q = ij*p->kmax - p->kmin;
+            const double rw = relax4_wg.V[ij];
+            const double rn = relax4_nb.V[ij];
+            const double et = eta.V[ij];
+            const double level = (gen && bycol) ? zc_level[size_t(n)] : 0.0;
+            double *fc = f.V + q;
+            const int *fl = p->flag4 + q;
+            
+            for(int kc=0; kc<p->knoz; ++kc)
+            if(fl[kc]>0)
             {
-            const double zc = curv ? (k=kc, p->pos_z()) : zp[kc];
-            fc[kc] = (1.0-rn) * (p->phimean-zc) + rn*fc[kc];
+                const double zc = curv ? (i=ic, j=jc, k=kc, p->pos_z()) : zp[kc];
+                
+                // Wave Generation, Zone 1
+                // the ramp (B 101) acts on the wave elevation only: lsval = eta + phimean - z
+                if(gen)
+                {
+                const double lsv = bycol ? level-zc : lsval[count++];
+                fc[kc] = (1.0-rw)*(lsv - (1.0-rmp)*et) + rw*fc[kc];
+                }
+                
+                // Numerical Beach, Zone 2
+                if(beach)
+                fc[kc] = (1.0-rn) * (p->phimean-zc) + rn*fc[kc];
             }
         }
-    }
+    };
+    
+    // in threads (N 60 on one rank) where no column needs what the one before it counted
+    if(curv || !bycol)
+    part(0,int(zc_i.size()));
+    
+    else
+    host_par_if(int(zc_i.size()),long(zc_i.size())*p->knoz,part);
     
     p->wavecalctime+=pgc->timer()-starttime;
 }
