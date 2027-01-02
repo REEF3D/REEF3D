@@ -2570,6 +2570,8 @@ void nhflow_amr::regrid_prepare(ghostcell *pgc)
 
     if(!dev_state && si_regrids())
     si_regrid_cover(pgc);
+    if(!dev_state && si_regrids_acc())
+    si_regrid_acc_cover(pgc);
 }
 
 // the patches change: with the step on a device its whole state now
@@ -2594,6 +2596,8 @@ void nhflow_amr::regrid_change(ghostcell *pgc)
 
     if(si_regrids())
     si_regrid_cover(pgc);
+    if(si_regrids_acc())
+    si_regrid_acc_cover(pgc);
 }
 
 void nhflow_amr::regrid_static(ghostcell *pgc)
@@ -2842,6 +2846,10 @@ void nhflow_amr::regrid_state(ghostcell *pgc, vector<reefamr_patch*> &oldP)
         // the semi-implicit step with the non-hydrostatic pressure: its state
         if(si_regrids())
         si_regrid_state(pgc,l,oldP);
+
+        // the semi-implicit step: the acceleration of the step before
+        if(si_regrids_acc())
+        si_regrid_acc(pgc,l,oldP);
     }
 }
 

@@ -804,9 +804,9 @@ private:
     double theta, g;
     int rk, wd_iter, wd_cells, gcval_eta;
     bool onestep = false;
-    bool tl2 = false;          // second-order time levels of the nonlinear terms (one grid, blocks; no G 1, no A 549 1)
-    bool tp2 = false;          // the estimate pass for the advecting transport without tl2 (refined
-                               // grids): the passes of tl2 with the other time levels of the step before
+    bool tl2 = false;          // second-order time levels of the nonlinear terms (not with A 549 1)
+    bool tp2 = false;          // the estimate pass for the advecting transport without tl2 (blockform):
+                               // the passes of tl2 with the other time levels of the step before
     double *accU = nullptr, *accV = nullptr, *accW = nullptr;    // tl2: the implicit acceleration of the step before
     double *vaU = nullptr, *vaV = nullptr, *vaW = nullptr;       // A 510 11 with tl2: its vertical-advection part (col_va)
     double *FSx = nullptr, *FSy = nullptr;    // tl2: the sources of the last predictor stage (wind, Coriolis, ...; the wall sides)
