@@ -1323,6 +1323,43 @@ CFK_INL void cfk_prow(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
     c[4] = 1/(cfk_pfg(P,F,i,j,k,0,0,1)*F[P.aP2 + k+P.mg]*dzn);
     c[5] = 1/(cfk_pfg(P,F,i,j,k,0,0,-1)*F[P.aP2 + k-1+P.mg]*dzn);
 
+    // closed solids and bed (D 32, D 1 2): the open fraction of the faces to the cells of the domain
+    const device sfr *ax = F + P.aSX + q;
+    const device sfr *ay = F + P.aSY + q;
+    const device sfr *az = F + P.aSZ + q;
+
+    if(P.dapp==1)
+    {
+    sfr o[6];
+    o[0] = ax[0];
+    o[1] = ax[-P.si];
+    o[2] = ay[0];
+    o[3] = ay[-P.sj];
+    o[4] = az[0];
+    o[5] = az[-1];
+    int open = 0;
+
+        for(int m=0; m<6; ++m)
+        if((((mn|md)>>m)&1)==0)
+        {
+        c[m] = c[m]*o[m];
+
+        if(o[m]>0)
+        open = 1;
+        }
+
+        // no open face to a cell of the domain: the row 1 x = 0
+        if(open==0)
+        {
+        G[P.rP + r] = 1;
+        for(int m=1; m<7; ++m)
+        G[P.rP + m*P.rD + r] = 0;
+        G[P.rF + r] = 0;
+        A[r] = 0;
+        return;
+        }
+    }
+
     sfr d = c[0] + c[1] + c[2] + c[3] + c[4] + c[5];
 
     for(int m=0; m<6; ++m)
@@ -1358,6 +1395,15 @@ CFK_INL void cfk_prow(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
     if(P.first==1)
     {
     G[P.rF + r] = float(F[P.aX0 + q]);
+    return;
+    }
+
+    if(P.dapp==1)
+    {
+    const sfr da = (ax[0]*F[P.aU + q] - ax[-P.si]*F[P.aU + q-P.si])/dxn + (ay[0]*F[P.aV + q] - ay[-P.sj]*F[P.aV + q-P.sj])/dyn
+                 + (az[0]*F[P.aW + q] - az[-1]*F[P.aW + q-1])/dzn;
+
+    G[P.rF + r] = float(-da*P.rdt);
     return;
     }
 
@@ -1410,18 +1456,28 @@ CFK_INL void cfk_pvel(CFK_TP P, int g, device sfr *F, device cfk_u8 *B)
     F[P.aPG + q] = F[P.aPG + q] + pc;
     }
 
+    // (a closed face, D 32, D 1 2: 0)
+    if((mc&2)==2 && P.dapp==1 && F[P.aSX + q]<=0)
+    F[P.aU + q] = 0;
+    else
     if((mc&2)==2)
     {
     const sfr pe = G[P.rU + cfk_prm(P,i+1,j,k)];
     F[P.aU + q] = F[P.aU + q] - P.dtu*((P.pgr==3) ? cfk_ggr(P,f[0],f[P.si],pc,pe) : pe-pc)/(F[P.aP0 + i+P.mg]*cfk_pfg(P,F,i,j,k,1,0,0));
     }
 
+    if((mc&4)==4 && P.dapp==1 && F[P.aSY + q]<=0)
+    F[P.aV + q] = 0;
+    else
     if((mc&4)==4)
     {
     const sfr pe = G[P.rU + cfk_prm(P,i,j+1,k)];
     F[P.aV + q] = F[P.aV + q] - P.dtu*((P.pgr==3) ? cfk_ggr(P,f[0],f[P.sj],pc,pe) : pe-pc)/(F[P.aP1 + j+P.mg]*cfk_pfg(P,F,i,j,k,0,1,0));
     }
 
+    if((mc&8)==8 && P.dapp==1 && F[P.aSZ + q]<=0)
+    F[P.aW + q] = 0;
+    else
     if((mc&8)==8)
     {
     const sfr pe = G[P.rU + cfk_prm(P,i,j,k+1)];

@@ -217,6 +217,8 @@ bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, fi
 
     vel_setup(p,a,pgc,uvel,vvel,wvel,alpha);
     }
+    // D 1 2: the open fractions of the faces at the solids and the bed
+    solid_aperture_update(p,a,pgc);
     prj_lap(PT_SETUP);
 
     if(!pdev->rows(p,a,pgc,uvel,vvel,wvel,alpha))
@@ -264,6 +266,9 @@ bool pjm_corr::device_start(fdm *a, lexer *p, poisson *ppois, ghostcell *pgc, fi
     if(!gfm_single(p))
     reference_start(p,a,pgc);
     cfd_host_start4(p,pgc,a->press,gcval_press);
+
+    // D 1 2: the pressure of the cells inside the solids from the fluid
+    solid_press_extend(p,a,pgc,a->press,gcval_press);
 
     // (the pressure inside the floating bodies, as in amr_finish)
     if(body_press_on(p))

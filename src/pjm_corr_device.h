@@ -74,6 +74,11 @@ using namespace std;
 // level 0 after the kernel (share_rows, as poisson_pcorr), and takes their velocity back by that share after the
 // correction (share_velocities, as pjm_corr::ucorr).
 //
+// Closed solids and bed (D 32 1, 2; the open fractions of D 1 2): the host makes the open fraction of every face
+// (solid_closed.h) when the solids change and sends it, 0 a closed face. The kernels take it in the couplings and the
+// divergence, and set the velocity of a closed face to 0 (dapp 1). A region the solids close off, without a fixed pressure or a
+// free surface, gets its level in one cell (pins, as poisson_regions.h).
+//
 // The solve is one V-cycle per iteration with the residual minimised (reefmg_device::set_method), on levels down to one
 // column whose coarse rows keep the distance of a fixed pressure (set_sides); where it does not get on,
 // BiCGStab from the start. REEF3D_CFD_DEVICE_PSOLVE=0: BiCGStab on the levels of REEFMG, as on the CPU.
@@ -83,7 +88,7 @@ using namespace std;
 //
 // Not covered, the projection of the host runs (use() and masks() print the reason once): more than one
 // rank, 2D, the mesh refinement, periodic sides, another density than the two-phase one of the level set,
-// compressible air (W 30, W 32), the closed air pockets F 41 2, the single phase with floating bodies, X 49 2, closed faces in solids (D 32, D 1 2), a
+// compressible air (W 30, W 32), the closed air pockets F 41 2, the single phase with floating bodies, X 49 2, a
 // porous medium, patch outlets, CPM coupling, the three-phase slide.
 // REEF3D_CFD_DEVICE_PROJECTION=0: the projection of the host.
 // REEF3D_CFD_DEVICE_PCHECK=1: the host makes its matrix and right-hand side as well, and the largest
@@ -137,6 +142,17 @@ private:
     void shares(lexer*, fdm*);
     void share_rows(lexer*, fdm*);
     void share_velocities(bool after);
+
+    // D 32, D 1 2: the open fraction of the faces on the device, the closed regions without a fixed pressure
+    void fractions(lexer*, fdm*);
+    void pins(lexer*, fdm*);
+    bool walls = false, wallsnew = true;
+    long oAP[3]={};
+    unsigned long long apsum = 0;
+    std::vector<double> bedn;
+    std::vector<std::vector<long> > region;   // the cells of these regions, in the order of the kernels
+    std::vector<size_t> dry;                  // the single phase: a cell of the region that was in the air
+    int npin = 0, npinsaid = 0;
 
     int unit_run(lexer*, fdm*, int qn, const unit_vel&, field &P, field *const *own);
     std::vector<float> ukeep[6];          // the pressures of the last unit solves on level 0
