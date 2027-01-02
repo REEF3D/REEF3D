@@ -35,8 +35,20 @@ Architect: Hans Bihs
 #define RST __restrict__
 
 typedef double vd2 __attribute__((vector_size(16),aligned(8),may_alias));
+typedef float vf8 __attribute__((vector_size(32),aligned(4),may_alias));
 
 //  sum of x^2 in eight partial sums
+static inline double square(const float *RST x, int n)
+{
+    vf8 a=vf8{};
+    int j=0;
+    for(;j+8<=n;j+=8) {const vf8 p=*(const vf8*)(x+j); a+=p*p;}
+    double e=0.0;
+    for(int m=0;m<8;++m) e+=double(a[m]);
+    for(;j<n;++j) e+=double(x[j])*double(x[j]);
+    return e;
+}
+
 static inline double square(const double *RST x, int n)
 {
     vd2 a=vd2{},b=vd2{},c=vd2{},d=vd2{};
@@ -153,11 +165,17 @@ fnpf_laplace_planes::fnpf_laplace_planes(lexer *p, fdm_fnpf *c, ghostcell *pgc)
     }
     gb  = new slice4(p);
 
-    T.assign(size_t(3)*(nz+2)*nr,0.0);
-    X.assign(size_t(3)*nz*nr,0.0);
+    mg.wet(lean);
+    T.assign(size_t(3)*nz*nw,0.0f);
+    bt.assign(size_t(6)*nw,0.0f);
+    X.assign(size_t(6)*(size_t(nz)*mg.colour_row()+16)+16,0.0f);
+    X2.assign(size_t(8)*nw+64,0.0);
     N.assign(size_t(nz)*nr,0.0);
-    R.assign(size_t(nz)*nr,0.0);
-    w.assign(size_t(16)*nr,0.0);
+    R.assign(size_t(nz)*nr,0.0f);
+    w.assign(size_t(12)*nr,0.0);
+    wf.assign(size_t(6)*nr,0.0f);
+    wb.assign(nw,0.0);
+    zero.assign(nr,0.0f);
     fb.assign(size_t(nx+2)*nr,0.0);
 
     if(p->mpirank==0)
@@ -171,21 +189,43 @@ fnpf_laplace_planes::~fnpf_laplace_planes()
     delete gb;
 }
 
-//  rows k = -1 .. nz of plane i, j = -1 .. ny
-void fnpf_laplace_planes::load(const double *f, int ii, double *Tp) const
+//  Fi of plane i: the rows k = 0 .. nz-1, j = -1 .. ny, in single precision; the node below the bed and the surface in
+//  bot, top (not lean: lean has them in slices)
+void fnpf_laplace_planes::load(const double *f, int ii, float *Tp, double *bot, double *top) const
 {
-    const double *RST g=f+q0+ii*sI-1;
-    for(int j0=-1;j0<=ny;j0+=8)
+    const double *RST g=f+q0+ii*sI-sJ;
+    for(int j0=0;j0<nw;j0+=8)
     {
-        const int m=ny+1-j0<8?ny+1-j0:8;
-        for(int kk=0;kk<nz+2;++kk)
+        const int m=nw-j0<8?nw-j0:8;
+        for(int kk=0;kk<nz;++kk)
         {
             const double *RST x=g+j0*sJ+kk;
-            double *RST y=Tp+long(kk)*nr+j0+H;
-            if(m==8) for(int e=0;e<8;++e) y[e]=x[e*sJ];
-            else     for(int e=0;e<m;++e) y[e]=x[e*sJ];
+            float *RST y=Tp+long(kk)*nw+j0;
+            if(m==8) for(int e=0;e<8;++e) y[e]=float(x[e*sJ]);
+            else     for(int e=0;e<m;++e) y[e]=float(x[e*sJ]);
         }
     }
+    if(!lean)
+    for(int e=0;e<nw;++e) {bot[e]=g[e*sJ-1]; top[e]=g[e*sJ+nz];}
+}
+
+//  whether the last solution is still Fi (looked up along the middle of the block): then it is taken from there
+bool fnpf_laplace_planes::unchanged(const double *f) const
+{
+    if(last==nullptr)
+    return false;
+    double d=0.0,v=0.0;
+    for(int ii=0;ii<nx;++ii)
+    for(int e=0;e<2;++e)
+    {
+        const int jj=e==0?ny/2:(ii*7)%ny;
+        const double *x=f+q0+ii*sI+jj*sJ;
+        const float *g=last->data()+size_t(ii+1)*nz*nw+jj+1;
+        for(int kk=0;kk<nz;++kk) {const double y=double(g[long(kk)*nw])-x[kk]; d+=y*y; v+=x[kk]*x[kk];}
+    }
+    if(!(d<=1.0e-13*v))
+    return false;
+    return true;
 }
 
 //  the node below the bed of plane i in gb (fnpf_bed_update::bedbc_sig), from Fi at the bed (fb) of the planes i-1 .. i+1
@@ -289,16 +329,30 @@ void fnpf_laplace_planes::start_form(lexer *p, int s, int kind, double cf)
     used=form;
 }
 
-//  the entries of a kept solution around the block: those of the neighbour rank, zero beyond a wall. The solves do not
-//  correct them, and the polynomial of the start value, taken from its own results step after step, would let any
+//  the start value of a plane, entries o .. o+n-1: the polynomial, and wd times d
+void fnpf_laplace_planes::combine(float *RST g, long n, const float *RST d, size_t o) const
+{
+    float c[SVM];
+    const float *x[SVM];
+    for(int a=0;a<sn;++a) {c[a]=float(sc[a]); x[a]=sh[a]+o;}
+    const float v=wd;
+    const float *RST x0=x[0],*RST x1=x[1],*RST x2=x[2],*RST x3=x[3],*RST x4=x[sn>4?4:3],*RST x5=x[sn>5?5:3];
+    const float c0=c[0],c1=c[1],c2=c[2],c3=c[3],c4=sn>4?c[4]:0.0f,c5=sn>5?c[5]:0.0f;
+#define LP(t) for(long e=0;e<n;++e) g[e]=c0*x0[e]+c1*x1[e]+c2*x2[e]+c3*x3[e] t;
+    if(sn==4)      {if(d==nullptr) LP() else LP(+v*d[e])}
+    else if(sn==5) {if(d==nullptr) LP(+c4*x4[e]) else LP(+c4*x4[e]+v*d[e])}
+    else           {if(d==nullptr) LP(+c4*x4[e]+c5*x5[e]) else LP(+c4*x4[e]+c5*x5[e]+v*d[e])}
+#undef LP
+}
+
+//  the entries of a kept solution around the block: those of the neighbour rank, the cell itself beyond a wall. The solves
+//  do not correct them, and the polynomial of the start value, taken from its own results step after step, would let any
 //  difference grow without bound
 void fnpf_laplace_planes::halo(std::vector<float> &G)
 {
     const int np=nz*nw,ncol=(nx+2)*nz;
     MPI_Status st_;
     float *g=G.data();
-    if(wallS) std::fill(g,g+np,0.0f);
-    if(wallN) std::fill(g+size_t(nx+1)*np,g+size_t(nx+2)*np,0.0f);
     if(nbS!=MPI_PROC_NULL||nbN!=MPI_PROC_NULL)
     {
         MPI_Sendrecv(g+np,np,MPI_FLOAT,nbS,61,g+size_t(nx+1)*np,np,MPI_FLOAT,nbN,61,cart,&st_);
@@ -306,14 +360,15 @@ void fnpf_laplace_planes::halo(std::vector<float> &G)
     }
     if(hb.size()!=size_t(4)*ncol) hb.assign(size_t(4)*ncol,0.0f);
     float *s0_=hb.data(),*s1_=s0_+ncol,*r0_=s1_+ncol,*r1_=r0_+ncol;
+    for(int m=0;m<ncol;++m) {s0_[m]=r0_[m]=g[size_t(m)*nw+1]; s1_[m]=r1_[m]=g[size_t(m)*nw+ny];}
     if(nbE!=MPI_PROC_NULL||nbW!=MPI_PROC_NULL)
     {
-        for(int m=0;m<ncol;++m) {s0_[m]=g[size_t(m)*nw+1]; s1_[m]=g[size_t(m)*nw+ny];}
         MPI_Sendrecv(s0_,ncol,MPI_FLOAT,nbE,63,r1_,ncol,MPI_FLOAT,nbW,63,cart,&st_);
         MPI_Sendrecv(s1_,ncol,MPI_FLOAT,nbW,64,r0_,ncol,MPI_FLOAT,nbE,64,cart,&st_);
     }
-    //  (the buffers of a wall are zero)
     for(int m=0;m<ncol;++m) {g[size_t(m)*nw]=r0_[m]; g[size_t(m)*nw+ny+1]=r1_[m];}
+    if(wallS) std::memcpy(g,g+np,size_t(np)*sizeof(float));
+    if(wallN) std::memcpy(g+size_t(nx+1)*np,g+size_t(nx)*np,size_t(np)*sizeof(float));
 }
 
 void fnpf_laplace_planes::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f, slice &Fifsf, int kind, double cf, bool keep)
@@ -373,25 +428,39 @@ void fnpf_laplace_planes::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f
         fm=a[1]>0.0?a[0]/a[1]:0.0;
     }
 
-    //  three planes of Fi (k = -1 .. nz) and of the start value; again: the start value stands in G
-    auto TP=[&](int ii){return T.data()+size_t((ii+3)%3)*(nz+2)*nr;};
-    auto XP=[&](int ii){return X.data()+size_t((ii+3)%3)*nz*nr;};
+    //  Fi of the time level before: the last solution itself or planes of it from f; its surface and bed nodes as rows
+    const bool kept=last!=nullptr && lean && (slot>0 || unchanged(f));
+    auto src=[&](int ii){return (ii==-1&&wallS)?0:((ii==nx&&wallN)?nx-1:ii);};
+    auto TP=[&](int ii){return kept?last->data()+size_t(src(ii)+1)*nz*nw:T.data()+size_t((ii+3)%3)*nz*nw;};
+    auto TB=[&](int ii){return bt.data()+size_t((ii+3)%3)*2*nw;};
+    auto TT=[&](int ii){return bt.data()+size_t((ii+3)%3)*2*nw+nw;};
+    auto TD=[&](int ii){return X2.data()+size_t((ii+3)%3)*nw;};
+    //  the start value in the two colours of its planes, the surface value
+    const size_t cp=size_t(nz)*mg.colour_row();
+    auto XP=[&](int ii,int c){return X.data()+16+(size_t((ii+3)%3)*2+c)*(cp+16);};
+    auto XT=[&](int c){return X2.data()+size_t(3+2*c)*nw;};
     auto plane=[&](int ii)
     {
-        double *t=TP(ii);
-        const int is=(ii==-1&&wallS)?0:(ii==nx&&wallN)?nx-1:ii;
-        load(f,is,t);
+        const int is=src(ii);
+        float *t=T.data()+size_t((ii+3)%3)*nz*nw;
+        std::vector<double> &lo=wb;
+        double *up=TD(ii);
+        if(!kept) load(f,is,t,lo.data(),up);
         if(lean)
         {
-            const double *g=gb->V+s0+is*rJ,*e=Fifsf.V+s0+is*rJ;
-            std::memcpy(t+H-1,g-1,size_t(nw)*sizeof(double));
-            std::memcpy(t+size_t(nz+1)*nr+H-1,e-1,size_t(nw)*sizeof(double));
+            std::memcpy(lo.data(),gb->V+s0+is*rJ-1,size_t(nw)*sizeof(double));
+            std::memcpy(up,Fifsf.V+s0+is*rJ-1,size_t(nw)*sizeof(double));
         }
-        for(int kk=0;kk<nz+2;++kk)
+        if(wallE) {lo[0]=lo[1]; up[0]=up[1];}
+        if(wallW) {lo[nw-1]=lo[nw-2]; up[nw-1]=up[nw-2];}
+        float *RST b=TB(ii),*RST a=TT(ii);
+        for(int e=0;e<nw;++e) {b[e]=float(lo[e]); a[e]=float(up[e]);}
+        if(!kept)
+        for(int kk=0;kk<nz;++kk)
         {
-            double *y=t+long(kk)*nr;
-            if(wallE) y[H-1]=y[H];
-            if(wallW) y[H+ny]=y[H+ny-1];
+            float *y=t+long(kk)*nw;
+            if(wallE) y[0]=y[1];
+            if(wallW) y[nw-1]=y[nw-2];
         }
 
         float *g=&G[size_t(ii+1)*nz*nw];
@@ -406,12 +475,7 @@ void fnpf_laplace_planes::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f
         if(again) {}
         else
         if(sn==0)
-        for(int kk=0;kk<nz;++kk)
-        {
-            const double *RST x=t+long(kk+1)*nr+H-1;
-            float *RST y=g+long(kk)*nw;
-            for(int e=0;e<nw;++e) y[e]=float(x[e]);
-        }
+        std::memcpy(g,TP(ii),size_t(n)*sizeof(float));
         else
         if(sn==2)
         {
@@ -428,31 +492,18 @@ void fnpf_laplace_planes::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f
         }
         else
         {
-            const float a=float(sc[0]),b=float(sc[1]),d=float(sc[2]),q=float(sc[3]);
-            const float *RST x=sh[0]+o,*RST y=sh[1]+o,*RST z=sh[2]+o,*RST v=sh[3]+o;      // v: the place of g itself
-            if(wd==0.0f)
-            for(long e=0;e<n;++e) g[e]=a*x[e]+b*y[e]+d*z[e]+q*v[e];
-            else
-            {
-                const float *RST dd=D.data()+o;
-                const float c=wd;
-                for(long e=0;e<n;++e) g[e]=a*x[e]+b*y[e]+d*z[e]+q*v[e]+c*dd[e];
-            }
+            //  (the last one: the place of g itself)
+            combine(g,n,wd==0.0f?nullptr:D.data()+o,o);
         }
         if(dryp && sn>0 && !again)
         {
             //  a dry column keeps its Fi; one that was dry when a solution was kept starts from Fi as well
             const int *wt=p->wet+s0+is*rJ;
             for(int jj=-1;jj<=ny;++jj)
-            if(wt[jj]!=1) for(int kk=0;kk<nz;++kk) g[long(kk)*nw+jj+1]=float(t[long(kk+1)*nr+jj+H]);
+            if(wt[jj]!=1) for(int kk=0;kk<nz;++kk) g[long(kk)*nw+jj+1]=t[long(kk)*nw+jj+1];
         }
-        double *RST x=XP(ii);
-        for(int kk=0;kk<nz;++kk)
-        {
-            const float *RST y=g+long(kk)*nw;
-            double *RST z=x+long(kk)*nr+H-1;
-            for(int e=0;e<nw;++e) z[e]=double(y[e]);
-        }
+        float *const xc[2]={XP(ii,0),XP(ii,1)};
+        mg.split(ii,g,nw,-1,nw,nz,xc);
     };
 
     double sb=0.0,sbm=0.0,rr=0.0;
@@ -538,67 +589,67 @@ void fnpf_laplace_planes::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f
         }
         mg.plane_ready(i);
 
-        //  the right-hand side (explicit cross terms, the surface node) and the residual of the start value
-        const double *Tc=TP(i),*Tn=TP(i+1),*Ts=TP(i-1),*Xc=XP(i),*Xn=XP(i+1),*Xs=XP(i-1);
+        //  the right-hand side: the explicit cross terms, by differences of Fi; then the residual of the start value, which
+        //  takes the surface value in double
+        const float *Tc=TP(i),*Tn=TP(i+1),*Ts=TP(i-1);
+        float *RST fx=&wf[0],*RST fvx=&wf[nr],*RST fy=&wf[2*nr],*RST fvy=&wf[3*nr];
+        for(int e=0;e<ny;++e)
+        {
+            fx[e]=float(2.0*rxc*bxW[e+H]); fvx[e]=float(2.0*rxc*vx[e+H]);
+            fy[e]=float(2.0*ryc[e+H]*byW[e+H]); fvy[e]=float(2.0*ryc[e+H]*vy[e+H]);
+        }
         for(int kk=0;kk<nz;++kk)
         {
-            const double z=zn[kk],Ck=1.0/(dzn[kk]+dzn[kk-1]),Ak=1.0/(dzp[kk-1]*dzn[kk]),Bk=1.0/(dzp[kk-1]*dzn[kk-1]);
-            const double *RST fp=Tc+long(kk+2)*nr,*RST fd=Tc+long(kk)*nr;                 // k+1, k-1
-            const double *RST np=Tn+long(kk+2)*nr,*RST nd=Tn+long(kk)*nr,*RST sp=Ts+long(kk+2)*nr,*RST sd=Ts+long(kk)*nr;
-            const double *RST x=Xc+long(kk)*nr,*RST xn=Xn+long(kk)*nr,*RST xs=Xs+long(kk)*nr;
-            const double *RST xp=kk<nz-1?x+nr:x,*RST xm=kk>0?x-nr:x;
-            double *RST ro=R.data()+long(kk)*nr;
-            const double cx=2.0*rxc*Ck,cy=2.0*Ck;
+            const float z=float(zn[kk]),Ck=float(1.0/(dzn[kk]+dzn[kk-1]));
+            auto row=[&](const float *Tp,int ii,int k){return (k<0?TB(ii):(k==nz?TT(ii):Tp+long(k)*nw))+1;};
+            const float *RST fp=row(Tc,i,kk+1),*RST fd=row(Tc,i,kk-1);                              // k+1, k-1
+            const float *RST np=row(Tn,i+1,kk+1),*RST nd=row(Tn,i+1,kk-1),*RST sp=row(Ts,i-1,kk+1),*RST sd=row(Ts,i-1,kk-1);
+            float *RST ro=R.data()+long(kk)*nr+H;
 
             if(!dry)
-            for(int J=J0;J<J1;++J)
-            ro[J]=cx*(bxW[J]-z*vx[J])*(np[J]-sp[J]-nd[J]+sd[J])+cy*ryc[J]*(byW[J]-z*vy[J])*(fp[J+1]-fp[J-1]-fd[J+1]+fd[J-1]);
+            for(int e=0;e<ny;++e)
+            ro[e]=Ck*((fx[e]-z*fvx[e])*((np[e]-sp[e])-(nd[e]-sd[e]))+(fy[e]-z*fvy[e])*((fp[e+1]-fp[e-1])-(fd[e+1]-fd[e-1])));
             else
-            for(int J=J0;J<J1;++J)
+            for(int e=0;e<ny;++e)
             {
-                const double a1=mN[J]!=0.0?np[J]:fp[J],a2=mS[J]!=0.0?sp[J]:fp[J],a3=mN[J]!=0.0?nd[J]:fd[J],a4=mS[J]!=0.0?sd[J]:fd[J];
-                const double b1=mW[J]!=0.0?fp[J+1]:fp[J],b2=mE[J]!=0.0?fp[J-1]:fp[J],b3=mW[J]!=0.0?fd[J+1]:fd[J],b4=mE[J]!=0.0?fd[J-1]:fd[J];
-                ro[J]=on[J]*(cx*(bxW[J]-z*vx[J])*(a1-a2-a3+a4)+cy*ryc[J]*(byW[J]-z*vy[J])*(b1-b2-b3+b4));
+                const int J=e+H;
+                const float a1=mN[J]!=0.0?np[e]:fp[e],a2=mS[J]!=0.0?sp[e]:fp[e],a3=mN[J]!=0.0?nd[e]:fd[e],a4=mS[J]!=0.0?sd[e]:fd[e];
+                const float b1=mW[J]!=0.0?fp[e+1]:fp[e],b2=mE[J]!=0.0?fp[e-1]:fp[e],b3=mW[J]!=0.0?fd[e+1]:fd[e],b4=mE[J]!=0.0?fd[e-1]:fd[e];
+                ro[e]=on[J]!=0.0?Ck*((fx[e]-z*fvx[e])*((a1-a2)-(a3-a4))+(fy[e]-z*fvy[e])*((b1-b2)-(b3-b4))):0.0f;
             }
-            if(kk==nz-1)
-            {
-                double *RST v=&w[12*nr];
-                for(int J=J0;J<J1;++J)
-                {
-                    const double mt=-((c_g[J]+z*(c_d[J]+z*c_q[J]))*Ak+(c_a[J]+z*c_b[J])*Ck);
-                    ro[J]-=mt*fp[J];
-                    v[J]=ro[J]+mt*fm;
-                }
-                if(reltol) sbm+=square(v+J0,ny);
-            }
-            const double e=square(ro+J0,ny);
-            sb+=e;
-            if(kk<nz-1) sbm+=e;
-
-            if(kk==0)
-            for(int J=J0;J<J1;++J)
-            ro[J]-=c_p0[J]*x[J]+c_n0[J]*xn[J]+c_s0[J]*xs[J]+c_w0[J]*x[J+1]+c_e0[J]*x[J-1]+c_t0[J]*xp[J];
-            else
             if(kk<nz-1)
-            for(int J=J0;J<J1;++J)
             {
-                const double s2=c_g[J]+z*(c_d[J]+z*c_q[J]),sxx=c_a[J]+z*c_b[J];
-                ro[J]-=c_h[J]*x[J]+(c_cn[J]*xn[J]+c_cs[J]*xs[J])+(c_cw[J]*x[J+1]+c_ce[J]*x[J-1])
-                      +s2*(Ak*(x[J]-xp[J])+Bk*(x[J]-xm[J]))-sxx*Ck*(xp[J]-xm[J]);
+                const double e=square(ro,ny);
+                sb+=e; sbm+=e;
             }
             else
-            for(int J=J0;J<J1;++J)
             {
-                const double s2=c_g[J]+z*(c_d[J]+z*c_q[J]),sxx=c_a[J]+z*c_b[J];
-                ro[J]-=c_h[J]*x[J]+(c_cn[J]*xn[J]+c_cs[J]*xs[J])+(c_cw[J]*x[J+1]+c_ce[J]*x[J-1])
-                      +s2*(Ak*x[J]+Bk*(x[J]-xm[J]))+sxx*Ck*xm[J];
+                const double zd=zn[kk],Cd=1.0/(dzn[kk]+dzn[kk-1]),Ad=1.0/(dzp[kk-1]*dzn[kk]);
+                const double *RST up=TD(i)+1;
+                float *RST v=&wf[4*nr],*RST u=&wf[5*nr];
+                for(int e=0;e<ny;++e)
+                {
+                    const int J=e+H;
+                    const double mt=(c_g[J]+zd*(c_d[J]+zd*c_q[J]))*Ad+(c_a[J]+zd*c_b[J])*Cd;
+                    v[e]=float(double(ro[e])+mt*up[e]);
+                    u[e]=float(double(ro[e])+mt*(up[e]-fm));
+                }
+                sb+=square(v,ny);
+                if(reltol) sbm+=square(u,ny);
             }
-            rr+=square(ro+J0,ny);
         }
         mg.set_residual(i,R.data());
+        double *const xt[2]={XT(0),XT(1)};
+        mg.split(i,TD(i),-1,nw,xt);
+        const float *const xn[2]={XP(i+1,0),XP(i+1,1)},*const xc[2]={XP(i,0),XP(i,1)},*const xs[2]={XP(i-1,0),XP(i-1,1)};
+        rr+=mg.start_residual(i,xn,xc,xs,xt);
     }
     };
-    const bool all=!(keep&&coarse);
+    //  the coarse levels: new ones every fourth step (they change the convergence only), sooner where the cycles rise. With
+    //  wetting and drying every step
+    if(slot==0) ++age;
+    const bool all=!(coarse && (keep || (lean && p->A321>=2 && age<4 && itlast<=itnew+1)));
+    if(all) age=0;
     mg.begin(all);
     assemble();
     double red[3]={sb,sbm,rr};
@@ -617,41 +668,37 @@ void fnpf_laplace_planes::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f
     int nwt=npt;
     while(nwt>2&&(szw->weights(nwt)==nullptr)) nwt=nwt==7?5:(nwt==5?3:2);
     const double *wz=szw->weights(nwt);
-    std::vector<char> done(nx+2,0);
     const bool dkeep=(sn==SVM);
     if(dkeep && D.empty()) D.assign(size_t(nx+2)*nz*nw,0.0f);
-    auto add=[&](int ii,const float *x)
+    //  lean: within a step Fi stays in the kept solutions, the array of Fi is written by the last stage
+    const bool write=!lean || slot==nst-1;
+    auto add=[&](int ii,const float *x,const float *x2)
     {
         const bool in=(ii>=0&&ii<nx);
         float *g=&G[size_t(ii+1)*nz*nw];
         double *n=N.data();
         const long col=q0+ii*sI;
-        if(!done[ii+1])
         for(int kk=0;kk<nz;++kk)
         {
-            const float *RST a=g+long(kk)*nw,*RST b=x+long(kk)*nr+H-1;
-            double *RST y=n+long(kk)*nr+H-1;
-            for(int e=0;e<nw;++e) y[e]=double(a[e])+double(b[e]);
-        }
-        else
-        for(int kk=0;kk<nz;++kk)
-        for(int e=0;e<nw;++e) n[long(kk)*nr+H-1+e]=f[col+(e-1)*sJ+kk]+double(x[long(kk)*nr+H-1+e]);
-        //  what the solves add to the polynomial in time
-        const float old=done[ii+1]?1.0f:wd;
-        done[ii+1]=1;
-
-        for(int kk=0;kk<nz;++kk)
-        {
-            const double *RST y=n+long(kk)*nr+H-1;
             float *RST a=g+long(kk)*nw;
-            for(int e=0;e<nw;++e) a[e]=float(y[e]);
-            if(!dkeep) continue;
-            const float *RST b=x+long(kk)*nr+H-1;
-            float *RST dd=&D[size_t(ii+1)*nz*nw+long(kk)*nw];
-            if(old==0.0f) for(int e=0;e<nw;++e) dd[e]=b[e];
-            else          for(int e=0;e<nw;++e) dd[e]=old*dd[e]+b[e];
-            if(wallE) dd[0]=0.0f;
-            if(wallW) dd[nw-1]=0.0f;
+            const float *RST b=x+long(kk)*nr+H-1,*RST c=x2!=nullptr?x2+long(kk)*nr+H-1:zero.data();
+            //  what the solve adds to the polynomial in time
+            if(dkeep)
+            {
+                float *RST dd=&D[size_t(ii+1)*nz*nw+long(kk)*nw];
+                const float old=wd;
+                if(old==0.0f) for(int e=0;e<nw;++e) dd[e]=b[e]+c[e];
+                else          for(int e=0;e<nw;++e) dd[e]=old*dd[e]+(b[e]+c[e]);
+                if(wallE) dd[0]=0.0f;
+                if(wallW) dd[nw-1]=0.0f;
+            }
+            if(write || kk==0 || kk>nz-nwt)
+            {
+                double *RST y=n+long(kk)*nr+H-1;
+                for(int e=0;e<nw;++e) {const double v=double(a[e])+(double(b[e])+double(c[e])); y[e]=v; a[e]=float(v);}
+            }
+            else
+            for(int e=0;e<nw;++e) a[e]+=b[e]+c[e];
         }
         std::memcpy(&fb[size_t(ii+1)*nr+H-1],n+H-1,size_t(nw)*sizeof(double));
 
@@ -671,8 +718,10 @@ void fnpf_laplace_planes::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f
 
         const int *wt=p->wet+s0+ii*rJ;
         const double *es=Fifsf.V+s0+ii*rJ;
-        const int a0=in?(wallE?0:-1):0,a1=in?(wallW?ny:ny+1):ny;
         if((ii==-1&&wallS)||(ii==nx&&wallN)) return;
+        if(write)
+        {
+        const int a0=in?(wallE?0:-1):0,a1=in?(wallW?ny:ny+1):ny;
         for(int j0=a0;j0<a1;j0+=8)
         {
             const int m=MIN(8,a1-j0);
@@ -695,6 +744,7 @@ void fnpf_laplace_planes::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f
                 for(int kk=0;kk<nz;++kk) y[kk]=n[long(kk)*nr+H+j0+e];
             }
         }
+        }
         if(!in) return;
         if(!lean) return;
         double *RST fs=rows->Fis->V+s0+ii*rJ;
@@ -708,24 +758,11 @@ void fnpf_laplace_planes::start(lexer *p, fdm_fnpf *c, ghostcell *pgc, double *f
         }
     };
 
-    int it=mg.solve(target,p->N46,rn,add);
-    if(it<0)
-    {
-        //  the solve needs the numbers of the columns in double: once more from the same start value
-        again=true;
-        mg.begin(true);
-        assemble();
-        mg.prepare(true);
-        rn=r0;
-        it=mg.solve(target,p->N46,rn,add);
-    }
-    if(!done[1])
-    {
-        //  the start value met the tolerance
-        std::vector<float> zero(size_t(nz)*nr,0.0f);
-        for(i=-1;i<=nx;++i) add(i,zero.data());
-    }
+    const int it=mg.solve(target,p->N46,rn,add);
+    if(all) itnew=it;
+    if(slot==0) itlast=it;
     halo(G);
+    last=&G;
     const double t3=MPI_Wtime();
     i=j=k=0;
 

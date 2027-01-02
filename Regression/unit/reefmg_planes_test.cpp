@@ -10,10 +10,11 @@
 // for even and odd grid sizes and for every division of the ranks np = npx x npy (blocks of odd size included):
 //   - the residual formed here, cell by cell from the numbers of the columns, is below the tolerance (1e-10 of the
 //     right-hand side) and that reported by the solver to the round-off of the right-hand side in single precision
-//   - the solution is the same on every division to 1e-8 of its maximum (3e-7 in the basin of 100 m x 150 m and 600 m depth,
-//     where the round-off of the right-hand side counts for more)
-//   - at most 16 V-cycles for ten digits (24, 20, 12: the problems below), with blocks of at least 8 x 8 columns
-//   - solves after the first ones (coarse levels kept, the numbers in double left out) give the same solution
+//   - the solution is the same on every division to 1e-7 of its maximum (5e-7 in the basin of 100 m x 150 m and 600 m depth):
+//     the operator has its numbers in single precision
+//   - at most 16 V-cycles for ten digits (24, 20, 12: the problems below), with blocks of at least 8 x 8 columns. The last
+//     grid has blocks that stay odd on many levels (225, 113, 57, ..); its limit holds for blocks of 24 x 24 and more
+//   - solves after the first ones (coarse levels kept) give the same solution
 #include"reefmg_planes.h"
 #include<cmath>
 #include<cstdio>
@@ -96,7 +97,7 @@ static std::vector<double> solve(const problem &q, int npx, int npy, int reps, i
     {
         std::fill(X.begin(),X.end(),0.0);
         int it=-1;
-        for(int again=0;again<2&&it<0;++again)
+        for(int again=0;again<1;++again)
         {
             M.begin(r==0||again==1);
             rn=0.0;
@@ -110,10 +111,10 @@ static std::vector<double> solve(const problem &q, int npx, int npy, int reps, i
             MPI_Allreduce(MPI_IN_PLACE,&rn,1,MPI_DOUBLE,MPI_SUM,cart);
             rn=rn0=sqrt(rn);
             M.prepare(r==0||again==1);
-            it=M.solve(1.0e-10*rn0,100,rn,[&](int i,const float *x)
+            it=M.solve(1.0e-10*rn0,100,rn,[&](int i,const float *x,const float *y)
             {
                 if(i<0||i>=nx) return;
-                for(int k=0;k<nz;++k) for(int j=0;j<ny;++j) X[(size_t(i)*nz+k)*ny+j]+=x[size_t(k)*nr+j+H];
+                for(int k=0;k<nz;++k) for(int j=0;j<ny;++j) {const size_t n=size_t(k)*nr+j+H; X[(size_t(i)*nz+k)*ny+j]=double(x[n])+(y!=nullptr?double(y[n]):0.0);}
             });
         }
         cyc=it;
@@ -157,9 +158,10 @@ int main(int ac, char **av)
     MPI_Comm_size(MPI_COMM_WORLD,&np);
     MPI_Comm_rank(MPI_COMM_WORLD,&me);
 
-    const problem Q[]={{75,43,10,1.0,10.0,1.0,2.5,16,1.0e-8},{76,44,10,1.0,10.0,1.0,2.5,16,1.0e-8},
-                       {61,90,12,1.667,600.0,0.0,2.875,24,3.0e-7},
-                       {64,64,8,25.0,600.0,0.0,2.875,20,1.0e-8},{59,37,5,6.25,10.0,0.7,2.5,12,1.0e-8}};
+    const problem Q[]={{75,43,10,1.0,10.0,1.0,2.5,16,1.0e-7},{76,44,10,1.0,10.0,1.0,2.5,16,1.0e-7},
+                       {61,90,12,1.667,600.0,0.0,2.875,24,5.0e-7},
+                       {64,64,8,25.0,600.0,0.0,2.875,20,1.0e-7},{59,37,5,6.25,10.0,0.7,2.5,12,1.0e-7},
+                       {225,113,8,4.0,600.0,0.0,2.875,14,1.0e-7}};
     for(const problem &q:Q)
     {
         //  the solution of the first division is the reference of the others; that of one rank by the files below
@@ -182,7 +184,8 @@ int main(int ac, char **av)
             for(size_t n=0;n<X.size();++n) {d=std::max(d,fabs(X[n]-ref[n])); m=std::max(m,fabs(ref[n]));}
             check(d<q.tol*m,"against the other divisions",d/m,q.tol);
             //  (strips of five columns have no coarse grid across them)
-            if(q.gx/npx>=8 && q.gy*npx/np>=8) check(cyc<=q.cyc,"V-cycles",cyc,q.cyc);
+            const int least=q.gx>200?24:8;
+            if(q.gx/npx>=least && q.gy*npx/np>=least) check(cyc<=q.cyc,"V-cycles",cyc,q.cyc);
             int c2=0;
             X=solve(q,npx,np/npx,12,c2);
             double d2=0.0;
