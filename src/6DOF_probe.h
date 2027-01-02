@@ -38,7 +38,9 @@ Architect: Hans Bihs
 // solve: the pressure under the keel came from there.  The added mass of a box in heave doubled as its bottom passed the
 // edge between two patches, and the loads on a ship in a lock grew from step to step to several kN from the moment its keel
 // had risen to that height (validation CFD Direct Forcing/18)
-inline double sixdof_probe(lexer *p0, lexer *q, field &f, double x, double y, double z)
+//
+// sixdof_probe_cells: the lower of the two cells around the point in each direction; true where they are not those of ccipol4a
+inline bool sixdof_probe_cells(lexer *p0, lexer *q, double x, double y, double z, int *c)
 {
     const int m = increment::marge;
     const double xs[3] = {x,y,z};
@@ -47,7 +49,9 @@ inline double sixdof_probe(lexer *p0, lexer *q, field &f, double x, double y, do
     
     // the cells c, c+1 around the point and the weight of c; out: the point is outside of the cell centres at a side where the
     // fluid goes on, the edge to a neighbour rank or a side of a patch that is not the boundary of the domain
-    int c[3] = {q->posf_i(x),q->posf_j(y),q->posf_k(z)};
+    c[0] = q->posf_i(x);
+    c[1] = q->posf_j(y);
+    c[2] = q->posf_k(z);
     bool out = false;
     
     for(int d=0; d<3; ++d)
@@ -85,6 +89,17 @@ inline double sixdof_probe(lexer *p0, lexer *q, field &f, double x, double y, do
         out = out || s!=c[d];
         c[d] = s;
     }
+    
+    return out;
+}
+
+inline double sixdof_probe(lexer *p0, lexer *q, field &f, double x, double y, double z)
+{
+    const int m = increment::marge;
+    const double xs[3] = {x,y,z};
+    const double *C[3] = {q->XP,q->YP,q->ZP};
+    int c[3];
+    const bool out = sixdof_probe_cells(p0,q,x,y,z,c);
     
     if(!out)
     return q->ccipol4a(f,x,y,z);

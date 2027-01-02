@@ -20,7 +20,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 Architect: Hans Bihs
 --------------------------------------------------------------------*/
 
-#include"6DOF_probe.h"
+#include"6DOF_waterline.h"
 #include"6DOF_obj_cfd.h"
 #include"lexer.h"
 #include"fdm.h"
@@ -117,6 +117,9 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
     };
 
     std::vector<tri_load> load(static_cast<size_t>(tricount));
+
+    // two phases with the plain smeared density: the loads at the waterline from the sharp free surface
+    const bool sharp = p->F30>0 && p->F80==0 && p->F300==0 && p->W90==0 && p->W30==0 && p->H10==0 && p->C10==0 && !gfm_single(p);
 
     auto loads = [&](int n0, int n1)
     {
@@ -250,11 +253,51 @@ void sixdof_obj_cfd::forces_stl(lexer* p, fdm *a, ghostcell *pgc,field& uvel, fi
                 }
 
                 bool two = (x34==3);
+                bool waterline = false;
+                double f0=0.0, f1=0.0, f2=0.0;
                 
                 if(two)
-                two = (sixdof_probe(p,q,fa->phi,xlocp,ylocp,zlocp)*sixdof_probe(p,q,fa->phi,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz) > 0.0);
+                {
+                    f1 = sixdof_probe(p,q,fa->phi,xlocp,ylocp,zlocp);
+                    f2 = sixdof_probe(p,q,fa->phi,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz);
+                    two = (f1*f2 > 0.0);
+                    
+                    // the triangle or a probe point within the smeared free surface: the pressure of the sharp one
+                    // (6DOF_waterline.h)
+                    if(sharp)
+                    {
+                        const double d = sqrt(ddx*ddx + ddy*ddy + ddz*ddz);
+                        f0 = f1 + MAX(-d,MIN(d,f1-f2));
+                        i = q->posc_i(xc);
+                        j = q->posc_j(yc);
+                        k = q->posc_k(zc);
+                        const double band = interface_band_widest(q,i,j,k) + q->DXP[IP];
+                        waterline = (fabs(f0)<band || fabs(f1)<band || fabs(f2)<band || f0*f1<0.0 || f1*f2<0.0);
+                    }
+                }
                 
-                if(two)
+                if(waterline)
+                {
+                    // the weight of the fluid between the hull and the points with the sharp density, the rest of the
+                    // pressure as below
+                    const double gd = ddx*a->gi + ddy*a->gj + ddz*a->gk;
+                    const double ad = rho_m*(ddx*(ax-a->gi) + ddy*(ay-a->gj) + ddz*(az-a->gk));
+                    const double r1 = p_int - sixdof_press_excess(p,q,fa,xlocp,ylocp,zlocp) - sixdof_density_way(q,f0,f1)*gd;
+                    
+                    if(two)
+                    {
+                        const double x2p = xc+2.0*ddx, y2p = yc+2.0*ddy, z2p = zc+2.0*ddz;
+                        const double r2 = sixdof_probe(p,q,fa->press,x2p,y2p,z2p) - p->pressgage - sixdof_press_excess(p,q,fa,x2p,y2p,z2p)
+                                        - 2.0*sixdof_density_way(q,f0,f2)*gd;
+                        
+                        p_int = (4.0*r1 - r2)/3.0 - (2.0/3.0)*ad;
+                    }
+                    
+                    else
+                    p_int = r1 - ad;
+                }
+                
+                else if(two)
                 {
                     const double p2 = sixdof_probe(p,q,fa->press,xc+2.0*ddx,yc+2.0*ddy,zc+2.0*ddz) - p->pressgage;
                     

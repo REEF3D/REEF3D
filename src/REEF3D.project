@@ -1472,6 +1472,7 @@
         <File Name="6DOF_nhflow.h"/>
         <File Name="6DOF_cfd.h"/>
         <File Name="6DOF_probe.h"/>
+        <File Name="6DOF_waterline.h"/>
         <File Name="6DOF_prof.h"/>
         <File Name="6DOF_sflow.h"/>
         <File Name="6DOF_sflow_cross.h"/>
