@@ -72,13 +72,22 @@ private:
     // the kernel of every point on the grid: with sum the share in the water per component is added up, else the forces go
     // to Fext, Gext, Hext
     void spread(lexer*, fdm*, const std::vector<double> &x, const std::vector<double> &f, int fmax, const std::function<void(const double*,int*)> *width, std::vector<double> *sum);
-    void spread(lexer*, fdm_nhf*, std::vector<double> *sum);
+    // NHFLOW: a water column that takes a part of the force of point q: the n cells from at on, their kernel values from wz_[w] on
+    struct column
+    {
+        int q, at, n;
+        size_t w;
+        double wh, WL, vol;
+    };
+    void weights(lexer*, fdm_nhf*, std::vector<double> &sum);
     void normalize(ghostcell*, std::vector<double> &sum);
 
     static std::vector<momentum_sink*> &sets();
 
     std::vector<double> x_, f_;
     std::vector<double> xs_, fs_;   // as level 0 took them last (cfd), for the patches
+    std::vector<column> cols_;
+    std::vector<double> wz_;
     std::vector<double> scale_;     // CFD: per point and component, 1/(share of the kernel in the water), at most 4
 };
 
