@@ -79,6 +79,7 @@
         <File Name="amr_grid_lookup.h"/>
       </VirtualDirectory>
       <File Name="reefamr.h"/>
+      <File Name="reefamr_rim.h"/>
       <File Name="reefamr_sed.h"/>
       <File Name="reefamr_krylov.h"/>
       <File Name="reefamr_xzlu.h"/>

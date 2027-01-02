@@ -21,6 +21,8 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"printer_nhflow.h"
+#include"reefamr_rim.h"
+#include"amr_grid_lookup.h"
 #include"lagoon_output.h"
 #include"output_folder.h"
 #include"lexer.h"
@@ -267,7 +269,11 @@ void printer_nhflow::start(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow *pflow, 
     pfsf->preproc(p,d,pgc);
 
     if(p->P186>0)
+    {
+    reefamr_rim r(p,rim);
+    rim_fields(r,p,d,nullptr);
     pfsf->start_avg(p,d,pgc,psed);
+    }
 
     // Print out based on iteration
     if(p->count%p->P20==0 && p->P30<0.0 && p->P34<0.0 && p->P20>0)
@@ -460,8 +466,38 @@ void printer_nhflow::print_end(lexer* p, fdm_nhf* d, ghostcell* pgc, ioflow *pfl
         print(p,d,pgc,pnhfturb,psed);
 }
 
+// multi-block grid: the fields of the outputs beyond the ring of the native grid (reefamr_rim.h)
+void printer_nhflow::rim_fields(reefamr_rim &r, lexer *p, fdm_nhf *d, nhflow_turbulence *pnhfturb)
+{
+    if(!r.on())
+    return;
+
+    for(slice *f : {(slice*)&d->eta,(slice*)&d->WL,(slice*)&d->bed,(slice*)&d->depth,(slice*)&d->coastline,(slice*)&d->fs,(slice*)&d->Hs})
+    r.plane(*f);
+
+    for(double *f : {d->U,d->V,d->W,d->EV,d->EVH,d->test,d->CONC,d->SALT,d->TEMP,d->SOLID,d->FHB,d->FB})
+    r.cells(f);
+
+    r.nodes(d->P);
+    r.nodes(d->omegaF);
+
+    if(pnhfturb!=nullptr)
+    {
+    double *kin=nullptr, *eps=nullptr, *kn=nullptr, *en=nullptr, *tq[6]={};
+    int *wetn=nullptr;
+    pnhfturb->device_arrays(&kin,&eps,&kn,&en,&wetn,tq);
+    r.cells(kin);
+    r.cells(eps);
+    }
+
+    r.plane(p->wet);
+}
+
 void printer_nhflow::print_bed(lexer* p, fdm_nhf* d, ghostcell* pgc, sediment *psed)
 {
+    reefamr_rim r(p,rim);
+    rim_fields(r,p,d,nullptr);
+
     if(pbed->scour!=nullptr)
     pscourbed->evaluate(p,pgc);
 
@@ -471,12 +507,18 @@ void printer_nhflow::print_bed(lexer* p, fdm_nhf* d, ghostcell* pgc, sediment *p
 
 void printer_nhflow::print_fsf(lexer* p, fdm_nhf* d, ghostcell* pgc, sediment *psed, nhflow_turbulence *pnhfturb)
 {
+    reefamr_rim r(p,rim);
+    rim_fields(r,p,d,pnhfturb);
+
     pfsf->start(p,d,pgc,psed,pnhfturb);
     last_fsf = p->count;
 }
 
 void printer_nhflow::print(lexer* p, fdm_nhf *d, ghostcell* pgc, nhflow_turbulence *pnhfturb, sediment *psed)
 {
+    reefamr_rim r(p,rim);
+    rim_fields(r,p,d,pnhfturb);
+
     last_print = p->count;
 
     if(p->P10==vtk3D::type::vtu || p->P10==vtk3D::type::vts)
@@ -1052,6 +1094,7 @@ void printer_nhflow::print(lexer* p, fdm_nhf *d, ghostcell* pgc, nhflow_turbulen
 void printer_nhflow::amr_columns(lexer *p, const amr_column_lookup *amr)
 {
     pwsf->amr = amr;
+    rim = amr->block_rim();
     if(p->P64>0)
     ppressprobe->amr = amr;
     if(p->P65>0)

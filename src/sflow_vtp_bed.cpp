@@ -21,6 +21,7 @@ Author: Hans Bihs
 --------------------------------------------------------------------*/
 
 #include"sflow_vtp_bed.h"
+#include"reefamr_rim.h"
 #include"lexer.h"
 #include"fdm2D.h"
 #include"ghostcell.h"
@@ -124,6 +125,17 @@ void sflow_vtp_bed::print2D(lexer *p, fdm2D* b, ghostcell* pgc, sediment *psed)
     gcsl_yrows(p,b->depth);
     gcsl_yrows(p,b->bed);
     gcsl_yrows(p,b->test);
+
+    // multi-block grid: the fields beyond the ring of the native grid (reefamr_rim.h)
+    reefamr_rim r(p,rim);
+
+    if(r.on())
+    {
+    r.faces(b->P,true);
+    r.faces(b->Q,false);
+    r.plane(b->ws);
+    r.plane(b->press);
+    }
 
     // bednode upate: node (i,j) sits at XN[i+1],YN[j+1], i.e. it is shared by cells (i..i+1, j..j+1).
     // Average over the non-solid ones; outside-domain ghosts carry a negative flag, so domain edges

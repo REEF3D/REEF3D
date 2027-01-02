@@ -25,6 +25,7 @@ Author: Hans Bihs
 
 #include<string>
 #include"increment.h"
+#include"amr_grid_lookup.h"
 #include"vtp3D.h"
 #include<functional>
 
@@ -71,6 +72,7 @@ public:
 private:
     void pvtp(lexer*,fdm2D*,ghostcell*,sflow_turbulence*,sediment*,int);
     int last_print = -1;    // the iteration of the last output (print_end)
+    amr_rim rim;            // multi-block grid: the ring of the native grid (reefamr_rim.h)
 
     char name[200];
     int n,iin,offset[200];

@@ -232,6 +232,7 @@ public:
     static void fbed_level0(lexer*, fdm2D*, ghostcell*);
 
     // the output on the finest grid (amr_grid_lookup.h): the finest patch of this rank at (x,y)
+    amr_rim block_rim() const override { return native_rim(); }
     int finest_column(double x, double y, lexer *&q, void *&f) const override
     {
         int id;

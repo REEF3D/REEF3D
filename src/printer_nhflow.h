@@ -24,6 +24,7 @@ Author: Hans Bihs
 #define PRINTER_NHFLOW_H_
 
 #include"printer.h"
+#include"amr_grid_lookup.h"
 #include"increment.h"
 
 #include"vtks.h"
@@ -80,6 +81,8 @@ public:
     void flush_outputs() override;
 
 private:
+    amr_rim rim;            // multi-block grid: the ring of the native grid (reefamr_rim.h)
+    void rim_fields(class reefamr_rim&, lexer*, fdm_nhf*, nhflow_turbulence*);
     bool bed_printed = false;   // the fixed bed of this run (also after a restart, I 45: a new LAGOON store)
     void print(lexer*,fdm_nhf*,ghostcell*,nhflow_turbulence*,sediment*);
     void print_fsf(lexer*,fdm_nhf*,ghostcell*,sediment*,nhflow_turbulence*);

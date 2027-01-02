@@ -388,6 +388,7 @@ void sflow_f::ini(lexer *p, fdm2D* b, ghostcell* pgc)
     }
 
     pprint->amr_columns(pamr);      // the wave gauges and probes on the finest grid
+    pprintbed->rim = pamr->block_rim();
     pamr->max_attach(p,pprint->maxima());   // multi-block: the maxima of the run on the blocks (P 112, P 115)
     pamr->sed_attach(psed);
     pamr->timestep(p,b,pgc);
