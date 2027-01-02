@@ -2268,6 +2268,23 @@ void sflow_device::bed_sweep()
     const std::vector<unsigned char> keep(wp,wp+N);
     const int E=SFA_ETA0+le, L=SFA_EL0+le;
 
+    //  a cell the sweep of the step dried has no momentum any more, also where this sweep makes it wet again
+    //  (sflow_eta::wetdry; without it the next step finds it dry: sis_cell_a)
+    wait();
+    host_range(N,[&](long q0,long q1)
+    {
+    for(long q=q0;q<q1;++q)
+    if(w[q]==0)
+    {
+        set(SFA_UH0,q,0.0);
+        set(SFA_VH0,q,0.0);
+        set(SFA_U,q,0.0);
+        set(SFA_V,q,0.0);
+        if(nh)
+        set(NHA_WH,q,0.0);
+    }
+    });
+
     if(nout>0)
     {const int a[6]={SIA_OL,E,L,SFA_WET0+wc,SIA_OLV,SFA_DEP}; launch(SFK_OUTLV,a,6,nout,1);}
     P.nofilm=1;

@@ -489,6 +489,11 @@ public:
     void mb_share(sflow_device &lead);
     void mb_xlist(const std::vector<long> &dq,const std::vector<long> &sq,long at);
     void mb_xcopy(const sflow_device &src,const std::vector<int> &a,const std::vector<int> &ab,long at,long n);
+
+    //  ... the flags the sweep at the end of the semi-implicit step has left on the source as those this grid's sweep starts
+    //  from (the ring of the native grid): launched, and on the host
+    void mb_xcopy_swept(const sflow_device &src,long at,long n);
+    void mb_copy_swept(const sflow_device &src,const std::vector<long> &dq,const std::vector<long> &sq);
     void mb_xfill_pp(const sflow_device &src,long at,long n,int col,int slot);
     static void mb_xsum(const std::vector<sflow_device*> &D,int s0,int s1);
     void mb_cgini(double r0);
