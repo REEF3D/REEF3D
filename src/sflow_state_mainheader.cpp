@@ -81,9 +81,6 @@ void sflow_state::ini_mainheader(lexer *p, fdm2D *b, ghostcell *pgc)
     iin = flag_all[qn];
     mainout.write((char*)&iin, sizeof (int));
     }
-    
-    ddn=p->wd;
-    mainout.write((char*)&ddn, sizeof (double));
 
     mainout.close();
 }
