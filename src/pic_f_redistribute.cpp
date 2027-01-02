@@ -39,7 +39,8 @@ Architect: Hans Bihs
 // at most s/4 per iteration, in 4 iterations. All particles move at once from the positions of the
 // iteration before (those of the neighbouring subdomains as the halo), so the result does not
 // depend on the decomposition; the walls of the domain repel with the mirror images of the
-// particles. Fixed are the particles within one cell of the surface (phi < h, as in Kelly et al.,
+// particles (not across an inflow or a boundary with waves, which have particles behind them).
+// Fixed are the particles within one cell of the surface (phi < h, as in Kelly et al.,
 // so the surface stays where the particles put it) and moves into a solid or a floating body are
 // not done; the solids (a->solid, a->topo) repel with the mirror image of the particle across
 // their surface. With F 81 1, 2 a particle keeps its velocity plus the change of the water velocity
@@ -237,10 +238,10 @@ void pic_f::redist_iter(lexer *p, fdm *a, const std::vector<double> &H)
         double xs[2] = {x,x}, ys[2] = {y,y}, zs[2] = {z,z};
         int mx=1, my=1, mz=1;
 
-        // (the waves at the boundary have particles behind it, pic_f_waves.cpp)
+        // (the inflow and the waves at the boundary have particles behind it, pic_f_inflow.cpp, pic_f_waves.cpp)
         if(x-xglo_s<bx)
         {
-        if(!wavein)
+        if(!inflowsrc)
         xs[mx++] = 2.0*xglo_s - x;
         }
         else if(xglo_e-x<bx && !outflowsrc)
