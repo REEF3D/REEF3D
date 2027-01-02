@@ -127,7 +127,7 @@ private:
     // these change (writing the bytes waits for the kernels in the queue)
     long bF[4]={};
     std::vector<int> sfl[4];
-    long lPHI = 0;                      // where the kernels read the level set
+    long lPHI = 0, lCPH = 0;                      // where the kernels read the level set
     long sfgen[4] = {-1,-1,-1,-1};      // cfd_flags_same
 
     // the call whose result was kept without a wait: for the CPU scheme if the device turns out to

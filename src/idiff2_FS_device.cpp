@@ -808,8 +808,15 @@ bool idiff2_FS_device::pgrad_send(lexer *p, fdm *a, ghostcell *pgc, int c, const
 
     if(phi!=nullptr)
     {
+    // the current level set or the one before its last transport: where another scheme has sent it already
+    const int what = (phi==a->phi.V) ? cfd_share::PHI : cfd_share::PHIN;
+
+    if(!cfd_share::take(what,phi,dev,ncell,p->count,lPH))
+    {
     dev->put(oPH,phi,ncell);
-    cfd_share::give(cfd_share::PHI,phi,dev,oPH,p->count);
+    cfd_share::give(what,phi,dev,oPH,p->count);
+    lPH = oPH;
+    }
     }
     else
     {
@@ -972,7 +979,7 @@ bool idiff2_FS_device::predict(lexer *p, fdm *a, ghostcell *pgc, int c, godunov_
     // the density of the face from the level set (cfk_pfr)
     if(pgls)
     {
-    H.aPHI=int(db+oPH);
+    H.aPHI=int(db+lPH);
     H.aNX=int(db+oDN[0]); H.aNY=int(db+oDN[1]); H.aNZ=int(db+oDN[2]);
     H.aPX=int(db+oSP[0]); H.aPY=int(db+oSP[1]); H.aPZ=int(db+oSP[2]);
     H.psirho=p->psi_rho;

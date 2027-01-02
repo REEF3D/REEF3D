@@ -22,6 +22,7 @@ Author: Hans Bihs
 
 #include"godunov_device.h"
 #include"idiff2_FS_device.h"
+#include"cfd_share.h"
 #include"vrans_f.h"
 #include<cstdlib>
 #include"momentum_rk.h"
@@ -707,6 +708,10 @@ void momentum_rk::amr_step_begin(lexer *p, fdm *a, ghostcell *pgc)
 // face density of the stage (conservative form) and the level-set transport into the stage output
 void momentum_rk::amr_ls_transport(lexer *p, fdm *a, ghostcell *pgc, int s)
 {
+    // N 60: the level sets the schemes have on the device are those before the transport
+    cfd_share::drop(cfd_share::PHI);
+    cfd_share::drop(cfd_share::PHIN);
+
     // face density of the stage, before the level set is advanced
     if(conservative)
     {
@@ -962,6 +967,9 @@ field4& momentum_rk::amr_phi_out(int s)
 // phi_k+1 = a_k phi(n) + b_k (phi_k + dt L(phi_k)); phi(n) in lsrk, the stages in ls
 void momentum_rk::ls_rk_begin(lexer *p, fdm *a)
 {
+    cfd_share::drop(cfd_share::PHI);
+    cfd_share::drop(cfd_share::PHIN);
+
     // N 59 with N 40 5: the level set before the transport, as amr_ls_transport keeps it (the stages
     // of the mesh refinement start here and do not pass amr_ls_transport)
     if(keepold)

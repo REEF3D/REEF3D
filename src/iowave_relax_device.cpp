@@ -27,6 +27,7 @@ Architect: Hans Bihs
 #include"cfd_device.h"
 #include"cfd_device_kernels.h"
 #include"idiff2_FS_device.h"
+#include"cfd_share.h"
 #include"wave_lib.h"
 #include<climits>
 #include<string>
@@ -323,6 +324,11 @@ bool iowave::vel_relax_start_device(lexer *p, fdm *a, ghostcell *pgc)
     starttime=pgc->timer();
 
     iowave_relax_send(R,p,a,relax1_wg,relax1_nb,relax2_wg,relax2_nb,relax4_wg,relax4_nb,eta);
+
+    // the level set of the step for the convection and the projection too (one step per time step: it stays as it is
+    // until its transport)
+    if(p->N40==5)
+    cfd_share::give(cfd_share::PHI,a->phi.V,R.dev,R.oPHI,p->count);
 
     const long b = R.dev->view_base();
     const double *wv[3] = {uval, vval, wval};

@@ -244,7 +244,7 @@ private:
     // components whose gradient the kernel makes, and whether every cell of the loop of a component
     // has its face density in the arrays (with the flags of the level set loop it was found for)
     long oPR = 0, oRF[3] = {0,0,0};
-    long oPH = 0, oSP[3] = {0,0,0};        // the level set of the face densities, the sums of the spacings
+    long oPH = 0, lPH = 0, oSP[3] = {0,0,0};        // the level set of the face densities, the sums of the spacings
     bool pgls = false;                     // the face densities from the level set in the kernel
     long pgcount = -1;
     long maskgen = 0;

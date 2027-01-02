@@ -400,9 +400,20 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     {
     dev->put(oPHI,a->phi.V,ncell);
     lPHI = oPHI;
+
+    // (one step per time step: the level set does not change before its transport)
+    if(ipol<=3 && p->N40==5)
+    cfd_share::give(cfd_share::PHI,a->phi.V,dev,oPHI,p->count);
     }
     if(cons && cphi!=nullptr)
+    if(!cfd_share::take(cfd_share::PHIN,cphi->V,dev,ncell,p->count,lCPH))
+    {
     dev->put(oCPH,cphi->V,ncell);
+    lCPH = oCPH;
+
+    if(p->N40==5)
+    cfd_share::give(cfd_share::PHIN,cphi->V,dev,oCPH,p->count);
+    }
 
     held = holding && ipol<=3;
     hU = U.V; hV = V.V; hW = W.V;
@@ -443,8 +454,8 @@ void godunov_device::start(lexer *p, fdm *a, field &f, int ipol, field &U, field
     H.aRF=int(oR);           H.aRX=int(oR+ncell);    H.aRY=int(oR+2*ncell);  H.aRZ=int(oR+3*ncell);
     H.aRTX=int(oR+4*ncell);  H.aRTY=int(oR+5*ncell); H.aRTZ=int(oR+6*ncell);
     H.aPHN=int(lPHI);
-    H.aCPH=int(oCPH);
-    H.aPH0=(cphi!=nullptr) ? int(oCPH) : int(lPHI);
+    H.aCPH=int(lCPH);
+    H.aPH0=(cphi!=nullptr) ? int(lCPH) : int(lPHI);
     H.aNX=int(oN[0]); H.aNY=int(oN[1]); H.aNZ=int(oN[2]);
     H.aPX=int(oP[0]); H.aPY=int(oP[1]); H.aPZ=int(oP[2]);
     H.psirho=p->psi_rho;
