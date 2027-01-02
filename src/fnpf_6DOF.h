@@ -86,6 +86,10 @@ struct fnpf_6DOF_grid
     bool hullknown = false;         // hullcol of the current body nodes (hull_columns)
     vector<int> bodybox;            // the columns i0, i1, j0, j1 with a node of body nb [4*nb+..] (geometry)
     const int* box(int nb) const {return bodybox.empty() ? nullptr : &bodybox[4*size_t(nb)];}
+    // the CPU, level 0: the columns around the hulls (i0, i1, j0, j1 per body, ghost columns too) outside of which the body
+    // fields are 0, and their mask (0 within, 127 outside; IJ); empty: the whole grid (fnpf_6DOF::window)
+    vector<int> win;
+    vector<signed char> winmask;
     int *mark = nullptr;
     vector<int> todo;               // scratch: the open body nodes (extrapolate, body_velocities), the footprint columns
     slice4 *foot = nullptr, *psiD = nullptr, *zeroslice = nullptr, *eta_ext = nullptr, *fi_ext = nullptr;
@@ -232,6 +236,11 @@ private:
     // calls the body). While it is set the loops over the grid visit only the columns within lim of the body: the
     // body nodes (mask 0) and their neighbours; nullptr (the CPU, a patch): the whole grid
     const signed char* band(const fnpf_6DOF_grid &G) const;
+    // the same for the loops that only need the body columns and their neighbours: the device's mask, on the CPU that of the
+    // windows of the hulls (window), nullptr: the whole grid
+    const signed char* near(const fnpf_6DOF_grid &G) const;
+    void window(fnpf_6DOF_grid&);
+    static const int win_m = 6;
     // a body moves less than band_geo columns between two geometries; geometry() checks it (geo_full: the last ray
     // cast found a body column beyond it, the loops of that geometry over the whole grid)
     static const int band_geo = band_r/2;
