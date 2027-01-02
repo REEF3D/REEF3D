@@ -1,0 +1,22 @@
+{
+ "base": "seastate_2d_phase59_amr_so_skerries_cpu",
+ "ctrl_set": {
+  "N 60": "2",
+  "N 62": "1"
+ },
+ "env": {
+  "REEF3D_SEASTATE_QUADRANTS": "0"
+ },
+ "same_as": "seastate_2d_phase59_amr_so_skerries_cpu",
+ "same_as_rtol": 1e-05,
+ "description": "seastate_2d_phase59_amr_so_skerries_cpu on the reference device (N 60 2, 0165): many coasts at the refinement boundaries, and a wet cell two away behind a dry one whose source in the next patch of the level is covered by a finer grid (not taken by a face)",
+ "tags": [
+  "quick",
+  "2d",
+  "seastate",
+  "amr"
+ ],
+ "covers": [
+  "0165: cells two away only behind a cell that is taken"
+ ]
+}
