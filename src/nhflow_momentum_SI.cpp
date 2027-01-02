@@ -861,11 +861,12 @@ void nhflow_momentum_SI::step_single(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflo
     if(nh || onestep || tl2)
     nh_begin(p,d,pgc);
 
-    // fourth-order horizontal operators on one Cartesian grid (uniform spacing: ho_begin) and on one curvilinear grid
+    // fourth-order horizontal operators on a Cartesian grid (uniform spacing: ho_begin) and on a curvilinear grid
     // that is a turned uniform grid of rectangles (ho_turned): the cells of the stencils. Second order stays on other
-    // curvilinear grids, on multi-block and refined grids and with the semi-Lagrangian advection (A 549 1: with the
+    // curvilinear grids, at the edges of the refinement levels and with the semi-Lagrangian advection (A 549 1: with the
     // fourth-order operators at Courant 2 the Thacker basin went unstable).
-    if(p->geo_mb==0 && p->G1==0 && elm_mode(p)==0 && !blockform())
+    // (the blocks and the patches: nhflow_amr::si_ho_begin; here also the refined grid before its first patches)
+    if(p->geo_mb==0 && elm_mode(p)==0 && !blockform())
     ho_begin(p,d,pgc);
 
     // tl2: two passes. The first (the estimate) advects with the transport of the step before and solves the

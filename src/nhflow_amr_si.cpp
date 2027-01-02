@@ -350,6 +350,128 @@ void nhflow_amr::si_fillF(ghostcell *pgc)
              });
 }
 
+// a slice F(g) of every grid: the cells around the blocks and the ring of the native grid, and the cells around the patches
+// from a patch of the same level, from the cells they stand for; those interpolated from a coarser grid become 0
+void nhflow_amr::si_fill2(ghostcell *pgc, int tag, const std::function<slice&(int)> &F)
+{
+    if(nblk>0)
+    fill_run0(1,tag,
+              [&](const reefamr_fill &f, double *v) { v[0] = (f.kind==0) ? F(f.g)(f.si,f.sj) : 0.0; },
+              [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w) { F(id)(f.di,f.dj) = w[0]; },
+              [&](const reefamr_fill &f, const double *w) { F(-1)(f.di,f.dj) = w[0]; });
+
+    // (the partition halo alone: the cells behind walls and open boundaries stay as they are)
+    gsi(-1)->exchange4(p0,pgc,F(-1));
+
+    if(si_lv)
+    for(int l=1; l<=maxlev; ++l)
+    fill_run(l,1,tag+20+l,
+             [&](const reefamr_fill &f, double *v) { v[0] = (f.kind==0) ? F(f.g)(f.si,f.sj) : 0.0; },
+             [&](reefamr_patch *c, int id, const reefamr_fill &f, const double *w) { F(id)(f.di,f.dj) = w[0]; });
+}
+
+// The fourth-order horizontal operators (nhflow_momentum_SI_ho.cpp) on the grids of the step. Their stencils run across the
+// edges between blocks and between patches of a level, whose cells around hold the values of the neighbour (and hoC of the
+// neighbour, so that both sides take the same order on a face they share). At the edge of a level the second-order terms
+// stay: a stencil takes no cell interpolated from the coarser grid and no covered coarse cell.
+// Uniform grids only: Cartesian with one spacing per direction on all level-0 grids, or curvilinear blocks that are parts of
+// one uniform grid of rectangles (ho_turned)
+int nhflow_amr::si_ho_uniform(ghostcell *pgc)
+{
+    if(ho_uni<0)
+    {
+        // smallest and largest spacing (the largest as -min) in x and y, whether blocks are turned against each other, and
+        // whether a grid is not uniform
+        double s[6] = {1.0e20,1.0e20,1.0e20,1.0e20,0.0,0.0};
+
+        auto take = [&](int g)
+        {
+            lexer *q = glex(g);
+            nhflow_momentum_SI *m = gsi(g);
+
+            if(q->geo_curv==1)
+            {
+                if(m->hoT<0)
+                m->ho_turned(q,pgc);
+
+                if(m->hoT!=1)
+                s[5] = -1.0;
+
+            s[0] = MIN(s[0],m->hod1);
+            s[1] = MIN(s[1],-m->hod1);
+            s[2] = MIN(s[2],m->hod2);
+            s[3] = MIN(s[3],-m->hod2);
+            return;
+            }
+
+            for(int ii=0; ii<q->knox; ++ii)
+            {
+            s[0] = MIN(s[0],q->DXN[ii+marge]);
+            s[1] = MIN(s[1],-q->DXN[ii+marge]);
+            }
+            for(int jj=0; jj<q->knoy; ++jj)
+            {
+            s[2] = MIN(s[2],q->DYN[jj+marge]);
+            s[3] = MIN(s[3],-q->DYN[jj+marge]);
+            }
+        };
+
+        take(-1);
+        {
+        comms_off guard(pgc);
+        for(int id : lev[0])
+        take(id);
+        }
+
+        for(const rblock &B : blk)
+        for(const rseg &e : B.seg)
+        if(e.perm[0]!=0)
+        s[4] = -1.0;
+
+        MPI_Allreduce(MPI_IN_PLACE,s,6,MPI_DOUBLE,MPI_MIN,pgc->mpi_comm);
+
+        const double eps = p0->geo_curv==1 ? 1.0e-6 : 1.0e-8;
+        bool ux = -s[1]-s[0] < eps*s[0], uy = p0->j_dir==1 && -s[3]-s[2] < eps*s[2];
+
+        // blocks turned by a right angle: x of one is y of the other
+        if(s[4]<-0.5 && !(ux && uy && fabs(s[0]-s[2]) < eps*s[0]))
+        ux = uy = false;
+
+        if(s[5]<-0.5)
+        ux = uy = false;
+
+        ho_uni = (ux ? 1 : 0) + (uy ? 2 : 0);
+
+        if(p0->mpirank==0 && p0->geo_mb>0)
+        cout<<"NHFLOW semi-implicit: "<<(ho_uni>0 ? "fourth-order horizontal operators across the blocks (uniform grid)"
+            : "second-order horizontal operators (the blocks are not one uniform grid)")<<endl;
+    }
+
+    return ho_uni;
+}
+
+void nhflow_amr::si_ho_begin(ghostcell *pgc)
+{
+    si_ho_uniform(pgc);
+
+    const bool uni[2] = {(ho_uni&1)!=0, (ho_uni&2)!=0};
+
+    si_all(pgc,[&](int g, lexer *q, fdm_nhf *dd, nhflow_momentum_SI *m, nhflow_stage_obj &S)
+    {
+        m->ho_begin(q,dd,pgc,uni);
+
+        // the covered cells
+        if(m->ho && si_lv)
+        for(int ii=0; ii<q->knox; ++ii)
+        for(int jj=0; jj<q->knoy; ++jj)
+        if(m->hoC(ii,jj)>0.5 && rsi_own(g,ii,jj) && !rsi_leaf(g,ii,jj))
+        m->hoC(ii,jj) = 0.0;
+    });
+
+    if(ho_uni>0)
+    si_fill2(pgc,7690,[&](int g) -> slice& { return gsi(g)->hoC; });
+}
+
 void nhflow_amr::si_solve(lexer *p, ghostcell *pgc)
 {
     rsi_result r;
@@ -575,6 +697,9 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
         m->nh_begin(q,dd,pgc);
     });
 
+    // the fourth-order horizontal operators
+    if(nhflow_momentum_SI::elm_mode(p)==0 && !nhflow_momentum_SI::blockform())
+    si_ho_begin(pgc);
 
     // tp2: two passes as step_single, the first (the estimate) gives the advecting transport of the step,
     // theta Q^{n+1} + (1 - theta) Q^n, the second advects with it and solves again (the faces back to t^n)
@@ -701,6 +826,17 @@ void nhflow_amr::si_step(lexer *p, fdm_nhf *d, ghostcell *pgc, nhflow_momentum_f
 
             if(si_lv)
             si_match_layers();
+
+            // eta^{n+1} of the estimate for the explicit part of its gradient in the second pass
+            if(gsi(-1)->ho)
+            {
+                si_all(pgc,[&](int g, lexer *q, fdm_nhf *dd, nhflow_momentum_SI *m, nhflow_stage_obj &S)
+                {
+                    m->ho_estimate(q,dd,pgc);
+                });
+
+                si_fill2(pgc,7720,[&](int g) -> slice& { return gsi(g)->hoE; });
+            }
         }
     }
 
@@ -1925,7 +2061,9 @@ void nhflow_amr::si_regrid_state(ghostcell *pgc, int l, vector<reefamr_patch*> &
         m->WLk(ii,jj) = dd->WL(ii,jj);
 
         // (phi of the step before in the layout of the solver: the device starts from it)
+        // (and the fourth-order part of the phi face terms extrapolates with it)
         m->lset(pp,m->PHIo,m->nPhiP.data());
+        m->ho_phi = true;
 
         m->qini = true;
     }
@@ -2180,6 +2318,13 @@ void nhflow_amr::si_nh_solve(lexer *p, ghostcell *pgc)
             f(G[ig++]);
         });
     };
+
+    // the explicit part of the phi face terms (fourth order), with the extrapolated phi around the grids
+    if(gsi(-1)->ho)
+    {
+    si_fill3(pgc,1,7750,[&](int g, int c) -> double* { return gsi(g)->hoPS.data(); });
+    each([&](nhmb_grid &c){ c.m->ho_phi_corr(c.q,c.d,pgc); });
+    }
 
     std::vector<int> gix(P.size()+1,-1);
     for(size_t n=0; n<G.size(); ++n)

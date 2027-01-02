@@ -1271,7 +1271,10 @@ void nhflow_momentum_SI::nh_solve(lexer *p, fdm_nhf *d, ghostcell *pgc)
 
     // fourth order: the explicit part of the phi face terms of this step
     if(ho)
+    {
+    ho_phi_ext(p);
     ho_phi_corr(p,d,pgc);
+    }
 
     // curvilinear grid with A 539 1: the non-orthogonal part of the phi face terms
     if(nhco && hoT!=1)
@@ -2404,8 +2407,9 @@ void nhflow_momentum_SI::nh_mb_begin(lexer *p, fdm_nhf *d, ghostcell *pgc)
     nh_prepare(p,d,pgc);
     nh_fixed = true;
 
+    // (the face terms follow in si_nh_solve, after phi around the grids is filled)
     if(ho)
-    ho_phi_corr(p,d,pgc);
+    ho_phi_ext(p);
 
     if(nhco && hoT!=1)
     nh_curv_phi_corr(p,d,pgc);
@@ -2736,11 +2740,9 @@ void nhflow_momentum_SI::nh_mb_end(lexer *p, fdm_nhf *d, ghostcell *pgc)
 // ---------------------------------------------------------------------------------------------------------------------
 
 // the explicit part of the phi face terms (NQcx, NQcy): the face term of nh_faces with -delta^2 phi/12 along the face
-// normal in place of phi, phi extrapolated to this step from the two steps before (PHI, PHIo)
-void nhflow_momentum_SI::ho_phi_corr(lexer *p, fdm_nhf *d, ghostcell *pgc)
+// normal in place of phi, phi extrapolated to this step from the two steps before (PHI, PHIo; ho_phi_ext)
+void nhflow_momentum_SI::ho_phi_ext(lexer *p)
 {
-    const double dt = p->dt;
-    const int K = p->knoz;
     const int N = lN;
 
     if(NQcx==nullptr)
@@ -2762,6 +2764,12 @@ void nhflow_momentum_SI::ho_phi_corr(lexer *p, fdm_nhf *d, ghostcell *pgc)
     }
 
     ho_phi = true;
+}
+
+void nhflow_momentum_SI::ho_phi_corr(lexer *p, fdm_nhf *d, ghostcell *pgc)
+{
+    const double dt = p->dt;
+    const int K = p->knoz;
 
     auto hh = [&](int a, int c) { return nWLh[(a-p->imin)*p->jmax + (c-p->jmin)]; };
     auto zif = [&](int a, int c, int m) { return d->bed(a,c) + p->ZN[m+marge]*hh(a,c); };

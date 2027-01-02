@@ -476,7 +476,7 @@ private:
     bool ho = false, ho_ux = false, ho_uy = false, ho_phi = false;
     double *NQcx = nullptr, *NQcy = nullptr;
     std::vector<double> hoPS;
-    void ho_begin(lexer*,fdm_nhf*,ghostcell*);
+    void ho_begin(lexer*,fdm_nhf*,ghostcell*,const bool *uni=nullptr);  // uni: uniform spacing in x, y (the grids of nhflow_amr)
     // curvilinear grid (G 50 2): hoT 1 a turned uniform grid of rectangles (-1: not checked yet), the unit normals of
     // its x and y faces and the centre distances (ho_turned)
     int hoT = -1;
@@ -489,6 +489,7 @@ private:
     void ho_gradient(lexer*,fdm_nhf*,int,double&,double&);
     void ho_predictor(lexer*,int,const double*,double*);
     void ho_cell_gravity(lexer*,fdm_nhf*,double&,double&);
+    void ho_phi_ext(lexer*);            // phi extrapolated to this step (hoPS)
     void ho_phi_corr(lexer*,fdm_nhf*,ghostcell*);
     void ho_phi_add(lexer*);            // tl2: UH^{n+1}, VH^{n+1} estimated for [u . grad z] (nh_prepare)
     std::vector<double> nOmP;                  // omega of the step before (extrapolation to t^{n+1/2}), NaN: none yet

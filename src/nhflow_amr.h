@@ -743,6 +743,10 @@ private:
     template<class A> void si_fill3(ghostcell*, int, int, A);
     void si_fillF(ghostcell*);
     void si_fill_acc(ghostcell*);
+    void si_fill2(ghostcell*, int, const std::function<slice&(int)>&);     // a slice around the grids, 0 beside a coarser grid
+    int si_ho_uniform(ghostcell*);        // ho_uni
+    void si_ho_begin(ghostcell*);         // the cells of the fourth-order stencils of all grids
+    int ho_uni = -1;                      // bits: 1 uniform spacing in x, 2 in y on all level-0 grids (si_ho_begin: once)
     void si_tracer(lexer*, ghostcell*, int phase=0);   // tracers (A 600) of all blocks (phase: nhflow_tracer_SI::prepare)
     std::vector<double> sitr_dist;
     std::vector<int> sitr_cell, sitr_grid;
